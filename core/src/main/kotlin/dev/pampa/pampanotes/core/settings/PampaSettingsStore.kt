@@ -13,9 +13,12 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.antigravity.fluidengine.ai.keys.KeystoreCipher
 import dev.antigravity.fluidengine.ai.keys.SecretCipher
+import dev.antigravity.fluidengine.vault.VaultException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.pampaSettingsStore: DataStore<Preferences> by preferencesDataStore(name = "pampa_settings")
 
@@ -229,12 +232,25 @@ class PampaSettingsStore(
       val dirty = prefs[EndpointDirty] ?: false
       if (dirty && (prefs[EndpointUpdatedAt] ?: 0L) > updatedAt) return@edit
       val present = url.isNotBlank() || remoteUrl.isNotBlank()
+      val trimmedToken = token?.trim()?.takeIf { it.isNotEmpty() }
+      val encryptedToken = if (trimmedToken != null) {
+        try {
+          withContext(Dispatchers.IO) { cipher.encrypt(trimmedToken) }
+        } catch (_: VaultException) {
+          // Non avanzare updatedAt ne' riscrivere gli indirizzi senza il token dell'account:
+          // la revisione resta ritentabile al prossimo giro e computerIsForeign non si sblocca
+          // con il token di un altro account.
+          return@edit
+        }
+      } else {
+        null
+      }
       prefs[EndpointUrl] = url.trim().trimEnd('/')
       prefs[EndpointRemoteUrl] = remoteUrl.trim().trimEnd('/')
       prefs[EndpointName] = name.trim()
       prefs[EndpointModel] = model.trim()
       when {
-        !token.isNullOrBlank() -> prefs[EndpointTokenBlob] = cipher.encrypt(token.trim())
+        encryptedToken != null -> prefs[EndpointTokenBlob] = encryptedToken
         !present -> prefs.remove(EndpointTokenBlob)
       }
       if (present && prefs[PreferredProvider] == null) prefs[PreferredProvider] = TranscriptionProviderId.CUSTOM.id
@@ -397,12 +413,55 @@ class PampaSettingsStore(
 
   suspend fun syncToken(): String? {
     val blob = store.data.first()[SyncTokenBlob] ?: return null
-    return runCatching { syncCipher.decrypt(blob) }.getOrNull()
+    return try {
+      withContext(Dispatchers.IO) { syncCipher.decrypt(blob) }
+    } catch (_: VaultException) {
+      null
+    }
   }
 
-  suspend fun setSyncToken(token: String?) = edit { prefs ->
+  suspend fun setSyncToken(token: String?) {
     val trimmed = token?.trim()
-    if (trimmed.isNullOrEmpty()) prefs.remove(SyncTokenBlob) else prefs[SyncTokenBlob] = syncCipher.encrypt(trimmed)
+    edit { prefs ->
+      if (trimmed.isNullOrEmpty()) {
+        prefs.remove(SyncTokenBlob)
+      } else {
+        prefs[SyncTokenBlob] = withContext(Dispatchers.IO) { syncCipher.encrypt(trimmed) }
+      }
+    }
+  }
+
+  /**
+   * Salvataggio atomico della configurazione di sincronizzazione (link QR o salvataggio manuale):
+   * cifra il token prima di mutare qualsiasi preferenza, cosi' un [VaultException] lascia intatta
+   * la configurazione precedente.
+   */
+  suspend fun saveSyncConfig(
+    url: String,
+    token: String? = null,
+    deviceName: String? = null,
+    enable: Boolean? = null,
+  ) {
+    val nextUrl = url.trim().trimEnd('/')
+    val trimmedToken = token?.trim()?.takeIf { it.isNotEmpty() }
+    val trimmedName = deviceName?.trim()
+    edit { prefs ->
+      val encryptedToken = trimmedToken?.let { withContext(Dispatchers.IO) { syncCipher.encrypt(it) } }
+      val currentUrl = prefs[SyncServerUrl] ?: ""
+      if (currentUrl.isNotEmpty() && nextUrl != currentUrl) {
+        prefs.remove(SyncDeviceId)
+        prefs.remove(SyncTokenBlob)
+        prefs.remove(SyncAccount)
+        prefs.remove(SyncOwnerId)
+        prefs.remove(SyncForeignOwner)
+        prefs.remove(SyncOrphanAttempts)
+        prefs.remove(SyncReviveRoots)
+      }
+      prefs[SyncServerUrl] = nextUrl
+      if (encryptedToken != null) prefs[SyncTokenBlob] = encryptedToken
+      if (trimmedName != null) prefs[SyncDeviceName] = trimmedName
+      if (enable != null) prefs[SyncEnabled] = enable
+    }
   }
 
   // --- sincronizzazione: account, dispositivo, orfani (SyncRepository) ---------------------------
@@ -500,18 +559,76 @@ class PampaSettingsStore(
   /** Il token in chiaro, decifrato al momento: non passa mai da un Flow. */
   suspend fun endpointToken(): String? {
     val blob = store.data.first()[EndpointTokenBlob] ?: return null
-    return cipher.decrypt(blob)?.takeIf { it.isNotBlank() }
+    return try {
+      withContext(Dispatchers.IO) { cipher.decrypt(blob) }
+    } catch (_: VaultException) {
+      null
+    }?.takeIf { it.isNotBlank() }
   }
 
-  suspend fun setEndpointToken(token: String?) = edit { prefs ->
+  suspend fun setEndpointToken(token: String?) {
     val trimmed = token?.trim()
-    val before = prefs[EndpointTokenBlob]?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty()
-    if (trimmed.isNullOrEmpty()) {
-      prefs.remove(EndpointTokenBlob)
-    } else {
-      prefs[EndpointTokenBlob] = cipher.encrypt(trimmed)
+    edit { prefs ->
+      val encrypted = if (trimmed.isNullOrEmpty()) null else withContext(Dispatchers.IO) { cipher.encrypt(trimmed) }
+      val before = prefs[EndpointTokenBlob]?.let { blob ->
+        try {
+          withContext(Dispatchers.IO) { cipher.decrypt(blob) }
+        } catch (_: VaultException) {
+          null
+        }
+      }.orEmpty()
+      if (encrypted == null) {
+        prefs.remove(EndpointTokenBlob)
+      } else {
+        prefs[EndpointTokenBlob] = encrypted
+      }
+      if (before != trimmed.orEmpty()) touchEndpoint(prefs)
     }
-    if (before != trimmed.orEmpty()) touchEndpoint(prefs)
+  }
+
+  /**
+   * Salvataggio atomico dell'endpoint personale (salvataggio manuale, test o QR pairing):
+   * cifra il token dentro la transazione prima di toccare gli indirizzi, cosi' un [VaultException]
+   * non lascia mai i nuovi URL abbinati a un token vecchio o mancante.
+   *
+   * @param replaceToken se `true` (QR pairing), un [token] nullo o vuoto rimuove l'eventuale token
+   *   precedente; se `false` (form manuale), un [token] vuoto lascia il token esistente.
+   */
+  suspend fun saveEndpointConfig(
+    url: String,
+    remoteUrl: String,
+    name: String,
+    model: String,
+    token: String?,
+    replaceToken: Boolean = false,
+    preferredProvider: TranscriptionProviderId? = null,
+  ) {
+    val trimmedToken = token?.trim()
+    edit { prefs ->
+      val shouldWriteToken = replaceToken || !trimmedToken.isNullOrEmpty()
+      val encrypted = if (!trimmedToken.isNullOrEmpty()) withContext(Dispatchers.IO) { cipher.encrypt(trimmedToken) } else null
+      val beforeToken = if (shouldWriteToken) {
+        prefs[EndpointTokenBlob]?.let { blob ->
+          try {
+            withContext(Dispatchers.IO) { cipher.decrypt(blob) }
+          } catch (_: VaultException) {
+            null
+          }
+        }.orEmpty()
+      } else {
+        ""
+      }
+      var changed = prefs.setIfChanged(EndpointUrl, url.trim().trimEnd('/')) or
+        prefs.setIfChanged(EndpointRemoteUrl, remoteUrl.trim().trimEnd('/')) or
+        prefs.setIfChanged(EndpointName, name.trim()) or
+        prefs.setIfChanged(EndpointModel, model.trim())
+      if (shouldWriteToken) {
+        if (encrypted == null) prefs.remove(EndpointTokenBlob) else prefs[EndpointTokenBlob] = encrypted
+        if (beforeToken != trimmedToken.orEmpty()) changed = true
+      }
+      if (preferredProvider != null) prefs[PreferredProvider] = preferredProvider.id
+      if (changed) touchEndpoint(prefs)
+    }
   }
 
   // --- Trascrizione, coda e archivio -------------------------------------------------------------
@@ -609,7 +726,7 @@ class PampaSettingsStore(
     if (next.isEmpty()) remove(key) else this[key] = next
   }
 
-  private suspend fun edit(block: (MutablePreferences) -> Unit) {
+  private suspend fun edit(block: suspend (MutablePreferences) -> Unit) {
     store.edit(block)
   }
 

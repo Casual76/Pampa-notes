@@ -42,7 +42,7 @@ fun CloudRecoveryReader(jobId: String, onDismiss: () -> Unit, viewModel: CloudRe
       }
     },
   ) {
-    SheetBody {
+    SheetBody(scrollable = false) {
       Text(stringResource(R.string.cloud_recovery_intro), style = MaterialTheme.typography.bodyMedium)
       val value = recovery
       if (value == null) {

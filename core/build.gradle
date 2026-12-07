@@ -51,6 +51,7 @@ ksp {
 dependencies {
   api project(':engine-foundation')
   api project(':engine-ai')
+  api project(':engine-vault')
 
   implementation libs.androidx.core.ktx
   implementation libs.kotlinx.coroutines.core

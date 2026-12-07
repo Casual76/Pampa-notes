@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.antigravity.fluidengine.vault.VaultException
 import dev.pampa.pampanotes.core.settings.EndpointLink
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
@@ -38,9 +39,9 @@ class MainViewModel @Inject constructor(
   private val binder: CompanionBinder,
 ) : ViewModel() {
 
-  /** Il tema. Parte dai default compilati: un fotogramma con l'accento giusto vale piu' di uno vuoto. */
+  /** Il tema: parte dall'ultimo valore noto su disco (F8.72) per evitare lampi al primo fotogramma. */
   val engineSettings: StateFlow<EngineSettings> = engineSettingsStore.settings
-    .stateIn(viewModelScope, SharingStarted.Eagerly, EngineSettings())
+    .stateIn(viewModelScope, SharingStarted.Eagerly, engineSettingsStore.lastKnown() ?: EngineSettings())
 
   val settings: StateFlow<PampaSettings> = settingsStore.settings
     .stateIn(viewModelScope, SharingStarted.Eagerly, PampaSettings())
@@ -120,42 +121,54 @@ class MainViewModel @Inject constructor(
     val pending = _pendingLink.value ?: return
     _pendingLink.value = null
     viewModelScope.launch {
-      when (pending) {
-        is PendingLink.Sync -> {
-          val link = pending.link
-          settingsStore.setSyncServerUrl(link.url)
-          link.token?.let { settingsStore.setSyncToken(it) }
-          link.name?.let { settingsStore.setSyncDeviceName(it) }
-          // Con un codice il link dice tutto quello che serve: confermarlo e poi dover trovare
-          // l'interruttore da soli era un collegamento che non collegava niente.
-          if (!link.token.isNullOrBlank()) {
-            settingsStore.setSyncEnabled(true)
-            scheduler.setPeriodicSync(true)
-            scheduler.syncNow(force = true)
+      try {
+        when (pending) {
+          is PendingLink.Sync -> {
+            val link = pending.link
+            val enableSync = !link.token.isNullOrBlank()
+            settingsStore.saveSyncConfig(
+              url = link.url,
+              token = link.token,
+              deviceName = link.name,
+              enable = if (enableSync) true else null,
+            )
+            // Con un codice il link dice tutto quello che serve: confermarlo e poi dover trovare
+            // l'interruttore da soli era un collegamento che non collegava niente.
+            if (enableSync) {
+              scheduler.setPeriodicSync(true)
+              scheduler.syncNow(force = true)
+            }
+            _linkApplied.emit(IntentOutcome.SyncLinked(link.url))
           }
-          _linkApplied.emit(IntentOutcome.SyncLinked(link.url))
-        }
-        is PendingLink.Endpoint -> {
-          val link = pending.link
-          // Il modello resta quello che c'era: il QR dice dove sta il server, non quale modello usare.
-          settingsStore.setEndpoint(link.url, name = "", model = settings.value.endpointModel)
-          settingsStore.setEndpointRemoteUrl(link.remoteUrl.orEmpty())
-          // Anche quando e' nullo: il QR e' la verita' su quel server, e un token vecchio rimasto
-          // dentro farebbe rispondere 401 a un server che non ne vuole.
-          settingsStore.setEndpointToken(link.token)
-          settingsStore.setPreferredProvider(TranscriptionProviderId.CUSTOM)
-          // Un computer appena installato non e' di nessuno, e il suo QR porta il codice per
-          // diventare di questo account: senza, risponderebbe 401 al biglietto a ogni lezione.
-          // Qualche secondo al massimo (il companion chiede all'indice), poi la scheda lo dice.
-          val bound = link.bindCode?.let { code ->
-            withTimeoutOrNull(BIND_TIMEOUT_MS) { binder.bind(listOfNotNull(link.url, link.remoteUrl), code) }
-              ?: CompanionBindResult.Unreachable("tempo scaduto")
+          is PendingLink.Endpoint -> {
+            val link = pending.link
+            // Il modello resta quello che c'era: il QR dice dove sta il server, non quale modello usare.
+            // Anche quando il token e' nullo: il QR e' la verita' su quel server, e un token vecchio
+            // rimasto dentro farebbe rispondere 401 a un server che non ne vuole.
+            settingsStore.saveEndpointConfig(
+              url = link.url,
+              remoteUrl = link.remoteUrl.orEmpty(),
+              name = "",
+              model = settings.value.endpointModel,
+              token = link.token,
+              replaceToken = true,
+              preferredProvider = TranscriptionProviderId.CUSTOM,
+            )
+            // Un computer appena installato non e' di nessuno, e il suo QR porta il codice per
+            // diventare di questo account: senza, risponderebbe 401 al biglietto a ogni lezione.
+            // Qualche secondo al massimo (il companion chiede all'indice), poi la scheda lo dice.
+            val bound = link.bindCode?.let { code ->
+              withTimeoutOrNull(BIND_TIMEOUT_MS) { binder.bind(listOfNotNull(link.url, link.remoteUrl), code) }
+                ?: CompanionBindResult.Unreachable("tempo scaduto")
+            }
+            // Sono i setter di chi scrive a mano: il computer e' sporco, e sale all'account adesso,
+            // cosi' gli altri dispositivi lo trovano ricollegato senza rifare il QR.
+            if (settings.value.syncEnabled) scheduler.syncNow()
+            _linkApplied.emit(IntentOutcome.EndpointLinked(link.url, bound))
           }
-          // Sono i setter di chi scrive a mano: il computer e' sporco, e sale all'account adesso,
-          // cosi' gli altri dispositivi lo trovano ricollegato senza rifare il QR.
-          if (settings.value.syncEnabled) scheduler.syncNow()
-          _linkApplied.emit(IntentOutcome.EndpointLinked(link.url, bound))
         }
+      } catch (_: VaultException) {
+        _linkApplied.emit(IntentOutcome.LinkFailed)
       }
     }
   }
@@ -232,6 +245,9 @@ sealed interface IntentOutcome {
 
   /** Il link dell'indice in cloud, confermato: si apre la pagina Sincronizzazione. */
   data class SyncLinked(val url: String) : IntentOutcome
+
+  /** Il salvataggio sicuro del token nel link e' fallito: la configurazione precedente resta intatta. */
+  data object LinkFailed : IntentOutcome
 
   /** Niente di nostro: si lascia alla navigazione, che magari ci riconosce una rotta. */
   data object None : IntentOutcome

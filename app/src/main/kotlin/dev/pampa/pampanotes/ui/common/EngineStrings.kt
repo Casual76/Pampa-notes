@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearanceStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidSearchLabels
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateStrings
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.pampa.pampanotes.R
 
 /**
@@ -20,8 +21,9 @@ import dev.pampa.pampanotes.R
 @Composable
 fun rememberAppearanceStrings(): FluidAppearanceStrings {
   val resources = LocalContext.current.resources
-  return remember(resources) {
-    FluidAppearanceStrings(
+  val language = fluidLanguage()
+  return remember(resources, language) {
+    FluidAppearanceStrings.of(language).copy(
       title = resources.getString(R.string.settings_section_appearance),
       themeSystem = resources.getString(R.string.theme_system),
       themeSystemDetail = resources.getString(R.string.appearance_theme_system_detail),
@@ -42,8 +44,9 @@ fun rememberAppearanceStrings(): FluidAppearanceStrings {
 @Composable
 fun rememberUpdateStrings(): FluidUpdateStrings {
   val resources = LocalContext.current.resources
-  return remember(resources) {
-    FluidUpdateStrings(
+  val language = fluidLanguage()
+  return remember(resources, language) {
+    FluidUpdateStrings.of(language).copy(
       promptTitle = { resources.getString(R.string.update_card_title, it) },
       availableMessage = { size ->
         if (size != null) {
@@ -106,8 +109,9 @@ fun rememberUpdateStrings(): FluidUpdateStrings {
 @Composable
 fun rememberSearchLabels(): FluidSearchLabels {
   val resources = LocalContext.current.resources
-  return remember(resources) {
-    FluidSearchLabels(
+  val language = fluidLanguage()
+  return remember(resources, language) {
+    FluidSearchLabels.of(language).copy(
       search = resources.getString(R.string.session_search),
       clear = resources.getString(R.string.session_search_clear),
       close = resources.getString(R.string.session_search_close),

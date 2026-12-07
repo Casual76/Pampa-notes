@@ -428,6 +428,7 @@
   <string name="error_parse">Risposta non riconosciuta dal servizio.</string>
   <string name="error_no_speech">Il servizio non ha riconosciuto parole in questa registrazione: forse è silenzio, o rumore.</string>
   <string name="error_unknown_model">Il modello scelto non esiste piu\u0300 sul servizio.</string>
+  <string name="error_vault_unavailable">Il portachiavi sicuro del dispositivo non risponde adesso: riprova tra un momento.</string>
   <string name="error_generic">Qualcosa e\u0300 andato storto.</string>
   <string name="error_provider_not_configured">Servizio non configurato: manca la chiave o l\'indirizzo.</string>
   <string name="error_no_audio">Questa sessione non ha registrazioni.</string>
@@ -895,6 +896,7 @@
   <string name="sync_footnote">Se lo stesso testo cambia su due dispositivi senza che si siano parlati, vince il più recente e l\u2019altro finisce in una nota «(conflitto)»: niente scritto a mano si perde.</string>
   <string name="sync_linked_title">Sincronizzazione collegata</string>
   <string name="sync_linked">%1$s. Accendi l’interruttore quando vuoi.</string>
+  <string name="link_save_failed_title">Collegamento non salvato</string>
   <string name="settings_model_auto">Automatico</string>
   <string name="settings_model_auto_detail">Il migliore fra quelli che Groq dichiara: %1$s</string>
   <string name="settings_models_missing">Verifica la chiave Groq in Servizi per vedere i modelli fra cui scegliere.</string>

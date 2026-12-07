@@ -32,6 +32,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.ui.cloudrelay.cloudRelaySection
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.nav.SettingsSection
 import dev.pampa.pampanotes.core.sync.SyncSizeFailures
 
@@ -124,16 +125,28 @@ fun SyncSectionRoute(
       FluidButton(
         text = stringResource(R.string.action_save),
         onClick = {
-          viewModel.setServerUrl(serverUrl)
-          if (token.isNotBlank()) viewModel.setToken(token)
-          viewModel.setDeviceName(deviceName)
-          token = ""
+          val submittedToken = token
+          viewModel.saveSettings(
+            serverUrl = serverUrl,
+            token = submittedToken.ifBlank { null },
+            deviceName = deviceName,
+            onSaved = { if (token == submittedToken) token = "" },
+          )
         },
         enabled = serverUrl.isNotBlank() && (token.isNotBlank() || state.hasToken || state.googleClientId.isNotBlank()),
         style = FluidButtonStyle.Tinted,
         fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
+    }
+    state.saveError?.let { code ->
+      item {
+        FluidInlineMessage(
+          title = stringResource(R.string.settings_section_sync),
+          message = jobErrorText(code, null),
+          tone = FluidTone.Danger,
+        )
+      }
     }
 
     item {

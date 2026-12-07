@@ -7,15 +7,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.antigravity.fluidengine.ai.keys.AiKeyStore
-import dev.antigravity.fluidengine.ai.keys.AiKeyVerifier
 import dev.antigravity.fluidengine.ai.keys.AiSettingsStore
-import dev.antigravity.fluidengine.ai.keys.ModelCatalogStore
 import dev.antigravity.fluidengine.ai.net.AiHttp
-import dev.antigravity.fluidengine.ai.provider.ProviderFactory
 import dev.pampa.pampanotes.core.files.AppFiles
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.transcription.TranscriptionHttp
-import java.io.File
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
 
@@ -88,25 +84,4 @@ object CoreModule {
   @Provides
   @Singleton
   fun aiSettingsStore(@ApplicationContext context: Context): AiSettingsStore = AiSettingsStore(context)
-
-  @Provides
-  @Singleton
-  fun modelCatalogStore(@ApplicationContext context: Context): ModelCatalogStore = ModelCatalogStore(File(context.filesDir, "ai/models"))
-
-  @Provides
-  @Singleton
-  fun providerFactory(http: AiHttp, keys: AiKeyStore, settings: AiSettingsStore, catalogs: ModelCatalogStore): ProviderFactory =
-    ProviderFactory(
-      http = http,
-      keys = keys,
-      settings = settings,
-      referer = "https://github.com/Casual76/Pampa-notes",
-      appTitle = "Pampa Notes",
-      catalogs = catalogs,
-    )
-
-  @Provides
-  @Singleton
-  fun aiKeyVerifier(keys: AiKeyStore, settings: AiSettingsStore, providers: ProviderFactory, catalogs: ModelCatalogStore): AiKeyVerifier =
-    AiKeyVerifier(keys, settings, providers, catalogs)
 }

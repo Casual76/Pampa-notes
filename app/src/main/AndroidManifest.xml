@@ -7,8 +7,6 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
-  <!-- engine-ai dichiara RECORD_AUDIO per la dettatura: questa app non registra, quindi lo toglie. -->
-  <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
 
   <!-- Per sapere se Tailscale c'e', aprirlo e chiedergli di accendersi (il promemoria fuori casa). -->
   <queries>

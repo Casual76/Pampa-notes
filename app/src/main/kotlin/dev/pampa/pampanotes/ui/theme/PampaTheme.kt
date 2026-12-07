@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.ui.theme
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
@@ -62,7 +63,7 @@ fun PampaTheme(
   val target = if (settings.accentMode == AccentMode.BRAND && subject != null) subjectAccent(subject.tone) else PampaNotesBrand
   FluidTheme(
     settings = settings,
-    brand = rememberAnimatedAccent(target),
+    brand = rememberAnimatedAccent(target, reducedMotion = settings.reducedMotion),
     presets = pampaAccentPresets,
     content = content,
   )
@@ -77,8 +78,9 @@ fun PampaTheme(
  * tertiary, e un'interpolazione fra due sistemi di poli non e' un colore in mezzo, e' rumore.
  */
 @Composable
-private fun rememberAnimatedAccent(target: AccentPreset): AccentPreset {
-  val light by animateColorAsState(target.light, FluidMotion.color(FluidMotion.DurationExpand), label = "pampaAccentLight")
-  val dark by animateColorAsState(target.dark, FluidMotion.color(FluidMotion.DurationExpand), label = "pampaAccentDark")
+private fun rememberAnimatedAccent(target: AccentPreset, reducedMotion: Boolean): AccentPreset {
+  val spec = if (reducedMotion) snap<Color>() else FluidMotion.color(FluidMotion.DurationExpand)
+  val light by animateColorAsState(target.light, spec, label = "pampaAccentLight")
+  val dark by animateColorAsState(target.dark, spec, label = "pampaAccentDark")
   return target.copy(light = light, dark = dark)
 }

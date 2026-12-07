@@ -22,11 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidVividColors
+import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 
@@ -117,14 +116,14 @@ fun folderIconOf(key: String?): ImageVector = FolderIcon.fromKey(key).icon
  */
 @Composable
 fun folderVividColors(tone: FluidTone): FluidVividColors {
-  val dark = isSystemInDarkTheme()
+  val dark = GlassDefaults.isDarkSurface()
   val (start, end) = when (tone) {
-    FluidTone.Primary -> if (dark) Color(0xFF9B5DE5) to Color(0xFF6D4AD6) else Color(0xFF8B3FD6) to Color(0xFF6236C4)
-    FluidTone.Info -> if (dark) Color(0xFF4F8DF5) to Color(0xFF3D63E0) else Color(0xFF2F6FE4) to Color(0xFF2448BE)
-    FluidTone.Success -> if (dark) Color(0xFF34C77B) to Color(0xFF1FA36B) else Color(0xFF0E8050) to Color(0xFF0A6640)
-    FluidTone.Warning -> if (dark) Color(0xFFF2A73B) to Color(0xFFDE7B2A) else Color(0xFFB05E0C) to Color(0xFF8F4A08)
-    FluidTone.Danger -> if (dark) Color(0xFFF4607E) to Color(0xFFD93F63) else Color(0xFFDC3A5E) to Color(0xFFB62549)
-    FluidTone.Neutral -> if (dark) Color(0xFF7C8A99) to Color(0xFF5C6875) else Color(0xFF5E6B78) to Color(0xFF44505C)
+    FluidTone.Primary -> if (dark) Color(0xFFC79BFF) to Color(0xFFB282F7) else Color(0xFF7D34C6) to Color(0xFF5B2BB5)
+    FluidTone.Info -> if (dark) Color(0xFF7AB2FF) to Color(0xFF6199F2) else Color(0xFF235BC4) to Color(0xFF1B3FA3)
+    FluidTone.Success -> if (dark) Color(0xFF4ED691) to Color(0xFF35B879) else Color(0xFF0B7045) to Color(0xFF085735)
+    FluidTone.Warning -> if (dark) Color(0xFFF5B552) to Color(0xFFE59638) else Color(0xFF984E08) to Color(0xFF7A3D05)
+    FluidTone.Danger -> if (dark) Color(0xFFFF8AA2) to Color(0xFFF06B88) else Color(0xFFB82748) to Color(0xFF941B38)
+    FluidTone.Neutral -> if (dark) Color(0xFFA8B5C4) to Color(0xFF8D9AA8) else Color(0xFF53606D) to Color(0xFF3E4954)
   }
   return FluidVividColors.from(start = start, end = end)
 }

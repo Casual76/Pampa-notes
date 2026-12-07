@@ -134,9 +134,19 @@ android {
     warning 'HighAppVersionCode'
   }
 
+  testOptions {
+    unitTests {
+      includeAndroidResources = true
+      all { test ->
+        test.maxHeapSize = '1024m'
+      }
+    }
+  }
+
   sourceSets {
     main.java.setSrcDirs(['src/main/kotlin'])
     test.java.setSrcDirs(['src/test/kotlin'])
+    testDebug.java.setSrcDirs(['src/testDebug/kotlin'])
     androidTest.java.setSrcDirs(['src/androidTest/kotlin'])
   }
 }
@@ -173,6 +183,10 @@ dependencies {
   testImplementation libs.mockk
   testImplementation libs.kotlinx.coroutines.test
   testImplementation libs.turbine
+  testDebugImplementation libs.robolectric
+  testDebugImplementation platform(libs.compose.bom)
+  testDebugImplementation libs.compose.ui.test.junit4
+  testDebugImplementation libs.androidx.test.ext.junit
   androidTestImplementation platform(libs.compose.bom)
   androidTestImplementation libs.androidx.test.ext.junit
   androidTestImplementation libs.androidx.test.runner

@@ -182,15 +182,21 @@ class RefinementService {
       "openai/gpt-oss-120b",
       "llama-3.3-70b-versatile",
       "openai/gpt-oss-20b",
+    )
+
+    val RETIRED_MODELS = setOf(
       "llama-3.1-8b-instant",
     )
 
+    fun isRetired(model: String): Boolean = RETIRED_MODELS.any { it.equals(model.trim(), ignoreCase = true) }
+
     /** Il primo modello disponibile fra quelli buoni, altrimenti il primo che c'e'. */
     fun pickModel(available: List<String>): String? {
+      val usable = available.filterNot(::isRetired)
       PREFERRED_MODELS.forEach { wanted ->
-        available.firstOrNull { it.equals(wanted, ignoreCase = true) }?.let { return it }
+        usable.firstOrNull { it.equals(wanted, ignoreCase = true) }?.let { return it }
       }
-      return available.firstOrNull { !it.contains("whisper", ignoreCase = true) }
+      return usable.firstOrNull { !it.contains("whisper", ignoreCase = true) }
     }
 
     /** Quante volte aspettare il limite prima di arrendersi: cinque attese coprono un minuto buono. */

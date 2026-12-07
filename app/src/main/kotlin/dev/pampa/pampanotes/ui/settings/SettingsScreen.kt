@@ -208,6 +208,7 @@ private fun PreferencesSectionRoute(
   viewModel: SettingsViewModel = hiltViewModel(),
 ) {
   val engine by viewModel.engineSettings.collectAsStateWithLifecycle()
+  val appearanceOrigin by viewModel.appearanceOrigin.collectAsStateWithLifecycle()
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val updates: UpdateViewModel = hiltViewModel()
   val update by updates.state.collectAsStateWithLifecycle()
@@ -312,10 +313,7 @@ private fun PreferencesSectionRoute(
           endpointToken = endpointToken,
           onEndpointTokenChange = { endpointToken = it },
           onTestEndpoint = {
-            viewModel.setEndpoint(endpointUrl, settings.endpointModel)
-            viewModel.setEndpointRemoteUrl(endpointRemoteUrl)
-            if (endpointToken.isNotBlank()) viewModel.setEndpointToken(endpointToken)
-            viewModel.testEndpoint(endpointUrl, endpointRemoteUrl)
+            viewModel.saveAndTestEndpoint(endpointUrl, endpointRemoteUrl, endpointToken)
           },
           onInstall = { onOpenSection(SettingsSection.INSTALL) },
         )
@@ -333,6 +331,7 @@ private fun PreferencesSectionRoute(
       SettingsSection.REFINEMENT -> refinementSection(settings = settings, services = services, viewModel = viewModel)
       SettingsSection.APPEARANCE -> appearanceSection(
         engine = engine,
+        appearanceOrigin = appearanceOrigin,
         strings = appearanceStrings,
         subjectNote = subjectNote,
         viewModel = viewModel,
@@ -1177,6 +1176,7 @@ private fun LazyListScope.exportSection(defaults: ExportOptions, viewModel: Sett
 
 private fun LazyListScope.appearanceSection(
   engine: EngineSettings,
+  appearanceOrigin: dev.antigravity.fluidengine.foundation.EngineAppearanceOrigin?,
   strings: FluidAppearanceStrings,
   subjectNote: String,
   viewModel: SettingsViewModel,
@@ -1187,11 +1187,13 @@ private fun LazyListScope.appearanceSection(
   // `pampaAccentPresets` non sono nel selettore (`presets = emptyList()`), e la materia vince solo con il marchio.
   fluidAppearanceSection(
     settings = engine,
-    onSettingsChange = viewModel::setEngineSettings,
+    onSettingsChange = { next -> viewModel.setEngineSettings(shown = engine, next = next) },
     brand = PampaNotesBrand,
     presets = emptyList(),
     strings = strings,
     footnote = subjectNote,
+    shared = appearanceOrigin,
+    onFollowShared = viewModel::followSharedAppearance,
   )
 }
 

@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidMarkdown
 import dev.antigravity.fluidengine.ui.fluid.FluidMarkdownDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidMarkdownOptions
 import dev.antigravity.fluidengine.ui.fluid.FluidMarkdownStrings
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.pampa.pampanotes.R
 
 /**
@@ -29,8 +30,9 @@ fun MarkdownText(
   modifier: Modifier = Modifier,
 ) {
   val resources = LocalContext.current.resources
-  val strings = remember(resources) {
-    FluidMarkdownStrings(
+  val language = fluidLanguage()
+  val strings = remember(resources, language) {
+    FluidMarkdownStrings.of(language).copy(
       codeLabel = resources.getString(R.string.markdown_code_label),
       copy = resources.getString(R.string.markdown_copy),
       copied = resources.getString(R.string.markdown_copied),

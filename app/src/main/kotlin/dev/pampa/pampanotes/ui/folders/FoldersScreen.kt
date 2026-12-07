@@ -296,7 +296,7 @@ private fun FolderTile(
       Text(
         text = tileSubtitle(row).let { if (onComputer != null) "$it · $onComputer" else it },
         style = MaterialTheme.typography.labelMedium,
-        color = colors.content.copy(alpha = 0.78f),
+        color = colors.content.copy(alpha = 0.86f),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )

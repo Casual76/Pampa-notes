@@ -50,18 +50,21 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
-import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidLabels
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidLabels
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidLanguage
 import dev.pampa.pampanotes.ui.nav.SettingsSection
 import kotlinx.coroutines.launch
 import dev.antigravity.fluidengine.ui.fluid.FluidPaneScaffold
@@ -122,8 +125,10 @@ fun MainApp(
 
   PampaTheme(settings = engineSettings, subject = subjects.current) {
     val chromeController = rememberFluidChromeController()
+    val english = booleanResource(R.bool.fluid_labels_english)
     CompositionLocalProvider(
-      LocalFluidLabels provides if (booleanResource(R.bool.fluid_labels_english)) FluidLabels.english() else FluidLabels(),
+      LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
+      LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
       LocalFluidNotificationHostState provides notificationHostState,
       LocalFluidGlassModalHostState provides glassModalHostState,
       LocalSubjectRegistry provides subjects,
@@ -230,6 +235,8 @@ private fun OnboardingLinks(
   val notifications = LocalFluidNotificationHostState.current
   val syncLinkedTitle = stringResource(R.string.sync_linked_title)
   val syncLinkedMessage = stringResource(R.string.sync_linked)
+  val linkFailedTitle = stringResource(R.string.link_save_failed_title)
+  val linkFailedMessage = stringResource(R.string.error_vault_unavailable)
   val endpointNotice = rememberEndpointLinkedNotice()
   LaunchedEffect(incomingIntents) {
     incomingIntents.collect { intent -> onLinkIntent(intent) }
@@ -243,6 +250,12 @@ private fun OnboardingLinks(
           title = syncLinkedTitle,
           message = syncLinkedMessage.format(outcome.url),
           tone = FluidNotificationTone.Success,
+        )
+        IntentOutcome.LinkFailed -> FluidNotification(
+          id = "link-failed",
+          title = linkFailedTitle,
+          message = linkFailedMessage,
+          tone = FluidNotificationTone.Error,
         )
         else -> return@collect
       }
@@ -259,7 +272,7 @@ private fun OnboardingLinks(
  * basta — con [syncPanes] che sposta la nota aperta nel pannello giusto.
  */
 @Composable
-private fun AppShell(
+internal fun AppShell(
   chromeController: FluidChromeController,
   incomingIntents: Flow<Intent>,
   onIntent: (Intent) -> IntentOutcome,
@@ -268,6 +281,15 @@ private fun AppShell(
   onPickIntoFolder: (String) -> Unit,
   onPickPersonal: () -> Unit,
   onPickerCancelled: () -> Unit,
+  listGraph: NavGraphBuilder.(PampaNavActions, NavHostController) -> Unit = { actions, nav ->
+    listDestinations(actions, nav)
+    // Su una pagina stretta il dettaglio sta qui, sopra chi lo ha aperto.
+    detailDestinations(actions, nav)
+  },
+  detailGraph: NavGraphBuilder.(PampaNavActions, NavHostController) -> Unit = { actions, nav ->
+    composable(Routes.DETAIL_EMPTY) { EmptyDetail() }
+    detailDestinations(actions, nav)
+  },
 ) {
   val listNav = rememberNavController()
   val detailNav = rememberNavController()
@@ -337,13 +359,15 @@ private fun AppShell(
     val endpointNotice = rememberEndpointLinkedNotice()
     val syncLinkedTitle = stringResource(R.string.sync_linked_title)
     val syncLinkedMessage = stringResource(R.string.sync_linked)
+    val linkFailedTitle = stringResource(R.string.link_save_failed_title)
+    val linkFailedMessage = stringResource(R.string.error_vault_unavailable)
     LaunchedEffect(listNav, incomingIntents) {
       incomingIntents.collect { intent ->
         // Prima la condivisione, poi i deep link: un intent di SEND non e' un link e non ha una rotta.
         when (onIntent(intent)) {
           IntentOutcome.Import -> actions.openImport()
           // La conferma la mostra la radice; quello che segue a «Collega» arriva da `linkApplied`.
-          IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked -> Unit
+          IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked, IntentOutcome.LinkFailed -> Unit
           IntentOutcome.None -> listNav.handleDeepLink(intent)
         }
       }
@@ -366,6 +390,18 @@ private fun AppShell(
                   title = syncLinkedTitle,
                   message = syncLinkedMessage.format(outcome.url),
                   tone = FluidNotificationTone.Success,
+                ),
+              )
+            }
+          }
+          IntentOutcome.LinkFailed -> {
+            launch {
+              notifications?.show(
+                FluidNotification(
+                  id = "link-failed",
+                  title = linkFailedTitle,
+                  message = linkFailedMessage,
+                  tone = FluidNotificationTone.Error,
                 ),
               )
             }
@@ -394,9 +430,8 @@ private fun AppShell(
       FluidTabItem(Routes.MORE, stringResource(R.string.tab_more), Icons.Rounded.MoreHoriz),
     )
 
-    // La policy avvolge tutta la shell: anche la chrome in cima e' movimento, non solo il contenuto.
-    FluidMotionPolicyProvider {
-      TabBarScaffold(
+    // La policy del movimento e' gia' fornita da PampaTheme/FluidTheme (incluso settings.reducedMotion).
+    TabBarScaffold(
         items = tabItems,
         selectedRoute = lastTab.route,
         hasTabBar = hasTabBar,
@@ -453,9 +488,7 @@ private fun AppShell(
               state = listPages,
               pageColor = pageColor,
             ) {
-              listDestinations(actions, listNav)
-              // Su una pagina stretta il dettaglio sta qui, sopra chi lo ha aperto.
-              detailDestinations(actions, listNav)
+              listGraph(actions, listNav)
             }
           },
           detail = {
@@ -465,14 +498,12 @@ private fun AppShell(
               modifier = Modifier.fillMaxSize(),
               pageColor = pageColor,
             ) {
-              composable(Routes.DETAIL_EMPTY) { EmptyDetail() }
-              detailDestinations(actions, detailNav)
+              detailGraph(actions, detailNav)
             }
           },
         )
         }
       }
-    }
   }
 }
 

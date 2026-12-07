@@ -106,26 +106,48 @@ fun OnboardingRoute(
   var editingEndpoint by rememberSaveable { mutableStateOf(false) }
   val endpointFromAccount = settings.endpointFromAccount && settings.hasEndpoint && !editingEndpoint
 
+  var savingStep by remember { mutableStateOf(false) }
+
   // Quello che e' scritto nei campi vale anche senza «Prova»: andare avanti e' gia' un «si', questo».
-  val leaveStep = {
-    if (step == OnboardingStep.PROVIDER && !endpointFromAccount &&
+  // Aspetta il salvataggio atomico dell'endpoint prima di svuotare la bozza o cambiare passo, cosi'
+  // un errore del portachiavi resta visibile qui senza perdere il codice scritto.
+  val leaveStepAndThen: (() -> Unit) -> Unit = { proceed ->
+    val saveOtherKeys = {
+      if (step == OnboardingStep.PROVIDER && mistralKey.isNotBlank()) {
+        viewModel.saveMistralKey(mistralKey)
+        mistralKey = ""
+      }
+      if (step == OnboardingStep.PROVIDER && openRouterKey.isNotBlank()) {
+        viewModel.saveOpenRouterKey(openRouterKey)
+        openRouterKey = ""
+      }
+      // Anche la chiave di Groq: incollata e lasciata li', andava persa, e la prima lezione falliva.
+      if (step == OnboardingStep.PROVIDER && groqKey.isNotBlank()) {
+        viewModel.saveGroqKey(groqKey)
+        groqKey = ""
+      }
+    }
+    if (step == OnboardingStep.PROVIDER && settings.preferredProvider == TranscriptionProviderId.CUSTOM && !endpointFromAccount &&
       (endpointUrl != settings.endpointUrl || endpointRemoteUrl != settings.endpointRemoteUrl || endpointToken.isNotBlank())
     ) {
-      viewModel.saveEndpoint(endpointUrl, endpointRemoteUrl, endpointToken)
-      endpointToken = ""
-    }
-    if (step == OnboardingStep.PROVIDER && mistralKey.isNotBlank()) {
-      viewModel.saveMistralKey(mistralKey)
-      mistralKey = ""
-    }
-    if (step == OnboardingStep.PROVIDER && openRouterKey.isNotBlank()) {
-      viewModel.saveOpenRouterKey(openRouterKey)
-      openRouterKey = ""
-    }
-    // Anche la chiave di Groq: incollata e lasciata li', andava persa, e la prima lezione falliva.
-    if (step == OnboardingStep.PROVIDER && groqKey.isNotBlank()) {
-      viewModel.saveGroqKey(groqKey)
-      groqKey = ""
+      val submittedUrl = endpointUrl
+      val submittedRemoteUrl = endpointRemoteUrl
+      val submittedToken = endpointToken
+      savingStep = true
+      viewModel.saveEndpoint(submittedUrl, submittedRemoteUrl, submittedToken) { saved ->
+        savingStep = false
+        val draftUnchanged = endpointUrl == submittedUrl &&
+          endpointRemoteUrl == submittedRemoteUrl &&
+          endpointToken == submittedToken
+        if (saved && draftUnchanged) {
+          endpointToken = ""
+          saveOtherKeys()
+          proceed()
+        }
+      }
+    } else {
+      saveOtherKeys()
+      proceed()
     }
   }
 
@@ -168,8 +190,7 @@ fun OnboardingRoute(
 
   val last = steps.lastIndex
   val goBack: () -> Unit = {
-    leaveStep()
-    index -= 1
+    if (!savingStep) leaveStepAndThen { index -= 1 }
   }
   // Il tasto indietro del sistema fa quello che fa la freccia: un passo indietro. Al benvenuto
   // lascia fare al sistema, che chiude l'app.
@@ -198,8 +219,7 @@ fun OnboardingRoute(
             .takeIf { endpointFromAccount },
           onChangeComputer = { editingEndpoint = true },
           onInstall = {
-            leaveStep()
-            showInstall = true
+            if (!savingStep) leaveStepAndThen { showInstall = true }
           },
           services = services,
           groqKey = groqKey,
@@ -215,10 +235,7 @@ fun OnboardingRoute(
           endpointToken = endpointToken,
           onEndpointTokenChange = { endpointToken = it },
           onTestEndpoint = {
-            viewModel.setEndpoint(endpointUrl, settings.endpointModel)
-            viewModel.setEndpointRemoteUrl(endpointRemoteUrl)
-            if (endpointToken.isNotBlank()) viewModel.setEndpointToken(endpointToken)
-            viewModel.testEndpoint(endpointUrl, endpointRemoteUrl)
+            viewModel.saveAndTestEndpoint(endpointUrl, endpointRemoteUrl, endpointToken)
           },
         )
 
@@ -245,12 +262,12 @@ fun OnboardingRoute(
       FluidButton(
         text = stringResource(if (index == last) R.string.onboarding_start else R.string.onboarding_next),
         onClick = {
-          leaveStep()
-          if (index == last) onDone() else index++
+          leaveStepAndThen { if (index == last) onDone() else index++ }
         },
         // Mentre l'accesso lavora si aspetta: andare avanti a meta' vorrebbe dire arrivare a «Chi
         // trascrive» un attimo prima che il computer dell'account ci arrivi.
-        enabled = !account.busy,
+        enabled = !account.busy && !savingStep,
+        loading = savingStep,
         fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -260,9 +277,9 @@ fun OnboardingRoute(
         FluidButton(
           text = stringResource(R.string.onboarding_skip),
           onClick = {
-            leaveStep()
-            onDone()
+            leaveStepAndThen { onDone() }
           },
+          enabled = !savingStep,
           style = FluidButtonStyle.Plain,
           fillWidth = true,
           modifier = Modifier.fillMaxWidth(),

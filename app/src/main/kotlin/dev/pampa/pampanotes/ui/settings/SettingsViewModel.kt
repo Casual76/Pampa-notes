@@ -9,6 +9,7 @@ import dev.antigravity.fluidengine.ai.provider.ProviderId
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.antigravity.fluidengine.vault.VaultException
 import dev.pampa.pampanotes.core.export.ExportOptions
 import dev.pampa.pampanotes.core.export.ExportOptionsCodec
 import dev.pampa.pampanotes.core.refinement.RefinementService
@@ -120,7 +121,11 @@ class SettingsViewModel @Inject constructor(
   }
 
   val engineSettings: StateFlow<EngineSettings> = engineSettingsStore.settings
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EngineSettings())
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), engineSettingsStore.lastKnown() ?: EngineSettings())
+
+  val appearanceOrigin: StateFlow<dev.antigravity.fluidengine.foundation.EngineAppearanceOrigin?> =
+    engineSettingsStore.appearanceOrigin
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
   val settings: StateFlow<PampaSettings> = settingsStore.settings
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PampaSettings())
@@ -159,7 +164,11 @@ class SettingsViewModel @Inject constructor(
    * accento (marchio o colori di sistema) e vibrazione, con le regole fra loro (`FluidAppearance`) che
    * qui non si riscrivono. Le preferenze salvate non cambiano formato.
    */
-  fun setEngineSettings(next: EngineSettings) = viewModelScope.launch { engineSettingsStore.update { next } }
+  fun setEngineSettings(shown: EngineSettings, next: EngineSettings) = viewModelScope.launch {
+    engineSettingsStore.updateFromApp(shown, next)
+  }
+
+  fun followSharedAppearance() = viewModelScope.launch { engineSettingsStore.followShared() }
 
   // --- Groq ---
   /**
@@ -173,28 +182,31 @@ class SettingsViewModel @Inject constructor(
     groqLoad?.cancel()
     groqLoad = viewModelScope.launch {
       _services.update { it.copy(groqCheck = CheckState.Running) }
-      val previousKey = keys.key(ProviderId.GROQ)
-      keys.set(ProviderId.GROQ, key)
-      if (previousKey != key.trim() && transcription.queuedCount("groq") > 0) scheduler.wake("groq")
       try {
-          val stored = keys.key(ProviderId.GROQ) ?: throw TranscriptionError.Unauthorized("Missing Groq key")
-          val whisper = cloudSetup.groq(stored)
-          // Il default dell'engine e' whisper-large-v3; qui vogliamo il turbo, che costa meno
-          // secondi di quota a parita' di risultato su una lezione.
-          val picked = settingsStore.current().groqTranscriptionModel
-          keys.markVerified(ProviderId.GROQ, System.currentTimeMillis())
-          if (picked !in whisper) {
-            _services.update { it.copy(groqModels = whisper, groqCheck = CheckState.Failed("unknown_model")) }
-            return@launch
-          }
-          aiSettings.setSttModel(ProviderId.GROQ, picked)
-          _services.update {
-            // Il modello *scelto*, non il primo dell'elenco: e' quello che verra' usato davvero, e
-            // mostrarne un altro fa credere che la preferenza non sia stata applicata.
-            it.copy(groqModels = whisper, groqCheck = CheckState.Ok(picked.orEmpty()))
-          }
-      } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-      catch (error: Exception) {
+        val previousKey = keys.key(ProviderId.GROQ)
+        keys.set(ProviderId.GROQ, key)
+        if (previousKey != key.trim() && transcription.queuedCount("groq") > 0) scheduler.wake("groq")
+        val stored = keys.key(ProviderId.GROQ) ?: throw TranscriptionError.Unauthorized("Missing Groq key")
+        val whisper = cloudSetup.groq(stored)
+        // Il default dell'engine e' whisper-large-v3; qui vogliamo il turbo, che costa meno
+        // secondi di quota a parita' di risultato su una lezione.
+        val picked = settingsStore.current().groqTranscriptionModel
+        keys.markVerified(ProviderId.GROQ, System.currentTimeMillis())
+        if (picked !in whisper) {
+          _services.update { it.copy(groqModels = whisper, groqCheck = CheckState.Failed("unknown_model")) }
+          return@launch
+        }
+        aiSettings.setSttModel(ProviderId.GROQ, picked)
+        _services.update {
+          // Il modello *scelto*, non il primo dell'elenco: e' quello che verra' usato davvero, e
+          // mostrarne un altro fa credere che la preferenza non sia stata applicata.
+          it.copy(groqModels = whisper, groqCheck = CheckState.Ok(picked.orEmpty()))
+        }
+      } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+      } catch (_: VaultException) {
+        _services.update { it.copy(groqCheck = CheckState.Failed("vault_unavailable")) }
+      } catch (error: Exception) {
         _services.update { it.copy(groqCheck = CheckState.Failed(TranscriptionError.from(error).code)) }
       }
     }
@@ -220,6 +232,8 @@ class SettingsViewModel @Inject constructor(
         keys.set(ProviderId.OPENROUTER, key)
         if (previousKey != key.trim() && transcription.queuedCount("openrouter") > 0) scheduler.wake("openrouter")
         fetchOpenRouterModels()
+      } catch (_: VaultException) {
+        _services.update { it.copy(openRouterCheck = CheckState.Failed("vault_unavailable")) }
       } catch (error: Exception) {
         if (error is kotlinx.coroutines.CancellationException) throw error
         _services.update { it.copy(openRouterCheck = CheckState.Failed(TranscriptionError.from(error).code)) }
@@ -241,7 +255,16 @@ class SettingsViewModel @Inject constructor(
   }
 
   private suspend fun fetchOpenRouterModels() {
-    val key = keys.key(ProviderId.OPENROUTER) ?: throw TranscriptionError.Unauthorized("Missing OpenRouter key")
+    val key = keys.key(ProviderId.OPENROUTER)
+    if (key == null) {
+      // Se la chiave risulta ancora presente nello stato, AiKeyStore.key() l'ha conservata per un
+      // errore passeggero del Keystore (Unavailable / NeedsAuthentication), non per chiave assente.
+      if (keys.currentStates()[ProviderId.OPENROUTER]?.present == true) {
+        _services.update { it.copy(openRouterCheck = CheckState.Failed("vault_unavailable")) }
+        return
+      }
+      throw TranscriptionError.Unauthorized("Missing OpenRouter key")
+    }
     val models = cloudSetup.openRouter(key)
     if (models.isEmpty()) throw TranscriptionError.UnknownModel("", "No transcription models")
     keys.markVerified(ProviderId.OPENROUTER, System.currentTimeMillis())
@@ -279,6 +302,7 @@ class SettingsViewModel @Inject constructor(
         val health = cloudSetup.mistral(stored)
         _services.update { it.copy(mistralCheck = CheckState.Ok(modelCount = health.models.size)) }
       } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+      catch (_: VaultException) { _services.update { it.copy(mistralCheck = CheckState.Failed("vault_unavailable")) } }
       catch (error: Exception) { _services.update { it.copy(mistralCheck = CheckState.Failed(TranscriptionError.from(error).code)) } }
     }
   }
@@ -303,12 +327,47 @@ class SettingsViewModel @Inject constructor(
    * I tre campi del computer come li ha lasciati chi li ha scritti, in un colpo solo: dal primo
    * avvio quando si va avanti senza aver premuto «Prova». Un token vuoto lascia quello di prima.
    */
-  fun saveEndpoint(url: String, remoteUrl: String, token: String) = viewModelScope.launch {
+  fun saveEndpoint(
+    url: String,
+    remoteUrl: String,
+    token: String,
+    onResult: (Boolean) -> Unit = {},
+  ) = viewModelScope.launch {
     val current = settingsStore.current()
-    settingsStore.setEndpoint(url, name = current.endpointName, model = current.endpointModel)
-    settingsStore.setEndpointRemoteUrl(remoteUrl)
-    if (token.isNotBlank()) settingsStore.setEndpointToken(token)
-    shareEndpointWithAccount()
+    try {
+      settingsStore.saveEndpointConfig(
+        url = url,
+        remoteUrl = remoteUrl,
+        name = current.endpointName,
+        model = current.endpointModel,
+        token = token.takeIf { it.isNotBlank() },
+        replaceToken = false,
+      )
+      shareEndpointWithAccount()
+      onResult(true)
+    } catch (_: VaultException) {
+      _services.update { it.copy(endpointCheck = CheckState.Failed("vault_unavailable")) }
+      onResult(false)
+    }
+  }
+
+  /** Salva atomicamente indirizzi + token eventuale e solo se il salvataggio riesce lancia la verifica. */
+  fun saveAndTestEndpoint(url: String, remoteUrl: String, token: String) = viewModelScope.launch {
+    val current = settingsStore.current()
+    try {
+      settingsStore.saveEndpointConfig(
+        url = url,
+        remoteUrl = remoteUrl,
+        name = current.endpointName,
+        model = current.endpointModel,
+        token = token.takeIf { it.isNotBlank() },
+        replaceToken = false,
+      )
+    } catch (_: VaultException) {
+      _services.update { it.copy(endpointCheck = CheckState.Failed("vault_unavailable")) }
+      return@launch
+    }
+    testEndpoint(url, remoteUrl)
   }
 
   /**
@@ -321,7 +380,13 @@ class SettingsViewModel @Inject constructor(
     if (settings.syncEnabled && settings.endpointDirty) scheduler.syncNow()
   }
 
-  fun setEndpointToken(token: String?) = viewModelScope.launch { settingsStore.setEndpointToken(token) }
+  fun setEndpointToken(token: String?) = viewModelScope.launch {
+    try {
+      settingsStore.setEndpointToken(token)
+    } catch (_: VaultException) {
+      _services.update { it.copy(endpointCheck = CheckState.Failed("vault_unavailable")) }
+    }
+  }
   fun setEndpointRemoteUrl(url: String) = viewModelScope.launch { settingsStore.setEndpointRemoteUrl(url) }
 
   /**
@@ -415,7 +480,11 @@ class SettingsViewModel @Inject constructor(
       try {
         val body = http.getJson("${GroqWhisperProvider.BASE_URL}/models", mapOf("Authorization" to "Bearer $key"))
         val chat = dev.pampa.pampanotes.core.transcription.VerboseJson.parseModels(body)
-          .filterNot { it.contains("whisper", ignoreCase = true) || it.contains("tts", ignoreCase = true) }
+          .filterNot {
+            it.contains("whisper", ignoreCase = true) ||
+              it.contains("tts", ignoreCase = true) ||
+              RefinementService.isRetired(it)
+          }
         _services.update { it.copy(refinementModels = chat, refinementAuto = RefinementService.pickModel(chat)) }
       } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
       catch (error: Exception) { _services.update { it.copy(groqCheck = CheckState.Failed(TranscriptionError.from(error).code)) } }

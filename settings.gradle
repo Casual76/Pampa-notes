@@ -29,6 +29,7 @@ if (engineDir.exists()) {
    'engine-net',
    'engine-config',
    'engine-update',
+   'engine-vault',
    'engine-ai'
   ].each { name ->
     include ":$name"

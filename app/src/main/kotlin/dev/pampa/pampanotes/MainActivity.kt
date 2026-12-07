@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -33,6 +34,13 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    if (Build.VERSION.SDK_INT >= 29) {
+      window.isNavigationBarContrastEnforced = false
+      // Activity 1.13 riapplica il velo di contrasto al cambio di configurazione quando l'Activity lo gestisce da se' (F6B.12).
+      addOnConfigurationChangedListener {
+        window.decorView.post { window.isNavigationBarContrastEnforced = false }
+      }
+    }
     setContent {
       MainApp(incomingIntents = incomingIntents)
     }

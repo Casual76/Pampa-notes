@@ -4,7 +4,10 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.antigravity.fluidengine.ai.keys.AiKeyStore
 import dev.antigravity.fluidengine.ai.keys.KeystoreCipher
+import dev.antigravity.fluidengine.ai.keys.SecretCipher
 import dev.antigravity.fluidengine.ai.provider.ProviderId
+import dev.antigravity.fluidengine.vault.VaultException
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -13,15 +16,28 @@ import kotlinx.coroutines.withContext
 
 /** Mistral is an app STT service, not an engine assistant provider. No engine enum extension. */
 @Singleton
-class CloudCredentials @Inject constructor(@ApplicationContext context: Context, private val keys: AiKeyStore) {
-  private val file = java.io.File(context.noBackupFilesDir, "cloud-transcription/mistral.key")
-  private val cipher = KeystoreCipher(alias = "pampa_notes_mistral_transcription")
+class CloudCredentials internal constructor(
+  private val file: File,
+  private val cipher: SecretCipher,
+  private val keys: AiKeyStore,
+) {
+  @Inject constructor(@ApplicationContext context: Context, keys: AiKeyStore) : this(
+    file = File(context.noBackupFilesDir, "cloud-transcription/mistral.key"),
+    cipher = KeystoreCipher(alias = "pampa_notes_mistral_transcription"),
+    keys = keys,
+  )
+
   val changes = MutableStateFlow(0L)
   suspend fun key(provider: String): String? = when (provider) {
     "groq" -> keys.key(ProviderId.GROQ)
     "openrouter" -> keys.key(ProviderId.OPENROUTER)
     "mistral" -> withContext(Dispatchers.IO) { synchronized(this@CloudCredentials) {
-      if (file.exists()) cipher.decrypt(file.readText()) else null
+      if (!file.exists()) return@synchronized null
+      try {
+        cipher.decrypt(file.readText())
+      } catch (_: VaultException) {
+        null
+      }
     } }
     else -> null
   }?.takeIf(String::isNotBlank)

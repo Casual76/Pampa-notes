@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.antigravity.fluidengine.vault.VaultException
 import dev.pampa.pampanotes.core.db.SyncDao
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.sync.SyncRepository
@@ -37,6 +38,7 @@ data class SyncUiState(
   val defaultServerUrl: String = BuildConfig.DEFAULT_SYNC_URL,
   val authBusy: Boolean = false,
   val authError: String? = null,
+  val saveError: String? = null,
   val lastSyncAt: Long = 0L,
   val lastSyncError: String = "",
   /** Le modifiche locali che aspettano di salire. */
@@ -105,8 +107,30 @@ class SyncViewModel @Inject constructor(
   }
 
   fun setServerUrl(url: String) = viewModelScope.launch { settingsStore.setSyncServerUrl(url) }
-  fun setToken(token: String) = viewModelScope.launch { settingsStore.setSyncToken(token) }
+  fun setToken(token: String) = viewModelScope.launch {
+    _uiState.update { it.copy(saveError = null) }
+    try {
+      settingsStore.setSyncToken(token)
+    } catch (_: VaultException) {
+      _uiState.update { it.copy(saveError = "vault_unavailable") }
+    }
+  }
   fun setDeviceName(name: String) = viewModelScope.launch { settingsStore.setSyncDeviceName(name) }
+
+  /** Salva atomicamente indirizzo, codice eventuale e nome del dispositivo, segnalando eventuali errori del Keystore. */
+  fun saveSettings(serverUrl: String, token: String?, deviceName: String, onSaved: () -> Unit = {}) = viewModelScope.launch {
+    _uiState.update { it.copy(saveError = null) }
+    try {
+      settingsStore.saveSyncConfig(
+        url = serverUrl,
+        token = token?.takeIf { it.isNotBlank() },
+        deviceName = deviceName,
+      )
+      onSaved()
+    } catch (_: VaultException) {
+      _uiState.update { it.copy(saveError = "vault_unavailable") }
+    }
+  }
 
   fun setEnabled(enabled: Boolean) {
     viewModelScope.launch {

@@ -56,8 +56,12 @@ class RefinementRepository @Inject constructor(
 
   /** Il modello salvato, altrimenti il migliore fra quelli che il servizio dichiara. */
   suspend fun resolveModel(provider: ChatProvider, settings: PampaSettings): String? {
-    settings.refinementModel.takeIf { it.isNotBlank() }?.let { return it }
-    val available = runCatching { provider.listModels().chat.map { it.id } }.getOrDefault(emptyList())
+    settings.refinementModel
+      .takeIf { it.isNotBlank() && !RefinementService.isRetired(it) }
+      ?.let { return it }
+    val available = runCatching { provider.listModels().chat.map { it.id } }
+      .getOrDefault(emptyList())
+      .filterNot(RefinementService::isRetired)
     return RefinementService.pickModel(available)
   }
 
