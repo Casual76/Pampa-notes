@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.ui.cloudcost
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,7 +56,7 @@ fun CloudCostsSheet(
   var jobOn by remember(saved) { mutableStateOf(saved.perJobUsd != null) }
   var jobLimit by remember(saved) { mutableStateOf(saved.perJobUsd.orEmpty()) }
   var unknown by remember(saved) { mutableStateOf(saved.unknownAction) }
-  var advanced by remember { mutableStateOf(false) }
+  val advanced = rememberFluidDisclosureState()
   var reset by remember { mutableStateOf(false) }
   val provider = state.settings.transcriptionProvider.id
   val model = when (provider) {
@@ -73,7 +75,7 @@ fun CloudCostsSheet(
     jobLimit = saved.perJobUsd.orEmpty()
     unknown = saved.unknownAction
     rate = saved.userRatesPerMinute[rateKey].orEmpty()
-    advanced = false
+    advanced.collapse()
     reset = false
   }
   wasVisible = visible
@@ -116,7 +118,6 @@ fun CloudCostsSheet(
             FluidListRow(title = stringResource(R.string.cloud_cost_available), subtitle = "", meta = usd(totals.availableUsd))
           }
         }
-        FluidSectionFootnote(text = stringResource(R.string.cloud_cost_pending_detail))
         FluidSectionHeader(title = stringResource(R.string.cloud_cost_budget))
         FluidListGroup {
           FluidToggleRow(title = stringResource(R.string.cloud_cost_budget_enabled), checked = budgetOn,
@@ -142,7 +143,6 @@ fun CloudCostsSheet(
         val openRouterModel = state.settings.openRouterTranscriptionModel
         Text(openRouterModel.ifBlank { stringResource(R.string.cloud_cost_model_unselected) }, style = MaterialTheme.typography.titleMedium)
         PriceSummary(data.prices[openRouterModel])
-        FluidSectionFootnote(text = stringResource(R.string.cr2_refresh_openrouter))
         FluidButton(text = stringResource(R.string.cloud_cost_refresh), onClick = { if (openState.value) viewModel.refresh(openRouterModel) },
           loading = state.refreshing, enabled = interactive && !state.refreshing, style = FluidButtonStyle.Tinted, fillWidth = true)
         FluidSectionHeader(title = stringResource(R.string.cloud_cost_key))
@@ -175,38 +175,49 @@ fun CloudCostsSheet(
         }
         FluidButton(text = stringResource(R.string.cloud_cost_key_manage), onClick = { if (openState.value) uri.openUri("https://openrouter.ai/settings/keys") },
           enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
-        FluidSectionFootnote(text = stringResource(R.string.cloud_cost_limits_detail))
-        FluidButton(text = stringResource(R.string.cloud_cost_advanced), onClick = { if (openState.value) advanced = !advanced },
-          enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
-        if (advanced) {
-          FluidListGroup {
-            FluidToggleRow(title = stringResource(R.string.cloud_cost_job_enabled), checked = jobOn,
-              onCheckedChange = { if (openState.value) jobOn = it }, enabled = interactive)
-          }
-          if (jobOn) UsdField(jobLimit, { if (openState.value) jobLimit = it }, R.string.cloud_cost_job_amount, jobValid, enabled = interactive)
-          FluidSectionHeader(title = stringResource(R.string.cloud_cost_unknown_policy))
-          FluidListGroup {
-            UnknownCostAction.entries.forEachIndexed { index, action ->
-              if (index > 0) FluidListDivider()
-              FluidChoiceRow(title = stringResource(when (action) {
-                UnknownCostAction.BLOCK -> R.string.cloud_cost_unknown_block
-                UnknownCostAction.ALLOW -> R.string.cloud_cost_unknown_allow
-                UnknownCostAction.USER_RATE -> R.string.cloud_cost_unknown_rate
-              }), selected = unknown == action, onSelect = { if (openState.value) unknown = action }, enabled = interactive)
+        // Le regole avanzate nella sezione richiudibile dell'engine, con le loro spiegazioni dentro: fuori resta
+        // una nota sola, quella dell'ambito in cima.
+        FluidDisclosureGroup(
+          title = stringResource(R.string.cloud_cost_advanced),
+          state = advanced,
+          enabled = interactive,
+        ) {
+          androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+          ) {
+            FluidSectionFootnote(text = stringResource(R.string.cloud_cost_pending_detail))
+            FluidSectionFootnote(text = stringResource(R.string.cloud_cost_limits_detail))
+            // Dentro il vetro della sezione richiudibile: righe in una colonna, niente pannello nel pannello.
+            androidx.compose.foundation.layout.Column {
+              FluidToggleRow(title = stringResource(R.string.cloud_cost_job_enabled), checked = jobOn,
+                onCheckedChange = { if (openState.value) jobOn = it }, enabled = interactive)
             }
+            if (jobOn) UsdField(jobLimit, { if (openState.value) jobLimit = it }, R.string.cloud_cost_job_amount, jobValid, enabled = interactive)
+            FluidSectionHeader(title = stringResource(R.string.cloud_cost_unknown_policy))
+            androidx.compose.foundation.layout.Column {
+              UnknownCostAction.entries.forEachIndexed { index, action ->
+                if (index > 0) FluidListDivider()
+                FluidChoiceRow(title = stringResource(when (action) {
+                  UnknownCostAction.BLOCK -> R.string.cloud_cost_unknown_block
+                  UnknownCostAction.ALLOW -> R.string.cloud_cost_unknown_allow
+                  UnknownCostAction.USER_RATE -> R.string.cloud_cost_unknown_rate
+                }), selected = unknown == action, onSelect = { if (openState.value) unknown = action }, enabled = interactive)
+              }
+            }
+            FluidSectionFootnote(text = stringResource(R.string.cloud_cost_unknown_detail))
+            if (unknown == UnknownCostAction.USER_RATE) {
+              Text(model, style = MaterialTheme.typography.titleSmall)
+              UsdField(rate, { if (openState.value) rate = it }, R.string.cloud_cost_rate_amount, rateValid, enabled = interactive)
+            }
+            FluidSectionHeader(title = stringResource(R.string.cloud_cost_reconcile))
+            FluidSectionFootnote(text = stringResource(R.string.cloud_cost_reconcile_detail))
+            data.charges.filter { it.settledAt == null }.forEach { charge ->
+              key(charge.id) { ReconcileRow(charge, viewModel::reconcile, interactive = interactive, isInteractive = { openState.value }) }
+            }
+            FluidButton(text = stringResource(R.string.cloud_cost_reset), onClick = { if (openState.value) reset = true },
+              enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
           }
-          FluidSectionFootnote(text = stringResource(R.string.cloud_cost_unknown_detail))
-          if (unknown == UnknownCostAction.USER_RATE) {
-            Text(model, style = MaterialTheme.typography.titleSmall)
-            UsdField(rate, { if (openState.value) rate = it }, R.string.cloud_cost_rate_amount, rateValid, enabled = interactive)
-          }
-          FluidSectionHeader(title = stringResource(R.string.cloud_cost_reconcile))
-          FluidSectionFootnote(text = stringResource(R.string.cloud_cost_reconcile_detail))
-          data.charges.filter { it.settledAt == null }.forEach { charge ->
-            key(charge.id) { ReconcileRow(charge, viewModel::reconcile, interactive = interactive, isInteractive = { openState.value }) }
-          }
-          FluidButton(text = stringResource(R.string.cloud_cost_reset), onClick = { if (openState.value) reset = true },
-            enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
         }
       }
     }

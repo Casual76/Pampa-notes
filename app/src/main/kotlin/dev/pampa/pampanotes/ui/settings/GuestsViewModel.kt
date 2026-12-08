@@ -34,11 +34,38 @@ data class GuestsUiState(
   /** L'etichetta leggibile del proprietario per il messaggio d'invito (nome Account Pampa o email). */
   val accountLabel: String = "",
   val indexUrl: String = "",
+  /**
+   * Il computer di casa e' arrivato dall'account (`endpoint_from_account`): conta solo quando il computer non
+   * dice da se' se accetta ospiti ([companionGuests]).
+   */
+  val endpointFromAccount: Boolean = false,
+  /**
+   * B5 · Quello che dice il computer (`/health` → `guests`): vero se ha gia' `owner` e `index_url` e accetta
+   * ospiti, falso se gli mancano, null se non si sa (non risponde, un companion di prima, nessun computer).
+   */
+  val companionGuests: Boolean? = null,
   val guests: List<GuestInfo> = emptyList(),
   val invite: GuestInvite? = null,
   val busy: Boolean = false,
   val error: String? = null,
-)
+) {
+  /** B5 · Le due righe di `config.json` per gli ospiti servono a questo computer (vedi [showsCompanionConfig]). */
+  val showsCompanionConfig: Boolean get() = showsCompanionConfig(hasComputer, companionGuests, endpointFromAccount)
+
+  companion object {
+    /**
+     * B5 · Mostrare le istruzioni di `config.json` lo decide il computer: se dice `guests: true` ha gia' `owner`
+     * e `index_url` e non c'e' niente da scrivere; se dice `false` mancano, anche se il computer e' arrivato
+     * dall'account. Solo quando non lo dice (non risponde, un companion di prima) si ripiega sulla provenienza:
+     * un computer collegato a mano probabilmente non le ha.
+     */
+    fun showsCompanionConfig(hasComputer: Boolean, companionGuests: Boolean?, endpointFromAccount: Boolean): Boolean = when {
+      !hasComputer -> false
+      companionGuests != null -> !companionGuests
+      else -> !endpointFromAccount
+    }
+  }
+}
 
 /**
  * Gli ospiti del computer: chi puo' trascrivere col tuo PC oltre a te.
@@ -50,6 +77,7 @@ data class GuestsUiState(
 class GuestsViewModel @Inject constructor(
   private val settingsStore: PampaSettingsStore,
   private val api: SyncApi,
+  private val companion: dev.pampa.pampanotes.core.transcription.CompanionSettingsApi,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(GuestsUiState())
@@ -76,7 +104,23 @@ class GuestsViewModel @Inject constructor(
           owner = settings.syncSessionOwnerId.ifBlank { settings.syncAccount },
           accountLabel = settings.syncAccount.ifBlank { settings.syncSessionOwnerId },
           indexUrl = settings.syncServerUrl,
+          endpointFromAccount = settings.endpointFromAccount,
         )
+      }
+      // B5 · Se le due righe di `config.json` servono lo dice il computer stesso, non da dove e' arrivato.
+      if (computer.isNotBlank()) {
+        launch {
+          val accepts = try {
+            companion.acceptsGuests()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+          _uiState.update { it.copy(companionGuests = accepts) }
+        }
+      } else {
+        _uiState.update { it.copy(companionGuests = null) }
       }
       val server = server()
       if (server == null) {

@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.core.transcription
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -97,6 +99,75 @@ class ComputerAuthTest {
     auth.bearer()
     auth.invalidate()
     assertEquals("pt_biglietto2", auth.bearer())
+  }
+
+  @Test
+  fun `invalidateAll dimentica biglietto, silenzio del Worker e rifiuto del companion`() = runBlocking {
+    val auth = auth()
+    // Il companion rifiuta ogni biglietto: per ore vale il codice a mano.
+    auth.call(isUnauthorized = { it is Unauthorized }, rejected = { it }) { bearer ->
+      if (CompanionAuth.isTicket(bearer)) throw Unauthorized()
+      "fatto col codice"
+    }
+    assertEquals("codice", auth.bearer())
+    // B2 · Uscita dall'account: niente di quello che si teneva sopravvive, e si riparte da un biglietto nuovo.
+    auth.invalidateAll()
+    assertEquals("pt_biglietto3", auth.bearer())
+  }
+
+  /** Un [ComputerAuth] la cui prima richiesta di biglietto resta in volo finche' [gate] non si apre. */
+  private fun slowFirstFetch(started: CompletableDeferred<Unit>, gate: CompletableDeferred<Unit>): ComputerAuth {
+    var count = 0
+    return ComputerAuth(
+      account = { account },
+      manualCode = { code },
+      fetch = { _, _ ->
+        count++
+        if (count == 1) {
+          started.complete(Unit)
+          gate.await()
+        }
+        ComputerTicket("pt_biglietto$count", now + lifetime)
+      },
+      clock = { now },
+    )
+  }
+
+  @Test
+  fun `B2 un biglietto arrivato dopo invalidateAll non si tiene ne' si consegna`() = runBlocking {
+    val started = CompletableDeferred<Unit>()
+    val gate = CompletableDeferred<Unit>()
+    val auth = slowFirstFetch(started, gate)
+    val pending = async { auth.bearer() }
+    started.await()
+    // L'account esce da remoto mentre il Worker sta firmando il biglietto.
+    auth.invalidateAll()
+    gate.complete(Unit)
+    assertNull("Il biglietto dell'account di prima non arriva a chi lo chiedeva", pending.await())
+    assertEquals("E non resta in cache: si chiede di nuovo", "pt_biglietto2", auth.bearer())
+  }
+
+  @Test
+  fun `B2 invalidate di un 401 durante la richiesta non butta il biglietto nuovo`() = runBlocking {
+    val started = CompletableDeferred<Unit>()
+    val gate = CompletableDeferred<Unit>()
+    val auth = slowFirstFetch(started, gate)
+    val pending = async { auth.bearer() }
+    started.await()
+    auth.invalidate()
+    gate.complete(Unit)
+    assertEquals("pt_biglietto1", pending.await())
+  }
+
+  @Test
+  fun `invalidate da solo tiene il rifiuto del companion`() = runBlocking {
+    val auth = auth()
+    auth.call(isUnauthorized = { it is Unauthorized }, rejected = { it }) { bearer ->
+      if (CompanionAuth.isTicket(bearer)) throw Unauthorized()
+      "fatto col codice"
+    }
+    auth.invalidate()
+    assertEquals("codice", auth.bearer())
   }
 
   @Test

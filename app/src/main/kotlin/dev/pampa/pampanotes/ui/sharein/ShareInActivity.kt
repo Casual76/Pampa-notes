@@ -103,24 +103,6 @@ class ShareInActivity : ComponentActivity() {
             val untitledNote = stringResource(R.string.note_untitled)
             val arrivalsRoot = remember { ShareInSaver.arrivalsDir(appContext) }
 
-            var destinations by remember { mutableStateOf<List<FluidShareInDestination>>(emptyList()) }
-            var safeInitialDest by remember(initialDest) { mutableStateOf<String?>(null) }
-            LaunchedEffect(lockState, hidePersonal, newNoteInFolder, defaultFolderName, initialDest) {
-              // Carica note/cartelle recenti solo quando l'app e' sbloccata e filtra le destinazioni
-              // personali se Registrazioni e' protetta e non ancora sbloccata.
-              if (lockState == FluidAppLockState.Unlocked) {
-                destinations = saver.loadDestinations(
-                  newNoteInFolderLabel = newNoteInFolder,
-                  defaultFolderLabel = defaultFolderName,
-                  excludePersonal = hidePersonal,
-                )
-                safeInitialDest = initialDest?.takeUnless { hidePersonal && saver.isPersonalDestination(it) }
-              } else {
-                destinations = emptyList()
-                safeInitialDest = null
-              }
-            }
-
             val state = rememberFluidShareInState(
               intent = intent,
               policy = ShareInSaver.Policy,
@@ -129,6 +111,38 @@ class ShareInActivity : ComponentActivity() {
                 if (!saved) FluidShareInFiles.dropNow(folder)
               },
             )
+            // B1 · `.sdocx`, `.pn` e audio vanno al wizard completo: in testa la voce «Automatico», che
+            // lascia al wizard materia e «Aggiorna» invece di imporgli una nota o una cartella.
+            val needsWizard = state.content?.let { ShareInSaver.needsFullWizard(it) } == true
+            val autoTitle = stringResource(R.string.share_in_auto_title)
+            val autoSubtitle = stringResource(R.string.share_in_auto_subtitle)
+
+            var destinations by remember { mutableStateOf<List<FluidShareInDestination>>(emptyList()) }
+            var safeInitialDest by remember(initialDest) { mutableStateOf<String?>(null) }
+            LaunchedEffect(lockState, hidePersonal, newNoteInFolder, defaultFolderName, initialDest, needsWizard) {
+              // Carica note/cartelle recenti solo quando l'app e' sbloccata e filtra le destinazioni
+              // personali se Registrazioni e' protetta e non ancora sbloccata.
+              if (lockState == FluidAppLockState.Unlocked) {
+                // La scorciatoia Direct Share scelta da chi condivide vince (filtrata per Registrazioni);
+                // senza, per i file del wizard si parte da «Automatico». B1 · Si cerca per id: c'e' nella lista
+                // anche quando non sta fra le ultime note o le prime cartelle.
+                val shortcutDest = initialDest?.takeUnless { hidePersonal && saver.isPersonalDestination(it) }
+                val loaded = saver.loadDestinations(
+                  newNoteInFolderLabel = newNoteInFolder,
+                  defaultFolderLabel = defaultFolderName,
+                  excludePersonal = hidePersonal,
+                  autoLabel = autoTitle.takeIf { needsWizard },
+                  autoSubtitle = autoSubtitle,
+                  pinnedDestinationId = shortcutDest,
+                )
+                destinations = loaded
+                // Una scorciatoia a una nota o una cartella che non c'e' piu' non si preseleziona.
+                safeInitialDest = ShareInSaver.initialDestinationFor(shortcutDest?.takeIf { id -> loaded.any { it.id == id } }, needsWizard)
+              } else {
+                destinations = emptyList()
+                safeInitialDest = null
+              }
+            }
 
             FluidShareInSheet(
               state = state,
@@ -153,7 +167,10 @@ class ShareInActivity : ComponentActivity() {
                 )
                 // Non pubblicare scorciatoie Direct Share quando il blocco globale e' attivo o per
                 // destinazioni personali (evita leak di titoli nel foglio di sistema Android).
-                val canPublishShortcut = !appLock.settings.value.enabled && !saver.isPersonalDestination(destination.id)
+                // «Automatico» (B1) non e' un posto: non diventa mai una scorciatoia.
+                val canPublishShortcut = !appLock.settings.value.enabled &&
+                  ShareInSaver.isPublishableShortcut(destination.id) &&
+                  !saver.isPersonalDestination(destination.id)
                 if (canPublishShortcut) {
                   runCatching {
                     FluidShareInShortcuts.publish(

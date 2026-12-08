@@ -87,6 +87,23 @@ import kotlinx.coroutines.delay
  */
 data class SearchJump(val atMs: Long?, val query: String)
 
+/**
+ * B5 · Dove va il lettore quando la sessione si apre con un momento (`at`) e magari una parola (`q`).
+ *
+ * Su una trascrizione del cloud il momento della ricerca dell'app e' una stima, e si verifica cercando la
+ * parola: se non si trova non si salta (meglio fermi all'inizio che in un punto a caso). Un momento
+ * **esplicito** — scritto da chi ha fatto il deep link — vale invece da solo: se la parola c'e' vince il suo
+ * momento, piu' preciso; se non c'e', si va comunque dove il link diceva.
+ */
+internal object SessionJumpTarget {
+  fun resolve(atMs: Long, explicitAt: Boolean, verifyWithQuery: Boolean, queryMomentMs: Long?): Long? = when {
+    !verifyWithQuery -> atMs
+    queryMomentMs != null -> queryMomentMs
+    explicitAt -> atMs
+    else -> null
+  }
+}
+
 /** Un salto di silenzio appena fatto, da dire per un attimo nel lettore: quanto, e quale (per ripeterlo). */
 data class SkipNotice(val skippedMs: Long, val id: Long)
 
@@ -225,6 +242,7 @@ class SessionViewModel @Inject constructor(
   private val folders: FolderRepository,
   private val transcription: TranscriptionRepository,
   private val refinement: RefinementRepository,
+  remoteConfig: dev.antigravity.fluidengine.config.EngineRemoteConfig,
   private val keys: AiKeyStore,
   private val settingsStore: PampaSettingsStore,
   private val scheduler: WorkScheduler,
@@ -275,6 +293,12 @@ class SessionViewModel @Inject constructor(
   private val jumpAtMs: Long? = savedStateHandle.get<String>("at")?.toLongOrNull()?.coerceAtLeast(0L)
   private val jumpQuery: String? = savedStateHandle.get<String>("q")?.takeIf { it.isNotBlank() }
 
+  /**
+   * B5 · [jumpAtMs] l'ha scritto chi ha fatto il link (`?at=` di un deep link, `exact=1`), non e' la stima della
+   * ricerca dell'app: se [jumpQuery] non si trova nella trascrizione il lettore va lo stesso li'.
+   */
+  private val jumpAtExplicit: Boolean = savedStateHandle.get<String>("exact") == "1"
+
   /** La pagina e' stata aperta dalla ricerca: solo allora c'e' un salto da segnare come usato. */
   val openedWithJump: Boolean = jumpAtMs != null || jumpQuery != null
 
@@ -316,6 +340,13 @@ class SessionViewModel @Inject constructor(
   /** Quello che il pannello di raffinamento deve sapere prima di aprirsi. */
   private val _refineDefaults = MutableStateFlow(RefineDefaults())
   val refineDefaults: StateFlow<RefineDefaults> = _refineDefaults
+
+  /**
+   * B5 · Il raffinamento con un modello si puo' spegnere da remoto (`Flags.Refinement`): se un modello sparisce o
+   * cambia comportamento, la pagina non offre piu' «Ripulisci». La grezza e le ripulite gia' fatte restano.
+   */
+  val refinementAvailable: StateFlow<Boolean> = remoteConfig.flag(dev.pampa.pampanotes.Flags.Refinement)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), dev.pampa.pampanotes.Flags.Refinement.default)
 
   /** «Salta i silenzi», di questo dispositivo (vedi [SilenceSkipper]). */
   val skipSilence: StateFlow<Boolean> =
@@ -578,10 +609,14 @@ class SessionViewModel @Inject constructor(
     savedState[JUMP_SEEK_USED] = true
     _seekPending.value = false
     val raw = current.raw
-    val verified = if (raw != null && jumpQuery != null &&
-      dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.usesCloudEvidence(raw)) {
-      dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.moment(raw, current.parts, jumpQuery)?.timeMs
-    } else at
+    val verifyWithQuery = raw != null && jumpQuery != null &&
+      dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.usesCloudEvidence(raw)
+    val found = if (verifyWithQuery) {
+      dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.moment(raw!!, current.parts, jumpQuery!!)?.timeMs
+    } else {
+      null
+    }
+    val verified = SessionJumpTarget.resolve(atMs = at, explicitAt = jumpAtExplicit, verifyWithQuery = verifyWithQuery, queryMomentMs = found)
     verified?.let { targetMs ->
       // Posiziona solo la vista locale (o la testina se questa sessione possiede gia' la coda)
       // senza sostituire un'altra sessione attiva/in pausa nel servizio; `resumeIfAsked` o il
@@ -774,6 +809,7 @@ class SessionViewModel @Inject constructor(
    * salvato quasi sempre sta correggendo la sua preferenza, non facendo un'eccezione.
    */
   fun refine(preset: RefinementPreset, customPrompt: String) = viewModelScope.launch {
+    if (!refinementAvailable.value) return@launch
     settingsStore.setRefinementPreset(preset)
     if (preset == RefinementPreset.CUSTOM) settingsStore.setRefinementCustomPrompt(customPrompt)
     val options = RefinementOptions(preset = preset.name, customPrompt = customPrompt)

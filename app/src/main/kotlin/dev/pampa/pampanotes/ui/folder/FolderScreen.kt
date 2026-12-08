@@ -23,7 +23,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.fluidengine.ui.fluid.FluidPromptAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
@@ -45,6 +44,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Folder
 import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
@@ -79,6 +79,8 @@ fun FolderRoute(
   onOpenNote: (String) -> Unit,
   onImport: () -> Unit,
   onOpenEditor: (String) -> Unit = {},
+  /** A2 · «+»: l'editor di una nota nuova in questa cartella, che nasce solo se ci si scrive qualcosa. */
+  onNewNote: (folderId: String) -> Unit = {},
   /** Importa dentro questa cartella: e' quello che fa «Importa» in una cartella di Registrazioni. */
   onImportInto: (String) -> Unit = {},
   onListenSession: (String) -> Unit = {},
@@ -114,13 +116,9 @@ fun FolderRoute(
     },
     onQueryChange = viewModel::setQuery,
     onCreateSubfolder = viewModel::createSubfolder,
-    // Una nota nuova e' vuota: si apre per scriverci, con la nota sotto per quando si torna indietro.
-    onCreateNote = { title ->
-      viewModel.createNote(title) { id ->
-        onOpenNote(id)
-        onOpenEditor(id)
-      }
-    },
+    // A2 · Una nota nuova si apre per scriverci, ma nasce solo con la prima riga: un «+» toccato per sbaglio e
+    // indietro non lasciano una nota vuota nella cartella, nel database ne' nel sync.
+    onCreateNote = { _ -> onNewNote(folderId) },
     onUpdateFolder = viewModel::updateFolder,
     onDeleteFolder = viewModel::deleteFolder,
     onDeleteNote = viewModel::deleteNote,
@@ -179,7 +177,6 @@ private fun FolderScreen(
   var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
   var exitSelectionAfterExport by remember { mutableStateOf(false) }
   val exitSelection: () -> Unit = selection::exit
-  var creatingNote by remember { mutableStateOf(false) }
   var renaming by remember { mutableStateOf<FolderRow?>(null) }
   var pendingFolderDelete by remember { mutableStateOf<FolderRow?>(null) }
   var pendingNoteDelete by remember { mutableStateOf<NoteRow?>(null) }
@@ -204,6 +201,20 @@ private fun FolderScreen(
   val transcribeLabel = stringResource(R.string.selection_transcribe)
   val toRecordingsLabel = stringResource(R.string.recordings_move_in)
   val toSchoolLabel = stringResource(R.string.recordings_move_out)
+  val moreLabel = stringResource(R.string.action_more)
+  val menuLabels = FolderMenuLabels(
+    add = stringResource(R.string.note_menu_add),
+    record = recordLabel,
+    importFile = importLabel,
+    newSubfolder = newSubfolderLabel,
+    select = selectLabel,
+    folder = stringResource(R.string.folder_menu_folder),
+    edit = editFolderLabel,
+    cloud = cloudSettingsLabel,
+    toRecordings = toRecordingsLabel,
+    toSchool = toSchoolLabel,
+    delete = deleteFolderLabel,
+  )
 
   val effectivePreview = preview?.takeIf { state.loading && state.folder == null && !state.personal }
   val folderTone = toneFromName(state.folder?.tone ?: effectivePreview?.tone)
@@ -287,47 +298,43 @@ private fun FolderScreen(
           )
         }
       } else {
-        button(id = "new-note", icon = FluidIcons.Add, label = newNoteLabel, onClick = { creatingNote = true })
-        overflow {
-          button(id = "record-voice", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
-          button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
-          button(id = "new-subfolder", icon = FluidIcons.Folder, label = newSubfolderLabel, onClick = { creatingFolder = true })
-          if (state.notes.isNotEmpty()) {
-            button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
-          }
-          button(
-            id = "export",
-            icon = FluidIcons.IosShare,
-            label = exportLabel,
-            onClick = {
-              state.folder?.let { folder ->
-                exitSelectionAfterExport = false
-                activeExportScope = ExportScope.Folder(folder.id)
-              }
-            },
+        // «+» crea la nota e apre subito l'editor: il titolo viene dalla prima riga (`EditorTitles`), senza
+        // un avviso che chiede il nome prima di lasciar scrivere.
+        button(id = "new-note", icon = FluidIcons.Add, label = newNoteLabel, onClick = { onCreateNote("") })
+        // «Esporta» in vista: e' quello che si fa con una materia intera.
+        button(
+          id = "export",
+          icon = FluidIcons.IosShare,
+          label = exportLabel,
+          onClick = {
+            state.folder?.let { folder ->
+              exitSelectionAfterExport = false
+              activeExportScope = ExportScope.Folder(folder.id)
+            }
+          },
+        )
+        // Il resto nel menu «⋯» a strati (`folderOverflowMenu`): Aggiungi ›, Seleziona, Cartella ›, Elimina.
+        action(id = "folder-menu", icon = FluidIcons.MoreHoriz, label = moreLabel) {
+          folderOverflowMenu(
+            labels = menuLabels,
+            state = FolderMenuState(
+              hasFolder = state.folder != null,
+              hasNotes = state.notes.isNotEmpty(),
+              personal = state.personal,
+              canChangeSection = state.canChangeSection,
+              computerOnly = folderComputerAction,
+            ),
+            callbacks = FolderMenuCallbacks(
+              onRecord = onRecordVoice,
+              onImport = onImport,
+              onNewSubfolder = { creatingFolder = true },
+              onSelect = { selection.start() },
+              onEdit = { state.folder?.let { renaming = FolderRow(it, 0, 0) } },
+              onCloud = { cloudSettings = true },
+              onMoveSection = { movingSection = !state.personal },
+              onDelete = { state.folder?.let { pendingFolderDelete = FolderRow(it, 0, 0) } },
+            ),
           )
-          state.folder?.let { folder ->
-            button(id = "cloud-settings", icon = FluidIcons.Cloud, label = cloudSettingsLabel, onClick = { cloudSettings = true })
-            folderComputerAction?.let { action ->
-              button(id = "computer-only", icon = FluidIcons.Computer, label = action.label, enabled = action.enabled, onClick = action.onClick)
-            }
-            if (state.canChangeSection) {
-              button(
-                id = "move-section",
-                icon = FluidIcons.SwapHoriz,
-                label = if (state.personal) toSchoolLabel else toRecordingsLabel,
-                onClick = { movingSection = !state.personal },
-              )
-            }
-            button(id = "edit-folder", icon = FluidIcons.Edit, label = editFolderLabel, onClick = { renaming = FolderRow(folder, 0, 0) })
-            button(
-              id = "delete-folder",
-              icon = FluidIcons.Delete,
-              label = deleteFolderLabel,
-              role = FluidButtonRole.Destructive,
-              onClick = { pendingFolderDelete = FolderRow(folder, 0, 0) },
-            )
-          }
         }
       }
     },
@@ -436,28 +443,20 @@ private fun FolderScreen(
 
     if (state.subfolders.isEmpty() && notes.isEmpty() && !state.loading) {
       item {
-        FluidEmptyState(
-          title = if (state.query.isBlank()) stringResource(R.string.folder_empty_title) else stringResource(R.string.search_no_results, state.query),
-          detail = stringResource(R.string.folder_empty_detail),
-        )
-      }
-      item {
-        FluidButton(
-          text = stringResource(R.string.folder_new_note),
-          onClick = { creatingNote = true },
-          style = FluidButtonStyle.Tinted,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-      item {
-        FluidButton(
-          text = importLabel,
-          onClick = onImport,
-          style = FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
+        if (state.query.isBlank()) {
+          // L'azione dentro lo stato vuoto: una nota nuova, aperta subito. Importare sta in «⋯ › Aggiungi».
+          FluidEmptyState(
+            title = stringResource(R.string.folder_empty_title),
+            detail = stringResource(R.string.folder_empty_detail),
+            actionLabel = newNoteLabel,
+            onAction = { onCreateNote("") },
+          )
+        } else {
+          FluidEmptyState(
+            title = stringResource(R.string.search_no_results, state.query),
+            detail = stringResource(R.string.folder_empty_detail),
+          )
+        }
       }
     }
   }
@@ -487,21 +486,6 @@ private fun FolderScreen(
       creatingFolder = false
     },
   )
-
-  if (creatingNote) {
-    // Una nota non ha colore ne' icona: chiede solo il nome, e un avviso con un campo basta.
-    FluidPromptAlert(
-      title = stringResource(R.string.folder_new_note),
-      onDismissRequest = { creatingNote = false },
-      onConfirm = { name ->
-        onCreateNote(name)
-        creatingNote = false
-      },
-      placeholder = stringResource(R.string.folder_new_note_placeholder),
-      confirmLabel = stringResource(R.string.action_save),
-      cancelLabel = stringResource(R.string.action_cancel),
-    )
-  }
 
   if (rememberOnceOpened(activeExportScope != null)) {
     ExportSheet(

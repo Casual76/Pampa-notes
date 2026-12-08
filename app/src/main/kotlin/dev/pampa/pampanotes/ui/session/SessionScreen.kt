@@ -199,6 +199,7 @@ fun SessionRoute(
   val playback = viewModel.playback.collectAsStateWithLifecycle()
   val following by viewModel.followPlayback.collectAsStateWithLifecycle()
   val refineDefaults by viewModel.refineDefaults.collectAsStateWithLifecycle()
+  val refinementAvailable by viewModel.refinementAvailable.collectAsStateWithLifecycle()
   val skipSilence by viewModel.skipSilence.collectAsStateWithLifecycle()
   val skipNotice by viewModel.skipNotice.collectAsStateWithLifecycle()
   val searchJump by viewModel.searchJump.collectAsStateWithLifecycle()
@@ -242,6 +243,7 @@ fun SessionRoute(
     onDeletePart = { partId -> viewModel.deletePart(partId, onBack) },
     onDeleteSession = { viewModel.deleteSession(onBack) },
     refineDefaults = refineDefaults,
+    refinementAvailable = refinementAvailable,
     onPrepareRefinement = viewModel::prepareRefinement,
     onRefine = viewModel::refine,
     skipSilence = skipSilence,
@@ -291,6 +293,7 @@ private fun SessionScreen(
   onDeletePart: (String) -> Unit,
   onDeleteSession: () -> Unit,
   refineDefaults: RefineDefaults,
+  refinementAvailable: Boolean,
   onPrepareRefinement: () -> Unit,
   onRefine: (RefinementPreset, String) -> Unit,
   skipSilence: Boolean,
@@ -680,7 +683,8 @@ private fun SessionScreen(
             if (chapters.isNotEmpty()) {
               add(FluidContextAction(label = chaptersLabel, icon = FluidIcons.FormatListBulleted) { showingChapters = true })
             }
-            if (state.raw != null && state.job == null) {
+            // B5 · Spento da remoto (`Flags.Refinement`), «Ripulisci» non si offre.
+            if (refinementAvailable && state.raw != null && state.job == null) {
               add(
                 FluidContextAction(
                   label = refineLabel,
@@ -809,7 +813,13 @@ private fun SessionScreen(
         )
       }
     }
-    transcriptSection(state, onTranscribe, onShowTranscript, transcribeChecking = transcribeChecking) {
+    transcriptSection(
+      state,
+      onTranscribe,
+      onShowTranscript,
+      transcribeChecking = transcribeChecking,
+      refinementAvailable = refinementAvailable,
+    ) {
       onPrepareRefinement()
       refining = true
     }
@@ -895,7 +905,7 @@ private fun SessionScreen(
     initialPreset = refineDefaults.preset,
     initialCustomPrompt = refineDefaults.customPrompt,
     hasKey = refineDefaults.hasKey,
-    visible = refining,
+    visible = refining && refinementAvailable,
     source = moreSource,
     onDismiss = { refining = false },
     onConfirm = { preset, prompt ->
@@ -1262,6 +1272,7 @@ private fun LazyListScope.transcriptSection(
   onTranscribe: () -> Unit,
   onShowTranscript: (String) -> Unit,
   transcribeChecking: Boolean,
+  refinementAvailable: Boolean,
   onRefine: () -> Unit,
 ) {
   if (state.transcripts.size > 1) {
@@ -1283,7 +1294,7 @@ private fun LazyListScope.transcriptSection(
 
   // Offerto solo quando non esiste ancora una versione ripulita: rifarla sta nel menu in alto, dove
   // vanno le cose che si fanno una volta ogni tanto.
-  if (state.raw != null && state.transcripts.size == 1 && state.job == null) {
+  if (refinementAvailable && state.raw != null && state.transcripts.size == 1 && state.job == null) {
     item(key = "refine") {
       FluidButton(
         text = stringResource(R.string.refine_action),
@@ -1423,16 +1434,13 @@ private fun LazyListScope.transcriptBody(
   }
 
   // Com'e' andata la trascrizione e quanto svelto si parla: una riga, sotto le schede e sopra il
-  // testo, dove si guarda una volta e poi si legge.
-  runSummary?.let { line ->
-    item(key = "run-summary") { FluidSectionFootnote(text = line) }
-  }
-
-  // Stimati anche quando le parole non ci sono affatto: una trascrizione di prima che il database
-  // le salvasse viene comunque interpolata a schermo, e dirlo e' l'unica cosa onesta.
-  if (state.segments.any { it.wordsEstimated || it.wordsJson == null }) {
-    item(key = "words-estimated") {
-      FluidSectionFootnote(text = stringResource(R.string.session_words_estimated))
+  // testo, dove si guarda una volta e poi si legge. Le parole stimate (anche quando non ci sono affatto:
+  // una trascrizione di prima viene interpolata a schermo) stanno nella stessa riga, non in una nota in piu'.
+  val wordsEstimated = state.segments.any { it.wordsEstimated || it.wordsJson == null }
+  if (runSummary != null || wordsEstimated) {
+    item(key = "run-summary") {
+      val estimatedLabel = stringResource(R.string.session_words_estimated_short)
+      FluidSectionFootnote(text = listOfNotNull(runSummary, estimatedLabel.takeIf { wordsEstimated }).joinToString(" · "))
     }
   }
 

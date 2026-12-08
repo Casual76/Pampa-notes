@@ -45,6 +45,96 @@ enum class RefinementPreset { CLEAN, STRUCTURED, CUSTOM }
  */
 enum class SpeakerSeparation { PERSONAL, ALWAYS, NEVER }
 
+/** B4 · Il tipo dell'errore dell'ultimo giro di sincronizzazione: l'accesso, o tutto il resto. */
+enum class SyncErrorKind {
+  /** Il server non accetta piu' l'accesso di questo dispositivo (401), o l'accesso non c'e'. */
+  AUTH,
+  OTHER,
+}
+
+/**
+ * B2/B4 · La sessione del sync com'era in un istante, letta in un'unica lettura di DataStore: indirizzo,
+ * token, modo (Account Pampa o codice), acceso, account e [generation]. Chi lavora con una sessione (il
+ * rinnovo dopo un 401, il computer che segue l'account) la cattura prima della rete e scrive solo se e'
+ * ancora quella ([PampaSettingsStore.commitRefreshedSyncSession], [PampaSettingsStore.applyRemoteEndpoint]).
+ *
+ * Non e' una `data class`: il token non deve finire in un `toString()` e da li' in un registro.
+ */
+class SyncSessionSnapshot internal constructor(
+  val serverUrl: String,
+  val token: String?,
+  val viaPampa: Boolean,
+  val enabled: Boolean,
+  val pampaAccountId: String,
+  val generation: Long,
+  /** Il blob cifrato del token: due scritture diverse non hanno mai lo stesso. */
+  internal val tokenBlob: String?,
+) {
+  val hasToken: Boolean get() = !token.isNullOrBlank()
+
+  override fun toString(): String =
+    "SyncSessionSnapshot(viaPampa=$viaPampa, enabled=$enabled, hasToken=$hasToken, generation=$generation)"
+}
+
+/**
+ * B2 · Com'e' andata l'uscita da remoto ([PampaSettingsStore.wipeAccountSession]): cosa c'era da togliere.
+ * Il token di prima serve solo a chiudere la sessione anche sul server, e non si stampa.
+ */
+class RemoteWipeResult internal constructor(
+  /** C'era una sessione aperta con Account Pampa, e se n'e' andata. */
+  val clearedSyncSession: Boolean,
+  val previousServerUrl: String,
+  val previousToken: String?,
+  /** Il token del companion arrivato dall'account se n'e' andato. */
+  val revokedComputerSecret: Boolean,
+  /** Gli indirizzi del computer erano dell'account: archivio e «tieni tutto anche qui» spenti. */
+  val revokedAccountEndpoint: Boolean,
+) {
+  /** Archivio e mirror parlavano a un computer dell'account: i loro lavori vanno fermati. */
+  val stopsComputerWork: Boolean get() = revokedComputerSecret || revokedAccountEndpoint
+
+  override fun toString(): String =
+    "RemoteWipeResult(clearedSyncSession=$clearedSyncSession, revokedComputerSecret=$revokedComputerSecret, " +
+      "revokedAccountEndpoint=$revokedAccountEndpoint)"
+}
+
+/**
+ * B4 · Com'e' cambiata la configurazione del sync ([PampaSettingsStore.saveSyncConfig]): se il server e'
+ * cambiato, il token che se n'e' andato con lui (da chiudere anche sul server di prima).
+ */
+class SyncConfigChange internal constructor(
+  val serverChanged: Boolean,
+  val removedServerUrl: String,
+  val removedToken: String?,
+  internal val removedTokenBlob: String?,
+) {
+  override fun toString(): String = "SyncConfigChange(serverChanged=$serverChanged, removedToken=${removedToken != null})"
+}
+
+/**
+ * B4 · Un token del sync gia' cifrato con il Keystore prima di revocare la sessione sul server di prima:
+ * se il Keystore fallisce, si esce senza aver ancora toccato il vecchio server.
+ */
+class PreparedSyncToken internal constructor(internal val encrypted: String) {
+  override fun toString(): String = "PreparedSyncToken(redacted)"
+}
+
+/**
+ * B2 · Fotografia atomica del computer di casa presa nella stessa lettura DataStore che verifica la sessione
+ * del sync: impedisce al ramo `PUSH` di [dev.pampa.pampanotes.core.sync.ComputerSync] di spedire un token del
+ * companion appena cambiato usando una sessione di sync gia' superata.
+ */
+class ComputerPushSnapshot internal constructor(
+  val url: String,
+  val remoteUrl: String,
+  val name: String,
+  val model: String,
+  val token: String?,
+  val hasEndpoint: Boolean,
+) {
+  override fun toString(): String = "ComputerPushSnapshot(hasEndpoint=$hasEndpoint, hasToken=${!token.isNullOrBlank()})"
+}
+
 /**
  * Le preferenze dell'app. Quelle del tema stanno nell'engine (`EngineSettingsStore`), le chiavi dei
  * provider in `AiKeyStore`: qui c'e' solo cio' che riguarda note, trascrizioni ed export.
@@ -104,6 +194,14 @@ data class PampaSettings(
   val endpointDirty: Boolean = false,
   /** Arrivato dall'account e non ancora toccato qui: il primo avvio lo dice invece di chiederlo. */
   val endpointFromAccount: Boolean = false,
+  /**
+   * B2 · Il **token** del companion che c'e' adesso e' arrivato dall'account (non scritto a mano, non dal QR).
+   * Separato da [endpointFromAccount], che parla degli indirizzi: cambiare nome o modello a mano non fa
+   * diventare «mio» un token dell'account, e una configurazione arrivata senza token non fa diventare
+   * «dell'account» un codice scritto qui. E' questo, e non [endpointFromAccount], a decidere cosa se ne va
+   * quando l'account esce da remoto.
+   */
+  val endpointTokenFromAccount: Boolean = false,
   /** Caricare registrazioni e originali sul computer di casa, quando lo si raggiunge. */
   val archiveEnabled: Boolean = false,
   /** Solo su Wi-Fi: un `.sdocx` da mezzo giga sulla rete dati e' un errore che si paga in bolletta. */
@@ -132,6 +230,18 @@ data class PampaSettings(
   val syncPampaAccountId: String = "",
   val lastSyncAt: Long = 0L,
   val lastSyncError: String = "",
+  /**
+   * B4 · Di che tipo era l'errore dell'ultimo giro: [SyncErrorKind.AUTH] quando il server non accetta piu'
+   * l'accesso (401, nessun token). Null senza errore, o per un errore scritto da una versione di prima (allora
+   * conta il testo, [lastSyncError]). Si azzera al primo giro riuscito.
+   */
+  val lastSyncErrorKind: SyncErrorKind? = null,
+  /**
+   * B2/B4 · L'epoca della sessione del sync: cresce a ogni cambio di sessione (accesso, rinnovo, uscita, cambio
+   * di server o di codice, uscita da remoto). Chi ha cominciato un lavoro con la sessione di prima la
+   * confronta prima di scrivere ([PampaSettingsStore.syncSessionSnapshot]).
+   */
+  val syncAuthGeneration: Long = 0L,
   val refinementEnabled: Boolean = false,
   val refinementModel: String = "",
   val refinementPreset: RefinementPreset = RefinementPreset.CLEAN,
@@ -157,6 +267,13 @@ data class PampaSettings(
   val recordingTrimSilence: Boolean = false,
   /** Protegge con impronta/codice del telefono la sola sezione «Registrazioni». */
   val lockRecordingsSection: Boolean = false,
+  /**
+   * B5 · «Colore della materia anche col tema condiviso»: quando l'accento arriva da Pampa Store (il tema
+   * condiviso, non una scelta fatta in quest'app) la materia colora lo stesso l'app. Acceso di serie: il
+   * colore della materia e' quello che rende Pampa Notes riconoscibile, e chi ha solo seguito lo Store non
+   * ha scelto di perderlo. Una tinta scelta qui resta sempre.
+   */
+  val subjectAccentOverride: Boolean = true,
 ) {
   val hasEndpoint: Boolean get() = endpointUrl.isNotBlank() || endpointRemoteUrl.isNotBlank()
 
@@ -204,6 +321,7 @@ class PampaSettingsStore(
   suspend fun setRecordingQualityId(id: String) = edit { it[RecordingQualityId] = id.trim().ifEmpty { "standard" } }
   suspend fun setRecordingTrimSilence(enabled: Boolean) = edit { it[RecordingTrimSilence] = enabled }
   suspend fun setLockRecordingsSection(enabled: Boolean) = edit { it[LockRecordingsSection] = enabled }
+  suspend fun setSubjectAccentOverride(enabled: Boolean) = edit { it[SubjectAccentOverride] = enabled }
   /**
    * Il computer di casa, scritto da chi lo usa: se cambia qualcosa, la modifica e' nata qui e
    * deve salire all'account ([touchEndpoint]). `touch = false` per chi rimette un valore che non
@@ -211,12 +329,14 @@ class PampaSettingsStore(
    * vincere sull'indirizzo che l'account ha di oggi.
    */
   suspend fun setEndpoint(url: String, name: String, model: String, touch: Boolean = true) = edit {
+    it.materializeTokenProvenance()
     val changed = it.setIfChanged(EndpointUrl, url.trim().trimEnd('/')) or
       it.setIfChanged(EndpointName, name.trim()) or
       it.setIfChanged(EndpointModel, model.trim())
     if (changed && touch) touchEndpoint(it)
   }
   suspend fun setEndpointRemoteUrl(url: String) = edit {
+    it.materializeTokenProvenance()
     if (it.setIfChanged(EndpointRemoteUrl, url.trim().trimEnd('/'))) touchEndpoint(it)
   }
 
@@ -232,6 +352,14 @@ class PampaSettingsStore(
    * Se la preferenza del servizio non e' mai stata scelta, chi riceve un computer lo usa: e' il
    * caso del primo avvio, in cui l'accesso con Google viene prima della pagina «Chi trascrive».
    *
+   * B2 · Con [expectedSession] (il computer che segue l'account, [dev.pampa.pampanotes.core.sync.ComputerSync]) si
+   * scrive solo se la sessione del sync e' ancora quella con cui si e' chiesto: una risposta arrivata dopo
+   * un'uscita da remoto, un cambio di server o un rinnovo non rimette sul telefono il token di un account
+   * che non c'e' piu'. Il controllo sta nella stessa transazione della scrittura.
+   *
+   * La provenienza del token ([PampaSettings.endpointTokenFromAccount]) segue solo il token: diventa
+   * «dall'account» quando l'account ne scrive uno, e resta com'era quando l'account non ne manda.
+   *
    * @return se e' stato applicato.
    */
   suspend fun applyRemoteEndpoint(
@@ -241,9 +369,12 @@ class PampaSettingsStore(
     model: String,
     token: String?,
     updatedAt: Long,
+    expectedSession: SyncSessionSnapshot? = null,
   ): Boolean {
     var applied = false
     edit { prefs ->
+      if (expectedSession != null && !prefs.sessionMatches(expectedSession)) return@edit
+      prefs.materializeTokenProvenance()
       val dirty = prefs[EndpointDirty] ?: false
       if (dirty && (prefs[EndpointUpdatedAt] ?: 0L) > updatedAt) return@edit
       val present = url.isNotBlank() || remoteUrl.isNotBlank()
@@ -265,8 +396,15 @@ class PampaSettingsStore(
       prefs[EndpointName] = name.trim()
       prefs[EndpointModel] = model.trim()
       when {
-        encryptedToken != null -> prefs[EndpointTokenBlob] = encryptedToken
-        !present -> prefs.remove(EndpointTokenBlob)
+        encryptedToken != null -> {
+          prefs[EndpointTokenBlob] = encryptedToken
+          prefs[EndpointTokenFromAccount] = true
+        }
+        !present -> {
+          prefs.remove(EndpointTokenBlob)
+          prefs[EndpointTokenFromAccount] = false
+        }
+        // Nessun token dall'account: quello che c'e' resta, con la sua provenienza.
       }
       if (present && prefs[PreferredProvider] == null) prefs[PreferredProvider] = TranscriptionProviderId.CUSTOM.id
       prefs[EndpointUpdatedAt] = updatedAt
@@ -278,18 +416,124 @@ class PampaSettingsStore(
   }
 
   /**
-   * L'account ha preso la versione scritta a `expectedUpdatedAt`, ed e' diventata quella di
-   * `syncedAt`. Pulita solo se nel frattempo non e' cambiato niente: una modifica fatta mentre
-   * la richiesta era in volo resta sporca e sale al prossimo giro.
+   * B2 · Uscita da remoto dall'Account Pampa (o cambio di account nello Store), in **una** transazione:
+   *
+   * - la sessione del sync se ne va, ma solo se era aperta con Account Pampa: un Worker self-hosted col
+   *   codice scritto a mano non c'entra con lo Store;
+   * - il token del companion arrivato dall'account ([PampaSettings.endpointTokenFromAccount]) se ne va; un
+   *   codice scritto a mano qui (Impostazioni, QR, primo avvio) resta;
+   * - se token o indirizzi erano dell'account, archivio e «tieni tutto anche qui» si spengono: senza
+   *   quelle credenziali parlerebbero a un PC che non li riconosce. Gli indirizzi restano: senza token non
+   *   aprono niente, e chi rientra li ritrova;
+   * - l'epoca della sessione ([PampaSettings.syncAuthGeneration]) cresce, cosi' un giro o un rinnovo
+   *   partiti prima non scrivono niente dopo.
+   *
+   * Idempotente: chiamata due volte toglie quello che resta (una scrittura a meta' di una versione di prima,
+   * un crash fra due scritture) e la seconda volta non trova niente.
    */
-  suspend fun markEndpointSynced(expectedUpdatedAt: Long, syncedAt: Long) = edit {
-    if ((it[EndpointUpdatedAt] ?: 0L) == expectedUpdatedAt) {
-      it[EndpointUpdatedAt] = syncedAt
-      it[EndpointDirty] = false
+  suspend fun wipeAccountSession(): RemoteWipeResult {
+    var cleared = false
+    var previousUrl = ""
+    var previousBlob: String? = null
+    var revokedSecret = false
+    var revokedEndpoint = false
+    edit { prefs ->
+      cleared = false
+      previousUrl = ""
+      previousBlob = null
+      // Letto prima di `removeSyncSession()` per la regola fail-closed sui token pre-migrazione.
+      val tokenFromAccount = prefs.tokenFromAccount()
+      if (prefs[SyncViaPampa] == true) {
+        previousUrl = prefs[SyncServerUrl].orEmpty()
+        previousBlob = prefs[SyncTokenBlob]
+        prefs.removeSyncSession()
+        prefs[SyncEnabled] = false
+        cleared = true
+      }
+      revokedSecret = tokenFromAccount && prefs[EndpointTokenBlob] != null
+      if (revokedSecret) prefs.remove(EndpointTokenBlob)
+      // Materializzata a falso: senza, la regola di migrazione potrebbe rileggere come «dell'account»
+      // un codice scritto a mano piu' avanti.
+      prefs[EndpointTokenFromAccount] = if (revokedSecret) false else tokenFromAccount && prefs[EndpointTokenBlob] != null
+      revokedEndpoint = prefs[EndpointFromAccount] == true
+      if (revokedEndpoint) prefs.remove(EndpointFromAccount)
+      if (revokedSecret || revokedEndpoint) {
+        prefs[ArchiveEnabled] = false
+        prefs[MirrorEnabled] = false
+      }
+      prefs.bumpSyncGeneration()
+    }
+    return RemoteWipeResult(
+      clearedSyncSession = cleared,
+      previousServerUrl = previousUrl,
+      previousToken = previousBlob?.let { decryptSync(it) },
+      revokedComputerSecret = revokedSecret,
+      revokedAccountEndpoint = revokedEndpoint,
+    )
+  }
+
+  /**
+   * B2 · Resta qualcosa dell'account sul computer di casa (un token, gli indirizzi) senza una sessione del
+   * sync che lo giustifichi: e' il residuo di un'uscita interrotta a meta'.
+   */
+  suspend fun hasOrphanAccountComputer(): Boolean {
+    val prefs = store.data.first()
+    if (prefs[SyncTokenBlob] != null) return false
+    return (prefs.tokenFromAccount() && prefs[EndpointTokenBlob] != null) || prefs[EndpointFromAccount] == true
+  }
+
+  /**
+   * B2 · Legge il computer di casa e il suo token in un solo snapshot DataStore, **solo** se la sessione del
+   * sync corrisponde ancora a [expectedSession], il computer non e' marcato come di un altro account e la
+   * revisione locale e' ancora [expectedUpdatedAt]. Restituisce `null` se nel frattempo la sessione o
+   * l'endpoint sono cambiati: `ComputerSync` allora non fa nessuna PUT con credenziali miste.
+   */
+  suspend fun computerPushSnapshot(
+    expectedSession: SyncSessionSnapshot,
+    expectedUpdatedAt: Long,
+  ): ComputerPushSnapshot? {
+    val prefs = store.data.first()
+    if (!prefs.sessionMatches(expectedSession)) return null
+    if (prefs[ComputerForeign] == true) return null
+    if ((prefs[EndpointUpdatedAt] ?: 0L) != expectedUpdatedAt) return null
+    val url = prefs[EndpointUrl].orEmpty()
+    val remoteUrl = prefs[EndpointRemoteUrl].orEmpty()
+    val blob = prefs[EndpointTokenBlob]
+    val secret = blob?.let {
+      runCatching { withContext(Dispatchers.IO) { cipher.decrypt(it) } }.getOrNull()?.takeIf { plain -> plain.isNotBlank() }
+    }
+    return ComputerPushSnapshot(
+      url = url,
+      remoteUrl = remoteUrl,
+      name = prefs[EndpointName].orEmpty(),
+      model = prefs[EndpointModel].orEmpty(),
+      token = secret,
+      hasEndpoint = url.isNotBlank() || remoteUrl.isNotBlank(),
+    )
+  }
+
+  /**
+   * L'account ha preso la versione scritta a `expectedUpdatedAt`, ed e' diventata quella di
+   * `syncedAt`. Pulita solo se nel frattempo non e' cambiato niente (ne' la revisione locale ne' la
+   * sessione del sync [expectedSession]): una modifica fatta mentre la richiesta era in volo resta sporca
+   * e sale al prossimo giro, e una risposta arrivata dopo un cambio di sessione non pulisce lo stato nuovo.
+   */
+  suspend fun markEndpointSynced(
+    expectedUpdatedAt: Long,
+    syncedAt: Long,
+    expectedSession: SyncSessionSnapshot? = null,
+  ) = edit { prefs ->
+    if (expectedSession != null && !prefs.sessionMatches(expectedSession)) return@edit
+    if ((prefs[EndpointUpdatedAt] ?: 0L) == expectedUpdatedAt) {
+      prefs[EndpointUpdatedAt] = syncedAt
+      prefs[EndpointDirty] = false
     }
   }
 
-  /** Una modifica nata qui: ora (mai prima dell'ultima nota), sporca, e non piu' «dall'account». */
+  /**
+   * Una modifica nata qui: ora (mai prima dell'ultima nota), sporca, e non piu' «dall'account». Parla degli
+   * indirizzi ([EndpointFromAccount]): la provenienza del token la cambia solo chi scrive il token.
+   */
   private fun touchEndpoint(prefs: MutablePreferences) {
     prefs[EndpointUpdatedAt] = maxOf(System.currentTimeMillis(), (prefs[EndpointUpdatedAt] ?: 0L) + 1)
     prefs[EndpointDirty] = true
@@ -314,24 +558,27 @@ class PampaSettingsStore(
     val next = url.trim().trimEnd('/')
     val current = prefs[SyncServerUrl] ?: ""
     if (current.isNotEmpty() && next != current) {
-      prefs.remove(SyncDeviceId)
-      prefs.remove(SyncTokenBlob)
-      prefs.remove(SyncAccount)
-      prefs.remove(SyncSessionOwnerId)
-      prefs.remove(SyncViaPampa)
-      prefs.remove(SyncPampaAccountId)
       // Un altro server e' un altro mondo: l'account di la' non e' «un altro account» da rifiutare,
       // e chi passa dal Worker di prova a quello vero deve arrivarci con tutto.
-      prefs.remove(SyncOwnerId)
-      prefs.remove(SyncForeignOwner)
-      prefs.remove(SyncOrphanAttempts)
-      prefs.remove(SyncReviveRoots)
+      prefs.forgetServer()
     }
     prefs[SyncServerUrl] = next
   }
   suspend fun setSyncDeviceName(name: String) = edit { it[SyncDeviceName] = name.trim() }
   suspend fun setSyncAccount(account: String) = edit { it[SyncAccount] = account.trim() }
-  suspend fun setLastSync(at: Long, error: String) = edit { it[LastSyncAt] = at; it[LastSyncError] = error }
+  /**
+   * L'esito dell'ultimo giro. B4 · [kind] dice di che tipo era l'errore ([SyncErrorKind.AUTH] guida la riga
+   * «ricollega l'account» della home); null senza errore.
+   */
+  suspend fun setLastSync(
+    at: Long,
+    error: String,
+    kind: SyncErrorKind? = if (error.isBlank()) null else SyncErrorKind.OTHER,
+  ) = edit {
+    it[LastSyncAt] = at
+    it[LastSyncError] = error
+    if (error.isBlank() || kind == null) it.remove(LastSyncErrorKind) else it[LastSyncErrorKind] = kind.name
+  }
 
   /** L'id di questo dispositivo, creato la prima volta che serve. Vive qui e non nel database: un backup ripristinato altrove non deve portarselo dietro. */
   /**
@@ -431,11 +678,56 @@ class PampaSettingsStore(
 
   suspend fun syncToken(): String? {
     val blob = store.data.first()[SyncTokenBlob] ?: return null
-    return try {
-      withContext(Dispatchers.IO) { syncCipher.decrypt(blob) }
-    } catch (_: VaultException) {
-      null
+    return decryptSync(blob)
+  }
+
+  /**
+   * B2/B4 · La sessione del sync in un'unica lettura (vedi [SyncSessionSnapshot]): indirizzo e token non
+   * possono arrivare da due momenti diversi.
+   */
+  suspend fun syncSessionSnapshot(): SyncSessionSnapshot {
+    val prefs = store.data.first()
+    val blob = prefs[SyncTokenBlob]
+    return SyncSessionSnapshot(
+      serverUrl = prefs[SyncServerUrl].orEmpty(),
+      token = blob?.let { decryptSync(it) },
+      viaPampa = prefs[SyncViaPampa] ?: false,
+      enabled = prefs[SyncEnabled] ?: false,
+      pampaAccountId = prefs[SyncPampaAccountId].orEmpty(),
+      generation = prefs[SyncAuthGeneration] ?: 0L,
+      tokenBlob = blob,
+    )
+  }
+
+  /**
+   * B4 · Il rinnovo silenzioso dopo un 401, scritto **solo** se la sessione e' ancora quella che ha ricevuto il
+   * 401 ([expected]): stesso server, stesso token, stesso account, ancora Account Pampa, ancora accesa, stessa
+   * epoca. Un'uscita, un cambio di server, la sincronizzazione spenta o un codice scritto a mano nel frattempo
+   * vincono: non si scrive niente, e chi chiama chiude sul server la sessione appena aperta.
+   *
+   * @return vero se il token nuovo e' stato salvato.
+   */
+  suspend fun commitRefreshedSyncSession(
+    expected: SyncSessionSnapshot,
+    token: String,
+    ownerId: String,
+    pampaAccountId: String,
+    accountLabel: String,
+  ): Boolean {
+    if (!expected.viaPampa) return false
+    val encrypted = withContext(Dispatchers.IO) { syncCipher.encrypt(token.trim()) }
+    var committed = false
+    edit { prefs ->
+      committed = false
+      if (!prefs.sessionMatches(expected)) return@edit
+      prefs[SyncTokenBlob] = encrypted
+      if (ownerId.isNotBlank()) prefs[SyncSessionOwnerId] = ownerId.trim()
+      if (pampaAccountId.isNotBlank()) prefs[SyncPampaAccountId] = pampaAccountId.trim()
+      if (accountLabel.isNotBlank()) prefs[SyncAccount] = accountLabel.trim()
+      prefs.bumpSyncGeneration()
+      committed = true
     }
+    return committed
   }
 
   /**
@@ -468,6 +760,7 @@ class PampaSettingsStore(
         prefs.remove(SyncSessionOwnerId)
         prefs.remove(SyncPampaAccountId)
       }
+      prefs.bumpSyncGeneration()
     }
   }
 
@@ -486,14 +779,19 @@ class PampaSettingsStore(
     accountLabel: String,
     expectedServerUrl: String,
     enable: Boolean = true,
+    expectedGeneration: Long? = null,
   ): Boolean {
     val trimmedToken = token.trim()
     val normalizedExpected = expectedServerUrl.trim().trimEnd('/')
     val encrypted = withContext(Dispatchers.IO) { syncCipher.encrypt(trimmedToken) }
     var committed = false
     edit { prefs ->
+      committed = false
       val currentUrl = prefs[SyncServerUrl]?.trim()?.trimEnd('/').orEmpty()
       if (currentUrl.isNotEmpty() && currentUrl != normalizedExpected) {
+        return@edit
+      }
+      if (expectedGeneration != null && (prefs[SyncAuthGeneration] ?: 0L) != expectedGeneration) {
         return@edit
       }
       prefs[SyncServerUrl] = normalizedExpected
@@ -503,6 +801,7 @@ class PampaSettingsStore(
       prefs[SyncViaPampa] = true
       if (pampaAccountId.isNotBlank()) prefs[SyncPampaAccountId] = pampaAccountId.trim() else prefs.remove(SyncPampaAccountId)
       prefs[SyncEnabled] = enable
+      prefs.bumpSyncGeneration()
       committed = true
     }
     return committed
@@ -513,44 +812,48 @@ class PampaSettingsStore(
    * riconoscere un cambio account al rientro).
    */
   suspend fun clearSyncSession() = edit { prefs ->
-    prefs.remove(SyncTokenBlob)
-    prefs.remove(SyncAccount)
-    prefs.remove(SyncSessionOwnerId)
-    prefs.remove(SyncViaPampa)
-    prefs.remove(SyncPampaAccountId)
-    prefs.remove(SyncDeviceId)
+    prefs.removeSyncSession()
     prefs[SyncEnabled] = false
+    prefs.bumpSyncGeneration()
+  }
+
+  /**
+   * B4 · Cifra un nuovo token del sync **prima** di avviare la revoca sul vecchio server: se il Keystore
+   * lancia [VaultException], non viene toccata ne' la sessione remota ne' la configurazione locale.
+   */
+  suspend fun prepareSyncToken(token: String?): PreparedSyncToken? {
+    val trimmed = token?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val encrypted = withContext(Dispatchers.IO) { syncCipher.encrypt(trimmed) }
+    return PreparedSyncToken(encrypted)
   }
 
   /**
    * Salvataggio atomico della configurazione di sincronizzazione (link QR o salvataggio manuale):
    * cifra il token prima di mutare qualsiasi preferenza, cosi' un [VaultException] lascia intatta
    * la configurazione precedente.
+   *
+   * B4 · Dice se il server e' cambiato e quale token se n'e' andato con lui, letto nella stessa transazione:
+   * chi chiama ([dev.pampa.pampanotes.ui.settings.AccountSignIn]) chiude la sessione anche sul server di prima.
    */
   suspend fun saveSyncConfig(
     url: String,
     token: String? = null,
     deviceName: String? = null,
     enable: Boolean? = null,
-  ) {
+    preparedToken: PreparedSyncToken? = null,
+  ): SyncConfigChange {
     val nextUrl = url.trim().trimEnd('/')
-    val trimmedToken = token?.trim()?.takeIf { it.isNotEmpty() }
+    val encryptedToken = preparedToken?.encrypted ?: prepareSyncToken(token)?.encrypted
     val trimmedName = deviceName?.trim()
+    var changed = false
+    var removedUrl = ""
+    var removedBlob: String? = null
     edit { prefs ->
-      val encryptedToken = trimmedToken?.let { withContext(Dispatchers.IO) { syncCipher.encrypt(it) } }
       val currentUrl = prefs[SyncServerUrl] ?: ""
-      if (currentUrl.isNotEmpty() && nextUrl != currentUrl) {
-        prefs.remove(SyncDeviceId)
-        prefs.remove(SyncTokenBlob)
-        prefs.remove(SyncAccount)
-        prefs.remove(SyncSessionOwnerId)
-        prefs.remove(SyncViaPampa)
-        prefs.remove(SyncPampaAccountId)
-        prefs.remove(SyncOwnerId)
-        prefs.remove(SyncForeignOwner)
-        prefs.remove(SyncOrphanAttempts)
-        prefs.remove(SyncReviveRoots)
-      }
+      changed = currentUrl.isNotEmpty() && nextUrl != currentUrl
+      removedUrl = if (changed) currentUrl else ""
+      removedBlob = if (changed) prefs[SyncTokenBlob] else null
+      if (changed) prefs.forgetServer()
       prefs[SyncServerUrl] = nextUrl
       if (encryptedToken != null) {
         prefs[SyncTokenBlob] = encryptedToken
@@ -561,7 +864,14 @@ class PampaSettingsStore(
       }
       if (trimmedName != null) prefs[SyncDeviceName] = trimmedName
       if (enable != null) prefs[SyncEnabled] = enable
+      if (changed || encryptedToken != null) prefs.bumpSyncGeneration()
     }
+    return SyncConfigChange(
+      serverChanged = changed,
+      removedServerUrl = removedUrl,
+      removedToken = removedBlob?.let { decryptSync(it) },
+      removedTokenBlob = removedBlob,
+    )
   }
 
   // --- sincronizzazione: account, dispositivo, orfani (SyncRepository) ---------------------------
@@ -669,6 +979,7 @@ class PampaSettingsStore(
   suspend fun setEndpointToken(token: String?) {
     val trimmed = token?.trim()
     edit { prefs ->
+      prefs.materializeTokenProvenance()
       val encrypted = if (trimmed.isNullOrEmpty()) null else withContext(Dispatchers.IO) { cipher.encrypt(trimmed) }
       val before = prefs[EndpointTokenBlob]?.let { blob ->
         try {
@@ -682,7 +993,11 @@ class PampaSettingsStore(
       } else {
         prefs[EndpointTokenBlob] = encrypted
       }
-      if (before != trimmed.orEmpty()) touchEndpoint(prefs)
+      if (before != trimmed.orEmpty()) {
+        // B2 · Scritto (o tolto) a mano: non e' piu' il token dell'account.
+        prefs[EndpointTokenFromAccount] = false
+        touchEndpoint(prefs)
+      }
     }
   }
 
@@ -705,6 +1020,7 @@ class PampaSettingsStore(
   ) {
     val trimmedToken = token?.trim()
     edit { prefs ->
+      prefs.materializeTokenProvenance()
       val shouldWriteToken = replaceToken || !trimmedToken.isNullOrEmpty()
       val encrypted = if (!trimmedToken.isNullOrEmpty()) withContext(Dispatchers.IO) { cipher.encrypt(trimmedToken) } else null
       val beforeToken = if (shouldWriteToken) {
@@ -724,7 +1040,11 @@ class PampaSettingsStore(
         prefs.setIfChanged(EndpointModel, model.trim())
       if (shouldWriteToken) {
         if (encrypted == null) prefs.remove(EndpointTokenBlob) else prefs[EndpointTokenBlob] = encrypted
-        if (beforeToken != trimmedToken.orEmpty()) changed = true
+        if (beforeToken != trimmedToken.orEmpty()) {
+          changed = true
+          // B2 · Il token del QR o del modulo e' di chi l'ha scritto, non dell'account.
+          prefs[EndpointTokenFromAccount] = false
+        }
       }
       if (preferredProvider != null) prefs[PreferredProvider] = preferredProvider.id
       if (changed) touchEndpoint(prefs)
@@ -768,6 +1088,11 @@ class PampaSettingsStore(
   val holesOfferDismissed: Flow<Boolean> = store.data.map { it[HolesOfferDismissed] ?: false }
 
   suspend fun setHolesOfferDismissed() = edit { it[HolesOfferDismissed] = true }
+
+  /** B4 · «Nascondi» sulla riga della home che propone di accendere la sincronizzazione con Account Pampa. */
+  val syncOfferDismissed: Flow<Boolean> = store.data.map { it[SyncOfferDismissed] ?: false }
+
+  suspend fun setSyncOfferDismissed() = edit { it[SyncOfferDismissed] = true }
 
   /**
    * I file che il computer di casa ha rifiutato, con quante volte e l'ultima quando.
@@ -830,6 +1155,67 @@ class PampaSettingsStore(
     store.edit(block)
   }
 
+  /** Un token del sync illeggibile (il Keystore di un altro telefono) vale come assente. */
+  private suspend fun decryptSync(blob: String): String? = try {
+    withContext(Dispatchers.IO) { syncCipher.decrypt(blob) }
+  } catch (_: VaultException) {
+    null
+  }
+
+  /** B2/B4 · La sessione di adesso e' ancora [expected] (vedi [SyncSessionSnapshot]). */
+  private fun Preferences.sessionMatches(expected: SyncSessionSnapshot): Boolean =
+    (this[SyncAuthGeneration] ?: 0L) == expected.generation &&
+      this[SyncServerUrl].orEmpty() == expected.serverUrl &&
+      this[SyncTokenBlob] == expected.tokenBlob &&
+      (this[SyncViaPampa] ?: false) == expected.viaPampa &&
+      (this[SyncEnabled] ?: false) == expected.enabled &&
+      this[SyncPampaAccountId].orEmpty() == expected.pampaAccountId
+
+  private fun MutablePreferences.bumpSyncGeneration() {
+    this[SyncAuthGeneration] = (this[SyncAuthGeneration] ?: 0L) + 1
+  }
+
+  /** La sessione di questo dispositivo: token, account, modo e id. [SyncOwnerId] resta (vedi [clearSyncSession]). */
+  private fun MutablePreferences.removeSyncSession() {
+    remove(SyncTokenBlob)
+    remove(SyncAccount)
+    remove(SyncSessionOwnerId)
+    remove(SyncViaPampa)
+    remove(SyncPampaAccountId)
+    remove(SyncDeviceId)
+  }
+
+  /** Un altro server: la sessione e tutto quello che si sapeva dell'account di la'. */
+  private fun MutablePreferences.forgetServer() {
+    removeSyncSession()
+    remove(SyncOwnerId)
+    remove(SyncForeignOwner)
+    remove(SyncOrphanAttempts)
+    remove(SyncReviveRoots)
+    bumpSyncGeneration()
+  }
+
+  /**
+   * B2 · Il token del companion e' arrivato dall'account.
+   *
+   * Dalla Wave A in poi [EndpointTokenFromAccount] viene scritto in modo esatto ogni volta che il token
+   * nasce, cambia o si materializza. Solo per installazioni pre-migrazione prive della chiave (dove una
+   * rinomina a mano poteva aver spento [EndpointFromAccount] conservando il token dell'account) vale la
+   * regola **fail-closed**: se esiste un token e l'installazione e' associata all'account ([EndpointFromAccount]
+   * o [SyncViaPampa]), un'uscita da remoto lo revoca invece di rischiare di lasciare credenziali attive.
+   */
+  private fun Preferences.tokenFromAccount(): Boolean =
+    this[EndpointTokenFromAccount]
+      ?: (this[EndpointTokenBlob] != null && (this[EndpointFromAccount] == true || this[SyncViaPampa] == true))
+
+  /**
+   * Scrive la provenienza del token prima di cambiare gli indirizzi: dopo, la regola di migrazione leggerebbe
+   * un [EndpointFromAccount] che non parla piu' del token.
+   */
+  private fun MutablePreferences.materializeTokenProvenance() {
+    if (this[EndpointTokenFromAccount] == null) this[EndpointTokenFromAccount] = tokenFromAccount()
+  }
+
   private fun Preferences.toSettings(): PampaSettings = PampaSettings(
     onboardingDone = this[OnboardingDone] ?: false,
     language = this[Language] ?: "auto",
@@ -857,6 +1243,7 @@ class PampaSettingsStore(
     endpointUpdatedAt = this[EndpointUpdatedAt] ?: 0L,
     endpointDirty = this[EndpointDirty] ?: false,
     endpointFromAccount = this[EndpointFromAccount] ?: false,
+    endpointTokenFromAccount = this[EndpointTokenBlob] != null && tokenFromAccount(),
     archiveEnabled = this[ArchiveEnabled] ?: false,
     archiveOnlyUnmetered = this[ArchiveOnlyUnmetered] ?: true,
     lastArchiveAt = this[LastArchiveAt] ?: 0L,
@@ -872,6 +1259,8 @@ class PampaSettingsStore(
     syncPampaAccountId = this[SyncPampaAccountId] ?: "",
     lastSyncAt = this[LastSyncAt] ?: 0L,
     lastSyncError = this[LastSyncError] ?: "",
+    lastSyncErrorKind = this[LastSyncErrorKind]?.let { runCatching { SyncErrorKind.valueOf(it) }.getOrNull() },
+    syncAuthGeneration = this[SyncAuthGeneration] ?: 0L,
     refinementEnabled = this[RefinementEnabled] ?: false,
     refinementModel = this[RefinementModel] ?: "",
     refinementPreset = this[RefinementPresetKey]?.let { runCatching { RefinementPreset.valueOf(it) }.getOrNull() } ?: RefinementPreset.CLEAN,
@@ -885,6 +1274,7 @@ class PampaSettingsStore(
     recordingQualityId = this[RecordingQualityId] ?: "standard",
     recordingTrimSilence = this[RecordingTrimSilence] ?: false,
     lockRecordingsSection = this[LockRecordingsSection] ?: false,
+    subjectAccentOverride = this[SubjectAccentOverride] ?: true,
   )
 
   private companion object {
@@ -913,6 +1303,7 @@ class PampaSettingsStore(
     val EndpointUpdatedAt = longPreferencesKey("endpoint_updated_at")
     val EndpointDirty = booleanPreferencesKey("endpoint_dirty")
     val EndpointFromAccount = booleanPreferencesKey("endpoint_from_account")
+    val EndpointTokenFromAccount = booleanPreferencesKey("endpoint_token_from_account")
     val ArchiveEnabled = booleanPreferencesKey("archive_enabled")
     val ArchiveOnlyUnmetered = booleanPreferencesKey("archive_only_unmetered")
     val LastArchiveAt = longPreferencesKey("last_archive_at")
@@ -929,6 +1320,8 @@ class PampaSettingsStore(
     val SyncPampaAccountId = stringPreferencesKey("sync_pampa_account_id")
     val LastSyncAt = longPreferencesKey("last_sync_at")
     val LastSyncError = stringPreferencesKey("last_sync_error")
+    val LastSyncErrorKind = stringPreferencesKey("last_sync_error_kind")
+    val SyncAuthGeneration = longPreferencesKey("sync_auth_generation")
     val RefinementEnabled = booleanPreferencesKey("refinement_enabled")
     val RefinementModel = stringPreferencesKey("refinement_model")
     val RefinementPresetKey = stringPreferencesKey("refinement_preset")
@@ -942,6 +1335,7 @@ class PampaSettingsStore(
     val RecordingQualityId = stringPreferencesKey("recording_quality_id")
     val RecordingTrimSilence = booleanPreferencesKey("recording_trim_silence")
     val LockRecordingsSection = booleanPreferencesKey("lock_recordings_section")
+    val SubjectAccentOverride = booleanPreferencesKey("subject_accent_override")
 
     // --- sincronizzazione: account, orfani, computer di un altro account ---
     val SyncOwnerId = stringPreferencesKey("sync_owner_id")
@@ -959,6 +1353,7 @@ class PampaSettingsStore(
     val ArchiveFailures = stringSetPreferencesKey("archive_failures")
     val HolesSince = longPreferencesKey("holes_since")
     val HolesOfferDismissed = booleanPreferencesKey("holes_offer_dismissed")
+    val SyncOfferDismissed = booleanPreferencesKey("sync_offer_dismissed")
 
     // «Solo sul computer», per dispositivo.
     val ComputerOnlyFolders = stringSetPreferencesKey("computer_only_folders")

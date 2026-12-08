@@ -7,6 +7,7 @@ import dev.pampa.pampanotes.core.db.SyncOutboxEntity
 import dev.pampa.pampanotes.core.db.SyncStateEntity
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.core.settings.SyncSessionSnapshot
 import io.mockk.*
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -45,6 +46,10 @@ class SyncSizeRepositoryTest {
     coEvery { dao.meta(any(), any()) } returns null
     coEvery { settings.current() } returns PampaSettings(syncServerUrl = "https://offline.invalid", syncDeviceName = "fixture")
     coEvery { settings.syncToken() } returns "synthetic-fixture"
+    coEvery { settings.syncSessionSnapshot() } returns SyncSessionSnapshot(
+      serverUrl = "https://offline.invalid", token = "synthetic-fixture", viaPampa = false, enabled = true,
+      pampaAccountId = "", generation = 0L, tokenBlob = "synthetic-blob",
+    )
     coEvery { settings.syncDeviceId() } returns "device"
     coEvery { settings.syncOwnerId() } returns "fixture-owner"
     every { settings.syncForeignOwner } returns flowOf("")

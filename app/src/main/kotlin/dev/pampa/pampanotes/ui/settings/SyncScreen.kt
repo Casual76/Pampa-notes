@@ -1,10 +1,15 @@
 package dev.pampa.pampanotes.ui.settings
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,14 +18,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.pampa.pampanotes.security.LockSafePampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.FluidAlert
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidDisclosureGroup
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidDisclosureState
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
@@ -65,6 +76,16 @@ fun SyncSectionRoute(
   var serverUrl by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
   var token by remember { mutableStateOf("") }
   var deviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
+  var confirmServerChange by remember { mutableStateOf(false) }
+  val save: () -> Unit = {
+    val submittedToken = token
+    viewModel.saveSettings(
+      serverUrl = serverUrl,
+      token = submittedToken.ifBlank { null },
+      deviceName = deviceName,
+      onSaved = { if (token == submittedToken) token = "" },
+    )
+  }
 
   FluidScreen(
     title = SettingsSection.SYNC.label(),
@@ -154,56 +175,81 @@ fun SyncSectionRoute(
       }
     }
 
-    item {
-      FluidTextField(
-        value = serverUrl,
-        onValueChange = { serverUrl = it },
-        label = stringResource(R.string.sync_server_url),
-        placeholder = state.defaultServerUrl.removePrefix("https://").ifBlank { "pampa-notes.qualcuno.workers.dev" },
-        supportingText = stringResource(R.string.sync_server_hint),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    if (state.account.isBlank()) {
-      // Chi usa un proprio Worker senza Account Pampa puo' sempre inserire il codice del server.
-      item {
-        FluidTextField(
-          value = token,
-          onValueChange = { token = it },
-          label = stringResource(R.string.sync_token),
-          placeholder = if (state.hasToken) stringResource(R.string.sync_token_present) else stringResource(R.string.sync_token_hint),
-          secret = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    }
+    // Il nome del dispositivo serve a tutti («In trascrizione su Tab S9»): fuori dal server personalizzato.
     item {
       FluidTextField(
         value = deviceName,
         onValueChange = { deviceName = it },
         label = stringResource(R.string.sync_device_name),
         supportingText = stringResource(R.string.sync_device_name_hint),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { viewModel.setDeviceName(deviceName) }),
         modifier = Modifier.fillMaxWidth(),
       )
     }
+    if (deviceName.trim() != state.deviceName && deviceName.isNotBlank()) {
+      item {
+        FluidButton(
+          text = stringResource(R.string.action_save),
+          onClick = { viewModel.setDeviceName(deviceName) },
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
+
+    // B4 · Indirizzo, codice e «Salva» servono solo a chi ha un proprio server: chiusi di serie, aperti
+    // da soli quando l'indirizzo salvato non e' quello ufficiale.
     item {
-      FluidButton(
-        text = stringResource(R.string.action_save),
-        onClick = {
-          val submittedToken = token
-          viewModel.saveSettings(
-            serverUrl = serverUrl,
-            token = submittedToken.ifBlank { null },
-            deviceName = deviceName,
-            onSaved = { if (token == submittedToken) token = "" },
+      val disclosure = rememberFluidDisclosureState(initiallyExpanded = state.usesCustomServer)
+      LaunchedEffect(state.usesCustomServer) { if (state.usesCustomServer) disclosure.expand() }
+      FluidDisclosureGroup(
+        title = stringResource(R.string.sync_custom_server),
+        state = disclosure,
+        summary = if (state.usesCustomServer) state.serverUrl.removePrefix("https://") else null,
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          FluidTextField(
+            value = serverUrl,
+            onValueChange = { serverUrl = it },
+            label = stringResource(R.string.sync_server_url),
+            placeholder = state.defaultServerUrl.removePrefix("https://").ifBlank { "pampa-notes.qualcuno.workers.dev" },
+            supportingText = stringResource(R.string.sync_server_hint),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
           )
-        },
-        enabled = serverUrl.isNotBlank() && (token.isNotBlank() || state.hasToken || pampaSignedIn),
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+          if (state.account.isBlank()) {
+            // Chi usa un proprio server senza Account Pampa puo' sempre inserire il suo codice.
+            FluidTextField(
+              value = token,
+              onValueChange = { token = it },
+              label = stringResource(R.string.sync_token),
+              placeholder = if (state.hasToken) stringResource(R.string.sync_token_present) else stringResource(R.string.sync_token_hint),
+              secret = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+          FluidButton(
+            text = stringResource(R.string.action_save),
+            onClick = {
+              // Cambiare server con una sessione aperta la chiude: prima lo si chiede.
+              if (SyncUiState.changesServer(state.serverUrl, serverUrl) && (state.pampaConnected || state.hasToken)) {
+                confirmServerChange = true
+              } else {
+                save()
+              }
+            },
+            enabled = serverUrl.isNotBlank() && (token.isNotBlank() || state.hasToken || pampaSignedIn),
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
     }
     state.saveError?.let { code ->
       item {
@@ -320,6 +366,25 @@ fun SyncSectionRoute(
 
     item { FluidSectionFootnote(text = stringResource(R.string.sync_footnote)) }
     cloudRelaySection(relayState, relay)
+  }
+
+  if (confirmServerChange) {
+    FluidAlert(
+      onDismissRequest = { confirmServerChange = false },
+      title = stringResource(R.string.sync_change_server_title),
+      message = stringResource(R.string.sync_change_server_message),
+      actions = listOf(
+        FluidAlertAction(
+          label = stringResource(R.string.sync_change_server_confirm),
+          emphasis = FluidAlertAction.Emphasis.Destructive,
+          onClick = {
+            confirmServerChange = false
+            save()
+          },
+        ),
+        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmServerChange = false }),
+      ),
+    )
   }
 }
 

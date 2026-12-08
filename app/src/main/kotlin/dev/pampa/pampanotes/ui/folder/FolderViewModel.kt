@@ -111,13 +111,6 @@ class FolderViewModel @Inject constructor(
     viewModelScope.launch { folders.create(name = name, parentId = folderId, tone = tone, icon = icon) }
   }
 
-  fun createNote(title: String, onCreated: (String) -> Unit = {}) {
-    viewModelScope.launch {
-      val note = notes.create(folderId = folderId, title = title)
-      onCreated(note.id)
-    }
-  }
-
   fun updateFolder(id: String, name: String, tone: String?, icon: String?) {
     viewModelScope.launch { folders.update(id, name, tone, icon) }
   }

@@ -90,6 +90,8 @@ class TranscriptionRepository @Inject constructor(
   private val spending: dev.pampa.pampanotes.core.spending.CloudSpending,
   private val credentials: CloudCredentials,
   private val cooldowns: CloudCooldownStore,
+  /** B5 · `Flags.Refinement`: spento, niente raffinamenti nuovi ne' ripresi. */
+  private val refinementGate: dev.pampa.pampanotes.core.refinement.RefinementGate = dev.pampa.pampanotes.core.refinement.RefinementGate.ALWAYS,
 ) {
 
   fun observeAll(): Flow<List<JobEntity>> = displayJobs(jobs.observeAll())
@@ -219,6 +221,8 @@ class TranscriptionRepository @Inject constructor(
    * ma con due barre invece di una.
    */
   suspend fun enqueueRefinement(sessionId: String, optionsJson: String): JobEntity? {
+    // B5 · Spento da remoto: nessun lavoro nuovo per un modello che non si deve chiamare.
+    if (!refinementGate.enabled()) return null
     jobs.activeForSession(sessionId)?.let { return it }
     // Senza una grezza non c'e' niente da ripulire, e un lavoro che fallisce subito e' rumore.
     rawFor(sessionId) ?: return null
@@ -606,6 +610,8 @@ class TranscriptionRepository @Inject constructor(
    */
   suspend fun retry(jobId: String): JobEntity? {
     val job = jobs.get(jobId) ?: return null
+    // B5 · Un raffinamento non si riprova col flag spento: resterebbe in fila per un modello da non chiamare.
+    if (job.type == JobType.REFINE && !refinementGate.enabled()) return null
     if (job.state != JobState.FAILED || job.errorCode == "cloud_request_uncertain" || uncertainCloudWork(job)) return null
     if (FailedJobs.standing(job, sessions.get(job.sessionId) != null, transcripts.bySession(job.sessionId),
         jobs.all().filter { it.sessionId == job.sessionId }) != FailureStanding.RETRYABLE) return null

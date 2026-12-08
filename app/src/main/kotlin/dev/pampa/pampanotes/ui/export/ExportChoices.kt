@@ -3,31 +3,26 @@ package dev.pampa.pampanotes.ui.export
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
+import dev.antigravity.fluidengine.ui.fluid.FluidDisclosureGroup
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidDisclosureState
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSelect
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
-import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
-import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
-import dev.antigravity.fluidengine.ui.fluid.fluidRowPressable
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.ExportFormat
 import dev.pampa.pampanotes.core.export.ExportOptions
@@ -55,7 +50,7 @@ fun ExportChoices(
   audioDurationMs: Long? = null,
   enabled: Boolean = true,
 ) {
-  var expanded by rememberSaveable { mutableStateOf(false) }
+  val customize = rememberFluidDisclosureState()
 
   Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Text(text = stringResource(R.string.export_where_title), style = MaterialTheme.typography.titleMedium)
@@ -89,23 +84,21 @@ fun ExportChoices(
     }
 
     if (!options.isPampa) {
-      FluidListGroup {
-        FluidListRow(
-          title = stringResource(R.string.export_customize),
-          subtitle = summaryOf(options),
-          meta = if (options.isCustomized) stringResource(R.string.export_customized) else null,
-          badge = {
-            Icon(
-              imageVector = if (expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          },
-          modifier = Modifier.fluidRowPressable(enabled = enabled, onClick = { if (enabled) expanded = !expanded }),
-        )
+      // «Personalizza» e' la sezione richiudibile dell'engine: chiusa dice se le scelte sono state cambiate,
+      // aperta mostra gli interruttori che contano per la destinazione scelta (che dicono gia' tutto da se').
+      FluidDisclosureGroup(
+        title = stringResource(R.string.export_customize),
+        state = customize,
+        summary = if (options.isCustomized) stringResource(R.string.export_customized) else null,
+        enabled = enabled,
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          CustomizeBody(options = options, onOptions = onOptions, audioDurationMs = audioDurationMs, enabled = enabled)
+        }
       }
-
-      if (expanded) CustomizeBody(options = options, onOptions = onOptions, audioDurationMs = audioDurationMs, enabled = enabled)
     }
   }
 }
@@ -119,6 +112,7 @@ private fun CustomizeBody(
 ) {
   val bestLabel = stringResource(R.string.export_transcript_best)
   val rawLabel = stringResource(R.string.export_transcript_raw)
+  val inset = Modifier.padding(horizontal = 16.dp)
   FluidSelect(
     options = listOf(
       FluidSelectOption(TranscriptChoice.BEST, bestLabel),
@@ -128,7 +122,7 @@ private fun CustomizeBody(
     onSelect = { if (enabled) onOptions(options.copy(transcript = it)) },
     enabled = enabled,
     label = stringResource(R.string.export_transcript_label),
-    modifier = Modifier.fillMaxWidth(),
+    modifier = inset.fillMaxWidth(),
   )
   FluidSectionFootnote(
     text = stringResource(
@@ -136,7 +130,8 @@ private fun CustomizeBody(
     ),
   )
 
-  FluidListGroup {
+  // Dentro il vetro della sezione richiudibile: le righe senza un gruppo di vetro loro.
+  Column {
     FluidToggleRow(
       title = stringResource(R.string.export_timestamps),
       subtitle = stringResource(R.string.export_timestamps_detail),
@@ -200,33 +195,9 @@ private fun CustomizeBody(
       enabled = enabled,
       style = FluidButtonStyle.Plain,
       fillWidth = true,
-      modifier = Modifier.fillMaxWidth(),
+      modifier = inset.fillMaxWidth(),
     )
   }
-}
-
-/** «Trascrizione: la migliore · Tempi: sì · Registrazioni: no · Originali: no». */
-@Composable
-private fun summaryOf(options: ExportOptions): String {
-  val yes = stringResource(R.string.export_yes)
-  val no = stringResource(R.string.export_no)
-  fun flag(value: Boolean) = if (value) yes else no
-  val pieces = buildList {
-    add(
-      stringResource(
-        R.string.export_summary_transcript,
-        stringResource(if (options.transcript == TranscriptChoice.BEST) R.string.export_summary_best else R.string.export_summary_raw),
-      ),
-    )
-    add(stringResource(R.string.export_summary_timestamps, flag(options.timestamps)))
-    add(stringResource(R.string.ec_summary, flag(options.speechClock)))
-    if (options.carriesAttachments) {
-      add(stringResource(R.string.export_summary_audio, flag(options.includeAudio)))
-      add(stringResource(R.string.export_summary_sources, flag(options.includeSources)))
-      if (!options.includeSkill) add(stringResource(R.string.export_summary_no_rules))
-    }
-  }
-  return pieces.joinToString(" · ")
 }
 
 @Composable

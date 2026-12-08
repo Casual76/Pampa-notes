@@ -71,6 +71,7 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
   @Inject lateinit var recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState
   @Inject lateinit var voiceRecorder: dev.pampa.pampanotes.recording.VoiceRecorderController
   @Inject lateinit var shareInSaver: dev.pampa.pampanotes.ui.sharein.ShareInSaver
+  @Inject lateinit var jobDao: dev.pampa.pampanotes.core.db.JobDao
 
   /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -90,6 +91,20 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
         endpoint = null,
       ),
     )
+    // B5 · «Segnala un problema» porta anche lo stato dell'app: sync, coda dei lavori, computer di casa. Solo
+    // forme e conteggi (`PampaReportSection`): nessun titolo, indirizzo, token o nome. Il testo si compone solo
+    // quando l'utente manda il rapporto.
+    FluidDiagnostics.addSection(
+      dev.pampa.pampanotes.diagnostics.PampaReportSection.KEY,
+      title = dev.pampa.pampanotes.diagnostics.PampaReportSection.TITLE,
+      titleItalian = dev.pampa.pampanotes.diagnostics.PampaReportSection.TITLE_ITALIAN,
+    ) {
+      dev.pampa.pampanotes.diagnostics.PampaReportSection.render(
+        settings = settingsStore.current(),
+        jobs = jobDao.observeAll().first(),
+        foreignAccount = settingsStore.syncForeignOwner.first().isNotBlank(),
+      )
+    }
     // Prima che `FluidPlaybackService` possa nascere o rispondere a `onPlaybackResumption()` a
     // processo freddo (cuffie/notifiche), elimina SINCRONAMENTE ogni coda ricordata personale se
     // la protezione di «Registrazioni» e' attiva.

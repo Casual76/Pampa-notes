@@ -75,6 +75,8 @@ class TranscriptionQueueWorker @AssistedInject constructor(
   private val partials: dev.pampa.pampanotes.core.transcription.PartialTranscripts,
   /** Fuori casa, con Tailscale spento: «accendilo», una volta per attesa. */
   private val tailscale: TailscaleReminder,
+  /** B5 · `Flags.Refinement`: spento, un raffinamento in fila si chiude senza chiamare il modello. */
+  private val refinementGate: dev.pampa.pampanotes.core.refinement.RefinementGate,
 ) : CoroutineWorker(context, params) {
 
   /** Cosa fare dopo un lavoro: il prossimo, aspettare il computer di casa, o riprendere a un'ora. */
@@ -680,6 +682,12 @@ class TranscriptionQueueWorker @AssistedInject constructor(
    * tenere mezzo testo ripulito accanto a mezzo testo grezzo sarebbe peggio.
    */
   private suspend fun refine(job: JobEntity) {
+    // B5 · Spento da remoto (`Flags.Refinement`) dopo che il lavoro era in fila: si chiude come annullato,
+    // senza chiamare nessun modello. La grezza e le ripulite di prima restano come sono.
+    if (!refinementGate.enabled()) {
+      repository.markCancelled(job)
+      return
+    }
     val raw = repository.rawFor(job.sessionId) ?: run {
       fail(job, TranscriptionError.Decode(applicationContext.getString(dev.pampa.pampanotes.R.string.error_no_transcript)))
       return

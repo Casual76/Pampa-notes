@@ -86,7 +86,10 @@ class AppFiles(context: Context) {
           }) removed++
       }
     }
-    sweep(audio, referencedAudio)
+    // La forma d'onda salvata accanto a una registrazione (`<parte>.<ext>.fluidwave`, la stessa regola di
+    // `FluidAudioEnvelopes.sidecar` di engine-audio) vale quanto il suo audio: «Libera spazio» e lo sweep la
+    // tengono finche' la parte e' citata, e la tolgono insieme a lei quando non lo e' piu'.
+    sweep(audio, withWaveSidecars(referencedAudio))
     sweep(sources, referencedSources)
     val referencedInk = buildSet {
       referencedSources.forEach { name ->
@@ -133,6 +136,23 @@ class AppFiles(context: Context) {
   companion object {
     /** Quanto deve avere un file senza riga prima che la pulizia lo consideri orfano. */
     const val ORPHAN_MIN_AGE_MS = 15 * 60 * 1000L
+
+    /**
+     * Il suffisso della forma d'onda salvata accanto a un audio. E' quello di `FluidAudioEnvelopes.sidecar` di
+     * engine-audio (`File(audio.path + ".fluidwave")`): `:core` non dipende da engine-audio, e la regola e' una riga.
+     */
+    const val WAVE_SIDECAR_SUFFIX = ".fluidwave"
+
+    /** Il nome della forma d'onda di [audioName] (`<parte>.m4a` -> `<parte>.m4a.fluidwave`). */
+    fun waveSidecarName(audioName: String): String = audioName + WAVE_SIDECAR_SUFFIX
+
+    /** [referencedAudio] con, per ogni audio citato, la sua forma d'onda: e' citata anche lei. */
+    fun withWaveSidecars(referencedAudio: Set<String>): Set<String> =
+      if (referencedAudio.isEmpty()) referencedAudio
+      else buildSet(referencedAudio.size * 2) {
+        addAll(referencedAudio)
+        referencedAudio.forEach { name -> if (!name.endsWith(WAVE_SIDECAR_SUFFIX)) add(waveSidecarName(name)) }
+      }
 
     /**
      * Vecchio abbastanza da essere un orfano vero. Un'ora di modifica nel futuro (l'orologio

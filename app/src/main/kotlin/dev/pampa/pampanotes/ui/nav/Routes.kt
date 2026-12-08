@@ -15,7 +15,11 @@ object Routes {
 
   const val FOLDER = "folder/{folderId}"
   const val NOTE = "note/{noteId}?tab={tab}"
-  const val EDITOR = "editor/{noteId}"
+  /**
+   * L'editor. A2 · `draftFolder`: una nota **nuova** in quella cartella, con l'id gia' scelto ma non ancora nel
+   * database (nasce alla prima scrittura con qualcosa dentro, vedi `EditorViewModel`).
+   */
+  const val EDITOR = "editor/{noteId}?draftFolder={draftFolder}"
   const val SOURCE_VIEWER = "note/{noteId}/source/{sourceId}"
   const val INK = "note/{noteId}/ink?sourceId={sourceId}"
   const val SCAN = "note/{noteId}/scan"
@@ -24,8 +28,11 @@ object Routes {
    * sessione) e `q`: aperta dalla ricerca, il lettore pronto nel momento in cui si dice quello che si
    * e' cercato, e la ricerca dentro la sessione gia' scritta. Valgono una volta sola (vedi
    * `SessionViewModel` e [dev.pampa.pampanotes.ui.nav.syncPanes]).
+   *
+   * B5 · `exact=1`: il momento l'ha scritto chi ha fatto il link (`pampanotes://session/<id>?at=…`), non e'
+   * una stima della ricerca. Se `q` non si trova nella trascrizione, il lettore va comunque li'.
    */
-  const val SESSION = "session/{sessionId}?play={play}&at={at}&q={q}"
+  const val SESSION = "session/{sessionId}?play={play}&at={at}&q={q}&exact={exact}"
   const val SETTINGS_SECTION = "settings/{section}"
 
   /**
@@ -57,16 +64,18 @@ object Routes {
 
   fun folder(id: String) = "folder/${Uri.encode(id)}"
   fun note(id: String, tab: String? = null) = "note/${Uri.encode(id)}" + (tab?.let { "?tab=${Uri.encode(it)}" } ?: "")
-  fun editor(noteId: String) = "editor/${Uri.encode(noteId)}"
+  fun editor(noteId: String, draftFolderId: String? = null) =
+    "editor/${Uri.encode(noteId)}" + (draftFolderId?.takeIf { it.isNotBlank() }?.let { "?draftFolder=${Uri.encode(it)}" } ?: "")
   fun sourceViewer(noteId: String, sourceId: String) = "note/${Uri.encode(noteId)}/source/${Uri.encode(sourceId)}"
   fun ink(noteId: String, sourceId: String? = null) =
     "note/${Uri.encode(noteId)}/ink" + (sourceId?.takeIf { it.isNotBlank() }?.let { "?sourceId=${Uri.encode(it)}" } ?: "")
   fun scan(noteId: String) = "note/${Uri.encode(noteId)}/scan"
-  fun session(id: String, play: Boolean = false, atMs: Long? = null, query: String? = null): String {
+  fun session(id: String, play: Boolean = false, atMs: Long? = null, query: String? = null, exactAt: Boolean = false): String {
     val args = buildList {
       if (play) add("play=1")
       atMs?.let { add("at=$it") }
       query?.takeIf { it.isNotBlank() }?.let { add("q=${Uri.encode(it)}") }
+      if (exactAt && atMs != null) add("exact=1")
     }
     return "session/${Uri.encode(id)}" + if (args.isEmpty()) "" else args.joinToString("&", prefix = "?")
   }

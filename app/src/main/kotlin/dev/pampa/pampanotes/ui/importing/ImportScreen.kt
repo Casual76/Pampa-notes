@@ -854,7 +854,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.groupingSection(
       }
     }
   }
-  item { FluidSectionFootnote(text = stringResource(R.string.import_group_switch_note)) }
 
   if (grouping.isSplit) {
     item { FluidSectionHeader(title = stringResource(R.string.import_group_titles)) }

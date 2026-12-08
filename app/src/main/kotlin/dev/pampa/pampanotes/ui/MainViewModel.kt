@@ -43,6 +43,7 @@ class MainViewModel @Inject constructor(
   private val importRequests: ImportRequestHolder,
   private val scheduler: dev.pampa.pampanotes.work.WorkScheduler,
   private val binder: CompanionBinder,
+  private val accountSignIn: dev.pampa.pampanotes.ui.settings.AccountSignIn,
   val appLock: FluidAppLock,
   val recordingsLock: RecordingsLockState,
   val voiceRecorder: VoiceRecorderController,
@@ -54,6 +55,15 @@ class MainViewModel @Inject constructor(
 
   val settings: StateFlow<PampaSettings> = settingsStore.settings
     .stateIn(viewModelScope, SharingStarted.Eagerly, PampaSettings())
+
+  /**
+   * B5 · L'accento di adesso viene dal tema condiviso di Pampa Store (non da una scelta fatta qui): con
+   * «Colore della materia anche col tema condiviso» acceso, la materia colora l'app lo stesso.
+   */
+  val accentFromShared: StateFlow<Boolean> = engineSettingsStore.appearanceOrigin
+    .map { origin -> origin?.isFromShared(dev.antigravity.fluidengine.foundation.EngineAppearanceItem.Accent) == true }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
   val recordingsLocked: StateFlow<Boolean> = combine(
     settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
@@ -122,20 +132,9 @@ class MainViewModel @Inject constructor(
    */
   private fun parseEntityDeepLink(intent: Intent): IntentOutcome? {
     val uri = intent.data ?: return null
-    if (!uri.scheme.equals("pampanotes", ignoreCase = true)) return null
-    val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
-    return when (uri.host?.lowercase()) {
-      "note" -> {
-        val tab = uri.getQueryParameter("tab")?.takeIf { it.isNotBlank() }
-        intent.data = null
-        IntentOutcome.OpenNote(noteId = id, tab = tab)
-      }
-      "session" -> {
-        intent.data = null
-        IntentOutcome.OpenSession(sessionId = id)
-      }
-      else -> null
-    }
+    val outcome = entityDeepLinkOutcome(uri) ?: return null
+    intent.data = null
+    return outcome
   }
 
   /**
@@ -190,18 +189,16 @@ class MainViewModel @Inject constructor(
           is PendingLink.Sync -> {
             val link = pending.link
             val enableSync = !link.token.isNullOrBlank()
-            settingsStore.saveSyncConfig(
+            // B4 · La stessa strada del modulo della pagina Sincronizzazione: la sessione del server di prima
+            // si chiude prima di scrivere il nuovo, e il sync periodico segue l'accesso che resta. Con un
+            // codice il link dice tutto quello che serve: confermarlo e poi dover trovare l'interruttore da
+            // soli era un collegamento che non collegava niente.
+            accountSignIn.applySyncServerConfig(
               url = link.url,
               token = link.token,
               deviceName = link.name,
               enable = if (enableSync) true else null,
             )
-            // Con un codice il link dice tutto quello che serve: confermarlo e poi dover trovare
-            // l'interruttore da soli era un collegamento che non collegava niente.
-            if (enableSync) {
-              scheduler.setPeriodicSync(true)
-              scheduler.syncNow(force = true)
-            }
             _linkApplied.emit(IntentOutcome.SyncLinked(link.url))
           }
           is PendingLink.Endpoint -> {
@@ -317,11 +314,33 @@ sealed interface IntentOutcome {
   /** Deep link `pampanotes://note/{noteId}` da «Cerca in Pampa» o da Aria. */
   data class OpenNote(val noteId: String, val tab: String? = null) : IntentOutcome
 
-  /** Deep link `pampanotes://session/{sessionId}` da «Cerca in Pampa» o da Aria. */
-  data class OpenSession(val sessionId: String) : IntentOutcome
+  /**
+   * Deep link `pampanotes://session/{sessionId}` da «Cerca in Pampa» o da Aria. B5: con `?at=<ms>` il
+   * lettore si prepara a quel momento, con `?q=<testo>` anche la ricerca dentro la sessione.
+   */
+  data class OpenSession(val sessionId: String, val atMs: Long? = null, val query: String? = null) : IntentOutcome
 
   /** Niente di nostro: si lascia alla navigazione, che magari ci riconosce una rotta. */
   data object None : IntentOutcome
+}
+
+/**
+ * I deep link delle entita' (`pampanotes://note/<id>?tab=…`, `pampanotes://session/<id>?at=<ms>&q=<testo>`), come
+ * li scrivono «Cerca in Pampa», Aria e le notifiche. Null per tutto il resto (anche i link di configurazione, che
+ * hanno la loro strada con la conferma). `at` vale solo se e' un numero non negativo; `q` solo se non e' vuoto.
+ */
+internal fun entityDeepLinkOutcome(uri: android.net.Uri): IntentOutcome? {
+  if (!uri.scheme.equals("pampanotes", ignoreCase = true)) return null
+  val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+  return when (uri.host?.lowercase()) {
+    "note" -> IntentOutcome.OpenNote(noteId = id, tab = uri.getQueryParameter("tab")?.takeIf { it.isNotBlank() })
+    "session" -> IntentOutcome.OpenSession(
+      sessionId = id,
+      atMs = uri.getQueryParameter("at")?.toLongOrNull()?.takeIf { it >= 0L },
+      query = uri.getQueryParameter("q")?.trim()?.takeIf { it.isNotEmpty() },
+    )
+    else -> null
+  }
 }
 
 /** Un link di configurazione in attesa di «Collega». */

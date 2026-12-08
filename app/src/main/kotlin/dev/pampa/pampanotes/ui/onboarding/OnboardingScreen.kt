@@ -39,6 +39,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSelect
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
 import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.Computer
@@ -408,6 +409,14 @@ private fun LazyListScope.welcomeStep() {
         leadingTile = false,
       )
       FluidListDivider()
+      // Aria e' l'assistente: risponde sulle note in sola lettura (PampAI e' solo l'app che la ospita).
+      FluidListRow(
+        title = stringResource(R.string.onboarding_step_aria),
+        subtitle = stringResource(R.string.onboarding_step_aria_detail),
+        leading = { RowIcon(FluidIcons.AutoAwesome, FluidTone.Warning) },
+        leadingTile = false,
+      )
+      FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.onboarding_step_export),
         subtitle = stringResource(R.string.onboarding_step_export_detail),
@@ -419,7 +428,6 @@ private fun LazyListScope.welcomeStep() {
   // Una riga sola per l'audio che non e' scuola: senza, chi registra un'intervista la metteva fra le
   // materie, e finiva nelle lezioni da trascrivere e nelle statistiche.
   item { FluidSectionFootnote(text = stringResource(R.string.onboarding_welcome_recordings)) }
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_not_assistant)) }
 }
 
 private fun LazyListScope.importStep(

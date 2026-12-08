@@ -64,3 +64,49 @@ class HashingTest {
     assertTrue(Hashing.sha256("a") != Hashing.sha256("b"))
   }
 }
+
+/**
+ * B3 · «Libera spazio» e lo sweep degli orfani non tolgono la forma d'onda (`.fluidwave`) di una registrazione citata,
+ * e la tolgono quando la registrazione non e' piu' di nessuno.
+ */
+class WaveSidecarSweepTest {
+
+  @get:Rule val temp = TemporaryFolder()
+
+  private fun files(): AppFiles {
+    val directory = temp.newFolder()
+    val cache = temp.newFolder()
+    return AppFiles(io.mockk.mockk<android.content.Context> {
+      io.mockk.every { filesDir } returns directory
+      io.mockk.every { cacheDir } returns cache
+    })
+  }
+
+  @Test
+  fun `il nome della forma d'onda e' quello di engine-audio`() {
+    assertEquals("p1.m4a.fluidwave", AppFiles.waveSidecarName("p1.m4a"))
+    assertEquals(setOf("p1.m4a", "p1.m4a.fluidwave"), AppFiles.withWaveSidecars(setOf("p1.m4a")))
+    assertTrue(AppFiles.withWaveSidecars(emptySet()).isEmpty())
+  }
+
+  @Test
+  fun `lo sweep tiene la forma d'onda delle parti citate e toglie quella orfana`() {
+    val files = files()
+    val kept = File(files.audio, "p-kept.m4a").apply { writeText("audio") }
+    val keptWave = File(files.audio, "p-kept.m4a.fluidwave").apply { writeText("wave") }
+    val orphanWave = File(files.audio, "p-gone.m4a.fluidwave").apply { writeText("wave") }
+    val future = System.currentTimeMillis() + 60 * 60_000L
+
+    val removed = files.sweepOrphans(
+      referencedAudio = setOf(kept.name),
+      referencedSources = emptySet(),
+      activeJobIds = emptySet(),
+      now = future,
+    )
+
+    assertTrue("L'audio citato resta", kept.isFile)
+    assertTrue("La sua forma d'onda resta", keptWave.isFile)
+    assertTrue("La forma d'onda di una parte che non c'e' piu' se ne va", !orphanWave.exists())
+    assertEquals(1, removed)
+  }
+}

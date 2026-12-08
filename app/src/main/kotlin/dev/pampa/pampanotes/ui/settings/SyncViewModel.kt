@@ -69,6 +69,19 @@ data class SyncUiState(
   val pampaConnected: Boolean get() = hasToken && syncViaPampa
   val isLegacyGoogleSession: Boolean
     get() = hasToken && account.isNotBlank() && !syncViaPampa && !usesCustomServer
+
+  companion object {
+    /**
+     * B4 · Salvare [next] cambia davvero il server di [current]: le stesse regole di
+     * `PampaSettingsStore.saveSyncConfig` (spazi e barra finale non contano). Un primo indirizzo, scritto
+     * quando non ce n'era nessuno, non e' un cambio.
+     */
+    fun changesServer(current: String, next: String): Boolean {
+      val before = current.trim().trimEnd('/')
+      val after = next.trim().trimEnd('/')
+      return before.isNotEmpty() && after != before
+    }
+  }
 }
 
 /**
@@ -136,16 +149,25 @@ class SyncViewModel @Inject constructor(
   }
   fun setDeviceName(name: String) = viewModelScope.launch { settingsStore.setSyncDeviceName(name) }
 
-  /** Salva atomicamente indirizzo, codice eventuale e nome del dispositivo, segnalando eventuali errori del Keystore. */
+  /**
+   * Salva atomicamente indirizzo, codice eventuale e nome del dispositivo, segnalando eventuali errori del Keystore.
+   *
+   * B4 · Passa da [AccountSignIn.applySyncServerConfig], la stessa strada del link `pampanotes://sync`: se
+   * l'indirizzo cambia davvero la sessione del server di prima si chiude anche li' **prima** di scrivere quello
+   * nuovo, in un contesto che tornare indietro non annulla; poi il sync periodico segue l'accesso che resta.
+   * [onSaved] arriva solo a salvataggio fatto.
+   */
   fun saveSettings(serverUrl: String, token: String?, deviceName: String, onSaved: () -> Unit = {}) = viewModelScope.launch {
     _uiState.update { it.copy(saveError = null) }
     try {
-      settingsStore.saveSyncConfig(
+      accountSignIn.applySyncServerConfig(
         url = serverUrl,
         token = token?.takeIf { it.isNotBlank() },
         deviceName = deviceName,
       )
       onSaved()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
     } catch (_: VaultException) {
       _uiState.update { it.copy(saveError = "vault_unavailable") }
     }

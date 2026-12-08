@@ -153,6 +153,22 @@ class CompanionSettingsApi @Inject constructor(
     )
   }
 
+  /**
+   * B5 · Il computer di casa accetta ospiti adesso, come lo dice lui (`/health` → `guests`: ha `owner` e
+   * `index_url` nel suo `config.json`). Null quando non si sa: nessun computer, non risponde, o un companion di
+   * prima che non lo dichiara.
+   */
+  suspend fun acceptsGuests(): Boolean? {
+    val base = base() ?: return null
+    val health = try {
+      http.getJson("${root(base)}/health", emptyMap(), readTimeoutMillis = TIMEOUT_MS)
+    } catch (error: Throwable) {
+      if (error is CancellationException) throw error
+      return null
+    }
+    return CompanionSettingsJson.guestsCapability(health)
+  }
+
   /** La stima per delle impostazioni non salvate. Null se il companion non sa farla. */
   suspend fun estimate(settings: CompanionSettings): VramEstimate? {
     val base = base() ?: return null
@@ -210,6 +226,16 @@ object CompanionSettingsJson {
   data class Health(val gpu: CompanionGpu?, val vram: VramEstimate?)
 
   /** `gpu` e `vram` da `/health`. Null quando `vram` non c'e': un companion che non sa di memoria video. */
+  /**
+   * B5 · `guests` di `/health`: vero se il companion sa verificare gli ospiti col Worker. Null se il campo non
+   * c'e' o non e' un booleano (un companion di prima, una risposta che non e' quella).
+   */
+  fun guestsCapability(element: JsonElement?): Boolean? {
+    val value = (element as? JsonObject)?.get("guests") as? JsonPrimitive ?: return null
+    if (value.isString) return null
+    return value.content.toBooleanStrictOrNull()
+  }
+
   fun parseHealth(element: JsonElement?): Health? {
     val root = element as? JsonObject ?: return null
     val vramElement = root["vram"]

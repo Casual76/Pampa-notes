@@ -65,7 +65,11 @@
   <string name="home_section_folders">Cartelle</string>
   <string name="home_section_recent">Ultime note</string>
   <string name="home_empty_title">Ancora nessuna nota</string>
-  <string name="home_empty_detail">Condividi una nota di Samsung Notes, un PDF o una registrazione con Pampa Notes, o importala da qui: la cartella si sceglie dopo. Per importare, organizzare ed esportare non servono computer né chiavi API.</string>
+  <string name="home_sync_foreign">Sincronizzazione ferma: note di un altro account</string>
+  <string name="home_sync_auth">Sincronizzazione ferma: ricollega l\'account</string>
+  <string name="home_sync_offer">Sincronizza le note con Account Pampa</string>
+  <string name="home_sync_offer_working">Collegamento in corso…</string>
+  <string name="home_empty_detail">Condividi con Pampa Notes una nota, un PDF o una registrazione, o importali da qui.</string>
   <string name="home_new_folder">Nuova cartella</string>
   <plurals name="folder_note_count">
     <item quantity="one">%d nota</item>
@@ -183,6 +187,7 @@
   <!-- Cartella -->
   <string name="folder_loading">Cartella</string>
   <string name="folder_new_note">Nuova nota</string>
+  <string name="folder_menu_folder">Cartella</string>
   <string name="folder_new_note_placeholder">Kant, la Critica della ragion pura</string>
   <string name="folder_new_subfolder">Nuova sottocartella</string>
   <string name="folder_section_notes">Note</string>
@@ -207,6 +212,9 @@
   <string name="note_tab_sources">Fonti</string>
   <string name="note_edit">Modifica</string>
   <string name="note_share">Condividi con un link</string>
+  <string name="note_menu_share">Condividi</string>
+  <string name="note_menu_add">Aggiungi</string>
+  <string name="note_menu_tools">Strumenti</string>
   <string name="share_title">Condividi con un link</string>
   <string name="share_intro">Chi apre il link vede gli appunti e la trascrizione, e ascolta l\'audio con le parole che si accendono mentre vengono dette. Niente da installare, nessun account.</string>
   <string name="share_not_configured_title">Serve l\'indice in cloud</string>
@@ -258,8 +266,8 @@
   <string name="note_empty_title">Nota vuota</string>
   <string name="note_empty_detail">Scrivi qualcosa, oppure importa un file: il testo finisce qui.</string>
   <string name="note_audio_empty_title">Nessuna registrazione</string>
-  <string name="note_audio_empty_detail">Aggiungi un audio e lo trascriviamo. Le parti di una stessa lezione restano insieme.</string>
-  <string name="note_audio_empty_detail_personal">Aggiungi un audio e lo trascriviamo. Le parti di una stessa registrazione restano insieme.</string>
+  <string name="note_audio_empty_detail">Registra o aggiungi un audio: lo trascriviamo noi.</string>
+  <string name="note_audio_empty_detail_personal">Registra o aggiungi un audio: lo trascriviamo noi.</string>
   <string name="note_add_audio">Aggiungi audio</string>
   <string name="note_retranscribe_all">Ritrascrivi tutto</string>
   <string name="note_choose_sessions">Scegli cosa ritrascrivere o eliminare</string>
@@ -268,7 +276,7 @@
   <string name="note_part_on_pc">sul computer, si scarica quando serve</string>
   <string name="note_part_elsewhere">su un altro dispositivo</string>
   <string name="note_sources_empty_title">Nessuna fonte</string>
-  <string name="note_sources_empty_detail">Qui resta traccia di ogni file da cui questa nota ha preso qualcosa.</string>
+  <string name="note_sources_empty_detail">Qui compaiono i file da cui la nota prende il testo.</string>
   <string name="note_session_number">Sessione %1$d</string>
   <string name="note_part_number">Parte %1$d</string>
   <string name="note_source_attached">Allegato</string>
@@ -364,7 +372,10 @@
     <item quantity="one">Pronta da dare a un assistente come fonte.</item>
     <item quantity="other">Pronte da dare a un assistente come fonti.</item>
   </plurals>
-  <string name="home_metric_folders">Materie</string>
+  <plurals name="home_metric_folders">
+    <item quantity="one">Materia</item>
+    <item quantity="other">Materie</item>
+  </plurals>
   <string name="home_metric_jobs">In corso</string>
   <string name="home_metric_hours">Di lezione</string>
   <string name="home_metric_words">Parole</string>
@@ -383,6 +394,8 @@
   <!-- Cartelle -->
   <string name="folders_title">Materie</string>
   <string name="folders_subtitle">Una per materia, una per argomento</string>
+  <string name="folders_empty_title">Ancora nessuna materia</string>
+  <string name="folders_empty_detail">Crea una materia per raccogliere note e lezioni.</string>
   <string name="folder_icon_label">Icona</string>
   <string name="action_edit">Modifica</string>
 
@@ -597,6 +610,7 @@
   <string name="settings_vocabulary_detail">Nomi e termini che il modello non conosce. Vederli prima e\u0300 la differenza fra «Termidoro» e «term e d\'oro».</string>
   <string name="language_auto">Auto</string>
   <string name="settings_provider_header">Chi trascrive</string>
+  <string name="settings_provider_row">Servizio</string>
   <string name="settings_provider_header_detail">Il servizio per le trascrizioni richieste da te o avviate con “Trascrivi dopo import”. Selezionarlo non invia file.</string>
   <string name="settings_hearing_header">Cosa si sente</string>
   <string name="settings_custom_advanced">Computer di casa, avanzate</string>
@@ -605,7 +619,10 @@
   <string name="settings_groq_advanced">Groq, avanzate</string>
   <string name="settings_language_header">Lingua delle lezioni</string>
   <string name="settings_language_detail">Auto la riconosce da sola. Sceglierla aiuta quando la lezione inizia con una citazione in un\'altra lingua.</string>
-  <string name="note_transcript_meta">%1$d parole · %2$s</string>
+  <plurals name="note_transcript_words">
+    <item quantity="one">%d parola</item>
+    <item quantity="other">%d parole</item>
+  </plurals>
 
   <!-- Sessione: il lettore e la trascrizione -->
   <string name="session_loading">Sessione</string>
@@ -824,6 +841,8 @@
   <string name="refine_title">Ripulisci la trascrizione</string>
   <string name="refine_action">Ripulisci</string>
   <string name="refine_explain">Un modello toglie gli intercalari e mette la punteggiatura. Non riassume e non aggiunge niente, e la versione grezza resta qui accanto.</string>
+  <string name="refine_preset_row">Quanto ripulire</string>
+  <string name="refine_unavailable">La ripulitura delle trascrizioni è sospesa per ora. Le versioni già fatte restano.</string>
   <string name="refine_preset_label">Quanto intervenire</string>
   <string name="refine_preset_clean">Pulita</string>
   <string name="refine_preset_structured">Strutturata</string>
@@ -887,7 +906,7 @@
   <string name="settings_section_shares_detail">I link che hai dato in giro, e la revoca</string>
   <string name="settings_section_guests">Ospiti del computer</string>
   <string name="settings_section_guests_detail">Chi può trascrivere col tuo PC oltre a te</string>
-  <string name="guests_intro">Un amico può trascrivere le sue lezioni con il tuo computer: ha un suo codice, che puoi revocare, e qui vedi quanto lo usa. Tu passi sempre davanti nella fila; le sue registrazioni non passano dal tuo archivio.</string>
+  <string name="guests_intro">Un amico può trascrivere con il tuo computer di casa, con un codice suo che puoi revocare. Tu passi sempre davanti.</string>
   <string name="guests_needs_sync">Gli ospiti vivono nel servizio di sincronizzazione: configuralo in Impostazioni → Sincronizzazione.</string>
   <string name="guests_no_computer_title">Nessun computer da prestare</string>
   <string name="guests_no_computer_detail">Collega il computer di casa in Impostazioni → Servizi: è quello che l\u2019ospite userà.</string>
@@ -914,11 +933,11 @@
   <string name="guests_revoke_title">Revocare l’ospite?</string>
   <string name="guests_revoke_message">%1$s non potrà più trascrivere col tuo computer: il suo codice smette di valere entro dieci minuti.</string>
   <string name="guests_companion_header">Sul computer</string>
-  <string name="guests_companion_detail">Perché il companion riconosca gli ospiti, nel suo config.json devono esserci queste due righe:</string>
+  <string name="guests_companion_detail">Perché il computer di casa riconosca gli ospiti, nel file config.json del programma servono queste due righe:</string>
   <string name="guests_tailscale_footnote">L\u2019ospite deve entrare nella tua rete Tailscale: dal pannello di Tailscale, «Users → Invite», o condividi il computer con la sua rete.</string>
   <string name="sync_intro">Solo il testo passa dal cloud: note, cartelle, trascrizioni. Registrazioni e originali vanno da dispositivo a computer e basta.</string>
   <string name="sync_server_url">Indirizzo del servizio</string>
-  <string name="sync_server_hint">Il Worker su Cloudflare, o quello locale mentre si prova</string>
+  <string name="sync_server_hint">Solo se usi un tuo server, o uno di prova</string>
   <string name="sync_token">Codice di accesso</string>
   <string name="sync_token_hint">Quello del servizio</string>
   <string name="sync_token_present">Già salvato: scrivi qui solo per cambiarlo</string>
@@ -940,6 +959,10 @@
   <string name="sync_pampa_custom_server_note">Stai usando un server personalizzato: l’accesso con Account Pampa si attiva solo con l’indirizzo ufficiale.</string>
   <string name="sync_device_name">Nome di questo dispositivo</string>
   <string name="sync_device_name_hint">Come lo vedranno gli altri: «telefono», «tablet»</string>
+  <string name="sync_custom_server">Server personalizzato</string>
+  <string name="sync_change_server_title">Cambiare server?</string>
+  <string name="sync_change_server_message">Questo dispositivo si scollega dal server di adesso e ricomincia sul nuovo. Le note restano qui.</string>
+  <string name="sync_change_server_confirm">Cambia server</string>
   <string name="sync_enable">Sincronizza</string>
   <string name="sync_enable_detail">All\u2019apertura, dopo ogni import e ogni sei ore</string>
   <string name="sync_not_configured">Servono l\u2019indirizzo e il codice, poi Salva.</string>
@@ -968,8 +991,10 @@
   <string name="settings_model_auto_detail">Il migliore fra quelli che Groq dichiara: %1$s</string>
   <string name="settings_models_missing">Verifica la chiave Groq in Servizi per vedere i modelli fra cui scegliere.</string>
   <string name="settings_subject_accent_detail">Con i colori del marchio, l\'app prende il colore della materia in cui ti trovi. Con Material You o una tinta scelta, resta quella.</string>
-  <string name="note_sources_hint">I file da cui è arrivato il testo. Tocca una riga per riaprire l\'originale.</string>
+  <string name="settings_subject_accent_shared">Colore della materia anche col tema condiviso</string>
+  <string name="settings_subject_accent_shared_detail">Se il colore arriva da Pampa Store, dentro una materia vale il suo.</string>
   <string name="session_words_estimated">I tempi delle singole parole sono stimati dai tempi delle frasi restituiti dal servizio.</string>
+  <string name="session_words_estimated_short">tempi delle parole stimati</string>
   <string name="session_incoming_title">In arrivo dal computer · %1$s</string>
   <plurals name="session_incoming_pieces">
     <item quantity="one">%1$d pezzo di %2$d</item>
@@ -1077,23 +1102,24 @@
   <!-- Primo avvio -->
   <string name="onboarding_step">Passo %1$d di %2$d</string>
   <string name="onboarding_welcome_title">Pampa Notes</string>
-  <string name="onboarding_welcome_detail">Raccogli gli appunti, organizzali ed esportali dal telefono: non servono un computer né un account. La trascrizione audio si configura a parte.</string>
-  <string name="onboarding_step_import">Importa</string>
-  <string name="onboarding_step_import_detail">Samsung Notes, PDF, Word, testo e registrazioni</string>
+  <string name="onboarding_welcome_detail">Importa, registra e annota gli appunti, trascrivi le lezioni, chiedi ad Aria ed esporta tutto per un assistente. Non servono computer né account.</string>
+  <string name="onboarding_step_import">Importa e registra</string>
+  <string name="onboarding_step_import_detail">Samsung Notes, PDF, Word, audio, o scrivi e registra qui</string>
   <string name="onboarding_step_transcribe">Trascrivi</string>
   <string name="onboarding_step_transcribe_detail">Groq, OpenRouter, Mistral o il tuo computer</string>
+  <string name="onboarding_step_aria">Chiedi ad Aria</string>
+  <string name="onboarding_step_aria_detail">Domande sulle tue note, con l\'app PampAI</string>
   <string name="onboarding_step_export">Esporta</string>
   <string name="onboarding_step_export_detail">Un pacchetto Markdown con le regole per Claude, ChatGPT o Gemini</string>
   <string name="onboarding_welcome_recordings">Un\'intervista, una riunione, un viaggio: l\'audio che non è scuola va in Registrazioni, fuori dalle materie.</string>
-  <string name="onboarding_not_assistant">Quello che non fa: non riassume, non risponde a domande, non ha un assistente dentro.</string>
   <string name="onboarding_import_title">Da dove arrivano gli appunti</string>
-  <string name="onboarding_import_detail">Non si scrive qui: si porta qui quello che hai già scritto altrove.</string>
+  <string name="onboarding_import_detail">Porta qui quello che hai già scritto, oppure scrivi e registra direttamente nell\'app.</string>
   <string name="onboarding_import_samsung">Da Samsung Notes</string>
   <string name="onboarding_import_samsung_detail">Condividi la nota: arrivano titolo, testo e registrazioni insieme</string>
   <string name="onboarding_import_share">Da qualsiasi app</string>
   <string name="onboarding_import_share_detail">Condividi, oppure «Apri con» da un gestore file</string>
   <string name="onboarding_import_picker">Dal tasto importa</string>
-  <string name="onboarding_import_picker_detail">In Altro, dalla schermata di una materia, o da Registrazioni</string>
+  <string name="onboarding_import_picker_detail">Il tasto + nella Home e in Registrazioni; in una materia ⋯ → Aggiungi → Importa</string>
   <string name="onboarding_provider_title">Chi trascrive</string>
   <string name="onboarding_provider_detail">Groq, Mistral e OpenRouter trascrivono nel cloud con la tua chiave, senza companion. Il computer di casa trascrive sul tuo PC. Puoi configurare il servizio ora o più tardi.</string>
   <string name="onboarding_server_detail">L\'indirizzo del computer di casa, con la porta.</string>
@@ -1190,7 +1216,7 @@
   <string name="backup_failure_bad_manifest">Il backup ha un indice illeggibile.</string>
   <string name="backup_failure_no_database">Il backup non contiene il database.</string>
   <string name="sync_foreign_title">Queste note sono di un altro account</string>
-  <string name="sync_foreign_detail">Su questo dispositivo ci sono note sincronizzate con un altro account Google. Per non mescolarle, la sincronizzazione si è fermata: rientra con l\'account di prima, oppure porta queste note nell\'account di adesso.</string>
+  <string name="sync_foreign_detail">Su questo dispositivo ci sono note sincronizzate con un altro account. Per non mescolarle, la sincronizzazione si è fermata: rientra con l\'account di prima, oppure porta queste note nell\'account di adesso.</string>
   <string name="sync_foreign_adopt">Porta queste note in questo account</string>
   <!-- Archiviazione: dove stanno i file, e cosa fa adesso ogni impostazione -->
   <string name="storage_where_header">Dove stanno i tuoi file</string>
@@ -1586,7 +1612,7 @@
   <!-- pezzi automatici -->
   <string name="settings_custom_chunk_slider">Durata massima di un pezzo</string>
   <string name="settings_custom_chunk_auto">Automatico</string>
-  <string name="settings_custom_chunk_auto_detail">Prima di ogni lezione il computer sceglie quanto lunghi fare i pezzi, da quanto va veloce: sulla scheda video di solito la lezione va intera, sul processore in pezzi più corti, così un annullamento o un riavvio perdono poco.</string>
+  <string name="settings_custom_chunk_auto_detail">Il computer sceglie i pezzi prima di ogni lezione, da quanto va veloce.</string>
   <string name="settings_custom_chunk_auto_last">Ultima lezione: pezzi da %1$d minuti</string>
   <string name="settings_custom_chunk_auto_last_whole">Ultima lezione: intera</string>
   <string name="settings_custom_chunk_auto_never">Lo sceglie alla prima lezione</string>
@@ -1839,6 +1865,8 @@
     <string name="share_in_label">Pampa Notes</string>
     <string name="share_in_process_text_label">Aggiungi a Pampa Notes</string>
     <string name="share_in_new_note_in_folder">Nuova nota in questa cartella</string>
+    <string name="share_in_auto_title">Automatico</string>
+    <string name="share_in_auto_subtitle">Materia e aggiornamenti li propone l\'importazione</string>
     <string name="share_in_storage_row_title">Arrivi in sospeso</string>
     <string name="share_in_storage_row_detail">Copie temporanee condivise da altre app</string>
     <string name="share_in_review_header">Arrivi da verificare</string>

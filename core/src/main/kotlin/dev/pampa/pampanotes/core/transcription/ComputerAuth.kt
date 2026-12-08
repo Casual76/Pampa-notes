@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.transcription
 
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -120,8 +121,10 @@ class ComputerAuth internal constructor(
 
   @Inject constructor(settingsStore: PampaSettingsStore, http: TranscriptionHttp) : this(
     account = {
-      val url = settingsStore.current().syncServerUrl.trim()
-      val token = if (url.isEmpty()) null else readSecret { settingsStore.syncToken() }
+      // Indirizzo e token dalla stessa lettura: mai il token di una sessione col server di un'altra.
+      val session = readSecret { settingsStore.syncSessionSnapshot() }
+      val url = session?.serverUrl?.trim().orEmpty()
+      val token = session?.token
       if (url.isEmpty() || token.isNullOrBlank()) null else Account(url, token)
     },
     manualCode = { readSecret { settingsStore.endpointToken() } },
@@ -147,12 +150,22 @@ class ComputerAuth internal constructor(
   /** Quando il companion ha rifiutato un biglietto nuovo: per qualche ora vale il codice a mano. */
   @Volatile private var rejectedAt: Pair<String, Long>? = null
 
+  /**
+   * B2 · L'epoca dell'account per il PC: cresce a ogni [invalidateAll] (uscita, anche da remoto; rinnovo della
+   * sessione). Un biglietto chiesto con l'epoca di prima non si tiene e non si consegna: e' di un account
+   * che nel frattempo se n'e' andato.
+   */
+  private val generation = AtomicLong(0L)
+
   override suspend fun bearer(): String? {
+    // Prima di tutto, anche prima di leggere l'account: tutto quello che segue vale per questa epoca.
+    val epoch = generation.get()
     val account = account() ?: return manualCode()
     val key = account.key
     val rejected = rejectedAt?.takeIf { it.first == key }?.second
     if (rejected != null && clock() - rejected < PREFER_CODE_AFTER_REJECTION_MS) manualCode()?.let { return it }
     return lock.withLock {
+      if (generation.get() != epoch) return@withLock null
       val now = clock()
       val current = held?.takeIf { it.key == key }?.ticket
       if (current != null && current.expiresAt - now > REFRESH_BEFORE_MS) return@withLock current.value
@@ -168,11 +181,16 @@ class ComputerAuth internal constructor(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
+        // L'account se n'e' andato mentre si chiedeva: niente di quello che si aveva vale piu'.
+        if (generation.get() != epoch) return@withLock null
         // Worker muto, vecchio (senza la rotta), o senza COMPUTER_KEY: non e' un motivo per non
         // trascrivere. Si va avanti con quello che c'e', e fra un minuto si riprova.
         failedAt = key to now
         return@withLock stillValid ?: manualCode()
       }
+      // B2 · [invalidateAll] e' arrivato durante la richiesta: il biglietto appena fatto e' dell'account di
+      // prima. Non si tiene e non si consegna.
+      if (generation.get() != epoch) return@withLock null
       failedAt = null
       val ticket = ComputerTicket(fresh.value, localExpiry(fresh.expiresAt, now))
       held = Held(key, ticket)
@@ -183,6 +201,24 @@ class ComputerAuth internal constructor(
   override fun invalidate() {
     held = null
     failedAt = null
+  }
+
+  /**
+   * B2 · Dimentica tutto quello che si teneva per l'account: il biglietto, l'ultimo «no» del Worker e
+   * l'ultimo rifiuto del companion. Per l'uscita dall'account (anche da remoto): il biglietto in
+   * memoria vale ancora fino a dodici ore, e un processo vivo non deve continuare a presentarlo al PC
+   * dopo che l'account se n'e' andato.
+   *
+   * Non e' [invalidate], che resta quello di un 401 di passaggio: quello tiene apposta il rifiuto del
+   * companion (per ore vale il codice a mano), e azzerarlo lo farebbe ripartire coi biglietti.
+   *
+   * Fa crescere anche l'epoca: un biglietto chiesto prima e arrivato dopo non si tiene ne' si consegna.
+   */
+  fun invalidateAll() {
+    generation.incrementAndGet()
+    held = null
+    failedAt = null
+    rejectedAt = null
   }
 
   override fun ticketRejected() {
@@ -218,7 +254,7 @@ class ComputerAuth internal constructor(
     }
 
     /** Un segreto illeggibile (il Keystore di un altro telefono, dopo un ripristino) vale come assente. */
-    private suspend fun readSecret(read: suspend () -> String?): String? = try {
+    private suspend fun <T> readSecret(read: suspend () -> T?): T? = try {
       read()
     } catch (cancelled: CancellationException) {
       throw cancelled

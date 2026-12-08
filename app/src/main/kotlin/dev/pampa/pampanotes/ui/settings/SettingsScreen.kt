@@ -54,7 +54,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidLicense
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
-import dev.antigravity.fluidengine.ui.fluid.FluidSlider
 import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
 import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
@@ -93,7 +92,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import dev.antigravity.fluidengine.ui.fluid.fluidRowPressable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -113,6 +111,11 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidengine.ui.fluid.FluidSelect
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
+import dev.antigravity.fluidengine.ui.fluid.FluidDisclosureGroup
+import dev.antigravity.fluidengine.ui.fluid.FluidPickerOption
+import dev.antigravity.fluidengine.ui.fluid.FluidPickerRow
+import dev.antigravity.fluidengine.ui.fluid.FluidSliderRow
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidDisclosureState
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -134,8 +137,6 @@ import dev.pampa.pampanotes.core.settings.SpeakerSeparation
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.export.ExportChoices
-import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
-import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
 import androidx.compose.material3.Icon
@@ -148,6 +149,10 @@ import dev.pampa.pampanotes.ui.nav.SettingsSection
  * Prima quello che riguarda il testo che entra — servizi, trascrizione, raffinamento — poi quello
  * che esce, poi l'app. Non e' l'ordine dell'enum: quello e' l'ordine in cui sono state scritte.
  */
+/** B5 · Le sezioni dell'indice: Raffinamento solo se `Flags.Refinement` e' acceso. */
+internal fun visibleSettingsSections(refinementAvailable: Boolean): List<SettingsSection> =
+  if (refinementAvailable) settingsSections else settingsSections - SettingsSection.REFINEMENT
+
 private val settingsSections = listOf(
   SettingsSection.SERVICES,
   SettingsSection.TRANSCRIPTION,
@@ -173,7 +178,11 @@ private val settingsSections = listOf(
 fun SettingsRoute(
   onBack: () -> Unit,
   onOpenSection: (SettingsSection) -> Unit,
+  flags: RemoteFlagsViewModel = hiltViewModel(),
 ) {
+  // B5 · Raffinamento spento da remoto (`Flags.Refinement`): la sezione non c'e' nell'indice.
+  val refinementAvailable by flags.refinementAvailable.collectAsStateWithLifecycle()
+  val sections = remember(refinementAvailable) { visibleSettingsSections(refinementAvailable) }
   FluidScreen(
     title = stringResource(R.string.settings_title),
     onBack = onBack,
@@ -186,7 +195,7 @@ fun SettingsRoute(
     }
     item {
       FluidListGroup {
-        settingsSections.forEachIndexed { index, section ->
+        sections.forEachIndexed { index, section ->
           if (index > 0) FluidListDivider()
           FluidListRow(
             title = section.label(),
@@ -281,6 +290,7 @@ private fun PreferencesSectionRoute(
   val update by updates.state.collectAsStateWithLifecycle()
   val services by viewModel.services.collectAsStateWithLifecycle()
   val exportDefaults by viewModel.exportDefaults.collectAsStateWithLifecycle()
+  val refinementAvailable by viewModel.refinementAvailable.collectAsStateWithLifecycle()
 
   var groqKey by remember { mutableStateOf("") }
   var openRouterKey by remember { mutableStateOf("") }
@@ -307,8 +317,9 @@ private fun PreferencesSectionRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updates.onResume() }
   }
 
+  // B5 · Con `Flags.Refinement` spento il catalogo di Groq non si chiede: non c'e' niente da scegliere.
   if (section == SettingsSection.REFINEMENT) {
-    LaunchedEffect(Unit) { viewModel.loadRefinementModels() }
+    LaunchedEffect(refinementAvailable) { if (refinementAvailable) viewModel.loadRefinementModels() }
   }
   // La memoria video si chiede al computer entrando in Trascrizione, e solo se un computer c'e':
   // le impostazioni arrivano da DataStore un attimo dopo la pagina, da qui la chiave.
@@ -398,9 +409,15 @@ private fun PreferencesSectionRoute(
         onOpenServices = { onOpenSection(SettingsSection.SERVICES) },
         viewModel = viewModel,
       )
-      SettingsSection.REFINEMENT -> refinementSection(settings = settings, services = services, viewModel = viewModel)
+      SettingsSection.REFINEMENT -> refinementSection(
+        settings = settings,
+        services = services,
+        available = refinementAvailable,
+        viewModel = viewModel,
+      )
       SettingsSection.APPEARANCE -> appearanceSection(
         engine = engine,
+        settings = settings,
         appearanceOrigin = appearanceOrigin,
         strings = appearanceStrings,
         subjectNote = subjectNote,
@@ -631,29 +648,26 @@ private fun LazyListScope.transcriptionSection(
       )
     }
   }
-  item { FluidSectionFootnote(text = stringResource(R.string.settings_recording_footnote)) }
   // --- 1. Chi trascrive ------------------------------------------------------------------------
-  item { FluidSectionHeader(title = stringResource(R.string.settings_provider_header), detail = stringResource(R.string.settings_provider_header_detail)) }
-  // Con «solo il computer di casa» la scelta non esiste piu': il selettore sparisce invece di
-  // restare li' a proporre Groq come se contasse.
-  if (!settings.customOnly) {
-    item {
-      val providerOptions = listOf(
-        FluidSelectOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
-        FluidSelectOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
-        FluidSelectOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
-        FluidSelectOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
-      )
-      FluidSelect(
-        options = providerOptions,
-        selected = settings.preferredProvider,
-        onSelect = viewModel::setPreferredProvider,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-  }
+  item { FluidSectionHeader(title = stringResource(R.string.settings_provider_header)) }
   item {
     FluidListGroup {
+      // Con «solo il computer di casa» la scelta non esiste piu': la riga sparisce invece di
+      // restare li' a proporre Groq come se contasse.
+      if (!settings.customOnly) {
+        FluidPickerRow(
+          title = stringResource(R.string.settings_provider_row),
+          selectedKey = settings.preferredProvider,
+          options = listOf(
+            FluidPickerOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
+            FluidPickerOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
+            FluidPickerOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
+            FluidPickerOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
+          ),
+          onSelected = viewModel::setPreferredProvider,
+        )
+        FluidListDivider()
+      }
       FluidToggleRow(
         title = stringResource(R.string.settings_custom_only),
         subtitle = stringResource(if (settings.hasEndpoint || settings.customOnly) R.string.settings_custom_only_detail else R.string.storage_archive_no_endpoint),
@@ -671,7 +685,6 @@ private fun LazyListScope.transcriptionSection(
     }
   }
 
-  item { FluidSectionFootnote(text = stringResource(R.string.cloud_pinned_detail)) }
   if (settings.transcriptionProvider == TranscriptionProviderId.MISTRAL) {
     item { FluidListGroup {
       FluidListRow(title = stringResource(R.string.provider_mistral),
@@ -684,10 +697,8 @@ private fun LazyListScope.transcriptionSection(
         FluidChoiceRow(title = model, selected = model == settings.mistralTranscriptionModel, onSelect = { viewModel.setMistralModel(model) })
       }
     } }
-    item { FluidSectionFootnote(text = stringResource(R.string.mistral_timing)) }
   }
   if (settings.transcriptionProvider == TranscriptionProviderId.OPENROUTER) {
-    item { FluidSectionFootnote(text = stringResource(R.string.openrouter_requirements)) }
     item {
       FluidListGroup {
         FluidListRow(title = stringResource(R.string.provider_openrouter),
@@ -712,7 +723,6 @@ private fun LazyListScope.transcriptionSection(
         }
       }
     }
-    item { FluidSectionFootnote(text = stringResource(R.string.openrouter_timing_detail)) }
   } else if (settings.transcriptionProvider != TranscriptionProviderId.MISTRAL) {
     item {
       val onComputer = settings.transcriptionProvider == TranscriptionProviderId.CUSTOM
@@ -743,26 +753,20 @@ private fun LazyListScope.transcriptionSection(
     } }
   }
   item { FluidSectionHeader(title = stringResource(R.string.settings_hearing_header)) }
-  item {
-    FluidListGroup {
-      FluidListRow(
-        title = stringResource(R.string.settings_language_header),
-        subtitle = stringResource(R.string.settings_language_detail),
-      )
-    }
-  }
-  // Il selettore subito sotto la sua riga: staccato, non si capiva di che cosa fosse la scelta.
+  // La lingua e' una riga che si apre nelle sue alternative (`FluidPickerRow`): prima era un selettore
+  // staccato sotto una riga che non si toccava.
   item {
     val autoLabel = stringResource(R.string.language_auto)
-    val languageOptions = listOf("auto", "it", "en", "fr", "de", "es", "la").map { code ->
-      FluidSelectOption(value = code, label = if (code == "auto") autoLabel else code.uppercase())
+    FluidListGroup {
+      FluidPickerRow(
+        title = stringResource(R.string.settings_language_header),
+        selectedKey = settings.language,
+        options = listOf("auto", "it", "en", "fr", "de", "es", "la").map { code ->
+          FluidPickerOption(key = code, label = if (code == "auto") autoLabel else code.uppercase())
+        },
+        onSelected = viewModel::setLanguage,
+      )
     }
-    FluidSelect(
-      options = languageOptions,
-      selected = settings.language,
-      onSelect = viewModel::setLanguage,
-      modifier = Modifier.fillMaxWidth(),
-    )
   }
   item {
     var vocabulary by rememberDraft(settings.vocabulary, viewModel::setVocabulary)
@@ -772,13 +776,16 @@ private fun LazyListScope.transcriptionSection(
       enabled = settings.transcriptionProvider != TranscriptionProviderId.OPENROUTER,
       label = stringResource(R.string.settings_vocabulary),
       placeholder = stringResource(R.string.settings_vocabulary_hint),
+      // La spiegazione sta sotto il campo, non in una nota a parte.
+      supportingText = stringResource(
+        if (settings.transcriptionProvider == TranscriptionProviderId.OPENROUTER) R.string.openrouter_vocabulary_ignored else R.string.settings_vocabulary_detail,
+      ),
       singleLine = false,
       minLines = 3,
       showClearButton = false,
       modifier = Modifier.fillMaxWidth(),
     )
   }
-  item { FluidSectionFootnote(text = stringResource(if (settings.transcriptionProvider == TranscriptionProviderId.OPENROUTER) R.string.openrouter_vocabulary_ignored else R.string.settings_vocabulary_detail)) }
 
   // --- 3. Chi parla ----------------------------------------------------------------------------
   speakersSection(settings = settings, companion = companion, onOpenServices = onOpenServices, viewModel = viewModel)
@@ -788,28 +795,18 @@ private fun LazyListScope.transcriptionSection(
   // riga che si apre, invece di tre schermate di regolazioni fra la lingua e la fine della pagina.
   if (settings.hasEndpoint) {
     item {
-      FluidListGroup {
-        FluidListRow(
-          title = stringResource(R.string.settings_custom_advanced),
-          subtitle = stringResource(R.string.settings_custom_advanced_detail),
-          badge = {
-            Icon(
-              imageVector = if (advancedOpen) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          },
-          // Il tocco sulla riga, non `onClick`: l'engine ci metterebbe la freccia «›», che promette
-          // una pagina dietro, e questa si apre qui.
-          modifier = Modifier.fluidRowPressable(onClick = onToggleAdvanced),
-        )
+      // La sezione richiudibile dell'engine (`FluidDisclosureGroup`): il vetro del contenuto nasce dalla riga.
+      val disclosure = rememberFluidDisclosureState(initiallyExpanded = advancedOpen)
+      FluidDisclosureGroup(
+        title = stringResource(R.string.settings_custom_advanced),
+        state = disclosure,
+        summary = stringResource(R.string.settings_custom_advanced_detail),
+        onExpandedChange = { open -> if (open != advancedOpen) onToggleAdvanced() },
+      ) {
+        CustomChunkPicker(settings = settings, viewModel = viewModel)
+        FluidListDivider()
+        VramSection(companion, viewModel)
       }
-    }
-    if (advancedOpen) {
-      item { FluidSectionHeader(title = stringResource(R.string.settings_custom_pieces_header), detail = stringResource(R.string.settings_custom_chunk_detail)) }
-      item { CustomChunkPicker(settings = settings, viewModel = viewModel) }
-      item { FluidSectionFootnote(text = stringResource(R.string.settings_custom_chunk_on_computer)) }
-      vramSection(companion, viewModel)
     }
   }
 
@@ -855,7 +852,6 @@ private fun LazyListScope.transcriptionSection(
         label = { "$it MB" },
       )
     }
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_groq_chunk_rule)) }
     }
   }
 }
@@ -875,22 +871,23 @@ private fun LazyListScope.speakersSection(
   onOpenServices: () -> Unit,
   viewModel: SettingsViewModel,
 ) {
-  item { FluidSectionHeader(title = stringResource(R.string.settings_speakers_header), detail = stringResource(R.string.settings_speakers_detail)) }
   val status = companion.status
   val noComputer = !settings.hasEndpoint || status == CompanionStatus.Unconfigured
   item {
-    val speakerOptions = listOf(
-      FluidSelectOption(SpeakerSeparation.PERSONAL, stringResource(R.string.settings_speakers_personal)),
-      FluidSelectOption(SpeakerSeparation.ALWAYS, stringResource(R.string.settings_speakers_always)),
-      FluidSelectOption(SpeakerSeparation.NEVER, stringResource(R.string.settings_speakers_never)),
-    )
-    FluidSelect(
-      options = speakerOptions,
-      selected = settings.speakerSeparation,
-      onSelect = viewModel::setSpeakerSeparation,
-      enabled = !noComputer,
-      modifier = Modifier.fillMaxWidth(),
-    )
+    FluidListGroup {
+      FluidPickerRow(
+        title = stringResource(R.string.settings_speakers_header),
+        subtitle = stringResource(R.string.settings_speakers_detail),
+        selectedKey = settings.speakerSeparation,
+        options = listOf(
+          FluidPickerOption(SpeakerSeparation.PERSONAL, stringResource(R.string.settings_speakers_personal)),
+          FluidPickerOption(SpeakerSeparation.ALWAYS, stringResource(R.string.settings_speakers_always)),
+          FluidPickerOption(SpeakerSeparation.NEVER, stringResource(R.string.settings_speakers_never)),
+        ),
+        onSelected = viewModel::setSpeakerSeparation,
+        enabled = !noComputer,
+      )
+    }
   }
   if (noComputer) {
     item {
@@ -933,50 +930,40 @@ private fun CustomChunkPicker(settings: PampaSettings, viewModel: SettingsViewMo
   val shown = if (auto) settings.customLastMaxMinutes?.takeIf { it > 0 } else settings.customMaxMinutes
   var index by remember(shown, auto) { mutableFloatStateOf(chunkIndexOf(shown).toFloat()) }
   val minutes = chunkMinutesAt(index.roundToInt())
-  // Il titolo e' anche quello che TalkBack legge come valore dello slider: «30 minuti», non «48%».
-  val title = when {
+  // Il valore e' anche quello che TalkBack legge come stato dello slider: «30 minuti», non «48%».
+  val value = when {
     auto && settings.customLastMaxMinutes == null -> stringResource(R.string.settings_custom_chunk_auto_never)
     auto -> minutes?.let { stringResource(R.string.settings_custom_chunk_auto_last, it) } ?: stringResource(R.string.settings_custom_chunk_auto_last_whole)
     else -> minutes?.let { stringResource(R.string.settings_custom_chunk_title, it) } ?: stringResource(R.string.settings_custom_chunk_whole)
   }
-  FluidListGroup {
-    FluidToggleRow(
-      title = stringResource(R.string.settings_custom_chunk_auto),
-      subtitle = stringResource(R.string.settings_custom_chunk_auto_detail),
-      checked = auto,
-      onCheckedChange = viewModel::setCustomChunkAuto,
-    )
-    FluidListDivider()
-    Column(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-      )
-      Text(
-        text = minutes?.let {
-          stringResource(R.string.settings_custom_chunk_capped, it + (ChunkPolicy.COMPUTER_TOLERANCE_MS / 60_000L).toInt(), it)
-        } ?: stringResource(R.string.settings_custom_chunk_whole_detail),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      // Lo slider dell'engine, a gradini: maniglia bianca che si fa lente sotto il dito, e un colpo solo
-      // quando si posa su una fermata (prima era un tick a ogni scatto).
-      FluidSlider(
-        value = index,
-        onValueChange = { index = it },
-        valueRange = 0f..CHUNK_STOPS.lastIndex.toFloat(),
-        enabled = !auto,
-        snapValues = CHUNK_STOP_POSITIONS,
-        snapThreshold = 1f,
-        onValueChangeFinished = { viewModel.setCustomMaxMinutes(chunkMinutesAt(index.roundToInt())) },
-        contentDescription = stringResource(R.string.settings_custom_chunk_slider),
-        stateDescription = title,
-      )
-    }
-  }
+  FluidToggleRow(
+    title = stringResource(R.string.settings_custom_chunk_auto),
+    subtitle = stringResource(R.string.settings_custom_chunk_auto_detail),
+    checked = auto,
+    onCheckedChange = viewModel::setCustomChunkAuto,
+  )
+  FluidListDivider()
+  // La riga con lo slider dell'engine (`FluidSliderRow`), a gradini: maniglia che si fa lente sotto il dito,
+  // e un colpo solo quando si posa su una fermata.
+  FluidSliderRow(
+    title = stringResource(R.string.settings_custom_chunk_slider),
+    value = index,
+    onValueChange = { index = it },
+    // A destra il valore corto («30 min», «Intero»); sotto, in automatico, cosa ha scelto il computer l'ultima
+    // volta, altrimenti cosa vuol dire il tetto.
+    valueLabel = minutes?.let { "$it min" } ?: stringResource(R.string.settings_custom_chunk_whole),
+    subtitle = if (auto) {
+      value
+    } else {
+      minutes?.let {
+        stringResource(R.string.settings_custom_chunk_capped, it + (ChunkPolicy.COMPUTER_TOLERANCE_MS / 60_000L).toInt(), it)
+      } ?: stringResource(R.string.settings_custom_chunk_whole_detail)
+    },
+    valueRange = 0f..CHUNK_STOPS.lastIndex.toFloat(),
+    snapValues = CHUNK_STOP_POSITIONS,
+    enabled = !auto,
+    onValueChangeFinished = { viewModel.setCustomMaxMinutes(chunkMinutesAt(index.roundToInt())) },
+  )
 }
 
 /** Le fermate dello slider: 10–120 minuti a passi di cinque, e in fondo null = intera. */
@@ -1011,22 +998,34 @@ private val vramChoicesGb = listOf(2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20
  * dice e la sezione finisce li'. Le scelte si provano con la stima del companion prima di salvarle,
  * perche' «large-v3 non ci sta» e' una cosa da sapere prima, non alla prossima lezione.
  */
-private fun LazyListScope.vramSection(companion: CompanionUiState, viewModel: SettingsViewModel) {
-  item { FluidSectionHeader(title = stringResource(R.string.settings_vram_header), detail = stringResource(R.string.settings_vram_length)) }
+@Composable
+private fun VramSection(companion: CompanionUiState, viewModel: SettingsViewModel) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    VramSectionContent(companion, viewModel)
+  }
+}
+
+/** Il contenuto di [VramSection], nella colonna della sezione richiudibile: niente vetri dentro il vetro. */
+@Composable
+private fun VramSectionContent(companion: CompanionUiState, viewModel: SettingsViewModel) {
+  FluidSectionHeader(title = stringResource(R.string.settings_vram_header), detail = stringResource(R.string.settings_vram_length))
 
   val status = companion.status
   if (companion.loading || status == null) {
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_loading)) }
+    FluidSectionFootnote(text = stringResource(R.string.settings_vram_loading))
     return
   }
   when (status) {
     CompanionStatus.Unconfigured -> return
     CompanionStatus.Unreachable -> {
-      item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_unreachable)) }
+      FluidSectionFootnote(text = stringResource(R.string.settings_vram_unreachable))
       return
     }
     CompanionStatus.Unsupported -> {
-      item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_unsupported)) }
+      FluidSectionFootnote(text = stringResource(R.string.settings_vram_unsupported))
       return
     }
     is CompanionStatus.Ready -> Unit
@@ -1035,131 +1034,120 @@ private fun LazyListScope.vramSection(companion: CompanionUiState, viewModel: Se
   val estimate = companion.shownEstimate
   val draft = companion.draft
 
-  item {
-    FluidListGroup {
-      val gpu = ready.gpu
+  // Dentro il vetro della sezione richiudibile: righe e divisori in una colonna, niente pannello nel pannello.
+  Column {
+    val gpu = ready.gpu
+    FluidListRow(
+      title = if (gpu != null) {
+        stringResource(R.string.settings_vram_card, listOfNotNull(gpuShortName(gpu.name), gpu.totalGb?.let { gigabytes(it) }).joinToString(" · "))
+      } else {
+        stringResource(R.string.settings_vram_no_gpu)
+      },
+      subtitle = when {
+        gpu == null -> stringResource(R.string.settings_vram_cpu)
+        gpu.freeGb != null -> stringResource(R.string.settings_vram_free, gigabytes(gpu.freeGb!!))
+        else -> gpu.name
+      },
+    )
+    if (estimate != null) {
+      FluidListDivider()
+      val model = draft?.model ?: estimate.model
+      val detail = buildList {
+        if (model != null && estimate.batchSize != null) add(stringResource(R.string.settings_vram_estimate_detail, model, estimate.batchSize!!))
+        else if (model != null) add(model)
+        estimate.budgetGb?.let { add(stringResource(R.string.settings_vram_estimate_budget, gigabytes(it))) }
+      }.joinToString(" · ")
       FluidListRow(
-        title = if (gpu != null) {
-          stringResource(R.string.settings_vram_card, listOfNotNull(gpuShortName(gpu.name), gpu.totalGb?.let { gigabytes(it) }).joinToString(" · "))
-        } else {
-          stringResource(R.string.settings_vram_no_gpu)
-        },
-        subtitle = when {
-          gpu == null -> stringResource(R.string.settings_vram_cpu)
-          gpu.freeGb != null -> stringResource(R.string.settings_vram_free, gigabytes(gpu.freeGb!!))
-          else -> gpu.name
-        },
+        title = stringResource(R.string.settings_vram_estimate, gigabytes(estimate.estimateGb)),
+        subtitle = detail.ifBlank { stringResource(R.string.settings_vram_header) },
+        tone = if (estimate.exceedsBudget) FluidTone.Warning else FluidTone.Neutral,
       )
-      if (estimate != null) {
-        FluidListDivider()
-        val model = draft?.model ?: estimate.model
-        val detail = buildList {
-          if (model != null && estimate.batchSize != null) add(stringResource(R.string.settings_vram_estimate_detail, model, estimate.batchSize!!))
-          else if (model != null) add(model)
-          estimate.budgetGb?.let { add(stringResource(R.string.settings_vram_estimate_budget, gigabytes(it))) }
-        }.joinToString(" · ")
-        FluidListRow(
-          title = stringResource(R.string.settings_vram_estimate, gigabytes(estimate.estimateGb)),
-          subtitle = detail.ifBlank { stringResource(R.string.settings_vram_header) },
-          tone = if (estimate.exceedsBudget) FluidTone.Warning else FluidTone.Neutral,
-        )
-      }
     }
   }
 
   if (estimate?.exceedsBudget == true) {
-    item {
-      FluidInlineMessage(
-        message = stringResource(R.string.settings_vram_over),
-        title = stringResource(R.string.settings_vram_header),
-        tone = FluidTone.Warning,
-      )
-    }
+    FluidInlineMessage(
+      message = stringResource(R.string.settings_vram_over),
+      title = stringResource(R.string.settings_vram_header),
+      tone = FluidTone.Warning,
+    )
   }
 
   if (!ready.canEdit || draft == null) {
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_read_only)) }
+    FluidSectionFootnote(text = stringResource(R.string.settings_vram_read_only))
     return
   }
 
-  item {
-    val labels = mapOf(
-      VramMode.AUTO to stringResource(R.string.settings_vram_mode_auto),
-      VramMode.MANUAL to stringResource(R.string.settings_vram_mode_manual),
-    )
-    FluidSegmentedControl(
-      options = VramMode.entries.toList(),
-      selected = draft.vramMode,
-      onSelect = { mode ->
-        viewModel.updateCompanionDraft { current ->
-          // Passando a mano si parte da un numero sensato: quello di prima, o quanto la scheda ha.
-          val gb = current.vramGb ?: ready.vram?.budgetGb?.let { kotlin.math.floor(it) } ?: ready.gpu?.totalGb?.let { kotlin.math.floor(it) }
-          current.copy(vramMode = mode, vramGb = if (mode == VramMode.MANUAL) gb else current.vramGb)
-        }
-      },
-      label = { labels.getValue(it) },
-    )
-  }
-  if (draft.vramMode == VramMode.AUTO) {
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_mode_auto_detail)) }
-  } else {
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_vram_mode_manual_detail)) }
-    item {
-      val total = ready.gpu?.totalGb
-      val choices = (vramChoicesGb.filter { total == null || it <= total + 0.5 } + listOfNotNull(draft.vramGb)).distinct().sorted()
-      Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        choices.forEach { gb ->
-          FluidChip(
-            label = gigabytes(gb),
-            selected = draft.vramGb == gb,
-            onClick = { viewModel.updateCompanionDraft { it.copy(vramGb = gb) } },
-          )
-        }
+  val labels = mapOf(
+    VramMode.AUTO to stringResource(R.string.settings_vram_mode_auto),
+    VramMode.MANUAL to stringResource(R.string.settings_vram_mode_manual),
+  )
+  FluidSegmentedControl(
+    options = VramMode.entries.toList(),
+    selected = draft.vramMode,
+    onSelect = { mode ->
+      viewModel.updateCompanionDraft { current ->
+        // Passando a mano si parte da un numero sensato: quello di prima, o quanto la scheda ha.
+        val gb = current.vramGb ?: ready.vram?.budgetGb?.let { kotlin.math.floor(it) } ?: ready.gpu?.totalGb?.let { kotlin.math.floor(it) }
+        current.copy(vramMode = mode, vramGb = if (mode == VramMode.MANUAL) gb else current.vramGb)
       }
-    }
-  }
-
-  item { FluidSectionHeader(title = stringResource(R.string.settings_vram_model)) }
-  item {
-    // Un modello scelto sul computer che non e' fra i tre (un «large-v3-turbo») resta visibile:
-    // sparire vorrebbe dire far credere che sia stato cambiato.
-    val known = vramModels.map { it.first }
-    val models = vramModels + listOfNotNull(companion.saved?.model?.takeIf { it !in known }?.let { it to R.string.settings_vram_model_other })
-    FluidListGroup {
-      models.forEachIndexed { index, (model, detail) ->
-        if (index > 0) FluidListDivider()
-        FluidChoiceRow(
-          title = model,
-          subtitle = stringResource(detail),
-          selected = draft.model == model,
-          onSelect = { viewModel.updateCompanionDraft { it.copy(model = model) } },
+    },
+    label = { labels.getValue(it) },
+  )
+  if (draft.vramMode == VramMode.AUTO) {
+    FluidSectionFootnote(text = stringResource(R.string.settings_vram_mode_auto_detail))
+  } else {
+    FluidSectionFootnote(text = stringResource(R.string.settings_vram_mode_manual_detail))
+    val total = ready.gpu?.totalGb
+    val choices = (vramChoicesGb.filter { total == null || it <= total + 0.5 } + listOfNotNull(draft.vramGb)).distinct().sorted()
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      choices.forEach { gb ->
+        FluidChip(
+          label = gigabytes(gb),
+          selected = draft.vramGb == gb,
+          onClick = { viewModel.updateCompanionDraft { it.copy(vramGb = gb) } },
         )
       }
     }
   }
 
-  item {
-    FluidButton(
-      text = stringResource(R.string.settings_vram_save),
-      onClick = viewModel::saveCompanion,
-      enabled = companion.dirty && !companion.saving,
-      loading = companion.saving,
-      style = FluidButtonStyle.Tinted,
-      fillWidth = true,
-      modifier = Modifier.fillMaxWidth(),
-    )
+  FluidSectionHeader(title = stringResource(R.string.settings_vram_model))
+  // Un modello scelto sul computer che non e' fra i tre (un «large-v3-turbo») resta visibile:
+  // sparire vorrebbe dire far credere che sia stato cambiato.
+  val known = vramModels.map { it.first }
+  val models = vramModels + listOfNotNull(companion.saved?.model?.takeIf { it !in known }?.let { it to R.string.settings_vram_model_other })
+  Column {
+    models.forEachIndexed { index, (model, detail) ->
+      if (index > 0) FluidListDivider()
+      FluidChoiceRow(
+        title = model,
+        subtitle = stringResource(detail),
+        selected = draft.model == model,
+        onSelect = { viewModel.updateCompanionDraft { it.copy(model = model) } },
+      )
+    }
   }
+
+  FluidButton(
+    text = stringResource(R.string.settings_vram_save),
+    onClick = viewModel::saveCompanion,
+    enabled = companion.dirty && !companion.saving,
+    loading = companion.saving,
+    style = FluidButtonStyle.Tinted,
+    fillWidth = true,
+    modifier = Modifier.fillMaxWidth(),
+  )
   when (val result = companion.saveResult) {
-    is CompanionSaveResult.Saved -> item {
+    is CompanionSaveResult.Saved -> {
       FluidInlineMessage(message = stringResource(R.string.settings_vram_saved), title = stringResource(R.string.settings_vram_header), tone = FluidTone.Success)
     }
-    CompanionSaveResult.Forbidden -> item {
+    CompanionSaveResult.Forbidden -> {
       FluidInlineMessage(message = stringResource(R.string.settings_vram_forbidden), title = stringResource(R.string.settings_vram_header), tone = FluidTone.Danger)
     }
-    is CompanionSaveResult.Failed -> item {
+    is CompanionSaveResult.Failed -> {
       FluidInlineMessage(
         message = stringResource(R.string.settings_vram_failed, jobErrorText(result.code, null, TranscriptionProviderId.CUSTOM.id)),
         title = stringResource(R.string.settings_vram_header),
@@ -1193,21 +1181,34 @@ private fun gigabytes(value: Double): String {
 private fun LazyListScope.refinementSection(
   settings: PampaSettings,
   services: ServicesUiState,
+  available: Boolean,
   viewModel: SettingsViewModel,
 ) {
+  // B5 · Spento da remoto (`Flags.Refinement`): la pagina lo dice e basta, niente scelte che non valgono.
+  if (!available) {
+    item {
+      FluidInlineMessage(
+        title = stringResource(R.string.settings_section_refinement),
+        message = stringResource(R.string.refine_unavailable),
+        tone = FluidTone.Neutral,
+      )
+    }
+    return
+  }
   item { FluidSectionFootnote(text = stringResource(R.string.refine_explain)) }
   item {
-    val presetOptions = listOf(
-      FluidSelectOption(RefinementPreset.CLEAN, stringResource(R.string.refine_preset_clean)),
-      FluidSelectOption(RefinementPreset.STRUCTURED, stringResource(R.string.refine_preset_structured)),
-      FluidSelectOption(RefinementPreset.CUSTOM, stringResource(R.string.refine_preset_custom)),
-    )
-    FluidSelect(
-      options = presetOptions,
-      selected = settings.refinementPreset,
-      onSelect = viewModel::setRefinementPreset,
-      modifier = Modifier.fillMaxWidth(),
-    )
+    FluidListGroup {
+      FluidPickerRow(
+        title = stringResource(R.string.refine_preset_row),
+        selectedKey = settings.refinementPreset,
+        options = listOf(
+          FluidPickerOption(RefinementPreset.CLEAN, stringResource(R.string.refine_preset_clean)),
+          FluidPickerOption(RefinementPreset.STRUCTURED, stringResource(R.string.refine_preset_structured)),
+          FluidPickerOption(RefinementPreset.CUSTOM, stringResource(R.string.refine_preset_custom)),
+        ),
+        onSelected = viewModel::setRefinementPreset,
+      )
+    }
   }
 
   item { FluidSectionHeader(title = stringResource(R.string.settings_refinement_model)) }
@@ -1221,10 +1222,10 @@ private fun LazyListScope.refinementSection(
         onValueChange = { model = it },
         label = stringResource(R.string.settings_refinement_model),
         placeholder = "openai/gpt-oss-120b",
+        supportingText = stringResource(R.string.settings_models_missing),
         modifier = Modifier.fillMaxWidth(),
       )
     }
-    item { FluidSectionFootnote(text = stringResource(R.string.settings_models_missing)) }
     return
   }
 
@@ -1275,6 +1276,7 @@ private fun LazyListScope.exportSection(defaults: ExportOptions, viewModel: Sett
 
 private fun LazyListScope.appearanceSection(
   engine: EngineSettings,
+  settings: PampaSettings,
   appearanceOrigin: dev.antigravity.fluidengine.foundation.EngineAppearanceOrigin?,
   strings: FluidAppearanceStrings,
   subjectNote: String,
@@ -1294,6 +1296,17 @@ private fun LazyListScope.appearanceSection(
     shared = appearanceOrigin,
     onFollowShared = viewModel::followSharedAppearance,
   )
+  // B5 · Con il tema condiviso di Pampa Store la materia colora l'app lo stesso, finche' questo e' acceso.
+  item(key = "subject-accent-override") {
+    FluidListGroup {
+      FluidToggleRow(
+        title = stringResource(R.string.settings_subject_accent_shared),
+        subtitle = stringResource(R.string.settings_subject_accent_shared_detail),
+        checked = settings.subjectAccentOverride,
+        onCheckedChange = viewModel::setSubjectAccentOverride,
+      )
+    }
+  }
 }
 
 // -------------------------------------------------------------------------------------------------

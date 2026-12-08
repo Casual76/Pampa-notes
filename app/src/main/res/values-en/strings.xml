@@ -74,7 +74,11 @@
   <string name="home_section_folders">Folders</string>
   <string name="home_section_recent">Recent notes</string>
   <string name="home_empty_title">No notes yet</string>
-  <string name="home_empty_detail">Share a Samsung Notes note, a PDF or a recording with Pampa Notes, or import it from here: you pick the folder afterwards. Importing, organizing and exporting need no computer or API keys.</string>
+  <string name="home_sync_foreign">Sync paused: notes from another account</string>
+  <string name="home_sync_auth">Sync paused: reconnect your account</string>
+  <string name="home_sync_offer">Sync your notes with Pampa Account</string>
+  <string name="home_sync_offer_working">Connecting…</string>
+  <string name="home_empty_detail">Share a note, a PDF or a recording with Pampa Notes, or import them here.</string>
   <string name="home_new_folder">New folder</string>
   <plurals name="folder_note_count">
     <item quantity="one">%d note</item>
@@ -184,6 +188,7 @@
 
   <string name="folder_loading">Folder</string>
   <string name="folder_new_note">New note</string>
+  <string name="folder_menu_folder">Folder</string>
   <string name="folder_new_note_placeholder">Kant, the Critique of Pure Reason</string>
   <string name="folder_new_subfolder">New subfolder</string>
   <string name="folder_section_notes">Notes</string>
@@ -206,6 +211,9 @@
   <string name="note_tab_sources">Sources</string>
   <string name="note_edit">Edit</string>
   <string name="note_share">Share with a link</string>
+  <string name="note_menu_share">Share</string>
+  <string name="note_menu_add">Add</string>
+  <string name="note_menu_tools">Tools</string>
   <string name="share_title">Share with a link</string>
   <string name="share_intro">Whoever opens the link sees the notes and the transcript, and listens to the audio with the words lighting up as they are spoken. Nothing to install, no account.</string>
   <string name="share_not_configured_title">Needs the cloud index</string>
@@ -257,8 +265,8 @@
   <string name="note_empty_title">Empty note</string>
   <string name="note_empty_detail">Write something, or import a file: the text lands here.</string>
   <string name="note_audio_empty_title">No recordings</string>
-  <string name="note_audio_empty_detail">Add audio and we transcribe it. Parts of one lecture stay together.</string>
-  <string name="note_audio_empty_detail_personal">Add audio and we transcribe it. Parts of one recording stay together.</string>
+  <string name="note_audio_empty_detail">Record or add audio: we transcribe it.</string>
+  <string name="note_audio_empty_detail_personal">Record or add audio: we transcribe it.</string>
   <string name="note_add_audio">Add audio</string>
   <string name="note_retranscribe_all">Transcribe everything again</string>
   <string name="note_choose_sessions">Choose what to transcribe again or delete</string>
@@ -267,7 +275,7 @@
   <string name="note_part_on_pc">on the computer, downloaded when needed</string>
   <string name="note_part_elsewhere">on another device</string>
   <string name="note_sources_empty_title">No sources</string>
-  <string name="note_sources_empty_detail">Every file this note took something from is listed here.</string>
+  <string name="note_sources_empty_detail">The files this note takes its text from show up here.</string>
   <string name="note_session_number">Session %1$d</string>
   <string name="note_part_number">Part %1$d</string>
   <string name="note_source_attached">Attached</string>
@@ -356,7 +364,10 @@
     <item quantity="one">Ready to hand to an assistant as a source.</item>
     <item quantity="other">Ready to hand to an assistant as sources.</item>
   </plurals>
-  <string name="home_metric_folders">Subjects</string>
+  <plurals name="home_metric_folders">
+    <item quantity="one">Subject</item>
+    <item quantity="other">Subjects</item>
+  </plurals>
   <string name="home_metric_jobs">Running</string>
   <string name="home_metric_hours">Of lessons</string>
   <string name="home_metric_words">Words</string>
@@ -374,6 +385,8 @@
 
   <string name="folders_title">Subjects</string>
   <string name="folders_subtitle">One per subject, one per topic</string>
+  <string name="folders_empty_title">No subjects yet</string>
+  <string name="folders_empty_detail">Create a subject to collect notes and lessons.</string>
   <string name="folder_icon_label">Icon</string>
   <string name="action_edit">Edit</string>
 
@@ -564,6 +577,7 @@
   <string name="settings_vocabulary_detail">Names and terms the model does not know. Seeing them first is the difference between a name and nonsense.</string>
   <string name="language_auto">Auto</string>
   <string name="settings_provider_header">Who transcribes</string>
+  <string name="settings_provider_row">Service</string>
   <string name="settings_provider_header_detail">The service for transcriptions you request or start with “Transcribe after import”. Selecting it does not send files.</string>
   <string name="settings_hearing_header">What it hears</string>
   <string name="settings_custom_advanced">Home computer, advanced</string>
@@ -572,7 +586,10 @@
   <string name="settings_groq_advanced">Groq, advanced</string>
   <string name="settings_language_header">Lecture language</string>
   <string name="settings_language_detail">Auto detects it. Picking one helps when a lecture opens with a quote in another language.</string>
-  <string name="note_transcript_meta">%1$d words · %2$s</string>
+  <plurals name="note_transcript_words">
+    <item quantity="one">%d word</item>
+    <item quantity="other">%d words</item>
+  </plurals>
 
   <!-- Session: the player and the transcript -->
   <string name="session_loading">Session</string>
@@ -789,6 +806,8 @@
   <string name="refine_title">Clean up the transcript</string>
   <string name="refine_action">Clean up</string>
   <string name="refine_explain">A model removes the filler words and adds punctuation. It does not summarise and does not add anything, and the raw version stays right here.</string>
+  <string name="refine_preset_row">How much to clean up</string>
+  <string name="refine_unavailable">Transcript clean-up is paused for now. Versions already made stay.</string>
   <string name="refine_preset_label">How much to change</string>
   <string name="refine_preset_clean">Clean</string>
   <string name="refine_preset_structured">Structured</string>
@@ -852,7 +871,7 @@
   <string name="settings_section_shares_detail">The links you handed out, and revoking them</string>
   <string name="settings_section_guests">Computer guests</string>
   <string name="settings_section_guests_detail">Who can transcribe with your PC besides you</string>
-  <string name="guests_intro">A friend can transcribe their lectures with your computer: they get their own code, which you can revoke, and here you see how much they use it. You always go first in the queue; their recordings never touch your archive.</string>
+  <string name="guests_intro">A friend can transcribe with your home computer, using their own code that you can revoke. You always go first.</string>
   <string name="guests_needs_sync">Guests live in the sync service: set it up in Settings → Sync.</string>
   <string name="guests_no_computer_title">No computer to lend</string>
   <string name="guests_no_computer_detail">Link the home computer in Settings → Services: that is what the guest will use.</string>
@@ -879,11 +898,11 @@
   <string name="guests_revoke_title">Revoke this guest?</string>
   <string name="guests_revoke_message">%1$s won’t be able to transcribe with your computer anymore: their code stops working within ten minutes.</string>
   <string name="guests_companion_header">On the computer</string>
-  <string name="guests_companion_detail">For the companion to recognise guests, its config.json needs these two lines:</string>
+  <string name="guests_companion_detail">For your home computer to recognise guests, the app\'s config.json file needs these two lines:</string>
   <string name="guests_tailscale_footnote">The guest must join your Tailscale network: in the Tailscale admin panel, “Users → Invite”, or share the computer with their network.</string>
   <string name="sync_intro">Only text goes through the cloud: notes, folders, transcripts. Recordings and originals go from device to computer, nowhere else.</string>
   <string name="sync_server_url">Service address</string>
-  <string name="sync_server_hint">The Worker on Cloudflare, or the local one while testing</string>
+  <string name="sync_server_hint">Only if you use your own server, or a test one</string>
   <string name="sync_token">Access code</string>
   <string name="sync_token_hint">The one from the service</string>
   <string name="sync_token_present">Already saved: type here only to change it</string>
@@ -905,6 +924,10 @@
   <string name="sync_pampa_custom_server_note">You are using a custom server: Pampa Account sign-in only applies to the official sync server.</string>
   <string name="sync_device_name">Name of this device</string>
   <string name="sync_device_name_hint">How the others will see it: “phone”, “tablet”</string>
+  <string name="sync_custom_server">Custom server</string>
+  <string name="sync_change_server_title">Change server?</string>
+  <string name="sync_change_server_message">This device signs out of the current server and starts over on the new one. Your notes stay here.</string>
+  <string name="sync_change_server_confirm">Change server</string>
   <string name="sync_enable">Sync</string>
   <string name="sync_enable_detail">On launch, after every import and every six hours</string>
   <string name="sync_not_configured">Needs the address and the code, then Save.</string>
@@ -933,8 +956,10 @@
   <string name="settings_model_auto_detail">The best of what Groq lists: %1$s</string>
   <string name="settings_models_missing">Verify the Groq key under Services to see the models to choose from.</string>
   <string name="settings_subject_accent_detail">With the brand colours, the app takes the colour of the subject you are in. With Material You or a chosen tint, that one stays.</string>
-  <string name="note_sources_hint">The files the text came from. Tap a row to reopen the original.</string>
+  <string name="settings_subject_accent_shared">Subject colour with the shared theme too</string>
+  <string name="settings_subject_accent_shared_detail">If the colour comes from Pampa Store, inside a subject its own colour wins.</string>
   <string name="session_words_estimated">Individual word timings are estimated from the sentence timings returned by the service.</string>
+  <string name="session_words_estimated_short">word timings estimated</string>
   <string name="session_incoming_title">Coming in from the computer · %1$s</string>
   <plurals name="session_incoming_pieces">
     <item quantity="one">%1$d of %2$d pieces</item>
@@ -1042,23 +1067,24 @@
   <!-- First run -->
   <string name="onboarding_step">Step %1$d of %2$d</string>
   <string name="onboarding_welcome_title">Pampa Notes</string>
-  <string name="onboarding_welcome_detail">Collect, organize and export your notes from your phone: no computer or account required. Audio transcription is set up separately.</string>
-  <string name="onboarding_step_import">Import</string>
-  <string name="onboarding_step_import_detail">Samsung Notes, PDF, Word, text and recordings</string>
+  <string name="onboarding_welcome_detail">Import, record and annotate your notes, transcribe lessons, ask Aria and export everything for an assistant. No computer or account required.</string>
+  <string name="onboarding_step_import">Import and record</string>
+  <string name="onboarding_step_import_detail">Samsung Notes, PDF, Word, audio, or write and record here</string>
   <string name="onboarding_step_transcribe">Transcribe</string>
   <string name="onboarding_step_transcribe_detail">Groq, OpenRouter, Mistral or your computer</string>
+  <string name="onboarding_step_aria">Ask Aria</string>
+  <string name="onboarding_step_aria_detail">Questions about your notes, with the PampAI app</string>
   <string name="onboarding_step_export">Export</string>
   <string name="onboarding_step_export_detail">A Markdown bundle with the rules for Claude, ChatGPT or Gemini</string>
   <string name="onboarding_welcome_recordings">An interview, a meeting, a trip: audio that is not school goes in Recordings, outside your subjects.</string>
-  <string name="onboarding_not_assistant">What it does not do: no summaries, no answers, no assistant inside.</string>
   <string name="onboarding_import_title">Where the notes come from</string>
-  <string name="onboarding_import_detail">You do not write here: you bring in what you have already written elsewhere.</string>
+  <string name="onboarding_import_detail">Bring in what you already wrote, or write and record right in the app.</string>
   <string name="onboarding_import_samsung">From Samsung Notes</string>
   <string name="onboarding_import_samsung_detail">Share the note: title, text and recordings arrive together</string>
   <string name="onboarding_import_share">From any app</string>
   <string name="onboarding_import_share_detail">Share, or «Open with» from a file manager</string>
   <string name="onboarding_import_picker">From the import button</string>
-  <string name="onboarding_import_picker_detail">Under More, from a subject screen, or from Recordings</string>
+  <string name="onboarding_import_picker_detail">The + button on Home and in Recordings; in a subject ⋯ → Add → Import</string>
   <string name="onboarding_provider_title">Who transcribes</string>
   <string name="onboarding_provider_detail">Groq, Mistral and OpenRouter transcribe in the cloud with your API key, without a companion. The home computer transcribes on your PC. Set up a service now or later.</string>
   <string name="onboarding_server_detail">The address of the computer at home, with its port.</string>
@@ -1155,7 +1181,7 @@
   <string name="backup_failure_bad_manifest">The backup\'s index can\'t be read.</string>
   <string name="backup_failure_no_database">The backup doesn\'t contain the database.</string>
   <string name="sync_foreign_title">These notes belong to another account</string>
-  <string name="sync_foreign_detail">This device holds notes synced with a different Google account. To avoid mixing them, sync has stopped: sign back in with the previous account, or move these notes into the current one.</string>
+  <string name="sync_foreign_detail">This device holds notes synced with a different account. To avoid mixing them, sync has stopped: sign back in with the previous account, or move these notes into the current one.</string>
   <string name="sync_foreign_adopt">Move these notes into this account</string>
   <!-- Storage: where files are, and what each setting does right now -->
   <string name="storage_where_header">Where your files are</string>
@@ -1551,7 +1577,7 @@
   <!-- pezzi automatici -->
   <string name="settings_custom_chunk_slider">Maximum length of a piece</string>
   <string name="settings_custom_chunk_auto">Automatic</string>
-  <string name="settings_custom_chunk_auto_detail">Before each lesson the computer picks how long the pieces are from how fast it runs: on the graphics card a lesson usually stays whole, on the processor it gets shorter pieces, so a cancellation or a restart loses little.</string>
+  <string name="settings_custom_chunk_auto_detail">The computer picks the pieces before each lesson, from how fast it runs.</string>
   <string name="settings_custom_chunk_auto_last">Last lesson: %1$d-minute pieces</string>
   <string name="settings_custom_chunk_auto_last_whole">Last lesson: whole</string>
   <string name="settings_custom_chunk_auto_never">It picks it at the first lesson</string>
@@ -1804,6 +1830,8 @@
     <string name="share_in_label">Pampa Notes</string>
     <string name="share_in_process_text_label">Add to Pampa Notes</string>
     <string name="share_in_new_note_in_folder">New note in this folder</string>
+    <string name="share_in_auto_title">Automatic</string>
+    <string name="share_in_auto_subtitle">The import suggests subject and updates</string>
     <string name="share_in_storage_row_title">Pending shares</string>
     <string name="share_in_storage_row_detail">Temporary copies shared from other apps</string>
     <string name="share_in_review_header">Shares to review</string>

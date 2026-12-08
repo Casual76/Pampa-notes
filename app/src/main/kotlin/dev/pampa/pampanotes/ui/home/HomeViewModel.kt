@@ -20,14 +20,22 @@ import dev.pampa.pampanotes.core.repo.StatsRepository
 import dev.pampa.pampanotes.core.repo.TranscriptionRepository
 import dev.pampa.pampanotes.core.settings.LastListened
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.core.settings.SyncErrorKind
 import dev.pampa.pampanotes.core.stats.TranscriptionStats
 import dev.pampa.pampanotes.core.transcription.NoteTranscribingElsewhere
 import dev.pampa.pampanotes.core.transcription.TranscribingMarker
 import dev.pampa.pampanotes.work.WorkScheduler
 import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.ui.common.NoteBulkActions
+import dev.pampa.pampanotes.ui.settings.AccountSignIn
+import dev.pampa.pampanotes.ui.settings.PampaAccountSignInException
+import dev.pampa.pampanotes.ui.settings.PampaSignInFailure
+import android.content.Context
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +101,78 @@ data class HomeStats(
   val transcription: TranscriptionStats = TranscriptionStats(),
 )
 
+/**
+ * B4 · Quello che la home dice della sincronizzazione, in una riga che apre la pagina Sincronizzazione.
+ * Niente quando va tutto bene: la home non e' un pannello di controllo.
+ */
+enum class SyncAttention {
+  /** Il giro si e' fermato: su questo telefono ci sono note di un altro account. */
+  FOREIGN_ACCOUNT,
+
+  /** Il server non accetta piu' l'accesso di questo dispositivo, e il rinnovo silenzioso non e' bastato. */
+  AUTH_FAILED,
+
+  /** Pampa Store e' collegato, la sincronizzazione non e' mai stata accesa: un tocco per farlo. */
+  OFFER_ENABLE,
+}
+
+/** I pezzi di impostazioni da cui la home ricava [SyncAttention]. */
+data class SyncHealth(
+  val enabled: Boolean = false,
+  val serverUrl: String = "",
+  val hasToken: Boolean = false,
+  val lastError: String = "",
+  /**
+   * B4 · Il tipo dell'ultimo errore, come l'ha scritto `SyncRepository` ([SyncErrorKind.AUTH] per un 401 o un
+   * accesso che manca). Null per un errore scritto da una versione di prima: allora decide il testo.
+   */
+  val lastErrorKind: SyncErrorKind? = null,
+  val foreignAccount: Boolean = false,
+  val offerDismissed: Boolean = false,
+) {
+  /** L'accesso non vale piu': dal tipo dell'errore, o dal testo per un errore di prima che il tipo non l'ha. */
+  val authFailed: Boolean
+    get() = when (lastErrorKind) {
+      SyncErrorKind.AUTH -> true
+      SyncErrorKind.OTHER -> false
+      null -> isAuthError(lastError)
+    }
+
+  /**
+   * La riga da mostrare, o null. [storeSignedIn]: Pampa Store ha un account; [isOfficialUrl]: l'indirizzo e'
+   * quello ufficiale (l'offerta non vale per chi ha un proprio server).
+   */
+  fun attention(storeSignedIn: Boolean, isOfficialUrl: (String) -> Boolean): SyncAttention? = when {
+    foreignAccount -> SyncAttention.FOREIGN_ACCOUNT
+    enabled && authFailed -> SyncAttention.AUTH_FAILED
+    storeSignedIn && !enabled && !hasToken && !offerDismissed && (serverUrl.isBlank() || isOfficialUrl(serverUrl)) ->
+      SyncAttention.OFFER_ENABLE
+    else -> null
+  }
+
+  companion object {
+    /** Un errore d'accesso, come lo lascia `SyncRepository` nell'ultimo giro (401, token, accesso). */
+    fun isAuthError(error: String): Boolean {
+      if (error.isBlank()) return false
+      val e = error.lowercase()
+      return "401" in e || "token" in e || "accesso non configurato" in e || "non riconosciuto" in e ||
+        "app scollegata" in e || "account eliminato" in e || "ambito richiesto" in e
+    }
+  }
+}
+
+/**
+ * B4 · L'offerta della home accende la sincronizzazione con un tocco ([HomeViewModel.enableSync]): mentre
+ * lavora lo dice, e se non va la riga stessa dice perche' (senza un secondo giro in Impostazioni).
+ */
+data class SyncOfferState(
+  val working: Boolean = false,
+  val failure: PampaSignInFailure? = null,
+  val detail: String? = null,
+) {
+  val failed: Boolean get() = failure != null || !detail.isNullOrBlank()
+}
+
 data class HomeUiState(
   val recent: List<RecentNote> = emptyList(),
   /** «Da fare»: le prime [HomeViewModel.TODO_SHOWN] note con qualcosa da trascrivere o in corso. */
@@ -108,6 +188,7 @@ data class HomeUiState(
   val folderCount: Int = 0,
   val stats: HomeStats = HomeStats(),
   val activeJobs: Int = 0,
+  val sync: SyncHealth = SyncHealth(),
   val loading: Boolean = true,
 ) {
   val isEmpty: Boolean get() = !loading && recent.isEmpty() && todo.isEmpty()
@@ -130,6 +211,7 @@ class HomeViewModel @Inject constructor(
   private val scheduler: WorkScheduler,
   private val bulk: NoteBulkActions,
   private val recordingsLock: RecordingsLockState,
+  private val accountSignIn: AccountSignIn,
 ) : ViewModel() {
 
   private val personalLocked: Flow<Boolean> = combine(
@@ -214,14 +296,63 @@ class HomeViewModel @Inject constructor(
     )
   }
 
+  private val syncHealth: Flow<SyncHealth> = combine(
+    settingsStore.settings,
+    settingsStore.syncForeignOwner,
+    settingsStore.syncOfferDismissed,
+  ) { s, foreign, dismissed ->
+    SyncHealth(
+      enabled = s.syncEnabled,
+      serverUrl = s.syncServerUrl,
+      hasToken = s.syncHasToken,
+      lastError = s.lastSyncError,
+      lastErrorKind = s.lastSyncErrorKind,
+      foreignAccount = foreign.isNotBlank(),
+      offerDismissed = dismissed,
+    )
+  }.distinctUntilChanged()
+
   val uiState: StateFlow<HomeUiState> = combine(
     home,
     noteDao.observeCountIn(personal = false),
     jobs.observeActiveCount(),
     stats,
-  ) { home, noteCount, activeJobs, stats ->
-    home.copy(noteCount = noteCount, activeJobs = activeJobs, stats = stats)
+    syncHealth,
+  ) { home, noteCount, activeJobs, stats, sync ->
+    home.copy(noteCount = noteCount, activeJobs = activeJobs, stats = stats, sync = sync)
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+  /** «Nascondi» sulla riga che propone la sincronizzazione: non torna. */
+  fun dismissSyncOffer() {
+    viewModelScope.launch { settingsStore.setSyncOfferDismissed() }
+  }
+
+  private val _syncOffer = MutableStateFlow(SyncOfferState())
+
+  /** B4 · Come sta andando l'accensione con un tocco dalla home. */
+  val syncOffer: StateFlow<SyncOfferState> = _syncOffer.asStateFlow()
+
+  /**
+   * B4 · «Sincronizza le note con Account Pampa», con un tocco: la stessa strada della pagina Sincronizzazione
+   * ([AccountSignIn.signIn]: sessione, sync acceso, primo giro al worker). L'esito resta sulla riga.
+   */
+  fun enableSync(context: Context) {
+    if (_syncOffer.value.working || !accountSignIn.available) return
+    _syncOffer.value = SyncOfferState(working = true)
+    viewModelScope.launch {
+      try {
+        accountSignIn.signIn(context, waitForFirstSync = false)
+        _syncOffer.value = SyncOfferState()
+      } catch (cancelled: CancellationException) {
+        _syncOffer.value = SyncOfferState()
+        throw cancelled
+      } catch (error: PampaAccountSignInException) {
+        _syncOffer.value = SyncOfferState(failure = error.failure, detail = error.detail)
+      } catch (error: Exception) {
+        _syncOffer.value = SyncOfferState(detail = error.message ?: error::class.java.simpleName)
+      }
+    }
+  }
 
   fun togglePinned(noteId: String, pinned: Boolean) {
     viewModelScope.launch { notes.setPinned(noteId, pinned) }

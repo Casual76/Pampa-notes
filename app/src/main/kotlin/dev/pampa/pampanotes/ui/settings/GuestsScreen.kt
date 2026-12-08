@@ -216,13 +216,17 @@ fun GuestsSectionRoute(
           item { FluidSectionFootnote(text = stringResource(R.string.guests_list_footnote)) }
         }
 
-        item { FluidSectionHeader(title = stringResource(R.string.guests_companion_header)) }
-        item {
-          FluidCard {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(text = stringResource(R.string.guests_companion_detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text(text = "\"index_url\": \"${state.indexUrl}\"", style = MaterialTheme.typography.bodyMedium)
-              Text(text = "\"owner\": \"${state.owner}\"", style = MaterialTheme.typography.bodyMedium)
+        // Le due righe di `config.json` solo se il computer non accetta gia' ospiti: lo dice lui (`/health` →
+        // `guests`), e solo se non risponde conta da dove e' arrivato (`GuestsUiState.showsCompanionConfig`).
+        if (state.showsCompanionConfig) {
+          item { FluidSectionHeader(title = stringResource(R.string.guests_companion_header)) }
+          item {
+            FluidCard {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = stringResource(R.string.guests_companion_detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = "\"index_url\": \"${state.indexUrl}\"", style = MaterialTheme.typography.bodyMedium)
+                Text(text = "\"owner\": \"${state.owner}\"", style = MaterialTheme.typography.bodyMedium)
+              }
             }
           }
         }

@@ -14,11 +14,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
@@ -40,6 +43,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.icons.Sync
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
@@ -76,6 +80,7 @@ import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import dev.pampa.pampanotes.ui.export.ExportSheet
+import dev.pampa.pampanotes.ui.settings.AccountSignIn
 import dev.pampa.pampanotes.ui.common.ConfirmDeleteNotes
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.SelectionState
@@ -101,9 +106,17 @@ fun HomeRoute(
   onResumeSession: (String) -> Unit,
   onSearch: () -> Unit = {},
   onScanDocument: () -> Unit = {},
+  onOpenSync: () -> Unit = {},
   viewModel: HomeViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val storeAccount by remember(context) { PampaAccount.state(context) }.collectAsStateWithLifecycle()
+  val syncAttention = state.sync.attention(
+    storeSignedIn = storeAccount is AccountState.SignedIn,
+    isOfficialUrl = { url -> AccountSignIn.isOfficialSyncUrl(url) },
+  )
+  val syncOffer by viewModel.syncOffer.collectAsStateWithLifecycle()
   val updates: UpdateViewModel = hiltViewModel()
   val update by updates.state.collectAsStateWithLifecycle()
   val holes: HolesOfferViewModel = hiltViewModel()
@@ -166,7 +179,7 @@ fun HomeRoute(
 
   FluidScreen(
     title = stringResource(R.string.home_title),
-    subtitle = if (selecting) null else stringResource(R.string.home_subtitle),
+    subtitle = null,
     // Il fondale: e' quello che il vetro delle card ha da rifrangere. Senza, il materiale non si
     // vede e la pagina torna quella grigia di prima.
     ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
@@ -240,7 +253,8 @@ fun HomeRoute(
         metrics = buildList {
           add(
             FluidHeroMetric(
-              label = stringResource(R.string.home_metric_folders),
+              // «1 Materia», non «1 Materie»: l'etichetta segue il numero.
+              label = pluralStringResource(R.plurals.home_metric_folders, state.folderCount),
               value = state.folderCount.toString(),
             ),
           )
@@ -273,20 +287,26 @@ fun HomeRoute(
       item(key = "tailscale") { TailscaleReminderCard(card, onTurnOn = tailscale::turnOn, onOpen = tailscale::open) }
     }
 
+    // B4 · La sincronizzazione ferma (un altro account, l'accesso scaduto): una riga, e il tocco porta alla
+    // pagina che la risolve. Mai accesa con lo Store collegato: il tocco la accende subito, qui.
+    syncAttention?.takeUnless { selecting }?.let { attention ->
+      item(key = "sync-attention") {
+        SyncAttentionRow(
+          attention = attention,
+          offer = syncOffer,
+          onClick = if (attention == SyncAttention.OFFER_ENABLE) ({ viewModel.enableSync(context) }) else onOpenSync,
+          onDismiss = viewModel::dismissSyncOffer,
+        )
+      }
+    }
+
     if (state.isEmpty) {
       item {
         FluidEmptyState(
           title = stringResource(R.string.home_empty_title),
           detail = stringResource(R.string.home_empty_detail),
-        )
-      }
-      item {
-        FluidButton(
-          text = importLabel,
-          onClick = onImport,
-          style = FluidButtonStyle.Tinted,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
+          actionLabel = importLabel,
+          onAction = onImport,
         )
       }
     } else {
@@ -405,6 +425,52 @@ fun HomeRoute(
         ),
         FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { pendingDelete = null }),
       ),
+    )
+  }
+}
+
+/**
+ * B4 · La riga della sincronizzazione. Per gli stati fermi il tocco apre la pagina Sincronizzazione; per
+ * l'offerta accende la sincronizzazione con Account Pampa subito, da qui ([HomeViewModel.enableSync]): la
+ * riga dice «Collegamento…» mentre lavora e, se non va, perche'. L'offerta si toglie tenendo premuto
+ * («Nascondi»); gli stati fermi no, finche' non si risolvono.
+ */
+@Composable
+private fun SyncAttentionRow(
+  attention: SyncAttention,
+  offer: SyncOfferState,
+  onClick: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val hide = stringResource(R.string.home_resume_hide)
+  val offerError = if (attention == SyncAttention.OFFER_ENABLE) {
+    dev.pampa.pampanotes.ui.settings.pampaAuthErrorText(offer.failure, offer.detail)
+  } else {
+    null
+  }
+  val (title, tone) = when (attention) {
+    SyncAttention.FOREIGN_ACCOUNT -> stringResource(R.string.home_sync_foreign) to FluidTone.Warning
+    SyncAttention.AUTH_FAILED -> stringResource(R.string.home_sync_auth) to FluidTone.Warning
+    SyncAttention.OFFER_ENABLE -> stringResource(R.string.home_sync_offer) to if (offerError != null) FluidTone.Warning else FluidTone.Primary
+  }
+  val subtitle = when {
+    attention != SyncAttention.OFFER_ENABLE -> ""
+    offer.working -> stringResource(R.string.home_sync_offer_working)
+    offerError != null -> offerError
+    else -> ""
+  }
+  FluidListGroup {
+    FluidListRow(
+      title = title,
+      subtitle = subtitle,
+      tone = tone,
+      leading = { Icon(imageVector = FluidIcons.Sync, contentDescription = null) },
+      onClick = { if (!(attention == SyncAttention.OFFER_ENABLE && offer.working)) onClick() },
+      contextActions = if (attention == SyncAttention.OFFER_ENABLE) {
+        { listOf(FluidContextAction(label = hide) { onDismiss() }) }
+      } else {
+        null
+      },
     )
   }
 }

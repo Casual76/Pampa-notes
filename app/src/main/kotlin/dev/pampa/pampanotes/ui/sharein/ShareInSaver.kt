@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.sharein.FluidShareInDestination
 import dev.antigravity.fluidengine.sharein.FluidShareInFiles
 import dev.antigravity.fluidengine.sharein.FluidShareInPolicy
 import dev.antigravity.fluidengine.sharein.FluidShareInReviewCopy
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
 import dev.antigravity.fluidengine.ui.fluid.icons.Description
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Folder
@@ -19,6 +20,7 @@ import dev.pampa.pampanotes.core.files.AppFiles
 import dev.pampa.pampanotes.core.files.Hashing
 import dev.pampa.pampanotes.core.importing.AudioPlacement
 import dev.pampa.pampanotes.core.importing.ImportCoordinator
+import dev.pampa.pampanotes.core.importing.ImportFileKinds
 import dev.pampa.pampanotes.core.importing.ImportTarget
 import dev.pampa.pampanotes.core.importing.PampaBundleImporter
 import dev.pampa.pampanotes.core.model.Ids
@@ -167,54 +169,82 @@ class ShareInSaver @Inject constructor(
     }
   }
 
+  /**
+   * Le destinazioni del foglio, nell'ordine in cui conviene sceglierle (B1).
+   *
+   * Prima le **cartelle** («Nuova nota in…»), poi le note recenti: in testa c'era l'ultima nota
+   * modificata, e un PDF, un testo o un link condivisi in fretta finivano attaccati in silenzio a una
+   * nota che non c'entrava. Una nota nuova in una materia e' l'errore piu' piccolo.
+   *
+   * Con [autoLabel] (file che chiedono il wizard completo: `.sdocx`, `.pn`, audio) la prima voce e'
+   * [DEST_AUTO], «Scegli nell'importazione»: il wizard riceve il lavoro senza nota ne' cartella e tiene
+   * le sue ipotesi — la materia indovinata dal titolo, l'«Aggiorna» di una nota Samsung gia' importata.
+   * Una destinazione scelta qui le avrebbe scavalcate.
+   *
+   * Con [excludePersonal] (Registrazioni protetta e non sbloccata) note e cartelle di Registrazioni non
+   * ci sono, come prima.
+   *
+   * Con [pinnedDestinationId] (la scorciatoia Direct Share scelta da chi condivide) la nota o la cartella si
+   * cerca per id nel database: se esiste e rispetta [excludePersonal] c'e' anche quando non sta fra le ultime
+   * [MAX_RECENT_NOTES] note o le prime [MAX_FOLDERS] cartelle, in testa al suo gruppo — preselezionarla senza
+   * che fosse nella lista lasciava il foglio su un'altra destinazione.
+   */
   suspend fun loadDestinations(
     newNoteInFolderLabel: String,
     defaultFolderLabel: String,
     excludePersonal: Boolean = false,
+    autoLabel: String? = null,
+    autoSubtitle: String = "",
+    pinnedDestinationId: String? = null,
   ): List<FluidShareInDestination> = withContext(Dispatchers.IO) {
     val allFolders = folders.all()
-    val personalIds = if (excludePersonal) dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(allFolders) else emptySet()
+    val personalIds = dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(allFolders)
+    val hiddenIds = if (excludePersonal) personalIds else emptySet()
     val foldersById = allFolders.associateBy { it.id }
+    fun noteDestination(note: dev.pampa.pampanotes.core.db.NoteEntity) = FluidShareInDestination(
+      id = "$PREFIX_NOTE${note.id}",
+      title = note.title,
+      subtitle = PampaSearchEngine.buildFolderPath(note.folderId, foldersById),
+      icon = FluidIcons.Description,
+    )
+    fun folderDestination(folder: dev.pampa.pampanotes.core.db.FolderEntity) = FluidShareInDestination(
+      id = "$PREFIX_FOLDER${folder.id}",
+      title = folder.name,
+      subtitle = newNoteInFolderLabel,
+      icon = FluidIcons.Folder,
+    )
     val recentNotes = notes.all()
-      .let { list -> if (excludePersonal) list.filterNot { it.folderId in personalIds } else list }
+      .filterNot { it.folderId in hiddenIds }
       .take(MAX_RECENT_NOTES)
-
-    val list = ArrayList<FluidShareInDestination>()
-    for (note in recentNotes) {
-      val path = PampaSearchEngine.buildFolderPath(note.folderId, foldersById)
-      list.add(
-        FluidShareInDestination(
-          id = "$PREFIX_NOTE${note.id}",
-          title = note.title,
-          subtitle = path,
-          icon = FluidIcons.Description,
-        ),
-      )
-    }
+      .map(::noteDestination)
     val topFolders = allFolders
-      .let { list -> if (excludePersonal) list.filterNot { it.id in personalIds } else list }
-      .sortedWith(compareBy({ it.isPersonal }, { it.sortOrder }, { it.name.lowercase(Locale.ROOT) }))
-    for (folder in topFolders.take(MAX_FOLDERS)) {
-      list.add(
-        FluidShareInDestination(
-          id = "$PREFIX_FOLDER${folder.id}",
-          title = folder.name,
-          subtitle = newNoteInFolderLabel,
-          icon = FluidIcons.Folder,
-        ),
-      )
+      .filterNot { it.id in hiddenIds }
+      .sortedWith(compareBy({ it.id in personalIds }, { it.sortOrder }, { it.name.lowercase(Locale.ROOT) }))
+      .take(MAX_FOLDERS)
+      .map(::folderDestination)
+    // La scorciatoia, cercata per id: anche fuori dalle prime righe, mai una di Registrazioni bloccata.
+    val pinned: FluidShareInDestination? = pinnedDestinationId?.let { id ->
+      when {
+        id.startsWith(PREFIX_NOTE) -> notes.get(id.removePrefix(PREFIX_NOTE))
+          ?.takeUnless { it.folderId in hiddenIds }
+          ?.let(::noteDestination)
+        id.startsWith(PREFIX_FOLDER) -> foldersById[id.removePrefix(PREFIX_FOLDER)]
+          ?.takeUnless { it.id in hiddenIds }
+          ?.let(::folderDestination)
+        else -> null
+      }
     }
-    if (list.isEmpty()) {
-      list.add(
-        FluidShareInDestination(
-          id = DEST_DEFAULT,
-          title = defaultFolderLabel,
-          subtitle = newNoteInFolderLabel,
-          icon = FluidIcons.Folder,
-        ),
-      )
-    }
-    list
+    orderDestinations(
+      auto = autoLabel?.let { FluidShareInDestination(id = DEST_AUTO, title = it, subtitle = autoSubtitle, icon = FluidIcons.AutoAwesome) },
+      folders = withPinned(topFolders, pinned?.takeIf { it.id.startsWith(PREFIX_FOLDER) }),
+      recentNotes = withPinned(recentNotes, pinned?.takeIf { it.id.startsWith(PREFIX_NOTE) }),
+      fallback = FluidShareInDestination(
+        id = DEST_DEFAULT,
+        title = defaultFolderLabel,
+        subtitle = newNoteInFolderLabel,
+        icon = FluidIcons.Folder,
+      ),
+    )
   }
 
   suspend fun save(
@@ -435,6 +465,16 @@ class ShareInSaver @Inject constructor(
     }
   }
 
+  /**
+   * Passaggio durevole al wizard: i file si copiano in `filesDir/pending-imports/<id>/files/` (sottocartella
+   * separata cosi' un allegato chiamato `manifest.json` non collide mai col manifesto) PRIMA di rilasciare o
+   * rimuovere le copie d'arrivo.
+   *
+   * B1 · Un lotto misto si divide come lo divide il wizard ([ImportFileKinds.splitForWizard]): ogni pacchetto
+   * `.pn` e ogni `.sdocx` hanno il loro passaggio, il resto uno solo, e il wizard li prende uno dopo l'altro.
+   * Insieme, un `.pn` bloccava la richiesta intera e un `.sdocx` perdeva «Aggiorna». Le copie d'arrivo si
+   * rilasciano solo quando **tutti** i passaggi sono al sicuro; se uno non riesce, nessuno resta a meta'.
+   */
   private suspend fun saveWizardHandoff(
     destination: FluidShareInDestination,
     content: FluidShareInContent,
@@ -442,64 +482,43 @@ class ShareInSaver @Inject constructor(
     sessionFolder: File?,
     forceBundle: Boolean,
   ): ShareInSaveResult {
-    // Passaggio durevole al wizard: copiamo i file in `filesDir/pending-imports/<id>/files/`
-    // (sottocartella separata cosi' un allegato chiamato `manifest.json` non collide mai col
-    // manifesto) PRIMA di rilasciare o rimuovere le copie d'arrivo.
-    val handoffDir = File(pendingImportsDir(context), "sharein-${UUID.randomUUID()}").apply { mkdirs() }
-    val payloadDir = File(handoffDir, PAYLOAD_SUBDIR).apply { mkdirs() }
-    val stagedNames = ArrayList<String>(liveFiles.size)
-    val stagedUris = ArrayList<Uri>(liveFiles.size)
+    val rawNoteId = destination.id.removePrefix(PREFIX_NOTE).takeIf { destination.id.startsWith(PREFIX_NOTE) }
+    val rawFolderId = destination.id.removePrefix(PREFIX_FOLDER).takeIf { destination.id.startsWith(PREFIX_FOLDER) }
+    val groups = ImportFileKinds.splitForWizard(liveFiles) { ImportFileKinds.of(content.nameOf(it)) }
+    val staged = ArrayList<Pair<File, ImportRequest>>(groups.size)
     try {
-      for (file in liveFiles) {
-        val desiredName = sanitizeFileName(content.nameOf(file))
-        val target = uniqueChild(payloadDir, desiredName)
-        file.inputStream().use { input ->
-          target.outputStream().use { output -> input.copyTo(output) }
+      for (group in groups) {
+        val bundleGroup = group.any { ImportFileKinds.of(content.nameOf(it)) == ImportFileKinds.Kind.PAMPA_BUNDLE } ||
+          (forceBundle && groups.size == 1)
+        // Un pacchetto `.pn` non puo' avere `intoNoteId` fisso (`ImportUiState.blocked` lo rifiuta): se la
+        // persona ha scelto una nota, proponiamo comunque la sua cartella nel wizard.
+        val intoNoteId = if (bundleGroup) null else rawNoteId
+        val intoFolderId = when {
+          rawFolderId != null -> rawFolderId
+          bundleGroup && rawNoteId != null -> notes.get(rawNoteId)?.folderId
+          else -> null
         }
-        stagedNames.add(target.name)
-        stagedUris.add(Uri.fromFile(target))
-      }
-      val rawNoteId = destination.id.removePrefix(PREFIX_NOTE).takeIf { destination.id.startsWith(PREFIX_NOTE) }
-      val rawFolderId = destination.id.removePrefix(PREFIX_FOLDER).takeIf { destination.id.startsWith(PREFIX_FOLDER) }
-      // Un pacchetto `.pn` non puo' avere `intoNoteId` fisso (`ImportUiState.blocked` lo rifiuta):
-      // se la persona ha scelto una nota, proponiamo comunque la sua cartella nel wizard.
-      val intoNoteId = if (forceBundle) null else rawNoteId
-      val intoFolderId = when {
-        rawFolderId != null -> rawFolderId
-        forceBundle && rawNoteId != null -> notes.get(rawNoteId)?.folderId
-        else -> null
-      }
-      writePendingManifest(
-        dir = handoffDir,
-        manifest = PendingImportManifest(
-          fileNames = stagedNames,
+        staged += writeHandoff(
+          context = context,
+          files = group.map { it to sanitizeFileName(content.nameOf(it)) },
           intoNoteId = intoNoteId,
           intoFolderId = intoFolderId,
-          createdAt = System.currentTimeMillis(),
-        ),
-      )
-      // Solo ora che i file + manifesto sono al sicuro in `filesDir/pending-imports/` rilasciamo
-      // e rimuoviamo le copie d'arrivo (F8.108 E-79; `dropNow` preserva sempre `copiesToReview`).
+          move = false,
+        )
+      }
+      // Solo ora che i file + manifesti sono al sicuro in `filesDir/pending-imports/` rilasciamo e rimuoviamo
+      // le copie d'arrivo (F8.108 E-79; `dropNow` preserva sempre `copiesToReview`).
       if (sessionFolder != null && !FluidShareInFiles.release(sessionFolder, liveFiles)) {
         throw IOException("Impossibile prendere in carico i file condivisi.")
       }
-      liveFiles.forEach { runCatching { it.delete() } }
-      sessionFolder?.let { runCatching { FluidShareInFiles.dropNow(it) } }
-
-      importRequests.offer(
-        ImportRequest(
-          uris = stagedUris,
-          intoNoteId = intoNoteId,
-          intoFolderId = intoFolderId,
-          cleanupDirPath = handoffDir.absolutePath,
-        ),
-      )
-      return ShareInSaveResult.OpenWizard(destination)
     } catch (error: Exception) {
-      handoffDir.deleteRecursively()
-      if (error is CancellationException) throw error
+      staged.forEach { (dir, _) -> dir.deleteRecursively() }
       throw error
     }
+    liveFiles.forEach { runCatching { it.delete() } }
+    sessionFolder?.let { runCatching { FluidShareInFiles.dropNow(it) } }
+    staged.forEach { (_, request) -> importRequests.offer(request) }
+    return ShareInSaveResult.OpenWizard(destination)
   }
 
   private suspend fun saveTextOrLink(
@@ -596,11 +615,22 @@ class ShareInSaver @Inject constructor(
     else -> ImportTarget.NewNote(ensureDefaultFolder(defaultFolderName), suggestedTitle)
   }
 
+  /**
+   * B1 · Dove finisce quello che non ha (piu') una destinazione: «Importati», la voce [DEST_DEFAULT], o una nota
+   * o una cartella sparite nel frattempo. Sempre una **materia**, con la regola di [PersonalScope] (la radice
+   * decide, non la colonna): mai una cartella di Registrazioni, che con la sezione bloccata sarebbe una
+   * scrittura in un posto che chi condivide non puo' vedere, e da sbloccata un audio di scuola finito fra le
+   * registrazioni personali. Senza nessuna materia se ne crea una.
+   */
   private suspend fun ensureDefaultFolder(defaultFolderName: String): String {
     val all = folders.all()
-    val preferred = all.firstOrNull { !it.isPersonal } ?: all.firstOrNull()
-    if (preferred != null) return preferred.id
-    return folders.create(name = defaultFolderName, untitled = defaultFolderName).id
+    val school = defaultSchoolFolder(all)
+    if (school != null) return school.id
+    return folders.create(
+      name = defaultFolderName,
+      untitled = defaultFolderName,
+      kind = dev.pampa.pampanotes.core.db.FolderEntity.KIND_SCHOOL,
+    ).id
   }
 
   private fun clearSessionTracking(sessionFolderKey: String?) {
@@ -713,6 +743,13 @@ class ShareInSaver @Inject constructor(
     const val PREFIX_NOTE = "note:"
     const val PREFIX_FOLDER = "folder:"
     const val DEST_DEFAULT = "default"
+
+    /**
+     * B1 · «Scegli nell'importazione»: per i file del wizard completo. Il wizard riceve nota e cartella
+     * nulle e decide lui (materia dal titolo, «Aggiorna» di Samsung Notes). Non diventa mai una
+     * scorciatoia Direct Share: non e' un posto, e' un rimando.
+     */
+    const val DEST_AUTO = "auto"
     const val SHORTCUT_PREFIX = "fluid-share-in:"
     const val ARRIVALS_KEEP_MS = 30L * 24 * 60 * 60 * 1000L
     const val PENDING_IMPORTS_KEEP_MS = 7L * 24 * 60 * 60 * 1000L
@@ -723,11 +760,6 @@ class ShareInSaver @Inject constructor(
     private const val MAX_FOLDERS = 8
 
     private val ManifestJson = Json { ignoreUnknownKeys = true }
-
-    private val WIZARD_EXTENSIONS = setOf(
-      "pn", "sdocx", "sdoc",
-      "m4a", "mp3", "wav", "ogg", "opus", "flac", "aac", "amr", "3gp", "webm", "mp4",
-    )
 
     val Policy: FluidShareInPolicy = FluidShareInPolicy(
       acceptedTypes = listOf("*/*"),
@@ -750,18 +782,62 @@ class ShareInSaver @Inject constructor(
       val root = pendingImportsDir(context)
       if (!root.isDirectory) return emptyList()
       val dirs = root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.lastModified() }.orEmpty()
-      val recovered = ArrayList<ImportRequest>()
-      for (dir in dirs) {
+      val parsedEntries = dirs.mapNotNull { dir ->
         val manifestFile = File(dir, MANIFEST_NAME)
-        if (!manifestFile.isFile) continue
+        if (!manifestFile.isFile) return@mapNotNull null
         val parsed = runCatching {
           ManifestJson.decodeFromString(PendingImportManifest.serializer(), manifestFile.readText())
-        }.getOrNull() ?: continue
+        }.getOrNull() ?: return@mapNotNull null
+        dir to parsed
+      }
+      // Se il processo e' morto dopo aver scritto un passaggio diviso (`splitFromDir`) ma prima di
+      // riscrivere il manifesto padre, sottrae quei nomi dal padre cosi' nessun file viene riaccodato due volte.
+      val supersededByParent = HashMap<String, MutableSet<String>>()
+      for ((_, manifest) in parsedEntries) {
+        val parentName = manifest.splitFromDir?.takeIf { it.isNotBlank() } ?: continue
+        supersededByParent.getOrPut(parentName) { HashSet() }.addAll(manifest.fileNames)
+      }
+      // Passo 1 · Conferma su disco la deduplica di ogni padre prima di esporre i relativi figli:
+      // se l'aggiornamento o la rimozione del padre falliscono, i figli vengono saltati (il padre
+      // resta integro sul disco) evitando qualsiasi rischio di duplicazione al riavvio successivo.
+      val failedParents = HashSet<String>()
+      val parentKept = HashMap<String, List<File>>()
+      for ((dir, parsed) in parsedEntries) {
+        val superseded = supersededByParent[dir.name].orEmpty()
+        if (superseded.isEmpty()) continue
         val payloadDir = File(dir, PAYLOAD_SUBDIR).takeIf { it.isDirectory } ?: dir
         val expectedParent = payloadDir.canonicalFile
-        val uris = parsed.fileNames.mapNotNull { name ->
+        val keptFiles = ArrayList<File>()
+        val removedFiles = ArrayList<File>()
+        for (name in parsed.fileNames) {
           val f = File(payloadDir, name)
-          if (f.isFile && f.parentFile?.canonicalFile == expectedParent) Uri.fromFile(f) else null
+          if (!f.isFile || f.parentFile?.canonicalFile != expectedParent) continue
+          if (name in superseded) removedFiles.add(f) else keptFiles.add(f)
+        }
+        val persisted = if (keptFiles.isEmpty()) {
+          runCatching { dir.deleteRecursively() }.getOrDefault(false) && !dir.exists()
+        } else {
+          runCatching {
+            rewritePendingManifestAndPrune(dir, keptFiles, removedFiles, parsed.intoNoteId, parsed.intoFolderId)
+            true
+          }.getOrDefault(false)
+        }
+        if (persisted) {
+          parentKept[dir.name] = keptFiles
+        } else {
+          failedParents.add(dir.name)
+        }
+      }
+      val recovered = ArrayList<ImportRequest>()
+      for ((dir, parsed) in parsedEntries) {
+        if (dir.name in failedParents || (parsed.splitFromDir != null && parsed.splitFromDir in failedParents)) continue
+        val uris = parentKept[dir.name]?.map { Uri.fromFile(it) } ?: run {
+          val payloadDir = File(dir, PAYLOAD_SUBDIR).takeIf { it.isDirectory } ?: dir
+          val expectedParent = payloadDir.canonicalFile
+          parsed.fileNames.mapNotNull { name ->
+            val f = File(payloadDir, name)
+            if (f.isFile && f.parentFile?.canonicalFile == expectedParent) Uri.fromFile(f) else null
+          }
         }
         if (uris.isEmpty()) {
           runCatching { dir.deleteRecursively() }
@@ -794,11 +870,147 @@ class ShareInSaver @Inject constructor(
       }
     }
 
+    /**
+     * B1 · L'ordine delle destinazioni: [auto] (se c'e'), le cartelle, poi le note recenti; [fallback]
+     * solo se non resta nient'altro da proporre.
+     */
+    internal fun orderDestinations(
+      auto: FluidShareInDestination?,
+      folders: List<FluidShareInDestination>,
+      recentNotes: List<FluidShareInDestination>,
+      fallback: FluidShareInDestination,
+    ): List<FluidShareInDestination> = buildList {
+      if (auto != null) add(auto)
+      addAll(folders)
+      addAll(recentNotes)
+      if (isEmpty()) add(fallback)
+    }
+
+    /** B1 · Quali destinazioni possono diventare una scorciatoia Direct Share: non il rimando al wizard. */
+    fun isPublishableShortcut(destinationId: String): Boolean = destinationId != DEST_AUTO
+
+    /**
+     * B1 · La destinazione da preselezionare: quella della scorciatoia Direct Share, se c'e' (gia'
+     * filtrata per Registrazioni da chi chiama); altrimenti, per i file del wizard, [DEST_AUTO].
+     * Null lascia al foglio la prima della lista.
+     */
+    fun initialDestinationFor(shortcutDestination: String?, needsWizard: Boolean): String? =
+      shortcutDestination ?: DEST_AUTO.takeIf { needsWizard }
+
     internal fun hasPampaBundle(
       content: FluidShareInContent,
       files: List<File> = content.files,
-    ): Boolean = files.any { file ->
-      content.nameOf(file).substringAfterLast('.', "").equals("pn", ignoreCase = true)
+    ): Boolean = files.any { file -> ImportFileKinds.of(content.nameOf(file)) == ImportFileKinds.Kind.PAMPA_BUNDLE }
+
+    /** B1 · La scorciatoia in testa al suo gruppo, una volta sola: c'e' anche se non sta fra le prime righe. */
+    internal fun withPinned(
+      destinations: List<FluidShareInDestination>,
+      pinned: FluidShareInDestination?,
+    ): List<FluidShareInDestination> = if (pinned == null) destinations else listOf(pinned) + destinations.filterNot { it.id == pinned.id }
+
+    /**
+     * B1 · La materia in cui finisce quello che non ha una destinazione: la prima di primo livello nell'ordine
+     * di sempre, poi qualunque materia. Mai una cartella di Registrazioni ([PersonalScope]: la radice decide).
+     */
+    internal fun defaultSchoolFolder(all: List<dev.pampa.pampanotes.core.db.FolderEntity>): dev.pampa.pampanotes.core.db.FolderEntity? {
+      val personal = dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(all)
+      val school = all.filterNot { it.id in personal }
+      return school.filter { it.parentId == null }.minWithOrNull(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.ROOT) }))
+        ?: school.firstOrNull()
+    }
+
+    /**
+     * Un passaggio al wizard sotto `pending-imports`: una cartella sua, i [files] copiati nella sottocartella
+     * del contenuto, il manifesto scritto per ultimo in modo atomico (`.tmp` + rename). Non sposta ne' elimina
+     * mai gli originali prima che il nuovo manifesto sia su disco: una morte del processo a meta' non lascia
+     * nessun manifesto rotto che punta a file gia' spariti.
+     */
+    private fun writeHandoff(
+      context: Context,
+      files: List<Pair<File, String>>,
+      intoNoteId: String?,
+      intoFolderId: String?,
+      @Suppress("UNUSED_PARAMETER") move: Boolean,
+      splitFromDir: String? = null,
+    ): Pair<File, ImportRequest> {
+      val handoffDir = File(pendingImportsDir(context), "sharein-${UUID.randomUUID()}").apply { mkdirs() }
+      try {
+        val payloadDir = File(handoffDir, PAYLOAD_SUBDIR).apply { mkdirs() }
+        val stagedNames = ArrayList<String>(files.size)
+        val stagedUris = ArrayList<Uri>(files.size)
+        for ((file, name) in files) {
+          val target = uniqueChild(payloadDir, name)
+          file.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+          stagedNames.add(target.name)
+          stagedUris.add(Uri.fromFile(target))
+        }
+        writePendingManifest(
+          dir = handoffDir,
+          manifest = PendingImportManifest(
+            fileNames = stagedNames,
+            intoNoteId = intoNoteId,
+            intoFolderId = intoFolderId,
+            createdAt = System.currentTimeMillis(),
+            splitFromDir = splitFromDir,
+          ),
+        )
+        return handoffDir to ImportRequest(
+          uris = stagedUris,
+          intoNoteId = intoNoteId,
+          intoFolderId = intoFolderId,
+          cleanupDirPath = handoffDir.absolutePath,
+        )
+      } catch (error: Exception) {
+        handoffDir.deleteRecursively()
+        throw error
+      }
+    }
+
+    /**
+     * B1 · Il wizard divide un passaggio arrivato intero (uno salvato da una versione di prima, o ripreso dal
+     * disco): copia i [files] in un passaggio nuovo e scrive il nuovo manifesto per primo (annotando
+     * [splitFromDir] per deduplicare in caso di crash prima della riscrittura del padre). Gli originali nella
+     * cartella del passaggio precedente si rimuovono solo dopo aver riscritto il vecchio manifesto
+     * ([rewritePendingManifestAndPrune]).
+     */
+    fun stageSplitHandoff(
+      context: Context,
+      files: List<File>,
+      intoNoteId: String?,
+      intoFolderId: String?,
+      splitFromDir: String? = null,
+    ): ImportRequest = writeHandoff(
+      context = context,
+      files = files.map { it to it.name },
+      intoNoteId = intoNoteId,
+      intoFolderId = intoFolderId,
+      move = false,
+      splitFromDir = splitFromDir,
+    ).second
+
+    /**
+     * Riscrive in modo atomico il manifesto di [handoffDir] con i soli [keptFiles] e poi elimina
+     * [removedFiles] (gia' copiati nei nuovi passaggi). In caso di crash prima della riscrittura tutti i file
+     * restano al sicuro; dopo la riscrittura il vecchio manifesto punta solo ai file trattenuti.
+     */
+    fun rewritePendingManifestAndPrune(
+      handoffDir: File,
+      keptFiles: List<File>,
+      removedFiles: List<File>,
+      intoNoteId: String?,
+      intoFolderId: String?,
+    ) {
+      if (!handoffDir.isDirectory) return
+      writePendingManifest(
+        dir = handoffDir,
+        manifest = PendingImportManifest(
+          fileNames = keptFiles.map { it.name },
+          intoNoteId = intoNoteId,
+          intoFolderId = intoFolderId,
+          createdAt = System.currentTimeMillis(),
+        ),
+      )
+      removedFiles.forEach { runCatching { it.delete() } }
     }
 
     private fun writePendingManifest(dir: File, manifest: PendingImportManifest) {
@@ -814,15 +1026,13 @@ class ShareInSaver @Inject constructor(
     /**
      * File `.pn`, `.sdocx` e audio richiedono il wizard completo (aggiornamento Samsung Notes,
      * raggruppamento lezioni, impostazioni di trascrizione). Documenti e immagini si salvano
-     * direttamente dal foglio trasparente.
+     * direttamente dal foglio trasparente. B1 · Lo decide [ImportFileKinds], lo stesso classificatore del
+     * wizard: tutte le estensioni audio dell'importatore (anche `.oga`, `.wma`), `.sdoc`/`.sdocx`, `.pn`.
      */
     fun needsFullWizard(
       content: FluidShareInContent,
       files: List<File> = content.files,
-    ): Boolean = files.any { file ->
-      val ext = content.nameOf(file).substringAfterLast('.', "").lowercase(Locale.ROOT)
-      ext in WIZARD_EXTENSIONS
-    }
+    ): Boolean = files.any { file -> ImportFileKinds.needsWizard(content.nameOf(file)) }
 
     internal fun formatTextBody(text: String?, link: String?, subject: String?): String {
       val cleanLink = link?.trim().orEmpty()
@@ -876,4 +1086,5 @@ internal data class PendingImportManifest(
   val intoNoteId: String? = null,
   val intoFolderId: String? = null,
   val createdAt: Long = 0L,
+  val splitFromDir: String? = null,
 )

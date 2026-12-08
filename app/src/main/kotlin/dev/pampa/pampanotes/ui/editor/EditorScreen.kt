@@ -55,6 +55,9 @@ fun EditorRoute(
   viewModel: EditorViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  // A2 · Una bozza senza niente da cui ricavare un titolo si chiama cosi', nella lingua dell'app.
+  val untitled = androidx.compose.ui.res.stringResource(R.string.note_untitled)
+  androidx.compose.runtime.LaunchedEffect(untitled) { viewModel.setUntitledLabel(untitled) }
   val closeAndSave = {
     viewModel.saveNow()
     onDone()

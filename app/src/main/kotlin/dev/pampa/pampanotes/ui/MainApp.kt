@@ -168,7 +168,13 @@ fun MainApp(
   // La materia in cui ci si trova colora l'app: le schermate si iscrivono qui, e il tema legge.
   val subjects = remember { SubjectRegistry() }
 
-  PampaTheme(settings = engineSettings, subject = subjects.current) {
+  val accentFromShared by viewModel.accentFromShared.collectAsStateWithLifecycle()
+
+  PampaTheme(
+    settings = engineSettings,
+    subject = subjects.current,
+    subjectOverShared = appSettings.subjectAccentOverride && accentFromShared,
+  ) {
     ProvideFluidQr {
     val chromeController = rememberFluidChromeController()
     val sweepController = rememberFluidSweepController()
@@ -519,7 +525,13 @@ internal fun AppShell(
         when (val outcome = onIntent(intent)) {
           IntentOutcome.Import -> actions.openImport()
           is IntentOutcome.OpenNote -> actions.openNote(outcome.noteId, outcome.tab)
-          is IntentOutcome.OpenSession -> actions.openSession(outcome.sessionId)
+          // B5 · `?q=` apre anche la ricerca nella sessione (e porta il lettore al minuto, se c'e');
+          // `?at=` da solo prepara il lettore a quel momento. Sempre una pagina nuova: con la stessa sessione
+          // gia' aperta il link nuovo deve valere lo stesso (`openSessionLink`).
+          is IntentOutcome.OpenSession -> when {
+            outcome.query == null && outcome.atMs == null -> actions.openSession(outcome.sessionId)
+            else -> actions.openSessionLink(outcome.sessionId, outcome.atMs, outcome.query)
+          }
           // La conferma la mostra la radice; quello che segue a «Collega» arriva da `linkApplied`.
           IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked, IntentOutcome.LinkFailed -> Unit
           IntentOutcome.None -> listNav.handleDeepLink(intent)
@@ -820,12 +832,12 @@ private fun windowAmbient(subject: dev.pampa.pampanotes.ui.common.SubjectIdentit
 /** Solo le destinazioni legate a una materia scolastica possono tingere il tema dell'app. */
 private fun String?.allowsSubjectAccent(): Boolean {
   val base = this?.substringBefore("?") ?: return false
-  return base == Routes.FOLDER ||
-    base == Routes.NOTE ||
-    base == Routes.SESSION ||
-    base == Routes.EDITOR ||
-    base == Routes.SOURCE_VIEWER
+  // Le rotte con argomenti facoltativi (`session/{sessionId}?play=…`, `editor/{noteId}?draftFolder=…`) si
+  // confrontano senza la parte dopo il `?`, da tutti e due i lati.
+  return subjectAccentRoutes.any { route -> base == route.substringBefore("?") }
 }
+
+private val subjectAccentRoutes = listOf(Routes.FOLDER, Routes.NOTE, Routes.SESSION, Routes.EDITOR, Routes.SOURCE_VIEWER)
 
 /**
  * Altezza della capsula `FluidTabRail`: al 100% coincide con `Height * items.size` (256 dp),

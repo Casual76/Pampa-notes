@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.importing.AudioGrouping
 import dev.pampa.pampanotes.core.importing.AudioPlacement
 import dev.pampa.pampanotes.core.importing.ImportCandidate
 import dev.pampa.pampanotes.core.importing.ImportCoordinator
+import dev.pampa.pampanotes.core.importing.ImportFileKinds
 import dev.pampa.pampanotes.core.importing.ImportFailure
 import dev.pampa.pampanotes.core.importing.ImportDiagnostics
 import dev.pampa.pampanotes.core.importing.ImportDiagnosticStage
@@ -29,6 +30,7 @@ import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.ui.common.FolderIcon
+import dev.pampa.pampanotes.ui.sharein.ShareInSaver
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -298,17 +300,27 @@ class ImportViewModel @Inject constructor(
         val fromText = sharedText?.takeIf { it.isNotBlank() }?.let {
           listOf(coordinator.inspectText(it, defaultTextName(it)))
         }.orEmpty()
-        val rawAll = fromFiles + fromText
+        // B1 · Un lotto misto si divide: il primo gruppo resta qui, ogni pacchetto e ogni `.sdocx` degli altri
+        // torna in coda da solo, e il wizard li apre uno dopo l'altro (`closeImport`/`finishImport`).
+        val batch = splitBatch(fromFiles + fromText, intoNoteId, intoFolderId, preferPersonal)
+        val rawAll = batch.kept
         rawCandidates = rawAll
+        val targetNoteId = batch.intoNoteId
+        val targetFolderId = batch.intoFolderId
+        if (targetNoteId != intoNoteId || targetFolderId != intoFolderId) {
+          fixedNoteId = targetNoteId
+          fixedFolderId = targetFolderId
+          _uiState.update { it.copy(selectedNoteId = targetNoteId) }
+        }
 
         val allFolders = folders.all()
         val paths = allFolders.associate { it.id to folders.parentPathString(it.id) }
         val personal = PersonalScope.folderIds(allFolders)
         val hideNow = isHidePersonalNow()
         val all = sanitizeCandidates(rawAll, personal, hideNow)
-        val fixedTargetIsPersonal = (intoNoteId != null && isPersonalNote(intoNoteId, personal)) ||
-          (intoFolderId != null && intoFolderId in personal)
-        val startFolder = intoFolderId?.takeIf { id ->
+        val fixedTargetIsPersonal = (targetNoteId != null && isPersonalNote(targetNoteId, personal)) ||
+          (targetFolderId != null && targetFolderId in personal)
+        val startFolder = targetFolderId?.takeIf { id ->
           allFolders.any { it.id == id } && (!hideNow || id !in personal)
         }
 
@@ -363,7 +375,7 @@ class ImportViewModel @Inject constructor(
             // scheda Registrazioni il contrario: la prima di Registrazioni, solo se sbloccata.
             selectedFolderId = when {
               all.any { it.bundle != null } -> startFolder
-              intoNoteId != null -> null
+              targetNoteId != null -> null
               startFolder != null -> startFolder
               effectivePreferPersonal -> (allFolders.filter { it.parentId == null && it.id in personal }.minByOrNull { it.sortOrder }
                 ?: allFolders.firstOrNull { it.id in personal } ?: firstSchoolFolder)?.id
@@ -377,9 +389,9 @@ class ImportViewModel @Inject constructor(
             newNoteTitle = defaultTitle,
           ).withCompatibleBundleDestination()
         }
-        if (intoNoteId != null && !(hideNow && fixedTargetIsPersonal)) loadSessions(intoNoteId)
+        if (targetNoteId != null && !(hideNow && fixedTargetIsPersonal)) loadSessions(targetNoteId)
         val chosen = _uiState.value.selectedFolderId
-        if (intoNoteId == null && chosen != null && (startFolder != null || effectivePreferPersonal) && !(hideNow && chosen in personal)) {
+        if (targetNoteId == null && chosen != null && (startFolder != null || effectivePreferPersonal) && !(hideNow && chosen in personal)) {
           val inFolder = notes.byFolder(chosen)
           if (!isHidePersonalNow() || chosen !in personal) {
             _uiState.update { it.copy(notesInFolder = inFolder) }
@@ -392,6 +404,92 @@ class ImportViewModel @Inject constructor(
           errorDiagnostic = ImportDiagnostics.code(error, ImportDiagnosticStage.PREPARE)) }
       }
     }
+  }
+
+  /** B1 · Il gruppo che questo wizard tiene, e dove va. */
+  private data class KeptBatch(val kept: List<ImportCandidate>, val intoNoteId: String?, val intoFolderId: String?)
+
+  /**
+   * B1 · Divide un lotto misto ([ImportFileKinds.splitForWizard], lo stesso classificatore del foglio di
+   * condivisione): un pacchetto `.pn` insieme ad altri file bloccava il wizard ([ImportUiState.blocked]) e
+   * un `.sdocx` in un gruppo perdeva «Aggiorna» ([ImportUiState.samsungNote] vale per una nota sola).
+   *
+   * Il primo gruppo resta in questo wizard; gli altri tornano in coda ([ImportRequestHolder.offer]) come
+   * richieste loro, con la stessa destinazione — un pacchetto senza nota fissa, nella cartella di quella nota.
+   * Le copie dell'ispezione dei gruppi rimandati si buttano (il wizard dopo rifa' la sua). I file di un
+   * passaggio dal foglio di condivisione si **spostano** in un passaggio nuovo prima che questo wizard possa
+   * cancellare la sua cartella ([ShareInSaver.stageSplitHandoff]), e la richiesta in corso si restringe a
+   * quello che tiene ([ImportRequestHolder.narrowInFlight]): una rotazione o un cambio di pannello non
+   * rimandano due volte gli stessi file.
+   */
+  private suspend fun splitBatch(
+    all: List<ImportCandidate>,
+    intoNoteId: String?,
+    intoFolderId: String?,
+    preferPersonal: Boolean,
+  ): KeptBatch {
+    val groups = ImportFileKinds.splitForWizard(all) { ImportFileKinds.of(it) }
+    val noteFolder: suspend () -> String? = { intoNoteId?.let { notes.get(it)?.folderId } }
+    suspend fun targetOf(group: List<ImportCandidate>): Pair<String?, String?> =
+      if (intoNoteId != null && group.any { it.bundle != null }) null to (intoFolderId ?: noteFolder()) else intoNoteId to intoFolderId
+    val kept = groups.firstOrNull() ?: return KeptBatch(all, intoNoteId, intoFolderId)
+    val (keptNote, keptFolder) = targetOf(kept)
+    if (groups.size == 1) return KeptBatch(kept, keptNote, keptFolder)
+
+    val owned = ownedRequest
+    val handoffDir = owned?.request?.cleanupDirPath?.let { java.io.File(it).canonicalFile }
+    val extraRequests = ArrayList<ImportRequest>()
+    val stagedCleanupDirs = ArrayList<java.io.File>()
+    val movedOriginals = ArrayList<java.io.File>()
+    try {
+      for (group in groups.drop(1)) {
+        val (groupNote, groupFolder) = targetOf(group)
+        val uris = group.mapNotNull { it.uri }
+        if (uris.isEmpty()) continue
+        val inHandoff = handoffDir?.let { dir -> uris.mapNotNull { uri -> fileInside(uri, dir) } }.orEmpty()
+        val request = if (handoffDir != null && inHandoff.size == uris.size) {
+          val staged = ShareInSaver.stageSplitHandoff(context, inHandoff, groupNote, groupFolder, splitFromDir = handoffDir.name)
+          staged.cleanupDirPath?.let { stagedCleanupDirs += java.io.File(it) }
+          movedOriginals += inHandoff
+          staged
+        } else {
+          ImportRequest(uris = uris, intoNoteId = groupNote, intoFolderId = groupFolder, preferPersonal = preferPersonal)
+        }
+        extraRequests += request
+      }
+      if (owned != null) {
+        val narrowed = requests.splitInFlight(owned, kept.mapNotNull { it.uri }, keptNote, keptFolder, extraRequests)
+        if (narrowed == null) {
+          // Un cambio di pannello ha gia' trasferito la richiesta intera altrove: pulisce le copie
+          // appena preparate e lascia intatto il passaggio originale per il nuovo ViewModel.
+          stagedCleanupDirs.forEach { runCatching { it.deleteRecursively() } }
+          groups.drop(1).forEach { group -> group.forEach { it.file?.delete() } }
+          return KeptBatch(kept, keptNote, keptFolder)
+        }
+        ownedRequest = narrowed
+      } else {
+        extraRequests.forEach { requests.offer(it) }
+      }
+    } catch (error: Exception) {
+      stagedCleanupDirs.forEach { runCatching { it.deleteRecursively() } }
+      throw error
+    }
+    // Fuori dal catch di rollback: le richieste divise sono gia' in coda (e marcate con `splitFromDir`
+    // per deduplicare un eventuale crash), quindi un errore nella riscrittura del padre non deve mai
+    // cancellare le cartelle appena accodate.
+    if (handoffDir != null && movedOriginals.isNotEmpty()) {
+      val keptFiles = kept.mapNotNull { candidate -> candidate.uri?.let { fileInside(it, handoffDir) } }
+      runCatching { ShareInSaver.rewritePendingManifestAndPrune(handoffDir, keptFiles, movedOriginals, keptNote, keptFolder) }
+    }
+    groups.drop(1).forEach { group -> group.forEach { it.file?.delete() } }
+    return KeptBatch(kept, keptNote, keptFolder)
+  }
+
+  /** Il file di un URI `file://` che sta dentro [dir]; null per tutto il resto. */
+  private fun fileInside(uri: Uri, dir: java.io.File): java.io.File? {
+    if (uri.scheme != "file") return null
+    val file = uri.path?.let { java.io.File(it).canonicalFile } ?: return null
+    return file.takeIf { it.isFile && generateSequence(it.parentFile) { parent -> parent.parentFile }.any { parent -> parent == dir } }
   }
 
   fun toggleCandidate(id: String) {

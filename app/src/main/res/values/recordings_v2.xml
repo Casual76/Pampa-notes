@@ -10,7 +10,7 @@
     <string name="rv2_material_detail">Testo, tag, fonti e dettagli conservati</string>
     <string name="rv2_open_recording">Apri registrazione e trascrizione</string>
     <string name="rv2_search">Cerca registrazioni e materiale</string>
-    <string name="rv2_empty_detail">Importa audio, interviste o materiale personale. Puoi usare le cartelle per organizzarti, quando ti servono.</string>
+    <string name="rv2_empty_detail">Registra o importa interviste, incontri e audio personale.</string>
     <string name="rv2_transcribe_message">%1$s di audio con %2$s.</string>
     <string name="rv2_delete_title">Eliminare le registrazioni selezionate?</string>
     <plurals name="rv2_delete_message">

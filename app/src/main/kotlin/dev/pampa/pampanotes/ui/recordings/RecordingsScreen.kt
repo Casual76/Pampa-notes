@@ -54,6 +54,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.model.Dates
 import dev.pampa.pampanotes.core.db.FolderRow
 import dev.pampa.pampanotes.core.export.ExportScope
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
@@ -156,7 +157,7 @@ fun RecordingsRoute(
 
   FluidScreen(
     title = if (sectionLocked) defaultFolderName else screenTitle,
-    subtitle = if (selecting || sectionLocked) null else stringResource(R.string.rv2_subtitle),
+    subtitle = null,
     onBack = onBack,
     ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
     isRefreshing = pull.isRefreshing && !sectionLocked,
@@ -345,7 +346,8 @@ fun RecordingsRoute(
       fluidGlassGroups(items = materials, key = "materials") { row ->
         FluidListRow(
           title = row.note.title,
-          subtitle = stringResource(R.string.rv2_material_detail),
+          // Il numero vero delle fonti, non la stessa frase su ogni riga.
+          subtitle = if (row.sourceCount > 0) pluralStringResource(R.plurals.note_source_count, row.sourceCount, row.sourceCount) else "",
           leading = { Icon(FluidIcons.Description, contentDescription = null) },
           onClick = { onOpenNote(row.note.id) },
         )
@@ -356,7 +358,7 @@ fun RecordingsRoute(
       fluidGlassGroups(items = state.folders, key = "folders") { row ->
         FluidListRow(
           title = row.folder.name,
-          subtitle = stringResource(R.string.rv2_folder_detail),
+          subtitle = pluralStringResource(R.plurals.folder_note_count, row.noteCount, row.noteCount),
           tone = toneFromName(row.folder.tone),
           leading = { Icon(folderIconOf(row.folder.icon), contentDescription = null) },
           onClick = { onOpenFolder(row.folder.id) },
@@ -375,23 +377,21 @@ fun RecordingsRoute(
     }
     if (!selecting && !state.loading && visible.isEmpty() && materials.isEmpty()) {
       item(key = "empty") {
-        FluidEmptyState(
-          title = if (state.query.isBlank()) stringResource(R.string.recordings_none_title) else stringResource(R.string.search_no_results, state.query),
-          detail = stringResource(R.string.rv2_empty_detail),
-        )
-      }
-      if (state.query.isBlank()) {
-        item(key = "record-empty") {
-          FluidButton(
-            text = recordLabel,
-            onClick = { onRecordVoice(state.folder?.id, state.folder?.name) },
-            style = FluidButtonStyle.Tinted,
-            fillWidth = true,
-            leading = { Icon(FluidIcons.Mic, contentDescription = null) },
+        if (state.query.isBlank()) {
+          // L'azione dentro lo stato vuoto (registra); importare sta gia' nella barra.
+          FluidEmptyState(
+            title = stringResource(R.string.recordings_none_title),
+            detail = stringResource(R.string.rv2_empty_detail),
+            actionLabel = recordLabel,
+            onAction = { onRecordVoice(state.folder?.id, state.folder?.name) },
+          )
+        } else {
+          FluidEmptyState(
+            title = stringResource(R.string.search_no_results, state.query),
+            detail = stringResource(R.string.rv2_empty_detail),
           )
         }
       }
-      item(key = "import") { FluidButton(text = importLabel, onClick = importAction, style = if (state.query.isBlank()) FluidButtonStyle.Plain else FluidButtonStyle.Tinted, fillWidth = true) }
     }
     if (!selecting) item(key = "where") {
       FluidSectionFootnote(text = stringResource(when (state.where) {
@@ -553,7 +553,9 @@ private fun RecordingsHero(stats: RecordingsStats) {
 
 @Composable
 private fun recordingSubtitle(item: RecordingItem): String = buildList {
-  add(item.session.session.date)
+  // Il giorno detto come si dice («ieri», «12 mar»), non la data ISO salvata.
+  val date = item.session.session.date
+  add(Dates.parseOrNull(date)?.let { Formats.relativeDate(it) } ?: date)
   item.folder?.name?.let(::add)
   if (item.session.parts.isNotEmpty()) add(Formats.durationShort(item.session.durationMs))
 }.joinToString(" · ")

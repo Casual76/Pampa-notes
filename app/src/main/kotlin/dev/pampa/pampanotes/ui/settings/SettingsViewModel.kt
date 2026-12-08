@@ -116,6 +116,8 @@ class SettingsViewModel @Inject constructor(
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
   val appLock: FluidAppLock,
   val recordingsLock: RecordingsLockState,
+  /** B5 · Per `Flags.Refinement`; null nei test, dove il raffinamento resta acceso come di serie. */
+  private val remoteConfig: dev.antigravity.fluidengine.config.EngineRemoteConfig? = null,
 ) : ViewModel() {
   private val cloudSetup = dev.pampa.pampanotes.core.transcription.CloudSetupMetadata(http)
 
@@ -127,6 +129,28 @@ class SettingsViewModel @Inject constructor(
 
   val engineSettings: StateFlow<EngineSettings> = engineSettingsStore.settings
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), engineSettingsStore.lastKnown() ?: EngineSettings())
+
+  /** B5 · Spento da remoto (`Flags.Refinement`), la sezione Raffinamento non lascia accendere niente. */
+  val refinementAvailable: StateFlow<Boolean> =
+    (remoteConfig?.flag(dev.pampa.pampanotes.Flags.Refinement) ?: kotlinx.coroutines.flow.flowOf(dev.pampa.pampanotes.Flags.Refinement.default))
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), dev.pampa.pampanotes.Flags.Refinement.default)
+
+  /** B5 · `Flags.Refinement` adesso, dall'ultima copia del manifest; senza, il default della build. */
+  private suspend fun refinementEnabledNow(): Boolean {
+    val config = remoteConfig ?: return dev.pampa.pampanotes.Flags.Refinement.default
+    return try {
+      config.current().isEnabled(dev.pampa.pampanotes.Flags.Refinement)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      dev.pampa.pampanotes.Flags.Refinement.default
+    }
+  }
+
+  /** B5 · «Colore della materia anche col tema condiviso». */
+  fun setSubjectAccentOverride(enabled: Boolean) {
+    viewModelScope.launch { settingsStore.setSubjectAccentOverride(enabled) }
+  }
 
   val appearanceOrigin: StateFlow<dev.antigravity.fluidengine.foundation.EngineAppearanceOrigin?> =
     engineSettingsStore.appearanceOrigin
@@ -481,6 +505,8 @@ class SettingsViewModel @Inject constructor(
    */
   fun loadRefinementModels() {
     viewModelScope.launch {
+      // B5 · Spento da remoto (`Flags.Refinement`): niente catalogo di Groq per una scelta che non vale.
+      if (!refinementEnabledNow()) return@launch
       val key = keys.key(ProviderId.GROQ) ?: return@launch
       try {
         val body = http.getJson("${GroqWhisperProvider.BASE_URL}/models", mapOf("Authorization" to "Bearer $key"))

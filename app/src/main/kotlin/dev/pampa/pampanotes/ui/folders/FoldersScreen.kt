@@ -41,6 +41,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidGridColumns
 import dev.antigravity.fluidengine.ui.fluid.fluidGridItems
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
@@ -86,6 +87,7 @@ fun FoldersRoute(
   val pull = rememberPullToSync()
 
   val newLabel = stringResource(R.string.home_new_folder)
+  val importLabel = stringResource(R.string.action_import)
   val editLabel = stringResource(R.string.action_edit)
   val deleteLabel = stringResource(R.string.action_delete)
   val exportLabel = stringResource(R.string.action_export)
@@ -116,7 +118,7 @@ fun FoldersRoute(
 
     FluidScreen(
     title = stringResource(R.string.folders_title),
-    subtitle = if (selecting) null else stringResource(R.string.folders_subtitle),
+    subtitle = null,
     ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
@@ -149,8 +151,10 @@ fun FoldersRoute(
         }
       } else {
         button(id = "new-folder", icon = FluidIcons.Add, label = newLabel, onClick = { editing = FolderEdit.New })
-        if (!state.isEmpty) {
-          overflow {
+        overflow {
+          // Importare stava solo nello stato vuoto: ora c'e' sempre, nel menu.
+          button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+          if (!state.isEmpty) {
             button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
           }
         }
@@ -159,27 +163,12 @@ fun FoldersRoute(
   ) {
     if (state.isEmpty) {
       item {
+        // L'azione dentro lo stato vuoto: la prima materia. Importare sta nella barra.
         FluidEmptyState(
-          title = stringResource(R.string.home_empty_title),
-          detail = stringResource(R.string.home_empty_detail),
-        )
-      }
-      item {
-        FluidButton(
-          text = newLabel,
-          onClick = { editing = FolderEdit.New },
-          style = FluidButtonStyle.Tinted,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-      item {
-        FluidButton(
-          text = stringResource(R.string.action_import),
-          onClick = onImport,
-          style = FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
+          title = stringResource(R.string.folders_empty_title),
+          detail = stringResource(R.string.folders_empty_detail),
+          actionLabel = newLabel,
+          onAction = { editing = FolderEdit.New },
         )
       }
     } else {

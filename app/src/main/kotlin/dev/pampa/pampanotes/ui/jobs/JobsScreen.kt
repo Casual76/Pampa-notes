@@ -80,7 +80,7 @@ fun JobsRoute(
 
   FluidScreen(
     title = stringResource(R.string.jobs_title),
-    subtitle = stringResource(R.string.jobs_subtitle),
+    subtitle = null,
     onBack = onBack,
     ambient = FluidAmbient(tone = FluidHeroTone.Tertiary),
   ) {

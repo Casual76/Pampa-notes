@@ -47,23 +47,36 @@ val pampaAccentPresets: List<AccentPreset> = listOf(
  * Il tema dell'app: il design system dell'engine con l'ametista di Pampa Notes — o con il colore
  * della materia in cui ci si trova.
  *
- * La materia vince **solo** con [AccentMode.BRAND]: chi ha scelto Material You o una tinta dal
- * selettore ha gia' detto di che colore vuole l'app, e sovrascriverlo e' rubargli la scelta.
+ * La materia vince con [AccentMode.BRAND], e (B5) anche quando l'accento **arriva da Pampa Store** — il tema
+ * condiviso, non una scelta fatta qui — finche' «Colore della materia anche col tema condiviso» e' acceso
+ * ([subjectOverShared]). Chi ha scelto in quest'app Material You o una tinta dal selettore ha gia' detto di che
+ * colore vuole l'app, e sovrascriverlo e' rubargli la scelta.
  */
 @Composable
 fun PampaTheme(
   settings: EngineSettings,
   subject: SubjectIdentity? = null,
+  subjectOverShared: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val target = if (settings.accentMode == AccentMode.BRAND && subject != null) subjectAccent(subject.tone) else PampaNotesBrand
+  val winning = subject?.takeIf { subjectAccentApplies(settings.accentMode, subjectOverShared) }
+  val target = winning?.let { subjectAccent(it.tone) } ?: PampaNotesBrand
+  // Con l'accento dello Store la materia passa dal marchio: e' l'unica strada per cui l'engine usa `brand`.
+  val shown = if (winning != null && settings.accentMode != AccentMode.BRAND) settings.copy(accentMode = AccentMode.BRAND) else settings
   // Cambio secco senza interpolazione frame-by-frame sul tema radice: durante le transizioni fra
   // materia e Home un `animateColorAsState` in radice ricomponeva l'intero albero 40 volte di fila
   // (burst UI thread) e lasciava Home tinta del colore della materia in uscita per ~360 ms.
   FluidTheme(
-    settings = settings,
+    settings = shown,
     brand = target,
     presets = pampaAccentPresets,
     content = content,
   )
 }
+
+/**
+ * B5 · La materia colora l'app: sempre col marchio; con un altro accento solo se quell'accento viene dal tema
+ * condiviso di Pampa Store e la preferenza e' accesa ([subjectOverShared] lo dice gia' combinato).
+ */
+fun subjectAccentApplies(accentMode: AccentMode, subjectOverShared: Boolean): Boolean =
+  accentMode == AccentMode.BRAND || subjectOverShared

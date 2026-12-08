@@ -136,6 +136,47 @@ class ImportRequestHolder @Inject constructor() {
     true
   }
 
+  /**
+   * B1 · Il wizard [owned] ha diviso un lotto misto e tiene solo [uris] (con la destinazione che vale per loro):
+   * la richiesta in corso diventa quella. Senza, un cambio di pannello ([transferInFlightForPaneMove]) la
+   * rimetterebbe in coda intera, e il wizard nuovo rimanderebbe una seconda volta i gruppi gia' in coda.
+   *
+   * @return la richiesta in carico ristretta, o null se [owned] non e' piu' il proprietario.
+   */
+  /**
+   * B1 · Operazione atomica sotto [lock] per dividere un lotto misto: verifica che [owned] sia ancora il
+   * proprietario corrente, restringe `inFlight` ai soli [uris] trattenuti e accoda [extraRequests] senza
+   * lasciare finestre in cui un cambio di pannello ([transferInFlightForPaneMove]) possa rimettere in coda
+   * il lotto intero insieme ai gruppi gia' divisi.
+   *
+   * @return la richiesta in carico ristretta, o null se [owned] non e' piu' il proprietario.
+   */
+  fun splitInFlight(
+    owned: OwnedImportRequest,
+    uris: List<Uri>,
+    intoNoteId: String?,
+    intoFolderId: String?,
+    extraRequests: List<ImportRequest>,
+  ): OwnedImportRequest? = synchronized(lock) {
+    if (inFlight?.token != owned.token) return@synchronized null
+    val narrowed = owned.copy(request = owned.request.copy(uris = uris, intoNoteId = intoNoteId, intoFolderId = intoFolderId))
+    inFlight = narrowed
+    for (extra in extraRequests) {
+      val dir = extra.cleanupDirPath
+      if (dir != null && (dir in activeCleanupDirs || queue.any { it.cleanupDirPath == dir })) continue
+      queue.addLast(extra)
+    }
+    _pending.value = queue.firstOrNull()
+    narrowed
+  }
+
+  fun narrowInFlight(
+    owned: OwnedImportRequest,
+    uris: List<Uri>,
+    intoNoteId: String?,
+    intoFolderId: String?,
+  ): OwnedImportRequest? = splitInFlight(owned, uris, intoNoteId, intoFolderId, emptyList())
+
   fun hasPending(): Boolean = synchronized(lock) { queue.isNotEmpty() }
 
   /** Legge e rimuove la testa della coda assegnando un token univoco al ViewModel chiamante. */

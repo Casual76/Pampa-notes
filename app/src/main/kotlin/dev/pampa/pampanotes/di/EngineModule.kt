@@ -62,4 +62,21 @@ object EngineModule {
   @Provides
   @Singleton
   fun fluidAppLock(@ApplicationContext context: Context): FluidAppLock = FluidAppLock(context)
+
+  /**
+   * B5 · `Flags.Refinement` per `:core` (repository della coda e worker): letto al momento, dall'ultima copia
+   * del manifest. Senza una copia vale il default della build.
+   */
+  @Provides
+  @Singleton
+  fun refinementGate(remoteConfig: EngineRemoteConfig): dev.pampa.pampanotes.core.refinement.RefinementGate =
+    dev.pampa.pampanotes.core.refinement.RefinementGate {
+      try {
+        remoteConfig.current().isEnabled(dev.pampa.pampanotes.Flags.Refinement)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        dev.pampa.pampanotes.Flags.Refinement.default
+      }
+    }
 }

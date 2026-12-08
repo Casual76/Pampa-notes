@@ -30,6 +30,8 @@ import dev.pampa.pampanotes.core.db.FolderSearchMeta
 import dev.pampa.pampanotes.core.db.NoteDao
 import dev.pampa.pampanotes.core.db.NoteEntity
 import dev.pampa.pampanotes.core.db.NoteSearchMeta
+import dev.pampa.pampanotes.core.db.SegmentDao
+import dev.pampa.pampanotes.core.db.SegmentEntity
 import dev.pampa.pampanotes.core.db.SessionDao
 import dev.pampa.pampanotes.core.db.SessionEntity
 import dev.pampa.pampanotes.core.db.SourceDao
@@ -87,6 +89,7 @@ class PampaSearchEngine private constructor(
   private val sessions: SessionDao,
   private val transcripts: TranscriptDao,
   private val sources: SourceDao,
+  private val segments: SegmentDao?,
   private val openIndex: suspend () -> FluidSearchIndex,
   private val scheduleHeavyWork: () -> Unit,
 ) {
@@ -99,6 +102,7 @@ class PampaSearchEngine private constructor(
     sessions: SessionDao,
     transcripts: TranscriptDao,
     sources: SourceDao,
+    segments: SegmentDao,
   ) : this(
     appContext = context,
     folders = folders,
@@ -106,6 +110,7 @@ class PampaSearchEngine private constructor(
     sessions = sessions,
     transcripts = transcripts,
     sources = sources,
+    segments = segments,
     openIndex = { FluidSearchIndex.open(context, PampaSearchEngine.Schema) },
     scheduleHeavyWork = {
       try {
@@ -123,6 +128,7 @@ class PampaSearchEngine private constructor(
     sources: SourceDao,
     index: FluidSearchIndex,
     scheduleHeavyWork: () -> Unit = {},
+    segments: SegmentDao? = null,
   ) : this(
     appContext = null,
     folders = folders,
@@ -130,6 +136,7 @@ class PampaSearchEngine private constructor(
     sessions = sessions,
     transcripts = transcripts,
     sources = sources,
+    segments = segments,
     openIndex = { index },
     scheduleHeavyWork = scheduleHeavyWork,
   ) {
@@ -156,6 +163,7 @@ class PampaSearchEngine private constructor(
     sessions = sessions,
     transcripts = transcripts,
     sources = sources,
+    segments = segments,
   )
 
   suspend fun index(): FluidSearchIndex {
@@ -538,6 +546,29 @@ class PampaSearchEngine private constructor(
     const val ATTR_SESSION_ID = "sessionId"
     const val ATTR_TRANSCRIPT_ID = "transcriptId"
 
+    /**
+     * B5 · La versione dei documenti di trascrizione nell'indice. Sale quando cambia **come** si scrive un
+     * documento senza che cambino i dati da cui nasce: con la 2 ogni pezzo porta il link `?at=` al suo minuto.
+     * Le trascrizioni gia' indicizzate hanno lo stamp della versione di prima, e il primo giro incrementale
+     * dopo l'aggiornamento le riscrive tutte.
+     */
+    const val TRANSCRIPT_STAMP_VERSION = 2
+
+    /** Lo stamp di un documento di trascrizione: cambia se cambia qualcosa che il documento mostra, o la versione. */
+    internal fun transcriptStampOf(
+      transcriptId: String,
+      sessionUpdatedAt: Long,
+      sessionTitle: String,
+      sessionDate: String,
+      wordCount: Int,
+      textLen: Int,
+      noteTitle: String,
+      folderPath: String,
+      personal: Boolean,
+    ): String =
+      "t$TRANSCRIPT_STAMP_VERSION:$transcriptId:$sessionUpdatedAt:${sessionTitle.hashCode()}:${sessionDate.hashCode()}:" +
+        "$wordCount:$textLen:${noteTitle.hashCode()}:${folderPath.hashCode()}:$personal"
+
     private const val LOCAL_SEARCH_REFRESH_TIMEOUT_MS = 300L
     private const val BRIDGE_REFRESH_TIMEOUT_MS = 800L
 
@@ -551,14 +582,62 @@ class PampaSearchEngine private constructor(
       KIND_PERSONAL_ATTACHMENT,
     )
 
-    val DEFAULT_KIND_LABELS: Map<String, String> = mapOf(
-      KIND_NOTE to "Note",
-      KIND_TRANSCRIPT to "Trascrizioni",
-      KIND_ATTACHMENT to "Allegati",
-      KIND_PERSONAL_NOTE to "Note",
-      KIND_PERSONAL_TRANSCRIPT to "Trascrizioni",
-      KIND_PERSONAL_ATTACHMENT to "Allegati",
-    )
+    /**
+     * B5 · Le etichette dei tipi che Aria e «Cerca in Pampa» leggono accanto ai risultati, nella lingua del
+     * telefono: italiano solo con il telefono in italiano, inglese altrimenti.
+     */
+    val DEFAULT_KIND_LABELS: Map<String, String>
+      get() = kindLabels(english = !java.util.Locale.getDefault().language.equals("it", ignoreCase = true))
+
+    fun kindLabels(english: Boolean): Map<String, String> {
+      val note = if (english) "Notes" else "Note"
+      val transcript = if (english) "Transcripts" else "Trascrizioni"
+      val attachment = if (english) "Attachments" else "Allegati"
+      return mapOf(
+        KIND_NOTE to note,
+        KIND_TRANSCRIPT to transcript,
+        KIND_ATTACHMENT to attachment,
+        KIND_PERSONAL_NOTE to note,
+        KIND_PERSONAL_TRANSCRIPT to transcript,
+        KIND_PERSONAL_ATTACHMENT to attachment,
+      )
+    }
+
+    /**
+     * B5 · Il link di un blocco di trascrizione: col minuto della sessione in cui il blocco comincia, quando
+     * si sa (`pampanotes://session/<id>?at=<ms>`), altrimenti la sessione dall'inizio.
+     */
+    fun sessionLink(sessionId: String, startMs: Long?): String =
+      if (startMs != null && startMs > 0L) "pampanotes://session/$sessionId?at=$startMs" else "pampanotes://session/$sessionId"
+
+    /**
+     * B5 · Dove comincia, nel tempo della sessione, ciascun blocco di [chunks] (pezzi consecutivi di [text]): il
+     * segmento che contiene l'inizio del blocco. Il primo blocco e' l'inizio della sessione (null: nessun salto);
+     * un blocco che non si ritrova fra i segmenti resta null. I segmenti si cercano nel testo in ordine, coi primi
+     * caratteri: la grezza e' fatta dei loro testi.
+     */
+    internal fun chunkStartTimes(text: String, chunks: List<String>, segments: List<SegmentEntity>): List<Long?> {
+      if (chunks.size <= 1 || segments.isEmpty()) return List(chunks.size) { null }
+      val anchors = ArrayList<Pair<Int, Long>>(segments.size)
+      var segCursor = 0
+      for (segment in segments.sortedBy { it.sessionStartMs }) {
+        val probe = segment.text.trim().take(48)
+        if (probe.isEmpty()) continue
+        val at = text.indexOf(probe, segCursor)
+        if (at < 0) continue
+        anchors.add(at to segment.sessionStartMs)
+        segCursor = at + 1
+      }
+      if (anchors.isEmpty()) return List(chunks.size) { null }
+      var chunkCursor = 0
+      return chunks.mapIndexed { index, chunk ->
+        val probe = chunk.trimStart().take(64)
+        val offset = if (probe.isEmpty()) -1 else text.indexOf(probe, chunkCursor)
+        if (offset >= 0) chunkCursor = offset + probe.length
+        if (index == 0 || offset < 0) null
+        else anchors.lastOrNull { it.first <= offset }?.second
+      }
+    }
 
     val Schema: FluidSearchSchema = FluidSearchSchema(
       name = "pampa_notes_search",
@@ -617,6 +696,8 @@ internal class PampaNotesSearchSource(
   private val sessions: SessionDao,
   private val transcripts: TranscriptDao,
   private val sources: SourceDao,
+  /** B5 · Per il minuto di ogni blocco di una trascrizione lunga; null: i blocchi aprono la sessione dall'inizio. */
+  private val segments: SegmentDao? = null,
 ) : FluidSearchSource {
 
   override val id: String = "pampa-notes-room"
@@ -795,9 +876,17 @@ internal class PampaNotesSearchSource(
     note: NoteSearchMeta,
     folderPath: String,
     personal: Boolean,
-  ): String =
-    "t:${transcript.id}:${session.updatedAt}:${session.title.hashCode()}:${session.date.hashCode()}:" +
-      "${transcript.wordCount}:${transcript.textLen}:${note.title.hashCode()}:${folderPath.hashCode()}:$personal"
+  ): String = PampaSearchEngine.transcriptStampOf(
+    transcriptId = transcript.id,
+    sessionUpdatedAt = session.updatedAt,
+    sessionTitle = session.title,
+    sessionDate = session.date,
+    wordCount = transcript.wordCount,
+    textLen = transcript.textLen,
+    noteTitle = note.title,
+    folderPath = folderPath,
+    personal = personal,
+  )
 
   private fun sourceStamp(source: SourceSearchMeta, note: NoteSearchMeta, folderPath: String, personal: Boolean): String =
     "s:${source.importedAt}:${source.originalName.hashCode()}:${source.detail.orEmpty().hashCode()}:" +
@@ -827,7 +916,7 @@ internal class PampaNotesSearchSource(
     }
   }
 
-  private fun transcriptDocuments(
+  private suspend fun transcriptDocuments(
     session: SessionEntity,
     transcript: TranscriptEntity,
     note: NoteSearchMeta,
@@ -839,6 +928,19 @@ internal class PampaNotesSearchSource(
       .ifEmpty { note.title }
     val contextLabel = listOf(folderPath, note.title).filter { it.isNotBlank() }.joinToString(" · ")
     val chunks = splitIntoParagraphChunks(transcript.text)
+    // B5 · Solo le trascrizioni lunghe hanno piu' blocchi: per loro (e solo per loro) si leggono i segmenti, senza
+    // le parole, e ogni blocco apre la registrazione al suo minuto. Un errore lascia i link di prima.
+    val startTimes: List<Long?> = if (chunks.size > 1 && segments != null) {
+      try {
+        PampaSearchEngine.chunkStartTimes(transcript.text, chunks, segments.byTranscriptWithoutWords(transcript.id))
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        List(chunks.size) { null }
+      }
+    } else {
+      List(chunks.size) { null }
+    }
     return chunks.mapIndexed { index, chunk ->
       FluidSearchDocument(
         id = docIdFor(entityKey, index, chunks.size),
@@ -850,7 +952,7 @@ internal class PampaNotesSearchSource(
         kind = if (personal) PampaSearchEngine.KIND_PERSONAL_TRANSCRIPT else PampaSearchEngine.KIND_TRANSCRIPT,
         timestamp = session.updatedAt,
         boost = 1f,
-        link = "pampanotes://session/${session.id}",
+        link = PampaSearchEngine.sessionLink(session.id, startTimes.getOrNull(index)),
         size = transcript.text.length.toLong(),
         attributes = mapOf(
           PampaSearchEngine.ATTR_NOTE_ID to setOf(session.noteId),

@@ -328,6 +328,23 @@ class WorkScheduler @Inject constructor(
     manager.enqueueUniquePeriodicWork(ARCHIVE_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
   }
 
+  /**
+   * B2 · Ferma tutto quello che parla al computer di casa per archivio e «tieni tutto anche qui»: il giro
+   * periodico, il giro adesso ([archiveNow]/[archiveSoon]), lo scarico ([fetchNow], [fetchPersonal]) — in
+   * attesa, in coda dietro un altro o al lavoro. Serve quando le credenziali di quel computer se ne vanno con
+   * l'account (uscita da remoto): un giro gia' partito continuerebbe con un biglietto che non e' piu' suo.
+   */
+  fun cancelArchiveAndMirror() {
+    val manager = WorkManager.getInstance(context)
+    manager.cancelUniqueWork(ARCHIVE_PERIODIC)
+    manager.cancelUniqueWork(ARCHIVE_NOW)
+    manager.cancelUniqueWork(FETCH_NOW)
+    manager.cancelUniqueWork(FETCH_PERSONAL)
+    // Per tag anche quello che non ha un nome unico (un giro accodato da una versione di prima).
+    manager.cancelAllWorkByTag(TAG_ARCHIVE)
+    manager.cancelAllWorkByTag(TAG_FETCH)
+  }
+
   /** I lavori di archiviazione, per la pagina che ne mostra il progresso. */
   fun observeArchive(): Flow<List<WorkInfo>> = WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG_ARCHIVE)
 

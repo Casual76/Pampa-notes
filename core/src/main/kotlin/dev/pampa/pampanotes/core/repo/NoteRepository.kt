@@ -46,6 +46,34 @@ class NoteRepository @Inject constructor(
     return note
   }
 
+  /**
+   * La prima scrittura di una nota nata come bozza nell'editor («+» in una cartella): la riga nasce adesso,
+   * con l'id che l'editor aveva gia' in mano, e solo se ancora non c'e'. Una nota vuota non entra mai nel
+   * database ne' nel sync: l'editor chiama questo solo quando c'e' qualcosa di scritto.
+   *
+   * @return la nota creata, o null se una nota con quell'id c'era gia'.
+   */
+  suspend fun createDraft(
+    id: String,
+    folderId: String,
+    title: String,
+    body: String,
+    untitled: String = "Senza titolo",
+  ): NoteEntity? = notes.inTransaction {
+    if (notes.get(id) != null) return@inTransaction null
+    val now = System.currentTimeMillis()
+    val note = NoteEntity(
+      id = id,
+      folderId = folderId,
+      title = title.trim().ifEmpty { untitled },
+      body = body,
+      createdAt = now,
+      updatedAt = now,
+    )
+    notes.upsert(note)
+    note
+  }
+
   suspend fun setTitle(id: String, title: String) =
     notes.updateTitle(id, title.trim().ifEmpty { "Senza titolo" }, System.currentTimeMillis())
 
@@ -71,6 +99,9 @@ class NoteRepository @Inject constructor(
    * @param body il corpo nuovo, o null se l'editor ha cambiato solo il titolo
    * @param conflictId l'id da assegnare all'eventuale copia di conflitto (pre-registrato su disco
    *   prima della transazione cosi' una morte del processo non lascia copie orfane)
+   * @param expectedTitle per un titolo ricavato dalla prima riga (non scritto da qualcuno): si scrive solo se
+   *   il titolo nel database e' ancora questo. Una rinomina arrivata nel frattempo — dal sync, da un'altra
+   *   pagina — vince, e il titolo resta il suo. Null per un titolo scritto a mano, che si scrive comunque.
    * @return la nota di conflitto, se e' nata
    */
   suspend fun saveEdit(
@@ -79,6 +110,7 @@ class NoteRepository @Inject constructor(
     body: String?,
     baseBody: String,
     conflictId: String = Ids.newId(),
+    expectedTitle: String? = null,
   ): NoteEntity? = notes.inTransaction {
     val current = notes.get(id) ?: return@inTransaction null
     val now = System.currentTimeMillis()
@@ -95,7 +127,8 @@ class NoteRepository @Inject constructor(
       notes.upsert(conflict)
     }
     val cleanTitle = title?.trim()?.ifEmpty { current.title } ?: current.title
-    if (cleanTitle != current.title) notes.updateTitle(id, cleanTitle, now)
+    val titleAllowed = expectedTitle == null || current.title == expectedTitle
+    if (titleAllowed && cleanTitle != current.title) notes.updateTitle(id, cleanTitle, now)
     if (body != null && body != current.body) notes.updateBody(id, body, now)
     conflict
   }

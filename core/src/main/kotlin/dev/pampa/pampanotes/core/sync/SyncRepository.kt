@@ -7,6 +7,8 @@ import dev.pampa.pampanotes.core.db.SyncOutboxEntity
 import dev.pampa.pampanotes.core.db.SyncStateEntity
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.core.settings.SyncErrorKind
+import dev.pampa.pampanotes.core.settings.SyncSessionSnapshot
 import dev.pampa.pampanotes.core.files.Hashing
 import java.io.File
 import javax.inject.Inject
@@ -40,6 +42,17 @@ data class SyncReport(
    * [SyncRepository.adoptAccount]). [error] dice cosa fare.
    */
   val foreignAccount: Boolean = false,
+  /**
+   * B4 · Il Worker ha risposto 401: la sessione di questo dispositivo non vale piu' (scaduta, revocata,
+   * un ambito che manca). Con Account Pampa se ne puo' chiedere una nuova in silenzio
+   * (`AccountSignIn.refreshPampaSessionIfNeeded`); con un codice scritto a mano no.
+   */
+  val unauthorized: Boolean = false,
+  /**
+   * B4 · L'epoca della sessione con cui si e' fatto il giro ([PampaSettingsStore.syncSessionSnapshot]): il
+   * rinnovo dopo un 401 riguarda solo quella, non una sessione nata nel frattempo.
+   */
+  val sessionGeneration: Long? = null,
 ) {
   val ok: Boolean get() = error == null
   /** The exchange completed even if some oversized local rows still need user action. */
@@ -98,8 +111,11 @@ class SyncRepository @Inject constructor(
 
   suspend fun syncNow(): SyncReport = oneAtATime.withLock {
     val settings = settingsStore.current()
-    val url = settings.syncServerUrl.takeIf { it.isNotBlank() } ?: return@withLock failed("server non configurato")
-    val token = settingsStore.syncToken() ?: return@withLock failed("accesso non configurato")
+    // Indirizzo e token dalla stessa lettura: un cambio di server a meta' non manda il token di uno all'altro.
+    val session = settingsStore.syncSessionSnapshot()
+    val url = session.serverUrl.takeIf { it.isNotBlank() } ?: return@withLock failed("server non configurato")
+    val token = session.token?.takeIf { it.isNotBlank() }
+      ?: return@withLock failed("accesso non configurato", authProblem = true, generation = session.generation)
     val deviceId = settingsStore.syncDeviceId()
     val deviceName = settings.deviceLabel()
 
@@ -110,7 +126,7 @@ class SyncRepository @Inject constructor(
       // nuovo quando non ne conosceva nessuno, e un account appena imparato non garantisce niente.
       val knownOwner = settingsStore.syncOwnerId()
       // Prima di tutto il resto, computer compreso: niente deve passare da un account all'altro.
-      if (!checkAccount(status.ownerId, deviceId)) return@withLock failed(FOREIGN_ACCOUNT, foreignAccount = true)
+      if (!checkAccount(status.ownerId, deviceId)) return@withLock failed(FOREIGN_ACCOUNT, foreignAccount = true, generation = session.generation)
       val state = ensureIdentity(deviceId, status.ownerId, sameAccount = knownOwner == status.ownerId)
       // Protect sourced rows dropped by older clients BEFORE any pull/rebaseline can consider
       // their missing outbox entry proof that the older server version may overwrite them.
@@ -122,7 +138,7 @@ class SyncRepository @Inject constructor(
       // Le statistiche scritte prima che viaggiassero: prendono il nome di qui, e l'UPDATE le mette
       // nell'outbox. Dopo la seminatura di un dispositivo nuovo, cosi' non ci si pestano i piedi.
       db.stats().claimUnnamed(deviceName)
-      syncComputer(url, token, deviceId)
+      syncComputer(session, deviceId)
       var pulled = pull(url, token, deviceId, deviceName, names, status.ownerId, state.lastPullSeq, countOrphans = true)
       // Prima del push, sempre: i tombstone dei figli di una riga rinata non devono salire.
       reviveChildren(url, token, deviceId, deviceName, names, status.ownerId)
@@ -145,12 +161,22 @@ class SyncRepository @Inject constructor(
         tooLarge = pushed.tooLarge,
         error = if (pushed.tooLarge > 0) SyncSizeFailures.error(pushed.tooLarge) else null,
       )
-      settingsStore.setLastSync(System.currentTimeMillis(), report.error.orEmpty())
-      report
+      settingsStore.setLastSync(
+        System.currentTimeMillis(),
+        report.error.orEmpty(),
+        if (report.error.isNullOrBlank()) null else SyncErrorKind.OTHER,
+      )
+      report.copy(sessionGeneration = session.generation)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
-      failed(error.message ?: error::class.java.simpleName)
+      val unauthorized = (error as? SyncException)?.code == 401
+      failed(
+        error.message ?: error::class.java.simpleName,
+        unauthorized = unauthorized,
+        authProblem = unauthorized,
+        generation = session.generation,
+      )
     }
   }
 
@@ -242,9 +268,9 @@ class SyncRepository @Inject constructor(
    * meta' il computer deve essere arrivato lo stesso — e' quello che serve per trascrivere.
    * Un suo errore non ferma il giro: le note contano di piu', e al prossimo giro ci si riprova.
    */
-  private suspend fun syncComputer(url: String, token: String, deviceId: String) {
+  private suspend fun syncComputer(session: SyncSessionSnapshot, deviceId: String) {
     try {
-      computer.sync(url, token, deviceId)
+      computer.sync(session, deviceId)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
@@ -252,9 +278,19 @@ class SyncRepository @Inject constructor(
     }
   }
 
-  private suspend fun failed(message: String, foreignAccount: Boolean = false): SyncReport {
-    settingsStore.setLastSync(System.currentTimeMillis(), message)
-    return SyncReport(error = message, foreignAccount = foreignAccount)
+  /**
+   * Un giro fallito. B4 · [authProblem] scrive il tipo dell'errore ([SyncErrorKind.AUTH]) accanto al testo: la
+   * home guida la riga «ricollega l'account» da li', non dalle parole del messaggio.
+   */
+  private suspend fun failed(
+    message: String,
+    foreignAccount: Boolean = false,
+    unauthorized: Boolean = false,
+    authProblem: Boolean = unauthorized,
+    generation: Long? = null,
+  ): SyncReport {
+    settingsStore.setLastSync(System.currentTimeMillis(), message, if (authProblem) SyncErrorKind.AUTH else SyncErrorKind.OTHER)
+    return SyncReport(error = message, foreignAccount = foreignAccount, unauthorized = unauthorized, sessionGeneration = generation)
   }
 
   /**

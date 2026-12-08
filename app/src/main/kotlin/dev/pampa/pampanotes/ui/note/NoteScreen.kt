@@ -53,6 +53,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Insights
 import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Link
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
@@ -91,7 +92,7 @@ import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaState
 import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
 import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
 import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.pampa.pampanotes.ui.aria.AskAriaSession
 import dev.pampa.pampanotes.ui.aria.PampaAriaPages
@@ -347,6 +348,26 @@ internal fun NoteScreen(
   val scanLabel = stringResource(R.string.note_scan_document)
   val sketchLabel = stringResource(R.string.note_new_sketch)
   val recordLabel = stringResource(R.string.recorder_action_record)
+  val shareMenuLabel = stringResource(R.string.note_menu_share)
+  val moreLabel = stringResource(R.string.action_more)
+  val menuLabels = NoteMenuLabels(
+    add = stringResource(R.string.note_menu_add),
+    record = recordLabel,
+    sketch = sketchLabel,
+    scan = scanLabel,
+    importFile = importLabel,
+    pin = pinLabel,
+    unpin = unpinLabel,
+    stats = statsLabel,
+    tools = stringResource(R.string.note_menu_tools),
+    repair = repairLabel,
+    rederive = rederiveLabel,
+    retranscribeAll = retranscribeAllLabel,
+    chooseSessions = chooseSessionsLabel,
+    delete = deleteLabel,
+    shareLink = shareLabel,
+    sendToDevices = relayLabel,
+  )
 
   val aria = rememberFluidAskAriaState()
   val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
@@ -385,7 +406,8 @@ internal fun NoteScreen(
     extraBottomPadding = if (!selecting && aria.isOpen) with(LocalDensity.current) { aria.occupiedHeightPx.toDp() } else 0.dp,
     titleFacets = if (selecting) emptyList() else buildList {
       if (state.partCount > 0) add(Formats.durationShort(state.audioDurationMs))
-      if (state.sources.isNotEmpty()) add("${state.sources.size}")
+      // «3 fonti», non un numero nudo accanto alla durata.
+      if (state.sources.isNotEmpty()) add(pluralStringResource(R.plurals.note_source_count, state.sources.size, state.sources.size))
     },
     toolbar = {
       if (selecting) {
@@ -441,66 +463,55 @@ internal fun NoteScreen(
           NoteTab.AUDIO -> button(id = "record", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
           NoteTab.SOURCES -> Unit
         }
-        overflow {
-          when (tab) {
-            NoteTab.TEXT -> {
-              button(id = "edit-overflow", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
-              button(id = "record-overflow", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
-              button(id = "new-sketch", icon = FluidIcons.Palette, label = sketchLabel, onClick = onNewSketch)
-              button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
-              button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
-              if (state.sources.any { it.kind == SourceKind.SDOCX }) {
-                button(id = "rederive", icon = FluidIcons.AutoAwesome, label = rederiveLabel, onClick = onRederiveHandwriting)
-              }
-            }
-            NoteTab.AUDIO -> {
-              button(id = "record-overflow", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
-              button(id = "add-audio", icon = FluidIcons.Download, label = addAudioLabel, onClick = onImport)
-              // Ne' quelle in lavoro qui, ne' quelle che un altro dispositivo sta gia' trascrivendo.
-              val transcribable = state.sessions.filter { it.parts.isNotEmpty() && state.activeJobs[it.session.id] == null && it.session.id !in state.elsewhere }
-              if (transcribable.any { state.transcripts[it.session.id] != null }) {
-                button(
-                  id = "retranscribe-all",
-                  icon = FluidIcons.Refresh,
-                  label = retranscribeAllLabel,
-                  onClick = {
-                    pendingSessionIds = transcribable.map { it.session.id }.toSet()
-                    confirmingRetranscribe = true
-                  },
-                )
-              }
-              if (state.sessions.isNotEmpty()) {
-                button(id = "choose-sessions", icon = FluidIcons.CheckCircle, label = chooseSessionsLabel, onClick = { selection.start() })
-              }
-              if (state.partCount > 0 && state.sources.any { it.kind == SourceKind.SDOCX }) {
-                button(id = "repair", icon = FluidIcons.Refresh, label = repairLabel, onClick = onRepairRecordings)
-              }
-            }
-            NoteTab.SOURCES -> {
-              button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
-              button(id = "new-sketch", icon = FluidIcons.Palette, label = sketchLabel, onClick = onNewSketch)
-              button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
-            }
+        // «Condividi»: il tocco esporta (quello che si fa piu' spesso), tenendo premuto il link pubblico e
+        // l'invio agli altri dispositivi. Prima erano tre voci sparse nel menu «⋯».
+        action(
+          id = "share",
+          icon = FluidIcons.IosShare,
+          label = shareMenuLabel,
+          onClick = { exporting = true },
+          menu = {
+            noteShareMenu(
+              labels = menuLabels,
+              onShareLink = { sharing = true },
+              onSendToDevices = onRelayTransfer,
+            )
+          },
+        )
+        // Il menu «⋯» a strati (`noteOverflowMenu`): Aggiungi ›, fissa/statistiche/computer, Strumenti ›, Elimina.
+        // E' un'azione col suo menu (il tocco lo apre dal suo vetro, TalkBack lo trova fra le azioni del tasto).
+        action(id = "note-menu", icon = FluidIcons.MoreHoriz, label = moreLabel) {
+          // Ne' quelle in lavoro qui, ne' quelle che un altro dispositivo sta gia' trascrivendo.
+          val transcribable = state.sessions.filter {
+            it.parts.isNotEmpty() && state.activeJobs[it.session.id] == null && it.session.id !in state.elsewhere
           }
-          button(id = "relay", icon = FluidIcons.CloudUpload, label = relayLabel, onClick = onRelayTransfer)
-          button(id = "export", icon = FluidIcons.IosShare, label = exportLabel, onClick = { exporting = true })
-          button(id = "share", icon = FluidIcons.Link, label = shareLabel, onClick = { sharing = true })
-          button(id = "stats", icon = FluidIcons.Insights, label = statsLabel, onClick = { showingStats = true })
-          noteComputerAction?.let { action ->
-            button(id = "computer-only", icon = FluidIcons.Computer, label = action.label, enabled = action.enabled, onClick = action.onClick)
-          }
-          button(
-            id = "pin",
-            icon = if (state.note?.pinned == true) FluidIcons.Filled.Star else FluidIcons.Star,
-            label = if (state.note?.pinned == true) unpinLabel else pinLabel,
-            onClick = onTogglePinned,
-          )
-          button(
-            id = "delete-note",
-            icon = FluidIcons.Delete,
-            label = deleteLabel,
-            role = FluidButtonRole.Destructive,
-            onClick = { confirmingDelete = true },
+          val hasSdocx = state.sources.any { it.kind == SourceKind.SDOCX }
+          noteOverflowMenu(
+            labels = menuLabels,
+            state = NoteMenuState(
+              pinned = state.note?.pinned == true,
+              computerOnly = noteComputerAction,
+              canRepair = state.partCount > 0 && hasSdocx,
+              canRederive = hasSdocx,
+              canRetranscribeAll = tab == NoteTab.AUDIO && transcribable.any { state.transcripts[it.session.id] != null },
+              canChooseSessions = tab == NoteTab.AUDIO && state.sessions.isNotEmpty(),
+            ),
+            callbacks = NoteMenuCallbacks(
+              onRecord = onRecordVoice,
+              onSketch = onNewSketch,
+              onScan = onScanDocument,
+              onImport = onImport,
+              onTogglePinned = onTogglePinned,
+              onStats = { showingStats = true },
+              onRepair = onRepairRecordings,
+              onRederive = onRederiveHandwriting,
+              onRetranscribeAll = {
+                pendingSessionIds = transcribable.map { it.session.id }.toSet()
+                confirmingRetranscribe = true
+              },
+              onChooseSessions = { selection.start() },
+              onDelete = { confirmingDelete = true },
+            ),
           )
         }
       }
@@ -668,15 +679,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
       FluidEmptyState(
         title = stringResource(R.string.note_empty_title),
         detail = stringResource(R.string.note_empty_detail),
-      )
-    }
-    item {
-      FluidButton(
-        text = stringResource(R.string.note_edit),
-        onClick = onEdit,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
+        actionLabel = stringResource(R.string.note_edit),
+        onAction = onEdit,
       )
     }
   } else if (body.isNotBlank()) {
@@ -689,7 +693,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
 
   // Le pagine scritte a mano stanno qui e non fra le fonti: sono appunti, come il testo sopra.
   if (state.handwriting.isNotEmpty()) {
-    item { FluidSectionFootnote(text = stringResource(R.string.note_handwriting_title)) }
+    item { FluidSectionHeader(title = stringResource(R.string.note_handwriting_title)) }
     state.handwriting.forEachIndexed { index, page ->
       item(key = page.id) {
         val file = page.storedFileName?.let { File(LocalContext.current.filesDir, "sources/$it") }
@@ -720,28 +724,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
   if (state.loading && state.note == null) return
   if (state.sessions.isEmpty()) {
     item {
+      // Registrare e' l'azione dello stato vuoto; aggiungere un file sta in «⋯ › Aggiungi».
       FluidEmptyState(
         title = stringResource(R.string.note_audio_empty_title),
         detail = stringResource(if (state.personal) R.string.note_audio_empty_detail_personal else R.string.note_audio_empty_detail),
+        actionLabel = stringResource(R.string.recorder_action_record),
+        onAction = onRecordVoice,
       )
-    }
-    item {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FluidButton(
-          text = stringResource(R.string.recorder_action_record),
-          onClick = onRecordVoice,
-          style = FluidButtonStyle.Tinted,
-          fillWidth = true,
-          modifier = Modifier.weight(1f),
-        )
-        FluidButton(
-          text = stringResource(R.string.note_add_audio),
-          onClick = onImport,
-          style = FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.weight(1f),
-        )
-      }
     }
     return
   }
@@ -778,7 +767,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
         transcript?.let {
           FluidCard(onClick = { onOpenSession(sessionId) }) {
             Text(
-              text = stringResource(R.string.note_transcript_meta, it.wordCount, it.model),
+              // Le parole, non l'id del modello («whisper-large-v3-turbo» non dice niente a chi legge).
+              text = pluralStringResource(R.plurals.note_transcript_words, it.wordCount, it.wordCount),
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -974,42 +964,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
   if (state.loading && state.note == null) return
   if (state.sources.isEmpty()) {
     item {
+      // Importare e' l'azione dello stato vuoto; scansione e schizzo stanno in «⋯ › Aggiungi».
       FluidEmptyState(
         title = stringResource(R.string.note_sources_empty_title),
         detail = stringResource(R.string.note_sources_empty_detail),
-      )
-    }
-    item {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FluidButton(
-          text = stringResource(R.string.note_scan_document),
-          onClick = onScanDocument,
-          style = FluidButtonStyle.Tinted,
-          fillWidth = true,
-          modifier = Modifier.weight(1f),
-        )
-        FluidButton(
-          text = stringResource(R.string.action_import),
-          onClick = onImport,
-          style = FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.weight(1f),
-        )
-      }
-    }
-    item {
-      FluidButton(
-        text = stringResource(R.string.note_new_sketch),
-        onClick = onNewSketch,
-        style = FluidButtonStyle.Plain,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
+        actionLabel = stringResource(R.string.action_import),
+        onAction = onImport,
       )
     }
     return
   }
 
-  item { FluidSectionFootnote(text = stringResource(R.string.note_sources_hint)) }
   item {
     FluidListGroup {
       state.sources.forEachIndexed { index, source ->

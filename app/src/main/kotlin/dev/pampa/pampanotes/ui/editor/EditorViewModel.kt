@@ -77,6 +77,36 @@ internal fun noteRevisionToken(id: String, updatedAt: Long, body: String): Strin
 }
 
 /**
+ * Il titolo di una nota nata come bozza (A2 · «+» in una cartella apre subito l'editor, senza chiedere il titolo).
+ *
+ * Solo per la bozza e finche' nessuno gliene da' uno: la prima riga non vuota del corpo, senza i segni del Markdown
+ * (`#`, `-`, `*`, `>`, `1.`) e tagliata a una parola intera. Una nota che c'era gia' e si chiama «Senza titolo»
+ * resta com'e': il titolo lo cambia chi lo scrive (vedi [EditorViewModel]).
+ */
+object EditorTitles {
+  /** I titoli di serie, in tutte le lingue dell'app (quelli di `note_untitled` e di `NoteRepository.create`). */
+  val PLACEHOLDERS: Set<String> = setOf("senza titolo", "untitled")
+
+  const val MAX_CHARS = 60
+
+  fun isPlaceholder(title: String): Boolean {
+    val clean = title.trim()
+    return clean.isEmpty() || clean.lowercase() in PLACEHOLDERS
+  }
+
+  fun fromBody(body: String): String? {
+    val line = body.lineSequence()
+      .map { it.trim() }
+      .map { it.replace(Regex("""^(#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+|\[[ xX]]\s+)+"""), "").trim() }
+      .firstOrNull { it.isNotEmpty() && !isPlaceholder(it) }
+      ?: return null
+    if (line.length <= MAX_CHARS) return line
+    val cut = line.take(MAX_CHARS).substringBeforeLast(' ').ifBlank { line.take(MAX_CHARS) }
+    return "$cut…"
+  }
+}
+
+/**
  * L'editor scrive da solo, poco dopo che le dita si fermano.
  *
  * Un tasto "salva" che si puo' dimenticare, in un'app che raccoglie appunti, e' il modo piu' rapido
@@ -91,6 +121,26 @@ class EditorViewModel @Inject constructor(
 ) : ViewModel() {
 
   private val noteId: String = savedStateHandle.get<String>("noteId").orEmpty()
+
+  /**
+   * A2 · La cartella di una nota **nuova** («+» in una cartella): la rotta porta un id gia' scelto e la cartella,
+   * ma la nota non c'e' ancora. Nasce alla prima scrittura con qualcosa dentro ([persistDraft]); chi torna
+   * indietro senza scrivere non lascia una nota vuota ne' nel database ne' nel sync.
+   */
+  private val draftFolderId: String? = savedStateHandle.get<String>("draftFolder")?.takeIf { it.isNotBlank() }
+
+  /** La nota non c'e' ancora: e' una bozza di [draftFolderId]. */
+  @Volatile private var isDraft = false
+
+  /**
+   * Il titolo segue la prima riga del corpo ([EditorTitles.fromBody]). Solo per una bozza, e finche' nessuno
+   * scrive nel campo del titolo o la rinomina altrove: allora il titolo e' di chi l'ha scelto.
+   */
+  @Volatile private var autoTitle = false
+
+  /** «Senza titolo» nella lingua dell'app, per una bozza senza niente da cui ricavare un titolo. */
+  @Volatile private var untitledLabel = "Senza titolo"
+
   private val _uiState = MutableStateFlow(EditorUiState(noteId = noteId))
   val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
@@ -118,6 +168,10 @@ class EditorViewModel @Inject constructor(
   init {
     viewModelScope.launch {
       val note = notes.get(noteId)
+      if (note == null && draftFolderId != null) {
+        isDraft = true
+        autoTitle = true
+      }
       baseBody = note?.body.orEmpty()
       baseTitle = note?.title.orEmpty()
       val updatedAt = note?.updatedAt ?: System.currentTimeMillis()
@@ -136,9 +190,17 @@ class EditorViewModel @Inject constructor(
   }
 
   fun setTitle(value: String) {
+    val shown = _uiState.value.title
     _uiState.update { it.copy(title = value) }
+    // Chi scrive nel campo del titolo l'ha scelto: da qui non segue piu' la prima riga.
+    if (value != shown) autoTitle = false
     titleDirty = value != baseTitle
     scheduleSave()
+  }
+
+  /** A2 · «Senza titolo» nella lingua dell'app, per la bozza che nasce senza niente da cui ricavare un titolo. */
+  fun setUntitledLabel(label: String) {
+    if (label.isNotBlank()) untitledLabel = label
   }
 
   fun setBody(value: String) {
@@ -397,11 +459,18 @@ class EditorViewModel @Inject constructor(
       _uiState.update { it.copy(saving = false) }
       return@withLock
     }
+    if (isDraft) {
+      val alreadyExisted = persistDraft()
+      if (!alreadyExisted) return@withLock
+    }
     val state = _uiState.value
     val sentTitle = state.title
     val sentBody = state.body
-    val saveTitle = sentTitle.takeIf { titleDirty && it != baseTitle }
     val saveBody = sentBody.takeIf { bodyDirty && it != baseBody }
+    // Una bozza («+» in una cartella) prende il titolo dalla prima riga scritta finche' nessuno gliene da' uno.
+    // Mai una nota che c'era gia', anche se si chiama «Senza titolo».
+    val derivedTitle = if (autoTitle && saveBody != null) EditorTitles.fromBody(sentBody)?.takeIf { it != baseTitle } else null
+    val saveTitle = derivedTitle ?: sentTitle.takeIf { titleDirty && it != baseTitle }
     if (saveTitle == null && saveBody == null) {
       titleDirty = false
       bodyDirty = false
@@ -423,6 +492,8 @@ class EditorViewModel @Inject constructor(
           body = saveBody,
           baseBody = baseBody,
           conflictId = candidateConflictId ?: Ids.newId(),
+          // Il titolo ricavato si scrive solo sopra quello che l'editor sapeva: una rinomina altrove vince.
+          expectedTitle = if (derivedTitle != null) baseTitle else null,
         )
       }
     } finally {
@@ -431,10 +502,19 @@ class EditorViewModel @Inject constructor(
     val now = System.currentTimeMillis()
     if (saved.isSuccess) {
       if (saveBody != null) baseBody = sentBody
-      if (saveTitle != null) baseTitle = sentTitle.trim().ifEmpty { baseTitle }
+      if (derivedTitle != null) {
+        // Il titolo nel database dice se la scrittura e' passata o se qualcuno l'ha rinominata nel frattempo.
+        val stored = runCatching { notes.get(noteId)?.title }.getOrNull() ?: derivedTitle
+        if (stored != derivedTitle) autoTitle = false
+        baseTitle = stored
+        // Il campo del titolo mostra quello che vale, se nel frattempo nessuno ci ha scritto.
+        _uiState.update { live -> if (live.title == sentTitle) live.copy(title = stored) else live }
+      } else if (saveTitle != null) {
+        baseTitle = sentTitle.trim().ifEmpty { baseTitle }
+      }
       // Preserva eventuali battiture arrivate mentre `saveEdit` era sospeso.
       val live = _uiState.value
-      if (live.title != sentTitle) titleDirty = live.title != baseTitle
+      if (live.title != sentTitle && live.title != baseTitle) titleDirty = live.title != baseTitle
       if (live.body != sentBody) bodyDirty = live.body != baseBody
     } else {
       titleDirty = _uiState.value.title != baseTitle
@@ -471,6 +551,72 @@ class EditorViewModel @Inject constructor(
       )
     }
     if (hasUnsavedChanges) scheduleSave()
+  }
+
+  /**
+   * A2 · La prima scrittura di una bozza: la nota nasce solo se c'e' qualcosa di scritto. Il titolo e' quello
+   * scritto nel campo, o la prima riga del corpo, o «Senza titolo». Chiamata con [writing] in mano.
+   *
+   * @return `true` se una nota con lo stesso `noteId` esisteva gia' (es. salvata da un altro pannello dopo
+   *   una rotazione prima che questo editor caricasse): in quel caso `isDraft` si spegne, `baseBody` resta
+   *   vuoto (cio' che questo editor ha davvero visto) e il chiamante prosegue subito in `saveEdit`, creando
+   *   una copia di conflitto invece di sovrascrivere testo mai visto.
+   */
+  private suspend fun persistDraft(): Boolean {
+    val folderId = draftFolderId
+    val state = _uiState.value
+    val sentTitle = state.title
+    val sentBody = state.body
+    if (folderId == null || (sentBody.isBlank() && sentTitle.isBlank())) {
+      // Niente di scritto (o solo spazi): nessuna nota. La bozza resta una bozza.
+      titleDirty = false
+      bodyDirty = false
+      _uiState.update { it.copy(saving = false) }
+      return false
+    }
+    val typedTitle = sentTitle.trim().takeUnless { EditorTitles.isPlaceholder(it) }
+    val title = typedTitle ?: EditorTitles.fromBody(sentBody) ?: untitledLabel
+    val created = runCatching { notes.createDraft(id = noteId, folderId = folderId, title = title, body = sentBody, untitled = untitledLabel) }
+    if (created.isFailure) {
+      // La cartella sparita, il database occupato: resta da scrivere, ci si riprova alla prossima lettera.
+      _uiState.update { it.copy(saving = false) }
+      return false
+    }
+    isDraft = false
+    val note = created.getOrNull()
+    if (note == null) {
+      // La nota e' nata altrove (es. pannello precedente su tablet o sync) prima della prima scrittura
+      // di questo editor: NON adottare il corpo remoto come `baseBody`, altrimenti `saveEdit` lo
+      // sovrascriverebbe senza creare una copia di conflitto.
+      baseBody = ""
+      baseTitle = ""
+      autoTitle = false
+      // Rilegge lo stato live: se l'utente ha digitato nel corpo mentre `createDraft` era sospeso,
+      // `bodyDirty` non va azzerato sullo snapshot precedente alla sospensione.
+      val live = _uiState.value
+      val liveTypedTitle = live.title.trim().takeUnless { EditorTitles.isPlaceholder(it) }
+      titleDirty = liveTypedTitle != null
+      bodyDirty = live.body.isNotEmpty()
+      return true
+    }
+    baseBody = note.body
+    baseTitle = note.title
+    if (typedTitle != null) autoTitle = false
+    val now = note.updatedAt
+    _uiState.update { live ->
+      val nextTitle = if (autoTitle && live.title == sentTitle) baseTitle else live.title
+      live.copy(
+        title = nextTitle,
+        saving = false,
+        updatedAt = now,
+        currentRevisionToken = noteRevisionToken(noteId, now, live.body),
+      )
+    }
+    val live = _uiState.value
+    titleDirty = live.title != baseTitle
+    bodyDirty = live.body != baseBody
+    if (hasUnsavedChanges) scheduleSave()
+    return false
   }
 
   private suspend fun loadPersistedConflicts(currentUpdatedAt: Long): List<EditorConflict> {

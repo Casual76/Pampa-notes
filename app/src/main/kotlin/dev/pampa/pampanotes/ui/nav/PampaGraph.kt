@@ -83,7 +83,29 @@ class PampaNavActions(
    * li', senza ricerca. Dentro la nota come una sessione qualunque, e indietro ci riporta.
    */
   fun openSessionAtMoment(id: String, atMs: Long) = openDetail(Routes.session(id, atMs = atMs))
+
+  /**
+   * B5 · Un deep link `pampanotes://session/<id>?at=…&q=…` («Cerca in Pampa», Aria, una notifica). Sempre una
+   * pagina nuova, mai `launchSingleTop`: con la stessa sessione gia' aperta — sul tablet nel dettaglio — la
+   * navigazione riusava la voce di prima, il cui ViewModel aveva gia' letto i suoi argomenti, e il minuto nuovo
+   * si perdeva. La stessa sessione in cima si toglie prima, cosi' indietro non la ripropone due volte. Il
+   * momento del link e' esplicito (`exact`): vince anche se `q` non si trova.
+   */
+  fun openSessionLink(id: String, atMs: Long?, query: String?) {
+    val host = if (twoPane()) detailNav else listNav
+    val top = host.currentBackStackEntry
+    if (top?.destination?.route == Routes.SESSION && top.arguments?.getString("sessionId") == id) host.popBackStack()
+    openDetail(Routes.session(id, atMs = atMs, query = query, exactAt = atMs != null), fresh = true, singleTop = false)
+  }
   fun openEditor(noteId: String) = openDetail(Routes.editor(noteId))
+
+  /**
+   * A2 · «+» in una cartella: l'editor di una nota **nuova**, che nasce alla prima scrittura con qualcosa dentro.
+   * Chi torna indietro senza scrivere non lascia una nota vuota. Sul tablet prende il posto di quello che era
+   * aperto, come una nota scelta dall'elenco.
+   */
+  fun openNewNote(folderId: String) =
+    openDetail(Routes.editor(dev.pampa.pampanotes.core.model.Ids.newId(), draftFolderId = folderId), fresh = true, singleTop = false)
   fun openSourceViewer(noteId: String, sourceId: String) = openDetail(Routes.sourceViewer(noteId, sourceId), singleTop = false)
   fun openInk(noteId: String, sourceId: String? = null) {
     if (onOpenInk != null) onOpenInk.invoke(noteId, sourceId)
@@ -284,10 +306,15 @@ private fun detailRouteOf(entry: NavBackStackEntry): String? {
       if (runCatching { entry.savedStateHandle.get<Boolean>(SESSION_JUMP_USED) }.getOrNull() == true) {
         Routes.session(id)
       } else {
-        Routes.session(id, atMs = args.getString("at")?.toLongOrNull(), query = args.getString("q"))
+        Routes.session(
+          id,
+          atMs = args.getString("at")?.toLongOrNull(),
+          query = args.getString("q"),
+          exactAt = args.getString("exact") == "1",
+        )
       }
     }
-    Routes.EDITOR -> Routes.editor(args?.getString("noteId") ?: return null)
+    Routes.EDITOR -> Routes.editor(args?.getString("noteId") ?: return null, args.getString("draftFolder"))
     Routes.SOURCE_VIEWER -> {
       val noteId = args?.getString("noteId") ?: return null
       val currentId = runCatching { entry.savedStateHandle.get<String>(VIEWER_CURRENT_SOURCE_ID) }.getOrNull()
@@ -314,6 +341,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
         onResumeSession = actions::resumeSession,
         onSearch = actions::openSearch,
         onScanDocument = { actions.openScan() },
+        onOpenSync = { actions.openSettingsSection(SettingsSection.SYNC) },
       )
     }
   }
@@ -388,6 +416,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
       onOpenNote = actions::openNote,
       onImport = actions.pickFiles,
       onOpenEditor = actions::openEditor,
+      onNewNote = actions::openNewNote,
       onImportInto = actions.pickFilesIntoFolder,
       onListenSession = actions::resumeSession,
       onRecordVoice = { id, name, personal ->
@@ -482,6 +511,7 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
       navArgument("play") { nullable = true; defaultValue = null },
       navArgument("at") { nullable = true; defaultValue = null },
       navArgument("q") { nullable = true; defaultValue = null },
+      navArgument("exact") { nullable = true; defaultValue = null },
     ),
     transition = FluidPageTransition.Expand,
   ) { entry ->
@@ -497,7 +527,10 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
   }
   composable(
     route = Routes.EDITOR,
-    arguments = listOf(navArgument("noteId") { type = NavType.StringType }),
+    arguments = listOf(
+      navArgument("noteId") { type = NavType.StringType },
+      navArgument("draftFolder") { nullable = true; defaultValue = null },
+    ),
     transition = FluidPageTransition.Expand,
     // Un campo di testo a pagina intera ha i suoi trascinamenti (le maniglie della selezione): il
     // back a dito parte solo dal bordo. Il `BackHandler` della pagina salva, in tutti e due i casi.
