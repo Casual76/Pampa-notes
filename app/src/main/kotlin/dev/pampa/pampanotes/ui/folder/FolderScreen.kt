@@ -63,6 +63,7 @@ import dev.pampa.pampanotes.core.db.FolderRow
 import dev.pampa.pampanotes.core.db.NoteRow
 import dev.pampa.pampanotes.ui.common.FolderEditorSheet
 import dev.pampa.pampanotes.ui.common.Formats
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.asSubject
@@ -98,8 +99,10 @@ fun FolderRoute(
     )
     return
   }
+  val preview = remember(folderId) { NavPreviewCache.folder(folderId) }
   FolderScreen(
     state = state,
+    preview = preview,
     onBack = onBack,
     onOpenFolder = onOpenFolder,
     onOpenNote = onOpenNote,
@@ -132,6 +135,7 @@ fun FolderRoute(
 @Composable
 private fun FolderScreen(
   state: FolderUiState,
+  preview: NavPreviewCache.FolderPreview?,
   onBack: () -> Unit,
   onOpenFolder: (String) -> Unit,
   onOpenNote: (String) -> Unit,
@@ -201,10 +205,12 @@ private fun FolderScreen(
   val toRecordingsLabel = stringResource(R.string.recordings_move_in)
   val toSchoolLabel = stringResource(R.string.recordings_move_out)
 
-  val folderTone = toneFromName(state.folder?.tone)
-  // Entrando in Storia l'app diventa del colore di Storia. Una cartella di Registrazioni non e' una
-  // materia: la schermata resta dell'accento dell'app, come la sua scheda.
-  ReportSubject(state.folder?.takeUnless { state.personal }?.asSubject())
+  val effectivePreview = preview?.takeIf { state.loading && state.folder == null && !state.personal }
+  val folderTone = toneFromName(state.folder?.tone ?: effectivePreview?.tone)
+  // Entrando in Storia l'app diventa del colore di Storia fin dal fotogramma 1 (senza flash viola).
+  // Una cartella di Registrazioni non e' una materia: resta dell'accento dell'app.
+  val subject = state.folder?.takeUnless { state.personal }?.asSubject() ?: effectivePreview?.asSubject()
+  ReportSubject(subject)
 
   val selectedRows = state.notes.filter { it.note.id in selected }
   // Quelle che un altro dispositivo sta gia' trascrivendo non contano: «Trascrivi» le salterebbe.
@@ -213,7 +219,7 @@ private fun FolderScreen(
   val folderComputerAction = state.folder?.let { computerOnly.folderAction(it.id, it.name) }
 
   FluidScreen(
-    title = state.folder?.name ?: stringResource(R.string.folder_loading),
+    title = state.folder?.name ?: effectivePreview?.name ?: if (state.loading) "" else stringResource(R.string.folder_loading),
     subtitle = if (selecting) null else state.path.dropLast(1).joinToString(" / ") { it.name }.takeIf { it.isNotEmpty() },
     onBack = onBack,
     // Il fondale prende il colore della cartella: la pagina e la sua tessera si somigliano.
@@ -368,7 +374,10 @@ private fun FolderScreen(
               title = row.folder.name,
               subtitle = computerOnly.folderSubtitle(row.folder.id, folderSubtitle(row)),
               tone = toneFromName(row.folder.tone),
-              onClick = { onOpenFolder(row.folder.id) },
+              onClick = {
+                NavPreviewCache.putFolder(row.folder, personal = state.personal)
+                onOpenFolder(row.folder.id)
+              },
               contextActions = {
                 listOf(
                   FluidContextAction(label = renameLabel) { renaming = row },
@@ -401,7 +410,10 @@ private fun FolderScreen(
               eyebrow = if (row.note.pinned) stringResource(R.string.note_pinned) else null,
               meta = Formats.relativeDate(row.note.updatedAt),
               badge = noteBadge(state.toTranscribe(row), state.elsewhere[row.note.id], state.jobs[row.note.id]),
-              onClick = { onOpenNote(row.note.id) },
+              onClick = {
+                NavPreviewCache.putNote(row.note, state.folder, personal = state.personal)
+                onOpenNote(row.note.id)
+              },
               contextActions = {
                 listOf(
                   FluidContextAction(label = if (row.note.pinned) unpinLabel else pinLabel) {

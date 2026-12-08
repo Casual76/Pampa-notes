@@ -98,6 +98,7 @@ import dev.pampa.pampanotes.ui.aria.PampaAriaPages
 import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
 import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
 import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.asSubject
 import dev.pampa.pampanotes.ui.common.rememberOnceOpened
@@ -202,8 +203,10 @@ fun NoteRoute(
       ),
     )
   }
+  val preview = remember(viewModel.noteId) { NavPreviewCache.note(viewModel.noteId) }
   NoteScreen(
     state = state,
+    preview = preview,
     ariaSession = viewModel.aria,
     initialTab = tabFromRoute(initialTab),
     onBack = onBack,
@@ -259,8 +262,9 @@ private fun tabFromRoute(value: String?): NoteTab = when (value) {
 }
 
 @Composable
-private fun NoteScreen(
+internal fun NoteScreen(
   state: NoteUiState,
+  preview: NavPreviewCache.NotePreview? = null,
   ariaSession: AskAriaSession,
   initialTab: NoteTab,
   onBack: () -> Unit,
@@ -282,15 +286,17 @@ private fun NoteScreen(
   onRecordVoice: () -> Unit = {},
   onRederiveHandwriting: () -> Unit,
   onRepairRecordings: () -> Unit,
+  computerOnlyOverride: dev.pampa.pampanotes.ui.common.ComputerOnlyControls? = null,
+  pullOverride: dev.pampa.pampanotes.ui.common.PullToSync? = null,
 ) {
   var tab by rememberSaveable { mutableStateOf(initialTab) }
   var confirmingDelete by remember { mutableStateOf(false) }
   var exporting by remember { mutableStateOf(false) }
   var sharing by remember { mutableStateOf(false) }
   var showingStats by remember { mutableStateOf(false) }
-  val computerOnly = rememberComputerOnly()
+  val computerOnly = computerOnlyOverride ?: rememberComputerOnly()
   // Tirando giu' la nota si sincronizza: la trascrizione fatta sull'altro dispositivo arriva adesso.
-  val pull = rememberPullToSync()
+  val pull = pullOverride ?: rememberPullToSync()
   // La selezione delle sessioni: barra dichiarata 4.0 con «Seleziona tutto» e capsula in basso.
   // Le sessioni con trascrizione in corso (qui o altrove) non sono selezionabili ne' con tocco ne'
   // con «Seleziona tutto» (stessa regola della lista righe in `sessionSelection`).
@@ -315,8 +321,9 @@ private fun NoteScreen(
     pendingSessionIds = null
     selection.exit()
   }
-  // La nota e' della sua materia: l'app prende quel colore.
-  ReportSubject(state.folder?.asSubject())
+  val effectivePreview = preview?.takeIf { state.loading && state.note == null && !state.personal }
+  // La nota e' della sua materia: l'app prende quel colore gia' dal primo fotogramma.
+  ReportSubject(state.folder?.takeUnless { state.personal }?.asSubject() ?: effectivePreview?.folder?.asSubject())
 
   val tabText = stringResource(R.string.note_tab_text)
   val tabAudio = stringResource(R.string.note_tab_audio)
@@ -368,8 +375,8 @@ private fun NoteScreen(
   val noteComputerAction = state.note?.let { note -> computerOnly.noteAction(note.id, note.folderId, note.title) }
 
   FluidScreen(
-    title = state.note?.title ?: stringResource(R.string.note_loading),
-    subtitle = if (selecting) null else state.folderPath.takeIf { it.isNotBlank() },
+    title = state.note?.title ?: effectivePreview?.title ?: if (state.loading) "" else stringResource(R.string.note_loading),
+    subtitle = if (selecting) null else state.folderPath.takeIf { it.isNotBlank() } ?: effectivePreview?.folder?.name,
     onBack = onBack,
     // Primary, cioe' la materia: il fondale della nota e' dello stesso colore della sua tessera.
     ambient = FluidAmbient(tone = FluidHeroTone.Primary),
@@ -653,6 +660,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
   onEdit: () -> Unit,
   onOpenPage: (SourceEntity) -> Unit,
 ) {
+  // Mentre la nota carica da Room non mostriamo un falso stato vuoto («Nota vuota»).
+  if (state.loading && state.note == null) return
   val body = state.note?.body.orEmpty()
   if (body.isBlank() && state.handwriting.isEmpty()) {
     item {
@@ -708,6 +717,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
   onOpenSession: (String) -> Unit,
   onRetranscribe: (String) -> Unit,
 ) {
+  if (state.loading && state.note == null) return
   if (state.sessions.isEmpty()) {
     item {
       FluidEmptyState(
@@ -961,6 +971,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
   onNewSketch: () -> Unit,
   onOpenSource: (SourceEntity) -> Unit,
 ) {
+  if (state.loading && state.note == null) return
   if (state.sources.isEmpty()) {
     item {
       FluidEmptyState(

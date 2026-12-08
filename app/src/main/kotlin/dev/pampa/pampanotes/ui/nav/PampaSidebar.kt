@@ -23,6 +23,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Home
 import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.folderAccent
 import dev.pampa.pampanotes.ui.common.folderIconOf
 import dev.pampa.pampanotes.ui.common.toneFromName
@@ -93,7 +94,10 @@ fun PampaSidebar(
         icon = folderIconOf(row.folder.icon),
         tint = folderAccent(toneFromName(row.folder.tone)),
         detail = row.noteCount.takeIf { it > 0 }?.toString(),
-        onClick = { onFolder(row.folder.id) },
+        onClick = {
+          NavPreviewCache.putFolder(row.folder, personal = false)
+          onFolder(row.folder.id)
+        },
       )
     }
     item {

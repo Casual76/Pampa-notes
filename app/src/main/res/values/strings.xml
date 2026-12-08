@@ -360,7 +360,10 @@
     <item quantity="one">nota raccolta</item>
     <item quantity="other">note raccolte</item>
   </plurals>
-  <string name="home_hero_description">Pronte da dare a un assistente come fonti.</string>
+  <plurals name="home_hero_description">
+    <item quantity="one">Pronta da dare a un assistente come fonte.</item>
+    <item quantity="other">Pronte da dare a un assistente come fonti.</item>
+  </plurals>
   <string name="home_metric_folders">Materie</string>
   <string name="home_metric_jobs">In corso</string>
   <string name="home_metric_hours">Di lezione</string>
@@ -1388,7 +1391,7 @@
   <!-- compOnly -->
   <string name="computer_only_on">Solo sul computer</string>
   <string name="computer_only_off">Tieni anche qui</string>
-  <string name="computer_only_unavailable">Solo sul computer · serve un computer collegato</string>
+  <string name="computer_only_unavailable">Solo sul PC (non collegato)</string>
   <string name="computer_only_inherited">Sul computer con la cartella</string>
   <string name="computer_only_marker">sul computer</string>
   <string name="computer_only_confirm_title">Solo sul computer: «%1$s»</string>

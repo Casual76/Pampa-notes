@@ -84,7 +84,10 @@
     <string name="cloud_error_key_changed">The service key changed. Retry to use the current key.</string>
     <string name="cloud_preflight_title">Before uploading to the cloud</string>
     <string name="cloud_preflight_batch">%1$d transcriptions · combined prediction: %2$s</string>
-    <string name="cloud_preflight_duration">%1$s · %2$d minutes of audio</string>
+    <plurals name="cloud_preflight_duration">
+        <item quantity="one">%1$s · %2$d minute of audio</item>
+        <item quantity="other">%1$s · %2$d minutes of audio</item>
+    </plurals>
     <string name="cloud_preflight_unknown_duration">%1$s · duration unavailable</string>
     <string name="cloud_preflight_estimate">Predicted cost: %1$s – %2$s</string>
     <string name="cloud_preflight_user_estimate">Your estimate: %1$s; the actual charge may differ.</string>

@@ -1,13 +1,9 @@
 package dev.pampa.pampanotes.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.EngineSettings
-import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.theme.AccentPoles
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
@@ -61,26 +57,13 @@ fun PampaTheme(
   content: @Composable () -> Unit,
 ) {
   val target = if (settings.accentMode == AccentMode.BRAND && subject != null) subjectAccent(subject.tone) else PampaNotesBrand
+  // Cambio secco senza interpolazione frame-by-frame sul tema radice: durante le transizioni fra
+  // materia e Home un `animateColorAsState` in radice ricomponeva l'intero albero 40 volte di fila
+  // (burst UI thread) e lasciava Home tinta del colore della materia in uscita per ~360 ms.
   FluidTheme(
     settings = settings,
-    brand = rememberAnimatedAccent(target, reducedMotion = settings.reducedMotion),
+    brand = target,
     presets = pampaAccentPresets,
     content = content,
   )
-}
-
-/**
- * L'accento che si muove da un colore all'altro invece di scattare.
- *
- * Il passaggio da una materia all'altra sul tablet non ha una transizione di rotta — la barra
- * laterale cambia solo il pannello di fianco — quindi l'accento si anima da solo, e con lui tutta
- * la scala che l'engine ne deriva. I poli invece scattano: influiscono solo su secondary e
- * tertiary, e un'interpolazione fra due sistemi di poli non e' un colore in mezzo, e' rumore.
- */
-@Composable
-private fun rememberAnimatedAccent(target: AccentPreset, reducedMotion: Boolean): AccentPreset {
-  val spec = if (reducedMotion) snap<Color>() else FluidMotion.color(FluidMotion.DurationExpand)
-  val light by animateColorAsState(target.light, spec, label = "pampaAccentLight")
-  val dark by animateColorAsState(target.dark, spec, label = "pampaAccentDark")
-  return target.copy(light = light, dark = dark)
 }

@@ -63,6 +63,7 @@ import dev.pampa.pampanotes.core.stats.lessonMs
 import dev.pampa.pampanotes.ui.common.Formats
 import dev.pampa.pampanotes.ui.common.HolesOfferCard
 import dev.pampa.pampanotes.ui.common.HolesOfferViewModel
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.TailscaleReminderCard
 import dev.pampa.pampanotes.ui.common.TailscaleReminderViewModel
 import dev.pampa.pampanotes.ui.common.folderIconOf
@@ -234,7 +235,7 @@ fun HomeRoute(
         eyebrow = stringResource(R.string.home_hero_eyebrow),
         value = state.noteCount.toString(),
         title = pluralStringResource(R.plurals.home_hero_notes, state.noteCount, state.noteCount),
-        description = funDescription(state.stats),
+        description = funDescription(state.stats, state.noteCount),
         icon = FluidIcons.AutoAwesome,
         metrics = buildList {
           add(
@@ -448,7 +449,13 @@ private fun NoteGroup(
             )
           }
         },
-        onClick = { if (selection.active) selection.toggle(note.id) else onOpenNote(note.id) },
+        onClick = {
+          if (selection.active) selection.toggle(note.id)
+          else {
+            NavPreviewCache.putNote(note, recent.folder, personal = false)
+            onOpenNote(note.id)
+          }
+        },
         contextActions = if (selection.active) null else ({ contextActions(recent) }),
       )
     }
@@ -537,7 +544,7 @@ private fun ResumeRow(
  * bollettino. Quando non c'e' ancora niente da dire, resta la frase di sempre.
  */
 @Composable
-private fun funDescription(stats: HomeStats): String {
+private fun funDescription(stats: HomeStats, noteCount: Int): String {
   val sentences = buildList {
     if (stats.words >= 3_000) {
       val comparison = if (stats.words >= 90_000) {
@@ -554,7 +561,9 @@ private fun funDescription(stats: HomeStats): String {
     }
     if (size < 2 && stats.lessonDays >= 2) add(stringResource(R.string.home_fun_days, stats.lessonDays))
   }
-  return sentences.take(2).joinToString(" ").ifEmpty { stringResource(R.string.home_hero_description) }
+  return sentences.take(2).joinToString(" ").ifEmpty {
+    pluralStringResource(R.plurals.home_hero_description, noteCount)
+  }
 }
 
 /** Una tessera della sezione «Le tue trascrizioni», gia' scritta. */

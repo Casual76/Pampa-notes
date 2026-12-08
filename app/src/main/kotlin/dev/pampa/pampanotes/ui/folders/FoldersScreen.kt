@@ -2,9 +2,11 @@ package dev.pampa.pampanotes.ui.folders
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -20,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,6 +34,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidVividCard
 import dev.antigravity.fluidengine.ui.fluid.FluidVividEffect
 import dev.antigravity.fluidengine.ui.fluid.fluidGridColumns
@@ -46,6 +50,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.db.FolderRow
 import dev.pampa.pampanotes.ui.common.FolderEditorSheet
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
@@ -100,11 +105,16 @@ fun FoldersRoute(
   var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
   var exitSelectionAfterExport by remember { mutableStateOf(false) }
 
-  // Le colonne dalla misura reale della colonna di contenuto (`FluidScreenMetrics` + `fluidGridItems`).
+  // Le colonne dalla misura reale della colonna di contenuto (`FluidScreenMetrics` + `fluidGridItems`),
+  // con stima sincrona al primo frame da `BoxWithConstraints` per evitare il flash a 1 colonna.
   val metrics = rememberFluidScreenMetrics()
-  val columns = fluidGridColumns(metrics.contentWidth)
 
-  FluidScreen(
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val initialWidth = (maxWidth - 32.dp).coerceAtMost(FluidScreenDefaults.ContentMaxWidth).coerceAtLeast(0.dp)
+    val effectiveWidth = if (metrics.contentWidth != Dp.Unspecified) metrics.contentWidth else initialWidth
+    val columns = fluidGridColumns(effectiveWidth)
+
+    FluidScreen(
     title = stringResource(R.string.folders_title),
     subtitle = if (selecting) null else stringResource(R.string.folders_subtitle),
     ambient = FluidAmbient(tone = FluidHeroTone.Primary),
@@ -184,7 +194,13 @@ fun FoldersRoute(
           onComputer = if (computerOnly.folderMarked(row.folder.id)) computerOnly.marker else null,
           modifier = Modifier.fillMaxWidth(),
           selected = if (selecting) row.folder.id in selection else null,
-          onClick = { if (selecting) selection.toggle(row.folder.id) else onOpenFolder(row.folder.id) },
+          onClick = {
+            if (selecting) selection.toggle(row.folder.id)
+            else {
+              NavPreviewCache.putFolder(row.folder, personal = false)
+              onOpenFolder(row.folder.id)
+            }
+          },
           contextActions = if (selecting) null else ({
             listOf(
               FluidContextAction(label = editLabel) { editing = FolderEdit.Existing(row) },
@@ -204,6 +220,7 @@ fun FoldersRoute(
         )
       }
     }
+  }
   }
 
   movingToRecordings?.let { row ->

@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.ui.cloudcost
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -84,9 +85,12 @@ fun CloudPreflightSummary(state: CloudPreflightUiState) {
   if (state.cloudItems.size > 1) FluidSectionFootnote(text = stringResource(R.string.cloud_preflight_batch,
     state.cloudItems.size, state.predictedMaxUsd?.let { usd(it) } ?: stringResource(R.string.cloud_preflight_unknown)))
   state.cloudItems.take(3).forEach { item ->
-    FluidSectionFootnote(text = if (item.durationMs > 0)
-      stringResource(R.string.cloud_preflight_duration, item.model, (item.durationMs + 59_999) / 60_000)
-      else stringResource(R.string.cloud_preflight_unknown_duration, item.model))
+    FluidSectionFootnote(text = if (item.durationMs > 0) {
+      val mins = ((item.durationMs + 59_999) / 60_000).toInt().coerceAtLeast(1)
+      pluralStringResource(R.plurals.cloud_preflight_duration, mins, item.model, mins)
+    } else {
+      stringResource(R.string.cloud_preflight_unknown_duration, item.model)
+    })
     val estimate = item.estimate
     FluidSectionFootnote(text = when {
       estimate.userEstimated -> stringResource(R.string.cloud_preflight_user_estimate, usd(estimate.maxUsd))

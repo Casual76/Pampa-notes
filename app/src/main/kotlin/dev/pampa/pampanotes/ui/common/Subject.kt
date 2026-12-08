@@ -8,7 +8,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import dev.antigravity.fluidengine.ui.fluid.FluidPaneRole
@@ -50,8 +52,17 @@ class SubjectRegistry {
 
   private val entries = mutableStateListOf<Entry>()
 
+  /**
+   * Vero solo quando la rotta attiva in primo piano puo' esporre un colore materia
+   * (cartella scolastica, nota, sessione, editor, visore). Tornando su Home o su una scheda
+   * senza materia, il flag diventa subito falso al fotogramma 1 cosi' la pagina in ingresso non
+   * eredita il colore della materia che sta uscendo.
+   */
+  var routeAllowsSubject: Boolean by mutableStateOf(true)
+
   val current: SubjectIdentity? by derivedStateOf {
-    (entries.lastOrNull { it.role == FluidPaneRole.Detail } ?: entries.lastOrNull())?.subject
+    if (!routeAllowsSubject) null
+    else (entries.lastOrNull { it.role == FluidPaneRole.Detail } ?: entries.lastOrNull())?.subject
   }
 
   fun register(key: Any, role: FluidPaneRole?, subject: SubjectIdentity) {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.focus.focusProperties
@@ -48,6 +51,14 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
+import androidx.compose.ui.unit.sp
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
@@ -109,6 +120,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.work.NotificationPermissionGate
 import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.LocalSubjectRegistry
+import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.SubjectRegistry
 import dev.pampa.pampanotes.ui.importing.ImportRequest
 import dev.pampa.pampanotes.ui.ink.InkAnnotationOverlay
@@ -208,6 +220,9 @@ fun MainApp(
                     true -> {
                       val importRunning by viewModel.isImportRunning.collectAsStateWithLifecycle()
                       val recordingsLocked by viewModel.recordingsLocked.collectAsStateWithLifecycle()
+                      LaunchedEffect(recordingsLocked) {
+                        if (recordingsLocked) NavPreviewCache.clear()
+                      }
                       AppShell(
                         chromeController = chromeController,
                         incomingIntents = incomingIntents,
@@ -383,7 +398,8 @@ internal fun AppShell(
   val listPages = rememberFluidPageHostState()
   val scrollToTop = remember { FluidScrollToTopBus() }
   // La materia che le schermate hanno dichiarato: da' il colore al fondale della finestra.
-  val subject = LocalSubjectRegistry.current?.current
+  val subjectRegistry = LocalSubjectRegistry.current
+  val subject = subjectRegistry?.current
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     // Cosa c'e' aperto nel dettaglio: e' quello che decide se accanto alla barra laterale sta
@@ -408,7 +424,8 @@ internal fun AppShell(
     if (!holdPanes) heldLayout.value = liveLayout
     val layout = if (holdPanes) heldLayout.value else liveLayout
     val splits = rememberUpdatedState(layout.splits)
-    val pageColor = if (layout.panes.size > 1) Color.Transparent else MaterialTheme.colorScheme.background
+    val sharedAmbient = layout.panes.size > 1 || layout.showRail
+    val pageColor = if (sharedAmbient) Color.Transparent else MaterialTheme.colorScheme.background
     // Allegato salvato da aprire solo dopo la chiusura dell'overlay e il rimontaggio di `liveLayout`
     // (garantisce che `detailNav` abbia gia' montato il proprio grafo dopo un passaggio compatto→largo).
     var pendingSavedAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -550,6 +567,12 @@ internal fun AppShell(
 
     val listEntry by listNav.currentBackStackEntryAsState()
     val listRoute = listEntry?.destination?.route?.substringBefore("?")
+    val detailRoute = detailEntry?.destination?.route?.substringBefore("?")
+    val frontRoute = if (detailOpen) detailRoute else listRoute
+    val routeAllowsSubject = frontRoute.allowsSubjectAccent()
+    SideEffect {
+      subjectRegistry?.routeAllowsSubject = routeAllowsSubject
+    }
     val selectedFolderId = listEntry?.takeIf { it.destination.route == Routes.FOLDER }?.arguments?.getString("folderId")
     // La pillola in basso solo dove non c'e' altra chrome: col rail o con la barra laterale
     // sarebbe la stessa cosa detta due volte.
@@ -595,27 +618,36 @@ internal fun AppShell(
         pages = listPages,
         chromeController = chromeController,
         scrollToTop = scrollToTop,
-        onSelect = { item -> actions.switchTopLevel(item.route) },
+        onSelect = { item ->
+          subjectRegistry?.routeAllowsSubject = item.route.allowsSubjectAccent()
+          actions.switchTopLevel(item.route)
+        },
         onReselect = { scrollToTop.request() },
       ) { backdrop ->
-        // Un fondale solo sotto tutta la finestra quando i pannelli sono piu' di uno, del colore
-        // della materia in cui ci si trova. Senza, ogni pannello dipinge il suo e l'app si legge
-        // come tre telefoni appoggiati uno accanto all'altro.
-        FluidAmbientSurface(ambient = if (layout.panes.size > 1) windowAmbient(subject) else null) {
+        // Un fondale solo sotto tutta la finestra quando sono visibili piu' pannelli oppure il
+        // rail laterale: elimina la cucitura verticale fra la colonna del rail e il contenuto.
+        FluidAmbientSurface(ambient = if (sharedAmbient) windowAmbient(subject) else null) {
         FluidPaneScaffold(
           layout = layout,
           rail = {
-            Box(modifier = Modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+            BoxWithConstraints(modifier = Modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+              val insets = WindowInsets.systemBars.asPaddingValues()
+              val availableRailHeight = (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding())
+                .coerceAtLeast(FluidTabBarDefaults.Height)
+              val railHeight = rememberTabRailHeight(tabItems, availableRailHeight)
               FluidTabRail(
                 items = tabItems,
                 selectedRoute = listRoute,
-                onSelect = { item -> actions.switchTopLevel(item.route) },
+                onSelect = { item ->
+                  subjectRegistry?.routeAllowsSubject = item.route.allowsSubjectAccent()
+                  actions.switchTopLevel(item.route)
+                },
                 onReselect = { scrollToTop.request() },
                 backdrop = backdrop,
                 modifier = Modifier
                   .windowInsetsPadding(WindowInsets.systemBars)
                   .padding(horizontal = FluidTabBarDefaults.HorizontalMargin)
-                  .height(FluidTabBarDefaults.Height * tabItems.size),
+                  .height(railHeight),
               )
             }
           },
@@ -624,12 +656,30 @@ internal fun AppShell(
               selectedRoute = listRoute,
               selectedFolderId = selectedFolderId,
               backdrop = backdrop,
-              onHome = { actions.switchTopLevel(Routes.HOME) },
-              onFolder = actions::showFolder,
-              onAllFolders = { actions.switchTopLevel(Routes.FOLDERS) },
-              onRecordings = { actions.switchTopLevel(Routes.RECORDINGS) },
-              onSearch = actions::openSearch,
-              onMore = { actions.switchTopLevel(Routes.MORE) },
+              onHome = {
+                subjectRegistry?.routeAllowsSubject = false
+                actions.switchTopLevel(Routes.HOME)
+              },
+              onFolder = { folderId ->
+                subjectRegistry?.routeAllowsSubject = true
+                actions.showFolder(folderId)
+              },
+              onAllFolders = {
+                subjectRegistry?.routeAllowsSubject = false
+                actions.switchTopLevel(Routes.FOLDERS)
+              },
+              onRecordings = {
+                subjectRegistry?.routeAllowsSubject = false
+                actions.switchTopLevel(Routes.RECORDINGS)
+              },
+              onSearch = {
+                subjectRegistry?.routeAllowsSubject = false
+                actions.openSearch()
+              },
+              onMore = {
+                subjectRegistry?.routeAllowsSubject = false
+                actions.switchTopLevel(Routes.MORE)
+              },
             )
           },
           list = {
@@ -766,6 +816,66 @@ private fun windowAmbient(subject: dev.pampa.pampanotes.ui.common.SubjectIdentit
   FluidAmbient(
     tone = subject?.let { ambientToneOf(it.tone) } ?: FluidHeroTone.PrimaryToSecondary,
   )
+
+/** Solo le destinazioni legate a una materia scolastica possono tingere il tema dell'app. */
+private fun String?.allowsSubjectAccent(): Boolean {
+  val base = this?.substringBefore("?") ?: return false
+  return base == Routes.FOLDER ||
+    base == Routes.NOTE ||
+    base == Routes.SESSION ||
+    base == Routes.EDITOR ||
+    base == Routes.SOURCE_VIEWER
+}
+
+/**
+ * Altezza della capsula `FluidTabRail`: al 100% coincide con `Height * items.size` (256 dp),
+ * mentre con testo grande (fino al 200%) cresce per contenere tutte le etichette senza tagliare
+ * l'ultima voce («Altro»), restando comunque dentro lo spazio verticale disponibile.
+ */
+@Composable
+private fun rememberTabRailHeight(items: List<FluidTabItem>, maxAvailableHeight: Dp): Dp {
+  if (items.isEmpty()) return 0.dp
+  val density = LocalDensity.current
+  val measurer = rememberTextMeasurer(cacheSize = items.size)
+  val baseLabelStyle = MaterialTheme.typography.labelSmall.copy(
+    fontWeight = FontWeight.Medium,
+    textAlign = TextAlign.Center,
+  )
+  val labelWidthPx = with(density) { (FluidTabBarDefaults.RailWidth - 8.dp).roundToPx().coerceAtLeast(1) }
+  val labels = items.map { it.label }
+  val itemHeight = remember(labels, baseLabelStyle, labelWidthPx, density) {
+    val fittedStyle = if (density.fontScale > 1f && baseLabelStyle.fontSize.type == TextUnitType.Sp) {
+      val floor = baseLabelStyle.fontSize.value / density.fontScale
+      val words = labels.flatMap { it.split(Regex("\\s+")).filter(String::isNotEmpty) }
+      var sizeSp = baseLabelStyle.fontSize.value
+      repeat(4) {
+        val widest = words.maxOfOrNull { word ->
+          measurer.measure(word, baseLabelStyle.copy(fontSize = sizeSp.sp), softWrap = false, maxLines = 1).size.width.toFloat()
+        } ?: 0f
+        if (widest <= labelWidthPx || sizeSp <= floor) return@repeat
+        sizeSp = maxOf(floor, sizeSp * labelWidthPx / widest * 0.99f)
+      }
+      val ratio = sizeSp / baseLabelStyle.fontSize.value
+      val lineHeight = if (baseLabelStyle.lineHeight.type == TextUnitType.Sp) {
+        TextUnit(baseLabelStyle.lineHeight.value * ratio, TextUnitType.Sp)
+      } else {
+        baseLabelStyle.lineHeight
+      }
+      baseLabelStyle.copy(fontSize = sizeSp.sp, lineHeight = lineHeight)
+    } else {
+      baseLabelStyle
+    }
+    with(density) {
+      val maxLabelHeightPx = labels.maxOf { label ->
+        measurer.measure(label, fittedStyle, constraints = Constraints(maxWidth = labelWidthPx)).size.height
+      }
+      // Stessa formula di `FluidTabRailBody`: icona 24 dp + gap 2 dp + inset 6 dp × 2.
+      val faceHeightPx = maxLabelHeightPx + FluidTabBarDefaults.RailIconSize.roundToPx() + 2.dp.roundToPx()
+      maxOf(FluidTabBarDefaults.Height.roundToPx(), faceHeightPx + 12.dp.roundToPx()).toDp()
+    }
+  }
+  return (itemHeight * items.size).coerceAtMost(maxAvailableHeight)
+}
 
 /** Il dettaglio quando non c'e' niente di aperto: una pagina calma, non una pagina vuota. */
 @Composable

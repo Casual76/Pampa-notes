@@ -129,7 +129,7 @@ class NoteViewModel @Inject constructor(
   val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
     dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
 
-  private val noteId: String = savedStateHandle.get<String>("noteId").orEmpty()
+  val noteId: String = savedStateHandle.get<String>("noteId").orEmpty()
   private val folderPath = MutableStateFlow("")
   private val missingSources = MutableStateFlow<Set<String>>(emptySet())
   private val missingParts = MutableStateFlow<Set<String>>(emptySet())

@@ -84,7 +84,10 @@
     <string name="cloud_error_key_changed">La chiave del servizio è cambiata. Riprova per usare la chiave attuale.</string>
     <string name="cloud_preflight_title">Prima di inviare al cloud</string>
     <string name="cloud_preflight_batch">%1$d trascrizioni · previsione complessiva: %2$s</string>
-    <string name="cloud_preflight_duration">%1$s · %2$d minuti di audio</string>
+    <plurals name="cloud_preflight_duration">
+        <item quantity="one">%1$s · %2$d minuto di audio</item>
+        <item quantity="other">%1$s · %2$d minuti di audio</item>
+    </plurals>
     <string name="cloud_preflight_unknown_duration">%1$s · durata non disponibile</string>
     <string name="cloud_preflight_estimate">Costo previsto: %1$s – %2$s</string>
     <string name="cloud_preflight_user_estimate">Tua stima: %1$s; il costo effettivo può essere diverso.</string>

@@ -352,7 +352,10 @@
     <item quantity="one">note collected</item>
     <item quantity="other">notes collected</item>
   </plurals>
-  <string name="home_hero_description">Ready to hand to an assistant as sources.</string>
+  <plurals name="home_hero_description">
+    <item quantity="one">Ready to hand to an assistant as a source.</item>
+    <item quantity="other">Ready to hand to an assistant as sources.</item>
+  </plurals>
   <string name="home_metric_folders">Subjects</string>
   <string name="home_metric_jobs">Running</string>
   <string name="home_metric_hours">Of lessons</string>
@@ -1353,7 +1356,7 @@
   <!-- compOnly -->
   <string name="computer_only_on">Computer only</string>
   <string name="computer_only_off">Keep here too</string>
-  <string name="computer_only_unavailable">Computer only · needs a connected computer</string>
+  <string name="computer_only_unavailable">Computer only (not linked)</string>
   <string name="computer_only_inherited">On the computer with its folder</string>
   <string name="computer_only_marker">on computer</string>
   <string name="computer_only_confirm_title">Computer only: “%1$s”</string>
