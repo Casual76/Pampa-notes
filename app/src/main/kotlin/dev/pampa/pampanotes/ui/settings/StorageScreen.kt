@@ -24,6 +24,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidChartEntry
 import dev.antigravity.fluidengine.ui.fluid.FluidDonutChart
+import dev.antigravity.fluidengine.ui.fluid.fluidIdentityColor
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
@@ -304,6 +305,7 @@ private fun LazyListScope.whereSection(state: StorageUiState) {
     placeGroup(
       title = stringResource(R.string.storage_audio),
       detail = stringResource(R.string.storage_kind_recordings_detail),
+      emptyLabel = stringResource(R.string.storage_kind_empty_recordings),
       summary = locations.recordings,
       countLabel = { pluralStringResource(R.plurals.export_recordings, it, it) },
       state = state,
@@ -313,6 +315,7 @@ private fun LazyListScope.whereSection(state: StorageUiState) {
     placeGroup(
       title = stringResource(R.string.storage_kind_originals),
       detail = stringResource(R.string.storage_kind_originals_detail),
+      emptyLabel = stringResource(R.string.storage_kind_empty),
       summary = locations.originals,
       countLabel = { pluralStringResource(R.plurals.storage_archive_files, it, it) },
       state = state,
@@ -345,6 +348,7 @@ private fun verdict(state: StorageUiState, locations: FileLocations): Verdict? {
 private fun placeGroup(
   title: String,
   detail: String,
+  emptyLabel: String,
   summary: PlaceSummary,
   countLabel: @Composable (Int) -> String,
   state: StorageUiState,
@@ -353,7 +357,7 @@ private fun placeGroup(
   FluidListGroup {
     FluidListRow(
       title = title,
-      subtitle = if (total.count == 0) stringResource(R.string.storage_kind_empty) else detail,
+      subtitle = if (total.count == 0) emptyLabel else detail,
       meta = if (total.count == 0) null else countAndSize(countLabel(total.count), total.bytes),
     )
     summary.nonEmpty.forEach { place ->
@@ -733,6 +737,10 @@ object StorageTags {
   const val FREE = "storage-free"
 }
 
+internal const val STORAGE_SLICE_AUDIO = 9   // Viola
+internal const val STORAGE_SLICE_SOURCES = 5 // Verde acqua
+internal const val STORAGE_SLICE_OTHER = 7   // Blu
+
 /**
  * Wave B · Lo spazio in un colpo d'occhio: la ciambella dell'engine (`FluidDonutChart`) con le tre fette vere —
  * registrazioni, originali, il resto — e il totale nel foro; sotto, **un solo tasto** «Libera X», quando c'e' qualcosa
@@ -750,10 +758,12 @@ internal fun StorageOverview(state: StorageUiState, onFree: () -> Unit) {
   val audioLabel = stringResource(R.string.storage_audio)
   val sourcesLabel = stringResource(R.string.storage_sources)
   val otherLabel = stringResource(R.string.storage_other)
+  // Tre tinte distinte e provate per contrasto (`FluidIdentityColors`: viola, verde acqua, blu),
+  // indipendenti dal preset d'accento dell'app (su Ambra `primary == tertiary` colliderebbero).
   val entries = listOf(
-    FluidChartEntry(audioLabel, breakdown.audioBytes.toFloat()),
-    FluidChartEntry(sourcesLabel, breakdown.sourceBytes.toFloat()),
-    FluidChartEntry(otherLabel, breakdown.otherBytes.toFloat()),
+    FluidChartEntry(audioLabel, breakdown.audioBytes.toFloat(), color = fluidIdentityColor(STORAGE_SLICE_AUDIO)),
+    FluidChartEntry(sourcesLabel, breakdown.sourceBytes.toFloat(), color = fluidIdentityColor(STORAGE_SLICE_SOURCES)),
+    FluidChartEntry(otherLabel, breakdown.otherBytes.toFloat(), color = fluidIdentityColor(STORAGE_SLICE_OTHER)),
   )
   val freeable = freeableBytes(usage)
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

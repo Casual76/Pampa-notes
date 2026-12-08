@@ -218,7 +218,7 @@
   <string name="share_title">Condividi con un link</string>
   <string name="share_intro">Chi apre il link vede gli appunti e la trascrizione, e ascolta l\'audio con le parole che si accendono mentre vengono dette. Niente da installare, nessun account.</string>
   <string name="share_not_configured_title">Serve l\'indice in cloud</string>
-  <string name="share_not_configured_detail">Il link vive nel servizio di sincronizzazione: configuralo in Impostazioni → Sincronizzazione.</string>
+  <string name="share_not_configured_detail">Il link vive nel servizio di sincronizzazione: configuralo in Altro → Sincronizzazione.</string>
   <string name="share_text_row">Appunti e trascrizione</string>
   <string name="share_text_detail">Dall\'indice in cloud, sempre aggiornati</string>
   <string name="share_audio_row">Audio da caricare</string>
@@ -907,15 +907,15 @@
   <string name="settings_section_guests">Ospiti del computer</string>
   <string name="settings_section_guests_detail">Chi può trascrivere col tuo PC oltre a te</string>
   <string name="guests_intro">Un amico può trascrivere con il tuo computer di casa, con un codice suo che puoi revocare. Tu passi sempre davanti.</string>
-  <string name="guests_needs_sync">Gli ospiti vivono nel servizio di sincronizzazione: configuralo in Impostazioni → Sincronizzazione.</string>
+  <string name="guests_needs_sync">Gli ospiti vivono nel servizio di sincronizzazione: configuralo in Altro → Sincronizzazione.</string>
   <string name="guests_no_computer_title">Nessun computer da prestare</string>
-  <string name="guests_no_computer_detail">Collega il computer di casa in Impostazioni → Servizi: è quello che l\u2019ospite userà.</string>
+  <string name="guests_no_computer_detail">Collega il computer di casa in Altro → Computer di casa: è quello che l\u2019ospite userà.</string>
   <string name="guests_new_header">Nuovo ospite</string>
   <string name="guests_new_name">Nome</string>
   <string name="guests_new_name_hint">Marco, Giulia…</string>
   <string name="guests_new_create">Crea l\u2019invito</string>
   <string name="guests_invite_title">Invito per %1$s</string>
-  <string name="guests_invite_text">Puoi trascrivere le lezioni con il computer di %1$s.\n\n1) Installa Tailscale e accetta l\u2019invito alla sua rete.\n2) Installa Pampa Notes.\n3) Apri Impostazioni → Servizi → Computer di casa e scrivi:\n   indirizzo: %2$s\n   codice: %3$s\n\nOppure incolla questo link nella barra del browser: %4$s</string>
+  <string name="guests_invite_text">Puoi trascrivere le lezioni con il computer di %1$s.\n\n1) Installa Tailscale e accetta l\u2019invito alla sua rete.\n2) Installa Pampa Notes.\n3) Apri Altro → Computer di casa e scrivi:\n   indirizzo: %2$s\n   codice: %3$s\n\nOppure incolla questo link nella barra del browser: %4$s</string>
   <string name="guests_invite_owner_fallback">un amico</string>
   <string name="guests_invite_send">Manda l\u2019invito</string>
   <string name="guests_invite_once">Il codice si vede solo adesso: se lo perde, revoca l\u2019ospite e creane uno nuovo.</string>
@@ -1063,7 +1063,7 @@
   <string name="storage_archive_unmetered">Solo su Wi-Fi</string>
   <string name="storage_archive_now">Archivia adesso</string>
   <string name="storage_archive_running">%1$d di %2$d · %3$s</string>
-  <string name="storage_archive_no_endpoint">Serve il computer di casa: si collega in Servizi.</string>
+  <string name="storage_archive_no_endpoint">Serve il computer di casa: si collega in Altro → Computer di casa.</string>
   <string name="storage_archive_result">%1$d caricati, %2$d già presenti, %3$d non riusciti</string>
   <string name="storage_archive_result_error">Ultimo errore: %1$s</string>
   <string name="storage_evict_confirm_title">Togliere dal dispositivo?</string>
@@ -1123,7 +1123,7 @@
   <string name="onboarding_provider_title">Chi trascrive</string>
   <string name="onboarding_provider_detail">Groq, Mistral e OpenRouter trascrivono nel cloud con la tua chiave, senza companion. Il computer di casa trascrive sul tuo PC. Puoi configurare il servizio ora o più tardi.</string>
   <string name="onboarding_server_detail">L\'indirizzo del computer di casa, con la porta.</string>
-  <string name="onboarding_provider_later">Puoi continuare senza un servizio: importa e organizza subito, poi configura la trascrizione in Impostazioni → Servizi. Il servizio predefinito si sceglie in Trascrizione.</string>
+  <string name="onboarding_provider_later">Puoi continuare senza un servizio: importa e organizza subito, poi configura la trascrizione in Altro → Chi trascrive.</string>
   <string name="onboarding_backup_title">Una copia al sicuro</string>
   <string name="onboarding_backup_detail">Una cartella dove tenere i backup e i pacchetti esportati. Va bene anche Drive: i file ci finiscono dentro come in una cartella qualsiasi.</string>
   <string name="onboarding_backup_choose">Scegli la cartella</string>
@@ -1229,6 +1229,7 @@
   <string name="storage_kind_originals">Originali</string>
   <string name="storage_kind_originals_detail">PDF, Word, Samsung Notes, pagine scritte a mano</string>
   <string name="storage_kind_empty">Nessuno, per ora</string>
+  <string name="storage_kind_empty_recordings">Nessuna, per ora</string>
   <string name="storage_count_size">%1$s · %2$s</string>
   <string name="storage_place_both">Qui e sul computer</string>
   <string name="storage_place_both_detail">Al sicuro: se perdi questo dispositivo, restano sul computer.</string>
@@ -1246,7 +1247,7 @@
   <string name="storage_verdict_risk_message">%1$s in tutto: se perdi il telefono, non ne resta nessuna copia. %2$s</string>
   <string name="storage_verdict_safe_title">Tutto al sicuro</string>
   <string name="storage_verdict_safe_message">Ogni registrazione e ogni originale che è qui è anche sul computer di casa.</string>
-  <string name="storage_outlook_no_computer">Non c\'è un computer di casa collegato: si collega in Impostazioni → Servizi.</string>
+  <string name="storage_outlook_no_computer">Non c\'è un computer di casa collegato: si collega in Altro → Computer di casa.</string>
   <string name="storage_outlook_off">L\'archivio è spento: da qui non sale niente finché non lo accendi.</string>
   <string name="storage_outlook_running">Un giro li sta caricando adesso.</string>
   <string name="storage_outlook_waiting_wifi">Un giro è in coda e parte appena c\'è il Wi-Fi.</string>
@@ -1262,7 +1263,7 @@
   <string name="storage_to_computer_header">Copia sul computer</string>
   <string name="storage_to_computer_detail">Da questo dispositivo al computer di casa, così un file non dipende più solo dal telefono.</string>
   <string name="storage_computer_title">Computer di casa</string>
-  <string name="storage_computer_unconfigured">Non collegato. Tocca per collegarlo in Impostazioni → Servizi.</string>
+  <string name="storage_computer_unconfigured">Tocca per collegarlo in Altro → Computer di casa.</string>
   <string name="storage_computer_checking">Controllo se risponde…</string>
   <string name="storage_computer_reachable">Risponde adesso.</string>
   <string name="storage_computer_unreachable">Non risponde adesso: i file aspettano che torni raggiungibile, in casa o con Tailscale.</string>
@@ -1272,7 +1273,7 @@
   <string name="storage_computer_badge_unreachable">Non risponde</string>
   <string name="storage_last_sent">Ultimo invio: %1$s</string>
   <string name="storage_never_sent">Ancora nessun invio</string>
-  <string name="storage_archive_state_no_computer">Serve il computer di casa: collegalo in Impostazioni → Servizi.</string>
+  <string name="storage_archive_state_no_computer">Serve il computer di casa: collegalo in Altro → Computer di casa.</string>
   <string name="storage_archive_state_off">Spento: registrazioni e originali restano solo su questo dispositivo finché non lo accendi.</string>
   <string name="storage_archive_state_on">Dopo ogni import e ogni 6 ore, %1$s, registrazioni e originali nuovi salgono anche sul computer di casa. Qui non si cancella niente.</string>
   <string name="storage_net_wifi">solo su Wi-Fi</string>

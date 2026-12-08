@@ -49,4 +49,13 @@ class ImportDiagnosticsTest {
       assertSame(cancelled, caught)
     }
   }
+
+  @Test fun fallbackDisplayNamePreservesFilenameWhenProviderRejectsRead() {
+    assertEquals("pampa_qa_test.pdf", fallbackDisplayName("pampa_qa_test.pdf"))
+    assertEquals("pampa_qa_test.pdf", fallbackDisplayName("Download/pampa_qa_test.pdf"))
+    assertEquals("import", fallbackDisplayName("Download/"))
+    assertEquals("import", fallbackDisplayName(""))
+    assertEquals("import", fallbackDisplayName("   "))
+    assertEquals("import", fallbackDisplayName(null))
+  }
 }

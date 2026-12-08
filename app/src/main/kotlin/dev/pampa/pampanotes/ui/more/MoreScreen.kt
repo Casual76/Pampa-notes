@@ -328,7 +328,7 @@ private fun entryIcon(entry: MoreEntry): Pair<ImageVector, FluidTone> = when (en
   MoreEntry.SYNC -> FluidIcons.Sync to FluidTone.Info
   MoreEntry.COMPUTER -> FluidIcons.Computer to FluidTone.Success
   MoreEntry.BACKUP -> FluidIcons.Save to FluidTone.Success
-  MoreEntry.STORAGE -> FluidIcons.Storage to FluidTone.Neutral
+  MoreEntry.STORAGE -> FluidIcons.Storage to FluidTone.Primary
   MoreEntry.SHARES -> FluidIcons.Link to FluidTone.Primary
   MoreEntry.GUESTS -> FluidIcons.Group to FluidTone.Info
   MoreEntry.EXPORT_SETTINGS -> FluidIcons.CloudUpload to FluidTone.Primary

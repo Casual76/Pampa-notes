@@ -133,7 +133,7 @@ class ImportCoordinator @Inject constructor(
           inspected += try { inspectOne(uri) } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             android.util.Log.w("PampaNotes", "Import inspection failed", error)
-            ImportCandidate(Ids.newId(), uri, null, runCatching { queryDisplayName(uri) }.getOrNull() ?: "import", SourceKind.OTHER,
+            ImportCandidate(Ids.newId(), uri, null, displayNameOf(uri), SourceKind.OTHER,
               "application/octet-stream", 0, "", inspectionError = ImportFailure.of(error).name,
               inspectionDiagnostic = ImportDiagnostics.code(error, ImportDiagnosticStage.INSPECT))
           }
@@ -170,8 +170,7 @@ class ImportCoordinator @Inject constructor(
     val ctx = currentCoroutineContext()
     val checkpoint = { ctx.ensureActive() }
     checkpoint()
-    val displayName = queryDisplayName(uri)?.takeIf { it.isNotBlank() }
-      ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "import"
+    val displayName = displayNameOf(uri)
     // Provider metadata is a hint. Some providers allow reading bytes but reject getType/query.
     val declaredMime = try { context.contentResolver.getType(uri) } catch (error: Exception) {
       if (error is kotlinx.coroutines.CancellationException) throw error
@@ -627,6 +626,10 @@ class ImportCoordinator @Inject constructor(
   private fun formatForNote(candidate: ImportCandidate, text: String): String =
     "## ${candidate.displayName}\n\n${text.trim()}"
 
+  private fun displayNameOf(uri: Uri): String =
+    queryDisplayName(uri)?.takeIf { it.isNotBlank() }
+      ?: fallbackDisplayName(uri.lastPathSegment)
+
   private fun queryDisplayName(uri: Uri): String? = runCatching {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
       if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -679,3 +682,7 @@ class TextExtractorRegistry @Inject constructor(
 
   fun forKind(kind: SourceKind): TextExtractor? = byKind[kind]
 }
+
+/** Nome visibile di ripiego da `Uri.lastPathSegment` quando il provider rifiuta la lettura (es. `file://` EACCES). */
+internal fun fallbackDisplayName(lastPathSegment: String?): String =
+  lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "import"

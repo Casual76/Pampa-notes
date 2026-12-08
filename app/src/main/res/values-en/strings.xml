@@ -217,7 +217,7 @@
   <string name="share_title">Share with a link</string>
   <string name="share_intro">Whoever opens the link sees the notes and the transcript, and listens to the audio with the words lighting up as they are spoken. Nothing to install, no account.</string>
   <string name="share_not_configured_title">Needs the cloud index</string>
-  <string name="share_not_configured_detail">The link lives in the sync service: set it up in Settings → Sync.</string>
+  <string name="share_not_configured_detail">The link lives in the sync service: set it up in More → Sync.</string>
   <string name="share_text_row">Notes and transcript</string>
   <string name="share_text_detail">From the cloud index, always current</string>
   <string name="share_audio_row">Audio to upload</string>
@@ -872,15 +872,15 @@
   <string name="settings_section_guests">Computer guests</string>
   <string name="settings_section_guests_detail">Who can transcribe with your PC besides you</string>
   <string name="guests_intro">A friend can transcribe with your home computer, using their own code that you can revoke. You always go first.</string>
-  <string name="guests_needs_sync">Guests live in the sync service: set it up in Settings → Sync.</string>
+  <string name="guests_needs_sync">Guests live in the sync service: set it up in More → Sync.</string>
   <string name="guests_no_computer_title">No computer to lend</string>
-  <string name="guests_no_computer_detail">Link the home computer in Settings → Services: that is what the guest will use.</string>
+  <string name="guests_no_computer_detail">Link the home computer in More → Home computer: that is what the guest will use.</string>
   <string name="guests_new_header">New guest</string>
   <string name="guests_new_name">Name</string>
   <string name="guests_new_name_hint">Marco, Giulia…</string>
   <string name="guests_new_create">Create the invite</string>
   <string name="guests_invite_title">Invite for %1$s</string>
-  <string name="guests_invite_text">You can transcribe your lectures with %1$s\u2019s computer.\n\n1) Install Tailscale and accept the invite to their network.\n2) Install Pampa Notes.\n3) Open Settings → Services → Home computer and enter:\n   address: %2$s\n   code: %3$s\n\nOr paste this link in the browser address bar: %4$s</string>
+  <string name="guests_invite_text">You can transcribe your lectures with %1$s\u2019s computer.\n\n1) Install Tailscale and accept the invite to their network.\n2) Install Pampa Notes.\n3) Open More → Home computer and enter:\n   address: %2$s\n   code: %3$s\n\nOr paste this link in the browser address bar: %4$s</string>
   <string name="guests_invite_owner_fallback">a friend</string>
   <string name="guests_invite_send">Send the invite</string>
   <string name="guests_invite_once">The code is shown only now: if they lose it, revoke the guest and create a new one.</string>
@@ -1028,7 +1028,7 @@
   <string name="storage_archive_unmetered">Wi-Fi only</string>
   <string name="storage_archive_now">Archive now</string>
   <string name="storage_archive_running">%1$d of %2$d · %3$s</string>
-  <string name="storage_archive_no_endpoint">Needs the home computer: link it under Services.</string>
+  <string name="storage_archive_no_endpoint">Needs the home computer: link it in More → Home computer.</string>
   <string name="storage_archive_result">%1$d uploaded, %2$d already there, %3$d failed</string>
   <string name="storage_archive_result_error">Last error: %1$s</string>
   <string name="storage_evict_confirm_title">Remove from this device?</string>
@@ -1088,7 +1088,7 @@
   <string name="onboarding_provider_title">Who transcribes</string>
   <string name="onboarding_provider_detail">Groq, Mistral and OpenRouter transcribe in the cloud with your API key, without a companion. The home computer transcribes on your PC. Set up a service now or later.</string>
   <string name="onboarding_server_detail">The address of the computer at home, with its port.</string>
-  <string name="onboarding_provider_later">You can continue without a service: import and organize now, then set up transcription in Settings → Services. Choose the default service under Transcription.</string>
+  <string name="onboarding_provider_later">You can continue without a service: import and organize now, then set up transcription in More → Who transcribes.</string>
   <string name="onboarding_backup_title">A copy kept safe</string>
   <string name="onboarding_backup_detail">A folder for backups and exported bundles. Drive works too: files land there like in any other folder.</string>
   <string name="onboarding_backup_choose">Choose the folder</string>
@@ -1194,6 +1194,7 @@
   <string name="storage_kind_originals">Originals</string>
   <string name="storage_kind_originals_detail">PDF, Word, Samsung Notes, handwritten pages</string>
   <string name="storage_kind_empty">None yet</string>
+  <string name="storage_kind_empty_recordings">None yet</string>
   <string name="storage_count_size">%1$s · %2$s</string>
   <string name="storage_place_both">Here and on the computer</string>
   <string name="storage_place_both_detail">Safe: if you lose this device, they stay on the computer.</string>
@@ -1211,7 +1212,7 @@
   <string name="storage_verdict_risk_message">%1$s in total: if you lose the phone, no other copy is left. %2$s</string>
   <string name="storage_verdict_safe_title">Everything is safe</string>
   <string name="storage_verdict_safe_message">Every recording and original on this device is also on your home computer.</string>
-  <string name="storage_outlook_no_computer">No home computer is connected: set one up in Settings → Services.</string>
+  <string name="storage_outlook_no_computer">No home computer is connected: set one up in More → Home computer.</string>
   <string name="storage_outlook_off">Archiving is off: nothing leaves this device until you turn it on.</string>
   <string name="storage_outlook_running">A round is uploading them right now.</string>
   <string name="storage_outlook_waiting_wifi">A round is queued and starts as soon as there\'s Wi-Fi.</string>
@@ -1227,7 +1228,7 @@
   <string name="storage_to_computer_header">Copy to the computer</string>
   <string name="storage_to_computer_detail">From this device to your home computer, so a file no longer depends on the phone alone.</string>
   <string name="storage_computer_title">Home computer</string>
-  <string name="storage_computer_unconfigured">Not connected. Tap to set it up in Settings → Services.</string>
+  <string name="storage_computer_unconfigured">Tap to link it in More → Home computer.</string>
   <string name="storage_computer_checking">Checking whether it answers…</string>
   <string name="storage_computer_reachable">Answering right now.</string>
   <string name="storage_computer_unreachable">Not answering right now: files wait until it\'s reachable again, at home or through Tailscale.</string>
@@ -1237,7 +1238,7 @@
   <string name="storage_computer_badge_unreachable">Not answering</string>
   <string name="storage_last_sent">Last upload: %1$s</string>
   <string name="storage_never_sent">Nothing uploaded yet</string>
-  <string name="storage_archive_state_no_computer">Needs the home computer: connect it in Settings → Services.</string>
+  <string name="storage_archive_state_no_computer">Needs the home computer: connect it in More → Home computer.</string>
   <string name="storage_archive_state_off">Off: recordings and originals stay only on this device until you turn it on.</string>
   <string name="storage_archive_state_on">After every import and every 6 hours, %1$s, new recordings and originals also go to your home computer. Nothing is deleted here.</string>
   <string name="storage_net_wifi">on Wi-Fi only</string>

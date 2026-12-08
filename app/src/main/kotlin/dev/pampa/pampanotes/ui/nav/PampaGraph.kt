@@ -588,9 +588,15 @@ private fun TabPage(content: @Composable () -> Unit) {
  * nelle app con una scheda di partenza che non e' la prima) servirebbe `popUpTo(graph.id)` senza
  * `saveState`, o le schede si accumulerebbero.
  */
-private fun NavHostController.navigateTopLevelRoute(targetRoute: String) {
+internal fun NavHostController.navigateTopLevelRoute(targetRoute: String) {
   val startDestination = graph.findStartDestination()
-  val targetsStart = targetRoute.substringBefore('?') == startDestination.route?.substringBefore('?')
+  val targetBase = targetRoute.substringBefore('?')
+  val targetsStart = targetBase == startDestination.route?.substringBefore('?')
+  if (currentBackStackEntry?.destination?.route?.substringBefore('?') == targetBase) return
+  // Se la scheda e' gia' nella pila corrente (es. Materie -> Cartella -> tap «Materie» nel rail o nella sidebar),
+  // torna alla radice della scheda invece di salvare e ripristinare subito lo stesso ramo: migliora l'UX e impedisce
+  // che la voce uscente e quella ripristinata condividano lo stesso UUID in `SaveableStateHolder`.
+  if (!targetsStart && popBackStack(targetBase, inclusive = false)) return
   navigate(targetRoute) {
     popUpTo(startDestination.id) { saveState = true }
     launchSingleTop = true
