@@ -38,10 +38,22 @@ import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHomeMark
 import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStage
 import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
 import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.pampa.pampanotes.ui.aria.AriaSelectableRegion
+import dev.pampa.pampanotes.ui.aria.AriaSelectionCapture
 import dev.pampa.pampanotes.ui.aria.AskAriaSession
 import dev.pampa.pampanotes.ui.aria.PampaAriaPages
 import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.openForSelection
+import dev.pampa.pampanotes.ui.aria.rememberAriaSelectionCapture
 import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
+import dev.pampa.pampanotes.ui.share.PampaDeviceHandoff
+import dev.pampa.pampanotes.ui.share.PampaLinks
+import dev.pampa.pampanotes.ui.share.rememberPampaHandoff
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -610,16 +622,108 @@ private fun SessionScreen(
   val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
   val ariaUnavailable = rememberAriaUnavailable(ariaStatus, ariaSession)
   val ariaStrings = FluidAskAriaStrings.of(fluidLanguage())
-  val ariaPage = remember(state.session, state.note, state.folder, state.activeTranscript) {
-    state.session?.let { session ->
-      PampaAriaPages.forSession(
-        sessionId = session.id,
-        title = listOf(session.title, session.date).filter { it.isNotBlank() }.joinToString(" · "),
-        noteTitle = state.note?.title,
-        folderPath = state.folder?.name,
-        transcriptText = state.activeTranscript?.text,
-        wordCount = state.activeTranscript?.wordCount,
-      )
+  // Wave C · La pagina di Aria si compone quando si manda la domanda (o si apre «Cosa vede Aria»): il minuto in
+  // ascolto adesso e il paragrafo che lo contiene, senza ricomporre la schermata a ogni battito del lettore.
+  val ariaLanguage = fluidLanguage()
+  val ariaSelection = rememberAriaSelectionCapture(aria)
+  val latestParagraphs by rememberUpdatedState(paragraphs)
+  val latestCloud by rememberUpdatedState(cloud)
+  val latestCloudRaw by rememberUpdatedState(cloudRaw)
+  val latestChapters by rememberUpdatedState(chapters)
+  val recordingsLock = dev.pampa.pampanotes.security.LocalRecordingsLock.current
+  val personalContentLocked = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val recordingsUnlocked = recordingsLock?.unlocked?.collectAsStateWithLifecycle()?.value == true
+  val sessionAriaAllowed = state.session != null && PampaDeviceHandoff.allowed(
+    personal = state.personal,
+    recordingsLocked = personalContentLocked || (state.lockRecordingsSection && !recordingsUnlocked),
+  )
+  val ariaPageAt: (() -> AiAssistPage?)? = if (sessionAriaAllowed) {
+    {
+      val liveLocked = personalContentLocked ||
+        (state.lockRecordingsSection && recordingsLock?.isEffectivelyUnlocked() != true)
+      if (!PampaDeviceHandoff.allowed(state.personal, liveLocked)) {
+        null
+      } else {
+        state.session?.let { session ->
+          val position = playback.value.positionMs.coerceAtLeast(0L)
+          val activeKind = state.activeTranscript?.kind
+          val cloudDoc = latestCloud
+          val (moment, momentStartMs) = when {
+            latestCloudRaw && cloudDoc != null && cloudDoc.blocks.isNotEmpty() -> {
+              val blockIndex = cloudDoc.activeBlock(position).takeIf { position > 0L && it >= 0 }
+                ?: firstVisibleKeyed(listState, PARAGRAPH_KEY)?.coerceIn(0, cloudDoc.blocks.lastIndex)
+                ?: 0
+              val current = cloudDoc.blocks[blockIndex]
+              val next = cloudDoc.blocks.getOrNull(blockIndex + 1)?.text
+              val text = if (current.text.length < MOMENT_MIN_CHARS && next != null) "${current.text} $next" else current.text
+              text to cloudDoc.timeAt(blockIndex, 0)
+            }
+            activeKind == TranscriptKind.REFINED && position <= 0L -> null to null
+            else -> {
+              val shown = latestParagraphs
+              val index = when {
+                shown.isEmpty() -> -1
+                position > 0L -> shown.indexOfLast { it.startMs <= position }.coerceAtLeast(0)
+                else -> firstVisibleKeyed(listState, PARAGRAPH_KEY)?.coerceIn(0, shown.lastIndex) ?: 0
+              }
+              val paragraph = shown.getOrNull(index)
+              val text = paragraph?.let { current ->
+                // Il contorno: un paragrafo corto si allunga col successivo, cosi' la frase in ascolto non resta senza seguito.
+                val next = shown.getOrNull(index + 1)?.text
+                if (current.text.length < MOMENT_MIN_CHARS && next != null) "${current.text} $next" else current.text
+              }
+              text to paragraph?.startMs
+            }
+          }
+          val chapterList = latestChapters
+          val chapterLine = if (chapterList.isNotEmpty() && position > 0L) {
+            chapterList.getOrNull(Chapters.currentIndex(chapterList, position))?.let {
+              PampaAriaPages.chapterLine(it.number, chapterList.size, it.startMs, ariaLanguage.tag)
+            }
+          } else {
+            null
+          }
+          PampaAriaPages.forSession(
+            sessionId = session.id,
+            title = listOf(session.title, session.date).filter { it.isNotBlank() }.joinToString(" · "),
+            noteTitle = state.note?.title,
+            folderPath = state.folder?.name,
+            transcriptText = state.activeTranscript?.text,
+            wordCount = state.activeTranscript?.wordCount,
+            positionMs = position,
+            momentText = moment,
+            momentStartMs = momentStartMs,
+            chapterLine = chapterLine,
+            selectedText = ariaSelection.text,
+            language = ariaLanguage.tag,
+          )
+        }
+      }
+    }
+  } else {
+    null
+  }
+  // Wave C · «Continua su un altro dispositivo»: la lezione al minuto in cui la si sta ascoltando, sull'altro telefono o
+  // tablet (`pampanotes://session/<id>?at=<ms>`). Solo con «I tuoi dispositivi» di Pampa Store; mai con Registrazioni
+  // bloccata.
+  val handoff = rememberPampaHandoff()
+  val continueOnDeviceLabel = stringResource(R.string.handoff_continue_on_device)
+  val handoffLockedLabel = stringResource(R.string.handoff_locked)
+  val handoffNotifications = LocalFluidNotificationHostState.current
+  val continueOnDevice: () -> Unit = continueOnDevice@{
+    val session = state.session ?: return@continueOnDevice
+    val locked = personalContentLocked ||
+      (state.lockRecordingsSection && recordingsLock?.isEffectivelyUnlocked() != true)
+    if (!PampaDeviceHandoff.allowed(personal = state.personal, recordingsLocked = locked)) {
+      scope.launch {
+        handoffNotifications?.show(
+          FluidNotification(id = "pampa-handoff-locked", title = "", message = handoffLockedLabel, tone = FluidNotificationTone.Warning),
+        )
+      }
+    } else {
+      val title = listOf(session.title, session.date).filter { it.isNotBlank() }.joinToString(" · ")
+        .ifBlank { state.note?.title.orEmpty() }
+      handoff.send(PampaLinks.session(session.id, playback.value.positionMs.takeIf { it > 0L }), title)
     }
   }
   val ariaSuggestions = listOf(
@@ -721,6 +825,9 @@ private fun SessionScreen(
             if (chapters.isNotEmpty()) {
               add(FluidContextAction(label = chaptersLabel, icon = FluidIcons.FormatListBulleted) { showingChapters = true })
             }
+            if (handoff.available && state.session != null) {
+              add(FluidContextAction(label = continueOnDeviceLabel, icon = FluidIcons.PhoneAndroid, onClick = continueOnDevice))
+            }
             // B5 · Spento da remoto (`Flags.Refinement`), «Ripulisci» non si offre.
             if (refinementAvailable && state.raw != null && state.job == null) {
               add(
@@ -819,8 +926,9 @@ private fun SessionScreen(
         state = aria,
         session = ariaSession,
         backdrop = backdrop,
-        page = ariaPage,
+        page = null,
         suggestions = ariaSuggestions,
+        pageAt = ariaPageAt,
       )
     },
   ) {
@@ -887,6 +995,9 @@ private fun SessionScreen(
             voiceOrigin = origin
             editingVoice = voice
           },
+          ariaSelection = ariaSelection,
+          askAriaLabel = ariaStrings.ask,
+          onAskAria = { aria.openForSelection() },
         )
         SessionSection.RECORDINGS -> partsSection(state, onSeek, onMovePart, onMovePartTo, onSplitAt) { confirmingPartDelete = it }
       }
@@ -1569,6 +1680,10 @@ private fun LazyListScope.transcriptBody(
   onParagraphLayout: (Int, TextLayoutResult) -> Unit = { _, _ -> },
   /** Un tocco sull'etichetta di una voce, con dove sta: apre «Chi e' Voce 2?». */
   onVoiceClick: ((VoiceLabel, Rect?) -> Unit)? = null,
+  /** Wave C · La selezione della ripulita per «Chiedi ad Aria» (il menu della selezione); null: niente voce. */
+  ariaSelection: AriaSelectionCapture? = null,
+  askAriaLabel: String = "",
+  onAskAria: () -> Unit = {},
 ) {
   val active = state.activeTranscript ?: return
 
@@ -1605,7 +1720,13 @@ private fun LazyListScope.transcriptBody(
     if (active.text.isNotBlank()) {
       item(key = "refined-${active.id}") {
         FluidCard {
-          MarkdownText(markdown = active.text, modifier = Modifier.fillMaxWidth())
+          if (ariaSelection != null && askAriaLabel.isNotEmpty()) {
+            AriaSelectableRegion(capture = ariaSelection, label = askAriaLabel, onAsk = onAskAria) {
+              MarkdownText(markdown = active.text, modifier = Modifier.fillMaxWidth())
+            }
+          } else {
+            MarkdownText(markdown = active.text, modifier = Modifier.fillMaxWidth())
+          }
         }
       }
     }
@@ -2199,6 +2320,15 @@ private fun keyedOffset(listState: LazyListState, prefix: String): Int? =
   }
 
 private const val PARAGRAPH_KEY = "paragraph-"
+
+/** Wave C · Sotto questi caratteri il paragrafo in ascolto si porta dietro il successivo, nella pagina di Aria. */
+private const val MOMENT_MIN_CHARS = 280
+
+/** Wave C · Il primo elemento in vista con la chiave [prefix]`<n>`: il suo `n`, o null. */
+private fun firstVisibleKeyed(listState: LazyListState, prefix: String): Int? =
+  listState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { info ->
+    (info.key as? String)?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.toIntOrNull()
+  }
 private const val REFINED_BLOCK_KEY = "refined-block-"
 
 /** Quanto aspetta la ricerca dopo l'ultima lettera prima di cercare. */

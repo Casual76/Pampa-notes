@@ -1983,4 +1983,23 @@
     <item quantity="one">%d recording</item>
     <item quantity="other">%d recordings</item>
   </plurals>
+  <!-- Wave C · Aria in subjects and in the source viewer, «Continue on another device», Pampa Store people. -->
+  <string name="aria_suggest_folder_recent">What have I studied recently in this subject?</string>
+  <string name="aria_suggest_folder_plan">Make a review plan for this subject</string>
+  <string name="aria_suggest_folder_gaps">Which topics are missing from my notes?</string>
+  <string name="aria_suggest_source_summary">Summarize this document</string>
+  <string name="aria_suggest_source_explain">Explain the hardest parts</string>
+  <string name="aria_suggest_source_link">How does it relate to the note?</string>
+  <string name="handoff_continue_on_device">Continue on another device</string>
+  <string name="handoff_locked">Recordings is locked: unlock it to continue on another device</string>
+  <string name="people_send_devices_queued">Sent to your devices</string>
+  <string name="people_send_person_queued">Sent to %1$s</string>
+  <string name="people_send_not_allowed">Pampa Store doesn\'t allow this</string>
+  <string name="people_send_no_people">You need an up-to-date Pampa Store to send this</string>
+  <string name="people_send_signed_out">Sign in to Pampa Store to send this</string>
+  <string name="people_send_unknown_person">This contact is no longer available</string>
+  <string name="people_send_failed">Couldn\'t send</string>
+  <string name="people_personal_confirm_title">Send the link to %1$s?</string>
+  <string name="people_personal_confirm_message">This note is in Recordings: whoever gets the link can open it and listen to it.</string>
+  <string name="people_personal_confirm_action">Send</string>
 </resources>

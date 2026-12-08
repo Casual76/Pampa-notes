@@ -13,6 +13,7 @@ import dev.antigravity.fluidengine.security.FluidAppLockState
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfIsolation
 import dev.pampa.pampanotes.core.db.FolderDao
 import dev.pampa.pampanotes.core.db.NoteDao
+import dev.pampa.pampanotes.core.db.SegmentDao
 import dev.pampa.pampanotes.core.db.SessionDao
 import dev.pampa.pampanotes.core.db.SourceDao
 import dev.pampa.pampanotes.core.db.TranscriptDao
@@ -44,6 +45,7 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
     fun sessionDao(): SessionDao
     fun transcriptDao(): TranscriptDao
     fun sourceDao(): SourceDao
+    fun segmentDao(): SegmentDao
   }
 
   @Volatile
@@ -58,8 +60,8 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
 
   override fun appLabel(): String = "Pampa Notes"
 
-  override fun routerHint(): String =
-    "materie, note di studio, appunti Markdown, trascrizioni di lezioni e allegati dell'utente"
+  /** Wave C · L'aiuto del router e i motivi di «non pronta» nella lingua del telefono (`NotesToolWords`). */
+  override fun routerHint(): String = NotesToolWords.catalog().routerHint
 
   override fun partsAuthority(): String? = context?.let { "${it.packageName}.fileprovider" }
 
@@ -67,14 +69,15 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
     runCatching { entryPoint().recordingsLock().isAppEffectivelyLocked() }.getOrDefault(true)
 
   override fun ready(): ReadyState {
+    val words = NotesToolWords.catalog()
     if (FluidPdfIsolation.isIsolatedProcess()) {
-      return ReadyState(false, "Pampa Notes non è pronta in questo processo")
+      return ReadyState(false, words.notReadyProcess)
     }
     if (context?.applicationContext == null) {
-      return ReadyState(false, "Pampa Notes non è ancora avviata")
+      return ReadyState(false, words.notStarted)
     }
     if (isAppLocked()) {
-      return ReadyState(false, "Pampa Notes è bloccata")
+      return ReadyState(false, words.locked.removeSuffix("."))
     }
     return ReadyState(true, "")
   }
@@ -104,6 +107,7 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
       sessions = ep.sessionDao(),
       transcripts = ep.transcriptDao(),
       sources = ep.sourceDao(),
+      segments = ep.segmentDao(),
     )
   }
 }

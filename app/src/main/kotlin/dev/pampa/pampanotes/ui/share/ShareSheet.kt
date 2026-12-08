@@ -24,6 +24,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.account.ui.FluidPeopleRow
+import dev.antigravity.fluidengine.account.ui.rememberPampaPeopleRow
+import dev.antigravity.fluidengine.ui.fluid.FluidAlert
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
@@ -64,6 +68,8 @@ fun ShareSheet(
   noteId: String?,
   onDismiss: () -> Unit,
   visible: Boolean = noteId != null,
+  /** Wave C · La nota sta in Registrazioni: verso una persona si manda solo dopo un si' esplicito. */
+  personal: Boolean = false,
   viewModel: ShareViewModel = hiltViewModel(),
 ) {
   var lastNoteId by remember { mutableStateOf(noteId) }
@@ -116,12 +122,84 @@ fun ShareSheet(
       .copy(subject = result.title.ifBlank { null })
   }
 
+  // Wave C · La fila delle persone di Pampa Store sopra le app (F10.6): «I tuoi dispositivi» ricevono l'indirizzo nativo
+  // della nota (F8.12), le persone e i gruppi il link pubblico. Senza Store la fila e' vuota e non compare (P1).
+  val peopleRow = rememberPampaPeopleRow()
+  // Una nota di Registrazioni verso una persona: prima si chiude il foglio, poi si chiede.
+  var confirmingPerson by remember { mutableStateOf<PeopleShareTarget.Person?>(null) }
+  fun deliver(target: PeopleShareTarget) {
+    notifyScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      val outcome = PampaDeviceHandoff.send(context, target)
+      notifications?.show(
+        FluidNotification(
+          id = "share-people-${java.util.UUID.randomUUID()}",
+          title = "",
+          message = PampaDeviceHandoff.message(context, target, outcome),
+          tone = outcome.tone,
+          replaceGroup = "share-people",
+        ),
+      )
+    }
+  }
+  val peopleSlot: (@Composable (FluidShareItem, () -> Unit) -> Unit)? = if (peopleRow.isEmpty()) {
+    null
+  } else {
+    { _, dismiss ->
+      FluidPeopleRow(
+        entries = peopleRow,
+        onPick = { entry ->
+          val result = state.result
+          if (isOpen && result != null) {
+            val target = PampaDeviceHandoff.targetFor(
+              entry = entry,
+              noteId = shownNoteId,
+              linkUrl = result.url,
+              title = result.title.ifBlank { result.url },
+            )
+            if (PampaDeviceHandoff.needsPersonalConfirm(target, personal)) {
+              confirmingPerson = target as PeopleShareTarget.Person
+            } else {
+              deliver(target)
+            }
+          }
+          dismiss()
+        },
+      )
+    }
+  }
+
   val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
   FluidShareSheet(
     item = sharingItem,
     onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
+    people = peopleSlot,
   )
+
+  LaunchedEffect(visible) {
+    if (!visible) confirmingPerson = null
+  }
+
+  if (isOpen) {
+    confirmingPerson?.let { target ->
+      FluidAlert(
+        onDismissRequest = { confirmingPerson = null },
+        title = stringResource(R.string.people_personal_confirm_title, target.name),
+        message = stringResource(R.string.people_personal_confirm_message),
+        actions = listOf(
+          FluidAlertAction(
+            label = stringResource(R.string.people_personal_confirm_action),
+            emphasis = FluidAlertAction.Emphasis.Preferred,
+            onClick = {
+              confirmingPerson = null
+              deliver(target)
+            },
+          ),
+          FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmingPerson = null }),
+        ),
+      )
+    }
+  }
 
   val openState = rememberUpdatedState(isOpen)
   FluidGlassModalPortal(

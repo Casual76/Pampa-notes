@@ -2018,4 +2018,23 @@
     <item quantity="one">%d registrazione</item>
     <item quantity="other">%d registrazioni</item>
   </plurals>
+  <!-- Wave C · Aria nelle materie e nel visore delle fonti, «Continua su un altro dispositivo», persone di Pampa Store. -->
+  <string name="aria_suggest_folder_recent">Cosa ho studiato di recente in questa materia?</string>
+  <string name="aria_suggest_folder_plan">Prepara un piano di ripasso per questa materia</string>
+  <string name="aria_suggest_folder_gaps">Quali argomenti mancano nei miei appunti?</string>
+  <string name="aria_suggest_source_summary">Riassumi questo documento</string>
+  <string name="aria_suggest_source_explain">Spiegami i punti più difficili</string>
+  <string name="aria_suggest_source_link">Come si collega alla nota?</string>
+  <string name="handoff_continue_on_device">Continua su un altro dispositivo</string>
+  <string name="handoff_locked">Registrazioni è bloccata: sbloccala per continuare su un altro dispositivo</string>
+  <string name="people_send_devices_queued">Inviato ai tuoi dispositivi</string>
+  <string name="people_send_person_queued">Inviato a %1$s</string>
+  <string name="people_send_not_allowed">Pampa Store non permette questo invio</string>
+  <string name="people_send_no_people">Serve Pampa Store aggiornato per inviare</string>
+  <string name="people_send_signed_out">Entra in Pampa Store per inviare</string>
+  <string name="people_send_unknown_person">Questo contatto non è più disponibile</string>
+  <string name="people_send_failed">Invio non riuscito</string>
+  <string name="people_personal_confirm_title">Mandare il link a %1$s?</string>
+  <string name="people_personal_confirm_message">La nota è in Registrazioni: chi riceve il link può aprirla e ascoltarla.</string>
+  <string name="people_personal_confirm_action">Invia</string>
 </resources>

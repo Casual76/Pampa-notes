@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -106,6 +107,10 @@ fun rememberAriaUnavailable(
 /**
  * Monta la superficie [FluidAskAria] nello slot `overlay` di [dev.antigravity.fluidengine.ui.fluid.FluidScreen],
  * gestendo consenso `StartActivityForResult`, copia negli appunti e foglio «Cosa vede Aria».
+ *
+ * Wave C · [pageAt], se c'e', compone la pagina **nel momento** in cui si manda la domanda o si apre «Cosa vede Aria»
+ * (la sessione: il minuto in ascolto adesso, senza ricomporre la schermata a ogni battito del lettore); altrimenti vale
+ * [page].
  */
 @Composable
 fun BoxScope.PampaAskAriaOverlay(
@@ -114,6 +119,7 @@ fun BoxScope.PampaAskAriaOverlay(
   backdrop: GlassBackdropState,
   page: AiAssistPage?,
   suggestions: List<String>,
+  pageAt: (() -> AiAssistPage?)? = null,
 ) {
   val context = LocalContext.current
   val language = fluidLanguage()
@@ -127,7 +133,12 @@ fun BoxScope.PampaAskAriaOverlay(
   val copiedText = stringResource(R.string.aria_answer_copied)
 
   var withPage by rememberSaveable { mutableStateOf(true) }
-  var showWhatAriaSees by remember { mutableStateOf(false) }
+  // La pagina mostrata in «Cosa vede Aria»: la fotografia presa all'apertura del foglio.
+  var shownPage by remember { mutableStateOf<AiAssistPage?>(null) }
+  val latestPage by rememberUpdatedState(page)
+  val latestPageAt by rememberUpdatedState(pageAt)
+  val currentPage: () -> AiAssistPage? = { latestPageAt?.invoke() ?: latestPage }
+  val hasPage = page != null || pageAt != null
 
   val consentLauncher = rememberAppLockSafeLauncher(ActivityResultContracts.StartActivityForResult()) { result ->
     session.onConsentResult(AiAssistConsent.resultOf(result.resultCode, result.data))
@@ -156,7 +167,7 @@ fun BoxScope.PampaAskAriaOverlay(
     onSend = { request ->
       session.ask(
         request = request,
-        page = page.takeIf { withPage },
+        page = if (withPage) currentPage() else null,
         language = language.tag,
       )
     },
@@ -165,7 +176,7 @@ fun BoxScope.PampaAskAriaOverlay(
     onClose = session::clear,
     onNewChat = session::clear,
     suggestions = suggestions,
-    onAdd = if (page != null) ({ showWhatAriaSees = true }) else null,
+    onAdd = if (hasPage) ({ shownPage = currentPage() }) else null,
     onCopy = {
       val answer = turn?.answer?.takeIf { it.isNotBlank() } ?: return@FluidAskAria
       val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -189,10 +200,10 @@ fun BoxScope.PampaAskAriaOverlay(
   )
 
   WhatAriaSeesSheet(
-    page = if (showWhatAriaSees) page else null,
+    page = shownPage,
     withPage = withPage,
     onWithPageChange = { withPage = it },
-    onDismiss = { showWhatAriaSees = false },
+    onDismiss = { shownPage = null },
   )
 }
 

@@ -70,6 +70,16 @@ import dev.pampa.pampanotes.ui.common.asSubject
 import dev.pampa.pampanotes.ui.common.ambientToneOf
 import dev.pampa.pampanotes.ui.common.folderIconOf
 import dev.pampa.pampanotes.ui.common.toneFromName
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHomeMark
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.pampa.pampanotes.ui.aria.AskAriaSession
+import dev.pampa.pampanotes.ui.aria.PampaAriaPages
+import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
 
 @Composable
 fun FolderRoute(
@@ -102,9 +112,13 @@ fun FolderRoute(
     return
   }
   val preview = remember(folderId) { NavPreviewCache.folder(folderId) }
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    viewModel.aria.refreshStatus()
+  }
   FolderScreen(
     state = state,
     preview = preview,
+    ariaSession = viewModel.aria,
     onBack = onBack,
     onOpenFolder = onOpenFolder,
     onOpenNote = onOpenNote,
@@ -134,6 +148,7 @@ fun FolderRoute(
 private fun FolderScreen(
   state: FolderUiState,
   preview: NavPreviewCache.FolderPreview?,
+  ariaSession: AskAriaSession,
   onBack: () -> Unit,
   onOpenFolder: (String) -> Unit,
   onOpenNote: (String) -> Unit,
@@ -229,6 +244,43 @@ private fun FolderScreen(
   val selectionComputerToggle = if (selecting) computerOnly.selectionToggle(selected, state.folder?.id, afterClick = exitSelection) else null
   val folderComputerAction = state.folder?.let { computerOnly.folderAction(it.id, it.name) }
 
+  // Wave C · «Chiedi ad Aria» sulla materia: nome, numeri e titoli delle note recenti. Mai per una cartella di
+  // Registrazioni bloccata (qui non ci arriva, `FolderRoute` la manda a Registrazioni: la regola sta comunque nella pagina).
+  val aria = rememberFluidAskAriaState()
+  val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
+  val ariaUnavailable = rememberAriaUnavailable(ariaStatus, ariaSession)
+  val ariaLanguage = fluidLanguage()
+  val ariaStrings = FluidAskAriaStrings.of(ariaLanguage)
+  val recordingsLock = dev.pampa.pampanotes.security.LocalRecordingsLock.current
+  val personalContentLocked = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val recordingsUnlocked = recordingsLock?.unlocked?.collectAsStateWithLifecycle()?.value == true
+  val folderLocked = state.personal && (personalContentLocked || !recordingsUnlocked)
+  val ariaPageAt: (() -> dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage?)? =
+    if (state.folder != null && !folderLocked) {
+      {
+        val liveLocked = state.personal && (personalContentLocked || recordingsLock?.isEffectivelyUnlocked() != true)
+        state.folder?.let { folder ->
+          PampaAriaPages.forFolder(
+            name = folder.name,
+            parentPath = state.path.dropLast(1).joinToString(" / ") { it.name },
+            noteCount = state.notes.size,
+            subfolderCount = state.subfolders.size,
+            recentNotes = state.notes.map { PampaAriaPages.FolderNote(it.note.title, it.sessionCount, it.note.updatedAt) },
+            personal = state.personal,
+            recordingsLocked = liveLocked,
+            language = ariaLanguage.tag,
+          )
+        }
+      }
+    } else {
+      null
+    }
+  val ariaSuggestions = listOf(
+    stringResource(R.string.aria_suggest_folder_recent),
+    stringResource(R.string.aria_suggest_folder_plan),
+    stringResource(R.string.aria_suggest_folder_gaps),
+  )
+
   FluidScreen(
     title = state.folder?.name ?: effectivePreview?.name ?: if (state.loading) "" else stringResource(R.string.folder_loading),
     subtitle = if (selecting) null else state.path.dropLast(1).joinToString(" / ") { it.name }.takeIf { it.isNotEmpty() },
@@ -237,6 +289,7 @@ private fun FolderScreen(
     ambient = FluidAmbient(tone = ambientToneOf(folderTone)),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
+    extraBottomPadding = if (!selecting && aria.isOpen) with(LocalDensity.current) { aria.occupiedHeightPx.toDp() } else 0.dp,
     toolbar = {
       if (selecting) {
         selection(
@@ -298,6 +351,17 @@ private fun FolderScreen(
           )
         }
       } else {
+        item(
+          id = "aria",
+          label = ariaStrings.ask,
+          onClick = { aria.onHome() },
+        ) {
+          FluidAskAriaHomeMark(
+            state = aria,
+            announce = false,
+            unavailable = ariaUnavailable,
+          )
+        }
         // «+» crea la nota e apre subito l'editor: il titolo viene dalla prima riga (`EditorTitles`), senza
         // un avviso che chiede il nome prima di lasciar scrivere.
         button(id = "new-note", icon = FluidIcons.Add, label = newNoteLabel, onClick = { onCreateNote("") })
@@ -336,6 +400,18 @@ private fun FolderScreen(
             ),
           )
         }
+      }
+    },
+    overlay = { backdrop ->
+      if (!selecting) {
+        PampaAskAriaOverlay(
+          state = aria,
+          session = ariaSession,
+          backdrop = backdrop,
+          page = null,
+          suggestions = ariaSuggestions,
+          pageAt = ariaPageAt,
+        )
       }
     },
   ) {

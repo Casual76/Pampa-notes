@@ -72,13 +72,8 @@
       android:exported="true"
       android:launchMode="singleTask"
       android:windowSoftInputMode="adjustResize">
-      <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <category android:name="android.intent.category.LAUNCHER" />
-      </intent-filter>
-      <meta-data
-        android:name="android.app.shortcuts"
-        android:resource="@xml/shortcuts" />
+      <!-- Wave C · MAIN/LAUNCHER e le scorciatoie stanno negli alias d'icona qui sotto (F10.8, `PampaAppIcons`):
+           l'attivita' resta esportata per i file e i deep link `pampanotes://`. -->
 
       <!-- "Apri con Pampa Notes" da un gestore file: i tipi che si sanno leggere. Non text/plain,
            che proporrebbe l'app per ogni .txt del telefono. -->
@@ -122,6 +117,82 @@
         <data android:scheme="pampanotes" android:host="session" />
       </intent-filter>
     </activity>
+
+    <!-- Wave C · Le quattro famiglie d'icone dell'aspetto comune di Pampa (F10.8, critica C6): una sola accesa nel
+         manifest (l'icona di serie); `engine-account` (`PampaAppIcons`) accende quella scelta nello Store quando l'app
+         passa in sottofondo. Tutte aprono MainActivity, con le stesse scorciatoie. -->
+    <activity-alias
+      android:name=".IconDefault"
+      android:enabled="true"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
+      <meta-data
+        android:name="dev.pampa.account.ICON_SET"
+        android:value="default" />
+    </activity-alias>
+    <activity-alias
+      android:name=".IconTinted"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_tinted"
+      android:roundIcon="@mipmap/ic_launcher_tinted_round"
+      android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
+      <meta-data
+        android:name="dev.pampa.account.ICON_SET"
+        android:value="tinted" />
+    </activity-alias>
+    <activity-alias
+      android:name=".IconDark"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_dark"
+      android:roundIcon="@mipmap/ic_launcher_dark_round"
+      android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
+      <meta-data
+        android:name="dev.pampa.account.ICON_SET"
+        android:value="dark" />
+    </activity-alias>
+    <activity-alias
+      android:name=".IconClear"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_clear"
+      android:roundIcon="@mipmap/ic_launcher_clear_round"
+      android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
+      <meta-data
+        android:name="dev.pampa.account.ICON_SET"
+        android:value="clear" />
+    </activity-alias>
 
     <!-- Foglio trasparente di arrivo da altre app (`engine-share-in`: Condividi e Testo selezionato). -->
     <activity

@@ -3,4 +3,7 @@
   <color name="window_background">#FFF2F3F5</color>
   <!-- Il fondo dell'icona adattiva. -->
   <color name="ic_launcher_background">#1F6F8B</color>
+  <!-- Wave C · Le altre tre famiglie d'icone (F10.8): tinta, scura, chiara. -->
+  <color name="ic_launcher_tinted_background">#E4F0F4</color>
+  <color name="ic_launcher_dark_background">#0A1317</color>
 </resources>

@@ -21,6 +21,7 @@ import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaRequest
 import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaTurn
 import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaState
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.pampa.pampanotes.ui.share.PampaLinks
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -274,10 +275,26 @@ fun AiAssistProgress.toAskAriaTurn(
 )
 
 /**
- * Costruisce una `AiAssistPage` compatta (entro i 2.400 caratteri del protocollo, solo `AllScopes`,
- * nessun `ScopeFile` per D-07) per una nota o una trascrizione.
+ * Wave C · Le pagine che Aria vede (`AiAssistPage`, `assistente-vede-la-pagina`): **le righe sono cio' che e' in vista**,
+ * **la selezione e' solo quella vera**. Prima ogni nota e ogni trascrizione passavano i primi 2.000 caratteri del testo
+ * come `selection`, cioe' come se l'utente li avesse scelti: Aria rispondeva sull'inizio della nota anche a chi ne stava
+ * leggendo la fine.
+ *
+ * - [forNote]: cartella, quanti audio e allegati, la sezione in vista (dallo scorrimento: [AriaVisibleText]) o, nelle
+ *   schede Audio e Fonti, le righe in vista; `selection` solo col testo scelto con «Chiedi ad Aria» dal menu della
+ *   selezione ([AriaSelectionCapture]); `address` = `pampanotes://note/<id>`.
+ * - [forSession]: il momento in ascolto (`positionMs`) e il paragrafo che lo contiene (o quello in vista), il capitolo;
+ *   `address` = `pampanotes://session/<id>?at=<ms>` oltre l'inizio.
+ * - [forFolder]: la materia, i numeri, i titoli delle note recenti; **null** per una cartella di Registrazioni bloccata.
+ * - [forSource]: il file aperto, il tipo, la nota madre (`address`), un estratto locale per testo e Markdown.
+ *
+ * Solo `AllScopes` (testo e pagina), nessun `ScopeFile` (D-07): `AiAssistRequest.file` resta null su R35, pronto per
+ * PN-03 quando arrivera' con R36. Tutto sta nei tetti del protocollo (2.400 caratteri, 8 righe da 160).
  */
 object PampaAriaPages {
+  /** Quanto testo «in vista» si prova a far entrare nelle righe prima del taglio della pagina. */
+  const val VisibleChars = 720
+
   fun forNote(
     noteId: String,
     title: String,
@@ -285,22 +302,38 @@ object PampaAriaPages {
     body: String,
     sessionCount: Int,
     sourceCount: Int,
+    /** Il paragrafo del corpo in cima alla lettura ([AriaVisibleText.paragraphAt]); 0 = l'inizio. */
+    visibleParagraph: Int = 0,
+    /** Le righe in vista nelle schede Audio e Fonti: se ci sono, prendono il posto dell'estratto del testo. */
+    visibleItems: List<String> = emptyList(),
+    /** Il testo scelto con «Chiedi ad Aria» dal menu della selezione; null se nessuno ha selezionato niente. */
+    selectedText: String? = null,
+    language: String = FluidLanguage.current.tag,
   ): AiAssistPage {
+    val words = AriaWords.of(language)
     val lines = buildList {
       if (folderPath.isNotBlank()) add(folderPath)
       val meta = buildList {
-        if (sessionCount > 0) add("$sessionCount audio")
-        if (sourceCount > 0) add("$sourceCount allegati")
+        if (sessionCount > 0) add("$sessionCount ${words.audio}")
+        if (sourceCount > 0) add("$sourceCount ${words.attachments}")
       }.joinToString(" · ")
       if (meta.isNotEmpty()) add(meta)
+      if (visibleItems.isNotEmpty()) {
+        visibleItems.filter { it.isNotBlank() }.forEach(::add)
+      } else {
+        val blocks = AriaVisibleText.blocks(body)
+        val index = visibleParagraph.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+        AriaVisibleText.headingBefore(body, blocks, index)?.let { add("${words.section}: $it") }
+        val excerpt = AriaVisibleText.excerptFrom(body, blocks, index, VisibleChars)
+        if (excerpt.isNotEmpty()) addAll(AriaVisibleText.chunks("${words.onScreen}: $excerpt", maxLines = AiAssistPage.MaxLines - size))
+      }
     }
-    val excerpt = body.trim().takeIf { it.isNotEmpty() }?.take(AiAssistPage.MaxSelectionChars)
     return AiAssistPage(
-      title = title.ifBlank { "Nota" },
+      title = title.ifBlank { words.note },
       lines = lines,
-      selection = excerpt,
-      kind = "nota",
-      address = "pampanotes://note/$noteId",
+      selection = AriaSelection.clean(selectedText),
+      kind = words.kindNote,
+      address = PampaLinks.note(noteId),
     )
   }
 
@@ -311,19 +344,122 @@ object PampaAriaPages {
     folderPath: String?,
     transcriptText: String?,
     wordCount: Int?,
+    /** La posizione del lettore, in tempo di sessione; 0 = non partito. */
+    positionMs: Long = 0L,
+    /** Il paragrafo intorno a [positionMs] (o quello in vista, se il lettore e' fermo all'inizio). */
+    momentText: String? = null,
+    /** Dove comincia [momentText], per il `[mm:ss]` della riga. */
+    momentStartMs: Long? = null,
+    /** «Capitolo 3 di 12 · [13:58]», gia' composto; null senza capitoli. */
+    chapterLine: String? = null,
+    /** Il testo scelto con «Chiedi ad Aria» dal menu della selezione (la trascrizione ripulita); null senza. */
+    selectedText: String? = null,
+    language: String = FluidLanguage.current.tag,
   ): AiAssistPage {
+    val words = AriaWords.of(language)
     val lines = buildList {
       noteTitle?.takeIf { it.isNotBlank() }?.let(::add)
       folderPath?.takeIf { it.isNotBlank() }?.let(::add)
-      wordCount?.takeIf { it > 0 }?.let { add("$it parole") }
+      wordCount?.takeIf { it > 0 }?.let { add("$it ${words.words}") }
+      if (positionMs > 0L) add("${words.listeningAt} ${AriaTime.stamp(positionMs)}")
+      chapterLine?.takeIf { it.isNotBlank() }?.let(::add)
+      val moment = momentText?.trim()?.takeIf { it.isNotEmpty() }
+      if (moment != null) {
+        val label = if (positionMs > 0L) words.aroundMoment else words.onScreen
+        val stamp = momentStartMs?.let { " ${AriaTime.bracket(it)}" }.orEmpty()
+        addAll(AriaVisibleText.chunks("$label$stamp: ${moment.take(VisibleChars)}", maxLines = AiAssistPage.MaxLines - size))
+      } else {
+        // Una trascrizione senza tempi (la ripulita): l'inizio, come riga in vista, mai come selezione.
+        val start = transcriptText?.let(AriaVisibleText::plain)?.take(VisibleChars)?.takeIf { it.isNotEmpty() }
+        if (start != null) addAll(AriaVisibleText.chunks("${words.onScreen}: $start", maxLines = AiAssistPage.MaxLines - size))
+      }
     }
-    val excerpt = transcriptText?.trim()?.takeIf { it.isNotEmpty() }?.take(AiAssistPage.MaxSelectionChars)
     return AiAssistPage(
-      title = title.ifBlank { noteTitle?.takeIf { it.isNotBlank() } ?: "Registrazione" },
+      title = title.ifBlank { noteTitle?.takeIf { it.isNotBlank() } ?: words.recording },
       lines = lines,
-      selection = excerpt,
-      kind = "trascrizione",
-      address = "pampanotes://session/$sessionId",
+      selection = AriaSelection.clean(selectedText),
+      kind = words.kindTranscript,
+      address = PampaLinks.session(sessionId, positionMs.takeIf { it > 0L }),
     )
+  }
+
+  /** Una nota recente di una materia, per [forFolder]. */
+  data class FolderNote(val title: String, val sessions: Int = 0, val updatedAt: Long = 0L)
+
+  /**
+   * La materia aperta: nome, dove sta, quante note e sottocartelle, i titoli delle note piu' recenti. **Null** per una
+   * cartella di Registrazioni mentre la sezione e' bloccata: niente nomi ne' titoli personali verso Aria.
+   */
+  fun forFolder(
+    name: String,
+    parentPath: String?,
+    noteCount: Int,
+    subfolderCount: Int,
+    recentNotes: List<FolderNote>,
+    personal: Boolean,
+    recordingsLocked: Boolean,
+    language: String = FluidLanguage.current.tag,
+  ): AiAssistPage? {
+    if (personal && recordingsLocked) return null
+    val words = AriaWords.of(language)
+    val lines = buildList {
+      parentPath?.takeIf { it.isNotBlank() }?.let(::add)
+      val meta = buildList {
+        add("$noteCount ${words.notes}")
+        if (subfolderCount > 0) add("$subfolderCount ${words.subfolders}")
+      }.joinToString(" · ")
+      add(meta)
+      recentNotes
+        .sortedByDescending { it.updatedAt }
+        .take(AiAssistPage.MaxLines - size)
+        .forEach { note ->
+          val extra = if (note.sessions > 0) " · ${note.sessions} ${words.audio}" else ""
+          add("${words.recent}: ${note.title.ifBlank { words.note }}$extra")
+        }
+    }
+    return AiAssistPage(
+      title = name.ifBlank { words.subject },
+      lines = lines,
+      kind = words.kindSubject,
+    )
+  }
+
+  /**
+   * La fonte aperta nel visore: titolo del file, tipo e MIME, la nota madre (`address` = `pampanotes://note/<id>`) e, per
+   * testo e Markdown, un estratto letto qui ([excerpt]). Null per una fonte di Registrazioni mentre la sezione e' bloccata.
+   */
+  fun forSource(
+    noteId: String,
+    fileName: String,
+    kindLabel: String,
+    mime: String?,
+    noteTitle: String?,
+    excerpt: String?,
+    personal: Boolean,
+    recordingsLocked: Boolean,
+    language: String = FluidLanguage.current.tag,
+  ): AiAssistPage? {
+    if (personal && recordingsLocked) return null
+    val words = AriaWords.of(language)
+    val lines = buildList {
+      val type = listOfNotNull(kindLabel.takeIf { it.isNotBlank() }, mime?.takeIf { it.isNotBlank() }).distinct().joinToString(" · ")
+      if (type.isNotEmpty()) add("${words.fileType}: $type")
+      noteTitle?.takeIf { it.isNotBlank() }?.let { add("${words.parentNote}: $it") }
+      val text = excerpt?.let(AriaVisibleText::plain)?.take(VisibleChars)?.takeIf { it.isNotEmpty() }
+      if (text != null) addAll(AriaVisibleText.chunks("${words.excerpt}: $text", maxLines = AiAssistPage.MaxLines - size))
+    }
+    return AiAssistPage(
+      title = fileName.ifBlank { words.source },
+      lines = lines,
+      kind = words.kindSource,
+      address = noteId.takeIf { it.isNotBlank() }?.let(PampaLinks::note),
+    )
+  }
+
+  /** «Capitolo 3 di 12 · [13:58]» per la riga della sessione. */
+  fun chapterLine(number: Int, total: Int, startMs: Long, language: String = FluidLanguage.current.tag): String {
+    val words = AriaWords.of(language)
+    val of = if (AriaWords.isItalian(language)) "di" else "of"
+    return "${words.chapter} $number $of $total · ${AriaTime.bracket(startMs)}"
   }
 }

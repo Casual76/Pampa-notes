@@ -3,6 +3,8 @@
   Le scorciatoie dell'icona dell'app (tenendola premuta) e i bersagli di Direct Share.
   Wave B · Tre scorciatoie statiche: Registra, Importa, Cerca. Aprono MainActivity con un'azione sua
   (MainViewModel.ACTION_SHORTCUT_*), che la shell trasforma nella pagina giusta.
+  Wave C · targetClass e' sempre MainActivity, non un alias d'icona: le scorciatoie restano valide qualunque
+  famiglia d'icone (IconDefault, IconTinted, IconDark, IconClear) sia accesa.
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
   <shortcut

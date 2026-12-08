@@ -98,10 +98,22 @@ import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
 import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.pampa.pampanotes.ui.aria.AriaSelectableRegion
+import dev.pampa.pampanotes.ui.aria.AriaSelectionCapture
+import dev.pampa.pampanotes.ui.aria.AriaVisibleText
+import dev.pampa.pampanotes.ui.aria.AriaWords
 import dev.pampa.pampanotes.ui.aria.AskAriaSession
 import dev.pampa.pampanotes.ui.aria.PampaAriaPages
 import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.openForSelection
+import dev.pampa.pampanotes.ui.aria.rememberAriaSelectionCapture
 import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
+import dev.pampa.pampanotes.ui.share.PampaDeviceHandoff
+import dev.pampa.pampanotes.ui.share.PampaLinks
+import dev.pampa.pampanotes.ui.share.rememberPampaHandoff
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
 import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.NavPreviewCache
 import dev.pampa.pampanotes.ui.common.ReportSubject
@@ -354,6 +366,27 @@ internal fun NoteScreen(
   val recordLabel = stringResource(R.string.recorder_action_record)
   val shareMenuLabel = stringResource(R.string.note_menu_share)
   val moreLabel = stringResource(R.string.action_more)
+  // Wave C · «Continua su un altro dispositivo»: solo quando Pampa Store ha «I tuoi dispositivi» (niente rumore senza Store).
+  val handoff = rememberPampaHandoff()
+  val handoffLockedLabel = stringResource(R.string.handoff_locked)
+  val recordingsLock = dev.pampa.pampanotes.security.LocalRecordingsLock.current
+  val personalContentLocked = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val handoffNotifications = LocalFluidNotificationHostState.current
+  val handoffScope = rememberCoroutineScope()
+  val continueOnDevice: () -> Unit = continueOnDevice@{
+    val note = state.note ?: return@continueOnDevice
+    val locked = personalContentLocked ||
+      (state.lockRecordingsSection && recordingsLock?.isEffectivelyUnlocked() != true)
+    if (!PampaDeviceHandoff.allowed(personal = state.personal, recordingsLocked = locked)) {
+      handoffScope.launch {
+        handoffNotifications?.show(
+          FluidNotification(id = "pampa-handoff-locked", title = "", message = handoffLockedLabel, tone = FluidNotificationTone.Warning),
+        )
+      }
+    } else {
+      handoff.send(PampaLinks.note(note.id), note.title)
+    }
+  }
   val menuLabels = NoteMenuLabels(
     add = stringResource(R.string.note_menu_add),
     record = recordLabel,
@@ -371,23 +404,85 @@ internal fun NoteScreen(
     delete = deleteLabel,
     shareLink = shareLabel,
     sendToDevices = relayLabel,
+    continueOnDevice = if (handoff.available) stringResource(R.string.handoff_continue_on_device) else null,
   )
 
   val aria = rememberFluidAskAriaState()
   val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
   val ariaUnavailable = rememberAriaUnavailable(ariaStatus, ariaSession)
-  val ariaStrings = FluidAskAriaStrings.of(fluidLanguage())
-  val ariaPage = remember(state.note, state.folderPath, state.sessions.size, state.sources.size) {
-    state.note?.let { note ->
-      PampaAriaPages.forNote(
-        noteId = note.id,
-        title = note.title,
-        folderPath = state.folderPath,
-        body = note.body,
-        sessionCount = state.sessions.size,
-        sourceCount = state.sources.size,
-      )
+  val ariaLanguage = fluidLanguage()
+  val ariaStrings = FluidAskAriaStrings.of(ariaLanguage)
+  // Wave C · Aria vede cio' che e' in vista, non l'inizio della nota: lo scorrimento della lista dice quale paragrafo
+  // del corpo sta in cima alla lettura (derivato: la pagina si ricompone al cambio di paragrafo, non a ogni pixel).
+  val listState = rememberLazyListState()
+  val noteBody = state.note?.body.orEmpty()
+  val bodyBlocks = remember(noteBody) { AriaVisibleText.blocks(noteBody) }
+  val visibleParagraph by remember(bodyBlocks, noteBody.length, tab) {
+    derivedStateOf {
+      if (tab != NoteTab.TEXT) return@derivedStateOf 0
+      val layout = listState.layoutInfo
+      val body = layout.visibleItemsInfo.firstOrNull { it.key == NOTE_BODY_KEY }
+      when {
+        body != null -> AriaVisibleText.paragraphAt(
+          bodyBlocks,
+          noteBody.length,
+          AriaVisibleText.fractionOf(itemOffset = body.offset, itemSize = body.size, readTop = 0),
+        ).coerceAtLeast(0)
+        // Il corpo e' gia' tutto passato sopra (si leggono le pagine a mano): l'ultimo paragrafo.
+        layout.visibleItemsInfo.isNotEmpty() && layout.visibleItemsInfo.first().key != NOTE_BODY_KEY &&
+          listState.firstVisibleItemIndex > 1 -> (bodyBlocks.size - 1).coerceAtLeast(0)
+        else -> 0
+      }
     }
+  }
+  // La selezione vera: solo il testo scelto con «Chiedi ad Aria» dal menu della selezione.
+  val ariaSelection = rememberAriaSelectionCapture(aria)
+  val selectedText = ariaSelection.text
+  val audioWords = AriaWords.of(ariaLanguage)
+  val visibleItems = remember(tab, state.sessions, state.transcripts, state.sources, ariaLanguage) {
+    when (tab) {
+      NoteTab.TEXT -> emptyList()
+      NoteTab.AUDIO -> state.sessions.take(VISIBLE_ITEMS).mapIndexed { index, session ->
+        val label = listOf(session.session.title, session.session.date).filter { it.isNotBlank() }.joinToString(" · ")
+          .ifEmpty { "${audioWords.recording} ${index + 1}" }
+        val words = state.transcripts[session.session.id]?.wordCount
+        if (words != null) "$label · $words ${audioWords.words}" else "$label · ${audioWords.noTranscript}"
+      }
+      NoteTab.SOURCES -> state.sources.take(VISIBLE_ITEMS).map { "${it.originalName} (${it.kind.name.lowercase()})" }
+    }
+  }
+  val recordingsLockForAria = dev.pampa.pampanotes.security.LocalRecordingsLock.current
+  val contentLockedForAria = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val recordingsUnlockedForAria = recordingsLockForAria?.unlocked?.collectAsStateWithLifecycle()?.value == true
+  val noteAriaAllowed = state.note != null && PampaDeviceHandoff.allowed(
+    personal = state.personal,
+    recordingsLocked = contentLockedForAria || (state.lockRecordingsSection && !recordingsUnlockedForAria),
+  )
+  val ariaPageAt: (() -> AiAssistPage?)? = if (noteAriaAllowed) {
+    {
+      val liveLocked = contentLockedForAria ||
+        (state.lockRecordingsSection && recordingsLockForAria?.isEffectivelyUnlocked() != true)
+      if (!PampaDeviceHandoff.allowed(state.personal, liveLocked)) {
+        null
+      } else {
+        state.note?.let { note ->
+          PampaAriaPages.forNote(
+            noteId = note.id,
+            title = note.title,
+            folderPath = state.folderPath,
+            body = note.body,
+            sessionCount = state.sessions.size,
+            sourceCount = state.sources.size,
+            visibleParagraph = visibleParagraph,
+            visibleItems = visibleItems,
+            selectedText = selectedText,
+            language = ariaLanguage.tag,
+          )
+        }
+      }
+    }
+  } else {
+    null
   }
   val ariaSuggestions = listOf(
     stringResource(R.string.aria_suggest_note_summary),
@@ -403,6 +498,7 @@ internal fun NoteScreen(
     title = state.note?.title ?: effectivePreview?.title ?: if (state.loading) "" else stringResource(R.string.note_loading),
     subtitle = if (selecting) null else state.folderPath.takeIf { it.isNotBlank() } ?: effectivePreview?.folder?.name,
     onBack = onBack,
+    listState = listState,
     // Primary, cioe' la materia: il fondale della nota e' dello stesso colore della sua tessera.
     ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     isRefreshing = pull.isRefreshing,
@@ -479,6 +575,7 @@ internal fun NoteScreen(
               labels = menuLabels,
               onShareLink = { sharing = true },
               onSendToDevices = onRelayTransfer,
+              onContinueOnDevice = continueOnDevice.takeIf { handoff.available },
             )
           },
         )
@@ -526,8 +623,9 @@ internal fun NoteScreen(
           state = aria,
           session = ariaSession,
           backdrop = backdrop,
-          page = ariaPage,
+          page = null,
           suggestions = ariaSuggestions,
+          pageAt = ariaPageAt,
         )
       }
     },
@@ -553,7 +651,7 @@ internal fun NoteScreen(
     }
 
     when (tab) {
-      NoteTab.TEXT -> textTab(state, aria, onEdit, onOpenSource)
+      NoteTab.TEXT -> textTab(state, aria, onEdit, onOpenSource, ariaSelection, ariaStrings.ask)
       NoteTab.AUDIO -> audioTab(state, onRecordVoice, onImport, onTranscribe, onCancelJob, onDismissJob, onOpenSession) { sessionId ->
         pendingSessionIds = setOf(sessionId)
         confirmingRetranscribe = true
@@ -634,6 +732,7 @@ internal fun NoteScreen(
       noteId = activeNoteId,
       visible = sharing && activeNoteId != null,
       onDismiss = { sharing = false },
+      personal = state.personal,
     )
   }
   if (rememberOnceOpened(showingStats && activeNoteId != null)) {
@@ -669,11 +768,19 @@ internal fun NoteScreen(
   }
 }
 
+/** La chiave del corpo della nota nella lista: lo scorrimento dice ad Aria quale paragrafo e' in vista. */
+internal const val NOTE_BODY_KEY = "note-body"
+
+/** Quante righe delle schede Audio e Fonti vanno nella pagina di Aria. */
+private const val VISIBLE_ITEMS = 5
+
 private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
   state: NoteUiState,
   aria: FluidAskAriaState,
   onEdit: () -> Unit,
   onOpenPage: (SourceEntity) -> Unit,
+  ariaSelection: AriaSelectionCapture? = null,
+  askAriaLabel: String = "",
 ) {
   // Mentre la nota carica da Room non mostriamo un falso stato vuoto («Nota vuota»).
   if (state.loading && state.note == null) return
@@ -688,9 +795,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
       )
     }
   } else if (body.isNotBlank()) {
-    item {
+    item(key = NOTE_BODY_KEY) {
       FluidCard(modifier = Modifier.fluidAskAriaPage(aria)) {
-        MarkdownText(markdown = body, modifier = Modifier.fillMaxWidth())
+        if (ariaSelection != null && askAriaLabel.isNotEmpty()) {
+          // Wave C · «Chiedi ad Aria» nel menu della selezione: Aria riceve il testo scelto, non la nota intera.
+          AriaSelectableRegion(capture = ariaSelection, label = askAriaLabel, onAsk = { aria.openForSelection() }) {
+            MarkdownText(markdown = body, modifier = Modifier.fillMaxWidth())
+          }
+        } else {
+          MarkdownText(markdown = body, modifier = Modifier.fillMaxWidth())
+        }
       }
     }
   }

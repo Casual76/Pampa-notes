@@ -59,6 +59,20 @@ import dev.pampa.pampanotes.core.files.AppFiles
 import dev.pampa.pampanotes.core.files.FilesInUse
 import dev.pampa.pampanotes.ui.common.CloseWhenGone
 import dev.pampa.pampanotes.ui.ink.InkSessionStore
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHomeMark
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.pampa.pampanotes.ui.aria.AriaSourceText
+import dev.pampa.pampanotes.ui.aria.AskAriaSession
+import dev.pampa.pampanotes.ui.aria.AskAriaViewModel
+import dev.pampa.pampanotes.ui.aria.PampaAriaPages
+import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -264,8 +278,16 @@ fun SourceViewerRoute(
   onAnnotate: (noteId: String, sourceId: String) -> Unit,
   onCurrentSourceChanged: (String) -> Unit = {},
   viewModel: SourceViewerViewModel = hiltViewModel(),
+  ariaViewModel: AskAriaViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  // Wave C · «Chiedi ad Aria» sulla fonte aperta: la sessione e la nota madre (titolo, sezione).
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    ariaViewModel.session.refreshStatus()
+  }
+  val noteInfo by produceState<AskAriaViewModel.NoteInfo?>(null, state.noteId) {
+    value = ariaViewModel.noteInfo(state.noteId)
+  }
   CloseWhenGone(gone = !state.loading && state.items.isEmpty(), onBack = onBack)
   // Riporta sulla voce dello stack anche eventuali riancoraggi automatici (es. documento eliminato
   // da sync): cosi' `syncPanes` non ricostruisce mai la rotta con un id gia' rimosso.
@@ -295,6 +317,8 @@ fun SourceViewerRoute(
         viewModel.replaceSharedPdf(sourceId, sharedPdf)
         onAnnotate(state.noteId, sourceId)
       },
+      ariaSession = ariaViewModel.session,
+      noteInfo = noteInfo,
     )
   }
 }
@@ -306,6 +330,10 @@ internal fun SourceViewerScreen(
   onAnnotate: (sourceId: String, sharedPdf: FluidPageSource?) -> Unit,
   modifier: Modifier = Modifier,
   onPageChanged: (Int) -> Unit = {},
+  /** Wave C · «Chiedi ad Aria» sulla fonte aperta; null: niente tasto (le prove del visore lo lasciano fuori). */
+  ariaSession: AskAriaSession? = null,
+  /** La nota madre: titolo e sezione, per la pagina di Aria. */
+  noteInfo: AskAriaViewModel.NoteInfo? = null,
 ) {
   if (state.loading || state.items.isEmpty()) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -390,6 +418,66 @@ internal fun SourceViewerScreen(
     key = { file -> itemByUri[file.uri]?.source?.id?.let { "pampa-source:$it" } ?: file.uri.toString() },
   )
 
+  // Wave C · La pagina di Aria segue la fonte in vista: titolo, tipo, nota madre e, per testo e Markdown, un estratto
+  // letto qui (fuori dal thread della UI). Nessun file parte verso PampAI (`file = null`, D-07, pronto per PN-03 con R36).
+  var currentIndex by remember(state.anchorRevision) { mutableIntStateOf(state.initialIndex) }
+  val currentItem = state.items.getOrNull(currentIndex) ?: state.items.getOrNull(state.initialIndex)
+  val aria = rememberFluidAskAriaState()
+  val ariaStatus = ariaSession?.status?.collectAsStateWithLifecycle()?.value
+  val ariaUnavailable = ariaSession?.let { rememberAriaUnavailable(ariaStatus, it) }
+  val ariaLanguage = fluidLanguage()
+  val ariaStrings = FluidAskAriaStrings.of(ariaLanguage)
+  val recordingsLockForAria = LocalRecordingsLock.current
+  val contentLockedForAria = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val recordingsUnlockedForAria = recordingsLockForAria?.unlocked?.collectAsStateWithLifecycle()?.value == true
+  // Fail-closed: se il contenuto personale e' oscurato, o finche' `noteInfo` non e' risolto con Registrazioni bloccata,
+  // non si legge ne' si espone nulla della fonte ad Aria.
+  val sourceAriaBlocked = contentLockedForAria ||
+    (noteInfo == null && !recordingsUnlockedForAria) ||
+    (noteInfo?.personal == true && noteInfo?.lockRecordingsSection != false && !recordingsUnlockedForAria)
+  val sourceExcerpt by produceState<String?>(null, currentItem?.source?.id, currentItem?.file, ariaSession != null, sourceAriaBlocked) {
+    val item = currentItem
+    value = null
+    value = if (!sourceAriaBlocked && ariaSession != null && item != null && AriaSourceText.isTextual(item.source)) {
+      withContext(Dispatchers.IO) { AriaSourceText.read(item.file) }
+    } else {
+      null
+    }
+  }
+  val ariaPageAt: (() -> dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage?)? =
+    if (currentItem != null && !sourceAriaBlocked) {
+      {
+        val item = currentItem
+        val info = noteInfo
+        val liveUnlocked = recordingsLockForAria?.isEffectivelyUnlocked() == true
+        val liveBlocked = contentLockedForAria ||
+          (info == null && !liveUnlocked) ||
+          (info?.personal == true && info.lockRecordingsSection && !liveUnlocked)
+        if (liveBlocked) {
+          null
+        } else {
+          PampaAriaPages.forSource(
+            noteId = item.source.noteId,
+            fileName = item.source.originalName,
+            kindLabel = item.source.kind.name,
+            mime = item.source.mime,
+            noteTitle = info?.title,
+            excerpt = sourceExcerpt,
+            personal = info?.personal == true,
+            recordingsLocked = false,
+            language = ariaLanguage.tag,
+          )
+        }
+      }
+    } else {
+      null
+    }
+  val ariaSuggestions = listOf(
+    stringResource(R.string.aria_suggest_source_summary),
+    stringResource(R.string.aria_suggest_source_explain),
+    stringResource(R.string.aria_suggest_source_link),
+  )
+
   FluidViewerResumeProvider(resume) {
     FluidViewerInfoProvider(
       info = { index ->
@@ -422,10 +510,38 @@ internal fun SourceViewerScreen(
           initial = state.initialIndex,
           content = files::content,
           onBack = onBack,
-          onPageChange = onPageChanged,
+          onPageChange = { index ->
+            currentIndex = index
+            onPageChanged(index)
+          },
           modifier = modifier,
           fileActions = { index -> files.fileActions(index, commands) },
+          overlay = { backdrop ->
+            if (ariaSession != null) {
+              PampaAskAriaOverlay(
+                state = aria,
+                session = ariaSession,
+                backdrop = backdrop,
+                page = null,
+                suggestions = ariaSuggestions,
+                pageAt = ariaPageAt,
+              )
+            }
+          },
           toolbar = { index ->
+            if (ariaSession != null) {
+              item(
+                id = "aria",
+                label = ariaStrings.ask,
+                onClick = { aria.onHome() },
+              ) {
+                FluidAskAriaHomeMark(
+                  state = aria,
+                  announce = false,
+                  unavailable = ariaUnavailable,
+                )
+              }
+            }
             val item = state.items.getOrNull(index)
             val doc = files.document(index)
             val pageSource = (doc?.content as? FluidViewerContent.Pages)?.source

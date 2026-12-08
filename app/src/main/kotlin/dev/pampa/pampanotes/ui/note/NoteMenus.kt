@@ -14,6 +14,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Insights
 import dev.antigravity.fluidengine.ui.fluid.icons.Link
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
+import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.icons.Tune
@@ -36,6 +37,8 @@ data class NoteMenuLabels(
   val delete: String,
   val shareLink: String,
   val sendToDevices: String,
+  /** Wave C · «Continua su un altro dispositivo» (Pampa Store, «I tuoi dispositivi»); null: la voce non c'e'. */
+  val continueOnDevice: String? = null,
 )
 
 /** Cosa si puo' fare adesso nel menu «⋯» della nota: le voci che non valgono non ci sono. */
@@ -125,13 +128,22 @@ fun noteOverflowMenu(
 
 /**
  * Il menu del tasto «Condividi» della barra (tenendo premuto): il tocco esporta, il menu offre il link pubblico e
- * l'invio agli altri dispositivi.
+ * l'invio dei file agli altri dispositivi (il relay di sempre, `CloudRelaySheet`).
+ *
+ * Wave C · Con [onContinueOnDevice] e l'etichetta [NoteMenuLabels.continueOnDevice] c'e' anche «Continua su un altro
+ * dispositivo»: l'indirizzo F8.12 della nota a «I tuoi dispositivi» di Pampa Store (`PampaPeople.sendToMyDevices`). E'
+ * un'altra cosa dall'invio dei file e non lo sostituisce; senza Store (null) la voce non compare.
  */
 fun noteShareMenu(
   labels: NoteMenuLabels,
   onShareLink: () -> Unit,
   onSendToDevices: () -> Unit,
-): List<FluidContextAction> = listOf(
-  FluidContextAction(label = labels.shareLink, icon = FluidIcons.Link, onClick = onShareLink),
-  FluidContextAction(label = labels.sendToDevices, icon = FluidIcons.CloudUpload, onClick = onSendToDevices),
-)
+  onContinueOnDevice: (() -> Unit)? = null,
+): List<FluidContextAction> = buildList {
+  add(FluidContextAction(label = labels.shareLink, icon = FluidIcons.Link, onClick = onShareLink))
+  add(FluidContextAction(label = labels.sendToDevices, icon = FluidIcons.CloudUpload, onClick = onSendToDevices))
+  val continueLabel = labels.continueOnDevice
+  if (continueLabel != null && onContinueOnDevice != null) {
+    add(FluidContextAction(label = continueLabel, icon = FluidIcons.PhoneAndroid, onClick = onContinueOnDevice))
+  }
+}

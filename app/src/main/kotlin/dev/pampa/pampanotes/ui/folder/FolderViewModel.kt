@@ -66,7 +66,12 @@ class FolderViewModel @Inject constructor(
   private val sessions: SessionRepository,
   private val transcription: TranscriptionRepository,
   private val bulk: NoteBulkActions,
+  ariaClient: dev.pampa.pampanotes.ui.aria.AskAriaClientBridge,
 ) : ViewModel() {
+
+  /** Wave C · «Chiedi ad Aria» sulla materia: la sessione vive col ViewModel (rotazioni, cambi di tema). */
+  val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
+    dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
 
   private val folderId: String = savedStateHandle.get<String>("folderId").orEmpty()
   private val query = MutableStateFlow("")
