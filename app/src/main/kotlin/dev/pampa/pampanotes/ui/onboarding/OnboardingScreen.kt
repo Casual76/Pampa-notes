@@ -21,6 +21,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
@@ -58,6 +61,7 @@ import dev.pampa.pampanotes.ui.settings.openCompanionLink
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
 import dev.pampa.pampanotes.ui.settings.companionShareItem
+import dev.pampa.pampanotes.ui.settings.pampaAuthErrorText
 import dev.pampa.pampanotes.ui.common.jobErrorText
 
 /**
@@ -91,6 +95,7 @@ fun OnboardingRoute(
   val services by viewModel.services.collectAsStateWithLifecycle()
   val account by onboarding.account.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val pampaAccountState by remember(context) { PampaAccount.state(context) }.collectAsStateWithLifecycle()
   androidx.compose.runtime.LaunchedEffect(services.openRouterKeyPresent) {
     if (services.openRouterKeyPresent) viewModel.loadOpenRouterModels()
   }
@@ -212,6 +217,7 @@ fun OnboardingRoute(
       OnboardingStep.WELCOME -> welcomeStep()
       OnboardingStep.ACCOUNT -> accountStep(
         account = settings.syncAccount,
+        pampaSignedIn = pampaAccountState is AccountState.SignedIn,
         state = account,
         computer = settings.endpointName.ifBlank { settings.endpointUrl.ifBlank { settings.endpointRemoteUrl } }
           .takeIf { settings.endpointFromAccount && settings.hasEndpoint },
@@ -312,12 +318,18 @@ private enum class OnboardingStep(val title: Int) {
  */
 private fun LazyListScope.accountStep(
   account: String,
+  pampaSignedIn: Boolean,
   state: AccountStepState,
   /** Nome o indirizzo del computer arrivato dall'account, se e' arrivato. */
   computer: String?,
   onSignIn: () -> Unit,
 ) {
   item { FluidSectionFootnote(text = stringResource(R.string.onboarding_account_detail)) }
+  item {
+    FluidListGroup {
+      PampaAccountRow()
+    }
+  }
   if (account.isNotBlank() && !state.busy) {
     item {
       FluidListGroup {
@@ -343,7 +355,7 @@ private fun LazyListScope.accountStep(
         }
       }
     }
-  } else {
+  } else if (pampaSignedIn) {
     item {
       FluidButton(
         text = stringResource(R.string.onboarding_account_signin),
@@ -355,8 +367,11 @@ private fun LazyListScope.accountStep(
       )
     }
   }
-  state.error?.let { error ->
-    item { FluidInlineMessage(title = stringResource(R.string.sync_google_failed), message = error, tone = FluidTone.Danger) }
+  item {
+    val authError = pampaAuthErrorText(state.failure, state.error)
+    if (authError != null) {
+      FluidInlineMessage(title = stringResource(R.string.sync_pampa_failed), message = authError, tone = FluidTone.Danger)
+    }
   }
   item { FluidSectionFootnote(text = stringResource(R.string.onboarding_account_later)) }
 }

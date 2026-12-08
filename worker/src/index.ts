@@ -6,7 +6,9 @@
  * separato e una scadenza server fissa di dieci minuti, senza modificare l'indice persistente.
  */
 
-import { bearerOf, loginWithGoogle, logout, ownerOf, Unauthorized, type Env } from "./auth";
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { handleAccountDeleted, handleAppDisconnected } from "./admin";
+import { AuthConflict, bearerOf, linkPampaAccount, loginWithGoogle, loginWithPampa, logout, ownerOf, Unauthorized, type Env } from "./auth";
 import { deleteComputer, getComputer, issueTicket, putComputer, verifyTicket, type PutComputerBody } from "./computer";
 import { createGuest, listGuests, reportUsage, revokeGuest, verifyGuest } from "./guests";
 import { pageHtml } from "./page";
@@ -92,7 +94,7 @@ export default {
       // Always ownerOf: neither public share links nor computer guest tokens authorize relay.
       if (path[0] === "v1" && path[1] === "relay") {
         let ownerId: string;
-        try { ownerId = await ownerOf(request, env); }
+        try { ownerId = await ownerOf(request, env, "notes.relay"); }
         catch (error) {
           if (error instanceof Unauthorized) return relayJson({ error: error.message, code: "unauthorized" }, 401);
           throw error;
@@ -119,7 +121,45 @@ export default {
         return withShareHeaders(json({ error: "non trovato" }, { status: 404 }));
       }
 
-      // --- l'accesso: un ID token di Google diventa una sessione ---
+      // --- l'accesso: Account Pampa (JWT EdDSA) o retrocompatibilita' Google (client 1.4.x) ---
+      if (url.pathname === "/v1/auth/pampa" && method === "POST") {
+        const body = (await looseJson(request)) as {
+          token?: string;
+          deviceId?: string;
+          deviceName?: string;
+          legacySessionToken?: string;
+          legacyGoogleIdToken?: string;
+        };
+        const jwt = bearerOf(request) || (typeof body.token === "string" ? body.token.trim() : "");
+        if (!jwt) return json({ error: "token Account Pampa mancante" }, { status: 400 });
+        return json(
+          await loginWithPampa(
+            env,
+            jwt,
+            typeof body.deviceId === "string" ? body.deviceId : "",
+            typeof body.deviceName === "string" ? body.deviceName : "",
+            typeof body.legacySessionToken === "string" ? body.legacySessionToken : undefined,
+            typeof body.legacyGoogleIdToken === "string" ? body.legacyGoogleIdToken : undefined,
+          ),
+        );
+      }
+      if (url.pathname === "/v1/auth/pampa/link" && method === "POST") {
+        const body = (await looseJson(request)) as {
+          token?: string;
+          legacySessionToken?: string;
+          legacyGoogleIdToken?: string;
+        };
+        const jwt = bearerOf(request) || (typeof body.token === "string" ? body.token.trim() : "");
+        if (!jwt) return json({ error: "token Account Pampa mancante" }, { status: 400 });
+        return json(
+          await linkPampaAccount(
+            env,
+            jwt,
+            typeof body.legacySessionToken === "string" ? body.legacySessionToken : undefined,
+            typeof body.legacyGoogleIdToken === "string" ? body.legacyGoogleIdToken : undefined,
+          ),
+        );
+      }
       if (url.pathname === "/v1/auth/google" && method === "POST") {
         const body = (await looseJson(request)) as { idToken?: string; deviceId?: string; deviceName?: string };
         if (typeof body.idToken !== "string" || !body.idToken) return json({ error: "idToken mancante" }, { status: 400 });
@@ -142,7 +182,7 @@ export default {
         return counted ? json({ ok: true }) : json({ error: "ospite non riconosciuto" }, { status: 401 });
       }
       if (path[0] === "v1" && path[1] === "guests") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.computer");
         if (path.length === 2 && method === "POST") return json(await createGuest(env, ownerId, (await looseJson(request)) as { name?: string }));
         if (path.length === 2 && method === "GET") return json({ guests: await listGuests(env, ownerId) });
         if (path.length === 3 && method === "DELETE") {
@@ -153,7 +193,7 @@ export default {
 
       // --- il biglietto per il PC: lo chiede l'app con la sessione, lo verifica il companion senza ---
       if (url.pathname === "/v1/computer/ticket" && method === "POST") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.computer");
         const ticket = await issueTicket(env, ownerId);
         return ticket ? json(ticket, { headers: { "cache-control": "no-store" } }) : json({ error: "COMPUTER_KEY mancante" }, { status: 503 });
       }
@@ -166,7 +206,7 @@ export default {
 
       // --- il computer di casa, che segue l'account ---
       if (url.pathname === "/v1/account/computer") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.computer");
         if (method === "GET") {
           const computer = await getComputer(env, ownerId);
           return computer ? json(computer, { headers: { "cache-control": "no-store" } }) : json({ error: "nessun computer" }, { status: 404 });
@@ -184,7 +224,7 @@ export default {
 
       // --- l'indice ---
       if (url.pathname === "/v1/sync/push" && method === "POST") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.sync");
         const body = (await readJson<PushRequest>(request));
         if (body.protocolVersion !== undefined && body.protocolVersion !== protocol) {
           return json({ error: "protocollo diverso", protocolVersion: protocol }, { status: 409 });
@@ -193,7 +233,7 @@ export default {
       }
 
       if (url.pathname === "/v1/sync/pull" && method === "GET") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.sync");
         const since = Number(url.searchParams.get("since") ?? "0");
         const limit = Number(url.searchParams.get("limit") ?? "200");
         const deviceId = url.searchParams.get("deviceId") ?? "";
@@ -205,14 +245,14 @@ export default {
       }
 
       if (url.pathname === "/v1/sync/status" && method === "GET") {
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.sync");
         return json(await status(env, ownerId));
       }
 
       // --- le condivisioni, dal proprietario ---
       if (path[0] === "v1" && path[1] === "shares") {
         const share = env as ShareEnv;
-        const ownerId = await ownerOf(request, env);
+        const ownerId = await ownerOf(request, env, "notes.share");
         const origin = env.PUBLIC_ORIGIN?.trim() || url.origin;
 
         if (path.length === 2 && method === "POST") return json(await createShare(share, ownerId, await readJson<{ noteId?: string; title?: string }>(request), origin));
@@ -251,6 +291,7 @@ export default {
     } catch (error) {
       if (error instanceof RelayError) return relayErrorResponse(error);
       if (error instanceof Unauthorized) return json({ error: error.message }, { status: 401 });
+      if (error instanceof AuthConflict) return json({ error: error.message }, { status: 409 });
       if (error instanceof BadRequest) return json({ error: error.message }, { status: 400 });
       if (error instanceof NotFound) return json({ error: error.message }, { status: 404 });
       console.error(error);
@@ -263,3 +304,14 @@ export default {
     if (result.failed) throw new Error("Relay cleanup failed; retained for scheduled retry");
   },
 } satisfies ExportedHandler<Env>;
+
+/** Entrypoint RPC chiamato dal Worker `pampa-account` via service binding `NOTES`. */
+export class NotesAdmin extends WorkerEntrypoint<Env> {
+  async accountDeleted(accountId: string): Promise<void> {
+    await handleAccountDeleted(this.env, accountId);
+  }
+
+  async appDisconnected(accountId: string): Promise<void> {
+    await handleAppDisconnected(this.env, accountId);
+  }
+}

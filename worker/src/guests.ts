@@ -111,7 +111,26 @@ export async function ownerMatches(env: Env, ownerId: string, owner: string): Pr
   if (ownerId === owner) return true;
   const session = await env.DB.prepare("SELECT 1 AS ok FROM sessions WHERE ownerId = ? AND lower(email) = lower(?) AND revokedAt IS NULL LIMIT 1")
     .bind(ownerId, owner).first<{ ok: number }>();
-  return session !== null;
+  if (session !== null) return true;
+  // Compatibilita' con i companion gia' configurati sull'email Google prima della migrazione
+  // ad Account Pampa: vale solo finche' quell'owner ha almeno una sessione attiva non revocata.
+  try {
+    const alias = await env.DB.prepare(
+      `SELECT 1 AS ok
+       FROM owner_aliases a
+       WHERE a.ownerId = ?
+         AND lower(a.legacyEmail) = lower(?)
+         AND EXISTS (SELECT 1 FROM sessions s WHERE s.ownerId = a.ownerId AND s.revokedAt IS NULL)
+       LIMIT 1`,
+    ).bind(ownerId, owner).first<{ ok: number }>();
+    return alias !== null;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.toLowerCase().includes("no such table") || msg.toLowerCase().includes("no such column")) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Una trascrizione fatta: si contano i secondi. Il token e' la prova, come per la verifica. */

@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const directory = resolve(root, '.wrangler', `a${process.pid}${randomBytes(2).toString('hex')}`);
 await mkdir(directory, { recursive: true });
 const bundle = await build({ entryPoints: [resolve(root, 'src/index.ts')], bundle: true, write: false,
-  format: 'esm', target: 'es2022', platform: 'browser' });
+  format: 'esm', target: 'es2022', platform: 'browser', external: ['cloudflare:workers'] });
 const runtime = new Miniflare({ workers: [{ config: { name: 'android-relay',
   compatibilityDate: '2025-09-01', compatibilityFlags: ['nodejs_compat'],
   manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: bundle.outputFiles[0].text } } },

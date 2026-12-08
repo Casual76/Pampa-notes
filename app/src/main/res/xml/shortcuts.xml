@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <share-target android:targetClass="dev.pampa.pampanotes.ui.sharein.ShareInActivity">
+    <data android:mimeType="text/plain" />
+    <data android:mimeType="text/markdown" />
+    <data android:mimeType="text/x-markdown" />
+    <data android:mimeType="application/pdf" />
+    <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+    <data android:mimeType="application/msword" />
+    <data android:mimeType="image/*" />
+    <data android:mimeType="audio/*" />
+    <data android:mimeType="video/mp4" />
+    <data android:mimeType="application/zip" />
+    <data android:mimeType="application/x-zip-compressed" />
+    <data android:mimeType="application/octet-stream" />
+    <data android:mimeType="application/vnd.pampa.notes" />
+    <data android:mimeType="application/sdoc" />
+    <data android:mimeType="application/sdocx" />
+    <category android:name="dev.pampa.pampanotes.SHARE_TARGET" />
+  </share-target>
+</shortcuts>

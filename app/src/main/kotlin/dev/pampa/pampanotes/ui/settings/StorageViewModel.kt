@@ -27,6 +27,8 @@ sealed interface StorageEvent {
   data class Swept(val files: Int) : StorageEvent
   data class ExportsCleared(val files: Int) : StorageEvent
   data class Evicted(val files: Int, val bytes: Long) : StorageEvent
+  data class ReviewRecovered(val ok: Boolean) : StorageEvent
+  data class ReviewDiscarded(val ok: Boolean) : StorageEvent
 }
 
 /** Un giro di archiviazione in corso, come lo pubblica il worker. */
@@ -81,6 +83,10 @@ data class StorageUiState(
   val rejections: ArchiveRejections = ArchiveRejections(),
   /** Quando salira' quello che sta solo qui, con le impostazioni di adesso. */
   val archiveOutlook: ArchiveOutlook = ArchiveOutlook.Unknown,
+  /** Copie dall'esito incerto di `engine-share-in` da verificare o scartare (F8.118/F8.154). */
+  val reviewCopies: List<dev.pampa.pampanotes.ui.sharein.PendingReviewCopy> = emptyList(),
+  /** Byte totali nella cartella privata `filesDir/arrivals` (comprese le copie nascoste). */
+  val arrivalsBytes: Long = 0L,
 ) {
   val archiving: Boolean get() = archiveRun != null
   val fetching: Boolean get() = fetchRun != null
@@ -99,6 +105,7 @@ class StorageViewModel @Inject constructor(
   private val settingsStore: PampaSettingsStore,
   private val scheduler: WorkScheduler,
   private val transcription: TranscriptionRepository,
+  private val shareInSaver: dev.pampa.pampanotes.ui.sharein.ShareInSaver,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(StorageUiState())
@@ -207,7 +214,38 @@ class StorageViewModel @Inject constructor(
     viewModelScope.launch {
       val usage = runCatching { storage.usage() }.getOrNull()
       val rejections = runCatching { rejections() }.getOrDefault(ArchiveRejections())
-      _uiState.update { it.copy(usage = usage, rejections = rejections) }
+      val reviewCopies = runCatching { shareInSaver.listCopiesToReview() }.getOrDefault(emptyList())
+      val arrivalsBytes = runCatching { shareInSaver.totalArrivalsBytes() }.getOrDefault(0L)
+      _uiState.update {
+        it.copy(
+          usage = usage,
+          rejections = rejections,
+          reviewCopies = reviewCopies,
+          arrivalsBytes = arrivalsBytes,
+        )
+      }
+    }
+  }
+
+  fun recoverReviewCopy(
+    item: dev.pampa.pampanotes.ui.sharein.PendingReviewCopy,
+    fallbackName: String,
+    defaultFolderName: String,
+  ) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(working = true, event = null) }
+      val ok = runCatching { shareInSaver.recoverReviewCopy(item, fallbackName, defaultFolderName) }.getOrDefault(false)
+      _uiState.update { it.copy(working = false, event = StorageEvent.ReviewRecovered(ok)) }
+      refresh()
+    }
+  }
+
+  fun discardReviewCopy(item: dev.pampa.pampanotes.ui.sharein.PendingReviewCopy) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(working = true, event = null) }
+      val ok = runCatching { shareInSaver.discardReviewCopy(item) }.getOrDefault(false)
+      _uiState.update { it.copy(working = false, event = StorageEvent.ReviewDiscarded(ok)) }
+      refresh()
     }
   }
 

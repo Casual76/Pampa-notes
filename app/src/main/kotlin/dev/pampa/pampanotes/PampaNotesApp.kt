@@ -5,12 +5,17 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.config.EngineRemoteConfig
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig
 import dev.antigravity.fluidengine.foundation.EngineFlag
 import dev.antigravity.fluidengine.playback.FluidPlayback
 import dev.antigravity.fluidengine.playback.FluidPlaybackConfig
+import dev.antigravity.fluidengine.search.FluidSearchHost
+import dev.antigravity.fluidengine.search.FluidSearchJob
+import dev.antigravity.fluidengine.search.FluidSearchWork
+import dev.antigravity.fluidengine.sharein.FluidShareInFiles
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfIsolation
 import dev.pampa.pampanotes.core.db.NoteDao
 import dev.pampa.pampanotes.core.files.AppFiles
@@ -38,7 +43,7 @@ object Flags {
 }
 
 @HiltAndroidApp
-class PampaNotesApp : Application(), Configuration.Provider {
+class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
   @Inject lateinit var workerFactory: HiltWorkerFactory
   @Inject lateinit var remoteConfig: EngineRemoteConfig
   @Inject lateinit var settingsStore: PampaSettingsStore
@@ -56,6 +61,8 @@ class PampaNotesApp : Application(), Configuration.Provider {
   @Inject lateinit var playbackCoordinator: PlaybackCoordinator
   @Inject lateinit var updates: dev.pampa.pampanotes.update.UpdateController
   @Inject lateinit var transcribingMarkers: dev.pampa.pampanotes.work.TranscribingMarkers
+  @Inject lateinit var accountSignIn: dev.pampa.pampanotes.ui.settings.AccountSignIn
+  @Inject lateinit var searchEngine: dev.pampa.pampanotes.search.PampaSearchEngine
 
   /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -86,6 +93,15 @@ class PampaNotesApp : Application(), Configuration.Provider {
       ),
     )
     AppNotifications.createChannels(this)
+    // Uscita da remoto dall'Account Pampa: ferma la sincronizzazione e revoca la sessione locale
+    // (solo se autenticata con Account Pampa) senza cancellare le note custodite sul telefono.
+    PampaAccount.onWiped(this) { accountSignIn.wipeRemoteSession() }
+    // Osserva anche uscite locali o cambi account in Pampa Store per chiudere la sessione precedente.
+    applicationScope.launch {
+      PampaAccount.state(this@PampaNotesApp).collect { state ->
+        runCatching { accountSignIn.reconcileStoreState(state) }
+      }
+    }
     // Una versione nuova su GitHub: in silenzio, al massimo una volta all'ora (vedi UpdateController).
     updates.checkIfDue()
     // «Solo sul computer» non toglie la lezione che si sta ascoltando: chi la riapre dal «Riprendi»
@@ -134,10 +150,24 @@ class PampaNotesApp : Application(), Configuration.Provider {
     // quello che un processo ucciso ha lasciato: gli altri dispositivi non offrono una lezione che
     // si sta trascrivendo qui, e tornano a offrirla appena qui si smette.
     transcribingMarkers.start(applicationScope)
-    // Quello che un prelievo dal computer, un import o una scansione interrotti hanno lasciato in cache.
+    // Quello che un prelievo dal computer, un import, una scansione o un arrivo condiviso hanno lasciato.
     applicationScope.launch(Dispatchers.IO) {
       runCatching { files.sweepTemp() }
       runCatching { files.sweepCaptureCaches() }
+      // Pulizia `engine-share-in`: 30 giorni nelle cartelle private, preservando sempre `copiesToReview`,
+      // e 7 giorni per eventuali `pending-imports` abbandonati.
+      runCatching {
+        FluidShareInFiles.clean(
+          dev.pampa.pampanotes.ui.sharein.ShareInSaver.arrivalsDir(this@PampaNotesApp),
+          olderThanMillis = dev.pampa.pampanotes.ui.sharein.ShareInSaver.ARRIVALS_KEEP_MS,
+        )
+        dev.pampa.pampanotes.ui.sharein.ShareInSaver.cleanStalePendingImports(this@PampaNotesApp)
+      }
+      // Aggiorna l'indice FTS4 italiano in primo piano (lavoro leggero) e accoda eventuali code in carica.
+      runCatching {
+        searchEngine.refreshForeground()
+        FluidSearchWork.schedule(this@PampaNotesApp)
+      }
     }
     // Le pagine scritte a mano delle note importate prima che l'app le sapesse disegnare: una volta
     // sola, e solo dai `.sdocx` che stanno qui. Se il giro si interrompe si rifa' al prossimo avvio,
@@ -159,6 +189,8 @@ class PampaNotesApp : Application(), Configuration.Provider {
       if (!settingsStore.current().syncEnabled) repairs.run()
     }
   }
+
+  override suspend fun fluidSearchJobs(): List<FluidSearchJob> = listOf(searchEngine.heavyJob())
 
   override val workManagerConfiguration: Configuration
     get() = Configuration.Builder()

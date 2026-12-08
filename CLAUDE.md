@@ -5,8 +5,12 @@ note (testo, PDF, DOCX, `.sdocx` di Samsung Notes) e registrazioni, le tiene in 
 l'audio con Whisper, ed esporta bundle Markdown pensati per essere dati in pasto a Claude, ChatGPT o
 Gemini come fonti.
 
-**Quello che l'app non fa**: non riassume, non risponde a domande, non ha un assistente. L'unico uso
-di un LLM è il raffinamento opzionale di una trascrizione grezza, e la grezza resta sempre.
+**Quello che l'app non fa in proprio**: non integra un chatbot interno separato — la superficie
+«Chiedi ad Aria» (`engine-ai-ui` + `engine-ai-bridge`) dialoga col ponte firmato verso **PampAI**
+(solo testo + `AiAssistPage`, senza `ScopeFile`) ed espone 5 tool read-only (`notes_list_folders`,
+`notes_get_note`, `notes_list_sessions`, `notes_get_transcript`, `cerca_in_pampa`). Dentro l'app
+l'unico uso diretto di un LLM resta il raffinamento opzionale di una trascrizione grezza, e la
+grezza resta sempre.
 
 ## Comandi
 
@@ -36,7 +40,7 @@ Due moduli più l'engine come submodule.
 |---|---|
 | `:core` | dominio, Room, DataStore, file, import, trascrizione, raffinamento, export. I package puri (pianificatore dei chunk, cucitura, writer Markdown, parser DOCX) non importano niente di Android e si provano in JVM. |
 | `:app` | UI Compose, navigazione, DI, worker, share target, lettore audio. |
-| `engine/` | [Fluid Engine](https://github.com/Casual76/fluid-engine) 3.0.0, submodule. **Non si modifica da qui**: una modifica non committata a monte sparisce al primo aggiornamento. |
+| `engine/` | [Fluid Engine](https://github.com/Casual76/fluid-engine) 4.0 (R35), submodule. **Non si modifica da qui**: una modifica non committata a monte sparisce al primo aggiornamento. |
 
 Il design system è quello dell'engine: `FluidScreen`, `FluidListGroup`/`FluidListRow`,
 `ContinuousCornerShape` (mai `RoundedCornerShape`), nessun colore o dimensione scritti a mano, nessuna
@@ -119,9 +123,9 @@ Cartella (annidabile)
 ```
 
 Il **primo avvio** (`ui/onboarding/`) sono quattro passi e nessuno e' obbligatorio: cosa fa l'app,
-da dove arrivano gli appunti, chi trascrive, dove va il backup. Con l'accesso Google compilato ce
-n'e' un quinto, subito dopo il benvenuto — «Hai gia' usato Pampa Notes?» — perche' quello che
-l'account porta cambia i passi dopo: chi entra (`AccountSignIn`, la stessa strada della pagina
+da dove arrivano gli appunti, chi trascrive, dove va il backup. Con **Account Pampa** (`engine-account`
+e `DEFAULT_SYNC_URL` ufficiale) ce n'e' un quinto, subito dopo il benvenuto — «Hai gia' usato Pampa Notes?» —
+perche' quello che l'account porta cambia i passi dopo: chi entra (`AccountSignIn`, la stessa strada della pagina
 Sincronizzazione: indice compilato se non se n'e' scritto un altro, sessione, sincronizzazione
 accesa, un primo giro aspettato) ritrova le note e arriva a «Chi trascrive» col computer di casa
 gia' collegato, detto in una riga con «Cambia». I campi del computer si salvano anche con
@@ -420,14 +424,15 @@ Il client sta in `core/sync/`. Cinque cose che reggono tutto:
   andata), e i loro tombstone non salgono. Un remoto con la stessa impronta della base non e' mai un
   conflitto: e' una riga riscaricata. Il server accetta una riga scritta sopra la *propria* ultima
   versione anche con la base vecchia (la risposta di un push persa), mai sopra quella di un altro.
-- **L'accesso e' un token, sempre.** Con `pampa.googleClientId` in `local.properties` (e lo stesso
-  valore in `GOOGLE_CLIENT_ID` del Worker) la pagina mostra «Accedi con Google»: il Credential
-  Manager da' un ID token, `POST /v1/auth/google` lo verifica e apre una **sessione** per
-  dispositivo, e il token di sessione va nel Keystore al posto del codice. L'ID token dura un'ora e
-  non si tiene. Senza client ID (sviluppo) la pagina chiede un codice, e il server accetta quelli di
-  `AUTH_DEV_TOKENS`. Il client non sa quale dei due sta mandando, e non deve.
+- **L'accesso e' un token, sempre.** Sul server ufficiale HTTPS l'app usa **Account Pampa**
+  (`engine-account`, JWT EdDSA da Pampa Store con `aud = "notes"` e ambiti `notes.sync`, `notes.share`,
+  `notes.relay`, `notes.computer`, nessuna dipendenza Google Sign-In): `POST /v1/auth/pampa` verifica
+  il JWT via `ACCOUNT_KEYS.jwks()` / JWKS HTTPS, collega l'eventuale archivio `google:<sub>` precedente
+  tramite `owner_aliases` e apre una **sessione** per dispositivo con gli ambiti concessi. Per server
+  self-hosted o sviluppo la pagina mantiene il codice manuale (`AUTH_DEV_TOKENS`); il Worker conserva
+  `/v1/auth/google` lato server solo per retrocompatibilita' dei client 1.4.x.
 
-**Il computer di casa segue l'account.** Chi entra con Google su un dispositivo nuovo non deve
+**Il computer di casa segue l'account.** Chi entra con Account Pampa su un dispositivo nuovo non deve
 ricollegare il PC: indirizzo di casa, indirizzo Tailscale, nome, modello e token del companion
 stanno nel Worker (tabella `computers`, `GET/PUT/DELETE /v1/account/computer`, `worker/src/computer.ts`)
 e li porta `ComputerSync`, subito dopo lo stato di ogni giro — prima delle righe, cosi' un primo

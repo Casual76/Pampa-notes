@@ -119,7 +119,11 @@ class NoteViewModel @Inject constructor(
   private val jobDao: JobDao,
   private val fileAvailability: RelayFileAvailability,
   private val playbackCoordinator: PlaybackCoordinator,
+  ariaClient: dev.pampa.pampanotes.ui.aria.AskAriaClientBridge,
 ) : ViewModel() {
+
+  val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
+    dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
 
   private val noteId: String = savedStateHandle.get<String>("noteId").orEmpty()
   private val folderPath = MutableStateFlow("")
@@ -203,6 +207,7 @@ class NoteViewModel @Inject constructor(
 
 
   init {
+    aria.refreshStatus()
     viewModelScope.launch {
       fileAvailability.changes.collect { refreshAvailability() }
     }

@@ -53,7 +53,7 @@ class CompanionBinder internal constructor(
     account = {
       val settings = settingsStore.current()
       val index = settings.syncServerUrl.trim()
-      val owner = settings.syncAccount.trim()
+      val owner = settings.syncSessionOwnerId.ifBlank { settings.syncAccount }.trim()
       if (index.isEmpty() || owner.isEmpty()) null else Account(owner, index)
     },
     bearer = { auth.bearer() },

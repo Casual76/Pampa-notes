@@ -32,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
+  @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
   engineSettingsStore: EngineSettingsStore,
   private val settingsStore: PampaSettingsStore,
   private val importRequests: ImportRequestHolder,
@@ -66,12 +67,61 @@ class MainViewModel @Inject constructor(
    * Prima la condivisione, poi il QR del server: un intent di SEND non e' un link, e un link
    * `pampanotes://endpoint` non e' un file. [ImportRequest.fromIntent] sa gia' distinguere.
    */
+  /**
+   * Recupera eventuali passaggi al wizard salvati su disco (`filesDir/pending-imports`) sopravvissuti
+   * a una morte del processo fra `ShareInActivity` e `MainActivity`.
+   */
+  fun hasPendingImport(): Boolean = importRequests.hasPending()
+
+  val isImportRunning: StateFlow<Boolean> = importRequests.isRunning
+
+  fun prepareImportForPaneMove() {
+    importRequests.transferInFlightForPaneMove()
+  }
+
+  fun recoverPersistedImports(): Boolean {
+    if (!importRequests.hasPending()) {
+      dev.pampa.pampanotes.ui.sharein.ShareInSaver.loadPersistedPendingImports(appContext)
+        .forEach { importRequests.offer(it) }
+    }
+    return importRequests.hasPending()
+  }
+
   fun onIntent(intent: Intent): IntentOutcome {
+    if (intent.action == ACTION_OPEN_PENDING_IMPORT) {
+      // Handoff interno da ShareInActivity: la richiesta e' in memoria o su disco (`pending-imports`).
+      intent.action = null
+      return if (recoverPersistedImports()) IntentOutcome.Import else IntentOutcome.None
+    }
     ImportRequest.fromIntent(intent)?.let { request ->
       importRequests.offer(request)
       return IntentOutcome.Import
     }
+    parseEntityDeepLink(intent)?.let { return it }
     return onLinkIntent(intent) ?: IntentOutcome.None
+  }
+
+  /**
+   * Deep link canonici F8.12 usati da «Cerca in Pampa» e da Aria:
+   * - `pampanotes://note/{noteId}` (con opzionale `?tab=fonti|audio|text`)
+   * - `pampanotes://session/{sessionId}`
+   */
+  private fun parseEntityDeepLink(intent: Intent): IntentOutcome? {
+    val uri = intent.data ?: return null
+    if (!uri.scheme.equals("pampanotes", ignoreCase = true)) return null
+    val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+    return when (uri.host?.lowercase()) {
+      "note" -> {
+        val tab = uri.getQueryParameter("tab")?.takeIf { it.isNotBlank() }
+        intent.data = null
+        IntentOutcome.OpenNote(noteId = id, tab = tab)
+      }
+      "session" -> {
+        intent.data = null
+        IntentOutcome.OpenSession(sessionId = id)
+      }
+      else -> null
+    }
   }
 
   /**
@@ -223,8 +273,9 @@ class MainViewModel @Inject constructor(
   private var pendingFolderId: String? = null
   private var pendingPersonal: Boolean = false
 
-  private companion object {
-    const val BIND_TIMEOUT_MS = 30_000L
+  companion object {
+    const val ACTION_OPEN_PENDING_IMPORT = "dev.pampa.pampanotes.OPEN_PENDING_IMPORT"
+    private const val BIND_TIMEOUT_MS = 30_000L
   }
 }
 
@@ -248,6 +299,12 @@ sealed interface IntentOutcome {
 
   /** Il salvataggio sicuro del token nel link e' fallito: la configurazione precedente resta intatta. */
   data object LinkFailed : IntentOutcome
+
+  /** Deep link `pampanotes://note/{noteId}` da «Cerca in Pampa» o da Aria. */
+  data class OpenNote(val noteId: String, val tab: String? = null) : IntentOutcome
+
+  /** Deep link `pampanotes://session/{sessionId}` da «Cerca in Pampa» o da Aria. */
+  data class OpenSession(val sessionId: String) : IntentOutcome
 
   /** Niente di nostro: si lascia alla navigazione, che magari ci riconosce una rotta. */
   data object None : IntentOutcome

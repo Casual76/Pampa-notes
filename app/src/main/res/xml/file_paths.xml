@@ -6,4 +6,6 @@
   <files-path name="audio" path="audio/" />
   <!-- Le fonti originali (PDF, DOCX, .sdocx), per riaprirle. -->
   <files-path name="sources" path="sources/" />
+  <!-- Parti consegnate tramite engine-ai-bridge (AiToolHostProvider). -->
+  <cache-path name="ai-bridge" path="ai-bridge/" />
 </paths>

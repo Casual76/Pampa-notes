@@ -122,8 +122,14 @@ data class PampaSettings(
   /** Un id per questo dispositivo, nato qui e mai nel backup: e' come il server ci distingue dal tablet. */
   val syncDeviceId: String = "",
   val syncDeviceName: String = "",
-  /** L'account Google con cui si e' aperta la sessione, per dirlo in pagina. Vuoto con un codice. */
+  /** L'etichetta dell'account con cui si e' aperta la sessione (nome Account Pampa o vecchia email Google). Vuoto con un codice. */
   val syncAccount: String = "",
+  /** L'`ownerId` canonico della sessione attiva (`pampa:acc_...` o `google:...`), usato da companion e ospiti. */
+  val syncSessionOwnerId: String = "",
+  /** Vero solo quando la sessione di sincronizzazione attiva e' nata tramite Account Pampa. */
+  val syncViaPampa: Boolean = false,
+  /** L'`AccountProfile.id` di Pampa Store usato all'accesso, per rilevare cambi account nello Store. */
+  val syncPampaAccountId: String = "",
   val lastSyncAt: Long = 0L,
   val lastSyncError: String = "",
   val refinementEnabled: Boolean = false,
@@ -302,6 +308,9 @@ class PampaSettingsStore(
       prefs.remove(SyncDeviceId)
       prefs.remove(SyncTokenBlob)
       prefs.remove(SyncAccount)
+      prefs.remove(SyncSessionOwnerId)
+      prefs.remove(SyncViaPampa)
+      prefs.remove(SyncPampaAccountId)
       // Un altro server e' un altro mondo: l'account di la' non e' «un altro account» da rifiutare,
       // e chi passa dal Worker di prova a quello vero deve arrivarci con tutto.
       prefs.remove(SyncOwnerId)
@@ -420,6 +429,24 @@ class PampaSettingsStore(
     }
   }
 
+  /**
+   * Legge in un singolo snapshot DataStore URL, modalita' e token: restituisce il token legacy
+   * (Google 1.4.x) solo se appartiene davvero a un server ufficiale non ancora migrato ad Account
+   * Pampa, evitando qualunque corsa fra cambio URL/codice manuale e lettura separata del token.
+   */
+  suspend fun legacySyncTokenIfOfficial(isOfficialUrl: (String) -> Boolean): String? {
+    val prefs = store.data.first()
+    if (prefs[SyncViaPampa] == true) return null
+    if (prefs[SyncAccount].isNullOrBlank()) return null
+    if (!isOfficialUrl(prefs[SyncServerUrl].orEmpty())) return null
+    val blob = prefs[SyncTokenBlob] ?: return null
+    return try {
+      withContext(Dispatchers.IO) { syncCipher.decrypt(blob) }
+    } catch (_: VaultException) {
+      null
+    }?.takeIf { it.isNotBlank() && !it.contains('.') }
+  }
+
   suspend fun setSyncToken(token: String?) {
     val trimmed = token?.trim()
     edit { prefs ->
@@ -427,8 +454,63 @@ class PampaSettingsStore(
         prefs.remove(SyncTokenBlob)
       } else {
         prefs[SyncTokenBlob] = withContext(Dispatchers.IO) { syncCipher.encrypt(trimmed) }
+        // Un codice inserito a mano non e' una sessione Account Pampa.
+        prefs.remove(SyncViaPampa)
+        prefs.remove(SyncSessionOwnerId)
+        prefs.remove(SyncPampaAccountId)
       }
     }
+  }
+
+  /**
+   * Salvataggio atomico di una sessione di sincronizzazione aperta con Account Pampa: cifra il
+   * token prima di mutare le preferenze e registra `ownerId` canonico e `pampaAccountId`.
+   *
+   * Verifica dentro la transazione DataStore che [SyncServerUrl] sia ancora vuoto o uguale a
+   * [expectedServerUrl]: se durante il login l'utente ha salvato un server personalizzato, rifiuta
+   * la scrittura (restituendo `false`) cosi' il token ufficiale non finisce mai su un altro host.
+   */
+  suspend fun setSyncPampaSession(
+    token: String,
+    ownerId: String,
+    pampaAccountId: String,
+    accountLabel: String,
+    expectedServerUrl: String,
+    enable: Boolean = true,
+  ): Boolean {
+    val trimmedToken = token.trim()
+    val normalizedExpected = expectedServerUrl.trim().trimEnd('/')
+    val encrypted = withContext(Dispatchers.IO) { syncCipher.encrypt(trimmedToken) }
+    var committed = false
+    edit { prefs ->
+      val currentUrl = prefs[SyncServerUrl]?.trim()?.trimEnd('/').orEmpty()
+      if (currentUrl.isNotEmpty() && currentUrl != normalizedExpected) {
+        return@edit
+      }
+      prefs[SyncServerUrl] = normalizedExpected
+      prefs[SyncTokenBlob] = encrypted
+      prefs[SyncAccount] = accountLabel.trim()
+      prefs[SyncSessionOwnerId] = ownerId.trim()
+      prefs[SyncViaPampa] = true
+      if (pampaAccountId.isNotBlank()) prefs[SyncPampaAccountId] = pampaAccountId.trim() else prefs.remove(SyncPampaAccountId)
+      prefs[SyncEnabled] = enable
+      committed = true
+    }
+    return committed
+  }
+
+  /**
+   * Chiude localmente la sessione di sincronizzazione senza toccare [SyncOwnerId] (che resta per
+   * riconoscere un cambio account al rientro).
+   */
+  suspend fun clearSyncSession() = edit { prefs ->
+    prefs.remove(SyncTokenBlob)
+    prefs.remove(SyncAccount)
+    prefs.remove(SyncSessionOwnerId)
+    prefs.remove(SyncViaPampa)
+    prefs.remove(SyncPampaAccountId)
+    prefs.remove(SyncDeviceId)
+    prefs[SyncEnabled] = false
   }
 
   /**
@@ -452,13 +534,22 @@ class PampaSettingsStore(
         prefs.remove(SyncDeviceId)
         prefs.remove(SyncTokenBlob)
         prefs.remove(SyncAccount)
+        prefs.remove(SyncSessionOwnerId)
+        prefs.remove(SyncViaPampa)
+        prefs.remove(SyncPampaAccountId)
         prefs.remove(SyncOwnerId)
         prefs.remove(SyncForeignOwner)
         prefs.remove(SyncOrphanAttempts)
         prefs.remove(SyncReviveRoots)
       }
       prefs[SyncServerUrl] = nextUrl
-      if (encryptedToken != null) prefs[SyncTokenBlob] = encryptedToken
+      if (encryptedToken != null) {
+        prefs[SyncTokenBlob] = encryptedToken
+        prefs.remove(SyncViaPampa)
+        prefs.remove(SyncSessionOwnerId)
+        prefs.remove(SyncPampaAccountId)
+        prefs.remove(SyncAccount)
+      }
       if (trimmedName != null) prefs[SyncDeviceName] = trimmedName
       if (enable != null) prefs[SyncEnabled] = enable
     }
@@ -767,6 +858,9 @@ class PampaSettingsStore(
     syncDeviceId = this[SyncDeviceId] ?: "",
     syncDeviceName = this[SyncDeviceName] ?: "",
     syncAccount = this[SyncAccount] ?: "",
+    syncSessionOwnerId = this[SyncSessionOwnerId] ?: "",
+    syncViaPampa = this[SyncViaPampa] ?: false,
+    syncPampaAccountId = this[SyncPampaAccountId] ?: "",
     lastSyncAt = this[LastSyncAt] ?: 0L,
     lastSyncError = this[LastSyncError] ?: "",
     refinementEnabled = this[RefinementEnabled] ?: false,
@@ -818,6 +912,9 @@ class PampaSettingsStore(
     val TailscaleRemindedFor = longPreferencesKey("tailscale_reminded_for")
     val SyncDeviceName = stringPreferencesKey("sync_device_name")
     val SyncAccount = stringPreferencesKey("sync_account")
+    val SyncSessionOwnerId = stringPreferencesKey("sync_session_owner_id")
+    val SyncViaPampa = booleanPreferencesKey("sync_via_pampa")
+    val SyncPampaAccountId = stringPreferencesKey("sync_pampa_account_id")
     val LastSyncAt = longPreferencesKey("last_sync_at")
     val LastSyncError = stringPreferencesKey("last_sync_error")
     val RefinementEnabled = booleanPreferencesKey("refinement_enabled")

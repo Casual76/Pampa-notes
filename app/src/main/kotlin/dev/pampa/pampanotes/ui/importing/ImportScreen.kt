@@ -67,8 +67,14 @@ fun ImportRoute(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   ImportScreen(
     state = state,
-    onClose = onClose,
-    onOpenNote = onOpenNote,
+    onClose = {
+      viewModel.cancelAndClean()
+      onClose()
+    },
+    onOpenNote = { noteId ->
+      viewModel.cancelAndClean()
+      onOpenNote(noteId)
+    },
     onToggle = viewModel::toggleCandidate,
     onSelectFolder = viewModel::selectFolder,
     onSelectNote = viewModel::selectNote,

@@ -40,13 +40,14 @@ data class SyncUiState(
   val hasToken: Boolean = false,
   val deviceName: String = "",
   val deviceId: String = "",
-  /** L'account Google della sessione, se si e' entrati cosi'. */
+  /** Il nome dell'Account Pampa (o la vecchia email Google) collegato alla sessione di sincronizzazione. */
   val account: String = "",
-  /** Il client ID compilato: vuoto vuol dire «niente Google, si entra con un codice». */
-  val googleClientId: String = BuildConfig.GOOGLE_CLIENT_ID,
-  /** L'indice compilato, che l'accesso con Google usa se [serverUrl] e' vuoto. */
+  /** Vero se la sessione di sincronizzazione attiva e' stata aperta tramite Account Pampa. */
+  val syncViaPampa: Boolean = false,
+  /** L'indice compilato, che l'accesso con Account Pampa usa se [serverUrl] e' vuoto. */
   val defaultServerUrl: String = BuildConfig.DEFAULT_SYNC_URL,
   val authBusy: Boolean = false,
+  val authFailure: PampaSignInFailure? = null,
   val authError: String? = null,
   val saveError: String? = null,
   val lastSyncAt: Long = 0L,
@@ -63,6 +64,11 @@ data class SyncUiState(
   val foreignAccount: Boolean = false,
 ) {
   val configured: Boolean get() = serverUrl.isNotBlank() && hasToken
+  val usesCustomServer: Boolean
+    get() = serverUrl.isNotBlank() && !AccountSignIn.isOfficialSyncUrl(serverUrl, defaultServerUrl)
+  val pampaConnected: Boolean get() = hasToken && syncViaPampa
+  val isLegacyGoogleSession: Boolean
+    get() = hasToken && account.isNotBlank() && !syncViaPampa && !usesCustomServer
 }
 
 /**
@@ -92,7 +98,8 @@ class SyncViewModel @Inject constructor(
         _uiState.update {
           it.copy(
             enabled = s.syncEnabled, serverUrl = s.syncServerUrl, hasToken = s.syncHasToken,
-            deviceName = s.syncDeviceName.ifBlank { android.os.Build.MODEL.orEmpty() }, deviceId = s.syncDeviceId, account = s.syncAccount,
+            deviceName = s.syncDeviceName.ifBlank { android.os.Build.MODEL.orEmpty() }, deviceId = s.syncDeviceId,
+            account = s.syncAccount, syncViaPampa = s.syncViaPampa,
             lastSyncAt = s.lastSyncAt, lastSyncError = s.lastSyncError,
           )
         }
@@ -186,22 +193,22 @@ class SyncViewModel @Inject constructor(
   }
 
   /**
-   * Entra con Google ([AccountSignIn]): sessione, sincronizzazione accesa e un giro, che il
-   * worker fa e la pagina guarda. Il `context` e' l'Activity: si apre un foglio.
+   * Collega questo dispositivo al Worker tramite Account Pampa ([AccountSignIn]): sessione,
+   * sincronizzazione accesa e primo giro gestito dal worker.
    */
-  fun signInWithGoogle(context: Context) {
+  fun signInWithPampa(context: Context) {
     if (!accountSignIn.available || _uiState.value.authBusy) return
     viewModelScope.launch {
-      _uiState.update { it.copy(authBusy = true, authError = null) }
+      _uiState.update { it.copy(authBusy = true, authFailure = null, authError = null) }
       try {
         accountSignIn.signIn(context, waitForFirstSync = false)
         _uiState.update { it.copy(authBusy = false) }
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (cancelled: GoogleIdentity.Cancelled) {
-        _uiState.update { it.copy(authBusy = false) }
+      } catch (pampaError: PampaAccountSignInException) {
+        _uiState.update { it.copy(authBusy = false, authFailure = pampaError.failure, authError = pampaError.detail) }
       } catch (error: Exception) {
-        _uiState.update { it.copy(authBusy = false, authError = error.message ?: error::class.java.simpleName) }
+        _uiState.update { it.copy(authBusy = false, authFailure = null, authError = error.message ?: error::class.java.simpleName) }
       }
     }
   }
@@ -231,16 +238,13 @@ class SyncViewModel @Inject constructor(
       val url = settingsStore.current().syncServerUrl
       val token = settingsStore.syncToken()
       if (url.isNotBlank() && token != null) runCatching { api.logout(url, token) }
-      settingsStore.setSyncToken(null)
-      settingsStore.setSyncAccount("")
       // Chi rientra e' un dispositivo nuovo per il server (SyncRepository.ensureIdentity). L'account
-      // di prima invece resta ricordato: e' cosi' che ci si accorge se rientra qualcun altro.
-      settingsStore.forgetSyncDevice()
-      settingsStore.setSyncEnabled(false)
+      // di prima (`SyncOwnerId`) invece resta ricordato: e' cosi' che ci si accorge se rientra qualcun altro.
+      settingsStore.clearSyncSession()
       scheduler.setPeriodicSync(false)
       manualSyncJob?.cancel()
       manualSyncJob = null
-      _uiState.update { it.copy(authError = null, buttonState = SyncButtonState.IDLE) }
+      _uiState.update { it.copy(authFailure = null, authError = null, buttonState = SyncButtonState.IDLE) }
     }
   }
 }

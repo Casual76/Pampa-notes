@@ -41,9 +41,28 @@ class SyncApi(
   suspend fun status(baseUrl: String, token: String): SyncStatus =
     call(baseUrl, "/v1/sync/status", token, "GET", null, SyncStatus.serializer())
 
-  /** L'ID token di Google entra, il token di sessione esce. Il bearer qui e' l'ID token stesso. */
-  suspend fun loginWithGoogle(baseUrl: String, idToken: String, deviceId: String, deviceName: String): LoginResponse =
-    call(baseUrl, "/v1/auth/google", idToken, "POST", SyncCodec.json.encodeToString(LoginRequest.serializer(), LoginRequest(idToken, deviceId, deviceName)), LoginResponse.serializer())
+  /**
+   * Il JWT Account Pampa (`aud = "notes"`, EdDSA) entra nel header Bearer, il token di sessione
+   * durevole esce. Se il dispositivo aveva una sessione precedente (`legacySessionToken`), il
+   * Worker la migra atomicamente in `owner_aliases` preservando tutte le note esistenti.
+   */
+  suspend fun loginWithPampa(
+    baseUrl: String,
+    pampaJwt: String,
+    deviceId: String,
+    deviceName: String,
+    legacySessionToken: String? = null,
+  ): LoginResponse = call(
+    baseUrl,
+    "/v1/auth/pampa",
+    pampaJwt,
+    "POST",
+    SyncCodec.json.encodeToString(
+      PampaLoginRequest.serializer(),
+      PampaLoginRequest(deviceId = deviceId, deviceName = deviceName, legacySessionToken = legacySessionToken),
+    ),
+    LoginResponse.serializer(),
+  )
 
   suspend fun logout(baseUrl: String, token: String) {
     call(baseUrl, "/v1/auth/logout", token, "POST", "{}", LoggedOut.serializer())

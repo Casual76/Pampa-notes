@@ -29,8 +29,10 @@ data class GuestsUiState(
   /** Il server personale e' configurato: senza, non c'e' un computer da prestare. */
   val hasComputer: Boolean = false,
   val computerUrl: String = "",
-  /** Come il companion deve riconoscere il proprietario: l'account Google, o l'id. */
+  /** L'identificativo canonico per `config.json` del companion (`pampa:acc_...`, `google:...` o email). */
   val owner: String = "",
+  /** L'etichetta leggibile del proprietario per il messaggio d'invito (nome Account Pampa o email). */
+  val accountLabel: String = "",
   val indexUrl: String = "",
   val guests: List<GuestInfo> = emptyList(),
   val invite: GuestInvite? = null,
@@ -71,7 +73,9 @@ class GuestsViewModel @Inject constructor(
         it.copy(
           loading = true, error = null,
           hasComputer = computer.isNotBlank(), computerUrl = computer,
-          owner = settings.syncAccount, indexUrl = settings.syncServerUrl,
+          owner = settings.syncSessionOwnerId.ifBlank { settings.syncAccount },
+          accountLabel = settings.syncAccount.ifBlank { settings.syncSessionOwnerId },
+          indexUrl = settings.syncServerUrl,
         )
       }
       val server = server()

@@ -40,7 +40,7 @@
  * `batch`.
  */
 
-import type { Env } from "./auth";
+import { ensurePampaSchema, Unauthorized, type Env } from "./auth";
 import { RECORDING_ORIGIN_FIELDS, retainWirePublicEvidence } from "./sync-public-evidence";
 import { retainSessionVoiceClocks, voiceRecordingIds } from "./sync-voice-clocks";
 
@@ -149,13 +149,26 @@ export async function push(env: Env, ownerId: string, body: PushRequest): Promis
     throw new BadRequest("lotto malformato");
   }
   body.changes.forEach(assertChange);
+  await ensurePampaSchema(env);
   const now = Date.now();
+
+  // Controllo iniziale + creazione condizionata dell'owner: un `push` gia' autenticato prima della
+  // fine di `handleAccountDeleted` non deve mai ricreare la riga in `owners` ne' restituire esiti
+  // di lotti vecchi.
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO owners (ownerId, seq, prunedSeq)
+     SELECT ?, 0, 0
+     WHERE NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)`,
+  ).bind(ownerId, ownerId).run();
+  const alive = await env.DB.prepare(
+    `SELECT 1 AS ok FROM owners
+     WHERE ownerId = ? AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)`,
+  ).bind(ownerId, ownerId).first<{ ok: number }>();
+  if (!alive) throw new Unauthorized("account eliminato");
 
   // Lo stesso lotto, una seconda volta: la risposta di allora.
   const seen = await env.DB.prepare("SELECT result FROM batches WHERE ownerId = ? AND batchId = ?").bind(ownerId, body.batchId).first<{ result: string }>();
   if (seen) return JSON.parse(seen.result) as PushResult;
-
-  await env.DB.prepare("INSERT OR IGNORE INTO owners (ownerId, seq, prunedSeq) VALUES (?, 0, 0)").bind(ownerId).run();
 
   const existing = await currentVersions(env, ownerId, body.changes);
   const voiceOwners = await storedVoiceOwners(env, ownerId, existing);
@@ -273,12 +286,24 @@ export async function push(env: Env, ownerId: string, body: PushRequest): Promis
   // stesso lotto in volo insieme scrivono tutte e due qui: vince la prima, e la seconda non fa
   // errore per questo.
   const retentionMs = Number(env.TOMBSTONE_RETENTION_DAYS ?? "90") * 86_400_000;
-  await env.DB.batch([
+  const finalResults = await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO devices (ownerId, deviceId, name, lastSeenAt) VALUES (?, ?, ?, ?) ON CONFLICT(ownerId, deviceId) DO UPDATE SET name = COALESCE(excluded.name, devices.name), lastSeenAt = excluded.lastSeenAt",
-    ).bind(ownerId, body.deviceId, body.deviceName ?? null, now),
-    env.DB.prepare("INSERT INTO batches (ownerId, batchId, seq, result, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(ownerId, batchId) DO NOTHING")
-      .bind(ownerId, body.batchId, seq, JSON.stringify(result), now),
+      "SELECT 1 AS alive FROM owners WHERE ownerId = ? AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)",
+    ).bind(ownerId, ownerId),
+    env.DB.prepare(
+      `INSERT INTO devices (ownerId, deviceId, name, lastSeenAt)
+       SELECT ?, ?, ?, ?
+       FROM owners
+       WHERE owners.ownerId = ? AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)
+       ON CONFLICT(ownerId, deviceId) DO UPDATE SET name = COALESCE(excluded.name, devices.name), lastSeenAt = excluded.lastSeenAt`,
+    ).bind(ownerId, body.deviceId, body.deviceName ?? null, now, ownerId, ownerId),
+    env.DB.prepare(
+      `INSERT INTO batches (ownerId, batchId, seq, result, at)
+       SELECT ?, ?, ?, ?, ?
+       FROM owners
+       WHERE owners.ownerId = ? AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)
+       ON CONFLICT(ownerId, batchId) DO NOTHING`,
+    ).bind(ownerId, body.batchId, seq, JSON.stringify(result), now, ownerId, ownerId),
     // Vecchi lotti e vecchi tombstone se ne vanno con lo stesso giro. La potatura dei tombstone
     // alza `prunedSeq`: chi era rimasto indietro lo scopre al prossimo pull. Si guarda l'orologio
     // del server e non quello del dispositivo: un telefono con la data sbagliata non deve far
@@ -288,6 +313,9 @@ export async function push(env: Env, ownerId: string, body: PushRequest): Promis
       .bind(ownerId, now - retentionMs, ownerId),
     env.DB.prepare("DELETE FROM state WHERE ownerId = ? AND op = 'D' AND receivedAt < ?").bind(ownerId, now - retentionMs),
   ]);
+  if (!(finalResults[0].results[0] as { alive: number } | undefined)?.alive) {
+    throw new Unauthorized("account eliminato");
+  }
   return result;
 }
 
@@ -521,10 +549,12 @@ function groups(planned: Planned[]): Planned[][] {
  */
 async function writeGroup(env: Env, ownerId: string, deviceId: string, now: number, group: Planned[]): Promise<{ seq: number; written: boolean[] }> {
   const statements: D1PreparedStatement[] = [
-    env.DB.prepare("UPDATE owners SET seq = seq + ? WHERE ownerId = ? RETURNING seq").bind(group.length, ownerId),
+    env.DB.prepare(
+      "UPDATE owners SET seq = seq + ? WHERE ownerId = ? AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?) RETURNING seq",
+    ).bind(group.length, ownerId, ownerId),
   ];
   const upsertAt: number[] = [];
-  const mine = "EXISTS (SELECT 1 FROM state WHERE ownerId = ? AND tbl = 'transcripts' AND rowId = ? AND seq = (SELECT seq FROM owners WHERE ownerId = ?) - ?)";
+  const mine = "EXISTS (SELECT 1 FROM state WHERE ownerId = ? AND tbl = 'transcripts' AND rowId = ? AND seq = (SELECT seq FROM owners WHERE ownerId = ?) - ?) AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)";
 
   group.forEach((p, k) => {
     const { change } = p;
@@ -533,20 +563,24 @@ async function writeGroup(env: Env, ownerId: string, deviceId: string, now: numb
     statements.push(
       env.DB.prepare(
         `INSERT INTO state (ownerId, tbl, rowId, op, updatedAt, hash, deviceId, receivedAt, payload, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT seq FROM owners WHERE ownerId = ?) - ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, owners.seq - ?
+         FROM owners
+         WHERE owners.ownerId = ?
+           AND NOT EXISTS (SELECT 1 FROM deleted_owners WHERE ownerId = ?)
          ON CONFLICT(ownerId, tbl, rowId) DO UPDATE SET op = excluded.op, updatedAt = excluded.updatedAt, hash = excluded.hash,
            deviceId = excluded.deviceId, receivedAt = excluded.receivedAt, payload = excluded.payload, seq = excluded.seq
          WHERE state.seq = ?`,
-      ).bind(ownerId, change.tbl, change.id, change.op, change.updatedAt, change.hash ?? "", deviceId, now, p.payload, ownerId, offset, p.expectedSeq),
+      ).bind(ownerId, change.tbl, change.id, change.op, change.updatedAt, change.hash ?? "", deviceId, now, p.payload, offset, ownerId, ownerId, p.expectedSeq),
     );
     if (change.tbl === "transcripts") {
       statements.push(
-        env.DB.prepare(`DELETE FROM segment_chunks WHERE ownerId = ? AND transcriptId = ? AND ${mine}`).bind(ownerId, change.id, ownerId, change.id, ownerId, offset),
+        env.DB.prepare(`DELETE FROM segment_chunks WHERE ownerId = ? AND transcriptId = ? AND ${mine}`)
+          .bind(ownerId, change.id, ownerId, change.id, ownerId, offset, ownerId),
       );
       p.chunks.forEach((chunk, i) => {
         statements.push(
           env.DB.prepare(`INSERT INTO segment_chunks (ownerId, transcriptId, chunk, payload) SELECT ?, ?, ?, ? WHERE ${mine}`)
-            .bind(ownerId, change.id, i, chunk, ownerId, change.id, ownerId, offset),
+            .bind(ownerId, change.id, i, chunk, ownerId, change.id, ownerId, offset, ownerId),
         );
       });
     }
@@ -554,7 +588,13 @@ async function writeGroup(env: Env, ownerId: string, deviceId: string, now: numb
 
   const results = await env.DB.batch(statements);
   const top = (results[0].results[0] as { seq: number } | undefined)?.seq;
-  if (typeof top !== "number") throw new Error("proprietario sparito durante il push");
+  if (typeof top !== "number") {
+    const deleted = await env.DB.prepare("SELECT 1 AS hit FROM deleted_owners WHERE ownerId = ? LIMIT 1")
+      .bind(ownerId)
+      .first<{ hit: number }>();
+    if (deleted) throw new Unauthorized("account eliminato");
+    throw new Error("proprietario sparito durante il push");
+  }
   return { seq: top, written: upsertAt.map((i) => (results[i].meta.changes ?? 0) > 0) };
 }
 

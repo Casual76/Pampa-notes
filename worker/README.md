@@ -75,15 +75,19 @@ npx wrangler secret put COMPUTER_KEY   # 32 byte in base64: cifra il token del c
 npm run deploy                     # https://pampa-notes-sync.<tuo-sottodominio>.workers.dev
 ```
 
-Prima del deploy, in `wrangler.toml`: **svuota `AUTH_DEV_TOKENS`** e metti in `GOOGLE_CLIENT_ID`
-il client ID OAuth (tipo *Web*) del tuo progetto Google — lo stesso valore va in
-`local.properties` dell'app come `pampa.googleClientId`, o la pagina Sincronizzazione continua a
-chiedere un codice. Da quel momento l'accesso è l'ID token di Google che l'app ottiene dal
-Credential Manager, verificato qui contro le chiavi pubbliche di Google; il `sub` dell'account è il
-proprietario dei dati, per sempre, anche se cambia l'email. L'ID token dura un'ora, quindi l'app non
-lo tiene: lo presenta una volta a `POST /v1/auth/google` e riceve un **token di sessione**
-(tabella `sessions`, uno per dispositivo, revocabile con `POST /v1/auth/logout` o a mano), che è
-quello che manda da lì in poi.
+Prima del deploy, in `wrangler.toml`: **svuota `AUTH_DEV_TOKENS`**. L'accesso principale e'
+**Account Pampa** (`POST /v1/auth/pampa`, JWT EdDSA `aud = "notes"` verificato contro il service
+binding `ACCOUNT_KEYS` o `/.well-known/jwks.json`); `GOOGLE_CLIENT_ID` resta opzionale lato server
+solo per retrocompatibilita' con i client 1.4.x.
+
+**Aggiornamento di un D1 gia' in produzione (da M13 / 1.4.x):** `CREATE TABLE IF NOT EXISTS sessions`
+in `schema.sql` non aggiunge colonne a una tabella gia' creata. Prima o insieme al deploy eseguire
+una volta la migrazione esplicita (`ALTER TABLE sessions ADD COLUMN scopes TEXT;` + nuove tabelle
+`owner_aliases`, `account_revocations`, `ticket_revocations`):
+
+```
+npm run migrate:pampa:remote
+```
 
 Per il solo indice di testo, il piano gratuito di Cloudflare basta: Workers 100.000 richieste al giorno, D1 5 GB. Una
 sincronizzazione ogni sei ore per tre dispositivi sono poche decine di richieste al giorno; il

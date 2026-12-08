@@ -33,11 +33,23 @@ crons = ["* * * * *"]
 [vars]
 # "token:ownerId,token2:ownerId2". Solo per lo sviluppo locale; in produzione lasciare vuoto.
 AUTH_DEV_TOKENS = ""
-# Il client ID OAuth (Web) del progetto Google: e' l'`aud` che un ID token deve avere per valere.
-# Lo stesso valore va in local.properties dell'app (pampa.googleClientId).
+# Account Pampa (JWT EdDSA / Ed25519 con `aud = "notes"`).
+PAMPA_ACCOUNT_ISSUER = "https://account.pampa-apps.com"
+PAMPA_ACCOUNT_JWKS_URL = "https://account.pampa-apps.com/.well-known/jwks.json"
+# Package Android ammessi in `azp` (separati da virgola). In prod solo "dev.pampa.pampanotes".
+PAMPA_ACCOUNT_ALLOWED_AZP = "dev.pampa.pampanotes"
+# Impostare a "1" solo in ambienti di sviluppo per ammettere `.debug` e `.dev`.
+PAMPA_ALLOW_DEV_AZP = ""
+# Compatibilita' con client legacy 1.4.x; i nuovi client usano Account Pampa.
 GOOGLE_CLIENT_ID = "83766967898-h9qu5ko3b9g02eahq31ghdt04o25djsp.apps.googleusercontent.com"
 # Quanto tenere i tombstone prima di potarli. Un dispositivo fermo piu' a lungo rifa' tutto da zero.
 TOMBSTONE_RETENTION_DAYS = "90"
 PROTOCOL_VERSION = "1"
 # I link condivisi usano l'origine della richiesta; con un dominio davanti al Worker si scrive qui.
 PUBLIC_ORIGIN = ""
+
+# Service binding opzionale verso il Worker `pampa-account` (RPC `AccountKeys.jwks()`):
+# [[services]]
+# binding = "ACCOUNT_KEYS"
+# service = "pampa-account"
+# entrypoint = "AccountKeys"

@@ -919,18 +919,28 @@
   <string name="sync_token">Codice di accesso</string>
   <string name="sync_token_hint">Quello del servizio</string>
   <string name="sync_token_present">Già salvato: scrivi qui solo per cambiarlo</string>
-  <string name="sync_google_title">Accesso con Google</string>
-  <string name="sync_google_hint">Serve solo la prima volta: da lì in poi questo dispositivo ha una sessione sua, revocabile.</string>
-  <string name="sync_google_account">Sei dentro come %1$s</string>
-  <string name="sync_google_signin">Accedi con Google</string>
-  <string name="sync_google_signout">Esci</string>
-  <string name="sync_google_failed">Accesso non riuscito</string>
+  <string name="sync_pampa_account">Sincronizzazione attiva come %1$s</string>
+  <string name="sync_pampa_hint">Questo dispositivo ha una sessione dedicata, revocabile in qualunque momento.</string>
+  <string name="sync_pampa_signin">Collega con Account Pampa</string>
+  <string name="sync_pampa_signout">Scollega</string>
+  <string name="sync_pampa_failed">Collegamento non riuscito</string>
+  <string name="account_pampa_signed_out">Accedi prima con l’Account Pampa in Pampa Store.</string>
+  <string name="account_pampa_not_allowed">Pampa Store non autorizza questa build per l’Account Pampa.</string>
+  <string name="account_pampa_disconnected">Pampa Notes è scollegata dall’Account Pampa: riattivala in Pampa Store.</string>
+  <string name="account_pampa_offline">Nessuna connessione: riprova quando torni online.</string>
+  <string name="account_pampa_unavailable">Account Pampa non disponibile al momento.</string>
+  <string name="account_pampa_custom_server">L’accesso con Account Pampa è disponibile solo con il server di sincronizzazione ufficiale.</string>
+  <string name="account_pampa_migration_conflict">Questo Account Pampa contiene già un archivio diverso: scollega e usa «Porta queste note in questo account» per unirle.</string>
+  <string name="sync_pampa_migrate_title">Sessione Google precedente</string>
+  <string name="sync_pampa_migrate_detail">Passa ad Account Pampa direttamente da qui per conservare tutte le note, le condivisioni e il computer già collegati.</string>
+  <string name="sync_pampa_migrate_action">Passa ad Account Pampa</string>
+  <string name="sync_pampa_custom_server_note">Stai usando un server personalizzato: l’accesso con Account Pampa si attiva solo con l’indirizzo ufficiale.</string>
   <string name="sync_device_name">Nome di questo dispositivo</string>
   <string name="sync_device_name_hint">Come lo vedranno gli altri: «telefono», «tablet»</string>
   <string name="sync_enable">Sincronizza</string>
   <string name="sync_enable_detail">All\u2019apertura, dopo ogni import e ogni sei ore</string>
   <string name="sync_not_configured">Servono l\u2019indirizzo e il codice, poi Salva.</string>
-  <string name="sync_not_signed_in">Serve l’indirizzo, poi «Accedi con Google».</string>
+  <string name="sync_not_signed_in">Tocca «Collega con Account Pampa» per attivare la sincronizzazione.</string>
   <string name="sync_status_header">Com\u2019è messo</string>
   <string name="sync_pending_title">Da mandare</string>
   <plurals name="sync_pending">
@@ -1094,8 +1104,8 @@
   <string name="onboarding_start">Comincia</string>
   <string name="onboarding_skip">Salta</string>
   <string name="onboarding_account_title">Hai già usato Pampa Notes?</string>
-  <string name="onboarding_account_detail">Entra con lo stesso account Google degli altri dispositivi: note, cartelle, trascrizioni e il computer di casa arrivano da soli. Se è la prima volta, vai avanti.</string>
-  <string name="onboarding_account_signin">Accedi con Google</string>
+  <string name="onboarding_account_detail">Collega lo stesso Account Pampa degli altri dispositivi: note, cartelle, trascrizioni e il computer di casa arrivano da soli. Se è la prima volta, vai avanti.</string>
+  <string name="onboarding_account_signin">Collega con Account Pampa</string>
   <string name="onboarding_account_welcome">Bentornato, %1$s</string>
   <plurals name="onboarding_account_notes">
     <item quantity="one">È arrivata %d nota</item>
@@ -1176,7 +1186,6 @@
   <string name="backup_failure_newer">Questo backup viene da una versione più recente dell\'app: aggiornala e riprova.</string>
   <string name="backup_failure_bad_manifest">Il backup ha un indice illeggibile.</string>
   <string name="backup_failure_no_database">Il backup non contiene il database.</string>
-  <string name="account_no_google_account">Su questo dispositivo non c\'è un account Google: aggiungilo nelle impostazioni di Android e riprova.</string>
   <string name="sync_foreign_title">Queste note sono di un altro account</string>
   <string name="sync_foreign_detail">Su questo dispositivo ci sono note sincronizzate con un altro account Google. Per non mescolarle, la sincronizzazione si è fermata: rientra con l\'account di prima, oppure porta queste note nell\'account di adesso.</string>
   <string name="sync_foreign_adopt">Porta queste note in questo account</string>
@@ -1526,7 +1535,7 @@
   <string name="install_step_install">2. Installa</string>
   <string name="install_step_install_detail">Doppio clic, poi segui la finestra: scarica WhisperX e il modello (qualche GB), con «Riprova» se la rete cade.</string>
   <string name="install_step_scan">3. Inquadra il QR</string>
-  <string name="install_step_scan_detail">Alla fine il computer mostra un QR: inquadralo col telefono e tocca «Collega». Se qui sei entrato con Google, il computer diventa del tuo account.</string>
+  <string name="install_step_scan_detail">Alla fine il computer mostra un QR: inquadralo col telefono e tocca «Collega». Se qui hai collegato l’Account Pampa, il computer diventa del tuo account.</string>
   <string name="install_share">Condividi il link</string>
   <string name="install_share_subject">Pampa Notes: il companion per Windows</string>
   <string name="install_share_text">Il companion di Pampa Notes per Windows (PampaCompanionSetup): %1$s</string>
@@ -1802,4 +1811,44 @@
     <string name="relay_check_download">Cerca e scarica i file</string>
     <string name="relay_sync_intro">La sincronizzazione conserva testo, cartelle e trascrizioni. Per audio e originali usa i trasferimenti temporanei qui sotto, oppure l’archivio opzionale sul computer.</string>
     <string name="relay_audio_title">Registrazioni disponibili da scaricare</string>
+
+    <!-- Fase 4: Aria (F9.11: Aria = assistente, PampAI = app) -->
+    <string name="aria_unavailable_fallback">Aria non è disponibile adesso</string>
+    <string name="aria_answer_copied">Risposta copiata</string>
+    <string name="aria_page_sheet_title">Cosa vede Aria</string>
+    <string name="aria_page_include_title">Includi questa pagina</string>
+    <string name="aria_page_include_detail">%1$d caratteri su %2$d</string>
+    <string name="aria_page_footnote">Se lo spegni, Aria risponde senza leggere il contenuto della pagina aperta. Puoi sempre richiederle note e trascrizioni tramite gli strumenti di Pampa Notes.</string>
+    <string name="aria_suggest_note_summary">Riassumi questa nota</string>
+    <string name="aria_suggest_note_questions">Crea domande di ripasso</string>
+    <string name="aria_suggest_note_key_points">Elenca i punti chiave</string>
+    <string name="aria_suggest_session_summary">Riassumi questa lezione</string>
+    <string name="aria_suggest_session_concepts">Quali concetti chiave emergono?</string>
+    <string name="aria_suggest_session_exam">Proponi possibili domande d’esame</string>
+
+    <!-- Fase 4: Ricerca FTS4 italiana e Cerca in Pampa -->
+    <string name="search_scope_local">In Pampa Notes</string>
+    <string name="search_scope_pampa">Cerca in Pampa</string>
+    <string name="search_pampa_empty_title">Cerca in tutte le app Pampa</string>
+    <string name="search_pampa_empty_detail">Cerca sul telefono fra le app Pampa installate, senza passare dalla rete.</string>
+
+    <!-- Fase 4: Arrivi da altre app (engine-share-in) -->
+    <string name="share_in_label">Pampa Notes</string>
+    <string name="share_in_process_text_label">Aggiungi a Pampa Notes</string>
+    <string name="share_in_new_note_in_folder">Nuova nota in questa cartella</string>
+    <string name="share_in_storage_row_title">Arrivi in sospeso</string>
+    <string name="share_in_storage_row_detail">Copie temporanee condivise da altre app</string>
+    <string name="share_in_review_header">Arrivi da verificare</string>
+    <string name="share_in_review_detail">File ricevuti prima di una chiusura imprevista: controlla e salva oppure scarta.</string>
+    <string name="share_in_review_fallback_name">Copia da verificare</string>
+    <string name="share_in_review_row_size">%1$s · tocca per decidere</string>
+    <string name="share_in_review_row_expected">%1$s su %2$s attesi · tocca per decidere</string>
+    <string name="share_in_review_dialog_message">Dimensione trovata: %1$s. Puoi importare questo file in una nuova nota oppure scartarlo definitivamente.</string>
+    <string name="share_in_review_dialog_message_expected">Dimensione trovata: %1$s su %2$s attesi. Se il file è completo puoi importarlo in una nuova nota, oppure scartarlo.</string>
+    <string name="share_in_review_save_action">Controlla e salva</string>
+    <string name="share_in_review_discard_action">Scarta</string>
+    <string name="share_in_review_recovered">File verificato e salvato nelle note.</string>
+    <string name="share_in_review_recover_failed">Il file non è integro o non è leggibile: puoi scartarlo.</string>
+    <string name="share_in_review_discarded">Copia scartata.</string>
+    <string name="share_in_review_discard_failed">Impossibile rimuovere la copia adesso: elenco aggiornato.</string>
 </resources>

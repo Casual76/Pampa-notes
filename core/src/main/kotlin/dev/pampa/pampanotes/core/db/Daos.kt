@@ -29,6 +29,9 @@ interface FolderDao {
   @Query("SELECT * FROM folders")
   suspend fun all(): List<FolderEntity>
 
+  @Query("SELECT id, parentId, name FROM folders ORDER BY id")
+  suspend fun searchMetas(): List<FolderSearchMeta>
+
   @Query("SELECT * FROM folders WHERE id = :id")
   suspend fun get(id: String): FolderEntity?
 
@@ -170,6 +173,20 @@ interface NoteDao {
 
   @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
   suspend fun all(): List<NoteEntity>
+
+  @Query("SELECT id, folderId, title, updatedAt, pinned, LENGTH(body) AS bodyLen FROM notes ORDER BY updatedAt DESC, id")
+  suspend fun searchMetas(): List<NoteSearchMeta>
+
+  @Query(
+    """
+    SELECT COUNT(*) AS count,
+      COALESCE(SUM(updatedAt), 0) AS maxTs,
+      COALESCE(SUM(LENGTH(title) + LENGTH(body)), 0) AS metricA,
+      COALESCE(SUM(pinned), 0) AS metricB
+    FROM notes
+    """,
+  )
+  suspend fun searchSummary(): SearchTableSummary
 
   @Query("SELECT * FROM notes WHERE title LIKE '%' || :query || '%' ORDER BY updatedAt DESC LIMIT :limit")
   suspend fun byTitle(query: String, limit: Int): List<NoteEntity>
@@ -339,6 +356,17 @@ interface SessionDao {
 
   @Query("SELECT COUNT(*) FROM sessions")
   suspend fun count(): Int
+
+  @Query(
+    """
+    SELECT COUNT(*) AS count,
+      COALESCE(SUM(updatedAt), 0) AS maxTs,
+      COALESCE(SUM(CASE WHEN activeTranscriptId IS NOT NULL THEN 1 ELSE 0 END), 0) AS metricA,
+      COALESCE(SUM(LENGTH(title) + LENGTH(date)), 0) AS metricB
+    FROM sessions
+    """,
+  )
+  suspend fun searchSummary(): SearchTableSummary
 }
 
 @Dao
@@ -467,6 +495,20 @@ interface TranscriptDao {
 
   @Query("SELECT COUNT(*) FROM transcripts")
   suspend fun count(): Int
+
+  @Query("SELECT id, sessionId, kind, wordCount, createdAt, LENGTH(text) AS textLen FROM transcripts ORDER BY createdAt, id")
+  suspend fun searchMetas(): List<TranscriptSearchMeta>
+
+  @Query(
+    """
+    SELECT COUNT(*) AS count,
+      COALESCE(SUM(createdAt), 0) AS maxTs,
+      COALESCE(SUM(wordCount), 0) AS metricA,
+      COALESCE(MAX(createdAt), 0) AS metricB
+    FROM transcripts
+    """,
+  )
+  suspend fun searchSummary(): SearchTableSummary
 }
 
 @Dao
@@ -575,6 +617,28 @@ interface SourceDao {
 
   @Query("SELECT * FROM sources WHERE archivedAt > 0 AND storedFileName IS NOT NULL ORDER BY importedAt DESC")
   suspend fun archived(): List<SourceEntity>
+
+  @Query(
+    """
+    SELECT id, noteId, originalName, detail, sizeBytes, importedAt
+    FROM sources
+    WHERE derivedFromId IS NULL
+    ORDER BY importedAt DESC, id
+    """,
+  )
+  suspend fun searchMetas(): List<SourceSearchMeta>
+
+  @Query(
+    """
+    SELECT COUNT(*) AS count,
+      COALESCE(SUM(importedAt), 0) AS maxTs,
+      COALESCE(SUM(sizeBytes), 0) AS metricA,
+      COALESCE(SUM(LENGTH(originalName) + COALESCE(LENGTH(detail), 0)), 0) AS metricB
+    FROM sources
+    WHERE derivedFromId IS NULL
+    """,
+  )
+  suspend fun searchSummary(): SearchTableSummary
 }
 
 @Dao

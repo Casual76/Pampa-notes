@@ -58,6 +58,8 @@ class PampaNavActions(
   private val onOpenInk: ((noteId: String, sourceId: String?) -> Unit)? = null,
   /** Apre lo scanner documenti (`engine-scan`), di serie come overlay a schermo intero in `AppShell`. */
   private val onOpenScan: ((noteId: String?, folderId: String?) -> Unit)? = null,
+  /** Vero se c'e' un'altra richiesta d'import gia' in coda (es. seconda condivisione a wizard aperto). */
+  private val hasPendingImport: () -> Boolean = { false },
 ) {
   fun openNote(id: String, tab: String? = null) = openDetail(Routes.note(id, tab), fresh = true)
   fun openSession(id: String) = openDetail(Routes.session(id))
@@ -91,7 +93,11 @@ class PampaNavActions(
       openDetail(Routes.scan(noteId), singleTop = false)
     }
   }
-  fun openImport(fresh: Boolean = true) = openDetail(Routes.IMPORT, fresh = fresh)
+  fun openImport(fresh: Boolean = true) {
+    val host = if (twoPane()) detailNav else listNav
+    if (host.currentBackStackEntry?.destination?.route == Routes.IMPORT) return
+    openDetail(Routes.IMPORT, fresh = fresh)
+  }
 
   /**
    * Apre una fonte appena salvata (da `engine-ink` o `engine-scan`):
@@ -121,11 +127,25 @@ class PampaNavActions(
    * questa nota) basta toglierlo, o sul telefono ci sarebbero due volte la stessa nota e servirebbero
    * due «indietro».
    */
+  fun closeImport(host: NavHostController) {
+    host.popBackStack()
+    if (hasPendingImport()) {
+      if (host === detailNav) openDetail(Routes.IMPORT, fresh = false) else push(listNav, Routes.IMPORT)
+    }
+  }
+
   fun finishImport(host: NavHostController, noteId: String) {
     host.popBackStack()
     val under = host.currentBackStackEntry
-    if (under?.destination?.route == Routes.NOTE && under.arguments?.getString("noteId") == noteId) return
-    if (host === detailNav) openDetail(Routes.note(noteId)) else push(listNav, Routes.note(noteId))
+    val underIsSameNote = under?.destination?.route == Routes.NOTE && under.arguments?.getString("noteId") == noteId
+    if (!underIsSameNote) {
+      if (host === detailNav) openDetail(Routes.note(noteId), singleTop = false) else push(listNav, Routes.note(noteId))
+    }
+    if (hasPendingImport()) {
+      // Mantiene la nota appena aperta sotto il secondo wizard (`fresh = false`): chiudendo o
+      // completando il secondo import, la nota richiesta dall'utente resta pronta sotto.
+      if (host === detailNav) openDetail(Routes.IMPORT, fresh = false) else push(listNav, Routes.IMPORT)
+    }
   }
   fun openFolder(id: String) = openList(Routes.folder(id))
   fun openSearch() = openList(Routes.SEARCH)
@@ -212,7 +232,12 @@ class PampaNavActions(
  * nell'ordine in cui stavano. Ricostruire la rotta dagli argomenti e'
  * l'unico modo: una voce dello stack non si sposta da un controller all'altro.
  */
-fun syncPanes(listNav: NavHostController, detailNav: NavHostController, twoPane: Boolean) {
+fun syncPanes(
+  listNav: NavHostController,
+  detailNav: NavHostController,
+  twoPane: Boolean,
+  onMoveImport: () -> Unit = {},
+) {
   if (twoPane) {
     val moved = ArrayList<String>()
     while (true) {
@@ -222,6 +247,7 @@ fun syncPanes(listNav: NavHostController, detailNav: NavHostController, twoPane:
       moved.add(0, route)
       listNav.popBackStack()
     }
+    if (Routes.IMPORT in moved) onMoveImport()
     moved.forEach { route -> detailNav.navigate(route) { launchSingleTop = false } }
   } else {
     val moved = ArrayList<String>()
@@ -232,6 +258,7 @@ fun syncPanes(listNav: NavHostController, detailNav: NavHostController, twoPane:
       moved.add(0, route)
       detailNav.popBackStack()
     }
+    if (Routes.IMPORT in moved) onMoveImport()
     moved.forEach { route -> listNav.navigate(route) { launchSingleTop = false } }
   }
 }
@@ -465,7 +492,7 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
   composable(Routes.IMPORT, transition = FluidPageTransition.Expand) {
     FluidDiagnosticsPage("import")
     ImportRoute(
-      onClose = { host.popBackStack() },
+      onClose = { actions.closeImport(host) },
       onOpenNote = { id -> actions.finishImport(host, id) },
     )
   }

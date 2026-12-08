@@ -32,6 +32,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -188,15 +190,34 @@ class ImportViewModel @Inject constructor(
 
   private val _uiState = MutableStateFlow(ImportUiState())
   val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
+  private var ownedRequest: OwnedImportRequest? = null
+  private var paneHoldToken: Long? = null
+  private var handoffCleanupDir: java.io.File? = null
 
   init {
     // La richiesta e' gia' li' quando il wizard si apre: la si prende e la si svuota, cosi' una
     // rotazione non la importa una seconda volta.
-    val request = requests.take()
-    if (request == null) {
+    val owned = requests.takeOwned()
+    if (owned == null) {
       _uiState.value = ImportUiState(step = ImportStep.REVIEW)
+      // Fallback difensivo: se una richiesta arriva subito dopo l'apertura del wizard vuoto
+      // (es. ripristino da disco), la raccoglie AL MASSIMO una volta e poi chiude il collector,
+      // cosi' una seconda condivisione in coda non viene mai consumata mentre questo wizard chiude.
+      viewModelScope.launch {
+        requests.pending.filterNotNull().first()
+        if (ownedRequest == null && _uiState.value.candidates.isEmpty() && _uiState.value.step == ImportStep.REVIEW) {
+          val taken = requests.takeOwned() ?: return@launch
+          ownedRequest = taken
+          handoffCleanupDir = taken.request.cleanupDirPath?.let { java.io.File(it) }
+          val r = taken.request
+          start(r.uris, r.text, r.intoNoteId, r.intoFolderId, r.preferPersonal)
+        }
+      }
     } else {
-      start(request.uris, request.text, request.intoNoteId, request.intoFolderId, request.preferPersonal)
+      ownedRequest = owned
+      handoffCleanupDir = owned.request.cleanupDirPath?.let { java.io.File(it) }
+      val r = owned.request
+      start(r.uris, r.text, r.intoNoteId, r.intoFolderId, r.preferPersonal)
     }
   }
 
@@ -443,6 +464,11 @@ class ImportViewModel @Inject constructor(
 
   private fun runBundle(state: ImportUiState) {
     val candidate = state.bundleCandidate ?: return
+    val owned = ownedRequest
+    if (owned != null) {
+      if (!requests.markRunning(owned)) return
+      paneHoldToken = owned.token
+    }
     viewModelScope.launch {
       try {
         val result = bundleImporter.import(requireNotNull(candidate.file), state.updateExisting, state.selectedFolderId) { progress, label ->
@@ -450,6 +476,7 @@ class ImportViewModel @Inject constructor(
         }
         val imported = result.noteIds.mapNotNull { id -> notes.get(id)?.let { CreatedNote(id, it.title, 0) } }
         _uiState.update { it.copy(step = ImportStep.DONE, bundleResult = result, createdNotes = imported, progress = 1f) }
+        cleanHandoffDir()
         // The transaction has succeeded. A later scheduling failure must not claim it failed.
         runCatching {
           val settings = settingsStore.current()
@@ -475,8 +502,36 @@ class ImportViewModel @Inject constructor(
     } ?: context.getString(dev.pampa.pampanotes.R.string.import_bundle_importing_notes)
   }
 
+  /** Chiusura esplicita del wizard da parte dell'utente: elimina la copia persistente e sblocca i pannelli. */
+  fun cancelAndClean() {
+    cleanHandoffDir()
+    paneHoldToken?.let { requests.releasePaneHold(it) }
+    paneHoldToken = null
+  }
+
+  private fun cleanHandoffDir() {
+    val owned = ownedRequest
+    ownedRequest = null
+    val stillOwner = owned == null || requests.markFinished(owned)
+    val dir = handoffCleanupDir
+    handoffCleanupDir = null
+    if (stillOwner && dir != null) {
+      runCatching { dir.deleteRecursively() }
+    }
+  }
+
   override fun onCleared() {
     _uiState.value.candidates.forEach { it.file?.delete() }
+    paneHoldToken?.let { requests.releasePaneHold(it) }
+    paneHoldToken = null
+    val owned = ownedRequest
+    ownedRequest = null
+    if (owned != null && requests.onViewModelCleared(owned)) {
+      // Il wizard e' stato abbandonato senza passare da `syncPanes` (es. tocco su una materia dalla
+      // barra laterale del tablet): puliamo la cartella temporanea e NON rimettiamo in coda.
+      handoffCleanupDir?.let { runCatching { it.deleteRecursively() } }
+    }
+    handoffCleanupDir = null
     super.onCleared()
   }
 
@@ -505,6 +560,11 @@ class ImportViewModel @Inject constructor(
       ?: AudioPlacement.NewSession(date = state.sessionDate)
 
     val groups = state.groupsView.takeIf { state.canGroup && it.size > 1 }
+    val owned = ownedRequest
+    if (owned != null) {
+      if (!requests.markRunning(owned)) return
+      paneHoldToken = owned.token
+    }
 
     viewModelScope.launch {
       runCatching {
@@ -525,6 +585,7 @@ class ImportViewModel @Inject constructor(
             progress = 1f,
           )
         }
+        cleanHandoffDir()
         outcomes.map { it.noteId }.distinct().forEach { transcribeIfAsked(it) }
       }.onFailure { error ->
         if (error is kotlinx.coroutines.CancellationException) throw error

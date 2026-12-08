@@ -187,6 +187,15 @@ export async function putAudio(env: ShareEnv, ownerId: string, shareId: string, 
   const key = audioKey(ownerId, shareId, partId);
   const before = await env.AUDIO.head(key);
   const object = await env.AUDIO.put(key, request.body, { httpMetadata: { contentType: mime } });
+  // Se la condivisione o l'account sono stati revocati/eliminati mentre l'upload era in volo,
+  // rimuove subito l'oggetto appena scritto cosi' non resta nessun orfano in R2.
+  const stillLive = await env.DB.prepare("SELECT 1 AS ok FROM shares WHERE ownerId = ? AND shareId = ? AND revokedAt IS NULL LIMIT 1")
+    .bind(ownerId, shareId)
+    .first<{ ok: number }>();
+  if (!stillLive) {
+    await env.AUDIO.delete(key);
+    throw new NotFound("condivisione revocata");
+  }
   await accountBytes(env, ownerId, shareId, (object?.size ?? 0) - (before?.size ?? 0));
   return { bytes: object?.size ?? 0 };
 }
@@ -216,6 +225,13 @@ export async function completeMultipart(
   const before = await env.AUDIO.head(key);
   const upload = env.AUDIO.resumeMultipartUpload(key, uploadId);
   const object = await upload.complete(parts);
+  const stillLive = await env.DB.prepare("SELECT 1 AS ok FROM shares WHERE ownerId = ? AND shareId = ? AND revokedAt IS NULL LIMIT 1")
+    .bind(ownerId, shareId)
+    .first<{ ok: number }>();
+  if (!stillLive) {
+    await env.AUDIO.delete(key);
+    throw new NotFound("condivisione revocata");
+  }
   await accountBytes(env, ownerId, shareId, object.size - (before?.size ?? 0));
   return { bytes: object.size };
 }

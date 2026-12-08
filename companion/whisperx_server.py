@@ -609,6 +609,35 @@ class BoundedCache:
             while len(self._items) > self.limit:
                 self._items.popitem(last=False)
 
+    def put_if(
+        self,
+        key: str,
+        value: Any,
+        until: float,
+        predicate: Callable[[bool, Any, float], bool],
+    ) -> bool:
+        """Controlla scadenza e valore corrente e scrive [value] sotto un'unica acquisizione del lock."""
+        with self._lock:
+            check_now = time.time()
+            if check_now >= until:
+                return False
+            item = self._items.get(key)
+            hit = False
+            current: Any = None
+            if item is not None:
+                if check_now > item[1]:
+                    self._items.pop(key, None)
+                else:
+                    hit = True
+                    current = item[0]
+            if not predicate(hit, current, check_now):
+                return False
+            self._items[key] = (value, until)
+            self._items.move_to_end(key)
+            while len(self._items) > self.limit:
+                self._items.popitem(last=False)
+            return True
+
     def clear(self) -> None:
         with self._lock:
             self._items.clear()
@@ -626,6 +655,7 @@ GUEST_CACHE = BoundedCache(256)
 # fino alla sua scadenza, che il Worker dice, e al massimo dodici ore; uno cattivo un minuto.
 TICKET_CACHE = BoundedCache(256)
 TICKET_MAX_S = 12 * 3600
+TICKET_RECHECK_S = 300
 NEGATIVE_S = 60
 
 # Cloudflare rifiuta (403, «error code: 1010») le richieste con lo User-Agent di serie di urllib:
@@ -2021,10 +2051,17 @@ def verify_ticket(ticket: str, *, authority: AuthAuthority | None = None) -> boo
         return False
     account_config = (authority.owner, authority.index_url)
     hit, cached = TICKET_CACHE.get(ticket, now)
+    cached_valid_until = 0.0
     if hit and isinstance(cached, tuple) and cached[:2] == account_config:
-        return bool(cached[2])
+        cached_valid = bool(cached[2])
+        recheck_at = float(cached[3]) if len(cached) >= 4 else 0.0
+        cached_valid_until = float(cached[4]) if len(cached) >= 5 else 0.0
+        if not cached_valid or now < recheck_at:
+            return cached_valid
     until = now + NEGATIVE_S
+    recheck_at = until
     valid = False
+    used_offline_fallback = False
     if account_config[0] and account_config[1]:
         try:
             answer = _post_worker("/v1/computer/verify", {"ticket": ticket, "owner": authority.owner}, index_url=authority.index_url)
@@ -2032,13 +2069,49 @@ def verify_ticket(ticket: str, *, authority: AuthAuthority | None = None) -> boo
             if answer.get("ok") is True and expires > now:
                 valid = True
                 until = min(expires, now + TICKET_MAX_S)
+                recheck_at = min(until, now + TICKET_RECHECK_S)
         except urllib.error.HTTPError as error:
-            log.info("biglietto dell'account rifiutato dal Worker (%s): controlla owner nel config.json", error.code)
-        except (OSError, ValueError, TypeError) as error:
+            if error.code >= 500:
+                log.warning("verifica del biglietto: errore temporaneo del Worker (%s)", error.code)
+                finish_now = time.time()
+                if cached_valid_until > finish_now:
+                    valid = True
+                    used_offline_fallback = True
+                    until = cached_valid_until
+                    recheck_at = min(until, finish_now + NEGATIVE_S)
+            else:
+                log.info("biglietto dell'account rifiutato dal Worker (%s): controlla owner nel config.json", error.code)
+        except OSError as error:
             log.warning("verifica del biglietto non riuscita: %s", error)
+            # Se internet cade mentre il biglietto era gia' stato verificato e non e' ancora scaduto,
+            # continua a valere fino alla sua scadenza (riprovando il controllo fra un minuto).
+            finish_now = time.time()
+            if cached_valid_until > finish_now:
+                valid = True
+                used_offline_fallback = True
+                until = cached_valid_until
+                recheck_at = min(until, finish_now + NEGATIVE_S)
+        except (ValueError, TypeError) as error:
+            log.warning("verifica del biglietto: risposta non valida dal Worker (%s)", error)
     if authority != authentication_authority():
         return False
-    TICKET_CACHE.put(ticket, (*account_config, valid), until)
+    if used_offline_fallback:
+        # Controllo di scadenza + presenza della voce positiva + scrittura sotto lo stesso lock:
+        # il fallback 5xx/rete puo' prolungare il biglietto SOLO se la voce positiva originale e'
+        # ancora presente in cache (non revocata da 4xx ne' espulsa) e il biglietto non e' scaduto.
+        written = TICKET_CACHE.put_if(
+            ticket,
+            (*account_config, valid, recheck_at, until),
+            until,
+            lambda cur_hit, cur_cached, _now: (
+                cur_hit
+                and isinstance(cur_cached, tuple)
+                and cur_cached[:2] == account_config
+                and bool(cur_cached[2])
+            ),
+        )
+        return written
+    TICKET_CACHE.put(ticket, (*account_config, valid, recheck_at, until), until)
     return valid
 
 

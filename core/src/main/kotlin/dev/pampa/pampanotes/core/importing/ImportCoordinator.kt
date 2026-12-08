@@ -278,6 +278,7 @@ class ImportCoordinator @Inject constructor(
     candidates: List<ImportCandidate>,
     target: ImportTarget,
     audioPlacement: AudioPlacement = AudioPlacement.NewSession(),
+    onItemPersisted: suspend (noteId: String, item: ImportedItem) -> Unit = { _, _ -> },
     onProgress: (done: Int, total: Int, label: String) -> Unit = { _, _, _ -> },
   ): ImportOutcome = withContext(Dispatchers.IO) {
     require(candidates.none { it.bundle != null || it.inspectionError != null }) { "Use the native bundle import route" }
@@ -294,7 +295,9 @@ class ImportCoordinator @Inject constructor(
 
     documents.forEachIndexed { index, candidate ->
       onProgress(index, candidates.size, candidate.displayName)
-      results += importDocument(candidate, noteId)
+      val item = importDocument(candidate, noteId)
+      results += item
+      onItemPersisted(noteId, item)
     }
 
     // Una nota di Samsung Notes non e' un documento: e' testo *e* registrazioni insieme, e le

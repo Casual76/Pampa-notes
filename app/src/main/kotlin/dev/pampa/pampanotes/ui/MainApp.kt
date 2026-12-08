@@ -186,6 +186,7 @@ fun MainApp(
                       OnboardingRoute(onDone = viewModel::completeOnboarding)
                     }
                     true -> {
+                      val importRunning by viewModel.isImportRunning.collectAsStateWithLifecycle()
                       AppShell(
                         chromeController = chromeController,
                         incomingIntents = incomingIntents,
@@ -195,6 +196,10 @@ fun MainApp(
                         onPickIntoFolder = viewModel::onPickIntoFolder,
                         onPickPersonal = viewModel::onPickPersonal,
                         onPickerCancelled = viewModel::onPickerCancelled,
+                        recoverPersistedImports = viewModel::recoverPersistedImports,
+                        hasPendingImport = viewModel::hasPendingImport,
+                        onMoveImport = viewModel::prepareImportForPaneMove,
+                        importRunning = importRunning,
                       )
                       // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
                       // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
@@ -329,6 +334,10 @@ internal fun AppShell(
   onPickIntoFolder: (String) -> Unit,
   onPickPersonal: () -> Unit,
   onPickerCancelled: () -> Unit,
+  recoverPersistedImports: () -> Boolean = { false },
+  hasPendingImport: () -> Boolean = { false },
+  onMoveImport: () -> Unit = {},
+  importRunning: Boolean = false,
   listGraph: NavGraphBuilder.(PampaNavActions, NavHostController) -> Unit = { actions, nav ->
     listDestinations(actions, nav)
     // Su una pagina stretta il dettaglio sta qui, sopra chi lo ha aperto.
@@ -358,17 +367,18 @@ internal fun AppShell(
     var activeInk by rememberSaveable(stateSaver = InkOverlayRequestSaver) { mutableStateOf<InkOverlayRequest?>(null) }
     var activeScan by rememberSaveable(stateSaver = ScanOverlayRequestSaver) { mutableStateOf<ScanOverlayRequest?>(null) }
     val captureOpen = activeInk != null || activeScan != null
+    val holdPanes = captureOpen || importRunning
 
     val liveLayout = remember(maxWidth, detailOpen) {
       fluidPaneLayout(maxWidth, hasSide = true, hasRail = true, showDetail = detailOpen)
     }
-    // Finche' un overlay full-screen e' aperto congeliamo il layout dei pannelli sottostanti:
-    // passare tra 1 e 2 pannelli altrimenti cambierebbe ramo in `FluidAmbientSurface` /
-    // `FluidPaneScaffold`, smontando il visore e chiudendo il PDFium condiviso sotto lease.
+    // Finche' un overlay full-screen o un import in `RUNNING` e' attivo congeliamo il layout dei
+    // pannelli sottostanti: passare tra 1 e 2 pannelli altrimenti smonterebbe il visore (chiudendo
+    // il PDFium sotto lease) oppure il `ImportViewModel` (cancellando la scrittura in corso).
     val heldLayout = remember { HeldLayout(liveLayout) }
-    if (!captureOpen) heldLayout.value = liveLayout
-    val layout = if (captureOpen) heldLayout.value else liveLayout
-    val splits = rememberUpdatedState(liveLayout.splits)
+    if (!holdPanes) heldLayout.value = liveLayout
+    val layout = if (holdPanes) heldLayout.value else liveLayout
+    val splits = rememberUpdatedState(layout.splits)
     val pageColor = if (layout.panes.size > 1) Color.Transparent else MaterialTheme.colorScheme.background
     // Allegato salvato da aprire solo dopo la chiusura dell'overlay e il rimontaggio di `liveLayout`
     // (garantisce che `detailNav` abbia gia' montato il proprio grafo dopo un passaggio compatto→largo).
@@ -412,6 +422,7 @@ internal fun AppShell(
           activeInk = null
           activeScan = ScanOverlayRequest(UUID.randomUUID().toString(), noteId, folderId)
         },
+        hasPendingImport = hasPendingImport,
       )
     }
     // Il selettore file: la stessa lista di tipi che il manifest dichiara per la condivisione.
@@ -425,13 +436,13 @@ internal fun AppShell(
     }
     launchPicker.value = { pickFiles.launch(ImportRequest.PICKER_MIME_TYPES) }
 
-    // Mentre un overlay a schermo intero e' aperto sospendiamo `syncPanes` per non ricreare il
-    // visore sottostante (che potrebbe tenere aperta la sessione PDFium condivisa con `engine-ink`).
-    // Alla chiusura dell'overlay `FluidPaneScaffold` ricompone con `liveLayout` (montando `detailNav`
-    // se serve) e solo dopo questo effetto riallinea i pannelli e apre l'eventuale allegato salvato.
-    LaunchedEffect(liveLayout.splits, captureOpen, pendingSavedAttachment) {
-      if (!captureOpen) {
-        syncPanes(listNav, detailNav, liveLayout.splits)
+    // Mentre un overlay a schermo intero o un import in `RUNNING` e' attivo sospendiamo `syncPanes`
+    // per non smontare il visore (PDFium sotto lease) ne' cancellare la scrittura dell'import.
+    // Al termine `FluidPaneScaffold` ricompone con `liveLayout` (montando `detailNav` se serve) e
+    // solo dopo questo effetto riallinea i pannelli e apre l'eventuale allegato salvato.
+    LaunchedEffect(liveLayout.splits, holdPanes, pendingSavedAttachment) {
+      if (!holdPanes) {
+        syncPanes(listNav, detailNav, liveLayout.splits, onMoveImport = onMoveImport)
         pendingSavedAttachment?.let { (noteId, sourceId) ->
           pendingSavedAttachment = null
           actions.openSavedAttachment(noteId, sourceId)
@@ -445,11 +456,18 @@ internal fun AppShell(
     val syncLinkedMessage = stringResource(R.string.sync_linked)
     val linkFailedTitle = stringResource(R.string.link_save_failed_title)
     val linkFailedMessage = stringResource(R.string.error_vault_unavailable)
+    LaunchedEffect(listNav) {
+      if (recoverPersistedImports()) {
+        actions.openImport()
+      }
+    }
     LaunchedEffect(listNav, incomingIntents) {
       incomingIntents.collect { intent ->
         // Prima la condivisione, poi i deep link: un intent di SEND non e' un link e non ha una rotta.
-        when (onIntent(intent)) {
+        when (val outcome = onIntent(intent)) {
           IntentOutcome.Import -> actions.openImport()
+          is IntentOutcome.OpenNote -> actions.openNote(outcome.noteId, outcome.tab)
+          is IntentOutcome.OpenSession -> actions.openSession(outcome.sessionId)
           // La conferma la mostra la radice; quello che segue a «Collega» arriva da `linkApplied`.
           IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked, IntentOutcome.LinkFailed -> Unit
           IntentOutcome.None -> listNav.handleDeepLink(intent)

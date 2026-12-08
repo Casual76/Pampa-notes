@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.ui.common.rememberUpdateStrings
 import dev.pampa.pampanotes.ui.theme.PampaNotesBrand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConsent
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsDataPage
@@ -167,6 +168,11 @@ fun SettingsRoute(
     onBack = onBack,
     ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
+    item(key = "pampa_account") {
+      FluidListGroup {
+        PampaAccountRow()
+      }
+    }
     item {
       FluidListGroup {
         settingsSections.forEachIndexed { index, section ->

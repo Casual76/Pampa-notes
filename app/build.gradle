@@ -39,11 +39,7 @@ if (keyStorePath == null) {
 if (keyStorePassword == null) missingKey << 'pampa.storePassword'
 if (keyPasswordValue == null) missingKey << 'pampa.keyPassword'
 def hasReleaseKey = missingKey.isEmpty()
-// Il client ID OAuth (tipo Web) del progetto Google: e' l'`aud` dell'ID token, e il Worker ha lo
-// stesso valore in wrangler.toml. Vuoto: la pagina Sincronizzazione chiede un codice, non Google.
-def googleClientId = signingValue('pampa.googleClientId', 'PAMPA_GOOGLE_CLIENT_ID') ?: ''
-if (googleClientId.isEmpty()) println "Pampa Notes: pampa.googleClientId non impostato: accesso Google spento in questa build."
-// L'indice in cloud che «Accedi con Google» usa quando l'utente non ne ha scritto un altro: chi
+// L'indice in cloud che Account Pampa usa quando l'utente non ne ha scritto un altro: chi
 // entra dal primo avvio non sa cos'e' un Worker, e non deve saperlo. Si cambia per provare un
 // Worker diverso senza toccare il codice.
 def defaultSyncUrl = signingValue('pampa.syncUrl', 'PAMPA_SYNC_URL') ?: 'https://pampa-notes-sync.fluid-transit.workers.dev'
@@ -67,7 +63,6 @@ android {
 
     // Lo stesso documento serve sia gli aggiornamenti sia i flag: sezioni diverse, un URL solo.
     buildConfigField 'String', 'MANIFEST_URL', '"https://raw.githubusercontent.com/Casual76/Pampa-notes/main/manifest.json"'
-    buildConfigField 'String', 'GOOGLE_CLIENT_ID', "\"${googleClientId}\""
     buildConfigField 'String', 'DEFAULT_SYNC_URL', "\"${defaultSyncUrl}\""
   }
 
@@ -169,6 +164,12 @@ dependencies {
   implementation project(':engine-viewer-data')
   implementation project(':engine-ink')
   implementation project(':engine-scan')
+  implementation project(':engine-account')
+  implementation project(':engine-account-ui')
+  implementation project(':engine-ai-bridge')
+  implementation project(':engine-ai-ui')
+  implementation project(':engine-search')
+  implementation project(':engine-share-in')
 
   implementation platform(libs.compose.bom)
   implementation libs.bundles.compose
@@ -176,9 +177,6 @@ dependencies {
   implementation libs.androidx.hilt.navigation.compose
   implementation libs.androidx.hilt.work
   implementation libs.work.runtime
-  implementation libs.androidx.credentials
-  implementation libs.androidx.credentials.play
-  implementation libs.googleid
   implementation libs.datastore.preferences
   implementation libs.serialization.json
   implementation libs.media3.exoplayer
@@ -195,6 +193,8 @@ dependencies {
   testImplementation libs.mockk
   testImplementation libs.kotlinx.coroutines.test
   testImplementation libs.turbine
+  testImplementation libs.room.runtime
+  testImplementation libs.room.ktx
   testDebugImplementation libs.robolectric
   testDebugImplementation platform(libs.compose.bom)
   testDebugImplementation libs.compose.ui.test.junit4

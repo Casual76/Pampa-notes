@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 
-const bundle = await build({ entryPoints: ['src/index.ts'], bundle: true, write: false, format: 'esm', target: 'es2022', platform: 'browser' });
+const bundle = await build({ entryPoints: ['src/index.ts'], bundle: true, write: false, format: 'esm', target: 'es2022', platform: 'browser', external: ['cloudflare:workers'] });
 const schema = (await readFile('schema.sql', 'utf8')).replace(/--[^\n]*/g, '').split(';').map(s => s.trim()).filter(Boolean);
 const suites = process.argv.slice(2);
 if (!suites.length) suites.push('test_protocol.py', 'test_share.py', 'test_pull_parents.py', 'test_pull_limits.py', 'test_concurrent_push.py', 'test_runs.py', 'test_guests.py');

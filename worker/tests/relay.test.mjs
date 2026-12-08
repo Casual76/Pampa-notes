@@ -15,7 +15,7 @@ let prod, harness, db, bucket, pdb;
 let control, controlUrl;
 const putGates = new Map();
 async function runtime(entry, directory) {
-  const bundle = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: 'es2022', platform: 'browser',
+  const bundle = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: 'es2022', platform: 'browser', external: ['cloudflare:workers'],
     define: { TEST_PUT_CONTROL: JSON.stringify(controlUrl) } });
   await mkdir(directory, { recursive: true });
   const mf = new Miniflare({ workers: [{ config: { name: 'relay',

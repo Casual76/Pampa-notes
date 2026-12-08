@@ -33,6 +33,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHomeMark
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStage
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.pampa.pampanotes.ui.aria.AskAriaSession
+import dev.pampa.pampanotes.ui.aria.PampaAriaPages
+import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -173,7 +182,10 @@ fun SessionRoute(
   val cloudPreflight by viewModel.cloudPreflight.collectAsStateWithLifecycle()
   val transcribeChecking by viewModel.transcribeChecking.collectAsStateWithLifecycle()
   val transcribeError by viewModel.transcribeError.collectAsStateWithLifecycle()
-  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { viewModel.refreshAvailability() }
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    viewModel.refreshAvailability()
+    viewModel.aria.refreshStatus()
+  }
   // Lo stato, non il valore: la posizione cambia cinque volte al secondo, e letta qui farebbe
   // ricomporre tutta la pagina a ogni battito. La leggono solo il lettore e il paragrafo acceso.
   val playback = viewModel.playback.collectAsStateWithLifecycle()
@@ -187,6 +199,7 @@ fun SessionRoute(
 
   SessionScreen(
     state = state,
+    ariaSession = viewModel.aria,
     playback = playback,
     following = following,
     onBack = onBack,
@@ -234,6 +247,7 @@ fun SessionRoute(
 @Composable
 private fun SessionScreen(
   state: SessionUiState,
+  ariaSession: AskAriaSession,
   playback: State<PlaybackState>,
   following: Boolean,
   onBack: () -> Unit,
@@ -543,6 +557,38 @@ private fun SessionScreen(
 
   val searchLabel = stringResource(R.string.session_search)
 
+  val aria = rememberFluidAskAriaState()
+  val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
+  val ariaUnavailable = rememberAriaUnavailable(ariaStatus, ariaSession)
+  val ariaStrings = FluidAskAriaStrings.of(fluidLanguage())
+  val ariaPage = remember(state.session, state.note, state.folder, state.activeTranscript) {
+    state.session?.let { session ->
+      PampaAriaPages.forSession(
+        sessionId = session.id,
+        title = listOf(session.title, session.date).filter { it.isNotBlank() }.joinToString(" · "),
+        noteTitle = state.note?.title,
+        folderPath = state.folder?.name,
+        transcriptText = state.activeTranscript?.text,
+        wordCount = state.activeTranscript?.wordCount,
+      )
+    }
+  }
+  val ariaSuggestions = listOf(
+    stringResource(R.string.aria_suggest_session_summary),
+    stringResource(R.string.aria_suggest_session_concepts),
+    stringResource(R.string.aria_suggest_session_exam),
+  )
+  // Ricerca nella trascrizione e superficie «Chiedi ad Aria» condividono il fondo schermo:
+  // aprire l'una chiude l'altra cosi' i due campi di testo non si sovrappongono mai.
+  LaunchedEffect(search.open) { if (search.open && aria.isOpen) aria.onPageInteraction() }
+  LaunchedEffect(aria.isOpen) { if (aria.isOpen && search.open) search.close() }
+  val ariaBottomDp = if (aria.isOpen) with(LocalDensity.current) { aria.occupiedHeightPx.toDp() } else 0.dp
+  @OptIn(ExperimentalLayoutApi::class)
+  val imeVisible = WindowInsets.isImeVisible
+  // Il lettore resta raggiungibile anche con Aria ridotta a pillola o risposta breve (`Working`/`Brief`);
+  // si nasconde solo quando Aria e' espansa a schermo (`Open`) o la tastiera occupa il fondo.
+  val showPlayerBar = state.playable && aria.stage != FluidAskAriaStage.Open && (!aria.isOpen || !imeVisible)
+
   FluidScreen(
     title = state.session?.let { sessionHeading(it.title, it.date) } ?: stringResource(R.string.session_loading),
     subtitle = state.note?.title,
@@ -553,10 +599,23 @@ private fun SessionScreen(
       if (state.durationMs > 0) add(Formats.durationShort(state.durationMs))
       state.activeTranscript?.let { add(pluralStringResource(R.plurals.session_words, it.wordCount, it.wordCount)) }
     },
-    // Il lettore galleggia sopra la lista, quindi la lista deve finire prima di lui: senza questo
-    // spazio l'ultimo paragrafo di una lezione non si riesce a leggere.
-    extraBottomPadding = (if (state.playable) PlayerBarHeight else 0.dp) + (if (search.open) SearchBarHeight else 0.dp),
+    // Il lettore galleggia sopra la lista (e sopra Aria quando Aria e' compatta), quindi la lista
+    // lascia spazio a entrambi per poter leggere fino all'ultimo paragrafo.
+    extraBottomPadding = (if (showPlayerBar) PlayerBarHeight else 0.dp) +
+      (if (search.open) SearchBarHeight else 0.dp) +
+      ariaBottomDp,
     toolbar = {
+      item(
+        id = "aria",
+        label = ariaStrings.ask,
+        onClick = { aria.onHome() },
+      ) {
+        FluidAskAriaHomeMark(
+          state = aria,
+          announce = false,
+          unavailable = ariaUnavailable,
+        )
+      }
       // La lente apre e chiude la ricerca dentro la registrazione: c'e' solo quando c'e' un testo.
       if (active != null && active.text.isNotBlank()) {
         button(
@@ -648,7 +707,7 @@ private fun SessionScreen(
     overlay = { backdrop ->
       val hasTimedTranscript = (rawParagraphsShown && fluidTranscript.hasTimes) ||
         (cloudRaw && active?.kind == TranscriptKind.RAW && cloud?.hasMeasured == true)
-      if (playing && !following && !search.open && hasTimedTranscript) {
+      if (playing && !following && !search.open && aria.stage != FluidAskAriaStage.Open && hasTimedTranscript) {
         FluidGlassButton(
           text = transcriptStrings.returnToVoice,
           onClick = {
@@ -659,11 +718,11 @@ private fun SessionScreen(
           modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(bottom = if (state.playable) PlayerBarHeight + 24.dp else 20.dp)
+            .padding(bottom = (if (showPlayerBar) PlayerBarHeight + 24.dp else 20.dp) + ariaBottomDp)
             .fluidNotificationAvoidance(),
         )
       }
-      if (state.playable) {
+      if (showPlayerBar) {
         PlayerBar(
           state = playback.value,
           backdrop = backdrop,
@@ -678,11 +737,16 @@ private fun SessionScreen(
           modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(
+              start = 16.dp,
+              end = 16.dp,
+              top = 12.dp,
+              bottom = if (aria.isOpen) ariaBottomDp + 8.dp else 12.dp,
+            )
             .fluidNotificationAvoidance(),
         )
       }
-      if (search.open) {
+      if (search.open && !aria.isOpen) {
         // Sopra il lettore, o sopra la tastiera quando c'e': il lettore resta sotto la tastiera, e
         // lasciargli lo spazio vorrebbe dire una barra sospesa a mezz'aria.
         @OptIn(ExperimentalLayoutApi::class)
@@ -700,6 +764,13 @@ private fun SessionScreen(
             .padding(bottom = if (state.playable && !keyboard) PlayerBarHeight + 16.dp else 12.dp),
         )
       }
+      PampaAskAriaOverlay(
+        state = aria,
+        session = ariaSession,
+        backdrop = backdrop,
+        page = ariaPage,
+        suggestions = ariaSuggestions,
+      )
     },
   ) {
     jobItem(state, onCancelJob, onRetryJob = {
@@ -735,7 +806,12 @@ private fun SessionScreen(
       refining = true
     }
     transcriptBody(
-      state, paragraphs, activeParagraph, { playback.value.positionMs }, onSeek, runSummary,
+      state, paragraphs, activeParagraph, { playback.value.positionMs },
+      onSeek = { ms ->
+        if (aria.isOpen) aria.onPageInteraction()
+        onSeek(ms)
+      },
+      runSummary = runSummary,
       cloudRaw = cloudRaw,
       cloud = cloud,
       cloudSearchReady = cloudSearchReady,

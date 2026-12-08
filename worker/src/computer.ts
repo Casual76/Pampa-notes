@@ -301,6 +301,15 @@ export async function verifyTicket(env: Env, ticket: string, owner: string): Pro
   }
   if (!claims || claims.v !== 1 || typeof claims.o !== "string" || !claims.o || typeof claims.e !== "number") return null;
   if (claims.e <= Date.now()) return null;
+  try {
+    const rev = await env.DB.prepare("SELECT revokedBefore FROM ticket_revocations WHERE ownerId = ?")
+      .bind(claims.o)
+      .first<{ revokedBefore: number }>();
+    if (rev && claims.e - TICKET_TTL_MS < rev.revokedBefore) return null;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (!msg.toLowerCase().includes("no such table")) throw error;
+  }
   if (!(await ownerMatches(env, claims.o, owner))) return null;
   return { ownerId: claims.o, expiresAt: claims.e };
 }

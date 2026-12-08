@@ -249,7 +249,7 @@ def start_page(pair_url: str, state: dict[str, Any], lan: str | None, remote: st
         who = f"<p>Questo computer e' collegato all'account <b>{escape(owner)}</b>: entra nell'app con lo stesso account.</p>"
     else:
         who = (
-            "<p><b>Non e' ancora di nessuno.</b> Prima entra nell'app con Google (Impostazioni → "
+            "<p><b>Non e' ancora di nessuno.</b> Prima entra nell'app con Account Pampa (Impostazioni → "
             "Sincronizzazione), poi inquadra il QR: toccando «Collega» il computer diventa del tuo account.</p>"
         )
     rows = f"<p>In casa: <code>{escape(lan or '?')}</code></p>"
@@ -313,7 +313,7 @@ def build_router(
         authorization = request.headers.get("authorization", "")
         ticket = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""
         if not ticket.startswith("pt_") or len(ticket) > 2048:
-            raise HTTPException(status_code=401, detail="serve il biglietto dell'account: entra con Google nell'app")
+            raise HTTPException(status_code=401, detail="serve il biglietto dell'account: entra con Account Pampa nell'app")
         try:
             payload = json.loads(await request.body() or b"{}")
         except ValueError as error:
@@ -326,9 +326,22 @@ def build_router(
         index_url = normalize_index_url(payload.get("index_url"))
         if owner is None or index_url is None:
             raise HTTPException(status_code=400, detail="servono owner e index_url validi")
-        outcome = decide(str(state.get("owner") or ""), owner)
+        current_owner = str(state.get("owner") or "").strip()
+        outcome = decide(current_owner, owner)
         if outcome == "taken":
-            raise HTTPException(status_code=409, detail="questo computer e' gia' collegato a un altro account")
+            # Migrazione trasparente da vecchia email Google all'ownerId canonico: se lo stesso
+            # indice conferma che il biglietto vale anche per l'owner gia' registrato, e' lo stesso
+            # account e aggiorniamo `owner` senza bloccare con 409.
+            current_index = normalize_index_url(state.get("index_url"))
+            same_person = False
+            if current_index and current_index == index_url:
+                try:
+                    same_person = await asyncio.to_thread(verify, current_index, current_owner, ticket, user_agent)
+                except OSError as error:
+                    log.warning("collegamento: il Worker %s non risponde (%s)", current_index, error)
+                    raise HTTPException(status_code=502, detail="l'indice non risponde: riprova fra poco") from error
+            if not same_person:
+                raise HTTPException(status_code=409, detail="questo computer e' gia' collegato a un altro account")
         try:
             confirmed = await asyncio.to_thread(verify, index_url, owner, ticket, user_agent)
         except OSError as error:

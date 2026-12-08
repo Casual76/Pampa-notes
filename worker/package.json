@@ -7,8 +7,11 @@
     "dev": "wrangler dev --local --ip 0.0.0.0 --port 8787",
     "schema:local": "wrangler d1 execute pampa-notes --local --file=./schema.sql",
     "schema:remote": "wrangler d1 execute pampa-notes --remote --file=./schema.sql",
+    "migrate:pampa:local": "wrangler d1 execute pampa-notes --local --file=./migrations/001_pampa_account.sql",
+    "migrate:pampa:remote": "wrangler d1 execute pampa-notes --remote --file=./migrations/001_pampa_account.sql",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "test:auth": "node --test tests/pampa-auth.test.mjs",
     "test:relay": "node --test tests/relay.test.mjs",
     "test:page": "node --test tests/page.test.mjs",
     "test:regressions": "node tests/regressions.mjs"

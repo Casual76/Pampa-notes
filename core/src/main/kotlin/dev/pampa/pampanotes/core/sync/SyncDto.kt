@@ -82,7 +82,11 @@ data class PullResponse(
 )
 
 @Serializable
-data class LoginRequest(val idToken: String, val deviceId: String, val deviceName: String)
+data class PampaLoginRequest(
+  val deviceId: String,
+  val deviceName: String,
+  val legacySessionToken: String? = null,
+)
 
 /** La sessione aperta dal Worker: il token e' quello che l'app manda da adesso in poi. */
 @Serializable

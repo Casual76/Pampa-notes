@@ -84,8 +84,19 @@ import dev.pampa.pampanotes.ui.common.MarkdownText
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHomeMark
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaState
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.pampa.pampanotes.ui.aria.AskAriaSession
+import dev.pampa.pampanotes.ui.aria.PampaAriaPages
+import dev.pampa.pampanotes.ui.aria.PampaAskAriaOverlay
+import dev.pampa.pampanotes.ui.aria.rememberAriaUnavailable
 import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.asSubject
@@ -112,7 +123,10 @@ fun NoteRoute(
   if (rememberOnceOpened(relayOpen)) {
     dev.pampa.pampanotes.ui.cloudrelay.CloudRelaySheet(visible = relayOpen, onDismiss = { relayOpen = false })
   }
-  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { viewModel.refreshAvailability() }
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    viewModel.refreshAvailability()
+    viewModel.aria.refreshStatus()
+  }
   // Le stringhe dalle risorse osservabili, non dal contesto: cambiano con la lingua e il tema.
   val resources = LocalResources.current
   val notifications = LocalFluidNotificationHostState.current
@@ -181,6 +195,7 @@ fun NoteRoute(
   }
   NoteScreen(
     state = state,
+    ariaSession = viewModel.aria,
     initialTab = tabFromRoute(initialTab),
     onBack = onBack,
     onEdit = { state.note?.let { onEdit(it.id) } },
@@ -236,6 +251,7 @@ private fun tabFromRoute(value: String?): NoteTab = when (value) {
 @Composable
 private fun NoteScreen(
   state: NoteUiState,
+  ariaSession: AskAriaSession,
   initialTab: NoteTab,
   onBack: () -> Unit,
   onEdit: () -> Unit,
@@ -313,6 +329,28 @@ private fun NoteScreen(
   val scanLabel = stringResource(R.string.note_scan_document)
   val sketchLabel = stringResource(R.string.note_new_sketch)
 
+  val aria = rememberFluidAskAriaState()
+  val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
+  val ariaUnavailable = rememberAriaUnavailable(ariaStatus, ariaSession)
+  val ariaStrings = FluidAskAriaStrings.of(fluidLanguage())
+  val ariaPage = remember(state.note, state.folderPath, state.sessions.size, state.sources.size) {
+    state.note?.let { note ->
+      PampaAriaPages.forNote(
+        noteId = note.id,
+        title = note.title,
+        folderPath = state.folderPath,
+        body = note.body,
+        sessionCount = state.sessions.size,
+        sourceCount = state.sources.size,
+      )
+    }
+  }
+  val ariaSuggestions = listOf(
+    stringResource(R.string.aria_suggest_note_summary),
+    stringResource(R.string.aria_suggest_note_questions),
+    stringResource(R.string.aria_suggest_note_key_points),
+  )
+
   CloseWhenGone(gone = !state.loading && state.note == null, onBack = onBack)
 
   val noteComputerAction = state.note?.let { note -> computerOnly.noteAction(note.id, note.folderId, note.title) }
@@ -325,6 +363,7 @@ private fun NoteScreen(
     ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
+    extraBottomPadding = if (!selecting && aria.isOpen) with(LocalDensity.current) { aria.occupiedHeightPx.toDp() } else 0.dp,
     titleFacets = if (selecting) emptyList() else buildList {
       if (state.partCount > 0) add(Formats.durationShort(state.audioDurationMs))
       if (state.sources.isNotEmpty()) add("${state.sources.size}")
@@ -365,6 +404,17 @@ private fun NoteScreen(
           )
         }
       } else {
+        item(
+          id = "aria",
+          label = ariaStrings.ask,
+          onClick = { aria.onHome() },
+        ) {
+          FluidAskAriaHomeMark(
+            state = aria,
+            announce = false,
+            unavailable = ariaUnavailable,
+          )
+        }
         // La matita solo dove c'e' qualcosa da scrivere: nella scheda Audio e in Fonti modificare gli
         // appunti non c'entra, e il tasto piu' in vista deve essere quello che serve li'.
         if (tab == NoteTab.TEXT) {
@@ -432,6 +482,17 @@ private fun NoteScreen(
         }
       }
     },
+    overlay = { backdrop ->
+      if (!selecting) {
+        PampaAskAriaOverlay(
+          state = aria,
+          session = ariaSession,
+          backdrop = backdrop,
+          page = ariaPage,
+          suggestions = ariaSuggestions,
+        )
+      }
+    },
   ) {
     if (selecting) {
       sessionSelection(state, selectedFromState) { id -> selection.toggle(id) }
@@ -454,7 +515,7 @@ private fun NoteScreen(
     }
 
     when (tab) {
-      NoteTab.TEXT -> textTab(state, onEdit, onOpenSource)
+      NoteTab.TEXT -> textTab(state, aria, onEdit, onOpenSource)
       NoteTab.AUDIO -> audioTab(state, onImport, onTranscribe, onCancelJob, onDismissJob, onOpenSession) { sessionId ->
         pendingSessionIds = setOf(sessionId)
         confirmingRetranscribe = true
@@ -572,6 +633,7 @@ private fun NoteScreen(
 
 private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
   state: NoteUiState,
+  aria: FluidAskAriaState,
   onEdit: () -> Unit,
   onOpenPage: (SourceEntity) -> Unit,
 ) {
@@ -594,7 +656,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
     }
   } else if (body.isNotBlank()) {
     item {
-      FluidCard {
+      FluidCard(modifier = Modifier.fluidAskAriaPage(aria)) {
         MarkdownText(markdown = body, modifier = Modifier.fillMaxWidth())
       }
     }

@@ -19,20 +19,148 @@ import kotlinx.coroutines.flow.asStateFlow
  * Qui vive in memoria, e se il processo muore la richiesta se ne va con lui, che e' il
  * comportamento giusto.
  */
+/** Richiesta presa in carico da un singolo `ImportViewModel`, distinta da un [token] univoco. */
+data class OwnedImportRequest(
+  val request: ImportRequest,
+  val token: Long,
+)
+
 @Singleton
 class ImportRequestHolder @Inject constructor() {
+  private val lock = Any()
+  private val queue = ArrayDeque<ImportRequest>()
+  private var nextToken = 0L
+  /** Richiesta attualmente in carico al `ImportViewModel` attivo e relativo token di proprieta'. */
+  private var inFlight: OwnedImportRequest? = null
+  /** Vero dal momento in cui il ViewModel attivo ha avviato la scrittura (`RUNNING`): niente ri-accodamento su cambio pannello. */
+  private var inFlightStartedRun = false
+  /**
+   * Token del ViewModel che sta congelando `syncPanes` (`RUNNING` e relativa schermata `DONE`):
+   * resta attivo finche' l'utente non chiude il wizard o apre la nota importata, evitando sia di
+   * interrompere la scrittura sia di perdere la schermata finale `DONE` su rotazione.
+   */
+  private var holdingPanesToken: Long? = null
+  private val _isRunning = MutableStateFlow(false)
+  val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+  /** Cartelle `pending-imports/<id>` attualmente in carico a un `ImportViewModel` vivo: evita doppi accodamenti su ricreazione. */
+  private val activeCleanupDirs = HashSet<String>()
   private val _pending = MutableStateFlow<ImportRequest?>(null)
   val pending: StateFlow<ImportRequest?> = _pending.asStateFlow()
 
   fun offer(request: ImportRequest) {
-    _pending.value = request
+    synchronized(lock) {
+      val dir = request.cleanupDirPath
+      if (dir != null && (dir in activeCleanupDirs || queue.any { it.cleanupDirPath == dir })) return
+      queue.addLast(request)
+      _pending.value = queue.firstOrNull()
+    }
   }
 
-  /** Legge e svuota: la stessa richiesta non deve importarsi due volte dopo una rotazione. */
-  fun take(): ImportRequest? = _pending.value.also { _pending.value = null }
+  /**
+   * Segna che il ViewModel [owned] ha avviato la scrittura dell'import (`RUNNING`): congela
+   * `syncPanes` finche' il ViewModel non viene chiuso/smontato (`releasePaneHold`), impedendo sia
+   * la cancellazione della scrittura sia la perdita dello stato `DONE`. Restituisce `false` se la
+   * proprieta' era gia' stata trasferita a un altro pannello.
+   */
+  fun markRunning(owned: OwnedImportRequest): Boolean = synchronized(lock) {
+    if (inFlight?.token != owned.token) return@synchronized false
+    inFlightStartedRun = true
+    holdingPanesToken = owned.token
+    _isRunning.value = true
+    true
+  }
+
+  /** Rilascia il congelamento di `syncPanes` quando il ViewModel in `RUNNING`/`DONE` si chiude. */
+  fun releasePaneHold(token: Long) {
+    synchronized(lock) {
+      if (holdingPanesToken == token) {
+        holdingPanesToken = null
+        _isRunning.value = false
+      }
+    }
+  }
+
+  /**
+   * Chiamato sincronicamente da `syncPanes` PRIMA di spostare `Routes.IMPORT` sull'altro pannello:
+   * trasferisce subito la richiesta attiva in testa alla coda cosi' il nuovo `ImportViewModel` la
+   * riceve immediatamente in `init` con un nuovo `token` (prima che il vecchio `onCleared` giri a
+   * fine transizione), rendendo il vecchio `onCleared` un no-op garantito. Se l'import ha gia'
+   * avviato la scrittura (`RUNNING`), NON viene ri-accodato.
+   */
+  fun transferInFlightForPaneMove() {
+    synchronized(lock) {
+      val moving = inFlight?.request ?: return
+      if (inFlightStartedRun) return
+      inFlight = null
+      moving.cleanupDirPath?.let { activeCleanupDirs.remove(it) }
+      if (moving.cleanupDirPath == null || queue.none { it.cleanupDirPath == moving.cleanupDirPath }) {
+        queue.addFirst(moving)
+      }
+      _pending.value = queue.firstOrNull()
+    }
+  }
+
+  /**
+   * Chiamato a import completato (`DONE`) o chiuso esplicitamente dall'utente (`cancelAndClean`).
+   * Restituisce `true` solo se [owned] e' ancora il proprietario corrente: un vecchio ViewModel
+   * con token superato non tocca `activeCleanupDirs`/coda ne' cancella la cartella sul disco.
+   * Non rilascia `holdingPanesToken`: il blocco dei pannelli sulla schermata `DONE` dura finche'
+   * l'utente non esce dal wizard (`releasePaneHold`).
+   */
+  fun markFinished(owned: OwnedImportRequest): Boolean = synchronized(lock) {
+    if (inFlight?.token != owned.token) return@synchronized false
+    inFlight = null
+    inFlightStartedRun = false
+    owned.request.cleanupDirPath?.let { dirPath ->
+      activeCleanupDirs.remove(dirPath)
+      queue.removeAll { it.cleanupDirPath == dirPath }
+    }
+    _pending.value = queue.firstOrNull()
+    true
+  }
+
+  /**
+   * Chiamato da `ImportViewModel.onCleared()`: restituisce `true` solo se [owned] e' ancora il
+   * proprietario corrente senza essere stato trasferito da `syncPanes` ne' concluso/chiuso (cioe'
+   * un import abbandonato, ad es. toccando una materia dalla barra laterale del tablet).
+   */
+  fun onViewModelCleared(owned: OwnedImportRequest): Boolean = synchronized(lock) {
+    if (holdingPanesToken == owned.token) {
+      holdingPanesToken = null
+      _isRunning.value = false
+    }
+    if (inFlight?.token != owned.token) return@synchronized false
+    inFlight = null
+    inFlightStartedRun = false
+    owned.request.cleanupDirPath?.let { activeCleanupDirs.remove(it) }
+    true
+  }
+
+  fun hasPending(): Boolean = synchronized(lock) { queue.isNotEmpty() }
+
+  /** Legge e rimuove la testa della coda assegnando un token univoco al ViewModel chiamante. */
+  fun takeOwned(): OwnedImportRequest? = synchronized(lock) {
+    val head = if (queue.isEmpty()) null else queue.removeFirst()
+    val owned = head?.let { OwnedImportRequest(request = it, token = ++nextToken) }
+    if (owned != null) {
+      inFlight = owned
+      inFlightStartedRun = false
+      owned.request.cleanupDirPath?.let { activeCleanupDirs.add(it) }
+    }
+    _pending.value = queue.firstOrNull()
+    owned
+  }
+
+  /** Legge e rimuove la testa della coda: una rotazione non importa due volte e due arrivi non si sovrascrivono. */
+  fun take(): ImportRequest? = takeOwned()?.request
 
   fun clear() {
-    _pending.value = null
+    synchronized(lock) {
+      queue.clear()
+      inFlight = null
+      activeCleanupDirs.clear()
+      _pending.value = null
+    }
   }
 }
 
@@ -51,6 +179,11 @@ data class ImportRequest(
    * Registrazioni invece della prima materia, e «Nuova cartella» ne crea una di Registrazioni.
    */
   val preferPersonal: Boolean = false,
+  /**
+   * Cartella persistente (`filesDir/pending-imports/...`) creata da `ShareInSaver` per il passaggio
+   * al wizard: ripulita da `ImportViewModel` solo a import concluso o chiuso dall'utente.
+   */
+  val cleanupDirPath: String? = null,
 ) {
   val isEmpty: Boolean get() = uris.isEmpty() && text.isNullOrBlank()
 

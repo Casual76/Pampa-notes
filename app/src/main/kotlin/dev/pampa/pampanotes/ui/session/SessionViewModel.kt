@@ -238,7 +238,11 @@ class SessionViewModel @Inject constructor(
   private val fileAvailability: RelayFileAvailability,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
   private val playbackCoordinator: PlaybackCoordinator,
+  ariaClient: dev.pampa.pampanotes.ui.aria.AskAriaClientBridge,
 ) : ViewModel() {
+
+  val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
+    dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
 
   private val sessionId: String = savedStateHandle.get<String>("sessionId").orEmpty()
 
@@ -427,6 +431,7 @@ class SessionViewModel @Inject constructor(
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionUiState())
 
   init {
+    aria.refreshStatus()
     viewModelScope.launch {
       fileAvailability.changes.collect { refreshAvailability() }
     }

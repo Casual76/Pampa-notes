@@ -84,11 +84,43 @@ CREATE TABLE IF NOT EXISTS sessions (
   deviceId   TEXT    NOT NULL DEFAULT '',
   deviceName TEXT    NOT NULL DEFAULT '',
   email      TEXT,                          -- com'era nell'ID token: per riconoscere l'account nel pannello
+  scopes     TEXT,                          -- ambiti concessi dal JWT Account Pampa (NULL per sessioni legacy Google)
   createdAt  INTEGER NOT NULL,
   lastSeenAt INTEGER NOT NULL,
   revokedAt  INTEGER                        -- NULL: viva
 );
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(ownerId, revokedAt);
+
+-- Collegamento fra un Account Pampa (`acc_...`) e un vecchio proprietario (`google:<sub>`):
+-- permette di migrare senza spostare righe D1 ne' oggetti R2. Univoco in entrambe le direzioni.
+CREATE TABLE IF NOT EXISTS owner_aliases (
+  accountId   TEXT    PRIMARY KEY,
+  ownerId     TEXT    NOT NULL UNIQUE,
+  linkedAt    INTEGER NOT NULL,
+  legacyEmail TEXT                          -- email Google conservata per il companion gia' configurato
+);
+CREATE INDEX IF NOT EXISTS owner_aliases_owner ON owner_aliases(ownerId);
+
+-- Revoca dei JWT Account Pampa su scollegamento app (`revokedBefore`, in secondi) o eliminazione account (`deletedAt`).
+CREATE TABLE IF NOT EXISTS account_revocations (
+  accountId     TEXT    PRIMARY KEY,
+  revokedBefore INTEGER NOT NULL,
+  deletedAt     INTEGER
+);
+
+-- Revoca dei biglietti PC gia' emessi (es. app scollegata o account eliminato). Il companion
+-- ricontrolla il Worker periodicamente quando e' online e onora la revoca al primo controllo.
+CREATE TABLE IF NOT EXISTS ticket_revocations (
+  ownerId       TEXT    PRIMARY KEY,
+  revokedBefore INTEGER NOT NULL
+);
+
+-- Proprietari eliminati definitivamente (`pampa:<acc>` e relativo alias `google:<sub>`):
+-- resta dopo `handleAccountDeleted` per impedire che un `push` gia' autenticato ricrei righe.
+CREATE TABLE IF NOT EXISTS deleted_owners (
+  ownerId   TEXT    PRIMARY KEY,
+  deletedAt INTEGER NOT NULL
+);
 
 -- Gli ospiti del computer di casa: un token per persona, emesso dal proprietario e revocabile.
 -- Il companion lo verifica qui prima di trascrivere, e qui riporta i secondi fatti.

@@ -51,4 +51,10 @@ object EngineModule {
     source = UpdateSource(manifestUrl = BuildConfig.MANIFEST_URL, applicationId = BuildConfig.APPLICATION_ID),
     installer = AndroidAppUpdateInstaller(context, http),
   )
+
+  @Provides
+  @Singleton
+  fun askAriaClientBridge(
+    impl: dev.pampa.pampanotes.ui.aria.AndroidAskAriaClientBridge,
+  ): dev.pampa.pampanotes.ui.aria.AskAriaClientBridge = impl
 }

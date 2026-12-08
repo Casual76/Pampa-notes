@@ -86,7 +86,7 @@ fun GuestsSectionRoute(
 
   fun inviteText(invite: GuestInvite): String = resources.getString(
     R.string.guests_invite_text,
-    state.owner.ifBlank { resources.getString(R.string.guests_invite_owner_fallback) },
+    state.accountLabel.ifBlank { state.owner }.ifBlank { resources.getString(R.string.guests_invite_owner_fallback) },
     invite.computerUrl,
     invite.token,
     "pampanotes://endpoint?url=${invite.computerUrl}&token=${invite.token}",

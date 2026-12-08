@@ -76,6 +76,9 @@ fun StorageSectionRoute(
   var computerOnlyOpen by remember { mutableStateOf(false) }
   var keepingHere by remember { mutableStateOf<ComputerOnlyRule?>(null) }
   var keepingPersonal by remember { mutableStateOf(false) }
+  var reviewingCopy by remember { mutableStateOf<dev.pampa.pampanotes.ui.sharein.PendingReviewCopy?>(null) }
+  val reviewFallbackName = stringResource(R.string.share_in_review_fallback_name)
+  val defaultFolderName = stringResource(R.string.import_folder)
 
   FluidScreen(
     title = SettingsSection.STORAGE.label(),
@@ -94,6 +97,14 @@ fun StorageSectionRoute(
         onKeepPersonal = { keepingPersonal = true },
       )
     }
+    if (state.reviewCopies.isNotEmpty()) {
+      reviewCopiesSection(
+        copies = state.reviewCopies,
+        fallbackName = reviewFallbackName,
+        working = state.working,
+        onSelect = { reviewingCopy = it },
+      )
+    }
     spaceSection(state, viewModel, onAskEvict = { confirmEvict = it })
 
     state.event?.let { event ->
@@ -110,11 +121,22 @@ fun StorageSectionRoute(
           } else {
             pluralStringResource(R.plurals.storage_evicted, event.files, event.files, Formats.bytes(event.bytes))
           }
+          is StorageEvent.ReviewRecovered -> stringResource(
+            if (event.ok) R.string.share_in_review_recovered else R.string.share_in_review_recover_failed,
+          )
+          is StorageEvent.ReviewDiscarded -> stringResource(
+            if (event.ok) R.string.share_in_review_discarded else R.string.share_in_review_discard_failed,
+          )
+        }
+        val tone = when (event) {
+          is StorageEvent.ReviewRecovered -> if (event.ok) FluidTone.Success else FluidTone.Warning
+          is StorageEvent.ReviewDiscarded -> if (event.ok) FluidTone.Success else FluidTone.Warning
+          else -> FluidTone.Success
         }
         FluidInlineMessage(
           title = stringResource(R.string.storage_cleanup_header),
           message = message,
-          tone = FluidTone.Success,
+          tone = tone,
           onDismiss = viewModel::dismissEvent,
         )
       }
@@ -159,6 +181,40 @@ fun StorageSectionRoute(
           },
         ),
         FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { keepingPersonal = false }),
+      ),
+    )
+  }
+
+  reviewingCopy?.let { item ->
+    val displayTitle = item.copy.displayName?.takeIf { it.isNotBlank() } ?: reviewFallbackName
+    val expected = item.copy.expectedBytes
+    val message = if (expected != null && expected > 0L) {
+      stringResource(R.string.share_in_review_dialog_message_expected, Formats.bytes(item.copy.bytes), Formats.bytes(expected))
+    } else {
+      stringResource(R.string.share_in_review_dialog_message, Formats.bytes(item.copy.bytes))
+    }
+    FluidAlert(
+      onDismissRequest = { reviewingCopy = null },
+      title = displayTitle,
+      message = message,
+      actions = listOf(
+        FluidAlertAction(
+          label = stringResource(R.string.share_in_review_save_action),
+          emphasis = FluidAlertAction.Emphasis.Preferred,
+          onClick = {
+            reviewingCopy = null
+            viewModel.recoverReviewCopy(item, reviewFallbackName, defaultFolderName)
+          },
+        ),
+        FluidAlertAction(
+          label = stringResource(R.string.share_in_review_discard_action),
+          emphasis = FluidAlertAction.Emphasis.Destructive,
+          onClick = {
+            reviewingCopy = null
+            viewModel.discardReviewCopy(item)
+          },
+        ),
+        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { reviewingCopy = null }),
       ),
     )
   }
@@ -597,6 +653,40 @@ private fun LazyListScope.computerOnlySection(
   }
 }
 
+// --- Arrivi da verificare (engine-share-in, F8.118/F8.154) ---
+
+private fun LazyListScope.reviewCopiesSection(
+  copies: List<dev.pampa.pampanotes.ui.sharein.PendingReviewCopy>,
+  fallbackName: String,
+  working: Boolean,
+  onSelect: (dev.pampa.pampanotes.ui.sharein.PendingReviewCopy) -> Unit,
+) {
+  item {
+    FluidSectionHeader(
+      title = stringResource(R.string.share_in_review_header),
+      detail = stringResource(R.string.share_in_review_detail),
+    )
+  }
+  item {
+    FluidListGroup {
+      copies.forEachIndexed { index, item ->
+        if (index > 0) FluidListDivider()
+        val title = item.copy.displayName?.takeIf { it.isNotBlank() } ?: fallbackName
+        val subtitle = item.copy.expectedBytes?.takeIf { it > 0L }?.let { expected ->
+          stringResource(R.string.share_in_review_row_expected, Formats.bytes(item.copy.bytes), Formats.bytes(expected))
+        } ?: stringResource(R.string.share_in_review_row_size, Formats.bytes(item.copy.bytes))
+        FluidListRow(
+          title = title,
+          subtitle = subtitle,
+          meta = item.copy.mimeType?.takeIf { it.isNotBlank() },
+          tone = FluidTone.Warning,
+          onClick = if (working) null else ({ onSelect(item) }),
+        )
+      }
+    }
+  }
+}
+
 // --- Spazio ---
 
 /**
@@ -651,11 +741,19 @@ private fun LazyListScope.spaceSection(
         subtitle = stringResource(R.string.storage_exports_detail),
         meta = Formats.bytes(usage?.exportsBytes ?: 0),
       )
+      if (state.arrivalsBytes > 0L) {
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.share_in_storage_row_title),
+          subtitle = stringResource(R.string.share_in_storage_row_detail),
+          meta = Formats.bytes(state.arrivalsBytes),
+        )
+      }
       FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.storage_total),
         subtitle = stringResource(R.string.storage_total_detail),
-        meta = Formats.bytes(usage?.totalBytes ?: 0),
+        meta = Formats.bytes((usage?.totalBytes ?: 0L) + state.arrivalsBytes),
       )
     }
   }

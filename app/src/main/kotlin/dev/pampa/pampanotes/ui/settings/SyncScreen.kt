@@ -16,6 +16,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -57,6 +60,8 @@ fun SyncSectionRoute(
   val relayState by relay.state.collectAsStateWithLifecycle()
   androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { relay.reloadJobs() }
   val context = LocalContext.current
+  val pampaAccountState by remember(context) { PampaAccount.state(context) }.collectAsStateWithLifecycle()
+  val pampaSignedIn = pampaAccountState is AccountState.SignedIn
   var serverUrl by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
   var token by remember { mutableStateOf("") }
   var deviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
@@ -69,6 +74,87 @@ fun SyncSectionRoute(
     item { FluidSectionFootnote(text = stringResource(R.string.relay_sync_intro)) }
 
     item {
+      FluidListGroup {
+        PampaAccountRow()
+        if (state.account.isNotBlank()) {
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.sync_pampa_account, state.account),
+            subtitle = stringResource(R.string.sync_pampa_hint),
+          )
+        }
+      }
+    }
+    if (state.isLegacyGoogleSession) {
+      item {
+        FluidInlineMessage(
+          title = stringResource(R.string.sync_pampa_migrate_title),
+          message = stringResource(R.string.sync_pampa_migrate_detail),
+          tone = FluidTone.Neutral,
+        )
+      }
+      if (pampaSignedIn) {
+        item {
+          FluidButton(
+            text = stringResource(R.string.sync_pampa_migrate_action),
+            onClick = { viewModel.signInWithPampa(context) },
+            enabled = !state.authBusy,
+            loading = state.authBusy,
+            style = FluidButtonStyle.Filled,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
+      item {
+        FluidButton(
+          text = stringResource(R.string.sync_pampa_signout),
+          onClick = viewModel::signOut,
+          enabled = !state.authBusy,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    } else if (state.usesCustomServer) {
+      item {
+        FluidSectionFootnote(text = stringResource(R.string.sync_pampa_custom_server_note))
+      }
+    } else if (state.pampaConnected) {
+      item {
+        FluidButton(
+          text = stringResource(R.string.sync_pampa_signout),
+          onClick = viewModel::signOut,
+          enabled = !state.authBusy,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    } else if (pampaSignedIn) {
+      item {
+        FluidButton(
+          text = stringResource(R.string.sync_pampa_signin),
+          onClick = { viewModel.signInWithPampa(context) },
+          // Senza indirizzo scritto si entra in quello compilato: `AccountSignIn` lo mette lui.
+          enabled = state.defaultServerUrl.isNotBlank() && !state.authBusy,
+          loading = state.authBusy,
+          style = FluidButtonStyle.Filled,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
+    if (state.authFailure != null || !state.authError.isNullOrBlank()) {
+      item {
+        val authErrorText = pampaAuthErrorText(state.authFailure, state.authError)
+        if (authErrorText != null) {
+          FluidInlineMessage(title = stringResource(R.string.sync_pampa_failed), message = authErrorText, tone = FluidTone.Danger)
+        }
+      }
+    }
+
+    item {
       FluidTextField(
         value = serverUrl,
         onValueChange = { serverUrl = it },
@@ -79,8 +165,8 @@ fun SyncSectionRoute(
         modifier = Modifier.fillMaxWidth(),
       )
     }
-    if (state.googleClientId.isBlank()) {
-      // Senza un client ID compilato l'accesso e' un codice: quello di sviluppo, o del proprio server.
+    if (state.account.isBlank()) {
+      // Chi usa un proprio Worker senza Account Pampa puo' sempre inserire il codice del server.
       item {
         FluidTextField(
           value = token,
@@ -90,30 +176,6 @@ fun SyncSectionRoute(
           secret = true,
           modifier = Modifier.fillMaxWidth(),
         )
-      }
-    } else {
-      item {
-        FluidListGroup {
-          FluidListRow(
-            title = if (state.account.isNotBlank()) stringResource(R.string.sync_google_account, state.account) else stringResource(R.string.sync_google_title),
-            subtitle = stringResource(R.string.sync_google_hint),
-          )
-        }
-      }
-      item {
-        FluidButton(
-          text = stringResource(if (state.account.isBlank()) R.string.sync_google_signin else R.string.sync_google_signout),
-          onClick = { if (state.account.isBlank()) viewModel.signInWithGoogle(context) else viewModel.signOut() },
-          // Senza indirizzo scritto si entra in quello compilato: `AccountSignIn` lo mette lui.
-          enabled = (state.serverUrl.isNotBlank() || state.defaultServerUrl.isNotBlank()) && !state.authBusy,
-          loading = state.authBusy,
-          style = if (state.account.isBlank()) FluidButtonStyle.Filled else FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-      state.authError?.let { error ->
-        item { FluidInlineMessage(title = stringResource(R.string.sync_google_failed), message = error, tone = FluidTone.Danger) }
       }
     }
     item {
@@ -137,7 +199,7 @@ fun SyncSectionRoute(
             onSaved = { if (token == submittedToken) token = "" },
           )
         },
-        enabled = serverUrl.isNotBlank() && (token.isNotBlank() || state.hasToken || state.googleClientId.isNotBlank()),
+        enabled = serverUrl.isNotBlank() && (token.isNotBlank() || state.hasToken || pampaSignedIn),
         style = FluidButtonStyle.Tinted,
         fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
@@ -165,7 +227,7 @@ fun SyncSectionRoute(
       }
     }
     if (!state.configured) {
-      item { FluidSectionFootnote(text = stringResource(if (state.googleClientId.isBlank()) R.string.sync_not_configured else R.string.sync_not_signed_in)) }
+      item { FluidSectionFootnote(text = stringResource(if (pampaSignedIn) R.string.sync_not_signed_in else R.string.sync_not_configured)) }
     }
 
     item { FluidSectionHeader(title = stringResource(R.string.sync_status_header)) }
@@ -259,4 +321,16 @@ fun SyncSectionRoute(
     item { FluidSectionFootnote(text = stringResource(R.string.sync_footnote)) }
     cloudRelaySection(relayState, relay)
   }
+}
+
+@Composable
+internal fun pampaAuthErrorText(failure: PampaSignInFailure?, detail: String?): String? = when (failure) {
+  PampaSignInFailure.SIGNED_OUT -> stringResource(R.string.account_pampa_signed_out)
+  PampaSignInFailure.NOT_ALLOWED -> stringResource(R.string.account_pampa_not_allowed)
+  PampaSignInFailure.DISCONNECTED -> stringResource(R.string.account_pampa_disconnected)
+  PampaSignInFailure.OFFLINE -> stringResource(R.string.account_pampa_offline)
+  PampaSignInFailure.UNAVAILABLE -> detail?.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_pampa_unavailable)
+  PampaSignInFailure.CUSTOM_SERVER -> stringResource(R.string.account_pampa_custom_server)
+  PampaSignInFailure.MIGRATION_CONFLICT -> detail?.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_pampa_migration_conflict)
+  null -> detail?.takeIf { it.isNotBlank() }
 }

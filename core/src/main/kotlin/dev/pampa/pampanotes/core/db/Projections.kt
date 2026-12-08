@@ -65,3 +65,44 @@ data class SizeTotal(
   val count: Int,
   val bytes: Long,
 )
+
+/** Proiezioni leggere per l'indicizzazione incrementale (`engine-search`) senza leggere i corpi/testi. */
+data class FolderSearchMeta(
+  val id: String,
+  val parentId: String?,
+  val name: String,
+)
+
+data class NoteSearchMeta(
+  val id: String,
+  val folderId: String,
+  val title: String,
+  val updatedAt: Long,
+  val pinned: Boolean,
+  val bodyLen: Int,
+)
+
+data class TranscriptSearchMeta(
+  val id: String,
+  val sessionId: String,
+  val kind: TranscriptKind,
+  val wordCount: Int,
+  val createdAt: Long,
+  val textLen: Int,
+)
+
+data class SourceSearchMeta(
+  val id: String,
+  val noteId: String,
+  val originalName: String,
+  val detail: String?,
+  val sizeBytes: Long,
+  val importedAt: Long,
+)
+
+data class SearchTableSummary(
+  val count: Int,
+  val maxTs: Long,
+  val metricA: Long,
+  val metricB: Long,
+)
