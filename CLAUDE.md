@@ -7,10 +7,10 @@ Gemini come fonti.
 
 **Quello che l'app non fa in proprio**: non integra un chatbot interno separato — la superficie
 «Chiedi ad Aria» (`engine-ai-ui` + `engine-ai-bridge`) dialoga col ponte firmato verso **PampAI**
-(solo testo + `AiAssistPage`, senza `ScopeFile`) ed espone 5 tool read-only (`notes_list_folders`,
-`notes_get_note`, `notes_list_sessions`, `notes_get_transcript`, `cerca_in_pampa`). Dentro l'app
-l'unico uso diretto di un LLM resta il raffinamento opzionale di una trascrizione grezza, e la
-grezza resta sempre.
+(solo testo + `AiAssistPage` con righe visibili e selezione reale senza toccare gli appunti, senza `ScopeFile`)
+ed espone 5 tool read-only (`elenca_materie`, `elenca_note_recenti`, `leggi_nota`, `leggi_trascrizione`,
+`cerca_in_pampa`). Dentro l'app l'unico uso diretto di un LLM resta il raffinamento opzionale di una
+trascrizione grezza (dietro `Flags.Refinement`), e la grezza resta sempre.
 
 ## Comandi
 
@@ -84,9 +84,16 @@ firma dell'app, per nota, sessione, cartella, editor e import — **dal punto to
 `BackHandler` della pagina (l'editor salva, l'import chiede conferma durante un lavoro: nessuno dei due
 spegne il gesto, solo l'editor lo prende dal bordo perche' il campo di testo ha i suoi trascinamenti).
 Le quattro schede sono `peer`: il passo laterale, senza gesto. **La Home resta sempre in fondo alla pila**
-(`navigateTopLevelRoute`: `popUpTo` su di lei trova sempre qualcosa da togliere): il back da una scheda
-torna alla Home e da li' esce; se una scheda di partenza potesse uscire dalla pila servirebbe `popUpTo(graph.id)`
-senza `saveState`, o le schede si accumulerebbero.
+(`navigateTopLevelRoute`: `popUpTo` su di lei trova sempre qualcosa da togliere, e se la scheda toccata
+e' gia' sotto la sottopagina corrente usa `popBackStack(targetBase, inclusive = false)` per tornare alla
+radice della scheda evitando il `saveState` + `restoreState` immediato e la collisione UUID in
+`SaveableStateHolderImpl`, tracciata lato engine come `PN-05`): il back da una scheda torna alla Home e
+da li' esce; se una scheda di partenza potesse uscire dalla pila servirebbe `popUpTo(graph.id)` senza
+`saveState`, o le schede si accumulerebbero.
+
+Dalla 4.0 (Wave B) **Altro** (`MoreScreen`) e' direttamente l'indice piatto a **due livelli** delle
+impostazioni (Account Pampa, Lavori, Esporta tutto + i tre gruppi *Trascrizione*, *I tuoi dati*, *App*);
+`Routes.SETTINGS` resta solo come rotta compatibile per link e test.
 
 **La pillola** (`FluidFloatingTabBar`) sta fuori dall'host ed e' una sola: esce con la pagina che si apre
 sopra e rientra col dito, leggendo `FluidPageHostState` (`pages.fractionToward { it.hidesTabBar() }`; direzione schede e predicato `hidesTabBar` provati in `PageMotionTest`).
@@ -102,13 +109,14 @@ prendere il colore.
 Le schermate si iscrivono con `ReportSubject(folder?.asSubject())` — cartella, nota, sessione — e
 `SubjectRegistry` decide chi vince: con due pannelli sulla stessa scena vince il ruolo `Detail`,
 cioe' quello che si sta leggendo. Le schermate senza materia non si iscrivono, e si *sente* di
-essere usciti da Storia. La materia vince **solo** con `AccentMode.BRAND`: chi ha scelto Material
-You o una tinta dal selettore ha gia' detto di che colore vuole l'app.
+essere usciti da Storia. La materia vince con `AccentMode.BRAND` (oppure sopra il tema condiviso di
+Account Pampa quando l'utente attiva `subjectAccentOverride` in Aspetto): chi ha scelto Material
+You o una tinta manuale dal selettore ha gia' detto di che colore vuole l'app.
 
 I sei accenti di `subjectAccent` sono le stesse sei tinte delle tessere (`folderVividColors`): la
 tessera di Storia e l'app dentro Storia devono essere dello stesso colore, o la materia non si
-riconosce. L'accento si anima, perche' sul tablet passare da una materia all'altra non ha una
-transizione di rotta da cui nascondersi.
+riconosce. L'accento cambia a scatto immediato (`PampaTheme`), senza interpolazioni continue che
+rallenterebbero la ricomposizione del vetro.
 
 ### Il modello dei dati
 
@@ -122,20 +130,14 @@ Cartella (annidabile)
             └── Segmento — testo con i tempi, relativi alla parte e assoluti nella sessione
 ```
 
-Il **primo avvio** (`ui/onboarding/`) sono quattro passi e nessuno e' obbligatorio: cosa fa l'app,
-da dove arrivano gli appunti, chi trascrive, dove va il backup. Con **Account Pampa** (`engine-account`
-e `DEFAULT_SYNC_URL` ufficiale) ce n'e' un quinto, subito dopo il benvenuto — «Hai gia' usato Pampa Notes?» —
-perche' quello che l'account porta cambia i passi dopo: chi entra (`AccountSignIn`, la stessa strada della pagina
-Sincronizzazione: indice compilato se non se n'e' scritto un altro, sessione, sincronizzazione
-accesa, un primo giro aspettato) ritrova le note e arriva a «Chi trascrive» col computer di casa
-gia' collegato, detto in una riga con «Cambia». I campi del computer si salvano anche con
-«Avanti», non solo con «Prova»; un link `pampanotes://endpoint` aperto durante il primo avvio si
-puo' collegare subito (`OnboardingLinks` in `MainApp.kt`), con la stessa conferma della shell. Si puo' arrivare in fondo senza
-configurare niente, perche' un avvio che non lascia entrare finche' non gli si da' una chiave API e'
-un avvio che si chiude; quello che chiede lo chiede pero' adesso, che e' l'unico momento in cui
-qualcuno scrive l'indirizzo di un server. Finche' `onboardingDone` non si sa — e' `null`, non
-`false` — la shell non disegna niente: il default compilato direbbe «non fatto», e sarebbe un lampo
-di benvenuto a ogni apertura.
+Il **primo avvio** (`ui/onboarding/`, Wave B) usa `FluidWelcomeContent` dell'engine in **tre pagine**
+nessuna obbligatoria: (1) benvenuto + accesso rapido con **Account Pampa** (`AccountSignIn`, con
+sincronizzazione automatica e computer di casa pre-caricato), (2) «Chi trascrive» (bozze isolate per
+provider Groq/Mistral/OpenRouter/Computer di casa, guida di installazione del companion in overlay,
+e link `pampanotes://endpoint` applicabili subito via `OnboardingLinks`), (3) backup locale e fine
+(salvataggio atteso `VaultException`-safe prima di chiudere). Si puo' arrivare in fondo senza
+configurare niente; finche' `onboardingDone` non si sa (`null`, non `false`), la shell non disegna
+niente per evitare lampi di benvenuto.
 
 `JobEntity` è la coda: una riga per lavoro, il worker la porta avanti, la UI la guarda. Una coda per
 provider (`groq`, `custom`), concorrenza 1 dentro ciascuna. Un lavoro che all'avvio del processo e'
@@ -244,6 +246,7 @@ che si accende.
 | Milestone | |
 |---|---|
 | M21 engine 3.0: GPL-3.0, pagine di `FluidNavHost`, pulsanti che tengono il dito, menu liquidi, e i pezzi che l'app si era scritta passano all'engine (slider, scrubber, capsula del lettore, ricerca nella pagina, Markdown, aspetto, aggiornamenti, righe di scelta e di interruttore) | fatto |
+| M22 engine 4.0 (R35) + Wave A/B/C + QA Tab S9: migrazione ai 29 moduli R35 (`engine-playback`, `engine-transcript`, `engine-revisions`, `engine-viewer`/`-pdf`/`-office`/`-data`, `engine-ink`, `engine-scan`, `engine-account` EdDSA senza `googleid`, `engine-ai-bridge`/`-ui` Aria contestuale, `engine-search`, `engine-share-in`, `engine-audio`, `engine-qr`, `engine-security`), Home calma, `Altro` piatto a 2 livelli, `FluidDonutChart`/`FluidGauge`/`FluidKeyboardBar`/`FluidWelcomeContent`, 4 icone adattive `ICON_SET`, `PampaPeople`, allineamento 16 KB (8/8 `.so`) | fatto |
 
 Il piano per esteso: `C:\Users\casua\.claude\plans\praticamente-vorrei-un-applicazione-che-crispy-falcon.md`
 
@@ -452,7 +455,7 @@ invece non sale: e' dell'utente e del suo account Groq, non del computer.
 I file di una parte o di una fonte cancellate altrove non si buttano: vanno in
 `filesDir/trash/<giorno>/`, perche' questo dispositivo potrebbe averne l'unica copia. Il worker
 (`SyncWorker`) non e' in primo piano: dura secondi. Gira all'apertura, dopo ogni import e ogni sei
-ore; «Sincronizza adesso» sta in Impostazioni → Sincronizzazione, e lo stesso giro parte **tirando
+ore; «Sincronizza adesso» sta in Altro → Sincronizzazione, e lo stesso giro parte **tirando
 giu'** la home, le materie, una cartella o una nota (`PullToSync`: il gesto e la rotellina sono
 quelli di `FluidScreen`, la rotellina resta finche' il `SyncWorker` non ha finito o per venti
 secondi; senza sync il gesto non c'e').
@@ -558,7 +561,7 @@ pampa-notes-audio`. `worker/test_share.py` fa il giro intero contro un'istanza v
 
 Un amico che trascrive col tuo PC. Il companion ha un token solo, quello del proprietario, che
 apre anche l'archivio e lo sfratto del modello: un amico non deve averlo. Gli ospiti hanno un
-token loro (`pg_…`), emesso dal Worker (`POST /v1/guests`, pannello Impostazioni → Ospiti del
+token loro (`pg_…`), emesso dal Worker (`POST /v1/guests`, pannello Altro → Ospiti del
 computer) e revocabile da li'. Il companion, ricevuto un `pg_…`, chiede al Worker
 (`POST /v1/guests/verify` con `owner` = l'account Google scritto nel suo `config.json`,
 `index_url` = il Worker) e tiene la risposta dieci minuti (`GUEST_CACHE`): un token revocato
@@ -802,7 +805,7 @@ condivisi insieme a un'app di chat arrivano spesso a meta'), agente (ZIP con reg
 originali), incolla (file singolo). La risposta sceglie formato e allegati (`ExportTarget.defaults`);
 «Personalizza», chiuso, mostra solo gli interruttori che contano per quel formato, e un cambiamento
 tiene la destinazione e la marca «personalizzato». Le opzioni salvate prima della domanda si leggono
-lo stesso: `ExportOptionsCodec` deduce la destinazione da formato e allegati. La pagina Impostazioni →
+lo stesso: `ExportOptionsCodec` deduce la destinazione da formato e allegati. La pagina Altro →
 Esportazione usa lo stesso componente (`ExportChoices`). Prima di esportare il pannello dice peso e
 token (`ExportEstimator`, puro: parole × 1,4, 1500 token per pagina a mano) e avvisa se una chat non
 ce la fara' (oltre 25 MB o 180k token).
@@ -970,7 +973,7 @@ processore, che tiene il modello scelto in int8; chi ha scelto `small` a mano lo
 sotto l'85%. Su Windows una
 scheda piena non da' «out of memory»: il driver travasa nella RAM condivisa e tutto va sei volte piu'
 lento, quindi la stima e' la protezione vera; il ripiego sul processore resta per gli errori veri.
-Impostazioni → Trascrizione mostra scheda e stima (`/health`) e le cambia sul computer
+Altro → Chi trascrive (sezione Trascrizione) mostra scheda e stima (`/health`) e le cambia sul computer
 (`GET/POST /v1/admin/settings`, `POST /v1/admin/estimate`, solo il proprietario).
 
 Tre cose imparate il 23/09, dopo un riavvio del PC con ogni lezione finita sul processore e, prima,
@@ -1157,7 +1160,7 @@ parla», poi «Computer di casa, avanzate» — solo con un computer, chiusa die
 pezzi, memoria video, modello — e «Groq, avanzate» solo se Groq si puo' usare (una chiave, e non
 «solo il computer»), con ogni selettore subito sotto la sua riga.
 
-**I pezzi, in automatico.** Impostazioni → Trascrizione → «Computer di casa, avanzate» ha «Automatico» (di serie, tranne per chi
+**I pezzi, in automatico.** Altro → Chi trascrive → «Computer di casa, avanzate» ha «Automatico» (di serie, tranne per chi
 aveva gia' scelto un tetto) e uno slider da 10 a 120 minuti e «intera» (`LiquidSlider`, il vetro di
 Kyant portato nell'app: tocco e trascinamento su tutta la riga da 48 dp, la maniglia che si fa lente
 da qualunque punto la si prenda, il titolo come `stateDescription` per TalkBack). Acceso, l'app manda
@@ -1214,7 +1217,7 @@ finestra scarta le risposte di un giro vecchio e dopo venti secondi dice «non r
 «Togli il token» scrive `hf_token_disabled`, che spegne anche `HF_TOKEN` dell'ambiente dopo un
 riavvio (`resolve_hf_token`); salvare un token lo rimette falso.
 
-Nell'app: **Impostazioni → Trascrizione → «Chi parla»** (`SpeakerSeparation`: Registrazioni, di serie — una lezione ha una voce sola —, Sempre, Mai). Senza un computer collegato
+Nell'app: **Altro → Chi trascrive → «Chi parla»** (`SpeakerSeparation`: Registrazioni, di serie — una lezione ha una voce sola —, Sempre, Mai). Senza un computer collegato
 la scelta e' spenta e una riga porta a Servizi; con il computer la nota sotto dice lo stato vero, uno
 per volta: sto chiedendo, non risponde, il programma sul computer e' vecchio (`/health` senza
 `diarization`: `CompanionStatus.Ready.speakersKnown`), pronto, lo decide il proprietario (chi non
@@ -1492,7 +1495,7 @@ WhisperX). Adesso c'e' un installer per Windows in `companion/installer/`:
   (`uninstall-helper.ps1 purge-models`, che segue `HF_HUB_CACHE`/`HF_HOME` e `TORCH_HOME`) — e toglie `%LOCALAPPDATA%\PampaNotes` solo se e' rimasta vuota.
   `test_install` controlla anche che ogni modulo importato da `avvio.pyw`, `tray.py` e dal server
   entri nei `Source:` del setup.
-- Nell'app: Impostazioni → Servizi → «Installa sul tuo computer» (e una riga nel primo avvio), con
+- Nell'app: Altro → Computer di casa → «Installa sul tuo computer» (e nel primo avvio in overlay), con
   il link alle release, «Condividi il link» e «Cerca il computer».
 
 ## Firma e pubblicazione
