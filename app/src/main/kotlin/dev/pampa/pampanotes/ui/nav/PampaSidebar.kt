@@ -1,12 +1,6 @@
 package dev.pampa.pampanotes.ui.nav
 
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +16,12 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSidebar
 import dev.antigravity.fluidengine.ui.fluid.FluidSidebarRow
 import dev.antigravity.fluidengine.ui.fluid.FluidSidebarSection
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.GridView
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.ui.common.folderAccent
 import dev.pampa.pampanotes.ui.common.folderIconOf
@@ -66,13 +66,13 @@ fun PampaSidebar(
       FluidSidebarRow(
         label = stringResource(R.string.search_title),
         selected = selectedRoute == Routes.SEARCH,
-        icon = Icons.Rounded.Search,
+        icon = FluidIcons.Search,
         onClick = onSearch,
       )
       FluidSidebarRow(
         label = stringResource(R.string.tab_more),
         selected = selectedRoute == Routes.MORE || selectedRoute == Routes.JOBS || selectedRoute == Routes.SETTINGS,
-        icon = Icons.Rounded.MoreHoriz,
+        icon = FluidIcons.MoreHoriz,
         onClick = onMore,
       )
     },
@@ -81,7 +81,7 @@ fun PampaSidebar(
       FluidSidebarRow(
         label = stringResource(R.string.tab_home),
         selected = selectedRoute == Routes.HOME,
-        icon = Icons.Rounded.Home,
+        icon = FluidIcons.Home,
         onClick = onHome,
       )
     }
@@ -100,7 +100,7 @@ fun PampaSidebar(
       FluidSidebarRow(
         label = stringResource(R.string.sidebar_all_folders),
         selected = selectedRoute == Routes.FOLDERS,
-        icon = Icons.Rounded.GridView,
+        icon = FluidIcons.GridView,
         onClick = onAllFolders,
       )
     }
@@ -113,7 +113,7 @@ fun PampaSidebar(
       FluidSidebarRow(
         label = stringResource(R.string.tab_recordings),
         selected = selectedRoute == Routes.RECORDINGS || (selectedFolderId != null && selectedFolderId in state.personalFolderIds),
-        icon = Icons.Rounded.GraphicEq,
+        icon = FluidIcons.GraphicEq,
         onClick = onRecordings,
       )
     }

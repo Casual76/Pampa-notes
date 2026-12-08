@@ -252,6 +252,37 @@ class ExportViewModel @Inject constructor(
   }
 
   /**
+   * L'oggetto per il foglio di condivisione dell'engine ([dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet]).
+   */
+  fun shareItem(result: ExportResult): dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem? {
+    if (result.files.isNotEmpty()) {
+      val uris = result.files.mapNotNull { file ->
+        runCatching { FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file) }.getOrNull()
+      }
+      if (uris.isEmpty()) return null
+      val mime = if (result.files.any { it.extension == "png" }) "*/*" else "text/markdown"
+      val bytes = result.files.sumOf { it.length() }.takeIf { it > 0 }
+      return dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem.files(
+        uris = uris,
+        title = result.displayName,
+        mimeType = mime,
+        sizeBytes = bytes,
+      ).copy(subject = result.displayName)
+    }
+    val file = result.file ?: return null
+    val uri = runCatching {
+      FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+    }.getOrNull() ?: return null
+    return dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem.file(
+      uri = uri,
+      fileName = file.name,
+      mimeType = result.mimeType,
+      sizeBytes = file.length().takeIf { it > 0 },
+      title = result.displayName,
+    ).copy(subject = result.displayName)
+  }
+
+  /**
    * L'intento di condivisione per il file appena scritto.
    *
    * Un `file://` non si consegna a un'altra app da Android 7 in poi: ci vuole un URI del

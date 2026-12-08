@@ -1,6 +1,12 @@
 package dev.pampa.pampanotes.ui.nav
 
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageMotionTest {
@@ -24,36 +30,23 @@ class PageMotionTest {
   }
 
   @Test
-  fun `a riposo la pillola c'e' o non c'e', secondo la pagina davanti`() {
-    assertEquals(0f, tabBarHidden(moving = false, fromHidden = false, toHidden = true, progress = 0.7f, restHidden = false), 0f)
-    assertEquals(1f, tabBarHidden(moving = false, fromHidden = false, toHidden = false, progress = 0f, restHidden = true), 0f)
-  }
-
-  @Test
-  fun `aprendo una pagina la pillola esce con lei, di quanto l'host dice che e' fatto`() {
-    assertEquals(0f, tabBarHidden(moving = true, fromHidden = false, toHidden = true, progress = 0f, restHidden = true), 0f)
-    assertEquals(0.4f, tabBarHidden(moving = true, fromHidden = false, toHidden = true, progress = 0.4f, restHidden = true), 1e-6f)
-    assertEquals(1f, tabBarHidden(moving = true, fromHidden = false, toHidden = true, progress = 1f, restHidden = true), 0f)
-  }
-
-  @Test
-  fun `chiudendo la pagina col dito la pillola rientra, e un back annullato la riporta via`() {
-    assertEquals(1f, tabBarHidden(moving = true, fromHidden = true, toHidden = false, progress = 0f, restHidden = false), 0f)
-    assertEquals(0.75f, tabBarHidden(moving = true, fromHidden = true, toHidden = false, progress = 0.25f, restHidden = false), 1e-6f)
-    // il dito torna indietro: l'avanzamento scende, la pillola con lui
-    assertEquals(0.9f, tabBarHidden(moving = true, fromHidden = true, toHidden = false, progress = 0.1f, restHidden = false), 1e-6f)
-  }
-
-  @Test
-  fun `fra due schede la pillola non si muove`() {
-    for (progress in listOf(0f, 0.3f, 1f)) {
-      assertEquals(0f, tabBarHidden(moving = true, fromHidden = false, toHidden = false, progress = progress, restHidden = false), 0f)
+  fun `hidesTabBar tiene visibile la pillola sulle schede e la nasconde sulle pagine di dettaglio`() {
+    for (route in Routes.topLevel) {
+      assertFalse("top-level $route deve mostrare la tab bar", entry(route).hidesTabBar())
     }
+    for (route in listOf(Routes.NOTE, Routes.FOLDER, Routes.SESSION, Routes.EDITOR, Routes.SETTINGS, Routes.SEARCH, Routes.IMPORT)) {
+      assertTrue("dettaglio $route deve nascondere la tab bar", entry(route).hidesTabBar())
+    }
+    assertFalse(null.hidesTabBar())
+    assertFalse("non-entry".hidesTabBar())
+    assertFalse(entry(null).hidesTabBar())
   }
 
-  @Test
-  fun `un avanzamento fuori da 0-1 non porta la pillola fuori misura`() {
-    assertEquals(1f, tabBarHidden(moving = true, fromHidden = false, toHidden = true, progress = 1.4f, restHidden = true), 0f)
-    assertEquals(0f, tabBarHidden(moving = true, fromHidden = false, toHidden = true, progress = -0.2f, restHidden = true), 0f)
+  private fun entry(route: String?): NavBackStackEntry {
+    val destination = mockk<NavDestination>()
+    every { destination.route } returns route
+    val backStackEntry = mockk<NavBackStackEntry>()
+    every { backStackEntry.destination } returns destination
+    return backStackEntry
   }
 }

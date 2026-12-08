@@ -1,19 +1,11 @@
 package dev.pampa.pampanotes.ui.onboarding
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.InstallDesktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,15 +23,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
+import dev.antigravity.fluidengine.ui.fluid.icons.Computer
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -55,7 +55,9 @@ import dev.pampa.pampanotes.ui.settings.ServicesUiState
 import dev.pampa.pampanotes.ui.settings.SettingsViewModel
 import dev.pampa.pampanotes.ui.settings.installCompanionContent
 import dev.pampa.pampanotes.ui.settings.openCompanionLink
-import dev.pampa.pampanotes.ui.settings.shareCompanionLink
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.ui.settings.companionShareItem
 import dev.pampa.pampanotes.ui.common.jobErrorText
 
 /**
@@ -167,18 +169,23 @@ fun OnboardingRoute(
   // sopra al passo invece che in una rotta, perche' il primo avvio non ha navigazione.
   var showInstall by rememberSaveable { mutableStateOf(false) }
   var installSearched by remember { mutableStateOf(false) }
+  var sharingCompanion by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  FluidShareSheet(
+    item = sharingCompanion,
+    onDismissRequest = { sharingCompanion = null },
+  )
   if (showInstall) {
-    BackHandler { showInstall = false }
+    FluidBackHandler { showInstall = false }
     FluidScreen(
       title = stringResource(R.string.install_title),
       onBack = { showInstall = false },
-      ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Glow),
+      ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
     ) {
       installCompanionContent(
         settings = settings,
         check = if (installSearched) services.endpointCheck else CheckState.Idle,
-        onShare = { shareCompanionLink(context) },
-        onOpen = { openCompanionLink(context) },
+        onShare = { sharingCompanion = companionShareItem(context) },
+        onOpen = { openCompanionLink(context, onNoBrowser = { sharingCompanion = companionShareItem(context) }) },
         onSearch = {
           installSearched = true
           viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
@@ -194,12 +201,12 @@ fun OnboardingRoute(
   }
   // Il tasto indietro del sistema fa quello che fa la freccia: un passo indietro. Al benvenuto
   // lascia fare al sistema, che chiude l'app.
-  BackHandler(enabled = index > 0, onBack = goBack)
+  FluidBackHandler(enabled = index > 0, onBack = goBack)
   FluidScreen(
     title = stringResource(step.title),
     subtitle = stringResource(R.string.onboarding_step, index + 1, last + 1),
     onBack = if (index > 0) goBack else null,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Glow),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     when (step) {
       OnboardingStep.WELCOME -> welcomeStep()
@@ -322,7 +329,7 @@ private fun LazyListScope.accountStep(
             else -> pluralStringResource(R.plurals.onboarding_account_notes, notes, notes)
           },
           tone = FluidTone.Success,
-          leading = { RowIcon(Icons.Rounded.CheckCircle, FluidTone.Success) },
+          leading = { RowIcon(FluidIcons.Filled.CheckCircle, FluidTone.Success) },
           leadingTile = false,
         )
         if (computer != null) {
@@ -330,7 +337,7 @@ private fun LazyListScope.accountStep(
           FluidListRow(
             title = stringResource(R.string.onboarding_computer_from_account, computer),
             subtitle = stringResource(R.string.onboarding_computer_from_account_detail),
-            leading = { RowIcon(Icons.Rounded.Computer, FluidTone.Info) },
+            leading = { RowIcon(FluidIcons.Computer, FluidTone.Info) },
             leadingTile = false,
           )
         }
@@ -361,21 +368,21 @@ private fun LazyListScope.welcomeStep() {
       FluidListRow(
         title = stringResource(R.string.onboarding_step_import),
         subtitle = stringResource(R.string.onboarding_step_import_detail),
-        leading = { RowIcon(Icons.Rounded.Download, FluidTone.Success) },
+        leading = { RowIcon(FluidIcons.Download, FluidTone.Success) },
         leadingTile = false,
       )
       FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.onboarding_step_transcribe),
         subtitle = stringResource(R.string.onboarding_step_transcribe_detail),
-        leading = { RowIcon(Icons.Rounded.GraphicEq, FluidTone.Info) },
+        leading = { RowIcon(FluidIcons.GraphicEq, FluidTone.Info) },
         leadingTile = false,
       )
       FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.onboarding_step_export),
         subtitle = stringResource(R.string.onboarding_step_export_detail),
-        leading = { RowIcon(Icons.Rounded.CloudUpload, FluidTone.Primary) },
+        leading = { RowIcon(FluidIcons.CloudUpload, FluidTone.Primary) },
         leadingTile = false,
       )
     }
@@ -442,17 +449,17 @@ private fun LazyListScope.providerStep(
 ) {
   item { FluidSectionFootnote(text = stringResource(R.string.onboarding_provider_detail)) }
   item {
-    val labels = mapOf(
-      TranscriptionProviderId.GROQ to stringResource(R.string.provider_groq),
-      TranscriptionProviderId.OPENROUTER to stringResource(R.string.provider_openrouter),
-            TranscriptionProviderId.MISTRAL to stringResource(R.string.provider_mistral),
-      TranscriptionProviderId.CUSTOM to stringResource(R.string.provider_custom),
+    val options = listOf(
+      FluidSelectOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
+      FluidSelectOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
+      FluidSelectOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
+      FluidSelectOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
     )
-    FluidSegmentedControl(
-      options = TranscriptionProviderId.entries.toList(),
+    FluidSelect(
+      options = options,
       selected = provider,
       onSelect = onProvider,
-      label = { labels.getValue(it) },
+      modifier = Modifier.fillMaxWidth(),
     )
   }
 
@@ -508,7 +515,7 @@ private fun LazyListScope.providerStep(
           title = stringResource(R.string.onboarding_computer_from_account, accountComputer),
           subtitle = stringResource(R.string.onboarding_computer_from_account_detail),
           tone = FluidTone.Success,
-          leading = { RowIcon(Icons.Rounded.Computer, FluidTone.Success) },
+          leading = { RowIcon(FluidIcons.Computer, FluidTone.Success) },
           leadingTile = false,
         )
       }
@@ -530,7 +537,7 @@ private fun LazyListScope.providerStep(
         FluidListRow(
           title = stringResource(R.string.install_onboarding_row),
           subtitle = stringResource(R.string.install_row_detail),
-          leading = { RowIcon(Icons.Rounded.InstallDesktop, FluidTone.Primary) },
+          leading = { RowIcon(FluidIcons.SystemUpdateAlt, FluidTone.Primary) },
           leadingTile = false,
           onClick = onInstall,
         )

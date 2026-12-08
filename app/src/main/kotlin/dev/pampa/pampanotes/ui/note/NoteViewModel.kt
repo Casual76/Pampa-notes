@@ -9,10 +9,12 @@ import dev.pampa.pampanotes.core.archive.RelayUnavailable
 import dev.pampa.pampanotes.core.files.FilesInUse
 import dev.pampa.pampanotes.R
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.core.archive.ArchiveFetcher
 import dev.pampa.pampanotes.ui.common.archiveRecoveryMessage
 import dev.pampa.pampanotes.core.importing.HandwritingPages
@@ -113,7 +115,7 @@ class NoteViewModel @Inject constructor(
   private val fetcher: ArchiveFetcher,
   private val handwriting: HandwritingPages,
   private val repairer: dev.pampa.pampanotes.core.importing.SdocxRepairer,
-  jobDao: JobDao,
+  private val jobDao: JobDao,
   private val fileAvailability: RelayFileAvailability,
 ) : ViewModel() {
 
@@ -300,25 +302,38 @@ class NoteViewModel @Inject constructor(
   }
 
   fun deleteSessions(sessionIds: Collection<String>) = viewModelScope.launch {
-    sessionIds.forEach { sessionRepository.deleteSession(it) }
+    // Ricontrolla per ogni sessione subito prima di cancellare: una trascrizione locale o remota
+    // comparsa mentre una cancellazione precedente era sospesa non deve essere eliminata.
+    sessionIds.forEach { id ->
+      val activeLocal = jobDao.activeForSession(id) != null
+      val current = uiState.value
+      val busyLocally = activeLocal || current.activeJobs[id] != null
+      val busyRemotely = current.elsewhere[id] != null
+      if (!busyLocally && !busyRemotely) {
+        sessionRepository.deleteSession(id)
+      }
+    }
   }
 
   /**
    * Rifa' le pagine scritte a mano dai `.sdocx` della nota: per una nota importata prima che l'app
    * sapesse disegnarle, o il cui originale stava solo sul computer quando e' passato il giro unico.
    *
-   * Il lavoro vero gira nello scope di [HandwritingPages], non in quello del ViewModel: uscire dalla
-   * nota a meta' non lo interrompe. Qui si aspetta solo il conto, per dirlo.
+   * Gira in [workScope] (che sopravvive all'uscita dalla nota, come [HandwritingPages]): cosi'
+   * anche se l'utente esce mentre sta elaborando, il lavoro finisce, l'eventuale sync parte e
+   * l'esito sostituisce comunque il banner di avanzamento.
    */
-  fun rederiveHandwriting(onDone: (Int) -> Unit, onError: (String) -> Unit) = viewModelScope.launch {
+  fun rederiveHandwriting(onDone: (Int) -> Unit, onError: (String) -> Unit) = workScope.launch {
     try {
       val title = notes.get(noteId)?.title.orEmpty()
-      onDone(handwriting.rederive(noteId, title))
+      val count = handwriting.rederive(noteId, title)
+      withContext(Dispatchers.Main.immediate) { onDone(count) }
       if (settingsStore.current().syncEnabled) scheduler.syncNow()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
-      onError(error.message ?: error::class.java.simpleName)
+      val message = error.message ?: error::class.java.simpleName
+      withContext(Dispatchers.Main.immediate) { onError(message) }
     }
   }
 
@@ -327,20 +342,23 @@ class NoteViewModel @Inject constructor(
    * giorno in cui e' stata fatta ([dev.pampa.pampanotes.core.importing.SdocxRepairer]). Puo'
    * scaricare il `.sdocx` dal computer. Senza [allowRefined] non sposta parti dove una versione
    * ripulita andrebbe rifatta: lo dice l'esito, e la schermata chiede.
+   *
+   * Gira in [workScope] cosi' l'esito sostituisce sempre il banner di avanzamento anche uscendo.
    */
   fun repairRecordings(
     allowRefined: Boolean,
     onDone: (dev.pampa.pampanotes.core.importing.SdocxRepairer.Report) -> Unit,
     onError: (String) -> Unit,
-  ) = viewModelScope.launch {
+  ) = workScope.launch {
     try {
       val report = repairer.repairNote(noteId, allowRefined)
-      onDone(report)
+      withContext(Dispatchers.Main.immediate) { onDone(report) }
       if (report.renamed + report.moved + report.redated > 0 && settingsStore.current().syncEnabled) scheduler.syncNow()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
-      onError(error.message ?: error::class.java.simpleName)
+      val message = error.message ?: error::class.java.simpleName
+      withContext(Dispatchers.Main.immediate) { onError(message) }
     }
   }
 
@@ -373,5 +391,10 @@ class NoteViewModel @Inject constructor(
         onError(context.getString(archiveRecoveryMessage(error)))
       }
     }
+  }
+
+  private companion object {
+    /** Operazioni lunghe sulla nota che continuano anche dopo l'uscita dalla schermata. */
+    val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   }
 }

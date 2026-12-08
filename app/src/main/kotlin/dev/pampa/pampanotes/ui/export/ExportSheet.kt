@@ -14,6 +14,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -32,6 +36,10 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.share.FluidOpenWith
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.antigravity.fluidengine.ui.fluid.share.rememberFluidNoOtherAppNotice
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -60,7 +68,7 @@ import java.util.Locale
  */
 @Composable
 fun ExportSheet(
-  scope: ExportScope,
+  scope: ExportScope?,
   onDismiss: () -> Unit,
   viewModel: ExportViewModel = hiltViewModel(),
 ) {
@@ -68,8 +76,17 @@ fun ExportSheet(
   val context = LocalContext.current
   val everything = stringResource(R.string.export_scope_everything)
   val labels = exportLabels()
+  val noOtherApp = rememberFluidNoOtherAppNotice()
+  var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  val latestScope by rememberUpdatedState(scope)
+  val isOpen = scope != null
+  val openState = rememberUpdatedState(isOpen)
 
-  LaunchedEffect(scope) { viewModel.start(scope, labels, everything) }
+  // Avvia la preparazione solo alla transizione chiuso → aperto: un cambio esterno della lista
+  // sotto al foglio (es. sync o trascrizione finita) non deve mai annullare l'export in corso.
+  LaunchedEffect(isOpen) {
+    if (isOpen) latestScope?.let { viewModel.start(it, labels, everything) }
+  }
 
   // Il selettore di cartella di sistema. Il permesso va reso permanente subito: senza, alla prossima
   // apertura dell'app l'URI salvato non vale piu' e il salvataggio fallisce senza spiegazioni.
@@ -86,38 +103,58 @@ fun ExportSheet(
   }
 
   fun shareResult() {
+    if (!openState.value) return
     val result = state.result ?: return
-    viewModel.shareIntent(result)?.let { context.startActivity(Intent.createChooser(it, null)) }
+    sharingItem = viewModel.shareItem(result)
   }
 
   val busy = state.stage == ExportStage.RUNNING || state.stage == ExportStage.FETCHING
   FluidGlassModalPortal(
-    visible = true,
+    visible = isOpen,
     // Chiudere a meta' lavoro lascerebbe un file rotto, o un download a meta': finche' lavora, il
     // pannello resta, e «Annulla» e' il modo di uscire.
-    onDismissRequest = { if (!busy) onDismiss() },
+    onDismissRequest = { if (openState.value && !busy) onDismiss() },
     // Una pagina intera: le scelte sono piu' di tre, e i tasti in fondo restano fermi mentre
     // le scelte scorrono.
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.action_export),
     footer = {
+      val interactive = openState.value
       PageActions {
         when (state.stage) {
           ExportStage.RUNNING, ExportStage.FETCHING -> FluidButton(
             text = stringResource(R.string.action_cancel),
-            onClick = viewModel::cancel,
+            onClick = { if (openState.value) viewModel.cancel() },
+            enabled = interactive,
             style = FluidButtonStyle.Plain,
             fillWidth = true,
             modifier = Modifier.fillMaxWidth(),
           )
 
-          ExportStage.MISSING -> MissingActions(onExportWithout = viewModel::exportWithoutMissing, onCancel = viewModel::cancel)
+          ExportStage.MISSING -> MissingActions(
+            interactive = interactive,
+            onExportWithout = { if (openState.value) viewModel.exportWithoutMissing() },
+            onCancel = { if (openState.value) viewModel.cancel() },
+          )
 
           ExportStage.DONE -> DoneActions(
             state = state,
+            interactive = interactive,
             onShare = ::shareResult,
-            onOpen = { state.result?.let { runCatching { context.startActivity(viewModel.openIntent(it)) } } },
+            onOpen = {
+              if (!openState.value) return@DoneActions
+              state.result?.let { result ->
+                FluidOpenWith.openInDefaultApp(
+                  context = context,
+                  uri = result.uri,
+                  mimeType = result.mimeType,
+                  title = result.displayName,
+                  onNoOtherApp = { noOtherApp(result.displayName) },
+                )
+              }
+            },
             onClose = {
+              if (!openState.value) return@DoneActions
               viewModel.dismissResult()
               onDismiss()
             },
@@ -125,28 +162,35 @@ fun ExportSheet(
 
           else -> ConfiguringActions(
             state = state,
-            onShare = viewModel::share,
+            interactive = interactive,
+            onShare = { if (openState.value) viewModel.share() },
             onSaveHere = {
+              if (!openState.value) return@ConfiguringActions
               state.folderUri.takeIf { it.isNotBlank() }
                 ?.let { viewModel.saveTo(Uri.parse(it), remember = false) }
             },
-            onPickFolder = { pickFolder.launch(null) },
+            onPickFolder = { if (openState.value) pickFolder.launch(null) },
           )
         }
       }
     },
   ) {
+    val interactive = openState.value
     SheetBody(scrollable = false) {
       when (state.stage) {
         ExportStage.FETCHING -> FetchingBody(state)
         ExportStage.MISSING -> MissingBody(state)
         ExportStage.RUNNING -> RunningBody(state)
         ExportStage.DONE -> DoneBody(state)
-        else -> ConfiguringBody(state, viewModel)
+        else -> ConfiguringBody(state, viewModel, interactive = interactive, isInteractive = { openState.value })
       }
     }
   }
-  if (state.confirmingWholeNotes) {
+  FluidShareSheet(
+    item = sharingItem,
+    onDismissRequest = { sharingItem = null },
+  )
+  if (isOpen && state.confirmingWholeNotes) {
     val wholeNotesLabel = stringResource(R.string.pn_history_whole_scope)
     FluidAlert(
       onDismissRequest = viewModel::declineWholeNotes,
@@ -166,7 +210,12 @@ fun ExportSheet(
 // -------------------------------------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.ConfiguringBody(state: ExportUiState, viewModel: ExportViewModel) {
+private fun ColumnScope.ConfiguringBody(
+  state: ExportUiState,
+  viewModel: ExportViewModel,
+  interactive: Boolean,
+  isInteractive: () -> Boolean,
+) {
   val set = state.set
 
   // Cosa si sta per esportare, in due righe. E' il momento in cui ci si accorge di aver aperto il
@@ -192,20 +241,23 @@ private fun ColumnScope.ConfiguringBody(state: ExportUiState, viewModel: ExportV
     FluidInlineMessage(title = stringResource(R.string.pn_history_whole_scope),
       message = stringResource(R.string.pn_history_whole_notice), tone = FluidTone.Info,
       modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    FluidButton(text = stringResource(R.string.pn_history_restore_selection), onClick = viewModel::restoreRequestedScope,
-      style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
+    FluidButton(text = stringResource(R.string.pn_history_restore_selection),
+      onClick = { if (isInteractive()) viewModel.restoreRequestedScope() },
+      enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
   }
   if (state.historyScope != null) {
     FluidInlineMessage(title = stringResource(R.string.pn_history_scope_title),
       message = stringResource(R.string.pn_history_scope_message), tone = FluidTone.Danger,
       modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    FluidButton(text = stringResource(R.string.pn_history_review_whole), onClick = viewModel::requestWholeNotes,
-      style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
+    FluidButton(text = stringResource(R.string.pn_history_review_whole),
+      onClick = { if (isInteractive()) viewModel.requestWholeNotes() },
+      enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
   }
   ExportChoices(
     options = state.options,
-    onOptions = viewModel::setOptions,
+    onOptions = { if (isInteractive()) viewModel.setOptions(it) },
     audioDurationMs = set?.audioDurationMs,
+    enabled = interactive,
   )
 
   // Il peso prima di esportare: e' qui che si capisce se una chat lo prendera' o no.
@@ -262,11 +314,12 @@ private fun exportFailureText(reason: ExportFailure.Reason): String = stringReso
 @Composable
 private fun ColumnScope.ConfiguringActions(
   state: ExportUiState,
+  interactive: Boolean,
   onShare: () -> Unit,
   onSaveHere: () -> Unit,
   onPickFolder: () -> Unit,
 ) {
-  val enabled = state.ready && state.noteCount > 0
+  val enabled = interactive && state.ready && state.noteCount > 0
   val saveText = if (state.folderName.isNotBlank()) {
     stringResource(R.string.export_save_in, state.folderName)
   } else {
@@ -290,6 +343,7 @@ private fun ColumnScope.ConfiguringActions(
     FluidButton(
       text = stringResource(R.string.export_change_folder),
       onClick = onPickFolder,
+      enabled = interactive,
       style = FluidButtonStyle.Plain,
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
@@ -348,10 +402,11 @@ private fun MissingList(groups: List<MissingGroup>) {
 }
 
 @Composable
-private fun ColumnScope.MissingActions(onExportWithout: () -> Unit, onCancel: () -> Unit) {
+private fun ColumnScope.MissingActions(interactive: Boolean, onExportWithout: () -> Unit, onCancel: () -> Unit) {
   FluidButton(
     text = stringResource(R.string.export_missing_continue),
     onClick = onExportWithout,
+    enabled = interactive,
     style = FluidButtonStyle.Tinted,
     fillWidth = true,
     modifier = Modifier.fillMaxWidth(),
@@ -359,6 +414,7 @@ private fun ColumnScope.MissingActions(onExportWithout: () -> Unit, onCancel: ()
   FluidButton(
     text = stringResource(R.string.action_cancel),
     onClick = onCancel,
+    enabled = interactive,
     style = FluidButtonStyle.Plain,
     fillWidth = true,
     modifier = Modifier.fillMaxWidth(),
@@ -473,6 +529,7 @@ private fun ColumnScope.DoneBody(state: ExportUiState) {
 @Composable
 private fun ColumnScope.DoneActions(
   state: ExportUiState,
+  interactive: Boolean,
   onShare: () -> Unit,
   onOpen: () -> Unit,
   onClose: () -> Unit,
@@ -483,6 +540,7 @@ private fun ColumnScope.DoneActions(
     FluidButton(
       text = stringResource(R.string.export_share),
       onClick = onShare,
+      enabled = interactive,
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
@@ -490,6 +548,7 @@ private fun ColumnScope.DoneActions(
     FluidButton(
       text = stringResource(R.string.export_open),
       onClick = onOpen,
+      enabled = interactive,
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
@@ -497,6 +556,7 @@ private fun ColumnScope.DoneActions(
   FluidButton(
     text = stringResource(R.string.action_done),
     onClick = onClose,
+    enabled = interactive,
     style = FluidButtonStyle.Plain,
     fillWidth = true,
     modifier = Modifier.fillMaxWidth(),

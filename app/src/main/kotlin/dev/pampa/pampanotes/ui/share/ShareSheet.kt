@@ -1,13 +1,7 @@
 package dev.pampa.pampanotes.ui.share
 
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import dev.pampa.pampanotes.ui.common.ConfirmDestructive
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -28,8 +28,14 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.ui.common.ConfirmDestructive
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -39,8 +45,11 @@ import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.share.ShareStage
 import dev.pampa.pampanotes.ui.common.Formats
+import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.PageActions
 import dev.pampa.pampanotes.ui.common.SheetBody
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 /**
  * «Condividi con un link»: la pagina che un compagno apre e ascolta.
@@ -51,80 +60,108 @@ import dev.pampa.pampanotes.ui.common.SheetBody
  */
 @Composable
 fun ShareSheet(
-  noteId: String,
+  noteId: String?,
   onDismiss: () -> Unit,
+  visible: Boolean = noteId != null,
   viewModel: ShareViewModel = hiltViewModel(),
 ) {
+  var lastNoteId by remember { mutableStateOf(noteId) }
+  if (noteId != null) lastNoteId = noteId
+  val shownNoteId = lastNoteId
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var revoking by remember { mutableStateOf(false) }
-  if (revoking) {
+  var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  if (revoking && shownNoteId != null) {
     ConfirmDestructive(
       title = stringResource(R.string.share_revoke_title),
       message = stringResource(R.string.share_revoke_message),
       confirmLabel = stringResource(R.string.share_revoke),
-      onConfirm = { viewModel.revoke(noteId) },
+      onConfirm = { viewModel.revoke(shownNoteId) },
       onDismiss = { revoking = false },
     )
   }
   val context = LocalContext.current
+  val notifications = LocalFluidNotificationHostState.current
+  val localScope = rememberCoroutineScope()
+  val notifyScope = LocalAppCoroutineScope.current ?: localScope
   val copied = stringResource(R.string.share_copied)
+  val isOpen = visible && shownNoteId != null
 
-  LaunchedEffect(noteId) { viewModel.start(noteId) }
+  LaunchedEffect(visible, shownNoteId) {
+    if (visible && shownNoteId != null) viewModel.start(shownNoteId)
+  }
 
   fun copy() {
+    if (!isOpen) return
     val url = state.result?.url ?: return
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Pampa Notes", url))
-    Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+    notifyScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      notifications?.show(
+        FluidNotification(
+          id = "share-copied-${java.util.UUID.randomUUID()}",
+          title = "",
+          message = copied,
+          tone = FluidNotificationTone.Success,
+          replaceGroup = "share-copied",
+        ),
+      )
+    }
   }
 
   fun send() {
+    if (!isOpen) return
     val result = state.result ?: return
-    val intent = Intent(Intent.ACTION_SEND).apply {
-      type = "text/plain"
-      putExtra(Intent.EXTRA_SUBJECT, result.title)
-      putExtra(Intent.EXTRA_TEXT, result.url)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
+    sharingItem = FluidShareItem.link(url = result.url, title = result.title.ifBlank { result.url })
+      .copy(subject = result.title.ifBlank { null })
   }
 
+  FluidShareSheet(
+    item = sharingItem,
+    onDismissRequest = { sharingItem = null },
+  )
+
+  val openState = rememberUpdatedState(isOpen)
   FluidGlassModalPortal(
-    visible = true,
+    visible = isOpen,
     // A meta' caricamento il pannello resta: chiuderlo vuol dire fermare, e c'e' un tasto per quello.
-    onDismissRequest = { if (!state.running) onDismiss() },
+    onDismissRequest = { if (openState.value && !state.running) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.share_title),
     footer = {
+      val interactive = openState.value
       PageActions {
         val result = state.result
         when {
           state.running -> FluidButton(
             text = stringResource(R.string.action_cancel),
-            onClick = viewModel::cancel,
+            onClick = { if (openState.value) viewModel.cancel() },
+            enabled = interactive,
             style = FluidButtonStyle.Plain,
             fillWidth = true,
             modifier = Modifier.fillMaxWidth(),
           )
 
           result != null -> {
-            FluidButton(text = stringResource(R.string.share_send), onClick = ::send, fillWidth = true, modifier = Modifier.fillMaxWidth())
-            FluidButton(text = stringResource(R.string.share_copy), onClick = ::copy, style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.fillMaxWidth())
-            FluidButton(text = stringResource(R.string.action_done), onClick = onDismiss, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
+            FluidButton(text = stringResource(R.string.share_send), onClick = { if (openState.value) send() }, enabled = interactive, fillWidth = true, modifier = Modifier.fillMaxWidth())
+            FluidButton(text = stringResource(R.string.share_copy), onClick = { if (openState.value) copy() }, enabled = interactive, style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.fillMaxWidth())
+            FluidButton(text = stringResource(R.string.action_done), onClick = { if (openState.value) onDismiss() }, enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
           }
 
           else -> {
             FluidButton(
               text = stringResource(R.string.share_create),
-              onClick = { viewModel.share(noteId) },
-              enabled = !state.loading && state.plan?.configured == true,
+              onClick = { if (openState.value) shownNoteId?.let(viewModel::share) },
+              enabled = interactive && !state.loading && state.plan?.configured == true && shownNoteId != null,
               fillWidth = true,
               modifier = Modifier.fillMaxWidth(),
             )
-            FluidButton(text = stringResource(R.string.action_cancel), onClick = onDismiss, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
+            FluidButton(text = stringResource(R.string.action_cancel), onClick = { if (openState.value) onDismiss() }, enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
           }
         }
       }
     },
   ) {
+    val interactive = openState.value
     // Il pannello a pagina intera scorre gia' da solo: un secondo scorrimento dentro e' un crash a misura infinita.
     SheetBody(scrollable = false) {
       FluidSectionFootnote(text = stringResource(R.string.share_intro))
@@ -165,9 +202,16 @@ fun ShareSheet(
               message = stringResource(R.string.share_audio_missing_detail),
               tone = FluidTone.Warning,
             )
-            FluidButton(text = stringResource(R.string.share_upload_audio), onClick = { viewModel.share(noteId) }, style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.fillMaxWidth())
+            FluidButton(
+              text = stringResource(R.string.share_upload_audio),
+              onClick = { if (openState.value) shownNoteId?.let(viewModel::share) },
+              enabled = interactive && shownNoteId != null,
+              style = FluidButtonStyle.Tinted,
+              fillWidth = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
           }
-          FluidButton(text = stringResource(R.string.share_revoke), onClick = { revoking = true }, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
+          FluidButton(text = stringResource(R.string.share_revoke), onClick = { if (openState.value) revoking = true }, enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
           FluidSectionFootnote(text = stringResource(R.string.share_link_hint))
         }
 

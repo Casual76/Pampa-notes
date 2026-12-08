@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +33,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.pampa.pampanotes.R
 
@@ -50,6 +53,7 @@ fun FolderEditorSheet(
   initialIcon: String?,
   onDismiss: () -> Unit,
   onConfirm: (name: String, tone: String?, icon: String?) -> Unit,
+  visible: Boolean = true,
   placeholder: String? = null,
 ) {
   // Chiavi sul contenuto: un secondo pannello aperto su un'altra cartella deve ripartire dai suoi
@@ -57,29 +61,40 @@ fun FolderEditorSheet(
   var name by remember(initialName) { mutableStateOf(initialName) }
   var tone by remember(initialTone) { mutableStateOf(initialTone ?: selectableTones.first().name) }
   var icon by remember(initialIcon) { mutableStateOf(initialIcon) }
+  var wasVisible by remember { mutableStateOf(false) }
+  if (visible && !wasVisible) {
+    name = initialName
+    tone = initialTone ?: selectableTones.first().name
+    icon = initialIcon
+  }
+  wasVisible = visible
   // Finche' nessuno ha scelto un'icona, quella proposta segue il nome che si sta scrivendo.
   val effectiveIcon = icon ?: FolderIcon.guessFrom(name).key
 
+  val openState = rememberUpdatedState(visible)
+
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
     // Nome, colore e diciassette icone: e' un compito, e un compito ha la sua pagina.
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = title,
     footer = {
+      val interactive = openState.value
       PageActions {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           FluidButton(
             text = stringResource(R.string.action_cancel),
-            onClick = onDismiss,
+            onClick = { if (openState.value) onDismiss() },
+            enabled = interactive,
             style = FluidButtonStyle.Plain,
             modifier = Modifier.weight(1f),
             fillWidth = true,
           )
           FluidButton(
             text = stringResource(R.string.action_save),
-            onClick = { onConfirm(name, tone, effectiveIcon) },
-            enabled = name.isNotBlank(),
+            onClick = { if (openState.value) onConfirm(name, tone, effectiveIcon) },
+            enabled = interactive && name.isNotBlank(),
             modifier = Modifier.weight(1f),
             fillWidth = true,
           )
@@ -87,16 +102,23 @@ fun FolderEditorSheet(
       }
     },
   ) {
+    val interactive = openState.value
     SheetBody(scrollable = false) {
       FluidTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = { if (openState.value) name = it },
+        enabled = interactive,
         label = title,
         placeholder = placeholder ?: stringResource(R.string.folder_name_placeholder),
         modifier = Modifier.fillMaxWidth(),
       )
 
-      FolderAppearance(tone, { tone = it }, effectiveIcon, { icon = it })
+      FolderAppearance(
+        tone = tone,
+        onTone = { if (openState.value) tone = it },
+        effectiveIcon = effectiveIcon,
+        onIcon = { if (openState.value) icon = it },
+      )
     }
   }
 }
@@ -148,9 +170,13 @@ private fun IconChoice(
   Box(
     modifier = Modifier
       .size(48.dp)
+      .fluidPressable(
+        onClick = onClick,
+        feedback = FluidPressFeedback.Expand,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
       .clip(ContinuousCornerShape(FluidRadius.Control))
       .background(if (selected) scheme.primary else scheme.surfaceContainerHighest)
-      .fluidPressable(onClick = onClick)
       .semantics { contentDescription = label },
     contentAlignment = Alignment.Center,
   ) {

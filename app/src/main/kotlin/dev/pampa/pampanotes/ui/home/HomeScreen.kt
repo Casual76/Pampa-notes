@@ -1,6 +1,5 @@
 package dev.pampa.pampanotes.ui.home
 
-import androidx.compose.material.icons.rounded.Search
 import dev.pampa.pampanotes.ui.common.jobBadgeLabel
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,11 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,17 +22,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -67,17 +71,15 @@ import dev.pampa.pampanotes.ui.common.UpdateViewModel
 import dev.pampa.pampanotes.ui.common.folderVividColors
 import dev.pampa.pampanotes.ui.common.toneFromName
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import dev.pampa.pampanotes.ui.export.ExportSheet
 import dev.pampa.pampanotes.ui.common.ConfirmDeleteNotes
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.SelectionState
 import dev.pampa.pampanotes.ui.common.rememberSelection
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.ui.common.selectedNotesLabel
-import dev.pampa.pampanotes.ui.common.selectionTitle
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Upload
 import java.time.LocalDate
 
 /**
@@ -107,7 +109,8 @@ fun HomeRoute(
   val tailscaleCard by tailscale.card.collectAsStateWithLifecycle()
   var pendingDelete by remember { mutableStateOf<RecentNote?>(null) }
   val computerOnly = rememberComputerOnly()
-  var exporting by remember { mutableStateOf<RecentNote?>(null) }
+  var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
+  var exitSelectionAfterExport by remember { mutableStateOf(false) }
   // Tirando giu' la home si sincronizza: quello che si e' fatto sull'altro dispositivo, adesso.
   val pull = rememberPullToSync()
 
@@ -125,14 +128,21 @@ fun HomeRoute(
   // eliminarle) senza passare da una cartella per volta. Aperta, la home mostra solo «Da fare» e
   // «Ultime note», ogni riga col suo segno; indietro la chiude.
   val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
   val selecting = selection.active
-  var exportingSelection by remember { mutableStateOf(false) }
-  var confirmingDeleteSelection by remember { mutableStateOf(false) }
-  val visibleNotes = remember(state.todo, state.todoRest, state.recent) {
-    (state.todo + state.todoRest + state.recent).associateBy { it.row.note.id }
+  var pendingDeleteSelection by remember { mutableStateOf<Set<String>?>(null) }
+  // Solo le righe effettivamente visibili a schermo: le note nascoste in «Da fare» chiuso non
+  // devono entrare in «Seleziona tutto» ne' in azioni distruttive.
+  val visibleNotes = remember(state.todo, state.todoRest, state.recent, todoExpanded) {
+    val shownTodo = if (todoExpanded) state.todo + state.todoRest else state.todo
+    (shownTodo + state.recent).associateBy { it.row.note.id }
   }
+  val selectedIds = selection.idsIn(visibleNotes.keys)
+  val selectedCount = selectedIds.size
+  val selectionExportTitle = selectedNotesLabel(selectedCount)
   // Quelle da fare che nessuno sta gia' trascrivendo, qui o altrove: senza, il tasto non c'e'.
-  val anyPending = selection.ids.any { id -> visibleNotes[id]?.let { it.toTranscribe > 0 && it.job == null } == true }
+  val anyPending = selectedIds.any { id -> visibleNotes[id]?.let { it.toTranscribe > 0 && it.job == null } == true }
+  val searchTitle = stringResource(R.string.search_title)
 
   // Il menu tenendo premuto una nota, uguale in «Da fare» e in «Ultime note».
   val noteContextActions: (RecentNote) -> List<FluidContextAction> = { recent ->
@@ -141,50 +151,75 @@ fun HomeRoute(
         viewModel.togglePinned(recent.row.note.id, !recent.row.note.pinned)
       },
       FluidContextAction(label = selectLabel) { selection.start(recent.row.note.id) },
-      FluidContextAction(label = exportLabel) { exporting = recent },
+      FluidContextAction(label = exportLabel) {
+        exitSelectionAfterExport = false
+        activeExportScope = ExportScope.Note(recent.row.note.id)
+      },
       computerOnly.noteAction(recent.row.note.id, recent.row.note.folderId, recent.row.note.title),
       FluidContextAction(label = deleteLabel, destructive = true) { pendingDelete = recent },
     )
   }
 
   FluidScreen(
-    title = if (selecting) selectionTitle(selection) else stringResource(R.string.home_title),
+    title = stringResource(R.string.home_title),
     subtitle = if (selecting) null else stringResource(R.string.home_subtitle),
-    onBack = if (selecting) selection::exit else null,
     // Il fondale: e' quello che il vetro delle card ha da rifrangere. Senza, il materiale non si
     // vede e la pagina torna quella grigia di prima.
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Glow),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
-    actions = {
+    toolbar = {
       if (selecting) {
-        if (anyPending) {
-          FluidBarAction(
-            icon = Icons.Rounded.Mic,
-            contentDescription = transcribeLabel,
+        selection(
+          state = selection.engineState,
+          count = selectedCount,
+          onSelectAll = if (visibleNotes.isNotEmpty()) ({ selection.selectAll(visibleNotes.keys) }) else null,
+          onDone = selection::exit,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          if (anyPending) {
+            button(
+              id = "transcribe",
+              icon = FluidIcons.Mic,
+              label = transcribeLabel,
+              caption = transcribeLabel,
+              onClick = {
+                viewModel.transcribeSelected(selectedIds)
+                selection.exit()
+              },
+            )
+          }
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            caption = exportLabel,
+            enabled = selectedCount > 0,
             onClick = {
-              viewModel.transcribeSelected(selection.ids)
-              selection.exit()
+              exitSelectionAfterExport = true
+              activeExportScope = ExportScope.Notes(selectedIds.toList(), selectionExportTitle)
             },
           )
+          button(
+            id = "delete",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            caption = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            placement = FluidToolbarPlacement.BottomBar,
+            enabled = selectedCount > 0,
+            onClick = { pendingDeleteSelection = selectedIds.toSet() },
+          )
         }
-        FluidBarAction(icon = Icons.Rounded.Upload, contentDescription = exportLabel, enabled = selection.count > 0, onClick = { exportingSelection = true })
-        FluidBarAction(icon = Icons.Rounded.Delete, contentDescription = deleteLabel, enabled = selection.count > 0, onClick = { confirmingDeleteSelection = true })
       } else {
         // Sul telefono la ricerca stava solo in «Altro»: e' la cosa che si cerca dalla home.
-        FluidBarAction(
-          icon = Icons.Rounded.Search,
-          contentDescription = stringResource(R.string.search_title),
-          onClick = onSearch,
-        )
-        FluidBarAction(
-          icon = Icons.Rounded.Add,
-          contentDescription = importLabel,
-          onClick = onImport,
-        )
-        // «Seleziona» nei tre pallini, come nella cartella: tenere premuta una nota e' l'altra strada.
+        button(id = "search", icon = FluidIcons.Search, label = searchTitle, onClick = onSearch)
+        button(id = "import", icon = FluidIcons.Add, label = importLabel, onClick = onImport)
         if (!state.isEmpty) {
-          OverflowMenuButton(actions = { listOf(FluidContextAction(label = selectLabel) { selection.start() }) })
+          overflow {
+            button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
+          }
         }
       }
     },
@@ -192,12 +227,11 @@ fun HomeRoute(
     if (!selecting) item {
       FluidHero(
         tone = FluidHeroTone.PrimaryToSecondary,
-        motif = FluidHeroMotif.Glow,
         eyebrow = stringResource(R.string.home_hero_eyebrow),
         value = state.noteCount.toString(),
         title = pluralStringResource(R.plurals.home_hero_notes, state.noteCount, state.noteCount),
         description = funDescription(state.stats),
-        icon = Icons.Rounded.AutoAwesome,
+        icon = FluidIcons.AutoAwesome,
         metrics = buildList {
           add(
             FluidHeroMetric(
@@ -242,10 +276,11 @@ fun HomeRoute(
         )
       }
       item {
-        FluidChip(
-          label = importLabel,
-          selected = false,
+        FluidButton(
+          text = importLabel,
           onClick = onImport,
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
         )
       }
@@ -290,7 +325,7 @@ fun HomeRoute(
                 onClick = viewModel::transcribeAll,
                 style = FluidButtonStyle.Tinted,
                 fillWidth = true,
-                leading = { Icon(Icons.Rounded.Mic, contentDescription = null) },
+                leading = { Icon(FluidIcons.Mic, contentDescription = null) },
               )
             }
           }
@@ -326,28 +361,26 @@ fun HomeRoute(
     }
   }
 
-  exporting?.let { recent ->
-    ExportSheet(scope = ExportScope.Note(recent.row.note.id), onDismiss = { exporting = null })
-  }
-
-  if (exportingSelection) {
+  if (rememberOnceOpened(activeExportScope != null)) {
     ExportSheet(
-      scope = ExportScope.Notes(selection.ids.toList(), selectedNotesLabel(selection.count)),
+      scope = activeExportScope,
       onDismiss = {
-        exportingSelection = false
-        selection.exit()
+        val shouldExit = exitSelectionAfterExport
+        activeExportScope = null
+        exitSelectionAfterExport = false
+        if (shouldExit) selection.exit()
       },
     )
   }
 
-  if (confirmingDeleteSelection) {
+  pendingDeleteSelection?.let { ids ->
     ConfirmDeleteNotes(
-      count = selection.count,
+      count = ids.size,
       onConfirm = {
-        viewModel.deleteNotes(selection.ids)
+        viewModel.deleteNotes(ids)
         selection.exit()
       },
-      onDismiss = { confirmingDeleteSelection = false },
+      onDismiss = { pendingDeleteSelection = null },
     )
   }
 
@@ -484,7 +517,7 @@ private fun ResumeRow(
       } else {
         null
       },
-      leading = { Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = resumeLabel) },
+      leading = { Icon(imageVector = FluidIcons.Filled.PlayArrow, contentDescription = resumeLabel) },
       onClick = onClick,
       contextActions = contextActions,
     )

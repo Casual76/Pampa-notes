@@ -52,12 +52,13 @@ import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -79,10 +80,10 @@ import dev.pampa.pampanotes.core.settings.SpeakerSeparation
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.export.ExportChoices
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.InstallDesktop
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.pampa.pampanotes.ui.nav.SettingsSection
@@ -121,7 +122,7 @@ fun SettingsRoute(
   FluidScreen(
     title = stringResource(R.string.settings_title),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     item {
       FluidListGroup {
@@ -256,24 +257,24 @@ private fun PreferencesSectionRoute(
   FluidScreen(
     title = section.label(),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     when (section) {
       SettingsSection.SERVICES -> {
         // Browsing setup is independent of the active provider and the privacy restriction.
         item { FluidSectionFootnote(text = stringResource(R.string.services_setup_detail)) }
         item {
-          val labels = mapOf(
-            TranscriptionProviderId.GROQ to stringResource(R.string.provider_groq),
-            TranscriptionProviderId.OPENROUTER to stringResource(R.string.provider_openrouter),
-            TranscriptionProviderId.MISTRAL to stringResource(R.string.provider_mistral),
-            TranscriptionProviderId.CUSTOM to stringResource(R.string.provider_custom),
+          val options = listOf(
+            FluidSelectOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
+            FluidSelectOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
+            FluidSelectOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
+            FluidSelectOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
           )
-          FluidSegmentedControl(
-            options = TranscriptionProviderId.entries.toList(),
+          FluidSelect(
+            options = options,
             selected = setupProvider,
             onSelect = { setupProvider = it },
-            label = { labels.getValue(it) },
+            modifier = Modifier.fillMaxWidth(),
           )
         }
         item {
@@ -446,7 +447,7 @@ private fun LazyListScope.servicesSection(
       FluidListRow(
         title = stringResource(R.string.install_title),
         subtitle = stringResource(R.string.install_row_detail),
-        leading = { RowIcon(Icons.Rounded.InstallDesktop, FluidTone.Primary) },
+        leading = { RowIcon(FluidIcons.SystemUpdateAlt, FluidTone.Primary) },
         leadingTile = false,
         onClick = onInstall,
       )
@@ -545,17 +546,17 @@ private fun LazyListScope.transcriptionSection(
   // restare li' a proporre Groq come se contasse.
   if (!settings.customOnly) {
     item {
-      val providerLabels = mapOf(
-        TranscriptionProviderId.GROQ to stringResource(R.string.provider_groq),
-        TranscriptionProviderId.OPENROUTER to stringResource(R.string.provider_openrouter),
-            TranscriptionProviderId.MISTRAL to stringResource(R.string.provider_mistral),
-        TranscriptionProviderId.CUSTOM to stringResource(R.string.provider_custom),
+      val providerOptions = listOf(
+        FluidSelectOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
+        FluidSelectOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
+        FluidSelectOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
+        FluidSelectOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
       )
-      FluidSegmentedControl(
-        options = TranscriptionProviderId.entries.toList(),
+      FluidSelect(
+        options = providerOptions,
         selected = settings.preferredProvider,
         onSelect = viewModel::setPreferredProvider,
-        label = { providerLabels.getValue(it) },
+        modifier = Modifier.fillMaxWidth(),
       )
     }
   }
@@ -586,8 +587,9 @@ private fun LazyListScope.transcriptionSection(
     } }
     item { FluidSectionHeader(title = stringResource(R.string.mistral_model)) }
     item { FluidListGroup {
-      dev.pampa.pampanotes.core.transcription.MistralTranscriptionProvider.MODELS.forEach { model ->
-        dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow(title = model, selected = model == settings.mistralTranscriptionModel, onSelect = { viewModel.setMistralModel(model) })
+      dev.pampa.pampanotes.core.transcription.MistralTranscriptionProvider.MODELS.forEachIndexed { index, model ->
+        if (index > 0) FluidListDivider()
+        FluidChoiceRow(title = model, selected = model == settings.mistralTranscriptionModel, onSelect = { viewModel.setMistralModel(model) })
       }
     } }
     item { FluidSectionFootnote(text = stringResource(R.string.mistral_timing)) }
@@ -610,7 +612,8 @@ private fun LazyListScope.transcriptionSection(
     if (services.openRouterModels.isNotEmpty()) {
       item {
         FluidListGroup {
-          services.openRouterModels.forEach { model ->
+          services.openRouterModels.forEachIndexed { index, model ->
+            if (index > 0) FluidListDivider()
             FluidChoiceRow(title = model, selected = model == settings.openRouterTranscriptionModel,
               onSelect = { viewModel.setOpenRouterModel(model) })
           }
@@ -641,7 +644,8 @@ private fun LazyListScope.transcriptionSection(
   if (settings.transcriptionProvider == TranscriptionProviderId.GROQ) {
     item { FluidSectionHeader(title = stringResource(R.string.cloud_job_model)) }
     item { FluidListGroup {
-      listOf("whisper-large-v3-turbo", "whisper-large-v3").forEach { model ->
+      listOf("whisper-large-v3-turbo", "whisper-large-v3").forEachIndexed { index, model ->
+        if (index > 0) FluidListDivider()
         FluidChoiceRow(title = model, selected = model == settings.groqTranscriptionModel, onSelect = { viewModel.setGroqModel(model) })
       }
     } }
@@ -658,11 +662,14 @@ private fun LazyListScope.transcriptionSection(
   // Il selettore subito sotto la sua riga: staccato, non si capiva di che cosa fosse la scelta.
   item {
     val autoLabel = stringResource(R.string.language_auto)
-    FluidSegmentedControl(
-      options = listOf("auto", "it", "en", "fr", "de", "es", "la"),
+    val languageOptions = listOf("auto", "it", "en", "fr", "de", "es", "la").map { code ->
+      FluidSelectOption(value = code, label = if (code == "auto") autoLabel else code.uppercase())
+    }
+    FluidSelect(
+      options = languageOptions,
       selected = settings.language,
       onSelect = viewModel::setLanguage,
-      label = { if (it == "auto") autoLabel else it.uppercase() },
+      modifier = Modifier.fillMaxWidth(),
     )
   }
   item {
@@ -695,7 +702,7 @@ private fun LazyListScope.transcriptionSection(
           subtitle = stringResource(R.string.settings_custom_advanced_detail),
           badge = {
             Icon(
-              imageVector = if (advancedOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+              imageVector = if (advancedOpen) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -780,17 +787,17 @@ private fun LazyListScope.speakersSection(
   val status = companion.status
   val noComputer = !settings.hasEndpoint || status == CompanionStatus.Unconfigured
   item {
-    val labels = mapOf(
-      SpeakerSeparation.PERSONAL to stringResource(R.string.settings_speakers_personal),
-      SpeakerSeparation.ALWAYS to stringResource(R.string.settings_speakers_always),
-      SpeakerSeparation.NEVER to stringResource(R.string.settings_speakers_never),
+    val speakerOptions = listOf(
+      FluidSelectOption(SpeakerSeparation.PERSONAL, stringResource(R.string.settings_speakers_personal)),
+      FluidSelectOption(SpeakerSeparation.ALWAYS, stringResource(R.string.settings_speakers_always)),
+      FluidSelectOption(SpeakerSeparation.NEVER, stringResource(R.string.settings_speakers_never)),
     )
-    FluidSegmentedControl(
-      options = SpeakerSeparation.entries.toList(),
+    FluidSelect(
+      options = speakerOptions,
       selected = settings.speakerSeparation,
       onSelect = viewModel::setSpeakerSeparation,
       enabled = !noComputer,
-      label = { labels.getValue(it) },
+      modifier = Modifier.fillMaxWidth(),
     )
   }
   if (noComputer) {
@@ -1098,16 +1105,16 @@ private fun LazyListScope.refinementSection(
 ) {
   item { FluidSectionFootnote(text = stringResource(R.string.refine_explain)) }
   item {
-    val presetLabels = mapOf(
-      RefinementPreset.CLEAN to stringResource(R.string.refine_preset_clean),
-      RefinementPreset.STRUCTURED to stringResource(R.string.refine_preset_structured),
-      RefinementPreset.CUSTOM to stringResource(R.string.refine_preset_custom),
+    val presetOptions = listOf(
+      FluidSelectOption(RefinementPreset.CLEAN, stringResource(R.string.refine_preset_clean)),
+      FluidSelectOption(RefinementPreset.STRUCTURED, stringResource(R.string.refine_preset_structured)),
+      FluidSelectOption(RefinementPreset.CUSTOM, stringResource(R.string.refine_preset_custom)),
     )
-    FluidSegmentedControl(
-      options = RefinementPreset.entries.toList(),
+    FluidSelect(
+      options = presetOptions,
       selected = settings.refinementPreset,
       onSelect = viewModel::setRefinementPreset,
-      label = { presetLabels.getValue(it) },
+      modifier = Modifier.fillMaxWidth(),
     )
   }
 

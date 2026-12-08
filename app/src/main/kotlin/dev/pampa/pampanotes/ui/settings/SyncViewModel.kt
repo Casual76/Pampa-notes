@@ -15,6 +15,8 @@ import dev.pampa.pampanotes.core.sync.SyncRepository
 import dev.pampa.pampanotes.work.SyncWorker
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
+import java.util.UUID
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,14 @@ import kotlinx.coroutines.launch
 
 /** L'esito dell'ultimo giro finito, come l'ha lasciato il worker. */
 data class SyncLast(val pushed: Int, val pulled: Int, val deleted: Int, val forked: Int, val rejected: Int, val error: String?, val tooLarge: Int = 0)
+
+/** Stato del tasto «Sincronizza adesso», legato all'ID esatto del giro lanciato dall'utente. */
+enum class SyncButtonState {
+  IDLE,
+  WORKING,
+  SUCCEEDED,
+  FAILED,
+}
 
 data class SyncUiState(
   val enabled: Boolean = false,
@@ -44,6 +54,7 @@ data class SyncUiState(
   /** Le modifiche locali che aspettano di salire. */
   val pending: Int = 0,
   val running: Boolean = false,
+  val buttonState: SyncButtonState = SyncButtonState.IDLE,
   val last: SyncLast? = null,
   /**
    * Il giro si e' fermato: questo telefono ha note sincronizzate con un altro account. La pagina
@@ -73,6 +84,7 @@ class SyncViewModel @Inject constructor(
 
   private val _uiState = MutableStateFlow(SyncUiState())
   val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
+  private var manualSyncJob: Job? = null
 
   init {
     viewModelScope.launch {
@@ -136,11 +148,42 @@ class SyncViewModel @Inject constructor(
     viewModelScope.launch {
       settingsStore.setSyncEnabled(enabled)
       scheduler.setPeriodicSync(enabled)
-      if (enabled) scheduler.syncNow(force = true)
+      if (enabled) {
+        trackManualSync(scheduler.syncNow(force = true))
+      } else {
+        manualSyncJob?.cancel()
+        manualSyncJob = null
+        _uiState.update { it.copy(buttonState = SyncButtonState.IDLE) }
+      }
     }
   }
 
-  fun syncNow() = scheduler.syncNow(force = true)
+  fun syncNow() {
+    trackManualSync(scheduler.syncNow(force = true))
+  }
+
+  private fun trackManualSync(workId: UUID) {
+    manualSyncJob?.cancel()
+    _uiState.update { it.copy(buttonState = SyncButtonState.WORKING) }
+    manualSyncJob = viewModelScope.launch {
+      scheduler.observeWork(workId).collect { info ->
+        val next = when (info?.state) {
+          null, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED -> SyncButtonState.WORKING
+          // Se WorkManager rimette in coda dopo un tentativo fallito (es. rete caduta), il giro
+          // NON e' riuscito: non deve mai mostrare il successo del giro precedente.
+          WorkInfo.State.ENQUEUED -> if (info.runAttemptCount > 0) SyncButtonState.FAILED else SyncButtonState.WORKING
+          WorkInfo.State.SUCCEEDED -> {
+            if (info.outputData.keyValueMap.isEmpty()) SyncButtonState.IDLE
+            else if (info.outputData.getString(SyncWorker.KEY_ERROR).isNullOrBlank()) SyncButtonState.SUCCEEDED
+            else SyncButtonState.FAILED
+          }
+          WorkInfo.State.FAILED -> SyncButtonState.FAILED
+          WorkInfo.State.CANCELLED -> SyncButtonState.IDLE
+        }
+        _uiState.update { it.copy(buttonState = next) }
+      }
+    }
+  }
 
   /**
    * Entra con Google ([AccountSignIn]): sessione, sincronizzazione accesa e un giro, che il
@@ -172,7 +215,7 @@ class SyncViewModel @Inject constructor(
     viewModelScope.launch {
       try {
         repository.adoptAccount()
-        scheduler.syncNow(force = true)
+        trackManualSync(scheduler.syncNow(force = true))
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Exception) {
@@ -195,7 +238,9 @@ class SyncViewModel @Inject constructor(
       settingsStore.forgetSyncDevice()
       settingsStore.setSyncEnabled(false)
       scheduler.setPeriodicSync(false)
-      _uiState.update { it.copy(authError = null) }
+      manualSyncJob?.cancel()
+      manualSyncJob = null
+      _uiState.update { it.copy(authError = null, buttonState = SyncButtonState.IDLE) }
     }
   }
 }

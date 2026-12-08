@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -109,25 +110,29 @@ fun NoteStatsSheet(
   personal: Boolean,
   onOpenMoment: (sessionId: String, atMs: Long) -> Unit,
   onDismiss: () -> Unit,
+  visible: Boolean = true,
   viewModel: NoteStatsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
-  DisposableEffect(Unit) {
-    viewModel.start()
+  DisposableEffect(visible) {
+    if (visible) viewModel.start()
     onDispose { viewModel.stop() }
   }
   val partCount = sessions.sumOf { it.parts.size }
+  val openState = rememberUpdatedState(visible)
 
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.note_stats_title),
     footer = {
+      val interactive = openState.value
       PageActions {
         FluidButton(
           text = stringResource(R.string.action_close),
-          onClick = onDismiss,
+          onClick = { if (openState.value) onDismiss() },
+          enabled = interactive,
           style = FluidButtonStyle.Plain,
           fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
@@ -135,11 +140,12 @@ fun NoteStatsSheet(
       }
     },
   ) {
+    val interactive = openState.value
     // Il portale a tutto schermo scorre gia' da solo: un corpo scorrevole dentro crasha.
     SheetBody(scrollable = false) {
       if (partCount > 0) {
         FluidSectionHeader(title = stringResource(R.string.note_stats_volume))
-        VolumeGroup(state, sessions, onOpenMoment)
+        VolumeGroup(state, sessions, onOpenMoment, interactive = interactive, isInteractive = { openState.value })
       }
       state.spoken?.let { spoken ->
         FluidSectionHeader(title = stringResource(R.string.note_stats_words))
@@ -150,7 +156,13 @@ fun NoteStatsSheet(
 }
 
 @Composable
-private fun VolumeGroup(state: NoteStatsUi, sessions: List<SessionWithParts>, onOpenMoment: (String, Long) -> Unit) {
+private fun VolumeGroup(
+  state: NoteStatsUi,
+  sessions: List<SessionWithParts>,
+  onOpenMoment: (String, Long) -> Unit,
+  interactive: Boolean,
+  isInteractive: () -> Boolean,
+) {
   val result = state.loudness
   val loudness = result?.loudness
   FluidListGroup {
@@ -188,7 +200,7 @@ private fun VolumeGroup(state: NoteStatsUi, sessions: List<SessionWithParts>, on
           subtitle = comparisonText(Loudness.comparisonOf(peakSpl)),
           eyebrow = stringResource(R.string.note_stats_peak),
           meta = listOfNotNull(where, Formats.timestamp(loudness.peakAtMs)).joinToString(" · "),
-          onClick = { onOpenMoment(loudness.peakSessionId, loudness.peakAtMs) }.takeIf { index >= 0 },
+          onClick = { if (isInteractive()) onOpenMoment(loudness.peakSessionId, loudness.peakAtMs) }.takeIf { interactive && index >= 0 },
           modifier = Modifier.heightIn(min = 48.dp),
         )
         FluidListDivider()

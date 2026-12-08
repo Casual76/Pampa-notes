@@ -1,10 +1,7 @@
 package dev.pampa.pampanotes.ui.settings
 
 import dev.pampa.pampanotes.ui.common.ConfirmDestructive
-import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareIntents
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -27,12 +28,14 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -43,7 +46,10 @@ import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.sync.GuestInfo
 import dev.pampa.pampanotes.ui.common.Formats
+import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.nav.SettingsSection
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 /**
  * Ospiti del computer: chi puo' trascrivere col tuo PC oltre a te.
@@ -59,6 +65,9 @@ fun GuestsSectionRoute(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val notifications = LocalFluidNotificationHostState.current
+  val localScope = rememberCoroutineScope()
+  val notifyScope = LocalAppCoroutineScope.current ?: localScope
   // Le stringhe dalle risorse osservabili, non dal contesto: cambiano con la lingua e il tema.
   val resources = LocalResources.current
   var name by remember { mutableStateOf("") }
@@ -83,23 +92,45 @@ fun GuestsSectionRoute(
     "pampanotes://endpoint?url=${invite.computerUrl}&token=${invite.token}",
   )
 
-  fun copy(text: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Pampa Notes", text))
-    Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+  fun inviteShareItem(invite: GuestInvite): FluidShareItem = FluidShareItem.text(
+    text = inviteText(invite),
+    title = resources.getString(R.string.settings_section_guests),
+    subject = resources.getString(R.string.guests_invite_title, invite.name),
+  ).copy(sensitive = true)
+
+  fun copy(invite: GuestInvite) {
+    // Segna il clip come sensibile (Android 13+ EXTRA_IS_SENSITIVE) come fa il foglio Condividi.
+    val clip = FluidShareIntents.clip(context, inviteShareItem(invite))
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    notifyScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      notifications?.show(
+        FluidNotification(
+          id = "guest-copied-${java.util.UUID.randomUUID()}",
+          title = "",
+          message = copied,
+          tone = FluidNotificationTone.Success,
+          replaceGroup = "guest-copied",
+        ),
+      )
+    }
   }
 
-  fun send(text: String) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-      type = "text/plain"
-      putExtra(Intent.EXTRA_TEXT, text)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
+  // Solo in memoria: il token d'invito usa e getta non entra nello stato salvato del Bundle.
+  var sharingItem by remember { mutableStateOf<FluidShareItem?>(null) }
+
+  fun send(invite: GuestInvite) {
+    sharingItem = inviteShareItem(invite)
   }
+
+  FluidShareSheet(
+    item = sharingItem,
+    onDismissRequest = { sharingItem = null },
+  )
 
   FluidScreen(
     title = SettingsSection.GUESTS.label(),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     item { FluidSectionFootnote(text = stringResource(R.string.guests_intro)) }
 
@@ -127,8 +158,8 @@ fun GuestsSectionRoute(
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.guests_invite_title, invite.name), style = MaterialTheme.typography.titleMedium)
                 Text(text = inviteText(invite), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FluidButton(text = stringResource(R.string.guests_invite_send), onClick = { send(inviteText(invite)) }, fillWidth = true, modifier = Modifier.fillMaxWidth())
-                FluidButton(text = stringResource(R.string.share_copy), onClick = { copy(inviteText(invite)) }, style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.fillMaxWidth())
+                FluidButton(text = stringResource(R.string.guests_invite_send), onClick = { send(invite) }, fillWidth = true, modifier = Modifier.fillMaxWidth())
+                FluidButton(text = stringResource(R.string.share_copy), onClick = { copy(invite) }, style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.fillMaxWidth())
                 FluidButton(text = stringResource(R.string.action_done), onClick = viewModel::dismissInvite, style = FluidButtonStyle.Plain, fillWidth = true, modifier = Modifier.fillMaxWidth())
               }
             }

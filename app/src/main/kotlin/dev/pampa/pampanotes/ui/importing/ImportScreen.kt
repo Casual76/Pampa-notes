@@ -1,6 +1,5 @@
 package dev.pampa.pampanotes.ui.importing
 
-import androidx.activity.compose.BackHandler
 import dev.pampa.pampanotes.core.importing.PampaBundleWarning
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,16 +22,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
+import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
@@ -121,13 +121,13 @@ internal fun ImportScreen(
       ImportStep.RUNNING -> confirmingLeave = true
     }
   }
-  BackHandler(onBack = handleBack)
+  FluidBackHandler(onBack = handleBack)
 
   FluidScreen(
     title = stringResource(R.string.import_title),
     subtitle = stepSubtitle(state),
     onBack = handleBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.TertiaryToPrimary, motif = FluidHeroMotif.Cards),
+    ambient = FluidAmbient(tone = FluidHeroTone.TertiaryToPrimary),
   ) {
     state.error?.let { message ->
       item { FluidInlineMessage(message = importDiagnosticText(message, state.errorDiagnostic), title = stringResource(R.string.import_problem), tone = FluidTone.Danger) }
@@ -194,20 +194,19 @@ internal fun ImportScreen(
     )
   }
 
-  if (creatingFolder) {
-    dev.pampa.pampanotes.ui.common.FolderEditorSheet(
-      title = stringResource(R.string.home_new_folder),
-      initialName = "",
-      initialTone = null,
-      initialIcon = null,
-      onDismiss = { creatingFolder = false },
-      // Il colore scelto qui e' quello della materia: si teneva solo il nome.
-      onConfirm = { name, tone, icon ->
-        onCreateFolder(name, tone, icon)
-        creatingFolder = false
-      },
-    )
-  }
+  dev.pampa.pampanotes.ui.common.FolderEditorSheet(
+    title = stringResource(R.string.home_new_folder),
+    initialName = "",
+    initialTone = null,
+    initialIcon = null,
+    visible = creatingFolder,
+    onDismiss = { creatingFolder = false },
+    // Il colore scelto qui e' quello della materia: si teneva solo il nome.
+    onConfirm = { name, tone, icon ->
+      onCreateFolder(name, tone, icon)
+      creatingFolder = false
+    },
+  )
 }
 
 @Composable
@@ -293,7 +292,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.reviewStep(
           subtitle = candidateSubtitle(candidate),
           eyebrow = kindLabel(candidate.kind),
           tone = if (candidate.isDuplicate) FluidTone.Warning else FluidTone.Neutral,
-          badge = { FluidSwitch(checked = included, onCheckedChange = { onToggle(candidate.id) }) },
+          badge = {
+            FluidCheckbox(
+              checked = included,
+              onCheckedChange = { onToggle(candidate.id) },
+              contentDescription = candidate.displayName,
+            )
+          },
         )
       }
     }
@@ -772,17 +777,20 @@ private fun androidx.compose.foundation.lazy.LazyListScope.groupingSection(
   // qualcosa. Dentro una nota che c'e' gia' non si creano note, quindi non c'e' niente da scegliere.
   if (state.selectedNoteId == null && grouping.isSplit) {
     item {
-      val labels = mapOf(
-        true to stringResource(R.string.import_group_as_notes),
-        // In Registrazioni non ci sono lezioni: «piu' sessioni».
-        false to stringResource(if (state.toPersonal) R.string.import_group_as_sessions_personal else R.string.import_group_as_sessions),
-      )
-      FluidSegmentedControl(
-        options = listOf(true, false),
-        selected = grouping.asNotes,
-        onSelect = onGroupsAsNotes,
-        label = { labels.getValue(it) },
-      )
+      FluidListGroup {
+        FluidChoiceRow(
+          title = stringResource(R.string.import_group_as_notes),
+          selected = grouping.asNotes,
+          onSelect = { onGroupsAsNotes(true) },
+        )
+        FluidListDivider()
+        FluidChoiceRow(
+          // In Registrazioni non ci sono lezioni: «piu' sessioni».
+          title = stringResource(if (state.toPersonal) R.string.import_group_as_sessions_personal else R.string.import_group_as_sessions),
+          selected = !grouping.asNotes,
+          onSelect = { onGroupsAsNotes(false) },
+        )
+      }
     }
   }
 

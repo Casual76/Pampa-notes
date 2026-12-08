@@ -114,7 +114,7 @@ private fun InstallProgress(install: AppUpdateInstallState, onDismiss: () -> Uni
 @Composable
 fun installText(install: AppUpdateInstallState): String = when (install) {
   is AppUpdateInstallState.Downloading -> if (install.totalBytes > 0) {
-    stringResource(R.string.update_downloading, (install.progress * 100).toInt(), Formats.bytes(install.totalBytes))
+    stringResource(R.string.update_downloading, FluidUpdate.percent(install.progress), Formats.bytes(install.totalBytes))
   } else {
     stringResource(R.string.update_downloading_unknown)
   }

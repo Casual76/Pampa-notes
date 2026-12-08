@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -49,12 +50,13 @@ import dev.pampa.pampanotes.core.transcription.TranscribeOverrides
 fun TranscribeOptionsSheet(
   onDismiss: () -> Unit,
   onConfirm: (TranscribeOverrides) -> Unit,
+  visible: Boolean = true,
   viewModel: TranscribeOptionsViewModel = hiltViewModel(),
   sessionId: String? = null,
   sessionIds: List<String> = emptyList(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
-  LaunchedEffect(Unit) { viewModel.load() }
+  LaunchedEffect(visible) { if (visible) viewModel.load() }
 
   val settings = state.settings
   var provider by remember { mutableStateOf<dev.pampa.pampanotes.core.settings.TranscriptionProviderId?>(null) }
@@ -72,9 +74,25 @@ fun TranscribeOptionsSheet(
   var vramGb by remember { mutableStateOf<Double?>(null) }
   var batchMax by remember { mutableStateOf<Int?>(null) }
 
+  var wasVisible by remember { mutableStateOf(false) }
+  if (visible && !wasVisible) {
+    provider = null
+    cloudModel = null
+    language = null
+    vocabulary = settings?.vocabulary.orEmpty()
+    diarize = null
+    pieces = null
+    model = null
+    vramGb = null
+    batchMax = null
+  }
+  wasVisible = visible
+
   val computerChoice = ComputerOverrides(model = model, vramGb = vramGb, batchMax = batchMax)
   // La stima si rifa' a ogni scelta (con un attimo di pazienza, vedi il ViewModel).
-  LaunchedEffect(computerChoice, effectiveState.canTuneComputer) { viewModel.estimate(computerChoice) }
+  LaunchedEffect(visible, computerChoice, effectiveState.canTuneComputer) {
+    if (visible) viewModel.estimate(computerChoice)
+  }
 
   fun overrides(): TranscribeOverrides {
     val tune = effectiveState.canTuneComputer
@@ -90,26 +108,30 @@ fun TranscribeOptionsSheet(
     )
   }
 
+  val openState = rememberUpdatedState(visible)
+
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.tx_opts_title),
     footer = {
+      val interactive = openState.value
       PageActions {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           FluidButton(
             text = stringResource(R.string.action_cancel),
-            onClick = onDismiss,
+            onClick = { if (openState.value) onDismiss() },
+            enabled = interactive,
             style = FluidButtonStyle.Plain,
             modifier = Modifier.weight(1f),
             fillWidth = true,
           )
           FluidButton(
             text = stringResource(R.string.tx_opts_action),
-            onClick = { onConfirm(overrides()) },
+            onClick = { if (openState.value) onConfirm(overrides()) },
             // Finche' le impostazioni non sono lette, «Ritrascrivi» non sa cosa e' cambiato.
-            enabled = settings != null,
+            enabled = interactive && settings != null,
             modifier = Modifier.weight(1f),
             fillWidth = true,
           )

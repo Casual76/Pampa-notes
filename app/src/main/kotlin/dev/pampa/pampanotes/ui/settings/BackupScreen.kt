@@ -4,9 +4,17 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -19,13 +27,17 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
+import dev.antigravity.fluidengine.ui.fluid.FluidFullScreenConfirmation
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
+import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Save
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -72,11 +84,37 @@ fun BackupSectionRoute(
     if (uri != null) viewModel.inspect(uri)
   }
 
-  FluidScreen(
-    title = SettingsSection.BACKUP.label(),
-    onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
-  ) {
+  var showBackupConfirmation by remember { mutableStateOf(false) }
+  var confirmedBackupDetail by remember { mutableStateOf<String?>(null) }
+  var celebratedBackupAt by rememberSaveable { mutableStateOf<Long?>(null) }
+  val written = state.written
+  val writtenDetail = written?.let { stringResource(R.string.backup_done_detail, it.displayName, Formats.bytes(it.sizeBytes)) }
+  LaunchedEffect(written?.manifest?.createdAt) {
+    val at = written?.manifest?.createdAt
+    if (at != null && at != celebratedBackupAt) {
+      celebratedBackupAt = at
+      confirmedBackupDetail = writtenDetail
+      showBackupConfirmation = true
+    } else if (at == null) {
+      showBackupConfirmation = false
+    }
+  }
+
+  val backupActionState = remember(state.stage, state.written, state.error, state.errorFromWrite) {
+    when {
+      state.stage == BackupStage.WRITING -> FluidActionState.Working(progress = { state.progress })
+      state.written != null -> FluidActionState.Succeeded
+      state.error != null && state.errorFromWrite -> FluidActionState.Failed
+      else -> FluidActionState.Idle
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    FluidScreen(
+      title = SettingsSection.BACKUP.label(),
+      onBack = onBack,
+      ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
+    ) {
     item { FluidSectionFootnote(text = stringResource(R.string.backup_explain)) }
 
     item {
@@ -126,14 +164,19 @@ fun BackupSectionRoute(
     }
 
     item {
-      FluidButton(
-        text = stringResource(R.string.backup_now),
-        onClick = viewModel::writeBackup,
-        enabled = state.canWrite,
-        loading = state.busy,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+      Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        FluidDropletActionButton(
+          label = stringResource(R.string.backup_now),
+          successLabel = stringResource(R.string.backup_done),
+          errorLabel = stringResource(R.string.backup_failed),
+          state = backupActionState,
+          onClick = viewModel::writeBackup,
+          enabled = state.canWrite,
+          icon = FluidIcons.Save,
+          resetAfterMillis = 2_400L,
+          modifier = Modifier.fluidSweepOrigin(),
+        )
+      }
     }
 
     if (state.busy) {
@@ -179,44 +222,67 @@ fun BackupSectionRoute(
       )
     }
     item { FluidSectionFootnote(text = stringResource(R.string.backup_secrets_note)) }
+    }
+
+    FluidFullScreenConfirmation(
+      visible = showBackupConfirmation,
+      title = stringResource(R.string.backup_done),
+      subtitle = confirmedBackupDetail,
+      onDismiss = { showBackupConfirmation = false },
+    )
   }
 
-  state.pending?.let { pending ->
-    FluidAlert(
-      onDismissRequest = viewModel::cancelRestore,
-      title = stringResource(R.string.backup_restore_confirm_title),
-      message = stringResource(
-        R.string.backup_restore_confirm_message,
-        contentsOf(pending),
-        Formats.relativeDate(pending.createdAt),
-      ),
-      actions = listOf(
+  val confirmingPending = state.pending.takeIf { state.stage == BackupStage.CONFIRMING }
+  var lastPending by remember { mutableStateOf(confirmingPending) }
+  if (confirmingPending != null) lastPending = confirmingPending
+  val pendingTitle = stringResource(R.string.backup_restore_confirm_title)
+  val pendingMessage = lastPending?.let { shown ->
+    stringResource(
+      R.string.backup_restore_confirm_message,
+      contentsOf(shown),
+      Formats.relativeDate(shown.createdAt),
+    )
+  }.orEmpty()
+  val restoreActionLabel = stringResource(R.string.backup_restore_confirm_action)
+  val cancelLabel = stringResource(R.string.action_cancel)
+  val restoredTitle = stringResource(R.string.backup_restored_title)
+  val restoredMessage = stringResource(R.string.backup_restored_message)
+  val restartLabel = stringResource(R.string.backup_restart)
+
+  FluidAlert(
+    item = confirmingPending,
+    onDismissRequest = viewModel::cancelRestore,
+    title = { pendingTitle },
+    message = { pendingMessage },
+    actions = {
+      listOf(
         FluidAlertAction(
-          label = stringResource(R.string.backup_restore_confirm_action),
+          label = restoreActionLabel,
           emphasis = FluidAlertAction.Emphasis.Destructive,
           onClick = viewModel::confirmRestore,
         ),
-        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = viewModel::cancelRestore),
-      ),
-    )
-  }
+        FluidAlertAction(label = cancelLabel, onClick = viewModel::cancelRestore),
+      )
+    },
+  )
 
-  state.restored?.let {
-    FluidAlert(
-      // Nessun modo di chiuderlo senza riavviare: da qui in poi il processo non ha piu' un
-      // database aperto, e ogni schermata dietro mostrerebbe i dati di prima.
-      onDismissRequest = { restart(context) },
-      title = stringResource(R.string.backup_restored_title),
-      message = stringResource(R.string.backup_restored_message),
-      actions = listOf(
+  FluidAlert(
+    item = state.restored,
+    // Nessun modo di chiuderlo senza riavviare: da qui in poi il processo non ha piu' un
+    // database aperto, e ogni schermata dietro mostrerebbe i dati di prima.
+    onDismissRequest = { restart(context) },
+    title = { restoredTitle },
+    message = { restoredMessage },
+    actions = {
+      listOf(
         FluidAlertAction(
-          label = stringResource(R.string.backup_restart),
+          label = restartLabel,
           emphasis = FluidAlertAction.Emphasis.Preferred,
           onClick = { restart(context) },
         ),
-      ),
-    )
-  }
+      )
+    },
+  )
 }
 
 /** "2 cartelle · 7 note · 3 registrazioni": cosa c'e' dentro, nell'ordine in cui lo si cerca. */

@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -53,16 +51,28 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.FastForward
 import dev.pampa.pampanotes.core.playback.SilenceSkipper
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.Description
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.FormatListBulleted
+import dev.antigravity.fluidengine.ui.fluid.icons.Layers
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.pampa.pampanotes.core.transcription.JobPhase
 import dev.pampa.pampanotes.core.transcription.TranscribeOverrides
 import dev.pampa.pampanotes.core.transcription.TranscriptSearch
 import dev.pampa.pampanotes.ui.common.TranscribeOptionsSheet
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,20 +84,20 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.fluidNotificationAvoidance
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidToolbarTransitionSource
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
-import dev.antigravity.fluidengine.ui.theme.FluidPillTabs
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.core.db.SegmentEntity
 import dev.pampa.pampanotes.core.db.JobEntity
 import dev.pampa.pampanotes.core.db.JobState
@@ -117,7 +127,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSpokenText
 import dev.antigravity.fluidengine.ui.fluid.FluidSpokenWord
 import dev.pampa.pampanotes.core.transcription.TranscriptParagraphs
 import dev.pampa.pampanotes.core.transcription.Chapters
-import androidx.compose.material.icons.automirrored.rounded.Toc
 import dev.pampa.pampanotes.core.transcription.WordSource
 import dev.pampa.pampanotes.core.transcription.WordTimings
 import dev.pampa.pampanotes.core.transcription.VoiceNames
@@ -241,12 +250,14 @@ private fun SessionScreen(
   var confirmingPartDelete by remember { mutableStateOf<String?>(null) }
   var confirmingRetranscribe by remember { mutableStateOf(false) }
   var recoveryJob by remember { mutableStateOf<String?>(null) }
-  recoveryJob?.let { dev.pampa.pampanotes.ui.common.CloudRecoveryReader(it, onDismiss = { recoveryJob = null }) }
+  if (rememberOnceOpened(recoveryJob != null)) {
+    dev.pampa.pampanotes.ui.common.CloudRecoveryReader(jobId = recoveryJob, onDismiss = { recoveryJob = null })
+  }
   var choosingTranscribeOptions by remember { mutableStateOf(false) }
   var showingCloudCosts by remember { mutableStateOf(false) }
   var refining by remember { mutableStateOf(false) }
-  // Dove sta il tasto «altro»: i pop-up di rinomina e ripulitura nascono da li'.
-  var moreOrigin by remember { mutableStateOf<Rect?>(null) }
+  // Sorgente reale del tasto «Altro» nella barra per MORPH F8.140 di RefineSheet e SessionRenameSheet.
+  val moreSource = rememberFluidToolbarTransitionSource("more")
   // «Rinomina le voci»: la voce toccata, e dove sta la sua etichetta (il pop-up nasce da li').
   var editingVoice by remember { mutableStateOf<VoiceLabel?>(null) }
   var voiceOrigin by remember { mutableStateOf<Rect?>(null) }
@@ -410,7 +421,7 @@ private fun SessionScreen(
   }
 
   // Indietro chiude la ricerca prima della pagina, e chiuderla la cancella.
-  BackHandler(enabled = search.open) { search.close() }
+  FluidBackHandler(enabled = search.open) { search.close() }
 
   // --- Capitoli -----------------------------------------------------------------------------------
   //
@@ -463,12 +474,14 @@ private fun SessionScreen(
   val materialLabel = stringResource(R.string.rv2_associated_material)
   val cancelAlignmentLabel = stringResource(R.string.alignment_ui_cancel)
 
+  val searchLabel = stringResource(R.string.session_search)
+
   FluidScreen(
     title = state.session?.let { sessionHeading(it.title, it.date) } ?: stringResource(R.string.session_loading),
     subtitle = state.note?.title,
     onBack = onBack,
     listState = listState,
-    ambient = FluidAmbient(tone = FluidHeroTone.Primary, motif = FluidHeroMotif.Ripples),
+    ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     titleFacets = buildList {
       if (state.durationMs > 0) add(Formats.durationShort(state.durationMs))
       state.activeTranscript?.let { add(pluralStringResource(R.plurals.session_words, it.wordCount, it.wordCount)) }
@@ -476,61 +489,72 @@ private fun SessionScreen(
     // Il lettore galleggia sopra la lista, quindi la lista deve finire prima di lui: senza questo
     // spazio l'ultimo paragrafo di una lezione non si riesce a leggere.
     extraBottomPadding = (if (state.playable) PlayerBarHeight else 0.dp) + (if (search.open) SearchBarHeight else 0.dp),
-    actions = {
+    toolbar = {
       // La lente apre e chiude la ricerca dentro la registrazione: c'e' solo quando c'e' un testo.
       if (active != null && active.text.isNotBlank()) {
-        FluidBarAction(
-          icon = Icons.Rounded.Search,
-          contentDescription = stringResource(R.string.session_search),
+        button(
+          id = "search",
+          icon = FluidIcons.Search,
+          label = searchLabel,
+          selected = search.open,
           onClick = { if (search.open) search.close() else search.show() },
         )
       }
-      // Un tocco apre il menu: prima apriva «Rinomina», e «Ritrascrivi» si trovava solo tenendo premuto.
-      OverflowMenuButton(
-        contentDescription = moreLabel,
-        modifier = Modifier.fluidExpandOrigin(open = { renaming || refining }, onMeasured = { moreOrigin = it }),
-        actions = {
+      action(
+        id = "more",
+        icon = FluidIcons.MoreHoriz,
+        label = moreLabel,
+        menu = {
           buildList {
             if (state.raw?.let(dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments::usesCloudEvidence) == true) {
-              add(FluidContextAction(label = cancelAlignmentLabel) { onCancelAlignment() })
+              add(FluidContextAction(label = cancelAlignmentLabel, icon = FluidIcons.Close, onClick = onCancelAlignment))
             }
             // SessionViewModel deliberately suppresses the subject for personal material. Keep
             // its legacy body, tags, language, sources and existing note-level actions reachable.
             if (!state.loading && state.folder == null) state.note?.let { note ->
-              add(FluidContextAction(label = materialLabel) { onOpenNote(note.id) })
+              add(FluidContextAction(label = materialLabel, icon = FluidIcons.Description) { onOpenNote(note.id) })
             }
-            // In cima, perche' e' quello che si tocca mentre si ascolta; poi il testo (ripulirlo,
-            // rifarlo), poi la sessione (titolo, unione), e in fondo l'unica voce distruttiva.
-            //
-            // «Salta i silenzi» sta qui e non nella capsula del lettore, che su un telefono e' gia'
-            // piena: si accende una volta per le registrazioni lunghe e resta acceso (per dispositivo),
-            // e acceso la capsula lo dice con un segno accanto al tempo. Solo dove ha senso: serve la
-            // grezza coi suoi tempi, ed e' da lei che si sa dove si tace.
             if (state.playable && state.segments.isNotEmpty()) {
-              add(FluidContextAction(label = skipSilenceLabel, icon = Icons.Rounded.FastForward) { onSkipSilence(!skipSilence) })
+              add(
+                FluidContextAction(
+                  label = skipSilenceLabel,
+                  icon = FluidIcons.Speed,
+                  selected = skipSilence,
+                  onClick = { onSkipSilence(!skipSilence) },
+                ),
+              )
             }
-            // I capitoli dal menu, raggiungibile anche a meta' di diciannove ore, dove la riga sopra
-            // il testo e' lontana. Non come terzo tasto della barra: con tre, il titolo compatto non
-            // ci stava piu' («3486 parol…»).
             if (chapters.isNotEmpty()) {
-              add(FluidContextAction(label = chaptersLabel, icon = Icons.AutoMirrored.Rounded.Toc) { showingChapters = true })
+              add(FluidContextAction(label = chaptersLabel, icon = FluidIcons.FormatListBulleted) { showingChapters = true })
             }
             if (state.raw != null && state.job == null) {
               add(
-                FluidContextAction(label = refineLabel) {
-                  onPrepareRefinement()
-                  refining = true
-                },
+                FluidContextAction(
+                  label = refineLabel,
+                  icon = FluidIcons.AutoAwesome,
+                  onClick = {
+                    onPrepareRefinement()
+                    refining = true
+                  },
+                ),
               )
             }
-            // Rifare da capo: una grezza venuta male da Groq si rifa' col computer di casa, o con un
-            // vocabolario migliore. La conferma c'e' perche' si porta via anche le versioni ripulite.
             if (state.canRetranscribe) {
-              add(FluidContextAction(label = retranscribeLabel) { confirmingRetranscribe = true })
+              add(FluidContextAction(label = retranscribeLabel, icon = FluidIcons.Refresh) { confirmingRetranscribe = true })
             }
-            add(FluidContextAction(label = renameLabel) { renaming = true })
-            if (state.canMerge) add(FluidContextAction(label = mergeLabel) { onMerge() })
-            add(FluidContextAction(label = deleteLabel, destructive = true) { confirmingDelete = true })
+            add(FluidContextAction(label = renameLabel, icon = FluidIcons.Edit) { renaming = true })
+            if (state.canMerge) {
+              add(FluidContextAction(label = mergeLabel, icon = FluidIcons.Layers, onClick = onMerge))
+            }
+            add(
+              FluidContextAction(
+                label = deleteLabel,
+                icon = FluidIcons.Delete,
+                destructive = true,
+                startsSection = true,
+                onClick = { confirmingDelete = true },
+              ),
+            )
           }
         },
       )
@@ -551,7 +575,8 @@ private fun SessionScreen(
           modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .fluidNotificationAvoidance(),
         )
       }
       if (search.open) {
@@ -625,65 +650,59 @@ private fun SessionScreen(
     )
   }
 
-  if (showingChapters && chapters.isNotEmpty()) {
-    // I capitoli contano le voci per numero; i nomi dati si ritrovano dalla chiave di ciascuna.
-    val namesByNumber = remember(state.segments, voiceNames) {
-      TranscriptParagraphs.voices(state.segments).mapNotNull { (key, number) -> voiceNames[key]?.let { number to it } }.toMap()
-    }
-    ChaptersSheet(
-      chapters = chapters,
-      current = currentChapter,
-      voiceName = { namesByNumber[it] },
-      onPick = { openChapter(it) },
-      onDismiss = { showingChapters = false },
-    )
+  // I capitoli contano le voci per numero; i nomi dati si ritrovano dalla chiave di ciascuna.
+  val namesByNumber = remember(state.segments, voiceNames) {
+    TranscriptParagraphs.voices(state.segments).mapNotNull { (key, number) -> voiceNames[key]?.let { number to it } }.toMap()
   }
+  ChaptersSheet(
+    chapters = chapters,
+    current = currentChapter,
+    visible = showingChapters && chapters.isNotEmpty(),
+    voiceName = { namesByNumber[it] },
+    onPick = { openChapter(it) },
+    onDismiss = { showingChapters = false },
+  )
 
-  editingVoice?.let { voice ->
-    val session = state.session
-    // I nomi gia' dati in questa nota: di solito sono le stesse persone di sessione in sessione.
-    val suggestions = remember(voice, session?.voiceNames, state.siblings) {
-      val columns = (listOfNotNull(session) + state.siblings).distinctBy { it.id }.map { it.voiceNames }
-      VoiceNames.suggestions(columns, exclude = voice.name)
-    }
-    VoiceRenameSheet(
-      voice = voice,
-      suggestions = suggestions,
-      origin = { voiceOrigin },
-      onDismiss = { editingVoice = null },
-      onConfirm = { name ->
-        editingVoice = null
-        onRenameVoice(voice.key, name)
-      },
-    )
+  val voiceSuggestions = remember(editingVoice, state.session?.voiceNames, state.siblings) {
+    val voice = editingVoice ?: return@remember emptyList()
+    val columns = (listOfNotNull(state.session) + state.siblings).distinctBy { it.id }.map { it.voiceNames }
+    VoiceNames.suggestions(columns, exclude = voice.name)
   }
+  VoiceRenameSheet(
+    voice = editingVoice,
+    suggestions = voiceSuggestions,
+    origin = { voiceOrigin },
+    onDismiss = { editingVoice = null },
+    onConfirm = { voice, name ->
+      editingVoice = null
+      onRenameVoice(voice.key, name)
+    },
+  )
 
-  if (renaming && state.session != null) {
-    SessionRenameSheet(
-      title = state.session.title,
-      date = state.session.date,
-      origin = { moreOrigin },
-      onDismiss = { renaming = false },
-      onConfirm = { title, date ->
-        renaming = false
-        onRename(title, date)
-      },
-    )
-  }
+  SessionRenameSheet(
+    title = state.session?.title.orEmpty(),
+    date = state.session?.date.orEmpty(),
+    visible = renaming && state.session != null,
+    source = moreSource,
+    onDismiss = { renaming = false },
+    onConfirm = { title, date ->
+      renaming = false
+      onRename(title, date)
+    },
+  )
 
-  if (refining) {
-    RefineSheet(
-      initialPreset = refineDefaults.preset,
-      initialCustomPrompt = refineDefaults.customPrompt,
-      hasKey = refineDefaults.hasKey,
-      origin = { moreOrigin },
-      onDismiss = { refining = false },
-      onConfirm = { preset, prompt ->
-        refining = false
-        onRefine(preset, prompt)
-      },
-    )
-  }
+  RefineSheet(
+    initialPreset = refineDefaults.preset,
+    initialCustomPrompt = refineDefaults.customPrompt,
+    hasKey = refineDefaults.hasKey,
+    visible = refining,
+    source = moreSource,
+    onDismiss = { refining = false },
+    onConfirm = { preset, prompt ->
+      refining = false
+      onRefine(preset, prompt)
+    },
+  )
 
   if (confirmingRetranscribe) {
     FluidAlert(
@@ -712,8 +731,9 @@ private fun SessionScreen(
     )
   }
 
-  if (choosingTranscribeOptions) {
+  if (rememberOnceOpened(choosingTranscribeOptions)) {
     TranscribeOptionsSheet(
+      visible = choosingTranscribeOptions,
       sessionId = state.session?.id,
       onDismiss = { choosingTranscribeOptions = false },
       onConfirm = { overrides ->
@@ -722,7 +742,12 @@ private fun SessionScreen(
       },
     )
   }
-  if (showingCloudCosts) dev.pampa.pampanotes.ui.cloudcost.CloudCostsSheet(onDismiss = { showingCloudCosts = false })
+  if (rememberOnceOpened(showingCloudCosts)) {
+    dev.pampa.pampanotes.ui.cloudcost.CloudCostsSheet(
+      visible = showingCloudCosts,
+      onDismiss = { showingCloudCosts = false },
+    )
+  }
 
   confirmingPartDelete?.let { partId ->
     val part = state.parts.firstOrNull { it.id == partId }
@@ -1045,13 +1070,13 @@ private fun LazyListScope.transcriptSection(
       // scheda si cercava per etichetta — la seconda non si apriva mai.
       val labels = distinctLabels(state.transcripts.map { transcriptLabel(it) })
       val activeIndex = state.transcripts.indexOfFirst { it.id == state.activeTranscript?.id }.coerceAtLeast(0)
-      FluidPillTabs(
-        options = labels,
-        selected = labels[activeIndex],
-        onSelect = { label ->
-          val index = labels.indexOf(label)
+      FluidGlassTabs(
+        options = state.transcripts.indices.toList(),
+        selected = activeIndex,
+        onSelect = { index ->
           state.transcripts.getOrNull(index)?.let { onShowTranscript(it.id) }
         },
+        label = { labels[it] },
       )
     }
   }

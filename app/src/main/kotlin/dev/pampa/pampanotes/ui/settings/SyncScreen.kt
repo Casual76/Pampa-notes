@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.ui.settings
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -8,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -18,13 +20,15 @@ import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Sync
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -60,7 +64,7 @@ fun SyncSectionRoute(
   FluidScreen(
     title = SettingsSection.SYNC.label(),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     item { FluidSectionFootnote(text = stringResource(R.string.relay_sync_intro)) }
 
@@ -186,14 +190,28 @@ fun SyncSectionRoute(
     }
 
     item {
-      FluidButton(
-        text = stringResource(if (state.running) R.string.sync_running else R.string.sync_now),
-        onClick = viewModel::syncNow,
-        enabled = state.enabled && state.configured && !state.running,
-        loading = state.running,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+      // L'animazione del bottone segue solo la run manuale tracciata (`buttonState`): un sync di
+      // background estraneo disabilita il tasto mentre gira ma non rigioca un vecchio successo.
+      val syncActionState = remember(state.buttonState) {
+        when (state.buttonState) {
+          SyncButtonState.WORKING -> FluidActionState.Working()
+          SyncButtonState.SUCCEEDED -> FluidActionState.Succeeded
+          SyncButtonState.FAILED -> FluidActionState.Failed
+          SyncButtonState.IDLE -> FluidActionState.Idle
+        }
+      }
+      Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        FluidDropletActionButton(
+          label = stringResource(R.string.sync_now),
+          pendingLabel = stringResource(R.string.sync_running),
+          errorLabel = stringResource(R.string.sync_error_title),
+          state = syncActionState,
+          onClick = viewModel::syncNow,
+          enabled = state.enabled && state.configured && !state.running && state.buttonState != SyncButtonState.WORKING,
+          icon = FluidIcons.Sync,
+          resetAfterMillis = 2_000L,
+        )
+      }
     }
 
     if (state.lastSyncError.isNotBlank()) {

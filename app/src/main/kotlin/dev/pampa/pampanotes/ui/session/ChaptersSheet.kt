@@ -2,10 +2,9 @@ package dev.pampa.pampanotes.ui.session
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -17,6 +16,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.FormatListBulleted
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -47,19 +48,23 @@ fun ChaptersSheet(
   current: Int,
   onPick: (Chapters.Chapter) -> Unit,
   onDismiss: () -> Unit,
+  visible: Boolean = true,
   /** Il nome dato a una voce («Marco»), se c'e': senza, resta «Voce N». */
   voiceName: (Int) -> String? = { null },
 ) {
+  val openState = rememberUpdatedState(visible)
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.session_chapters),
     footer = {
+      val interactive = openState.value
       PageActions {
         FluidButton(
           text = stringResource(R.string.action_cancel),
-          onClick = onDismiss,
+          onClick = { if (openState.value) onDismiss() },
+          enabled = interactive,
           style = FluidButtonStyle.Plain,
           fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
@@ -67,13 +72,19 @@ fun ChaptersSheet(
       }
     },
   ) {
+    val interactive = openState.value
     // Il portale a tutto schermo scorre gia' da solo: un corpo scorrevole dentro crasha.
     SheetBody(scrollable = false) {
       FluidSectionFootnote(text = stringResource(R.string.session_chapters_detail))
       FluidListGroup {
         chapters.forEachIndexed { index, chapter ->
           if (index > 0) FluidListDivider()
-          ChapterRow(chapter = chapter, isCurrent = index == current, onClick = { onPick(chapter) }, voiceName = voiceName)
+          ChapterRow(
+            chapter = chapter,
+            isCurrent = index == current,
+            onClick = if (interactive) ({ if (openState.value) onPick(chapter) }) else null,
+            voiceName = voiceName,
+          )
         }
       }
     }
@@ -81,7 +92,7 @@ fun ChaptersSheet(
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapters.Chapter, isCurrent: Boolean, onClick: () -> Unit, voiceName: (Int) -> String?) {
+private fun ChapterRow(chapter: Chapters.Chapter, isCurrent: Boolean, onClick: (() -> Unit)?, voiceName: (Int) -> String?) {
   val nowState = stringResource(R.string.session_chapter_now_state)
   FluidListRow(
     title = chapterQuote(chapter),
@@ -111,7 +122,7 @@ fun ChaptersEntry(chapters: List<Chapters.Chapter>, current: Int, onOpen: () -> 
       title = pluralStringResource(R.plurals.session_chapters_count, chapters.size, chapters.size),
       subtitle = now?.let { stringResource(R.string.session_chapters_entry_now, it.number, chapterQuote(it)) }
         ?: stringResource(R.string.session_chapters_entry),
-      leading = { Icon(Icons.AutoMirrored.Rounded.Toc, contentDescription = null) },
+      leading = { Icon(FluidIcons.FormatListBulleted, contentDescription = null) },
       tone = FluidTone.Primary,
       onClick = onOpen,
       modifier = Modifier.heightIn(min = 48.dp),

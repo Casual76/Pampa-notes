@@ -1,14 +1,10 @@
 package dev.pampa.pampanotes.ui.editor
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,10 +18,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroup
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupItem
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidTextEdit
@@ -68,7 +66,7 @@ private fun EditorScreen(
 ) {
   // Il tasto indietro del sistema passa dallo stesso posto della freccia: salva, poi chiude. Senza,
   // chiudeva e basta, e il salvataggio col timer moriva col ViewModel.
-  BackHandler(onBack = onDone)
+  FluidBackHandler(onBack = onDone)
   var preview by remember { mutableStateOf(false) }
   val previewLabel = stringResource(R.string.editor_preview)
   val writeLabel = stringResource(R.string.editor_write)
@@ -90,17 +88,15 @@ private fun EditorScreen(
     }
   }
 
+  val saveLabel = stringResource(R.string.action_save)
+
   FluidScreen(
     title = stringResource(R.string.editor_title),
     subtitle = if (saving) stringResource(R.string.editor_saving) else stringResource(R.string.editor_saved),
     onBack = onDone,
-    ambient = FluidAmbient(tone = FluidHeroTone.Secondary, motif = FluidHeroMotif.Glow),
-    actions = {
-      FluidBarAction(
-        icon = Icons.Rounded.Check,
-        contentDescription = stringResource(R.string.action_save),
-        onClick = onDone,
-      )
+    ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
+    toolbar = {
+      confirm(onClick = onDone, label = saveLabel)
     },
   ) {
     conflictTitle?.let { copy ->
@@ -122,10 +118,12 @@ private fun EditorScreen(
     }
 
     item {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FluidChip(label = writeLabel, selected = !preview, onClick = { preview = false })
-        FluidChip(label = previewLabel, selected = preview, onClick = { preview = true })
-      }
+      FluidGlassTabs(
+        options = listOf(false, true),
+        selected = preview,
+        onSelect = { preview = it },
+        label = { if (it) previewLabel else writeLabel },
+      )
     }
 
     if (preview) {
@@ -177,12 +175,15 @@ private val markdownTools = listOf(
 @Composable
 private fun MarkdownToolbar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
   val scroll = rememberScrollState()
-  Row(
-    modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    markdownTools.forEach { tool ->
-      FluidChip(label = tool.label, selected = false, onClick = { onEdit(tool.apply) })
+  Box(modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+    FluidGlassButtonGroup {
+      markdownTools.forEach { tool ->
+        FluidGlassButtonGroupItem(
+          text = tool.label,
+          onClick = { onEdit(tool.apply) },
+          grip = FluidPressGrip.YieldsToScroll,
+        )
+      }
     }
   }
 }

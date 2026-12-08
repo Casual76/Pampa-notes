@@ -5,9 +5,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,11 +15,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -32,17 +35,15 @@ import dev.pampa.pampanotes.core.model.Dates
 import dev.pampa.pampanotes.core.repo.SearchResult
 import dev.pampa.pampanotes.core.repo.TranscriptSnippet
 import dev.pampa.pampanotes.ui.common.Formats
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.ui.common.SelectionMark
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.rememberSelection
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.ui.common.selectedNotesLabel
-import dev.pampa.pampanotes.ui.common.selectionTitle
 import dev.pampa.pampanotes.core.export.ExportScope
 import dev.pampa.pampanotes.ui.export.ExportSheet
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.theme.FluidTone
-import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -65,20 +66,43 @@ fun SearchRoute(
   // Kant» senza passare cartella per cartella. Aperta, restano le sole righe delle note, ognuna col
   // suo segno; il campo sparisce, perche' cambiare ricerca a meta' cambierebbe le righe sotto il dito.
   val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
   val selecting = selection.active
-  var exportingSelection by remember { mutableStateOf(false) }
+  val resultIds = remember(state.results) { state.results.map { it.note.id } }
+  val selectedIds = selection.idsIn(resultIds)
+  val selectedCount = selectedIds.size
+  val selectionExportTitle = selectedNotesLabel(selectedCount)
+  var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
   val selectLabel = stringResource(R.string.action_select)
   val exportLabel = stringResource(R.string.action_export)
 
   FluidScreen(
-    title = if (selecting) selectionTitle(selection) else stringResource(R.string.search_title),
-    onBack = if (selecting) selection::exit else onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.Secondary, motif = FluidHeroMotif.Ripples),
-    actions = {
+    title = stringResource(R.string.search_title),
+    onBack = onBack,
+    ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
+    toolbar = {
       if (selecting) {
-        FluidBarAction(icon = Icons.Rounded.Upload, contentDescription = exportLabel, enabled = selection.count > 0, onClick = { exportingSelection = true })
+        selection(
+          state = selection.engineState,
+          count = selectedCount,
+          onSelectAll = if (resultIds.isNotEmpty()) ({ selection.selectAll(resultIds) }) else null,
+          onDone = selection::exit,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            caption = exportLabel,
+            enabled = selectedCount > 0,
+            onClick = { activeExportScope = ExportScope.Notes(selectedIds.toList(), selectionExportTitle) },
+          )
+        }
       } else if (state.results.isNotEmpty()) {
-        OverflowMenuButton(actions = { listOf(FluidContextAction(label = selectLabel) { selection.start() }) })
+        overflow {
+          button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
+        }
       }
     },
   ) {
@@ -87,7 +111,7 @@ fun SearchRoute(
         value = state.query,
         onValueChange = viewModel::setQuery,
         placeholder = stringResource(R.string.search_placeholder),
-        leading = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        leading = { Icon(FluidIcons.Search, contentDescription = null) },
         modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
     }
@@ -141,11 +165,11 @@ fun SearchRoute(
     }
   }
 
-  if (exportingSelection) {
+  if (rememberOnceOpened(activeExportScope != null)) {
     ExportSheet(
-      scope = ExportScope.Notes(selection.ids.toList(), selectedNotesLabel(selection.count)),
+      scope = activeExportScope,
       onDismiss = {
-        exportingSelection = false
+        activeExportScope = null
         selection.exit()
       },
     )
@@ -169,7 +193,7 @@ private fun TranscriptHitRow(hit: TranscriptSnippet, atMs: Long?, onClick: () ->
     } else {
       stringResource(R.string.search_moment_somewhere)
     },
-    leading = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+    leading = { Icon(FluidIcons.GraphicEq, contentDescription = null) },
     onClick = onClick,
   )
 }

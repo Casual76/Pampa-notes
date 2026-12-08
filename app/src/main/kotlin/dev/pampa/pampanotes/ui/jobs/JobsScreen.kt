@@ -17,7 +17,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
@@ -41,6 +40,7 @@ import dev.pampa.pampanotes.ui.common.TailscaleReminderViewModel
 import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.common.jobPhaseText
 import dev.pampa.pampanotes.ui.common.jobStateLabel
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 
 /** La coda: cosa sta girando, a che punto, e cosa e' andato storto. */
 @Composable
@@ -51,7 +51,9 @@ fun JobsRoute(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var recoveryJob by remember { mutableStateOf<String?>(null) }
-  recoveryJob?.let { dev.pampa.pampanotes.ui.common.CloudRecoveryReader(it, onDismiss = { recoveryJob = null }) }
+  if (rememberOnceOpened(recoveryJob != null)) {
+    dev.pampa.pampanotes.ui.common.CloudRecoveryReader(jobId = recoveryJob, onDismiss = { recoveryJob = null })
+  }
   val holes: HolesOfferViewModel = hiltViewModel()
   val offer by holes.offer.collectAsStateWithLifecycle()
   val tailscale: TailscaleReminderViewModel = hiltViewModel()
@@ -65,7 +67,7 @@ fun JobsRoute(
     title = stringResource(R.string.jobs_title),
     subtitle = stringResource(R.string.jobs_subtitle),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.Tertiary, motif = FluidHeroMotif.Ticks),
+    ambient = FluidAmbient(tone = FluidHeroTone.Tertiary),
   ) {
     // Le trascrizioni aspettano il computer, e fuori casa con Tailscale spento non lo vedranno mai.
     tailscaleCard?.let { card ->

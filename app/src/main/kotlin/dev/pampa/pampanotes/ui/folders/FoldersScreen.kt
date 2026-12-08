@@ -1,15 +1,12 @@
 package dev.pampa.pampanotes.ui.folders
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,35 +26,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidVividCard
 import dev.antigravity.fluidengine.ui.fluid.FluidVividEffect
+import dev.antigravity.fluidengine.ui.fluid.fluidGridColumns
+import dev.antigravity.fluidengine.ui.fluid.fluidGridItems
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.db.FolderRow
 import dev.pampa.pampanotes.ui.common.FolderEditorSheet
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import dev.pampa.pampanotes.ui.common.folderIconOf
 import dev.pampa.pampanotes.ui.common.folderVividColors
 import dev.pampa.pampanotes.ui.common.toneFromName
 import dev.pampa.pampanotes.core.export.ExportScope
 import dev.pampa.pampanotes.ui.export.ExportSheet
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.rememberSelection
-import dev.pampa.pampanotes.ui.common.selectionTitle
-import androidx.compose.material.icons.rounded.Upload
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.ui.folder.SectionMoveAlert
-import androidx.compose.foundation.layout.BoxWithConstraints
-import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
-import dev.antigravity.fluidengine.ui.fluid.fluidGridColumns
-import dev.antigravity.fluidengine.ui.fluid.fluidScreenPadding
 
 /**
  * Le cartelle, come tessere.
@@ -75,7 +75,6 @@ fun FoldersRoute(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var editing by remember { mutableStateOf<FolderEdit?>(null) }
   var pendingDelete by remember { mutableStateOf<FolderRow?>(null) }
-  var exporting by remember { mutableStateOf<FolderRow?>(null) }
   var movingToRecordings by remember { mutableStateOf<FolderRow?>(null) }
   val computerOnly = rememberComputerOnly()
   // Tirando giu' la griglia si sincronizza: vedi PullToSync.
@@ -92,32 +91,58 @@ fun FoldersRoute(
   // sottocartelle (`ExportScope.Folders`). Aperta, il tocco su una tessera la sceglie e il segno sta
   // nell'angolo; indietro la chiude.
   val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
   val selecting = selection.active
-  var exportingSelection by remember { mutableStateOf(false) }
+  val allFolderIds = remember(state.folders) { state.folders.map { it.folder.id } }
+  val selectedIds = selection.idsIn(allFolderIds)
+  val selectedCount = selectedIds.size
+  val subjectsCountLabel = pluralStringResource(R.plurals.selection_export_subjects, selectedCount, selectedCount)
+  var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
+  var exitSelectionAfterExport by remember { mutableStateOf(false) }
 
-  // Le colonne dalla misura, non dal tipo di schermo: una tessera vale 180 dp, e quante ne stanno
-  // nella colonna di lettura lo dice la larghezza.
-  BoxWithConstraints {
-    val sidePadding = fluidScreenPadding(maxWidth, FluidScreenDefaults.HorizontalPadding, FluidScreenDefaults.ContentMaxWidth)
-    val columns = fluidGridColumns(maxWidth - sidePadding * 2)
+  // Le colonne dalla misura reale della colonna di contenuto (`FluidScreenMetrics` + `fluidGridItems`).
+  val metrics = rememberFluidScreenMetrics()
+  val columns = fluidGridColumns(metrics.contentWidth)
+
   FluidScreen(
-    title = if (selecting) selectionTitle(selection) else stringResource(R.string.folders_title),
+    title = stringResource(R.string.folders_title),
     subtitle = if (selecting) null else stringResource(R.string.folders_subtitle),
-    onBack = if (selecting) selection::exit else null,
-    ambient = FluidAmbient(tone = FluidHeroTone.Primary, motif = FluidHeroMotif.Cards),
+    ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
-    actions = {
+    metrics = metrics,
+    toolbar = {
       if (selecting) {
-        FluidBarAction(icon = Icons.Rounded.Upload, contentDescription = exportLabel, enabled = selection.count > 0, onClick = { exportingSelection = true })
+        selection(
+          state = selection.engineState,
+          count = selectedCount,
+          onSelectAll = if (allFolderIds.isNotEmpty()) ({ selection.selectAll(allFolderIds) }) else null,
+          onDone = selection::exit,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            caption = exportLabel,
+            enabled = selectedCount > 0,
+            onClick = {
+              // Il nome del pacchetto dice le materie finche' si leggono in una riga («Storia, Filosofia»);
+              // oltre, quante sono. Congelato al tocco per non riavviare l'export su sync/riordino.
+              val names = state.folders.filter { it.folder.id in selectedIds }.map { it.folder.name }
+              val label = if (names.size in 1..3) names.joinToString(", ") else subjectsCountLabel
+              exitSelectionAfterExport = true
+              activeExportScope = ExportScope.Folders(selectedIds.toList(), label)
+            },
+          )
+        }
       } else {
-        FluidBarAction(
-          icon = Icons.Rounded.Add,
-          contentDescription = newLabel,
-          onClick = { editing = FolderEdit.New },
-        )
+        button(id = "new-folder", icon = FluidIcons.Add, label = newLabel, onClick = { editing = FolderEdit.New })
         if (!state.isEmpty) {
-          OverflowMenuButton(actions = { listOf(FluidContextAction(label = selectLabel) { selection.start() }) })
+          overflow {
+            button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
+          }
         }
       }
     },
@@ -130,48 +155,55 @@ fun FoldersRoute(
         )
       }
       item {
-        FluidChip(label = newLabel, selected = false, onClick = { editing = FolderEdit.New }, modifier = Modifier.fillMaxWidth())
+        FluidButton(
+          text = newLabel,
+          onClick = { editing = FolderEdit.New },
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
       }
       item {
-        FluidChip(label = stringResource(R.string.action_import), selected = false, onClick = onImport, modifier = Modifier.fillMaxWidth())
+        FluidButton(
+          text = stringResource(R.string.action_import),
+          onClick = onImport,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
       }
     } else {
-      // Due colonne a mano invece di una griglia pigra: il contenuto della schermata e' gia' una
-      // lista pigra, e annidarne un'altra dentro le toglie l'altezza da misurare.
-      items(state.folders.chunked(columns), key = { row -> row.first().folder.id }) { pair ->
-        Row(
+      fluidGridItems(
+        items = state.folders,
+        columns = columns,
+        key = { it.folder.id },
+        spacing = 12.dp,
+      ) { row ->
+        FolderTile(
+          row = row,
+          onComputer = if (computerOnly.folderMarked(row.folder.id)) computerOnly.marker else null,
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          pair.forEach { row ->
-            FolderTile(
-              row = row,
-              onComputer = if (computerOnly.folderMarked(row.folder.id)) computerOnly.marker else null,
-              modifier = Modifier.weight(1f),
-              selected = if (selecting) row.folder.id in selection else null,
-              onClick = { if (selecting) selection.toggle(row.folder.id) else onOpenFolder(row.folder.id) },
-              contextActions = if (selecting) null else ({
-                listOf(
-                  FluidContextAction(label = editLabel) { editing = FolderEdit.Existing(row) },
-                  FluidContextAction(label = selectLabel) { selection.start(row.folder.id) },
-                  // Dove uno lo cerca: tenendo premuta la materia da dare all'assistente.
-                  FluidContextAction(label = exportLabel) { exporting = row },
-                  computerOnly.folderAction(row.folder.id, row.folder.name),
-                  // Una cartella che non e' una materia — un viaggio, delle interviste — va nella
-                  // scheda Registrazioni, con tutto quello che ha dentro.
-                  FluidContextAction(label = toRecordingsLabel) { movingToRecordings = row },
-                  FluidContextAction(label = deleteLabel, destructive = true) { pendingDelete = row },
-                )
-              }),
+          selected = if (selecting) row.folder.id in selection else null,
+          onClick = { if (selecting) selection.toggle(row.folder.id) else onOpenFolder(row.folder.id) },
+          contextActions = if (selecting) null else ({
+            listOf(
+              FluidContextAction(label = editLabel) { editing = FolderEdit.Existing(row) },
+              FluidContextAction(label = selectLabel) { selection.start(row.folder.id) },
+              // Dove uno lo cerca: tenendo premuta la materia da dare all'assistente.
+              FluidContextAction(label = exportLabel) {
+                exitSelectionAfterExport = false
+                activeExportScope = ExportScope.Folder(row.folder.id)
+              },
+              computerOnly.folderAction(row.folder.id, row.folder.name),
+              // Una cartella che non e' una materia — un viaggio, delle interviste — va nella
+              // scheda Registrazioni, con tutto quello che ha dentro.
+              FluidContextAction(label = toRecordingsLabel) { movingToRecordings = row },
+              FluidContextAction(label = deleteLabel, destructive = true) { pendingDelete = row },
             )
-          }
-          // L'ultima riga non lascia tessere piu' larghe delle altre: sarebbero diverse per il solo
-          // fatto di essere le ultime.
-          repeat(columns - pair.size) { Box(modifier = Modifier.weight(1f)) }
-        }
+          }),
+        )
       }
     }
-  }
   }
 
   movingToRecordings?.let { row ->
@@ -186,42 +218,33 @@ fun FoldersRoute(
     )
   }
 
-  exporting?.let { row ->
-    ExportSheet(scope = ExportScope.Folder(row.folder.id), onDismiss = { exporting = null })
-  }
-
-  if (exportingSelection) {
-    // Il nome del pacchetto dice le materie finche' si leggono in una riga («Storia, Filosofia»);
-    // oltre, quante sono.
-    val names = state.folders.filter { it.folder.id in selection }.map { it.folder.name }
-    val label = if (names.size in 1..3) {
-      names.joinToString(", ")
-    } else {
-      pluralStringResource(R.plurals.selection_export_subjects, selection.count, selection.count)
-    }
+  if (rememberOnceOpened(activeExportScope != null)) {
     ExportSheet(
-      scope = ExportScope.Folders(selection.ids.toList(), label),
+      scope = activeExportScope,
       onDismiss = {
-        exportingSelection = false
-        selection.exit()
+        val shouldExit = exitSelectionAfterExport
+        activeExportScope = null
+        exitSelectionAfterExport = false
+        if (shouldExit) selection.exit()
       },
     )
   }
 
-  editing?.let { request ->
-    val existing = (request as? FolderEdit.Existing)?.row?.folder
-    FolderEditorSheet(
-      title = if (existing == null) newLabel else editLabel,
-      initialName = existing?.name.orEmpty(),
-      initialTone = existing?.tone,
-      initialIcon = existing?.icon,
-      onDismiss = { editing = null },
-      onConfirm = { name, tone, icon ->
-        if (existing == null) viewModel.create(name, tone, icon) else viewModel.update(existing.id, name, tone, icon)
-        editing = null
-      },
-    )
-  }
+  var lastEditing by remember { mutableStateOf(editing) }
+  if (editing != null) lastEditing = editing
+  val shownExisting = (lastEditing as? FolderEdit.Existing)?.row?.folder
+  FolderEditorSheet(
+    title = if (shownExisting == null) newLabel else editLabel,
+    initialName = shownExisting?.name.orEmpty(),
+    initialTone = shownExisting?.tone,
+    initialIcon = shownExisting?.icon,
+    visible = editing != null,
+    onDismiss = { editing = null },
+    onConfirm = { name, tone, icon ->
+      if (shownExisting == null) viewModel.create(name, tone, icon) else viewModel.update(shownExisting.id, name, tone, icon)
+      editing = null
+    },
+  )
 
   pendingDelete?.let { row ->
     FluidAlert(

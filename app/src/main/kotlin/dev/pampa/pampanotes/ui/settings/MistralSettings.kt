@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidTone
@@ -45,7 +46,8 @@ internal fun LazyListScope.mistralSettings(settings: PampaSettings, services: Se
   }
   item { FluidSectionHeader(title = stringResource(R.string.mistral_model)) }
   item { FluidListGroup {
-    MistralTranscriptionProvider.MODELS.forEach { model ->
+    MistralTranscriptionProvider.MODELS.forEachIndexed { index, model ->
+      if (index > 0) FluidListDivider()
       FluidChoiceRow(title = model, selected = model == settings.mistralTranscriptionModel,
         onSelect = { viewModel.setMistralModel(model) })
     }

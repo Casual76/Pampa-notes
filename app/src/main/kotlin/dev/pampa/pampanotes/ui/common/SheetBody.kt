@@ -9,9 +9,36 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+
+/**
+ * Scope alla radice dell'app (fornito da `MainApp`): le notifiche di esito di operazioni in volo
+ * devono poter raggiungere `FluidNotificationHost` anche se l'utente lascia la schermata prima che
+ * il callback ritorni.
+ */
+val LocalAppCoroutineScope = staticCompositionLocalOf<CoroutineScope?> { null }
+
+/**
+ * Rimane `false` finche' il pannello non viene aperto almeno una volta, poi resta `true`:
+ * - evita di istanziare `hiltViewModel()` / flussi pesanti all'apertura della schermata quando il
+ *   foglio non viene mai aperto;
+ * - mantiene il `FluidGlassModalPortal` montato durante l'animazione di uscita quando `open` torna
+ *   `false`.
+ */
+@Composable
+fun rememberOnceOpened(open: Boolean): Boolean {
+  var opened by remember { mutableStateOf(open) }
+  if (open) opened = true
+  return opened
+}
 
 /**
  * Il corpo di un pannello di vetro.

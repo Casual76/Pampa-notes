@@ -85,7 +85,7 @@ torna alla Home e da li' esce; se una scheda di partenza potesse uscire dalla pi
 senza `saveState`, o le schede si accumulerebbero.
 
 **La pillola** (`FluidFloatingTabBar`) sta fuori dall'host ed e' una sola: esce con la pagina che si apre
-sopra e rientra col dito, leggendo `FluidPageHostState` (`tabBarHidden`, in `ui/nav/PageMotion.kt`, con test).
+sopra e rientra col dito, leggendo `FluidPageHostState` (`pages.fractionToward { it.hidesTabBar() }`; direzione schede e predicato `hidesTabBar` provati in `PageMotionTest`).
 Lo spazio che la pagina di una scheda le lascia e' `LocalTabBarInset`, letto solo dalle schede.
 
 ### Il colore della materia

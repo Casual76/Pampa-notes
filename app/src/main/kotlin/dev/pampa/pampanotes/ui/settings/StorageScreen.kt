@@ -18,7 +18,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
@@ -81,7 +80,7 @@ fun StorageSectionRoute(
   FluidScreen(
     title = SettingsSection.STORAGE.label(),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     whereSection(state)
     toComputerSection(state, viewModel, onOpenServices)

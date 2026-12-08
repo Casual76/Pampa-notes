@@ -15,11 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +41,6 @@ import dev.antigravity.fluidengine.ui.page.rememberFluidPageHostState
 import dev.pampa.pampanotes.ui.nav.LocalTabBarInset
 import dev.pampa.pampanotes.ui.nav.PampaPeerMove
 import dev.pampa.pampanotes.ui.nav.hidesTabBar
-import dev.pampa.pampanotes.ui.nav.tabBarHidden
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -69,6 +64,8 @@ import dev.pampa.pampanotes.ui.nav.SettingsSection
 import kotlinx.coroutines.launch
 import dev.antigravity.fluidengine.ui.fluid.FluidPaneScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidScrollToTopBus
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
 import dev.antigravity.fluidengine.ui.fluid.FluidTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidTabItem
 import dev.antigravity.fluidengine.ui.fluid.FluidTabRail
@@ -81,11 +78,13 @@ import dev.antigravity.fluidengine.ui.fluid.fluidPaneLayout
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.work.NotificationPermissionGate
+import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.LocalSubjectRegistry
 import dev.pampa.pampanotes.ui.common.SubjectRegistry
 import dev.pampa.pampanotes.ui.importing.ImportRequest
@@ -101,8 +100,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbientSurface
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.GridView
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.pampa.pampanotes.ui.common.ambientToneOf
 
 /**
@@ -125,65 +128,70 @@ fun MainApp(
 
   PampaTheme(settings = engineSettings, subject = subjects.current) {
     val chromeController = rememberFluidChromeController()
+    val sweepController = rememberFluidSweepController()
+    val appScope = rememberCoroutineScope()
     val english = booleanResource(R.bool.fluid_labels_english)
     CompositionLocalProvider(
       LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
       LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
       LocalFluidNotificationHostState provides notificationHostState,
       LocalFluidGlassModalHostState provides glassModalHostState,
+      LocalAppCoroutineScope provides appScope,
       LocalSubjectRegistry provides subjects,
     ) {
       FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
-          // La pagina sotto un modale di vetro resta visibile — e' il senso del materiale — quindi
-          // va tolta all'accessibilita' a mano, o TalkBack cammina dentro allo scrim.
-          Box(modifier = Modifier.fillMaxSize().fluidGlassModalObscured()) {
-            // Finche' non si sa se il primo avvio e' stato fatto non si disegna niente: mezzo
-            // secondo di pagina vuota e' meno peggio di un lampo di benvenuto a ogni apertura.
-            when (onboardingDone) {
-              null -> Unit
-              false -> {
-                OnboardingLinks(
-                  incomingIntents = incomingIntents,
-                  onLinkIntent = viewModel::onLinkIntent,
-                  linkApplied = viewModel.linkApplied,
-                )
-                OnboardingRoute(onDone = viewModel::completeOnboarding)
+        FluidSweepHost(controller = sweepController, modifier = Modifier.fillMaxSize()) {
+          FluidSelectHost(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+              // La pagina sotto un modale di vetro resta visibile — e' il senso del materiale — quindi
+              // va tolta all'accessibilita' a mano, o TalkBack cammina dentro allo scrim.
+              Box(modifier = Modifier.fillMaxSize().fluidGlassModalObscured()) {
+                // Finche' non si sa se il primo avvio e' stato fatto non si disegna niente: mezzo
+                // secondo di pagina vuota e' meno peggio di un lampo di benvenuto a ogni apertura.
+                when (onboardingDone) {
+                  null -> Unit
+                  false -> {
+                    OnboardingLinks(
+                      incomingIntents = incomingIntents,
+                      onLinkIntent = viewModel::onLinkIntent,
+                      linkApplied = viewModel.linkApplied,
+                    )
+                    OnboardingRoute(onDone = viewModel::completeOnboarding)
+                  }
+                  true -> {
+                    AppShell(
+                      chromeController = chromeController,
+                      incomingIntents = incomingIntents,
+                      onIntent = viewModel::onIntent,
+                      linkApplied = viewModel.linkApplied,
+                      onPickFiles = viewModel::onFilesPicked,
+                      onPickIntoFolder = viewModel::onPickIntoFolder,
+                      onPickPersonal = viewModel::onPickPersonal,
+                      onPickerCancelled = viewModel::onPickerCancelled,
+                    )
+                    // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
+                    // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
+                    NotificationPermissionGate()
+                  }
+                }
               }
-              true -> {
-                AppShell(
-                  chromeController = chromeController,
-                  incomingIntents = incomingIntents,
-                  onIntent = viewModel::onIntent,
-                  linkApplied = viewModel.linkApplied,
-                  onPickFiles = viewModel::onFilesPicked,
-                  onPickIntoFolder = viewModel::onPickIntoFolder,
-                  onPickPersonal = viewModel::onPickPersonal,
-                  onPickerCancelled = viewModel::onPickerCancelled,
-                )
-                // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
-                // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
-                NotificationPermissionGate()
-              }
+              val pendingLink by viewModel.pendingLink.collectAsStateWithLifecycle()
+              PendingLinkAlert(
+                link = pendingLink,
+                onConfirm = viewModel::confirmPendingLink,
+                onDismiss = viewModel::dismissPendingLink,
+              )
+              FluidGlassModalHost(
+                state = glassModalHostState,
+                backdrop = chromeController.activeBackdrop.value,
+              )
+              FluidNotificationHost(
+                state = notificationHostState,
+                backdrop = chromeController.activeBackdrop.value,
+                modifier = Modifier.align(Alignment.TopCenter),
+              )
             }
           }
-          val pendingLink by viewModel.pendingLink.collectAsStateWithLifecycle()
-          pendingLink?.let { link ->
-            PendingLinkAlert(
-              link = link,
-              onConfirm = viewModel::confirmPendingLink,
-              onDismiss = viewModel::dismissPendingLink,
-            )
-          }
-          FluidGlassModalHost(
-            state = glassModalHostState,
-            backdrop = chromeController.activeBackdrop.value,
-          )
-          FluidNotificationHost(
-            state = notificationHostState,
-            backdrop = chromeController.activeBackdrop.value,
-            modifier = Modifier.align(Alignment.TopCenter),
-          )
         }
       }
     }
@@ -197,25 +205,37 @@ fun MainApp(
  */
 @Composable
 private fun PendingLinkAlert(
-  link: PendingLink,
+  link: PendingLink?,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val host = remember(link.url) {
-    runCatching { java.net.URI(link.url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: link.url
-  }
-  val (title, message) = when (link) {
-    is PendingLink.Sync -> stringResource(R.string.link_confirm_sync_title) to stringResource(R.string.link_confirm_sync_message, host, link.url)
-    is PendingLink.Endpoint -> stringResource(R.string.link_confirm_endpoint_title) to stringResource(R.string.link_confirm_endpoint_message, host, link.url)
-  }
+  val syncTitle = stringResource(R.string.link_confirm_sync_title)
+  val endpointTitle = stringResource(R.string.link_confirm_endpoint_title)
+  val connectLabel = stringResource(R.string.link_confirm_connect)
+  val cancelLabel = stringResource(R.string.action_cancel)
+  val resources = androidx.compose.ui.platform.LocalContext.current.resources
   FluidAlert(
+    item = link,
     onDismissRequest = onDismiss,
-    title = title,
-    message = message,
-    actions = listOf(
-      FluidAlertAction(label = stringResource(R.string.link_confirm_connect), onClick = onConfirm, emphasis = FluidAlertAction.Emphasis.Preferred),
-      FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = onDismiss),
-    ),
+    title = { shown ->
+      when (shown) {
+        is PendingLink.Sync -> syncTitle
+        is PendingLink.Endpoint -> endpointTitle
+      }
+    },
+    message = { shown ->
+      val host = runCatching { java.net.URI(shown.url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: shown.url
+      when (shown) {
+        is PendingLink.Sync -> resources.getString(R.string.link_confirm_sync_message, host, shown.url)
+        is PendingLink.Endpoint -> resources.getString(R.string.link_confirm_endpoint_message, host, shown.url)
+      }
+    },
+    actions = {
+      listOf(
+        FluidAlertAction(label = connectLabel, onClick = onConfirm, emphasis = FluidAlertAction.Emphasis.Preferred),
+        FluidAlertAction(label = cancelLabel, onClick = onDismiss),
+      )
+    },
   )
 }
 
@@ -424,10 +444,10 @@ internal fun AppShell(
     if (listRoute != null && onTab) lastTab.route = listRoute
 
     val tabItems = listOf(
-      FluidTabItem(Routes.HOME, stringResource(R.string.tab_home), Icons.Rounded.Home),
-      FluidTabItem(Routes.FOLDERS, stringResource(R.string.tab_folders), Icons.Rounded.GridView),
-      FluidTabItem(Routes.RECORDINGS, stringResource(R.string.tab_recordings), Icons.Rounded.GraphicEq),
-      FluidTabItem(Routes.MORE, stringResource(R.string.tab_more), Icons.Rounded.MoreHoriz),
+      FluidTabItem(Routes.HOME, stringResource(R.string.tab_home), FluidIcons.Home, filledIcon = FluidIcons.Filled.Home),
+      FluidTabItem(Routes.FOLDERS, stringResource(R.string.tab_folders), FluidIcons.GridView, filledIcon = FluidIcons.Filled.GridView),
+      FluidTabItem(Routes.RECORDINGS, stringResource(R.string.tab_recordings), FluidIcons.GraphicEq, filledIcon = FluidIcons.Filled.GraphicEq),
+      FluidTabItem(Routes.MORE, stringResource(R.string.tab_more), FluidIcons.MoreHoriz, filledIcon = FluidIcons.Filled.MoreHoriz),
     )
 
     // La policy del movimento e' gia' fornita da PampaTheme/FluidTheme (incluso settings.reducedMotion).
@@ -508,17 +528,15 @@ internal fun AppShell(
 }
 
 /**
- * Il fondale della finestra: il tono della materia in cui ci si trova, con un motivo calmo.
+ * Il fondale della finestra: il tono della materia in cui ci si trova, senza motivi decorativi.
  *
- * Il motivo e' `Glow` e non quelli piu' marcati: coprendo tutta la finestra, un motivo con una
- * struttura diventa carta da parati, mentre su una pagina sola era una decorazione che si vedeva
- * appena. Il tono invece e' quello della materia — e' tutta la questione.
+ * In 4.0 la superficie ambientale segue solo il tono della materia (niente pattern sullo sfondo),
+ * cosi' il vetro liquido rifrange una tinta calma e coerente.
  */
 @Composable
 private fun windowAmbient(subject: dev.pampa.pampanotes.ui.common.SubjectIdentity?): FluidAmbient =
   FluidAmbient(
     tone = subject?.let { ambientToneOf(it.tone) } ?: FluidHeroTone.PrimaryToSecondary,
-    motif = FluidHeroMotif.Glow,
   )
 
 /** Il dettaglio quando non c'e' niente di aperto: una pagina calma, non una pagina vuota. */
@@ -545,8 +563,8 @@ private class LastTab {
  * La pillola in basso.
  *
  * Sta fuori dall'host delle pagine ed e' una sola: non viaggia con nessuna pagina, ma esce con quella
- * che si apre sopra e rientra con quella che si chiude, **sotto il dito** (legge l'avanzamento di
- * [pages], vedi `tabBarHidden`). Lo spazio che la pagina di una scheda le lascia lo da'
+ * che si apre sopra e rientra con quella che si chiude, **sotto il dito** (legge `pages.fractionToward`
+ * con `hidesTabBar()`). Lo spazio che la pagina di una scheda le lascia lo da'
  * [LocalTabBarInset], e vale per le schede e non per quello che si apre sopra.
  */
 @Composable
@@ -566,49 +584,43 @@ private fun TabBarScaffold(
   val tabBarScroll = rememberFluidFloatingTabBarScrollConnection()
   val backdrop = chromeController.activeBackdrop.value ?: fallbackBackdrop
 
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .then(if (hasTabBar) Modifier.nestedScroll(tabBarScroll) else Modifier),
-  ) {
-    ProvideFluidChrome(controller = chromeController, bottomInset = 0.dp, scrollToTop = scrollToTop) {
+  ProvideFluidChrome(controller = chromeController, bottomInset = 0.dp, scrollToTop = scrollToTop) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .then(if (hasTabBar) Modifier.nestedScroll(tabBarScroll) else Modifier),
+    ) {
       CompositionLocalProvider(
         LocalTabBarInset provides if (hasTabBar) FluidFloatingTabBarDefaults.ContentInset else 0.dp,
       ) {
         Box(modifier = Modifier.fillMaxSize()) { content(backdrop) }
       }
-    }
 
-    // C'e' finche' davanti c'e' una scheda, e mentre una pagina senza (la nota) si apre o si chiude.
-    if (hasTabBar && (onTab || pages.isMoving)) {
-      Box(
-        modifier = Modifier
-          // Su uno schermo largo la pillola non si stira da bordo a bordo: resta larga come su un telefono.
-          .align(Alignment.BottomCenter)
-          .widthIn(max = 500.dp)
-          .slideOffBottom {
-            tabBarHidden(
-              moving = pages.isMoving,
-              fromHidden = pages.from.hidesTabBar(),
-              toHidden = pages.to.hidesTabBar(),
-              progress = pages.progress,
-              restHidden = !onTab,
-            )
-          }
-          .navigationBarsPadding()
-          .padding(
-            horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
-            vertical = FluidFloatingTabBarDefaults.BottomMargin,
-          ),
-      ) {
-        FluidFloatingTabBar(
-          items = items,
-          selectedRoute = selectedRoute,
-          onSelect = onSelect,
-          onReselect = onReselect,
-          scrollConnection = tabBarScroll,
-          backdrop = backdrop,
-        )
+      // C'e' finche' davanti c'e' una scheda, e mentre una pagina senza (la nota) si apre o si chiude.
+      if (hasTabBar && (onTab || pages.isMoving)) {
+        Box(
+          modifier = Modifier
+            // Su uno schermo largo la pillola non si stira da bordo a bordo: resta larga come su un telefono.
+            .align(Alignment.BottomCenter)
+            .widthIn(max = 500.dp)
+            .slideOffBottom {
+              if (!pages.isMoving && !onTab) 1f else pages.fractionToward { it.hidesTabBar() }
+            }
+            .navigationBarsPadding()
+            .padding(
+              horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
+              vertical = FluidFloatingTabBarDefaults.BottomMargin,
+            ),
+        ) {
+          FluidFloatingTabBar(
+            items = items,
+            selectedRoute = selectedRoute,
+            onSelect = onSelect,
+            onReselect = onReselect,
+            scrollConnection = tabBarScroll,
+            backdrop = backdrop,
+          )
+        }
       }
     }
   }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -27,27 +28,38 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun CloudRelaySheet(onDismiss: () -> Unit, viewModel: CloudRelayViewModel = hiltViewModel()) {
+fun CloudRelaySheet(
+  onDismiss: () -> Unit,
+  visible: Boolean = true,
+  viewModel: CloudRelayViewModel = hiltViewModel(),
+) {
   val state by viewModel.state.collectAsStateWithLifecycle()
-  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reloadJobs() }
-  CloudRelayPanel(state, viewModel.actions(), onDismiss)
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (visible) viewModel.reloadJobs() }
+  CloudRelayPanel(state, viewModel.actions(), onDismiss, visible = visible)
 }
 
 /** The FullScreen portal owns scrolling and chrome; its body must have no vertical scroll owner. */
 @Composable
-internal fun CloudRelayPanel(state: CloudRelayUiState, actions: CloudRelayActions, onDismiss: () -> Unit) {
-  FluidGlassModalPortal(visible = true, onDismissRequest = onDismiss,
+internal fun CloudRelayPanel(
+  state: CloudRelayUiState,
+  actions: CloudRelayActions,
+  onDismiss: () -> Unit,
+  visible: Boolean = true,
+) {
+  val openState = rememberUpdatedState(visible)
+  FluidGlassModalPortal(visible = visible, onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen, paneTitle = stringResource(R.string.relay_title)) {
+    val interactive = openState.value
     SheetBody(scrollable = false) {
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LocalFluidItemSpacing.current)) {
-        relayItems(state, actions, forNote = true).forEach { it.content() }
+        relayItems(state, actions, forNote = true, interactive = interactive, isInteractive = { openState.value }).forEach { it.content() }
       }
     }
   }
 }
 
 fun LazyListScope.cloudRelaySection(state: CloudRelayUiState, viewModel: CloudRelayViewModel, forNote: Boolean = false) {
-  relayItems(state, viewModel.actions(), forNote).forEach { row -> item(key = row.key) { row.content() } }
+  relayItems(state, viewModel.actions(), forNote, interactive = true, isInteractive = { true }).forEach { row -> item(key = row.key) { row.content() } }
 }
 
 internal class CloudRelayActions(
@@ -68,35 +80,41 @@ private fun CloudRelayViewModel.actions() = CloudRelayActions(
 private class RelayItem(val key: String, val content: @Composable () -> Unit)
 
 /** One set of rows/states/actions for the lazy Sync page and the ordinary modal Column. */
-private fun relayItems(state: CloudRelayUiState, actions: CloudRelayActions, forNote: Boolean): List<RelayItem> = buildList {
+private fun relayItems(
+  state: CloudRelayUiState,
+  actions: CloudRelayActions,
+  forNote: Boolean,
+  interactive: Boolean,
+  isInteractive: () -> Boolean,
+): List<RelayItem> = buildList {
   fun item(key: String, content: @Composable () -> Unit) { add(RelayItem(key, content)) }
   if (!forNote) item(key = "relay-title") { FluidSectionHeader(title = stringResource(R.string.relay_title)) }
   item(key = "relay-intro") { FluidSectionFootnote(text = stringResource(R.string.relay_intro)) }
   if (!forNote) item(key = "relay-auto") {
     FluidListGroup {
       FluidToggleRow(title = stringResource(R.string.relay_auto), subtitle = stringResource(R.string.relay_auto_detail),
-        checked = state.automaticReceive, onCheckedChange = actions.setAutomaticReceive, enabled = state.configured)
+        checked = state.automaticReceive, onCheckedChange = { if (isInteractive()) actions.setAutomaticReceive(it) }, enabled = interactive && state.configured)
     }
   }
   if (!state.configured) item(key = "relay-account") { FluidInlineMessage(title = stringResource(R.string.relay_account),
     message = stringResource(R.string.relay_auth), tone = FluidTone.Warning) }
   item(key = "relay-send") {
     FluidButton(text = stringResource(if (forNote) R.string.relay_send_note else R.string.relay_send_all),
-      onClick = actions.send, enabled = state.configured && !state.queueing && !state.working,
+      onClick = { if (isInteractive()) actions.send() }, enabled = interactive && state.configured && !state.queueing && !state.working,
       loading = state.queueing, fillWidth = true, modifier = Modifier.fillMaxWidth())
   }
   item(key = "relay-receive") {
-    FluidButton(text = stringResource(R.string.relay_receive), onClick = actions.receive,
-      enabled = state.configured && !state.queueing && !state.working, style = FluidButtonStyle.Tinted,
+    FluidButton(text = stringResource(R.string.relay_receive), onClick = { if (isInteractive()) actions.receive() },
+      enabled = interactive && state.configured && !state.queueing && !state.working, style = FluidButtonStyle.Tinted,
       fillWidth = true, modifier = Modifier.fillMaxWidth())
   }
   if (state.working || state.queueing) item(key = "relay-cancel") {
     FluidInlineMessage(title = stringResource(if (state.queueing) R.string.relay_preparing else R.string.relay_working),
       message = stringResource(R.string.relay_wait_detail), tone = FluidTone.Info)
-    FluidButton(text = stringResource(R.string.relay_cancel), onClick = actions.cancel, style = FluidButtonStyle.Plain)
+    FluidButton(text = stringResource(R.string.relay_cancel), onClick = { if (isInteractive()) actions.cancel() }, enabled = interactive, style = FluidButtonStyle.Plain)
   } else item(key = "relay-resume") {
-    FluidButton(text = stringResource(R.string.relay_resume), onClick = actions.resume,
-      enabled = state.configured, style = FluidButtonStyle.Plain, fillWidth = true)
+    FluidButton(text = stringResource(R.string.relay_resume), onClick = { if (isInteractive()) actions.resume() },
+      enabled = interactive && state.configured, style = FluidButtonStyle.Plain, fillWidth = true)
   }
   if (state.cancelled) item(key = "relay-cancelled") { FluidSectionFootnote(text = stringResource(R.string.relay_cancelled)) }
   state.progress?.let { progress -> item(key = "relay-progress") { RelayStatus(progress, state.fileName(progress)) } }
@@ -118,7 +136,7 @@ private fun relayItems(state: CloudRelayUiState, actions: CloudRelayActions, for
         if (relayCanResend(job.result.state) && job.noteId != null) {
           FluidListDivider()
           FluidListRow(title = stringResource(R.string.relay_resend_note), subtitle = stringResource(R.string.relay_resend_detail),
-            onClick = if (state.configured && !state.queueing && !state.working) ({ actions.resend(job.noteId) }) else null)
+            onClick = if (interactive && state.configured && !state.queueing && !state.working) ({ if (isInteractive()) actions.resend(job.noteId) }) else null)
         }
       }
     }

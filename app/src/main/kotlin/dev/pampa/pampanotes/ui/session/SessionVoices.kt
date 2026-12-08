@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,10 +37,12 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
+import dev.antigravity.fluidengine.ui.fluid.FluidCompactAdaptation
 import dev.antigravity.fluidengine.ui.fluid.fluidExpandOrigin
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
+import dev.antigravity.fluidengine.ui.fluid.FluidPresentationMode
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.pampa.pampanotes.R
@@ -113,37 +116,61 @@ internal fun VoiceTimeLabel(
  */
 @Composable
 fun VoiceRenameSheet(
-  voice: VoiceLabel,
+  voice: VoiceLabel?,
   /** I nomi da proporre (vedi [VoiceNames.suggestions]), gia' senza quello che la voce ha. */
   suggestions: List<String>,
   onDismiss: () -> Unit,
   /** Il nome nuovo, o null per tornare a «Voce N». */
-  onConfirm: (String?) -> Unit,
-  /** L'etichetta da cui nasce: il pannello si apre su di lei. */
+  onConfirm: (VoiceLabel, String?) -> Unit,
+  /** L'etichetta da cui nasce: il pannello si apre su di lei con MORPH (F8.140). */
   origin: () -> Rect? = { null },
 ) {
-  var text by remember(voice.key) { mutableStateOf(voice.name.orEmpty()) }
-  val numbered = stringResource(R.string.session_voice, voice.number)
+  var lastVoice by remember { mutableStateOf(voice) }
+  var lastSuggestions by remember { mutableStateOf(suggestions) }
+  if (voice != null) {
+    lastVoice = voice
+    lastSuggestions = suggestions
+  }
+  val shown = lastVoice ?: return
+  val shownSuggestions = if (voice != null) suggestions else lastSuggestions
+  val isOpen = voice != null
+  val openState = rememberUpdatedState(isOpen)
 
-  fun save() = onConfirm(VoiceNames.normalize(text))
+  var text by remember(shown.key) { mutableStateOf(shown.name.orEmpty()) }
+  var wasOpen by remember { mutableStateOf(false) }
+  if (isOpen && !wasOpen) {
+    text = shown.name.orEmpty()
+  }
+  wasOpen = isOpen
+
+  val numbered = stringResource(R.string.session_voice, shown.number)
+
+  fun save() {
+    if (!openState.value) return
+    onConfirm(shown, VoiceNames.normalize(text))
+  }
 
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
-    // Un campo e un tasto: un pop-up sull'etichetta, non un foglio che copre la lezione.
+    visible = isOpen,
+    onDismissRequest = { if (openState.value) onDismiss() },
+    // Un campo e un tasto: un pop-up sull'etichetta con MORPH F8.140, modale per TalkBack e scrim.
     presentation = FluidGlassModalPresentation.Popover,
     origin = origin,
+    compactAdaptation = FluidCompactAdaptation.Popover,
+    mode = FluidPresentationMode.Modal,
     paneTitle = stringResource(R.string.session_voice_rename_title, numbered),
   ) {
+    val interactive = openState.value
     FluidSheetScaffold(
       title = stringResource(R.string.session_voice_rename_title, numbered),
       insetBottom = false,
       actions = {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          if (voice.name != null) {
+          if (shown.name != null) {
             FluidButton(
               text = stringResource(R.string.session_voice_reset, numbered),
-              onClick = { onConfirm(null) },
+              onClick = { if (openState.value) onConfirm(shown, null) },
+              enabled = interactive,
               style = FluidButtonStyle.Plain,
               modifier = Modifier.weight(1f),
               fillWidth = true,
@@ -151,7 +178,8 @@ fun VoiceRenameSheet(
           } else {
             FluidButton(
               text = stringResource(R.string.action_cancel),
-              onClick = onDismiss,
+              onClick = { if (openState.value) onDismiss() },
+              enabled = interactive,
               style = FluidButtonStyle.Plain,
               modifier = Modifier.weight(1f),
               fillWidth = true,
@@ -161,7 +189,7 @@ fun VoiceRenameSheet(
             text = stringResource(R.string.action_save),
             onClick = ::save,
             // Un nome vuoto non e' un nome: per tornare a «Voce 2» c'e' il tasto accanto.
-            enabled = VoiceNames.normalize(text) != null,
+            enabled = interactive && VoiceNames.normalize(text) != null,
             modifier = Modifier.weight(1f),
             fillWidth = true,
           )
@@ -172,26 +200,28 @@ fun VoiceRenameSheet(
         value = text,
         // Il tetto si tiene mentre si scrive, non al salvataggio: un nome tagliato di nascosto e'
         // un nome diverso da quello che si e' visto.
-        onValueChange = { typed -> if (typed.codePointCount(0, typed.length) <= VoiceNames.MAX_LENGTH) text = typed },
+        onValueChange = { typed -> if (openState.value && typed.codePointCount(0, typed.length) <= VoiceNames.MAX_LENGTH) text = typed },
+        enabled = interactive,
         label = stringResource(R.string.session_voice_name_label),
         placeholder = stringResource(R.string.session_voice_name_placeholder),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (VoiceNames.normalize(text) != null) save() }),
+        keyboardActions = KeyboardActions(onDone = { if (openState.value && VoiceNames.normalize(text) != null) save() }),
         modifier = Modifier.fillMaxWidth(),
       )
 
-      if (suggestions.isNotEmpty()) {
+      if (shownSuggestions.isNotEmpty()) {
         FluidSectionFootnote(text = stringResource(R.string.session_voice_suggestions))
         val scroll = rememberScrollState()
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          suggestions.forEach { name ->
+          shownSuggestions.forEach { name ->
             FluidChip(
               label = name,
               selected = VoiceNames.normalize(text)?.equals(name, ignoreCase = true) == true,
-              onClick = { text = name },
+              onClick = { if (openState.value) text = name },
+              enabled = interactive,
             )
           }
         }

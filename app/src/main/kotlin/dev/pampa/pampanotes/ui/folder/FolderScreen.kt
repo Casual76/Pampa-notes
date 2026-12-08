@@ -3,20 +3,13 @@ package dev.pampa.pampanotes.ui.folder
 import dev.pampa.pampanotes.ui.common.jobBadgeLabel
 import dev.pampa.pampanotes.core.db.JobEntity
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Upload
 import dev.pampa.pampanotes.ui.common.ComputerOnlyViewModel
 import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.ui.common.FolderPickerSheet
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.ConfirmDeleteNotes
 import dev.pampa.pampanotes.ui.common.rememberSelection
-import dev.pampa.pampanotes.ui.common.selectionTitle
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import dev.pampa.pampanotes.core.transcription.NoteTranscribingElsewhere
@@ -34,12 +27,29 @@ import dev.antigravity.fluidengine.ui.fluid.FluidPromptAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
+import dev.antigravity.fluidengine.ui.fluid.icons.Computer
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.DriveFileMove
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Folder
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -47,17 +57,15 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.core.export.ExportScope
 import dev.pampa.pampanotes.ui.export.ExportSheet
 import dev.pampa.pampanotes.core.db.FolderRow
 import dev.pampa.pampanotes.core.db.NoteRow
 import dev.pampa.pampanotes.ui.common.FolderEditorSheet
 import dev.pampa.pampanotes.ui.common.Formats
-import dev.pampa.pampanotes.ui.common.FolderIcon
 import dev.pampa.pampanotes.ui.common.ReportSubject
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.ui.common.asSubject
-import dev.pampa.pampanotes.ui.common.ambientMotifOf
 import dev.pampa.pampanotes.ui.common.ambientToneOf
 import dev.pampa.pampanotes.ui.common.folderIconOf
 import dev.pampa.pampanotes.ui.common.toneFromName
@@ -136,29 +144,33 @@ private fun FolderScreen(
   var creatingFolder by remember { mutableStateOf(false) }
   var cloudSettings by remember { mutableStateOf(false) }
   val cloudSettingsLabel = stringResource(R.string.cloud_folder_title)
-  if (cloudSettings) state.folder?.let { folder ->
-    dev.pampa.pampanotes.ui.cloudcost.FolderCloudSheet(folder.id, onDismiss = { cloudSettings = false })
+  if (rememberOnceOpened(cloudSettings && state.folder != null)) {
+    dev.pampa.pampanotes.ui.cloudcost.FolderCloudSheet(
+      folderId = state.folder?.id,
+      visible = cloudSettings && state.folder != null,
+      onDismiss = { cloudSettings = false },
+    )
   }
   // «Sposta in Registrazioni» / «Sposta fra le materie»: il valore e' la sezione di arrivo.
   var movingSection by remember { mutableStateOf<Boolean?>(null) }
   // La selezione delle note: la barra in alto diventa quella della selezione, le sottocartelle e
   // la ricerca spariscono, ogni nota e' una riga con il suo segno. Indietro la chiude.
   val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
   val selecting = selection.active
-  val selected = selection.ids
-  var confirmingDeleteMany by remember { mutableStateOf(false) }
+  val visibleNoteIds = remember(state.visibleNotes) { state.visibleNotes.map { it.note.id } }
+  val selected = selection.idsIn(visibleNoteIds)
+  var pendingDeleteSelection by remember { mutableStateOf<Set<String>?>(null) }
   var movingMany by remember { mutableStateOf(false) }
   // La cartella di arrivo, quando e' dell'altra sezione: si conferma prima di spostare.
   var movingAcross by remember { mutableStateOf<String?>(null) }
-  var exportingMany by remember { mutableStateOf(false) }
+  var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
+  var exitSelectionAfterExport by remember { mutableStateOf(false) }
   val exitSelection: () -> Unit = selection::exit
   var creatingNote by remember { mutableStateOf(false) }
   var renaming by remember { mutableStateOf<FolderRow?>(null) }
   var pendingFolderDelete by remember { mutableStateOf<FolderRow?>(null) }
   var pendingNoteDelete by remember { mutableStateOf<NoteRow?>(null) }
-  var exporting by remember { mutableStateOf(false) }
-  // Una riga tenuta premuta: la sottocartella o la nota da dare all'assistente.
-  var exportingScope by remember { mutableStateOf<ExportScope?>(null) }
   val computerOnly = rememberComputerOnly()
   // Tirando giu' l'elenco si sincronizza (vedi PullToSync); con la selezione aperta no.
   val pull = rememberPullToSync()
@@ -181,7 +193,6 @@ private fun FolderScreen(
   val toSchoolLabel = stringResource(R.string.recordings_move_out)
 
   val folderTone = toneFromName(state.folder?.tone)
-  val folderIcon = FolderIcon.fromKey(state.folder?.icon)
   // Entrando in Storia l'app diventa del colore di Storia. Una cartella di Registrazioni non e' una
   // materia: la schermata resta dell'accento dell'app, come la sua scheda.
   ReportSubject(state.folder?.takeUnless { state.personal }?.asSubject())
@@ -189,53 +200,119 @@ private fun FolderScreen(
   val selectedRows = state.notes.filter { it.note.id in selected }
   // Quelle che un altro dispositivo sta gia' trascrivendo non contano: «Trascrivi» le salterebbe.
   val anyPending = selectedRows.any { state.toTranscribe(it) > 0 }
+  val selectionComputerToggle = if (selecting) computerOnly.selectionToggle(selected, state.folder?.id, afterClick = exitSelection) else null
+  val folderComputerAction = state.folder?.let { computerOnly.folderAction(it.id, it.name) }
 
   FluidScreen(
-    title = if (selecting) selectionTitle(selection) else state.folder?.name ?: stringResource(R.string.folder_loading),
+    title = state.folder?.name ?: stringResource(R.string.folder_loading),
     subtitle = if (selecting) null else state.path.dropLast(1).joinToString(" / ") { it.name }.takeIf { it.isNotEmpty() },
-    onBack = if (selecting) exitSelection else onBack,
+    onBack = onBack,
     // Il fondale prende il colore della cartella: la pagina e la sua tessera si somigliano.
-    ambient = FluidAmbient(tone = ambientToneOf(folderTone), motif = ambientMotifOf(folderIcon)),
+    ambient = FluidAmbient(tone = ambientToneOf(folderTone)),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
-    actions = {
+    toolbar = {
       if (selecting) {
-        if (anyPending) {
-          FluidBarAction(icon = Icons.Rounded.Mic, contentDescription = transcribeLabel, onClick = { onTranscribePending(selected); exitSelection() })
-        }
-        FluidBarAction(icon = Icons.Rounded.DriveFileMove, contentDescription = moveLabel, enabled = selected.isNotEmpty(), onClick = { movingMany = true })
-        FluidBarAction(icon = Icons.Rounded.Upload, contentDescription = exportLabel, enabled = selected.isNotEmpty(), onClick = { exportingMany = true })
-        computerOnly.selectionToggle(selected, state.folder?.id, afterClick = exitSelection).let { toggle ->
-          FluidBarAction(icon = Icons.Rounded.Computer, contentDescription = toggle.label, enabled = toggle.enabled, onClick = toggle.onClick)
-        }
-        FluidBarAction(icon = Icons.Rounded.Delete, contentDescription = deleteLabel, enabled = selected.isNotEmpty(), onClick = { confirmingDeleteMany = true })
-      } else {
-        FluidBarAction(
-          icon = Icons.Rounded.Add,
-          contentDescription = newNoteLabel,
-          onClick = { creatingNote = true },
-        )
-        // Il resto sta nei tre pallini, che si aprono al tocco: tenere premuto il «+» per trovare
-        // «Seleziona» o «Esporta» era un menu che nessuno scopriva.
-        OverflowMenuButton(
-          actions = {
-            buildList {
-              add(FluidContextAction(label = importLabel) { onImport() })
-              add(FluidContextAction(label = newSubfolderLabel) { creatingFolder = true })
-              if (state.notes.isNotEmpty()) add(FluidContextAction(label = selectLabel) { selection.start() })
-              add(FluidContextAction(label = exportLabel) { exporting = true })
+        selection(
+          state = selection.engineState,
+          count = selected.size,
+          onSelectAll = if (visibleNoteIds.isNotEmpty()) ({ selection.selectAll(visibleNoteIds) }) else null,
+          onDone = exitSelection,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          if (anyPending) {
+            button(
+              id = "transcribe",
+              icon = FluidIcons.Mic,
+              label = transcribeLabel,
+              caption = transcribeLabel,
+              onClick = { onTranscribePending(selected); exitSelection() },
+            )
+          }
+          button(
+            id = "move",
+            icon = FluidIcons.DriveFileMove,
+            label = moveLabel,
+            caption = moveLabel,
+            enabled = selected.isNotEmpty(),
+            onClick = { movingMany = true },
+          )
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            caption = exportLabel,
+            enabled = selected.isNotEmpty(),
+            onClick = {
               state.folder?.let { folder ->
-                add(FluidContextAction(label = cloudSettingsLabel) { cloudSettings = true })
-                add(computerOnly.folderAction(folder.id, folder.name))
-                if (state.canChangeSection) {
-                  add(FluidContextAction(label = if (state.personal) toSchoolLabel else toRecordingsLabel) { movingSection = !state.personal })
-                }
-                add(FluidContextAction(label = editFolderLabel) { renaming = FolderRow(folder, 0, 0) })
-                add(FluidContextAction(label = deleteFolderLabel, destructive = true) { pendingFolderDelete = FolderRow(folder, 0, 0) })
+                exitSelectionAfterExport = true
+                activeExportScope = ExportScope.Notes(selected.toList(), folder.name)
               }
+            },
+          )
+          selectionComputerToggle?.let { toggle ->
+            button(
+              id = "computer-only",
+              icon = FluidIcons.Computer,
+              label = toggle.label,
+              enabled = toggle.enabled,
+              onClick = toggle.onClick,
+            )
+          }
+          button(
+            id = "delete",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            caption = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            placement = FluidToolbarPlacement.BottomBar,
+            enabled = selected.isNotEmpty(),
+            onClick = { pendingDeleteSelection = selected.toSet() },
+          )
+        }
+      } else {
+        button(id = "new-note", icon = FluidIcons.Add, label = newNoteLabel, onClick = { creatingNote = true })
+        overflow {
+          button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+          button(id = "new-subfolder", icon = FluidIcons.Folder, label = newSubfolderLabel, onClick = { creatingFolder = true })
+          if (state.notes.isNotEmpty()) {
+            button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
+          }
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            onClick = {
+              state.folder?.let { folder ->
+                exitSelectionAfterExport = false
+                activeExportScope = ExportScope.Folder(folder.id)
+              }
+            },
+          )
+          state.folder?.let { folder ->
+            button(id = "cloud-settings", icon = FluidIcons.Cloud, label = cloudSettingsLabel, onClick = { cloudSettings = true })
+            folderComputerAction?.let { action ->
+              button(id = "computer-only", icon = FluidIcons.Computer, label = action.label, enabled = action.enabled, onClick = action.onClick)
             }
-          },
-        )
+            if (state.canChangeSection) {
+              button(
+                id = "move-section",
+                icon = FluidIcons.SwapHoriz,
+                label = if (state.personal) toSchoolLabel else toRecordingsLabel,
+                onClick = { movingSection = !state.personal },
+              )
+            }
+            button(id = "edit-folder", icon = FluidIcons.Edit, label = editFolderLabel, onClick = { renaming = FolderRow(folder, 0, 0) })
+            button(
+              id = "delete-folder",
+              icon = FluidIcons.Delete,
+              label = deleteFolderLabel,
+              role = FluidButtonRole.Destructive,
+              onClick = { pendingFolderDelete = FolderRow(folder, 0, 0) },
+            )
+          }
+        }
       }
     },
   ) {
@@ -285,7 +362,10 @@ private fun FolderScreen(
               contextActions = {
                 listOf(
                   FluidContextAction(label = renameLabel) { renaming = row },
-                  FluidContextAction(label = exportLabel) { exportingScope = ExportScope.Folder(row.folder.id) },
+                  FluidContextAction(label = exportLabel) {
+                    exitSelectionAfterExport = false
+                    activeExportScope = ExportScope.Folder(row.folder.id)
+                  },
                   computerOnly.folderAction(row.folder.id, row.folder.name),
                   FluidContextAction(label = deleteLabel, destructive = true) { pendingFolderDelete = row },
                 )
@@ -318,7 +398,10 @@ private fun FolderScreen(
                     onTogglePinned(row.note.id, !row.note.pinned)
                   },
                   FluidContextAction(label = selectLabel) { selection.start(row.note.id) },
-                  FluidContextAction(label = exportLabel) { exportingScope = ExportScope.Note(row.note.id) },
+                  FluidContextAction(label = exportLabel) {
+                    exitSelectionAfterExport = false
+                    activeExportScope = ExportScope.Note(row.note.id)
+                  },
                   computerOnly.noteAction(row.note.id, row.note.folderId, row.note.title),
                   FluidContextAction(label = deleteLabel, destructive = true) { pendingNoteDelete = row },
                 )
@@ -337,18 +420,20 @@ private fun FolderScreen(
         )
       }
       item {
-        FluidChip(
-          label = stringResource(R.string.folder_new_note),
-          selected = false,
+        FluidButton(
+          text = stringResource(R.string.folder_new_note),
           onClick = { creatingNote = true },
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
         )
       }
       item {
-        FluidChip(
-          label = importLabel,
-          selected = false,
+        FluidButton(
+          text = importLabel,
           onClick = onImport,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
         )
       }
@@ -367,20 +452,19 @@ private fun FolderScreen(
     )
   }
 
-  if (creatingFolder) {
-    FolderEditorSheet(
-      title = stringResource(R.string.folder_new_subfolder),
-      initialName = "",
-      initialTone = null,
-      initialIcon = null,
-      placeholder = if (state.personal) stringResource(R.string.recordings_folder_placeholder) else null,
-      onDismiss = { creatingFolder = false },
-      onConfirm = { name, tone, icon ->
-        onCreateSubfolder(name, tone, icon)
-        creatingFolder = false
-      },
-    )
-  }
+  FolderEditorSheet(
+    title = stringResource(R.string.folder_new_subfolder),
+    initialName = "",
+    initialTone = null,
+    initialIcon = null,
+    visible = creatingFolder,
+    placeholder = if (state.personal) stringResource(R.string.recordings_folder_placeholder) else null,
+    onDismiss = { creatingFolder = false },
+    onConfirm = { name, tone, icon ->
+      onCreateSubfolder(name, tone, icon)
+      creatingFolder = false
+    },
+  )
 
   if (creatingNote) {
     // Una nota non ha colore ne' icona: chiede solo il nome, e un avviso con un campo basta.
@@ -397,41 +481,38 @@ private fun FolderScreen(
     )
   }
 
-  state.folder?.let { folder ->
-    if (exporting) ExportSheet(scope = ExportScope.Folder(folder.id), onDismiss = { exporting = false })
-    exportingScope?.let { ExportSheet(scope = it, onDismiss = { exportingScope = null }) }
-    if (exportingMany) {
-      ExportSheet(
-        scope = ExportScope.Notes(selected.toList(), folder.name),
-        onDismiss = {
-          exportingMany = false
-          exitSelection()
-        },
-      )
-    }
-  }
-
-  if (movingMany) {
-    val personalIds = remember(state.allFolders) { PersonalScope.folderIds(state.allFolders) }
-    FolderPickerSheet(
-      title = moveLabel,
-      folders = state.allFolders,
-      excludeId = state.folder?.id,
-      personalFolderIds = personalIds,
-      onDismiss = { movingMany = false },
-      onPick = { target ->
-        movingMany = false
-        // Da una sezione all'altra si chiede, come per una cartella: le note escono dalla home (o ci
-        // tornano) e i loro file cambiano posto.
-        if ((target in personalIds) != state.personal) {
-          movingAcross = target
-        } else {
-          onMoveNotes(selected, target)
-          exitSelection()
-        }
+  if (rememberOnceOpened(activeExportScope != null)) {
+    ExportSheet(
+      scope = activeExportScope,
+      onDismiss = {
+        val shouldExit = exitSelectionAfterExport
+        activeExportScope = null
+        exitSelectionAfterExport = false
+        if (shouldExit) exitSelection()
       },
     )
   }
+
+  val personalIds = remember(state.allFolders) { PersonalScope.folderIds(state.allFolders) }
+  FolderPickerSheet(
+    title = moveLabel,
+    folders = state.allFolders,
+    excludeId = state.folder?.id,
+    visible = movingMany,
+    personalFolderIds = personalIds,
+    onDismiss = { movingMany = false },
+    onPick = { target ->
+      movingMany = false
+      // Da una sezione all'altra si chiede, come per una cartella: le note escono dalla home (o ci
+      // tornano) e i loro file cambiano posto.
+      if ((target in personalIds) != state.personal) {
+        movingAcross = target
+      } else {
+        onMoveNotes(selected, target)
+        exitSelection()
+      }
+    },
+  )
 
   movingAcross?.let { target ->
     SectionMoveAlert(
@@ -447,30 +528,31 @@ private fun FolderScreen(
     )
   }
 
-  if (confirmingDeleteMany) {
+  pendingDeleteSelection?.let { ids ->
     ConfirmDeleteNotes(
-      count = selected.size,
+      count = ids.size,
       onConfirm = {
-        onDeleteNotes(selected)
+        onDeleteNotes(ids)
         exitSelection()
       },
-      onDismiss = { confirmingDeleteMany = false },
+      onDismiss = { pendingDeleteSelection = null },
     )
   }
 
-  renaming?.let { row ->
-    FolderEditorSheet(
-      title = renameLabel,
-      initialName = row.folder.name,
-      initialTone = row.folder.tone,
-      initialIcon = row.folder.icon,
-      onDismiss = { renaming = null },
-      onConfirm = { name, tone, icon ->
-        onUpdateFolder(row.folder.id, name, tone, icon)
-        renaming = null
-      },
-    )
-  }
+  var lastRenaming by remember { mutableStateOf(renaming) }
+  if (renaming != null) lastRenaming = renaming
+  FolderEditorSheet(
+    title = renameLabel,
+    initialName = lastRenaming?.folder?.name.orEmpty(),
+    initialTone = lastRenaming?.folder?.tone,
+    initialIcon = lastRenaming?.folder?.icon,
+    visible = renaming != null,
+    onDismiss = { renaming = null },
+    onConfirm = { name, tone, icon ->
+      lastRenaming?.let { row -> onUpdateFolder(row.folder.id, name, tone, icon) }
+      renaming = null
+    },
+  )
 
   pendingFolderDelete?.let { row ->
     FluidAlert(

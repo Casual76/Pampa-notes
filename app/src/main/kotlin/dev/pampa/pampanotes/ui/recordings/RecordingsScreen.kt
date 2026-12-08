@@ -1,13 +1,6 @@
 package dev.pampa.pampanotes.ui.recordings
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,17 +15,34 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.Computer
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.Description
+import dev.antigravity.fluidengine.ui.fluid.icons.DriveFileMove
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Folder
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
+import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
+import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
@@ -45,7 +55,6 @@ import dev.pampa.pampanotes.ui.common.ComputerOnlyConfirmAlert
 import dev.pampa.pampanotes.core.stats.StatsFormat
 import dev.pampa.pampanotes.ui.common.FolderEditorSheet
 import dev.pampa.pampanotes.ui.common.Formats
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.ui.common.folderIconOf
 import dev.pampa.pampanotes.ui.common.jobBadgeLabel
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
@@ -53,16 +62,15 @@ import dev.pampa.pampanotes.ui.common.toneFromName
 import dev.pampa.pampanotes.ui.export.ExportSheet
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.rememberSelection
-import dev.pampa.pampanotes.ui.common.selectionTitle
-import androidx.compose.material.icons.rounded.Delete
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.ui.folder.SectionMoveAlert
 
-import androidx.compose.material.icons.rounded.DriveFileMove
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassGroups
 import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.ui.common.FolderPickerSheet
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 
 /** The same session-first library at the root and inside an optional personal folder. */
 @Composable
@@ -85,8 +93,16 @@ fun RecordingsRoute(
   var moving by remember { mutableStateOf(false) }
   var moveTarget by remember { mutableStateOf<String?>(null) }
   val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
   val selecting = selection.active
-  val selected = RecordingCatalog.selected(selection.ids, state.recordings.map { it.id })
+  val visible = remember(state.recordings, state.query) {
+    state.recordings.filter {
+      state.query.isBlank() || it.session.session.title.contains(state.query, true) ||
+        it.note.title.contains(state.query, true) || it.session.session.date.contains(state.query, true)
+    }
+  }
+  val visibleRecordingIds = remember(visible) { visible.map { it.id } }
+  val selected = RecordingCatalog.selected(selection.idsIn(visibleRecordingIds), visibleRecordingIds)
   val pull = rememberPullToSync()
   val computerOnly = rememberComputerOnly()
   val newFolderLabel = stringResource(R.string.rv2_new_folder)
@@ -102,52 +118,109 @@ fun RecordingsRoute(
   val keepHereLabel = stringResource(R.string.recordings_keep_here)
   val computerOnlyLabel = stringResource(R.string.recordings_computer_only)
   val selectLabel = stringResource(R.string.action_select)
-  val anyPending = state.recordings.any { it.id in selected && it.worthTranscribing > 0 && it.job == null }
+  val anyPending = visible.any { it.id in selected && it.worthTranscribing > 0 && it.job == null }
   val importAction = { viewModel.prepareImport(defaultFolderName, onImportInto) }
-  val visible = state.recordings.filter {
-    state.query.isBlank() || it.session.session.title.contains(state.query, true) ||
-      it.note.title.contains(state.query, true) || it.session.session.date.contains(state.query, true)
-  }
   val materials = state.materials.filter { state.query.isBlank() || it.note.title.contains(state.query, true) || it.note.body.contains(state.query, true) }
 
+  val folderComputerAction = state.folder?.let { computerOnly.folderAction(it.id, it.name) }
+
   FluidScreen(
-    title = if (selecting) selectionTitle(selection) else state.folder?.name ?: stringResource(R.string.recordings_title),
+    title = state.folder?.name ?: stringResource(R.string.recordings_title),
     subtitle = if (selecting) null else stringResource(R.string.rv2_subtitle),
-    onBack = if (selecting) selection::exit else onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.Secondary, motif = FluidHeroMotif.Ripples),
+    onBack = onBack,
+    ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
-    actions = {
+    toolbar = {
       if (selecting) {
-        FluidBarAction(icon = Icons.Rounded.IosShare, contentDescription = exportLabel, enabled = selected.isNotEmpty(), onClick = {
-          exporting = ExportScope.Sessions(selected.toList(), defaultFolderName)
-          selection.exit()
-        })
-        if (anyPending) FluidBarAction(icon = Icons.Rounded.Mic, contentDescription = transcribeLabel, onClick = {
-          viewModel.askTranscribe(selected)
-          selection.exit()
-        })
-        FluidBarAction(icon = Icons.Rounded.DriveFileMove, contentDescription = moveLabel, enabled = selected.isNotEmpty(), onClick = { moving = true })
-        FluidBarAction(icon = Icons.Rounded.Delete, contentDescription = deleteLabel, enabled = selected.isNotEmpty(), onClick = { deleting = selected })
+        selection(
+          state = selection.engineState,
+          count = selected.size,
+          onSelectAll = if (visibleRecordingIds.isNotEmpty()) ({ selection.selectAll(visibleRecordingIds) }) else null,
+          onDone = selection::exit,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          button(
+            id = "export",
+            icon = FluidIcons.IosShare,
+            label = exportLabel,
+            caption = exportLabel,
+            enabled = selected.isNotEmpty(),
+            onClick = {
+              exporting = ExportScope.Sessions(selected.toList(), defaultFolderName)
+              selection.exit()
+            },
+          )
+          if (anyPending) {
+            button(
+              id = "transcribe",
+              icon = FluidIcons.Mic,
+              label = transcribeLabel,
+              caption = transcribeLabel,
+              onClick = {
+                viewModel.askTranscribe(selected)
+                selection.exit()
+              },
+            )
+          }
+          button(
+            id = "move",
+            icon = FluidIcons.DriveFileMove,
+            label = moveLabel,
+            caption = moveLabel,
+            enabled = selected.isNotEmpty(),
+            onClick = { moving = true },
+          )
+          button(
+            id = "delete",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            caption = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            placement = FluidToolbarPlacement.BottomBar,
+            enabled = selected.isNotEmpty(),
+            onClick = { deleting = selected },
+          )
+        }
       } else {
-        FluidBarAction(icon = Icons.Rounded.Add, contentDescription = importLabel, onClick = importAction)
-        OverflowMenuButton(actions = {
-          buildList {
-            add(FluidContextAction(label = newFolderLabel) { editing = RecordingsFolderEdit.New })
-            if (state.recordings.isNotEmpty()) add(FluidContextAction(label = selectLabel) { selection.start() })
-            state.folder?.let { folder ->
-              add(FluidContextAction(label = editLabel) { editing = RecordingsFolderEdit.Existing(FolderRow(folder, 0, 0)) })
-              add(FluidContextAction(label = exportLabel) { exporting = ExportScope.Folder(folder.id) })
-              add(computerOnly.folderAction(folder.id, folder.name))
-              if (folder.parentId == null) add(FluidContextAction(label = toSchoolLabel) { movingOut = FolderRow(folder, 0, 0) })
-              add(FluidContextAction(label = deleteLabel, destructive = true) { pendingFolderDelete = FolderRow(folder, 0, 0) })
+        button(id = "import", icon = FluidIcons.Add, label = importLabel, onClick = importAction)
+        overflow {
+          button(id = "new-folder", icon = FluidIcons.Folder, label = newFolderLabel, onClick = { editing = RecordingsFolderEdit.New })
+          if (state.recordings.isNotEmpty()) {
+            button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
+          }
+          state.folder?.let { folder ->
+            button(id = "edit", icon = FluidIcons.Edit, label = editLabel, onClick = { editing = RecordingsFolderEdit.Existing(FolderRow(folder, 0, 0)) })
+            button(id = "export", icon = FluidIcons.IosShare, label = exportLabel, onClick = { exporting = ExportScope.Folder(folder.id) })
+            folderComputerAction?.let { action ->
+              button(id = "computer-only", icon = FluidIcons.Computer, label = action.label, enabled = action.enabled, onClick = action.onClick)
             }
-            if (state.folder == null && !state.mirror) {
-              if (state.keepHere) add(FluidContextAction(label = computerOnlyLabel, enabled = state.hasComputer) { viewModel.askComputerOnly() })
-              else add(FluidContextAction(label = keepHereLabel) { viewModel.keepHere() })
+            if (folder.parentId == null) {
+              button(id = "move-out", icon = FluidIcons.SwapHoriz, label = toSchoolLabel, onClick = { movingOut = FolderRow(folder, 0, 0) })
+            }
+            button(
+              id = "delete-folder",
+              icon = FluidIcons.Delete,
+              label = deleteLabel,
+              role = FluidButtonRole.Destructive,
+              onClick = { pendingFolderDelete = FolderRow(folder, 0, 0) },
+            )
+          }
+          if (state.folder == null && !state.mirror) {
+            if (state.keepHere) {
+              button(
+                id = "computer-only-root",
+                icon = FluidIcons.Computer,
+                label = computerOnlyLabel,
+                enabled = state.hasComputer,
+                onClick = viewModel::askComputerOnly,
+              )
+            } else {
+              button(id = "keep-here", icon = FluidIcons.PhoneAndroid, label = keepHereLabel, onClick = viewModel::keepHere)
             }
           }
-        })
+        }
       }
     },
   ) {
@@ -166,7 +239,7 @@ fun RecordingsRoute(
           tone = if (checked) FluidTone.Primary else FluidTone.Neutral,
           leading = {
             if (selecting) SelectionMark(checked)
-            else Icon(imageVector = if (item.session.parts.isEmpty()) Icons.Rounded.Description else Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.rv2_open_recording))
+            else Icon(imageVector = if (item.session.parts.isEmpty()) FluidIcons.Description else FluidIcons.Filled.PlayArrow, contentDescription = stringResource(R.string.rv2_open_recording))
           },
           onClick = { if (selecting) selection.toggle(item.id) else onListenSession(item.id) },
           contextActions = if (selecting) null else ({
@@ -186,7 +259,7 @@ fun RecordingsRoute(
     }
     if (!selecting && state.canTranscribeAll) item(key = "transcribe-all") {
       FluidButton(text = stringResource(R.string.home_todo_transcribe_all), onClick = viewModel::askTranscribeAll,
-        style = FluidButtonStyle.Tinted, fillWidth = true, leading = { Icon(Icons.Rounded.Mic, contentDescription = null) })
+        style = FluidButtonStyle.Tinted, fillWidth = true, leading = { Icon(FluidIcons.Mic, contentDescription = null) })
     }
     if (!selecting && materials.isNotEmpty()) {
       item(key = "material-header") { FluidSectionHeader(title = stringResource(R.string.rv2_materials)) }
@@ -194,7 +267,7 @@ fun RecordingsRoute(
         FluidListRow(
           title = row.note.title,
           subtitle = stringResource(R.string.rv2_material_detail),
-          leading = { Icon(Icons.Rounded.Description, contentDescription = null) },
+          leading = { Icon(FluidIcons.Description, contentDescription = null) },
           onClick = { onOpenNote(row.note.id) },
         )
       }
@@ -267,17 +340,25 @@ fun RecordingsRoute(
     ComputerOnlyConfirmAlert(title = stringResource(R.string.computer_only_confirm_title, stringResource(R.string.recordings_title)),
       preview = preview, onConfirm = viewModel::confirmComputerOnly, onDismiss = viewModel::dismissComputerOnly, confirmLabel = computerOnlyLabel)
   }
-  editing?.let { request ->
-    val existing = (request as? RecordingsFolderEdit.Existing)?.row?.folder
-    FolderEditorSheet(title = if (existing == null) newFolderLabel else editLabel,
-      initialName = existing?.name.orEmpty(), initialTone = existing?.tone, initialIcon = existing?.icon,
-      placeholder = stringResource(R.string.recordings_folder_placeholder), onDismiss = { editing = null },
-      onConfirm = { name, tone, icon ->
-        if (existing == null) viewModel.createFolder(name, tone, icon) else viewModel.updateFolder(existing.id, name, tone, icon)
-        editing = null
-      })
+  var lastEditing by remember { mutableStateOf(editing) }
+  if (editing != null) lastEditing = editing
+  val shownExisting = (lastEditing as? RecordingsFolderEdit.Existing)?.row?.folder
+  FolderEditorSheet(
+    title = if (shownExisting == null) newFolderLabel else editLabel,
+    initialName = shownExisting?.name.orEmpty(),
+    initialTone = shownExisting?.tone,
+    initialIcon = shownExisting?.icon,
+    visible = editing != null,
+    placeholder = stringResource(R.string.recordings_folder_placeholder),
+    onDismiss = { editing = null },
+    onConfirm = { name, tone, icon ->
+      if (shownExisting == null) viewModel.createFolder(name, tone, icon) else viewModel.updateFolder(shownExisting.id, name, tone, icon)
+      editing = null
+    },
+  )
+  if (rememberOnceOpened(exporting != null)) {
+    ExportSheet(scope = exporting, onDismiss = { exporting = null })
   }
-  exporting?.let { ExportSheet(scope = it, onDismiss = { exporting = null }) }
   deleting?.let { ids ->
     FluidAlert(onDismissRequest = { deleting = null }, title = stringResource(R.string.rv2_delete_title),
       message = pluralStringResource(R.plurals.rv2_delete_message, ids.size, ids.size),
@@ -288,9 +369,15 @@ fun RecordingsRoute(
         FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { deleting = null }),
       ))
   }
-  if (moving) FolderPickerSheet(title = moveLabel, folders = state.allFolders, excludeId = state.folder?.id,
-    personalFolderIds = PersonalScope.folderIds(state.allFolders), onDismiss = { moving = false },
-    onPick = { target -> moving = false; moveTarget = target })
+  FolderPickerSheet(
+    title = moveLabel,
+    folders = state.allFolders,
+    excludeId = state.folder?.id,
+    visible = moving,
+    personalFolderIds = PersonalScope.folderIds(state.allFolders),
+    onDismiss = { moving = false },
+    onPick = { target -> moving = false; moveTarget = target },
+  )
   moveTarget?.let { target ->
     RecordingMoveAlert(name = state.allFolders.firstOrNull { it.id == target }?.name.orEmpty(),
       toPersonal = PersonalScope.isPersonal(target, state.allFolders), count = selected.size,
@@ -346,7 +433,6 @@ private fun RecordingsHero(stats: RecordingsStats) {
   val transcription = stats.transcription
   FluidHero(
     tone = FluidHeroTone.Secondary,
-    motif = FluidHeroMotif.Ripples,
     eyebrow = stringResource(R.string.recordings_hero_eyebrow),
     value = Formats.durationShort(stats.recordedMs),
     title = stringResource(R.string.recordings_hero_title),
@@ -360,7 +446,7 @@ private fun RecordingsHero(stats: RecordingsStats) {
     } else {
       stringResource(R.string.recordings_hero_description_none)
     },
-    icon = Icons.Rounded.GraphicEq,
+    icon = FluidIcons.GraphicEq,
     metrics = buildList {
       if (transcription.transcribedMs > 0) {
         add(FluidHeroMetric(label = stringResource(R.string.recordings_metric_transcribed), value = Formats.durationShort(transcription.transcribedMs)))

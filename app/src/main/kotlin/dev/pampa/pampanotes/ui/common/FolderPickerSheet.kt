@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.ui.common
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -33,6 +34,7 @@ fun FolderPickerSheet(
   excludeId: String?,
   onDismiss: () -> Unit,
   onPick: (String) -> Unit,
+  visible: Boolean = true,
   personalFolderIds: Set<String> = emptySet(),
 ) {
   val rows = remember(folders, excludeId) {
@@ -50,16 +52,20 @@ fun FolderPickerSheet(
     folders.filter { it.id != excludeId }.map { it to pathOf(it) }.sortedBy { it.second.lowercase() }
   }
 
+  val openState = rememberUpdatedState(visible)
+
   FluidGlassModalPortal(
-    visible = true,
-    onDismissRequest = onDismiss,
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = title,
     footer = {
+      val interactive = openState.value
       PageActions {
         FluidButton(
           text = stringResource(R.string.action_cancel),
-          onClick = onDismiss,
+          onClick = { if (openState.value) onDismiss() },
+          enabled = interactive,
           style = FluidButtonStyle.Plain,
           fillWidth = true,
           modifier = Modifier.fillMaxWidth(),
@@ -67,6 +73,7 @@ fun FolderPickerSheet(
       }
     },
   ) {
+    val interactive = openState.value
     // Il portale a tutto schermo scorre gia' da solo: un corpo scorrevole dentro misura con
     // altezza infinita e crasha alla prima composizione (e' successo a ShareSheet, e qui).
     SheetBody(scrollable = false) {
@@ -74,10 +81,11 @@ fun FolderPickerSheet(
         FluidEmptyState(title = stringResource(R.string.folder_picker_empty), detail = "")
       } else {
         val (personal, school) = rows.partition { it.first.id in personalFolderIds }
-        if (school.isNotEmpty()) FolderPickerGroup(school, onPick)
+        val guardedPick: ((String) -> Unit)? = if (interactive) ({ id -> if (openState.value) onPick(id) }) else null
+        if (school.isNotEmpty()) FolderPickerGroup(school, guardedPick)
         if (personal.isNotEmpty()) {
           FluidSectionHeader(title = stringResource(R.string.tab_recordings))
-          FolderPickerGroup(personal, onPick)
+          FolderPickerGroup(personal, guardedPick)
         }
       }
     }
@@ -85,7 +93,7 @@ fun FolderPickerSheet(
 }
 
 @Composable
-private fun FolderPickerGroup(rows: List<Pair<FolderEntity, String>>, onPick: (String) -> Unit) {
+private fun FolderPickerGroup(rows: List<Pair<FolderEntity, String>>, onPick: ((String) -> Unit)?) {
   FluidListGroup {
     rows.forEachIndexed { index, (folder, path) ->
       if (index > 0) FluidListDivider()
@@ -94,7 +102,7 @@ private fun FolderPickerGroup(rows: List<Pair<FolderEntity, String>>, onPick: (S
         // Una cartella di primo livello ha il percorso uguale al nome: ripeterlo sotto non dice niente.
         subtitle = if (path == folder.name) stringResource(R.string.import_folder_root) else path,
         tone = toneFromName(folder.tone),
-        onClick = { onPick(folder.id) },
+        onClick = onPick?.let { pick -> { pick(folder.id) } },
       )
     }
   }

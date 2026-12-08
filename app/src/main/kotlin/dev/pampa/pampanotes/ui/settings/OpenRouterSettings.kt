@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
@@ -75,7 +76,8 @@ internal fun LazyListScope.openRouterSettings(
     item { FluidSectionHeader(title = stringResource(R.string.openrouter_model)) }
     item {
       FluidListGroup {
-        services.openRouterModels.forEach { model ->
+        services.openRouterModels.forEachIndexed { index, model ->
+          if (index > 0) FluidListDivider()
           FluidChoiceRow(
             title = model, selected = model == settings.openRouterTranscriptionModel,
             onSelect = { viewModel.setOpenRouterModel(model) },

@@ -6,14 +6,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.InstallDesktop
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,11 +21,16 @@ import androidx.compose.material3.Icon
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.QrCodeScanner
+import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -65,16 +67,21 @@ fun InstallCompanionRoute(
   // Il risultato di «Cerca» vale per la ricerca fatta qui: quello rimasto dalla pagina dei servizi
   // non deve comparire prima che si tocchi il tasto.
   var searched by remember { mutableStateOf(false) }
+  var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  FluidShareSheet(
+    item = sharingItem,
+    onDismissRequest = { sharingItem = null },
+  )
   FluidScreen(
     title = stringResource(R.string.install_title),
     onBack = onBack,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary, motif = FluidHeroMotif.Bars),
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
     installCompanionContent(
       settings = settings,
       check = if (searched) services.endpointCheck else CheckState.Idle,
-      onShare = { shareCompanionLink(context) },
-      onOpen = { openCompanionLink(context) },
+      onShare = { sharingItem = companionShareItem(context) },
+      onOpen = { openCompanionLink(context, onNoBrowser = { sharingItem = companionShareItem(context) }) },
       onSearch = {
         searched = true
         viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
@@ -109,21 +116,21 @@ internal fun LazyListScope.installCompanionContent(
       FluidListRow(
         title = stringResource(R.string.install_step_download),
         subtitle = stringResource(R.string.install_step_download_detail),
-        leading = { RowIcon(Icons.Rounded.Download, FluidTone.Primary) },
+        leading = { RowIcon(FluidIcons.Download, FluidTone.Primary) },
         leadingTile = false,
       )
       FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.install_step_install),
         subtitle = stringResource(R.string.install_step_install_detail),
-        leading = { RowIcon(Icons.Rounded.InstallDesktop, FluidTone.Primary) },
+        leading = { RowIcon(FluidIcons.SystemUpdateAlt, FluidTone.Primary) },
         leadingTile = false,
       )
       FluidListDivider()
       FluidListRow(
         title = stringResource(R.string.install_step_scan),
         subtitle = stringResource(R.string.install_step_scan_detail),
-        leading = { RowIcon(Icons.Rounded.QrCodeScanner, FluidTone.Primary) },
+        leading = { RowIcon(FluidIcons.QrCodeScanner, FluidTone.Primary) },
         leadingTile = false,
       )
     }
@@ -187,6 +194,13 @@ internal fun LazyListScope.installCompanionContent(
   }
 }
 
+/** L'oggetto da condividere con [FluidShareSheet] per mandare il link del companion al PC. */
+fun companionShareItem(context: Context): FluidShareItem = FluidShareItem.text(
+  text = context.getString(R.string.install_share_text, COMPANION_RELEASES_URL),
+  title = context.getString(R.string.install_share_subject),
+  subject = context.getString(R.string.install_share_subject),
+)
+
 /** Il link come testo, per mandarlo al PC: mail, chat, «Invia a me stesso». */
 fun shareCompanionLink(context: Context) {
   val text = context.getString(R.string.install_share_text, COMPANION_RELEASES_URL)
@@ -198,11 +212,11 @@ fun shareCompanionLink(context: Context) {
   context.startActivity(Intent.createChooser(send, context.getString(R.string.install_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-fun openCompanionLink(context: Context) {
+fun openCompanionLink(context: Context, onNoBrowser: (() -> Unit)? = null) {
   try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(COMPANION_RELEASES_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
   } catch (_: ActivityNotFoundException) {
     // Nessun browser: resta «Condividi», che almeno lo copia.
-    shareCompanionLink(context)
+    if (onNoBrowser != null) onNoBrowser() else shareCompanionLink(context)
   }
 }

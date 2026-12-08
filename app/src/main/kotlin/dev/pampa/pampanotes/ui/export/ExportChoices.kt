@@ -3,9 +3,6 @@ package dev.pampa.pampanotes.ui.export
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,8 +18,12 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -52,6 +53,7 @@ fun ExportChoices(
   onOptions: (ExportOptions) -> Unit,
   modifier: Modifier = Modifier,
   audioDurationMs: Long? = null,
+  enabled: Boolean = true,
 ) {
   var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -62,7 +64,8 @@ fun ExportChoices(
         title = ExportTarget.PAMPA.label(),
         subtitle = ExportTarget.PAMPA.detail(),
         selected = options.isPampa,
-        onSelect = { if (!options.isPampa) onOptions(options.withTarget(ExportTarget.PAMPA)) },
+        enabled = enabled,
+        onSelect = { if (enabled && !options.isPampa) onOptions(options.withTarget(ExportTarget.PAMPA)) },
       )
     }
     if (options.isPampa) {
@@ -79,7 +82,8 @@ fun ExportChoices(
           title = target.label(),
           subtitle = target.detail(),
           selected = !options.isPampa && options.target == target,
-          onSelect = { if (options.isPampa || options.target != target) onOptions(options.withTarget(target)) },
+          enabled = enabled,
+          onSelect = { if (enabled && (options.isPampa || options.target != target)) onOptions(options.withTarget(target)) },
         )
       }
     }
@@ -92,30 +96,38 @@ fun ExportChoices(
           meta = if (options.isCustomized) stringResource(R.string.export_customized) else null,
           badge = {
             Icon(
-              imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+              imageVector = if (expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           },
-          modifier = Modifier.fluidRowPressable(onClick = { expanded = !expanded }),
+          modifier = Modifier.fluidRowPressable(enabled = enabled, onClick = { if (enabled) expanded = !expanded }),
         )
       }
 
-      if (expanded) CustomizeBody(options = options, onOptions = onOptions, audioDurationMs = audioDurationMs)
+      if (expanded) CustomizeBody(options = options, onOptions = onOptions, audioDurationMs = audioDurationMs, enabled = enabled)
     }
   }
 }
 
 @Composable
-private fun CustomizeBody(options: ExportOptions, onOptions: (ExportOptions) -> Unit, audioDurationMs: Long?) {
-  FluidSectionFootnote(text = stringResource(R.string.export_transcript_label))
+private fun CustomizeBody(
+  options: ExportOptions,
+  onOptions: (ExportOptions) -> Unit,
+  audioDurationMs: Long?,
+  enabled: Boolean,
+) {
   val bestLabel = stringResource(R.string.export_transcript_best)
   val rawLabel = stringResource(R.string.export_transcript_raw)
-  FluidSegmentedControl(
-    options = listOf(TranscriptChoice.BEST, TranscriptChoice.RAW),
+  FluidSelect(
+    options = listOf(
+      FluidSelectOption(TranscriptChoice.BEST, bestLabel),
+      FluidSelectOption(TranscriptChoice.RAW, rawLabel),
+    ),
     selected = options.transcript,
-    onSelect = { onOptions(options.copy(transcript = it)) },
-    label = { if (it == TranscriptChoice.BEST) bestLabel else rawLabel },
+    onSelect = { if (enabled) onOptions(options.copy(transcript = it)) },
+    enabled = enabled,
+    label = stringResource(R.string.export_transcript_label),
     modifier = Modifier.fillMaxWidth(),
   )
   FluidSectionFootnote(
@@ -129,14 +141,16 @@ private fun CustomizeBody(options: ExportOptions, onOptions: (ExportOptions) -> 
       title = stringResource(R.string.export_timestamps),
       subtitle = stringResource(R.string.export_timestamps_detail),
       checked = options.timestamps,
-      onCheckedChange = { onOptions(options.copy(timestamps = it)) },
+      enabled = enabled,
+      onCheckedChange = { if (enabled) onOptions(options.copy(timestamps = it)) },
     )
     FluidListDivider()
     FluidToggleRow(
       title = stringResource(R.string.ec_option),
       subtitle = stringResource(R.string.ec_option_detail),
       checked = options.speechClock,
-      onCheckedChange = { onOptions(options.copy(speechClock = it)) },
+      enabled = enabled,
+      onCheckedChange = { if (enabled) onOptions(options.copy(speechClock = it)) },
     )
     // Regole e allegati contano solo nello ZIP: i file sciolti hanno le regole in instructions.md
     // sempre, e il testo da incollare in cima. Un interruttore che non cambia niente e' un
@@ -147,7 +161,8 @@ private fun CustomizeBody(options: ExportOptions, onOptions: (ExportOptions) -> 
         title = stringResource(R.string.export_skill),
         subtitle = stringResource(R.string.export_skill_effect),
         checked = options.includeSkill,
-        onCheckedChange = { onOptions(options.copy(includeSkill = it)) },
+        enabled = enabled,
+        onCheckedChange = { if (enabled) onOptions(options.copy(includeSkill = it)) },
       )
       FluidListDivider()
       FluidToggleRow(
@@ -158,14 +173,16 @@ private fun CustomizeBody(options: ExportOptions, onOptions: (ExportOptions) -> 
           stringResource(R.string.export_audio_effect)
         },
         checked = options.includeAudio,
-        onCheckedChange = { onOptions(options.copy(includeAudio = it)) },
+        enabled = enabled,
+        onCheckedChange = { if (enabled) onOptions(options.copy(includeAudio = it)) },
       )
       FluidListDivider()
       FluidToggleRow(
         title = stringResource(R.string.export_sources),
         subtitle = stringResource(R.string.export_sources_effect),
         checked = options.includeSources,
-        onCheckedChange = { onOptions(options.copy(includeSources = it)) },
+        enabled = enabled,
+        onCheckedChange = { if (enabled) onOptions(options.copy(includeSources = it)) },
       )
     }
   }
@@ -179,7 +196,8 @@ private fun CustomizeBody(options: ExportOptions, onOptions: (ExportOptions) -> 
   if (options.isCustomized) {
     FluidButton(
       text = stringResource(R.string.export_reset_to, options.target.label()),
-      onClick = { onOptions(options.target.defaults()) },
+      onClick = { if (enabled) onOptions(options.target.defaults()) },
+      enabled = enabled,
       style = FluidButtonStyle.Plain,
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),

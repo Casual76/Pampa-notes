@@ -1,20 +1,8 @@
 package dev.pampa.pampanotes.ui.common
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Biotech
-import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Functions
-import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SportsBasketball
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Work
@@ -22,10 +10,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidVividColors
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
+import dev.antigravity.fluidengine.ui.fluid.icons.AccountBalance
+import dev.antigravity.fluidengine.ui.fluid.icons.Calculate
+import dev.antigravity.fluidengine.ui.fluid.icons.Code
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Folder
+import dev.antigravity.fluidengine.ui.fluid.icons.Gavel
+import dev.antigravity.fluidengine.ui.fluid.icons.Language
+import dev.antigravity.fluidengine.ui.fluid.icons.MenuBook
+import dev.antigravity.fluidengine.ui.fluid.icons.MusicNote
+import dev.antigravity.fluidengine.ui.fluid.icons.Palette
+import dev.antigravity.fluidengine.ui.fluid.icons.Psychology
+import dev.antigravity.fluidengine.ui.fluid.icons.Public
+import dev.antigravity.fluidengine.ui.fluid.icons.Science
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 
@@ -40,21 +40,21 @@ import dev.pampa.pampanotes.R
  * prime in una scuola italiana.
  */
 enum class FolderIcon(val key: String, val icon: ImageVector) {
-  Folder("folder", Icons.Rounded.Folder),
-  Book("book", Icons.AutoMirrored.Rounded.MenuBook),
-  History("history", Icons.Rounded.AccountBalance),
-  Philosophy("philosophy", Icons.Rounded.Psychology),
+  Folder("folder", FluidIcons.Folder),
+  Book("book", FluidIcons.MenuBook),
+  History("history", FluidIcons.AccountBalance),
+  Philosophy("philosophy", FluidIcons.Psychology),
   Maths("maths", Icons.Rounded.Functions),
-  Calculate("calculate", Icons.Rounded.Calculate),
-  Science("science", Icons.Rounded.Science),
+  Calculate("calculate", FluidIcons.Calculate),
+  Science("science", FluidIcons.Science),
   Biology("biology", Icons.Rounded.Biotech),
-  Geography("geography", Icons.Rounded.Public),
-  Language("language", Icons.Rounded.Language),
-  Art("art", Icons.Rounded.Brush),
-  Music("music", Icons.Rounded.MusicNote),
+  Geography("geography", FluidIcons.Public),
+  Language("language", FluidIcons.Language),
+  Art("art", FluidIcons.Palette),
+  Music("music", FluidIcons.MusicNote),
   Theatre("theatre", Icons.Rounded.TheaterComedy),
-  Law("law", Icons.Rounded.Gavel),
-  Code("code", Icons.Rounded.Code),
+  Law("law", FluidIcons.Gavel),
+  Code("code", FluidIcons.Code),
   Sport("sport", Icons.Rounded.SportsBasketball),
   Work("work", Icons.Rounded.Work);
 
@@ -140,17 +140,6 @@ fun ambientToneOf(tone: FluidTone): FluidHeroTone = when (tone) {
   FluidTone.Warning -> FluidHeroTone.SecondaryToTertiary
   FluidTone.Danger -> FluidHeroTone.Alert
   FluidTone.Neutral -> FluidHeroTone.PrimaryToSecondary
-}
-
-/** Il motivo del fondale, scelto dall'icona: due cartelle vicine non si somigliano per caso. */
-fun ambientMotifOf(icon: FolderIcon): FluidHeroMotif = when (icon) {
-  FolderIcon.History, FolderIcon.Law -> FluidHeroMotif.Bars
-  FolderIcon.Philosophy, FolderIcon.Theatre -> FluidHeroMotif.Figures
-  FolderIcon.Maths, FolderIcon.Calculate, FolderIcon.Code -> FluidHeroMotif.Ticks
-  FolderIcon.Science, FolderIcon.Biology -> FluidHeroMotif.Dots
-  FolderIcon.Geography, FolderIcon.Music -> FluidHeroMotif.Ripples
-  FolderIcon.Book, FolderIcon.Language, FolderIcon.Art -> FluidHeroMotif.Cards
-  else -> FluidHeroMotif.Glow
 }
 
 /** Il nome dell'icona, per chi non la vede. */

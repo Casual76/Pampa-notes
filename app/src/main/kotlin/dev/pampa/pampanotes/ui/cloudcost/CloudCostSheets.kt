@@ -23,6 +23,7 @@ import dev.pampa.pampanotes.core.spending.*
 import dev.pampa.pampanotes.ui.common.PageActions
 import dev.pampa.pampanotes.ui.common.SheetBody
 import dev.pampa.pampanotes.ui.common.jobErrorText
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import java.math.BigDecimal
 import java.text.DateFormat
 import java.text.NumberFormat
@@ -35,11 +36,15 @@ fun CloudCostsEntry() {
   FluidListGroup {
     FluidListRow(title = stringResource(R.string.cloud_cost_title), subtitle = stringResource(R.string.cloud_cost_entry_detail), onClick = { open = true })
   }
-  if (open) CloudCostsSheet(onDismiss = { open = false })
+  if (rememberOnceOpened(open)) CloudCostsSheet(visible = open, onDismiss = { open = false })
 }
 
 @Composable
-fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hiltViewModel()) {
+fun CloudCostsSheet(
+  onDismiss: () -> Unit,
+  visible: Boolean = true,
+  viewModel: CloudCostsViewModel = hiltViewModel(),
+) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val data = state.data
   val saved = data?.settings ?: CloudCostSettings()
@@ -59,24 +64,41 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
   }
   val rateKey = "$provider/$model"
   var rate by remember(saved, rateKey) { mutableStateOf(saved.userRatesPerMinute[rateKey].orEmpty()) }
+  var wasVisible by remember { mutableStateOf(false) }
+  if (visible && !wasVisible) {
+    budgetOn = saved.budgetUsd != null
+    budget = saved.budgetUsd.orEmpty()
+    period = saved.period
+    jobOn = saved.perJobUsd != null
+    jobLimit = saved.perJobUsd.orEmpty()
+    unknown = saved.unknownAction
+    rate = saved.userRatesPerMinute[rateKey].orEmpty()
+    advanced = false
+    reset = false
+  }
+  wasVisible = visible
   val budgetValid = !budgetOn || Usd.parseInput(budget) != null
   val jobValid = !jobOn || Usd.parseInput(jobLimit) != null
   val rateValid = unknown != UnknownCostAction.USER_RATE || Usd.parseInput(rate) != null
   val uri = LocalUriHandler.current
+  val openState = rememberUpdatedState(visible)
 
-  FluidGlassModalPortal(visible = true, onDismissRequest = onDismiss,
+  FluidGlassModalPortal(visible = visible, onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen, paneTitle = stringResource(R.string.cloud_cost_title),
     footer = {
+      val interactive = openState.value
       PageActions {
         FluidButton(text = stringResource(R.string.cloud_cost_save), fillWidth = true,
-          enabled = data != null && budgetValid && jobValid && rateValid && !state.saving, loading = state.saving,
+          enabled = interactive && data != null && budgetValid && jobValid && rateValid && !state.saving, loading = state.saving,
           onClick = {
+            if (!openState.value) return@FluidButton
             val rates = if (unknown == UnknownCostAction.USER_RATE) saved.userRatesPerMinute + (rateKey to Usd.parseInput(rate)!!) else saved.userRatesPerMinute
             viewModel.save(saved.copy(budgetUsd = if (budgetOn) Usd.parseInput(budget) else null, period = period,
               perJobUsd = if (jobOn) Usd.parseInput(jobLimit) else null, unknownAction = unknown, userRatesPerMinute = rates), onDismiss)
           })
       }
     }) {
+    val interactive = openState.value
     SheetBody(scrollable = false) {
       FluidSectionFootnote(text = stringResource(R.string.cloud_cost_scope))
       state.error?.let { FluidInlineMessage(message = jobErrorText(it, null, "openrouter"), tone = FluidTone.Danger) }
@@ -97,15 +119,16 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
         FluidSectionFootnote(text = stringResource(R.string.cloud_cost_pending_detail))
         FluidSectionHeader(title = stringResource(R.string.cloud_cost_budget))
         FluidListGroup {
-          FluidToggleRow(title = stringResource(R.string.cloud_cost_budget_enabled), checked = budgetOn, onCheckedChange = { budgetOn = it })
+          FluidToggleRow(title = stringResource(R.string.cloud_cost_budget_enabled), checked = budgetOn,
+            onCheckedChange = { if (openState.value) budgetOn = it }, enabled = interactive)
         }
         if (budgetOn) {
-          UsdField(budget, { budget = it }, R.string.cloud_cost_budget_amount, budgetValid)
+          UsdField(budget, { if (openState.value) budget = it }, R.string.cloud_cost_budget_amount, budgetValid, enabled = interactive)
           FluidListGroup {
             BudgetPeriod.entries.forEachIndexed { index, choice ->
               if (index > 0) FluidListDivider()
               FluidChoiceRow(title = stringResource(if (choice == BudgetPeriod.DAILY) R.string.cloud_cost_daily else R.string.cloud_cost_monthly),
-                selected = period == choice, onSelect = { period = choice })
+                selected = period == choice, onSelect = { if (openState.value) period = choice }, enabled = interactive)
             }
           }
           FluidSectionFootnote(text = stringResource(R.string.cloud_cost_zone, saved.zoneId))
@@ -120,8 +143,8 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
         Text(openRouterModel.ifBlank { stringResource(R.string.cloud_cost_model_unselected) }, style = MaterialTheme.typography.titleMedium)
         PriceSummary(data.prices[openRouterModel])
         FluidSectionFootnote(text = stringResource(R.string.cr2_refresh_openrouter))
-        FluidButton(text = stringResource(R.string.cloud_cost_refresh), onClick = { viewModel.refresh(openRouterModel) },
-          loading = state.refreshing, enabled = !state.refreshing, style = FluidButtonStyle.Tinted, fillWidth = true)
+        FluidButton(text = stringResource(R.string.cloud_cost_refresh), onClick = { if (openState.value) viewModel.refresh(openRouterModel) },
+          loading = state.refreshing, enabled = interactive && !state.refreshing, style = FluidButtonStyle.Tinted, fillWidth = true)
         FluidSectionHeader(title = stringResource(R.string.cloud_cost_key))
         val quota = state.quota
         if (quota == null) FluidSectionFootnote(text = stringResource(R.string.cloud_cost_key_unavailable)) else {
@@ -150,15 +173,17 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
           }
           FluidSectionFootnote(text = stringResource(R.string.cloud_cost_updated, dateTime(quota.fetchedAt)))
         }
-        FluidButton(text = stringResource(R.string.cloud_cost_key_manage), onClick = { uri.openUri("https://openrouter.ai/settings/keys") },
-          style = FluidButtonStyle.Plain, fillWidth = true)
+        FluidButton(text = stringResource(R.string.cloud_cost_key_manage), onClick = { if (openState.value) uri.openUri("https://openrouter.ai/settings/keys") },
+          enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
         FluidSectionFootnote(text = stringResource(R.string.cloud_cost_limits_detail))
-        FluidButton(text = stringResource(R.string.cloud_cost_advanced), onClick = { advanced = !advanced }, style = FluidButtonStyle.Plain, fillWidth = true)
+        FluidButton(text = stringResource(R.string.cloud_cost_advanced), onClick = { if (openState.value) advanced = !advanced },
+          enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
         if (advanced) {
           FluidListGroup {
-            FluidToggleRow(title = stringResource(R.string.cloud_cost_job_enabled), checked = jobOn, onCheckedChange = { jobOn = it })
+            FluidToggleRow(title = stringResource(R.string.cloud_cost_job_enabled), checked = jobOn,
+              onCheckedChange = { if (openState.value) jobOn = it }, enabled = interactive)
           }
-          if (jobOn) UsdField(jobLimit, { jobLimit = it }, R.string.cloud_cost_job_amount, jobValid)
+          if (jobOn) UsdField(jobLimit, { if (openState.value) jobLimit = it }, R.string.cloud_cost_job_amount, jobValid, enabled = interactive)
           FluidSectionHeader(title = stringResource(R.string.cloud_cost_unknown_policy))
           FluidListGroup {
             UnknownCostAction.entries.forEachIndexed { index, action ->
@@ -167,25 +192,26 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
                 UnknownCostAction.BLOCK -> R.string.cloud_cost_unknown_block
                 UnknownCostAction.ALLOW -> R.string.cloud_cost_unknown_allow
                 UnknownCostAction.USER_RATE -> R.string.cloud_cost_unknown_rate
-              }), selected = unknown == action, onSelect = { unknown = action })
+              }), selected = unknown == action, onSelect = { if (openState.value) unknown = action }, enabled = interactive)
             }
           }
           FluidSectionFootnote(text = stringResource(R.string.cloud_cost_unknown_detail))
           if (unknown == UnknownCostAction.USER_RATE) {
             Text(model, style = MaterialTheme.typography.titleSmall)
-            UsdField(rate, { rate = it }, R.string.cloud_cost_rate_amount, rateValid)
+            UsdField(rate, { if (openState.value) rate = it }, R.string.cloud_cost_rate_amount, rateValid, enabled = interactive)
           }
           FluidSectionHeader(title = stringResource(R.string.cloud_cost_reconcile))
           FluidSectionFootnote(text = stringResource(R.string.cloud_cost_reconcile_detail))
           data.charges.filter { it.settledAt == null }.forEach { charge ->
-            key(charge.id) { ReconcileRow(charge, viewModel::reconcile) }
+            key(charge.id) { ReconcileRow(charge, viewModel::reconcile, interactive = interactive, isInteractive = { openState.value }) }
           }
-          FluidButton(text = stringResource(R.string.cloud_cost_reset), onClick = { reset = true }, style = FluidButtonStyle.Plain, fillWidth = true)
+          FluidButton(text = stringResource(R.string.cloud_cost_reset), onClick = { if (openState.value) reset = true },
+            enabled = interactive, style = FluidButtonStyle.Plain, fillWidth = true)
         }
       }
     }
   }
-  if (reset) FluidAlert(onDismissRequest = { reset = false }, title = stringResource(R.string.cloud_cost_reset),
+  if (reset && visible) FluidAlert(onDismissRequest = { reset = false }, title = stringResource(R.string.cloud_cost_reset),
     message = stringResource(R.string.cloud_cost_reset_detail), actions = listOf(
       FluidAlertAction(label = stringResource(R.string.cloud_cost_confirm), onClick = { viewModel.reset(); reset = false }),
       FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { reset = false }),
@@ -210,24 +236,38 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
   FluidSectionFootnote(text = stringResource(R.string.cloud_cost_updated, dateTime(price.fetchedAt)))
 }
 
-@Composable private fun ReconcileRow(charge: CloudCharge, onReconcile: (String, String) -> Unit) {
+@Composable private fun ReconcileRow(
+  charge: CloudCharge,
+  onReconcile: (String, String) -> Unit,
+  interactive: Boolean,
+  isInteractive: () -> Boolean,
+) {
   var amount by remember { mutableStateOf("") }
   var confirm by remember { mutableStateOf(false) }
   Text("${charge.provider} · ${charge.model}", style = MaterialTheme.typography.titleSmall)
   FluidSectionFootnote(text = dateTime(charge.createdAt))
-  UsdField(amount, { amount = it }, R.string.cloud_cost_reconcile_amount, amount.isBlank() || Usd.parseInput(amount) != null)
-  FluidButton(text = stringResource(R.string.cloud_cost_reconcile_confirm), onClick = { confirm = true },
-    enabled = Usd.parseInput(amount) != null, style = FluidButtonStyle.Tinted, fillWidth = true)
-  if (confirm) FluidAlert(onDismissRequest = { confirm = false }, title = stringResource(R.string.cloud_cost_reconcile_confirm),
+  UsdField(amount, { if (isInteractive()) amount = it }, R.string.cloud_cost_reconcile_amount, amount.isBlank() || Usd.parseInput(amount) != null, enabled = interactive)
+  FluidButton(text = stringResource(R.string.cloud_cost_reconcile_confirm), onClick = { if (isInteractive()) confirm = true },
+    enabled = interactive && Usd.parseInput(amount) != null, style = FluidButtonStyle.Tinted, fillWidth = true)
+  if (confirm && interactive) FluidAlert(onDismissRequest = { confirm = false }, title = stringResource(R.string.cloud_cost_reconcile_confirm),
     message = stringResource(R.string.cloud_cost_reconcile_warning, usd(Usd.parseInput(amount))), actions = listOf(
       FluidAlertAction(label = stringResource(R.string.cloud_cost_confirm), onClick = { onReconcile(charge.id, amount); confirm = false }),
       FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirm = false }),
     ))
 }
 
-@Composable internal fun UsdField(value: String, onChange: (String) -> Unit, label: Int, valid: Boolean) {
+@Composable internal fun UsdField(
+  value: String,
+  onChange: (String) -> Unit,
+  label: Int,
+  valid: Boolean,
+  enabled: Boolean = true,
+) {
   FluidTextField(value = value, onValueChange = onChange, label = stringResource(label),
+    enabled = enabled,
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    isError = !valid,
+    errorStyle = FluidTextFieldErrorStyle.Pill,
     supportingText = stringResource(if (valid) R.string.cloud_cost_decimal_hint else R.string.cloud_cost_invalid_amount),
     modifier = Modifier.fillMaxWidth())
 }
@@ -243,17 +283,35 @@ fun CloudCostsSheet(onDismiss: () -> Unit, viewModel: CloudCostsViewModel = hilt
   LocalConfiguration.current.locales[0]).format(Date(time))
 
 @Composable
-fun FolderCloudSheet(folderId: String, onDismiss: () -> Unit, viewModel: FolderCloudViewModel = hiltViewModel()) {
+fun FolderCloudSheet(
+  folderId: String?,
+  onDismiss: () -> Unit,
+  visible: Boolean = folderId != null,
+  viewModel: FolderCloudViewModel = hiltViewModel(),
+) {
+  var lastFolderId by remember { mutableStateOf(folderId) }
+  if (folderId != null) lastFolderId = folderId
+  val shownId = lastFolderId
   val state by viewModel.state.collectAsStateWithLifecycle()
-  LaunchedEffect(folderId) { viewModel.load(folderId) }
-  var rule by remember(folderId, state.setting) { mutableStateOf(state.setting.rule) }
-  var model by remember(folderId, state.setting) { mutableStateOf(state.setting.openRouterModel.orEmpty()) }
-  FluidGlassModalPortal(visible = true, onDismissRequest = onDismiss, presentation = FluidGlassModalPresentation.FullScreen,
+  LaunchedEffect(visible, shownId) { if (visible && shownId != null) viewModel.load(shownId) }
+  var rule by remember(shownId, state.setting) { mutableStateOf(state.setting.rule) }
+  var model by remember(shownId, state.setting) { mutableStateOf(state.setting.openRouterModel.orEmpty()) }
+  val isOpen = visible && shownId != null
+  var wasOpen by remember { mutableStateOf(false) }
+  if (isOpen && !wasOpen) {
+    rule = state.setting.rule
+    model = state.setting.openRouterModel.orEmpty()
+  }
+  wasOpen = isOpen
+  val openState = rememberUpdatedState(isOpen)
+  FluidGlassModalPortal(visible = isOpen, onDismissRequest = { if (openState.value) onDismiss() }, presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.cloud_folder_title), footer = {
+      val interactive = openState.value
       PageActions { FluidButton(text = stringResource(R.string.cloud_cost_save), fillWidth = true,
-        enabled = state.effective != null && !state.error,
-        onClick = { viewModel.save(folderId, FolderCloudSetting(rule, model), onDismiss) }) }
+        enabled = interactive && shownId != null && state.effective != null && !state.error,
+        onClick = { if (openState.value) shownId?.let { viewModel.save(it, FolderCloudSetting(rule, model), onDismiss) } }) }
     }) {
+    val interactive = openState.value
     SheetBody(scrollable = false) {
       FluidSectionFootnote(text = stringResource(R.string.cloud_folder_scope))
       if (state.error) FluidInlineMessage(message = stringResource(R.string.cloud_cost_storage_error), tone = FluidTone.Danger)
@@ -273,10 +331,10 @@ fun FolderCloudSheet(folderId: String, onDismiss: () -> Unit, viewModel: FolderC
             CloudFolderRule.INHERIT -> R.string.cloud_folder_inherit
             CloudFolderRule.ALLOW -> R.string.cloud_folder_allow
             CloudFolderRule.DENY -> R.string.cloud_folder_deny
-          }), selected = rule == choice, onSelect = { rule = choice })
+          }), selected = rule == choice, onSelect = { if (openState.value) rule = choice }, enabled = interactive)
         }
       }
-      FluidTextField(value = model, onValueChange = { model = it }, label = stringResource(R.string.cloud_folder_model),
+      FluidTextField(value = model, onValueChange = { if (openState.value) model = it }, enabled = interactive, label = stringResource(R.string.cloud_folder_model),
         supportingText = stringResource(R.string.cloud_folder_model_hint), modifier = Modifier.fillMaxWidth())
       FluidSectionFootnote(text = stringResource(R.string.cloud_folder_inflight))
     }

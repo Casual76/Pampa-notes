@@ -1,106 +1,177 @@
 package dev.pampa.pampanotes.ui.common
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
+import java.util.UUID
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectionMark
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectionState
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSelectionState
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionLabels
 import dev.pampa.pampanotes.R
 
 /**
  * Il segno di una riga in selezione multipla: `FluidSelectionMark` dell'engine (un nodo solo, la
- * spunta che si disegna, scura su un disco chiaro), con le parole di TalkBack nella lingua dell'app:
- * quelle dell'engine sono in italiano.
- *
- * Sta nello spazio `leading` di `FluidListRow`: e' l'unica cosa che cambia fra una riga normale e
- * una in selezione, cosi' l'elenco non salta quando si entra e si esce.
- *
- * @param tint il colore del segno quando sta sopra una superficie piena (la tessera di una materia),
- *   dove l'accento dell'app non si leggerebbe; `null` sulle righe normali.
+ * spunta che si disegna, scura su un disco chiaro), con le parole di TalkBack nella lingua dell'app.
  */
 @Composable
 fun SelectionMark(selected: Boolean, tint: Color? = null) {
   FluidSelectionMark(
     selected = selected,
     tint = tint ?: Color.Unspecified,
-    // Letto insieme alla riga: senza, TalkBack non diceva mai quali erano scelte.
     contentDescription = stringResource(if (selected) R.string.a11y_selected else R.string.a11y_not_selected),
   )
 }
 
 /**
- * La selezione multipla di una schermata: se e' aperta e quali id ha dentro.
- *
- * E' la stessa in ogni elenco — cartella, home, Registrazioni, ricerca, materie — perche' si
- * comporta allo stesso modo dappertutto: si entra da «Seleziona» (dai tre pallini, o tenendo premuta
- * una riga, che allora e' gia' scelta), il tocco sceglie invece di aprire, la barra in alto dice
- * «N selezionate» e indietro chiude la selezione prima di chiudere la pagina. Sul tablet vive nel
- * pannello dell'elenco: e' li' che si sceglie, e il dettaglio accanto resta quello che era.
+ * La selezione multipla di una schermata, appoggiata a [FluidSelectionState] dell'engine per la
+ * barra di selezione 4.0 (`FluidToolbarScope.selection`, capsula in basso al posto della tab bar,
+ * «Seleziona tutto» / «Deseleziona tutto», conteggio animato e back predittivo D1).
  */
 @Stable
-class SelectionState internal constructor(active: Boolean, ids: Set<String>) {
-  var active by mutableStateOf(active)
-    private set
-  var ids by mutableStateOf(ids)
-    private set
+class SelectionState internal constructor(
+  val engineState: FluidSelectionState<String>,
+  private val activeState: MutableState<Boolean>,
+  private val snapshotTokenState: MutableState<String?>,
+  private val snapshotIdsState: MutableState<Set<String>>,
+) {
+  var active: Boolean
+    get() = activeState.value
+    private set(value) {
+      activeState.value = value
+    }
 
-  val count: Int get() = ids.size
+  /** Vero se almeno un elemento e' selezionato (esplicito o «tutti tranne» sul taglio corrente). */
+  val hasSelection: Boolean get() = engineState.isActive
 
-  operator fun contains(id: String): Boolean = id in ids
+  private fun belongsToSnapshot(id: String): Boolean {
+    if (!engineState.isAllExcept) return true
+    val token = snapshotTokenState.value ?: return false
+    return engineState.snapshot == token && id in snapshotIdsState.value
+  }
+
+  operator fun contains(id: String): Boolean =
+    engineState.isSelected(id, belongsToSnapshot = belongsToSnapshot(id))
+
+  fun countIn(total: Int): Int {
+    if (!engineState.isAllExcept) return engineState.countIn(total)
+    val token = snapshotTokenState.value ?: return 0
+    if (engineState.snapshot != token) return 0
+    return snapshotIdsState.value.count { engineState.isSelected(it, belongsToSnapshot = true) }
+  }
+
+  /** Risolve gli id scelti dentro l'insieme visibile [allIds], ignorando righe arrivate dopo il taglio. */
+  fun idsIn(allIds: Iterable<String>): Set<String> =
+    allIds.filterTo(LinkedHashSet()) { contains(it) }
 
   /** Apre la selezione; con [first], quella riga e' gia' scelta (il «Seleziona» tenendola premuta). */
   fun start(first: String? = null) {
     active = true
-    ids = setOfNotNull(first)
+    snapshotTokenState.value = null
+    snapshotIdsState.value = emptySet()
+    engineState.clear()
+    if (first != null) engineState.select(first)
   }
 
   fun toggle(id: String) {
-    ids = if (id in ids) ids - id else ids + id
+    if (engineState.isAllExcept) {
+      val token = snapshotTokenState.value
+      val inSnapshot = token != null && engineState.snapshot == token && id in snapshotIdsState.value
+      if (!inSnapshot) {
+        // Riga arrivata dopo «Seleziona tutto» (o prima nascosta): materializza la selezione corrente
+        // in forma esplicita e include questa riga senza selezionare righe estranee.
+        val kept = if (token != null && engineState.snapshot == token) {
+          snapshotIdsState.value.filterTo(LinkedHashSet()) { engineState.isSelected(it, belongsToSnapshot = true) }
+        } else {
+          linkedSetOf()
+        }
+        snapshotTokenState.value = null
+        snapshotIdsState.value = emptySet()
+        engineState.clear()
+        kept.forEach(engineState::select)
+        engineState.select(id)
+        return
+      }
+    }
+    engineState.toggle(id)
+  }
+
+  /**
+   * «Seleziona tutto» congelando esattamente gli id attualmente mostrati [displayedIds]: righe
+   * filtrate, nascoste in sezioni chiuse o arrivate via sync dopo il tocco restano fuori.
+   */
+  fun selectAll(displayedIds: Collection<String>) {
+    val frozen = displayedIds.toCollection(LinkedHashSet())
+    active = true
+    if (frozen.isEmpty()) {
+      snapshotTokenState.value = null
+      snapshotIdsState.value = emptySet()
+      engineState.clear()
+      return
+    }
+    val token = UUID.randomUUID().toString()
+    snapshotTokenState.value = token
+    snapshotIdsState.value = frozen
+    engineState.selectAll(snapshot = token)
   }
 
   fun exit() {
     active = false
-    ids = emptySet()
-  }
-
-  companion object {
-    internal val Saver: Saver<SelectionState, Any> = Saver(
-      save = { arrayListOf<Any>(it.active, ArrayList(it.ids)) },
-      restore = { saved ->
-        val list = saved as List<*>
-        SelectionState(list[0] as Boolean, (list[1] as List<*>).mapTo(HashSet()) { it as String })
-      },
-    )
+    snapshotTokenState.value = null
+    snapshotIdsState.value = emptySet()
+    engineState.clear()
   }
 }
 
+private val SnapshotIdsSaver: Saver<MutableState<Set<String>>, Any> = Saver(
+  save = { state ->
+    val ids = state.value
+    if (ids.size > FluidSelectionState.DefaultMaxSavedKeys) ArrayList<String>() else ArrayList(ids)
+  },
+  restore = { raw ->
+    val list = (raw as? List<*>)?.filterIsInstance<String>().orEmpty()
+    mutableStateOf(list.toCollection(LinkedHashSet()))
+  },
+)
+
 /**
- * Una selezione che sopravvive alla rotazione (e al cambio di regime dei pannelli), col tasto
- * indietro gia' collegato: aperta, indietro la chiude e basta.
+ * Una selezione che sopravvive alla rotazione e al cambio di regime dei pannelli.
+ *
+ * Con `FluidToolbarScope.selection(...)` il back predittivo lo registra gia' la barra; passa
+ * [handleBack] = true solo dove la schermata non dichiara una `selection { }`.
  */
 @Composable
-fun rememberSelection(): SelectionState {
-  val state = rememberSaveable(saver = SelectionState.Saver) { SelectionState(false, emptySet()) }
-  BackHandler(enabled = state.active) { state.exit() }
+fun rememberSelection(handleBack: Boolean = false): SelectionState {
+  val engineState = rememberFluidSelectionState<String>()
+  val activeState = rememberSaveable { mutableStateOf(false) }
+  val snapshotTokenState = rememberSaveable { mutableStateOf<String?>(null) }
+  val snapshotIdsState = rememberSaveable(saver = SnapshotIdsSaver) { mutableStateOf(emptySet()) }
+  val state = remember(engineState, activeState, snapshotTokenState, snapshotIdsState) {
+    SelectionState(engineState, activeState, snapshotTokenState, snapshotIdsState)
+  }
+  if (handleBack) {
+    FluidBackHandler(enabled = state.active) { state.exit() }
+  }
   return state
 }
 
-/** Il titolo della barra in selezione: «3 selezionate». */
+/** Le parole della barra di selezione 4.0 nella lingua dell'app. */
 @Composable
-fun selectionTitle(selection: SelectionState): String =
-  pluralStringResource(R.plurals.selection_count, selection.count, selection.count)
+fun rememberSelectionLabels(): FluidSelectionLabels {
+  val language = fluidLanguage()
+  return remember(language) { FluidSelectionLabels.of(language) }
+}
 
 /** Il nome del pacchetto di un export di note scelte a mano da piu' materie: «4 note». */
 @Composable

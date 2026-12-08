@@ -1,20 +1,16 @@
 package dev.pampa.pampanotes.ui.note
 
 import dev.pampa.pampanotes.ui.share.ShareSheet
-import android.widget.Toast
 import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Refresh
 import dev.pampa.pampanotes.ui.common.SelectionMark
 import dev.pampa.pampanotes.ui.common.TranscribeOptionsSheet
+import dev.pampa.pampanotes.ui.common.rememberSelection
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 import dev.pampa.pampanotes.core.transcription.TranscribeOverrides
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,20 +30,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
+import dev.antigravity.fluidengine.ui.fluid.icons.Computer
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Insights
+import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
+import dev.antigravity.fluidengine.ui.fluid.icons.Link
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidSelectionBarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
-import dev.antigravity.fluidengine.ui.theme.FluidPillTabs
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -64,15 +78,20 @@ import dev.pampa.pampanotes.ui.common.JobProgressBars
 import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.common.jobPhaseText
 import dev.pampa.pampanotes.ui.common.MarkdownText
-import dev.pampa.pampanotes.ui.common.OverflowMenuButton
 import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.core.content.FileProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.share.FluidOpenWith
+import dev.antigravity.fluidengine.ui.fluid.share.rememberFluidNoOtherAppNotice
+import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.asSubject
-import dev.pampa.pampanotes.ui.common.openWithSystem
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 @Composable
 fun NoteRoute(
@@ -87,19 +106,45 @@ fun NoteRoute(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var relayOpen by remember { mutableStateOf(false) }
-  if (relayOpen) dev.pampa.pampanotes.ui.cloudrelay.CloudRelaySheet(onDismiss = { relayOpen = false })
+  if (rememberOnceOpened(relayOpen)) {
+    dev.pampa.pampanotes.ui.cloudrelay.CloudRelaySheet(visible = relayOpen, onDismiss = { relayOpen = false })
+  }
   androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { viewModel.refreshAvailability() }
   val context = LocalContext.current
+  val noOtherApp = rememberFluidNoOtherAppNotice()
   // Le stringhe dalle risorse osservabili, non dal contesto: cambiano con la lingua e il tema.
   val resources = LocalResources.current
+  val notifications = LocalFluidNotificationHostState.current
+  val localScope = rememberCoroutineScope()
+  val notifyScope = LocalAppCoroutineScope.current ?: localScope
+  fun notify(group: String, message: String, tone: FluidNotificationTone = FluidNotificationTone.Info) {
+    notifyScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      notifications?.show(
+        FluidNotification(
+          id = "$group-${java.util.UUID.randomUUID()}",
+          title = "",
+          message = message,
+          tone = tone,
+          replaceGroup = group,
+        ),
+      )
+    }
+  }
   // «Ripara registrazioni» che sposterebbe parti di sessioni con una versione ripulita: quante.
   var repairAsks by remember { mutableStateOf<Int?>(null) }
+  // `FluidNavHost` tiene composta la nota anche quando e' coperta da un'altra pagina: controlliamo
+  // il lifecycle di navigazione (RESUMED) cosi' un prompt non compare mai sopra un'altra schermata.
+  val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
   val repair = { allowRefined: Boolean ->
     viewModel.repairRecordings(
       allowRefined = allowRefined,
       onDone = { report ->
         if (report.outcome == dev.pampa.pampanotes.core.importing.SdocxRepairer.Outcome.NEEDS_CONFIRMATION) {
-          repairAsks = report.refined
+          if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            repairAsks = report.refined
+          } else {
+            notify("note-repair", resources.getString(R.string.note_repair_confirm_title), tone = FluidNotificationTone.Info)
+          }
         } else {
           val message = when {
             report.outcome == dev.pampa.pampanotes.core.importing.SdocxRepairer.Outcome.PENDING && report.renamed + report.moved + report.redated == 0 ->
@@ -107,10 +152,11 @@ fun NoteRoute(
             report.renamed + report.moved + report.redated == 0 -> resources.getString(R.string.note_repair_nothing)
             else -> resources.getString(R.string.note_repair_done, report.renamed, report.moved + report.redated)
           }
-          Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+          val tone = if (report.renamed + report.moved + report.redated > 0) FluidNotificationTone.Success else FluidNotificationTone.Info
+          notify("note-repair", message, tone = tone)
         }
       },
-      onError = { Toast.makeText(context, resources.getString(R.string.note_source_fetch_failed, it), Toast.LENGTH_LONG).show() },
+      onError = { notify("note-repair", resources.getString(R.string.note_source_fetch_failed, it), tone = FluidNotificationTone.Error) },
     )
   }
   repairAsks?.let { count ->
@@ -150,23 +196,36 @@ fun NoteRoute(
     onOpenSource = { source ->
       viewModel.openSource(
         source,
-        onReady = { openWithSystem(context, it, source.mime) },
-        onError = { Toast.makeText(context, resources.getString(R.string.note_source_fetch_failed, it), Toast.LENGTH_LONG).show() },
+        onReady = { file ->
+          val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+          }.getOrNull()
+          if (uri != null) {
+            FluidOpenWith.openWith(
+              context = context,
+              uri = uri,
+              mimeType = source.mime,
+              title = source.originalName,
+              onNoOtherApp = { noOtherApp(source.originalName) },
+            )
+          }
+        },
+        onError = { notify("note-source-error", resources.getString(R.string.note_source_fetch_failed, it), tone = FluidNotificationTone.Error) },
       )
     },
     onRederiveHandwriting = {
-      Toast.makeText(context, resources.getString(R.string.note_handwriting_working), Toast.LENGTH_SHORT).show()
+      notify("note-handwriting", resources.getString(R.string.note_handwriting_working))
       viewModel.rederiveHandwriting(
         onDone = { count ->
           val message = if (count == 0) resources.getString(R.string.note_handwriting_none)
           else resources.getQuantityString(R.plurals.note_handwriting_done, count, count)
-          Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+          notify("note-handwriting", message, tone = if (count > 0) FluidNotificationTone.Success else FluidNotificationTone.Info)
         },
-        onError = { Toast.makeText(context, resources.getString(R.string.note_source_fetch_failed, it), Toast.LENGTH_LONG).show() },
+        onError = { notify("note-handwriting", resources.getString(R.string.note_source_fetch_failed, it), tone = FluidNotificationTone.Error) },
       )
     },
     onRepairRecordings = {
-      Toast.makeText(context, resources.getString(R.string.note_repair_working), Toast.LENGTH_SHORT).show()
+      notify("note-repair", resources.getString(R.string.note_repair_working))
       repair(false)
     },
   )
@@ -207,19 +266,30 @@ private fun NoteScreen(
   val computerOnly = rememberComputerOnly()
   // Tirando giu' la nota si sincronizza: la trascrizione fatta sull'altro dispositivo arriva adesso.
   val pull = rememberPullToSync()
-  // La selezione delle sessioni: la barra in alto diventa quella della selezione, le schede
-  // spariscono e ogni sessione e' una riga con il suo segno. Indietro la chiude.
-  var selecting by remember { mutableStateOf(false) }
-  var selected by remember { mutableStateOf(emptySet<String>()) }
+  // La selezione delle sessioni: barra dichiarata 4.0 con «Seleziona tutto» e capsula in basso.
+  // Le sessioni con trascrizione in corso (qui o altrove) non sono selezionabili ne' con tocco ne'
+  // con «Seleziona tutto» (stessa regola della lista righe in `sessionSelection`).
+  val selection = rememberSelection()
+  val selectionLabels = rememberSelectionLabels()
+  val selecting = selection.active
+  val selectableSessionIds = remember(state.sessions, state.activeJobs, state.elsewhere) {
+    state.sessions.mapNotNull { session ->
+      val id = session.session.id
+      if (state.activeJobs[id] != null || state.elsewhere[id] != null) null else id
+    }
+  }
+  val selectedFromState = selection.idsIn(selectableSessionIds)
+  // Azioni rapide fuori dalla selezione (es. «Ritrascrivi tutte» o menu singolo) passano un insieme esplicito.
+  var pendingSessionIds by remember { mutableStateOf<Set<String>?>(null) }
+  val selected = pendingSessionIds ?: selectedFromState
   var confirmingRetranscribe by remember { mutableStateOf(false) }
   // «Ritrascrivi con le tue impostazioni»: le scelte valgono solo per questo giro.
   var choosingTranscribeOptions by remember { mutableStateOf(false) }
-  var confirmingDeleteSessions by remember { mutableStateOf(false) }
+  var pendingDeleteSessionIds by remember { mutableStateOf<Set<String>?>(null) }
   val exitSelection = {
-    selecting = false
-    selected = emptySet()
+    pendingSessionIds = null
+    selection.exit()
   }
-  BackHandler(enabled = selecting) { exitSelection() }
   // La nota e' della sua materia: l'app prende quel colore.
   ReportSubject(state.folder?.asSubject())
 
@@ -245,101 +315,133 @@ private fun NoteScreen(
 
   CloseWhenGone(gone = !state.loading && state.note == null, onBack = onBack)
 
-  val tabLabels = listOf(tabText, tabAudio, tabSources)
-  val selectedLabel = when (tab) {
-    NoteTab.TEXT -> tabText
-    NoteTab.AUDIO -> tabAudio
-    NoteTab.SOURCES -> tabSources
-  }
+  val noteComputerAction = state.note?.let { note -> computerOnly.noteAction(note.id, note.folderId, note.title) }
 
   FluidScreen(
-    title = if (selecting) pluralStringResource(R.plurals.selection_count, selected.size, selected.size) else state.note?.title ?: stringResource(R.string.note_loading),
+    title = state.note?.title ?: stringResource(R.string.note_loading),
     subtitle = if (selecting) null else state.folderPath.takeIf { it.isNotBlank() },
-    onBack = if (selecting) exitSelection else onBack,
+    onBack = onBack,
     // Primary, cioe' la materia: il fondale della nota e' dello stesso colore della sua tessera.
-    ambient = FluidAmbient(tone = FluidHeroTone.Primary, motif = FluidHeroMotif.Cards),
+    ambient = FluidAmbient(tone = FluidHeroTone.Primary),
     isRefreshing = pull.isRefreshing,
     onRefresh = pull.onRefresh.takeUnless { selecting },
     titleFacets = if (selecting) emptyList() else buildList {
       if (state.partCount > 0) add(Formats.durationShort(state.audioDurationMs))
       if (state.sources.isNotEmpty()) add("${state.sources.size}")
     },
-    actions = {
+    toolbar = {
       if (selecting) {
-        FluidBarAction(
-          icon = Icons.Rounded.Refresh,
-          contentDescription = retranscribeLabel,
-          enabled = selected.isNotEmpty(),
-          onClick = { confirmingRetranscribe = true },
-        )
-        FluidBarAction(
-          icon = Icons.Rounded.Delete,
-          contentDescription = deleteLabel,
-          enabled = selected.isNotEmpty(),
-          onClick = { confirmingDeleteSessions = true },
-        )
+        selection(
+          state = selection.engineState,
+          count = selectedFromState.size,
+          onSelectAll = if (selectableSessionIds.isNotEmpty()) ({ selection.selectAll(selectableSessionIds) }) else null,
+          onDone = exitSelection,
+          placement = FluidSelectionBarPlacement.ReplacingTabBar,
+          labels = selectionLabels,
+        ) {
+          button(
+            id = "retranscribe",
+            icon = FluidIcons.Refresh,
+            label = retranscribeLabel,
+            caption = retranscribeLabel,
+            enabled = selectedFromState.isNotEmpty(),
+            onClick = {
+              pendingSessionIds = null
+              confirmingRetranscribe = true
+            },
+          )
+          button(
+            id = "delete",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            caption = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            placement = FluidToolbarPlacement.BottomBar,
+            enabled = selectedFromState.isNotEmpty(),
+            onClick = {
+              pendingSessionIds = null
+              pendingDeleteSessionIds = selectedFromState.toSet()
+            },
+          )
+        }
       } else {
         // La matita solo dove c'e' qualcosa da scrivere: nella scheda Audio e in Fonti modificare gli
         // appunti non c'entra, e il tasto piu' in vista deve essere quello che serve li'.
         if (tab == NoteTab.TEXT) {
-          FluidBarAction(icon = Icons.Rounded.Edit, contentDescription = editLabel, onClick = onEdit)
+          button(id = "edit", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
         }
-        OverflowMenuButton(
-          actions = {
-            buildList {
-              when (tab) {
-                NoteTab.TEXT -> {
-                  add(FluidContextAction(label = editLabel) { onEdit() })
-                  add(FluidContextAction(label = importLabel) { onImport() })
-                  if (state.sources.any { it.kind == SourceKind.SDOCX }) add(FluidContextAction(label = rederiveLabel) { onRederiveHandwriting() })
-                }
-                NoteTab.AUDIO -> {
-                  add(FluidContextAction(label = addAudioLabel) { onImport() })
-                  // Ne' quelle in lavoro qui, ne' quelle che un altro dispositivo sta gia' trascrivendo.
-                  val transcribable = state.sessions.filter { it.parts.isNotEmpty() && state.activeJobs[it.session.id] == null && it.session.id !in state.elsewhere }
-                  // Rifare da capo quello che c'e': tutto in un colpo, o scegliendo sessione per sessione.
-                  if (transcribable.any { state.transcripts[it.session.id] != null }) {
-                    add(
-                      FluidContextAction(label = retranscribeAllLabel) {
-                        selected = transcribable.map { it.session.id }.toSet()
-                        confirmingRetranscribe = true
-                      },
-                    )
-                  }
-                  if (state.sessions.isNotEmpty()) add(FluidContextAction(label = chooseSessionsLabel) { selecting = true })
-                  // Le registrazioni di Samsung Notes importate prima del 28/09 potevano avere il nome
-                  // di un'altra ed essere nella sessione del giorno sbagliato.
-                  if (state.partCount > 0 && state.sources.any { it.kind == SourceKind.SDOCX }) add(FluidContextAction(label = repairLabel) { onRepairRecordings() })
-                }
-                NoteTab.SOURCES -> add(FluidContextAction(label = importLabel) { onImport() })
+        overflow {
+          when (tab) {
+            NoteTab.TEXT -> {
+              button(id = "edit-overflow", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
+              button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+              if (state.sources.any { it.kind == SourceKind.SDOCX }) {
+                button(id = "rederive", icon = FluidIcons.AutoAwesome, label = rederiveLabel, onClick = onRederiveHandwriting)
               }
-              add(FluidContextAction(label = relayLabel) { onRelayTransfer() })
-              add(FluidContextAction(label = exportLabel) { exporting = true })
-              add(FluidContextAction(label = shareLabel) { sharing = true })
-              add(FluidContextAction(label = statsLabel) { showingStats = true })
-              state.note?.let { note -> add(computerOnly.noteAction(note.id, note.folderId, note.title)) }
-              add(FluidContextAction(label = if (state.note?.pinned == true) unpinLabel else pinLabel) { onTogglePinned() })
-              add(FluidContextAction(label = deleteLabel, destructive = true) { confirmingDelete = true })
             }
-          },
-        )
+            NoteTab.AUDIO -> {
+              button(id = "add-audio", icon = FluidIcons.Mic, label = addAudioLabel, onClick = onImport)
+              // Ne' quelle in lavoro qui, ne' quelle che un altro dispositivo sta gia' trascrivendo.
+              val transcribable = state.sessions.filter { it.parts.isNotEmpty() && state.activeJobs[it.session.id] == null && it.session.id !in state.elsewhere }
+              if (transcribable.any { state.transcripts[it.session.id] != null }) {
+                button(
+                  id = "retranscribe-all",
+                  icon = FluidIcons.Refresh,
+                  label = retranscribeAllLabel,
+                  onClick = {
+                    pendingSessionIds = transcribable.map { it.session.id }.toSet()
+                    confirmingRetranscribe = true
+                  },
+                )
+              }
+              if (state.sessions.isNotEmpty()) {
+                button(id = "choose-sessions", icon = FluidIcons.CheckCircle, label = chooseSessionsLabel, onClick = { selection.start() })
+              }
+              if (state.partCount > 0 && state.sources.any { it.kind == SourceKind.SDOCX }) {
+                button(id = "repair", icon = FluidIcons.Refresh, label = repairLabel, onClick = onRepairRecordings)
+              }
+            }
+            NoteTab.SOURCES -> button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+          }
+          button(id = "relay", icon = FluidIcons.CloudUpload, label = relayLabel, onClick = onRelayTransfer)
+          button(id = "export", icon = FluidIcons.IosShare, label = exportLabel, onClick = { exporting = true })
+          button(id = "share", icon = FluidIcons.Link, label = shareLabel, onClick = { sharing = true })
+          button(id = "stats", icon = FluidIcons.Insights, label = statsLabel, onClick = { showingStats = true })
+          noteComputerAction?.let { action ->
+            button(id = "computer-only", icon = FluidIcons.Computer, label = action.label, enabled = action.enabled, onClick = action.onClick)
+          }
+          button(
+            id = "pin",
+            icon = if (state.note?.pinned == true) FluidIcons.Filled.Star else FluidIcons.Star,
+            label = if (state.note?.pinned == true) unpinLabel else pinLabel,
+            onClick = onTogglePinned,
+          )
+          button(
+            id = "delete-note",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            onClick = { confirmingDelete = true },
+          )
+        }
       }
     },
   ) {
     if (selecting) {
-      sessionSelection(state, selected) { id -> selected = if (id in selected) selected - id else selected + id }
+      sessionSelection(state, selectedFromState) { id -> selection.toggle(id) }
       return@FluidScreen
     }
 
     item {
-      FluidPillTabs(
-        options = tabLabels,
-        selected = selectedLabel,
-        onSelect = { label ->
-          tab = when (label) {
-            tabAudio -> NoteTab.AUDIO
-            tabSources -> NoteTab.SOURCES
-            else -> NoteTab.TEXT
+      FluidGlassTabs(
+        options = listOf(NoteTab.TEXT, NoteTab.AUDIO, NoteTab.SOURCES),
+        selected = tab,
+        onSelect = { tab = it },
+        label = {
+          when (it) {
+            NoteTab.TEXT -> tabText
+            NoteTab.AUDIO -> tabAudio
+            NoteTab.SOURCES -> tabSources
           }
         },
       )
@@ -348,7 +450,7 @@ private fun NoteScreen(
     when (tab) {
       NoteTab.TEXT -> textTab(state, onEdit, onOpenSource)
       NoteTab.AUDIO -> audioTab(state, onImport, onTranscribe, onCancelJob, onDismissJob, onOpenSession) { sessionId ->
-        selected = setOf(sessionId)
+        pendingSessionIds = setOf(sessionId)
         confirmingRetranscribe = true
       }
       NoteTab.SOURCES -> sourcesTab(state, onImport, onOpenSource)
@@ -382,8 +484,9 @@ private fun NoteScreen(
     )
   }
 
-  if (choosingTranscribeOptions) {
+  if (rememberOnceOpened(choosingTranscribeOptions)) {
     TranscribeOptionsSheet(
+      visible = choosingTranscribeOptions,
       sessionIds = selected.toList(),
       onDismiss = { choosingTranscribeOptions = false },
       onConfirm = { overrides ->
@@ -394,40 +497,51 @@ private fun NoteScreen(
     )
   }
 
-  if (confirmingDeleteSessions) {
+  pendingDeleteSessionIds?.let { ids ->
     FluidAlert(
-      onDismissRequest = { confirmingDeleteSessions = false },
+      onDismissRequest = { pendingDeleteSessionIds = null },
       title = stringResource(R.string.selection_delete_title),
-      message = pluralStringResource(R.plurals.selection_delete_sessions_message, selected.size, selected.size),
+      message = pluralStringResource(R.plurals.selection_delete_sessions_message, ids.size, ids.size),
       actions = listOf(
         FluidAlertAction(
           label = deleteLabel,
           emphasis = FluidAlertAction.Emphasis.Destructive,
           onClick = {
-            confirmingDeleteSessions = false
-            onDeleteSessions(selected)
+            pendingDeleteSessionIds = null
+            onDeleteSessions(ids)
             exitSelection()
           },
         ),
-        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmingDeleteSessions = false }),
+        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { pendingDeleteSessionIds = null }),
       ),
     )
   }
 
-  state.note?.let { note ->
-    if (exporting) ExportSheet(scope = ExportScope.Note(note.id), onDismiss = { exporting = false })
-    if (sharing) ShareSheet(noteId = note.id, onDismiss = { sharing = false })
-    if (showingStats) {
-      NoteStatsSheet(
-        sessions = state.sessions,
-        personal = state.personal,
-        onOpenMoment = { sessionId, atMs ->
-          showingStats = false
-          onOpenSessionAt(sessionId, atMs)
-        },
-        onDismiss = { showingStats = false },
-      )
-    }
+  val activeNoteId = state.note?.id
+  if (rememberOnceOpened(exporting && activeNoteId != null)) {
+    ExportSheet(
+      scope = if (exporting && activeNoteId != null) ExportScope.Note(activeNoteId) else null,
+      onDismiss = { exporting = false },
+    )
+  }
+  if (rememberOnceOpened(sharing && activeNoteId != null)) {
+    ShareSheet(
+      noteId = activeNoteId,
+      visible = sharing && activeNoteId != null,
+      onDismiss = { sharing = false },
+    )
+  }
+  if (rememberOnceOpened(showingStats && activeNoteId != null)) {
+    NoteStatsSheet(
+      sessions = state.sessions,
+      personal = state.personal,
+      visible = showingStats && activeNoteId != null,
+      onOpenMoment = { sessionId, atMs ->
+        showingStats = false
+        onOpenSessionAt(sessionId, atMs)
+      },
+      onDismiss = { showingStats = false },
+    )
   }
 
   if (confirmingDelete) {
@@ -464,10 +578,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
       )
     }
     item {
-      FluidChip(
-        label = stringResource(R.string.note_edit),
-        selected = false,
+      FluidButton(
+        text = stringResource(R.string.note_edit),
         onClick = onEdit,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
     }
@@ -516,10 +631,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
       )
     }
     item {
-      FluidChip(
-        label = stringResource(R.string.note_add_audio),
-        selected = false,
+      FluidButton(
+        text = stringResource(R.string.note_add_audio),
         onClick = onImport,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
     }
@@ -675,10 +791,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
     }
   }
   item {
-    FluidChip(
-      label = stringResource(R.string.note_add_audio),
-      selected = false,
+    FluidButton(
+      text = stringResource(R.string.note_add_audio),
       onClick = onImport,
+      style = FluidButtonStyle.Plain,
+      fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
   }
@@ -747,10 +864,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
       )
     }
     item {
-      FluidChip(
-        label = stringResource(R.string.action_import),
-        selected = false,
+      FluidButton(
+        text = stringResource(R.string.action_import),
         onClick = onImport,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
     }
@@ -780,10 +898,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
     }
   }
   item {
-    FluidChip(
-      label = stringResource(R.string.action_import),
-      selected = false,
+    FluidButton(
+      text = stringResource(R.string.action_import),
       onClick = onImport,
+      style = FluidButtonStyle.Plain,
+      fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
   }

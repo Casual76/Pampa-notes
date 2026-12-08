@@ -47,6 +47,7 @@ data class BackupUiState(
   val pending: BackupManifest? = null,
   val restored: BackupManifest? = null,
   val error: String? = null,
+  val errorFromWrite: Boolean = false,
 ) {
   val busy: Boolean get() = stage == BackupStage.WRITING || stage == BackupStage.RESTORING
   val canWrite: Boolean get() = folderUri.isNotBlank() && !busy
@@ -103,19 +104,23 @@ class BackupViewModel @Inject constructor(
   }
 
   fun dismissMessage() {
-    _uiState.update { it.copy(written = null, restored = null, error = null) }
+    _uiState.update { it.copy(written = null, restored = null, error = null, errorFromWrite = false) }
   }
 
   fun cancelRestore() {
+    if (_uiState.value.stage != BackupStage.CONFIRMING) return
+    pendingUri = null
     _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, progress = 0f) }
   }
 
   fun writeBackup() {
     val state = _uiState.value
+    if (state.busy || state.stage == BackupStage.RESTARTING) return
     val folder = state.folderUri.takeIf { it.isNotBlank() } ?: return
     running?.cancel()
+    pendingUri = null
+    _uiState.update { it.copy(stage = BackupStage.WRITING, pending = null, progress = 0f, error = null, errorFromWrite = false, written = null) }
     running = viewModelScope.launch {
-      _uiState.update { it.copy(stage = BackupStage.WRITING, progress = 0f, error = null, written = null) }
       try {
         val result = service.write(
           tree = Uri.parse(folder),
@@ -129,36 +134,54 @@ class BackupViewModel @Inject constructor(
             written = result,
             progress = 1f,
             lastBackupAt = result.manifest.createdAt,
+            errorFromWrite = false,
           )
         }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (failure: Throwable) {
-        _uiState.update { it.copy(stage = BackupStage.IDLE, error = messageOf(failure), progress = 0f) }
+        _uiState.update { it.copy(stage = BackupStage.IDLE, error = messageOf(failure), errorFromWrite = true, progress = 0f) }
       }
     }
   }
 
   /** Legge l'indice del file scelto. Non tocca ancora niente: serve solo a poter chiedere conferma. */
   fun inspect(uri: Uri) {
+    val current = _uiState.value
+    if (current.busy || current.stage == BackupStage.RESTARTING) return
     running?.cancel()
+    pendingUri = null
+    _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, error = null, errorFromWrite = false) }
     running = viewModelScope.launch {
       try {
         val manifest = service.inspect(uri)
-        _uiState.update { it.copy(stage = BackupStage.CONFIRMING, pending = manifest, error = null) }
         pendingUri = uri
+        _uiState.update { it.copy(stage = BackupStage.CONFIRMING, pending = manifest, error = null, errorFromWrite = false) }
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
       } catch (failure: Throwable) {
-        _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, error = messageOf(failure)) }
+        pendingUri = null
+        _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, error = messageOf(failure), errorFromWrite = false) }
       }
     }
   }
 
   /** Il si' definitivo. Dopo questo l'app va riavviata, e lo dice la schermata. */
   fun confirmRestore() {
+    if (_uiState.value.stage != BackupStage.CONFIRMING) return
     val uri = pendingUri ?: return
+    pendingUri = null
     running?.cancel()
+    _uiState.update {
+      it.copy(
+        stage = BackupStage.RESTORING,
+        pending = null,
+        progress = 0f,
+        error = null,
+        errorFromWrite = false,
+      )
+    }
     running = viewModelScope.launch {
-      _uiState.update { it.copy(stage = BackupStage.RESTORING, progress = 0f, error = null) }
       // La coda scrive sul database che sta per essere sostituito: si ferma prima, non dopo.
       runCatching { alignment.stopAll() }
       work.stopAll()
@@ -170,7 +193,7 @@ class BackupViewModel @Inject constructor(
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (failure: Throwable) {
-        _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, error = messageOf(failure)) }
+        _uiState.update { it.copy(stage = BackupStage.IDLE, pending = null, error = messageOf(failure), errorFromWrite = false) }
         // Il ripristino non e' andato e il database e' ancora quello di prima: quello che si era
         // fermato riparte, o sync, archivio e coda restavano spenti fino al prossimo avvio.
         if (service.databaseOpen) resumeWork()

@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +41,17 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsule
+import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
 import dev.antigravity.fluidengine.ui.fluid.FluidScrubber
 import dev.antigravity.fluidengine.ui.fluid.FluidScrubbing
+import dev.antigravity.fluidengine.ui.fluid.FluidTextStyles
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.fluidReadingWidth
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Pause
+import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
+import dev.antigravity.fluidengine.ui.fluid.icons.Speed
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.player.PlaybackState
 import dev.pampa.pampanotes.player.SessionPlayer
@@ -146,11 +149,11 @@ fun PlayerBar(
       // stesso verso, e un menu che si apre per quattro voci e' due tocchi invece di uno.
       Text(
         text = stringResource(R.string.player_speed, formatSpeed(state.speed)),
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = FluidTextStyles.numeric.fontFeatureSettings),
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
+          .fluidPressable(onClick = onCycleSpeed, feedback = FluidPressFeedback.Expand, role = Role.Button)
           .clip(FluidCapsuleShape)
-          .fluidPressable(onClick = onCycleSpeed, pressedScale = 0.94f, role = Role.Button)
           .padding(horizontal = 10.dp, vertical = 10.dp),
       )
     }
@@ -187,7 +190,7 @@ private fun TimeOrNotice(positionMs: Long, notice: String?, skippingSilence: Boo
     // e nel colore della materia, come l'avviso del salto che prende il posto del tempo.
     if (skippingSilence) {
       Icon(
-        imageVector = Icons.Rounded.FastForward,
+        imageVector = FluidIcons.Speed,
         contentDescription = stringResource(R.string.player_skipping_silence),
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 8.dp).size(16.dp),
@@ -196,7 +199,7 @@ private fun TimeOrNotice(positionMs: Long, notice: String?, skippingSilence: Boo
     Crossfade(targetState = notice, label = "skip-notice") { shown ->
       Text(
         text = shown ?: Formats.timestamp(positionMs),
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = FluidTextStyles.numeric.fontFeatureSettings),
         color = if (shown != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
         modifier = Modifier
@@ -243,14 +246,14 @@ private fun EndTime(positionMs: Long, durationMs: Long) {
   val toggleLabel = stringResource(R.string.player_time_toggle)
   Text(
     text = text,
-    style = MaterialTheme.typography.labelMedium,
+    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = FluidTextStyles.numeric.fontFeatureSettings),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines = 1,
     // Alto un dito per il tocco, ma nella riga dello scrubber occupa quanto il testo: vedi
     // [touchHeight].
     modifier = Modifier
       .touchHeight()
-      .fluidPressable(onClick = { showTotal = !showTotal }, pressedScale = 0.94f, role = Role.Button)
+      .fluidPressable(onClick = { showTotal = !showTotal }, feedback = FluidPressFeedback.Expand, role = Role.Button)
       .semantics {
         contentDescription = description
         onClick(label = toggleLabel) { showTotal = !showTotal; true }
@@ -271,7 +274,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit) {
   Box(
     modifier = Modifier
       .size(MinTouchTarget)
-      .fluidPressable(onClick = onClick, pressedScale = 0.9f, role = Role.Button)
+      .fluidPressable(onClick = onClick, feedback = FluidPressFeedback.ExpandRound, role = Role.Button)
       .semantics { contentDescription = label },
     contentAlignment = Alignment.Center,
   ) {
@@ -283,7 +286,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit) {
       contentAlignment = Alignment.Center,
     ) {
       Icon(
-        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+        imageVector = if (playing) FluidIcons.Filled.Pause else FluidIcons.Filled.PlayArrow,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onPrimary,
       )

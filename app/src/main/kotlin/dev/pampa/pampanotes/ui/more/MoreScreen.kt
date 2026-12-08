@@ -1,12 +1,5 @@
 package dev.pampa.pampanotes.ui.more
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ListAlt
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,16 +11,23 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.icons.Checklist
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.icons.Tune
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.ui.common.RowIcon
+import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.ui.common.UpdateViewModel
 import dev.pampa.pampanotes.core.export.ExportScope
@@ -56,7 +56,7 @@ fun MoreRoute(
 
   FluidScreen(
     title = stringResource(R.string.more_title),
-    ambient = FluidAmbient(tone = FluidHeroTone.SecondaryToTertiary, motif = FluidHeroMotif.Dots),
+    ambient = FluidAmbient(tone = FluidHeroTone.SecondaryToTertiary),
   ) {
     item { FluidSectionHeader(title = stringResource(R.string.more_section_work)) }
     item {
@@ -64,7 +64,7 @@ fun MoreRoute(
         FluidListRow(
           title = stringResource(R.string.search_title),
           subtitle = stringResource(R.string.more_search_detail),
-          leading = { RowIcon(Icons.Rounded.Search, FluidTone.Primary) },
+          leading = { RowIcon(FluidIcons.Search, FluidTone.Primary) },
           leadingTile = false,
           onClick = onOpenSearch,
         )
@@ -72,7 +72,7 @@ fun MoreRoute(
         FluidListRow(
           title = stringResource(R.string.jobs_title),
           subtitle = stringResource(R.string.more_jobs_detail),
-          leading = { RowIcon(Icons.AutoMirrored.Rounded.ListAlt, FluidTone.Info) },
+          leading = { RowIcon(FluidIcons.Checklist, FluidTone.Info) },
           leadingTile = false,
           badge = if (state.activeJobs > 0) {
             { FluidStatusBadge(label = state.activeJobs.toString(), tone = FluidTone.Warning) }
@@ -85,7 +85,7 @@ fun MoreRoute(
         FluidListRow(
           title = stringResource(R.string.action_import),
           subtitle = stringResource(R.string.more_import_detail),
-          leading = { RowIcon(Icons.Rounded.Download, FluidTone.Success) },
+          leading = { RowIcon(FluidIcons.Download, FluidTone.Success) },
           leadingTile = false,
           onClick = onImport,
         )
@@ -93,7 +93,7 @@ fun MoreRoute(
         FluidListRow(
           title = stringResource(R.string.action_export),
           subtitle = stringResource(R.string.more_export_detail),
-          leading = { RowIcon(Icons.Rounded.CloudUpload, FluidTone.Primary) },
+          leading = { RowIcon(FluidIcons.CloudUpload, FluidTone.Primary) },
           leadingTile = false,
           onClick = { exporting = true },
         )
@@ -106,7 +106,7 @@ fun MoreRoute(
         FluidListRow(
           title = stringResource(R.string.settings_title),
           subtitle = stringResource(R.string.more_settings_detail),
-          leading = { RowIcon(Icons.Rounded.Tune, FluidTone.Primary) },
+          leading = { RowIcon(FluidIcons.Tune, FluidTone.Primary) },
           leadingTile = false,
           onClick = onOpenSettings,
         )
@@ -115,7 +115,7 @@ fun MoreRoute(
           title = stringResource(R.string.settings_version),
           // Una versione nuova si vede anche qui, dove si guarda la versione.
           subtitle = update.available?.let { stringResource(R.string.more_version_update, state.versionName, it.version) } ?: state.versionName,
-          leading = { RowIcon(Icons.Rounded.Info, if (update.available != null) FluidTone.Primary else FluidTone.Neutral) },
+          leading = { RowIcon(FluidIcons.Info, if (update.available != null) FluidTone.Primary else FluidTone.Neutral) },
           leadingTile = false,
           meta = "Fluid Engine ${state.engineVersion}",
           onClick = onOpenAbout,
@@ -124,7 +124,10 @@ fun MoreRoute(
     }
   }
 
-  if (exporting) {
-    ExportSheet(scope = ExportScope.Everything, onDismiss = { exporting = false })
+  if (rememberOnceOpened(exporting)) {
+    ExportSheet(
+      scope = if (exporting) ExportScope.Everything else null,
+      onDismiss = { exporting = false },
+    )
   }
 }
