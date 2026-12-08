@@ -20,17 +20,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.booleanResource
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
@@ -38,6 +46,7 @@ import dev.antigravity.fluidengine.ui.navigation.FluidNavHost
 import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidPageHostState
 import dev.antigravity.fluidengine.ui.page.rememberFluidPageHostState
+import dev.pampa.pampanotes.ui.nav.LocalCaptureOverlayOpen
 import dev.pampa.pampanotes.ui.nav.LocalTabBarInset
 import dev.pampa.pampanotes.ui.nav.PampaPeerMove
 import dev.pampa.pampanotes.ui.nav.hidesTabBar
@@ -93,6 +102,9 @@ import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.LocalSubjectRegistry
 import dev.pampa.pampanotes.ui.common.SubjectRegistry
 import dev.pampa.pampanotes.ui.importing.ImportRequest
+import dev.pampa.pampanotes.ui.ink.InkAnnotationOverlay
+import dev.pampa.pampanotes.ui.scan.DocumentScanOverlay
+import java.util.UUID
 import dev.pampa.pampanotes.ui.onboarding.OnboardingRoute
 import dev.pampa.pampanotes.ui.nav.PampaNavActions
 import dev.pampa.pampanotes.ui.nav.PampaSidebar
@@ -340,11 +352,27 @@ internal fun AppShell(
     // l'elenco o la cosa aperta. Due pannelli, mai tre.
     val detailEntry by detailNav.currentBackStackEntryAsState()
     val detailOpen = detailEntry != null && detailEntry?.destination?.route != Routes.DETAIL_EMPTY
-    val layout = remember(maxWidth, detailOpen) {
+    // Stato degli overlay a schermo intero (inchiostro e scanner documenti): vivono sopra
+    // `FluidPaneScaffold`, cosi' rotazioni, cambi 1↔2 pannelli e tocchi alla barra laterale non
+    // perdono mai tratti, pagine scansionate o sessioni PDFium gia' sbloccate.
+    var activeInk by rememberSaveable(stateSaver = InkOverlayRequestSaver) { mutableStateOf<InkOverlayRequest?>(null) }
+    var activeScan by rememberSaveable(stateSaver = ScanOverlayRequestSaver) { mutableStateOf<ScanOverlayRequest?>(null) }
+    val captureOpen = activeInk != null || activeScan != null
+
+    val liveLayout = remember(maxWidth, detailOpen) {
       fluidPaneLayout(maxWidth, hasSide = true, hasRail = true, showDetail = detailOpen)
     }
-    val splits = rememberUpdatedState(layout.splits)
+    // Finche' un overlay full-screen e' aperto congeliamo il layout dei pannelli sottostanti:
+    // passare tra 1 e 2 pannelli altrimenti cambierebbe ramo in `FluidAmbientSurface` /
+    // `FluidPaneScaffold`, smontando il visore e chiudendo il PDFium condiviso sotto lease.
+    val heldLayout = remember { HeldLayout(liveLayout) }
+    if (!captureOpen) heldLayout.value = liveLayout
+    val layout = if (captureOpen) heldLayout.value else liveLayout
+    val splits = rememberUpdatedState(liveLayout.splits)
     val pageColor = if (layout.panes.size > 1) Color.Transparent else MaterialTheme.colorScheme.background
+    // Allegato salvato da aprire solo dopo la chiusura dell'overlay e il rimontaggio di `liveLayout`
+    // (garantisce che `detailNav` abbia gia' montato il proprio grafo dopo un passaggio compatto→largo).
+    var pendingSavedAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Il selettore file e le azioni si conoscono a vicenda: il selettore, finito, apre il wizard;
     // le azioni lanciano il selettore. Il rimando passa da uno stato perche' i due nascono in
@@ -376,6 +404,14 @@ internal fun AppShell(
           onPickPersonal()
           launchPicker.value()
         },
+        onOpenInk = { noteId, sourceId ->
+          activeScan = null
+          activeInk = InkOverlayRequest(UUID.randomUUID().toString(), noteId, sourceId)
+        },
+        onOpenScan = { noteId, folderId ->
+          activeInk = null
+          activeScan = ScanOverlayRequest(UUID.randomUUID().toString(), noteId, folderId)
+        },
       )
     }
     // Il selettore file: la stessa lista di tipi che il manifest dichiara per la condivisione.
@@ -389,7 +425,19 @@ internal fun AppShell(
     }
     launchPicker.value = { pickFiles.launch(ImportRequest.PICKER_MIME_TYPES) }
 
-    LaunchedEffect(layout.splits) { syncPanes(listNav, detailNav, layout.splits) }
+    // Mentre un overlay a schermo intero e' aperto sospendiamo `syncPanes` per non ricreare il
+    // visore sottostante (che potrebbe tenere aperta la sessione PDFium condivisa con `engine-ink`).
+    // Alla chiusura dell'overlay `FluidPaneScaffold` ricompone con `liveLayout` (montando `detailNav`
+    // se serve) e solo dopo questo effetto riallinea i pannelli e apre l'eventuale allegato salvato.
+    LaunchedEffect(liveLayout.splits, captureOpen, pendingSavedAttachment) {
+      if (!captureOpen) {
+        syncPanes(listNav, detailNav, liveLayout.splits)
+        pendingSavedAttachment?.let { (noteId, sourceId) ->
+          pendingSavedAttachment = null
+          actions.openSavedAttachment(noteId, sourceId)
+        }
+      }
+    }
 
     val notifications = LocalFluidNotificationHostState.current
     val endpointNotice = rememberEndpointLinkedNotice()
@@ -467,7 +515,26 @@ internal fun AppShell(
     )
 
     // La policy del movimento e' gia' fornita da PampaTheme/FluidTheme (incluso settings.reducedMotion).
-    TabBarScaffold(
+    // Mentre un overlay full-screen (Ink/Scan) e' aperto, i pannelli sottostanti restano montati
+    // (per tenere viva la sessione PDFium condivisa) ma non ricevono tocchi, focus ne' TalkBack.
+    CompositionLocalProvider(LocalCaptureOverlayOpen provides captureOpen) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .then(
+            if (captureOpen) {
+              Modifier
+                .focusProperties {
+                  canFocus = false
+                  onEnter = { cancelFocusChange() }
+                }
+                .clearAndSetSemantics {}
+            } else {
+              Modifier
+            },
+          ),
+      ) {
+        TabBarScaffold(
         items = tabItems,
         selectedRoute = lastTab.route,
         hasTabBar = hasTabBar,
@@ -540,8 +607,89 @@ internal fun AppShell(
         )
         }
       }
+      }
+    }
+    if (captureOpen) {
+      // Scudo pointer sotto gli overlay: assorbe qualunque tocco su aree vuote (es. ritaglio dello
+      // scanner o stato di caricamento/errore di Ink) prima che raggiunga sidebar o navigazione.
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .pointerInput(Unit) {
+            awaitPointerEventScope {
+              while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+              }
+            }
+          },
+      )
+    }
+    activeInk?.let { req ->
+      key(req.sessionId) {
+        InkAnnotationOverlay(
+          sessionId = req.sessionId,
+          noteId = req.noteId,
+          sourceId = req.sourceId,
+          onClose = { activeInk = null },
+          onSaved = { noteId, newSourceId ->
+            activeInk = null
+            pendingSavedAttachment = noteId to newSourceId
+          },
+        )
+      }
+    }
+    activeScan?.let { req ->
+      key(req.sessionId) {
+        DocumentScanOverlay(
+          sessionId = req.sessionId,
+          noteId = req.noteId,
+          folderId = req.folderId,
+          onClose = { activeScan = null },
+          onSaved = { noteId, newSourceId ->
+            activeScan = null
+            pendingSavedAttachment = noteId to newSourceId
+          },
+        )
+      }
+    }
   }
 }
+
+private data class InkOverlayRequest(
+  val sessionId: String,
+  val noteId: String,
+  val sourceId: String?,
+)
+
+private val InkOverlayRequestSaver: Saver<InkOverlayRequest?, List<String>> = Saver(
+  save = { req ->
+    if (req == null) emptyList() else listOf(req.sessionId, req.noteId, req.sourceId.orEmpty())
+  },
+  restore = { list ->
+    if (list.size < 2) null
+    else InkOverlayRequest(list[0], list[1], list.getOrNull(2)?.takeIf { it.isNotBlank() })
+  },
+)
+
+private data class ScanOverlayRequest(
+  val sessionId: String,
+  val noteId: String?,
+  val folderId: String?,
+)
+
+private val ScanOverlayRequestSaver: Saver<ScanOverlayRequest?, List<String>> = Saver(
+  save = { req ->
+    if (req == null) emptyList() else listOf(req.sessionId, req.noteId.orEmpty(), req.folderId.orEmpty())
+  },
+  restore = { list ->
+    if (list.isEmpty()) null
+    else ScanOverlayRequest(
+      sessionId = list[0],
+      noteId = list.getOrNull(1)?.takeIf { it.isNotBlank() },
+      folderId = list.getOrNull(2)?.takeIf { it.isNotBlank() },
+    )
+  },
+)
 
 /**
  * Il fondale della finestra: il tono della materia in cui ci si trova, senza motivi decorativi.
@@ -574,6 +722,9 @@ private fun EmptyDetail() {
 private class LastTab {
   var route: String = Routes.HOME
 }
+
+/** Ultimo layout visibile prima dell'apertura di un overlay full-screen (senza scrivere state in composizione). */
+private class HeldLayout(var value: dev.antigravity.fluidengine.ui.fluid.FluidPaneLayout)
 
 /**
  * La pillola in basso.

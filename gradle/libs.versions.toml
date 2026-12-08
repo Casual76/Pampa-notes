@@ -16,9 +16,8 @@ datastore = "1.1.1"
 work = "2.11.2"
 media3 = "1.11.1"
 documentfile = "1.1.0"
-coroutines = "1.8.1"
+coroutines = "1.9.0"
 serialization = "1.6.3"
-pdfbox = "2.0.27.0"
 junit = "4.13.2"
 robolectric = "4.17"
 androidxTestExt = "1.2.1"
@@ -68,7 +67,6 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
-pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfbox" }
 junit4 = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExt" }

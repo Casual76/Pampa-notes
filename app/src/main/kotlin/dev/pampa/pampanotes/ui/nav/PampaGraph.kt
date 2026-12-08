@@ -21,14 +21,18 @@ import dev.pampa.pampanotes.ui.folder.FolderRoute
 import dev.pampa.pampanotes.ui.folders.FoldersRoute
 import dev.pampa.pampanotes.ui.home.HomeRoute
 import dev.pampa.pampanotes.ui.importing.ImportRoute
+import dev.pampa.pampanotes.ui.ink.InkAnnotationRoute
 import dev.pampa.pampanotes.ui.jobs.JobsRoute
 import dev.pampa.pampanotes.ui.more.MoreRoute
 import dev.pampa.pampanotes.ui.note.NoteRoute
 import dev.pampa.pampanotes.ui.recordings.RecordingsRoute
+import dev.pampa.pampanotes.ui.scan.DocumentScanRoute
 import dev.pampa.pampanotes.ui.search.SearchRoute
 import dev.pampa.pampanotes.ui.session.SessionRoute
 import dev.pampa.pampanotes.ui.settings.SettingsRoute
 import dev.pampa.pampanotes.ui.settings.SettingsSectionRoute
+import dev.pampa.pampanotes.ui.viewer.SourceViewerRoute
+import dev.pampa.pampanotes.ui.viewer.VIEWER_CURRENT_SOURCE_ID
 
 /**
  * Le azioni di navigazione dell'app, con due padroni di casa.
@@ -50,6 +54,10 @@ class PampaNavActions(
   val pickFilesIntoFolder: (String) -> Unit,
   /** Lo stesso, dalla scheda Registrazioni con piu' cartelle: il wizard sceglie la prima di loro, non una materia. */
   val pickFilesPersonal: () -> Unit,
+  /** Apre l'editor inchiostro (`engine-ink`), di serie come overlay a schermo intero in `AppShell`. */
+  private val onOpenInk: ((noteId: String, sourceId: String?) -> Unit)? = null,
+  /** Apre lo scanner documenti (`engine-scan`), di serie come overlay a schermo intero in `AppShell`. */
+  private val onOpenScan: ((noteId: String?, folderId: String?) -> Unit)? = null,
 ) {
   fun openNote(id: String, tab: String? = null) = openDetail(Routes.note(id, tab), fresh = true)
   fun openSession(id: String) = openDetail(Routes.session(id))
@@ -71,7 +79,42 @@ class PampaNavActions(
    */
   fun openSessionAtMoment(id: String, atMs: Long) = openDetail(Routes.session(id, atMs = atMs))
   fun openEditor(noteId: String) = openDetail(Routes.editor(noteId))
+  fun openSourceViewer(noteId: String, sourceId: String) = openDetail(Routes.sourceViewer(noteId, sourceId), singleTop = false)
+  fun openInk(noteId: String, sourceId: String? = null) {
+    if (onOpenInk != null) onOpenInk.invoke(noteId, sourceId)
+    else openDetail(Routes.ink(noteId, sourceId), singleTop = false)
+  }
+  fun openScan(noteId: String? = null, folderId: String? = null) {
+    if (onOpenScan != null) {
+      onOpenScan.invoke(noteId, folderId)
+    } else if (!noteId.isNullOrBlank()) {
+      openDetail(Routes.scan(noteId), singleTop = false)
+    }
+  }
   fun openImport(fresh: Boolean = true) = openDetail(Routes.IMPORT, fresh = fresh)
+
+  /**
+   * Apre una fonte appena salvata (da `engine-ink` o `engine-scan`):
+   * - se la nota non e' ancora aperta (es. scansione dalla Home in una nuova nota), apre prima la nota;
+   * - se in cima c'e' gia' un visore (`SOURCE_VIEWER`), lo sostituisce (cosi' su telefono non si
+   *   impilano due visori e su tablet `launchSingleTop` non riusa mai il vecchio `ViewModel`).
+   */
+  fun openSavedAttachment(noteId: String, sourceId: String) {
+    val host = if (twoPane()) detailNav else listNav
+    val topRoute = host.currentBackStackEntry?.destination?.route
+    if (topRoute == Routes.INK || topRoute == Routes.SCAN) {
+      host.popBackStack()
+    }
+    if (host.currentBackStackEntry?.destination?.route == Routes.SOURCE_VIEWER) {
+      host.popBackStack()
+    }
+    val under = host.currentBackStackEntry
+    val underIsSameNote = under?.destination?.route == Routes.NOTE && under.arguments?.getString("noteId") == noteId
+    if (!underIsSameNote) {
+      openDetail(Routes.note(noteId), fresh = twoPane(), singleTop = false)
+    }
+    openDetail(Routes.sourceViewer(noteId, sourceId), fresh = false, singleTop = false)
+  }
 
   /**
    * Il wizard ha finito e apre la nota: se sotto c'e' gia' lei (si stava aggiungendo un file a
@@ -127,7 +170,7 @@ class PampaNavActions(
   fun replaceWith(host: NavHostController, route: String) {
     host.popBackStack()
     if (host === detailNav) {
-      openDetail(route)
+      openDetail(route, singleTop = false)
     } else {
       push(listNav, route)
     }
@@ -138,7 +181,7 @@ class PampaNavActions(
     push(listNav, route)
   }
 
-  private fun openDetail(route: String, fresh: Boolean = false) {
+  private fun openDetail(route: String, fresh: Boolean = false, singleTop: Boolean = true) {
     if (!twoPane()) {
       push(listNav, route)
       return
@@ -148,7 +191,7 @@ class PampaNavActions(
     // il back li richiude su di lei.
     detailNav.navigate(route) {
       if (fresh) popUpTo(Routes.DETAIL_EMPTY)
-      launchSingleTop = true
+      launchSingleTop = singleTop
     }
   }
 
@@ -163,9 +206,10 @@ class PampaNavActions(
  * Sposta quello che e' aperto nel padrone di casa giusto quando la finestra cambia regime.
  *
  * Ruotando un tablet la lista e il dettaglio si fondono in un pannello solo, o si separano: la
- * nota che si stava leggendo deve restare davanti in entrambi i casi. Da largo a stretto, il
- * dettaglio aperto passa in cima alla lista; da stretto a largo, le rotte di dettaglio in cima alla
- * lista passano nel dettaglio, nell'ordine in cui stavano. Ricostruire la rotta dagli argomenti e'
+ * nota che si stava leggendo deve restare davanti in entrambi i casi. Da largo a stretto, tutte le
+ * rotte di dettaglio sopra [Routes.DETAIL_EMPTY] passano in cima alla lista nell'ordine in cui
+ * stavano; da stretto a largo, le rotte di dettaglio in cima alla lista passano nel dettaglio,
+ * nell'ordine in cui stavano. Ricostruire la rotta dagli argomenti e'
  * l'unico modo: una voce dello stack non si sposta da un controller all'altro.
  */
 fun syncPanes(listNav: NavHostController, detailNav: NavHostController, twoPane: Boolean) {
@@ -178,12 +222,17 @@ fun syncPanes(listNav: NavHostController, detailNav: NavHostController, twoPane:
       moved.add(0, route)
       listNav.popBackStack()
     }
-    moved.forEach { route -> detailNav.navigate(route) { launchSingleTop = true } }
+    moved.forEach { route -> detailNav.navigate(route) { launchSingleTop = false } }
   } else {
-    val open = detailNav.currentBackStackEntry?.takeIf { it.destination.route != Routes.DETAIL_EMPTY }
-    val route = open?.let(::detailRouteOf)
-    if (open != null) detailNav.popBackStack(Routes.DETAIL_EMPTY, inclusive = false)
-    if (route != null) listNav.navigate(route) { launchSingleTop = true }
+    val moved = ArrayList<String>()
+    while (true) {
+      val entry = detailNav.currentBackStackEntry ?: break
+      if (entry.destination.route == Routes.DETAIL_EMPTY) break
+      val route = detailRouteOf(entry) ?: break
+      moved.add(0, route)
+      detailNav.popBackStack()
+    }
+    moved.forEach { route -> listNav.navigate(route) { launchSingleTop = false } }
   }
 }
 
@@ -209,6 +258,14 @@ private fun detailRouteOf(entry: NavBackStackEntry): String? {
       }
     }
     Routes.EDITOR -> Routes.editor(args?.getString("noteId") ?: return null)
+    Routes.SOURCE_VIEWER -> {
+      val noteId = args?.getString("noteId") ?: return null
+      val currentId = runCatching { entry.savedStateHandle.get<String>(VIEWER_CURRENT_SOURCE_ID) }.getOrNull()
+      val sourceId = currentId?.takeIf { it.isNotBlank() } ?: args.getString("sourceId") ?: return null
+      Routes.sourceViewer(noteId, sourceId)
+    }
+    Routes.INK -> Routes.ink(args?.getString("noteId") ?: return null, args.getString("sourceId"))
+    Routes.SCAN -> Routes.scan(args?.getString("noteId") ?: return null)
     Routes.SETTINGS_SECTION -> Routes.settingsSection(args?.getString("section") ?: return null)
     Routes.IMPORT -> Routes.IMPORT
     else -> null
@@ -226,6 +283,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
         onOpenJobs = actions::openJobs,
         onResumeSession = actions::resumeSession,
         onSearch = actions::openSearch,
+        onScanDocument = { actions.openScan() },
       )
     }
   }
@@ -321,6 +379,56 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
       onOpenSession = actions::openSession,
       onImportInto = actions.pickFilesInto,
       onOpenSessionAt = actions::openSessionAtMoment,
+      onOpenSourceViewer = actions::openSourceViewer,
+      onScanDocument = actions::openScan,
+      onNewSketch = { noteId -> actions.openInk(noteId, sourceId = null) },
+    )
+  }
+  composable(
+    route = Routes.SOURCE_VIEWER,
+    arguments = listOf(
+      navArgument("noteId") { type = NavType.StringType },
+      navArgument("sourceId") { type = NavType.StringType },
+    ),
+    transition = FluidPageTransition.Expand,
+    backSwipe = FluidBackSwipe.EdgeOnly,
+  ) { entry ->
+    FluidDiagnosticsPage("source_viewer")
+    SourceViewerRoute(
+      onBack = { host.popBackStack() },
+      onAnnotate = actions::openInk,
+      onCurrentSourceChanged = { id -> entry.savedStateHandle[VIEWER_CURRENT_SOURCE_ID] = id },
+    )
+  }
+  composable(
+    route = Routes.INK,
+    arguments = listOf(
+      navArgument("noteId") { type = NavType.StringType },
+      navArgument("sourceId") { nullable = true; defaultValue = null },
+    ),
+    transition = FluidPageTransition.Expand,
+    backSwipe = FluidBackSwipe.Off,
+  ) {
+    FluidDiagnosticsPage("ink_editor")
+    InkAnnotationRoute(
+      onBack = { host.popBackStack() },
+      onSaved = { noteId, newSourceId ->
+        actions.openSavedAttachment(noteId, newSourceId)
+      },
+    )
+  }
+  composable(
+    route = Routes.SCAN,
+    arguments = listOf(navArgument("noteId") { type = NavType.StringType }),
+    transition = FluidPageTransition.Expand,
+    backSwipe = FluidBackSwipe.Off,
+  ) {
+    FluidDiagnosticsPage("document_scan")
+    DocumentScanRoute(
+      onBack = { host.popBackStack() },
+      onSaved = { noteId, newSourceId ->
+        actions.openSavedAttachment(noteId, newSourceId)
+      },
     )
   }
   composable(
@@ -381,6 +489,12 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
  * ne ha bisogno. Lo da' la shell: sui tablet, con il rail o la barra laterale, vale zero.
  */
 val LocalTabBarInset = compositionLocalOf { 0.dp }
+
+/**
+ * Vero mentre un overlay full-screen (`engine-ink` o `engine-scan`) e' aperto sopra i pannelli.
+ * Permette alle pagine sottostanti di bloccare aperture accidentali (es. doppio tocco su allegati).
+ */
+val LocalCaptureOverlayOpen = compositionLocalOf { false }
 
 /** Una scheda: lo spazio della pillola vale per lei e non per le pagine che le si aprono sopra. */
 @Composable

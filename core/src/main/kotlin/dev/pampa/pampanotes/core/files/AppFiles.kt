@@ -17,17 +17,20 @@ class AppFiles(context: Context) {
   val root: File = context.filesDir
   val audio: File = File(root, "audio")
   val sources: File = File(root, "sources")
+  val ink: File = File(root, "ink")
   val jobs: File = File(root, "jobs")
   val backups: File = File(root, "backups")
   val exports: File = File(context.cacheDir, "exports")
   val temp: File = File(context.cacheDir, "tmp")
 
   init {
-    listOf(audio, sources, jobs, backups, exports, temp).forEach { it.mkdirs() }
+    listOf(audio, sources, ink, jobs, backups, exports, temp).forEach { it.mkdirs() }
   }
 
   fun audioFile(fileName: String): File = File(audio, fileName)
   fun sourceFile(fileName: String): File = File(sources, fileName)
+  fun inkFile(sourceId: String): File = File(ink, "$sourceId.ink")
+  fun inkMetaFile(sourceId: String): File = File(ink, "$sourceId.base")
   fun jobDir(jobId: String): File = File(jobs, jobId).also { it.mkdirs() }
 
   fun newAudioName(partId: String, originalName: String, mime: String): String = "$partId.${extensionFor(originalName, mime, "m4a")}"
@@ -85,6 +88,16 @@ class AppFiles(context: Context) {
     }
     sweep(audio, referencedAudio)
     sweep(sources, referencedSources)
+    val referencedInk = buildSet {
+      referencedSources.forEach { name ->
+        val id = name.substringBefore('.')
+        if (id.isNotBlank()) {
+          add("$id.ink")
+          add("$id.base")
+        }
+      }
+    }
+    sweep(ink, referencedInk)
     jobs.listFiles()?.forEach { if (it.isDirectory && it.name !in activeJobIds && old(it) && it.deleteRecursively()) removed++ }
     return removed
   }
@@ -99,6 +112,23 @@ class AppFiles(context: Context) {
    */
   fun sweepTemp(olderThanMs: Long = 24 * 60 * 60_000L, now: Long = System.currentTimeMillis()): Int =
     temp.listFiles()?.count { now - it.lastModified() > olderThanMs && it.deleteRecursively() } ?: 0
+
+  /**
+   * Pulisce le cartelle di scansioni abbandonate (`cacheDir/fluid-scan`) e le bozze inchiostro
+   * interrotte (`cacheDir/ink-drafts`) piu' vecchie di [olderThanMs].
+   */
+  fun sweepCaptureCaches(olderThanMs: Long = 24 * 60 * 60_000L, now: Long = System.currentTimeMillis()): Int {
+    val cacheRoot = temp.parentFile ?: return 0
+    var removed = 0
+    for (dirName in listOf("fluid-scan", "ink-drafts")) {
+      val dir = File(cacheRoot, dirName)
+      if (!dir.isDirectory) continue
+      dir.listFiles()?.forEach { entry ->
+        if (now - entry.lastModified() > olderThanMs && entry.deleteRecursively()) removed++
+      }
+    }
+    return removed
+  }
 
   companion object {
     /** Quanto deve avere un file senza riga prima che la pulizia lo consideri orfano. */

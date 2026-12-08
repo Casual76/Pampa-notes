@@ -163,6 +163,12 @@ dependencies {
   implementation project(':engine-revisions')
   implementation project(':engine-diagnostics')
   implementation project(':engine-feedback')
+  implementation project(':engine-viewer')
+  implementation project(':engine-viewer-pdf')
+  implementation project(':engine-viewer-office')
+  implementation project(':engine-viewer-data')
+  implementation project(':engine-ink')
+  implementation project(':engine-scan')
 
   implementation platform(libs.compose.bom)
   implementation libs.bundles.compose

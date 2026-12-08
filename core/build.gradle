@@ -63,7 +63,6 @@ dependencies {
   implementation libs.datastore.preferences
   implementation libs.hilt.android
   ksp libs.hilt.compiler
-  implementation libs.pdfbox.android
   implementation libs.androidx.documentfile
 
   testImplementation libs.junit4

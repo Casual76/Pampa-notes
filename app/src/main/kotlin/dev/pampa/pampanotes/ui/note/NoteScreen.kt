@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.Computer
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.DocumentScanner
 import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.Edit
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
@@ -51,6 +53,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Insights
 import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Link
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
@@ -82,10 +85,7 @@ import dev.pampa.pampanotes.ui.common.rememberComputerOnly
 import dev.pampa.pampanotes.ui.common.rememberPullToSync
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.core.content.FileProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.share.FluidOpenWith
-import dev.antigravity.fluidengine.ui.fluid.share.rememberFluidNoOtherAppNotice
 import dev.pampa.pampanotes.ui.common.LocalAppCoroutineScope
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.asSubject
@@ -102,6 +102,9 @@ fun NoteRoute(
   onImportInto: (String) -> Unit,
   /** Una sessione aperta a un momento preciso: il piu' forte, dalle statistiche. */
   onOpenSessionAt: (String, Long) -> Unit,
+  onOpenSourceViewer: (noteId: String, sourceId: String) -> Unit = { _, _ -> },
+  onScanDocument: (noteId: String) -> Unit = {},
+  onNewSketch: (noteId: String) -> Unit = {},
   viewModel: NoteViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -110,11 +113,10 @@ fun NoteRoute(
     dev.pampa.pampanotes.ui.cloudrelay.CloudRelaySheet(visible = relayOpen, onDismiss = { relayOpen = false })
   }
   androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { viewModel.refreshAvailability() }
-  val context = LocalContext.current
-  val noOtherApp = rememberFluidNoOtherAppNotice()
   // Le stringhe dalle risorse osservabili, non dal contesto: cambiano con la lingua e il tema.
   val resources = LocalResources.current
   val notifications = LocalFluidNotificationHostState.current
+  val captureOpen by rememberUpdatedState(dev.pampa.pampanotes.ui.nav.LocalCaptureOverlayOpen.current)
   val localScope = rememberCoroutineScope()
   val notifyScope = LocalAppCoroutineScope.current ?: localScope
   fun notify(group: String, message: String, tone: FluidNotificationTone = FluidNotificationTone.Info) {
@@ -194,25 +196,19 @@ fun NoteRoute(
     onOpenSessionAt = onOpenSessionAt,
     onRelayTransfer = { relayOpen = true },
     onOpenSource = { source ->
+      val currentNoteId = state.note?.id ?: source.noteId
       viewModel.openSource(
         source,
-        onReady = { file ->
-          val uri = runCatching {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-          }.getOrNull()
-          if (uri != null) {
-            FluidOpenWith.openWith(
-              context = context,
-              uri = uri,
-              mimeType = source.mime,
-              title = source.originalName,
-              onNoOtherApp = { noOtherApp(source.originalName) },
-            )
+        onReady = { _ ->
+          if (!captureOpen && lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            onOpenSourceViewer(currentNoteId, source.id)
           }
         },
         onError = { notify("note-source-error", resources.getString(R.string.note_source_fetch_failed, it), tone = FluidNotificationTone.Error) },
       )
     },
+    onScanDocument = { state.note?.let { onScanDocument(it.id) } },
+    onNewSketch = { state.note?.let { onNewSketch(it.id) } },
     onRederiveHandwriting = {
       notify("note-handwriting", resources.getString(R.string.note_handwriting_working))
       viewModel.rederiveHandwriting(
@@ -255,6 +251,8 @@ private fun NoteScreen(
   onOpenSessionAt: (String, Long) -> Unit,
   onRelayTransfer: () -> Unit,
   onOpenSource: (SourceEntity) -> Unit,
+  onScanDocument: () -> Unit = {},
+  onNewSketch: () -> Unit = {},
   onRederiveHandwriting: () -> Unit,
   onRepairRecordings: () -> Unit,
 ) {
@@ -312,6 +310,8 @@ private fun NoteScreen(
   val chooseSessionsLabel = stringResource(R.string.note_choose_sessions)
   val repairLabel = stringResource(R.string.note_repair)
   val relayLabel = stringResource(R.string.relay_send_note)
+  val scanLabel = stringResource(R.string.note_scan_document)
+  val sketchLabel = stringResource(R.string.note_new_sketch)
 
   CloseWhenGone(gone = !state.loading && state.note == null, onBack = onBack)
 
@@ -374,6 +374,8 @@ private fun NoteScreen(
           when (tab) {
             NoteTab.TEXT -> {
               button(id = "edit-overflow", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
+              button(id = "new-sketch", icon = FluidIcons.Palette, label = sketchLabel, onClick = onNewSketch)
+              button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
               button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
               if (state.sources.any { it.kind == SourceKind.SDOCX }) {
                 button(id = "rederive", icon = FluidIcons.AutoAwesome, label = rederiveLabel, onClick = onRederiveHandwriting)
@@ -401,7 +403,11 @@ private fun NoteScreen(
                 button(id = "repair", icon = FluidIcons.Refresh, label = repairLabel, onClick = onRepairRecordings)
               }
             }
-            NoteTab.SOURCES -> button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+            NoteTab.SOURCES -> {
+              button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
+              button(id = "new-sketch", icon = FluidIcons.Palette, label = sketchLabel, onClick = onNewSketch)
+              button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
+            }
           }
           button(id = "relay", icon = FluidIcons.CloudUpload, label = relayLabel, onClick = onRelayTransfer)
           button(id = "export", icon = FluidIcons.IosShare, label = exportLabel, onClick = { exporting = true })
@@ -453,7 +459,7 @@ private fun NoteScreen(
         pendingSessionIds = setOf(sessionId)
         confirmingRetranscribe = true
       }
-      NoteTab.SOURCES -> sourcesTab(state, onImport, onOpenSource)
+      NoteTab.SOURCES -> sourcesTab(state, onImport, onScanDocument, onNewSketch, onOpenSource)
     }
   }
 
@@ -854,6 +860,8 @@ private fun preview(text: String, maxChars: Int = 220): String {
 private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
   state: NoteUiState,
   onImport: () -> Unit,
+  onScanDocument: () -> Unit,
+  onNewSketch: () -> Unit,
   onOpenSource: (SourceEntity) -> Unit,
 ) {
   if (state.sources.isEmpty()) {
@@ -864,10 +872,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
       )
     }
     item {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FluidButton(
+          text = stringResource(R.string.note_scan_document),
+          onClick = onScanDocument,
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          modifier = Modifier.weight(1f),
+        )
+        FluidButton(
+          text = stringResource(R.string.action_import),
+          onClick = onImport,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+    item {
       FluidButton(
-        text = stringResource(R.string.action_import),
-        onClick = onImport,
-        style = FluidButtonStyle.Tinted,
+        text = stringResource(R.string.note_new_sketch),
+        onClick = onNewSketch,
+        style = FluidButtonStyle.Plain,
         fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -895,6 +921,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
           },
         )
       }
+    }
+  }
+  item {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FluidButton(
+        text = stringResource(R.string.note_scan_document),
+        onClick = onScanDocument,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+        modifier = Modifier.weight(1f),
+      )
+      FluidButton(
+        text = stringResource(R.string.note_new_sketch),
+        onClick = onNewSketch,
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        modifier = Modifier.weight(1f),
+      )
     }
   }
   item {

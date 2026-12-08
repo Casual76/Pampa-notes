@@ -30,7 +30,11 @@ import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsSettingsGroup
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsTags
 import dev.antigravity.fluidengine.feedback.FluidFeedbackRow
 import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
+import dev.antigravity.fluidengine.ink.FluidInkLicenses
 import dev.antigravity.fluidengine.playback.FluidPlaybackLicenses
+import dev.antigravity.fluidengine.scan.FluidScanLicenses
+import dev.antigravity.fluidengine.viewer.office.FluidOfficeLicenses
+import dev.antigravity.fluidengine.viewer.pdf.FluidPdfLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
@@ -1258,8 +1262,42 @@ private fun LazyListScope.appearanceSection(
 // -------------------------------------------------------------------------------------------------
 
 /** Tutte le licenze di terze parti dei moduli Fluid Engine inclusi in Pampa Notes. */
-internal val PampaLicenses: List<FluidLicense> =
-  FluidEngineLicenses + FluidPlaybackLicenses + FluidDiagnosticsLicenses
+internal val PampaLicenses: List<FluidLicense>
+  get() {
+    val english = dev.antigravity.fluidengine.foundation.FluidLanguage.current ==
+      dev.antigravity.fluidengine.foundation.FluidLanguage.English
+    val inkLicenses = if (!english) {
+      FluidInkLicenses
+    } else {
+      FluidInkLicenses.map { item ->
+        when {
+          item.name.contains("Jetpack Ink", ignoreCase = true) ->
+            item.copy(role = "Low-latency ink strokes, brushes, and drawing/annotation rendering.")
+          item.name.contains("Motion Prediction", ignoreCase = true) ->
+            item.copy(role = "One-frame stroke prediction for lower stylus and touch latency.")
+          else -> item
+        }
+      }
+    }
+    val scanLicenses = if (!english) {
+      FluidScanLicenses
+    } else {
+      FluidScanLicenses.map { item ->
+        if (item.name.contains("CameraX", ignoreCase = true)) {
+          item.copy(role = "Camera backend for the in-app document scanner.")
+        } else {
+          item
+        }
+      }
+    }
+    return FluidEngineLicenses +
+      FluidPlaybackLicenses +
+      FluidDiagnosticsLicenses +
+      FluidPdfLicenses +
+      FluidOfficeLicenses +
+      inkLicenses +
+      scanLicenses
+  }
 
 @Composable
 internal fun rememberLocalDiagnosticsLabels(diagnostics: FluidDiagnostics?): FluidDiagnosticsLabels {

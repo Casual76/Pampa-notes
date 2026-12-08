@@ -1,10 +1,5 @@
 package dev.pampa.pampanotes.core.importing
 
-import android.content.Context
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
-import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.pampa.pampanotes.core.db.SourceKind
 import dev.pampa.pampanotes.core.db.SourceStatus
 import java.io.File
@@ -67,6 +62,14 @@ class PlainTextExtractor @Inject constructor() : TextExtractor {
 }
 
 /**
+ * Motore di estrazione testo dai PDF (fornito dall'app sopra `engine-viewer-pdf` / PDFium nel
+ * processo isolato, mantenendo `:core` privo di dipendenze UI/native).
+ */
+fun interface PdfTextBackend {
+  suspend fun extract(file: File, maxPages: Int): ExtractedText
+}
+
+/**
  * Il testo di un PDF.
  *
  * Un PDF di sole scansioni non contiene testo e non si puo' estrarre niente: la fonte resta
@@ -74,34 +77,12 @@ class PlainTextExtractor @Inject constructor() : TextExtractor {
  */
 @Singleton
 class PdfTextExtractor @Inject constructor(
-  @ApplicationContext private val context: Context,
+  private val backend: PdfTextBackend,
 ) : TextExtractor {
   override val kind: SourceKind = SourceKind.PDF
 
-  private val ready: Boolean by lazy { runCatching { PDFBoxResourceLoader.init(context); true }.getOrDefault(false) }
-
   override suspend fun extract(file: File, displayName: String): ExtractedText = withContext(Dispatchers.IO) {
-    if (!ready) return@withContext ExtractedText("", SourceStatus.FAILED, "Lettore PDF non disponibile")
-    runCatching {
-      PDDocument.load(file).use { document ->
-        val total = document.numberOfPages
-        val last = minOf(total, MAX_PAGES)
-        val stripper = PDFTextStripper().apply {
-          startPage = 1
-          endPage = last
-          // Paragrafi separati da una riga vuota: in Markdown e' quello che li tiene separati.
-          paragraphStart = "\n"
-        }
-        val text = PlainTextExtractor.normalizeNewlines(stripper.getText(document)).trim()
-        when {
-          text.isEmpty() -> ExtractedText("", SourceStatus.FAILED, "Nessun testo: il PDF e' fatto di immagini")
-          last < total -> ExtractedText(text, SourceStatus.PARTIAL, "Prime $last pagine di $total")
-          else -> ExtractedText(text)
-        }
-      }
-    }.getOrElse { error ->
-      ExtractedText("", SourceStatus.FAILED, error.message ?: "PDF illeggibile")
-    }
+    backend.extract(file, MAX_PAGES)
   }
 
   companion object {

@@ -16,6 +16,9 @@ object Routes {
   const val FOLDER = "folder/{folderId}"
   const val NOTE = "note/{noteId}?tab={tab}"
   const val EDITOR = "editor/{noteId}"
+  const val SOURCE_VIEWER = "note/{noteId}/source/{sourceId}"
+  const val INK = "note/{noteId}/ink?sourceId={sourceId}"
+  const val SCAN = "note/{noteId}/scan"
   /**
    * `play=1`: aperta da «Riprendi ad ascoltare», riparte dal punto salvato. `at` (millisecondi di
    * sessione) e `q`: aperta dalla ricerca, il lettore pronto nel momento in cui si dice quello che si
@@ -55,6 +58,10 @@ object Routes {
   fun folder(id: String) = "folder/${Uri.encode(id)}"
   fun note(id: String, tab: String? = null) = "note/${Uri.encode(id)}" + (tab?.let { "?tab=${Uri.encode(it)}" } ?: "")
   fun editor(noteId: String) = "editor/${Uri.encode(noteId)}"
+  fun sourceViewer(noteId: String, sourceId: String) = "note/${Uri.encode(noteId)}/source/${Uri.encode(sourceId)}"
+  fun ink(noteId: String, sourceId: String? = null) =
+    "note/${Uri.encode(noteId)}/ink" + (sourceId?.takeIf { it.isNotBlank() }?.let { "?sourceId=${Uri.encode(it)}" } ?: "")
+  fun scan(noteId: String) = "note/${Uri.encode(noteId)}/scan"
   fun session(id: String, play: Boolean = false, atMs: Long? = null, query: String? = null): String {
     val args = buildList {
       if (play) add("play=1")

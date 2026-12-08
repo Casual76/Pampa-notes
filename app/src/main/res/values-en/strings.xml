@@ -124,6 +124,41 @@
   <string name="settings_diagnostics_local_not_collected">Collection off: nothing is saved on this device.</string>
   <string name="settings_diagnostics_local_empty_title">No reports on this device</string>
   <string name="settings_diagnostics_local_empty_detail">When the app closes by itself or stutters, the report shows up here on this device.</string>
+
+  <!-- Viewers, ink annotations, and document scanner -->
+  <string name="viewer_annotate">Annotate</string>
+  <string name="viewer_details_section">Details</string>
+  <string name="note_scan_document">Scan document</string>
+  <string name="note_new_sketch">New sketch</string>
+  <string name="ink_new_sketch_title">New sketch</string>
+  <string name="ink_annotated_suffix">annotated</string>
+  <string name="ink_sketch_prefix">Sketch</string>
+  <string name="ink_saved_notice">Annotation saved to note sources</string>
+  <string name="ink_open_failed">Could not open file to annotate</string>
+  <string name="ink_save_failed">Could not save: %1$s</string>
+  <string name="ink_save_failed_generic">Could not save annotation</string>
+  <string name="ink_error_sheet_unavailable">Sheet unavailable</string>
+  <string name="ink_error_invalid_note">Note unavailable</string>
+  <string name="ink_error_empty_output">Generated file is empty</string>
+  <string name="scan_default_title">Scan</string>
+  <string name="scan_saved_notice">Scan added to note sources</string>
+  <string name="scan_saved_new_note_notice">New note created from scan</string>
+  <string name="scan_save_failed">Could not save scan: %1$s</string>
+  <string name="scan_save_failed_generic">Could not save scan</string>
+  <string name="scan_error_missing_output">Scanned file is missing</string>
+  <string name="scan_error_unreadable_output">Could not read scanned file</string>
+  <string name="scan_default_folder">Scans</string>
+  <string name="scan_format_title">Save scan</string>
+  <string name="scan_format_pdf">Save as PDF</string>
+  <string name="scan_format_images">Save as images</string>
+  <plurals name="scan_format_message">
+    <item quantity="one">Attach this page as a PDF or as an image?</item>
+    <item quantity="other">Attach these %1$d pages as a single PDF or as individual images?</item>
+  </plurals>
+  <plurals name="scan_page_count">
+    <item quantity="one">1 scanned page</item>
+    <item quantity="other">%1$d scanned pages</item>
+  </plurals>
   <string name="date_today">today</string>
   <string name="date_yesterday">yesterday</string>
   <string name="date_days_ago">%1$d days ago</string>

@@ -34,6 +34,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
 import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.DocumentScanner
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
@@ -98,6 +99,7 @@ fun HomeRoute(
   onOpenJobs: () -> Unit,
   onResumeSession: (String) -> Unit,
   onSearch: () -> Unit = {},
+  onScanDocument: () -> Unit = {},
   viewModel: HomeViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -119,6 +121,7 @@ fun HomeRoute(
   val deleteLabel = stringResource(R.string.action_delete)
   val exportLabel = stringResource(R.string.action_export)
   val importLabel = stringResource(R.string.action_import)
+  val scanLabel = stringResource(R.string.note_scan_document)
   var todoExpanded by rememberSaveable { mutableStateOf(false) }
   val hideLabel = stringResource(R.string.home_resume_hide)
   val selectLabel = stringResource(R.string.action_select)
@@ -216,8 +219,9 @@ fun HomeRoute(
         // Sul telefono la ricerca stava solo in «Altro»: e' la cosa che si cerca dalla home.
         button(id = "search", icon = FluidIcons.Search, label = searchTitle, onClick = onSearch)
         button(id = "import", icon = FluidIcons.Add, label = importLabel, onClick = onImport)
-        if (!state.isEmpty) {
-          overflow {
+        overflow {
+          button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
+          if (!state.isEmpty) {
             button(id = "select", icon = FluidIcons.CheckCircle, label = selectLabel, onClick = { selection.start() })
           }
         }

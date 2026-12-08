@@ -367,6 +367,8 @@ class NoteViewModel @Inject constructor(
     }
   }
 
+  private var openSourceJob: kotlinx.coroutines.Job? = null
+
   /**
    * L'originale conservato di una fonte, da riaprire; niente per il testo incollato, che un file
    * non l'ha. Se il file sta sul computer di casa e non qui, prima si scarica: [onReady] arriva
@@ -374,13 +376,15 @@ class NoteViewModel @Inject constructor(
    * relay temporaneo: non si deduce la disponibilita' dal solo marker del computer.
    */
   fun openSource(source: SourceEntity, onReady: (File) -> Unit, onError: (String) -> Unit) {
+    openSourceJob?.cancel()
+    openSourceJob = null
     val file = source.storedFileName?.let(files::sourceFile) ?: return
     inUse.hold(listOf(FilesInUse.source(file.name)), 15 * 60_000L, owner = this)
     if (file.exists()) {
       onReady(file)
       return
     }
-    viewModelScope.launch {
+    openSourceJob = viewModelScope.launch {
       try {
         val got = fetcher.fetchSource(source)
         missingSources.update { it - source.id }

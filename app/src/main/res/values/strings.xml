@@ -119,6 +119,41 @@
   <string name="settings_diagnostics_local_not_collected">Raccolta spenta: non viene salvato niente su questo dispositivo.</string>
   <string name="settings_diagnostics_local_empty_title">Nessun rapporto sul dispositivo</string>
   <string name="settings_diagnostics_local_empty_detail">Quando l\'app si chiude da sola o va a scatti, il rapporto compare qui sul dispositivo.</string>
+
+  <!-- Visori, annotazioni (engine-ink) e scanner documenti (engine-scan) -->
+  <string name="viewer_annotate">Annota</string>
+  <string name="viewer_details_section">Dettagli</string>
+  <string name="note_scan_document">Scansiona documento</string>
+  <string name="note_new_sketch">Nuovo schizzo</string>
+  <string name="ink_new_sketch_title">Nuovo schizzo</string>
+  <string name="ink_annotated_suffix">annotato</string>
+  <string name="ink_sketch_prefix">Schizzo</string>
+  <string name="ink_saved_notice">Annotazione salvata nelle fonti della nota</string>
+  <string name="ink_open_failed">Impossibile aprire il file da annotare</string>
+  <string name="ink_save_failed">Salvataggio non riuscito: %1$s</string>
+  <string name="ink_save_failed_generic">Impossibile salvare l’annotazione</string>
+  <string name="ink_error_sheet_unavailable">Foglio non disponibile</string>
+  <string name="ink_error_invalid_note">Nota non disponibile</string>
+  <string name="ink_error_empty_output">File generato vuoto</string>
+  <string name="scan_default_title">Scansione</string>
+  <string name="scan_saved_notice">Scansione aggiunta alle fonti della nota</string>
+  <string name="scan_saved_new_note_notice">Nuova nota creata dalla scansione</string>
+  <string name="scan_save_failed">Impossibile salvare la scansione: %1$s</string>
+  <string name="scan_save_failed_generic">Impossibile salvare la scansione</string>
+  <string name="scan_error_missing_output">File di scansione mancante</string>
+  <string name="scan_error_unreadable_output">Impossibile leggere il file scansionato</string>
+  <string name="scan_default_folder">Scansioni</string>
+  <string name="scan_format_title">Salva scansione</string>
+  <string name="scan_format_pdf">Salva come PDF</string>
+  <string name="scan_format_images">Salva come immagini</string>
+  <plurals name="scan_format_message">
+    <item quantity="one">Vuoi allegare questa pagina come PDF o come immagine?</item>
+    <item quantity="other">Vuoi allegare queste %1$d pagine come un unico PDF o come immagini singole?</item>
+  </plurals>
+  <plurals name="scan_page_count">
+    <item quantity="one">1 pagina scansionata</item>
+    <item quantity="other">%1$d pagine scansionate</item>
+  </plurals>
   <!-- Date -->
   <string name="date_today">oggi</string>
   <string name="date_yesterday">ieri</string>

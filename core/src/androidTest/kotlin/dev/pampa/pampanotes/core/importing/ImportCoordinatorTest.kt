@@ -61,7 +61,8 @@ class ImportCoordinatorTest {
     // fanno richieste. Servono solo perche' le pagine a mano sanno dove chiedere un originale.
     val settings = PampaSettingsStore(context)
     val computerOnly = ComputerOnlyScope(settings, db.folders(), db.sync())
-    val extractors = TextExtractorRegistry(PlainTextExtractor(), PdfTextExtractor(context), DocxTextExtractor())
+    val pdfExtractor = PdfTextExtractor(PdfTextBackend { _, _ -> ExtractedText("", dev.pampa.pampanotes.core.db.SourceStatus.FAILED, "PDF backend not wired in core androidTest") })
+    val extractors = TextExtractorRegistry(PlainTextExtractor(), pdfExtractor, DocxTextExtractor())
     val audio = AudioImporter(files, db.sessions(), db.audioParts(), db)
     val resolver = EndpointResolver()
     val http = ArchiveHttp(userAgent = "PampaNotes-test")

@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes
 
+import android.annotation.SuppressLint
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -10,6 +11,7 @@ import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig
 import dev.antigravity.fluidengine.foundation.EngineFlag
 import dev.antigravity.fluidengine.playback.FluidPlayback
 import dev.antigravity.fluidengine.playback.FluidPlaybackConfig
+import dev.antigravity.fluidengine.viewer.pdf.FluidPdfIsolation
 import dev.pampa.pampanotes.core.db.NoteDao
 import dev.pampa.pampanotes.core.files.AppFiles
 import dev.pampa.pampanotes.core.importing.HandwritingPages
@@ -58,7 +60,11 @@ class PampaNotesApp : Application(), Configuration.Provider {
   /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+  @SuppressLint("MissingSuperCall")
   override fun onCreate() {
+    // PRIMA RIGA ASSOLUTA (anche prima di `super.onCreate()` / Hilt): il processo isolato di
+    // `engine-viewer-pdf` non ha accesso a file, DataStore, Room ne' rete.
+    if (FluidPdfIsolation.isIsolatedProcess()) return
     super.onCreate()
     // Diagnostica locale (crash, chiusure di sistema, JankStats per pagina): endpoint nullo,
     // quindi i rapporti restano solo su questo dispositivo e non aprono mai la rete.
@@ -128,8 +134,11 @@ class PampaNotesApp : Application(), Configuration.Provider {
     // quello che un processo ucciso ha lasciato: gli altri dispositivi non offrono una lezione che
     // si sta trascrivendo qui, e tornano a offrirla appena qui si smette.
     transcribingMarkers.start(applicationScope)
-    // Quello che un prelievo dal computer o un import interrotti hanno lasciato in `cacheDir/tmp`.
-    applicationScope.launch(Dispatchers.IO) { runCatching { files.sweepTemp() } }
+    // Quello che un prelievo dal computer, un import o una scansione interrotti hanno lasciato in cache.
+    applicationScope.launch(Dispatchers.IO) {
+      runCatching { files.sweepTemp() }
+      runCatching { files.sweepCaptureCaches() }
+    }
     // Le pagine scritte a mano delle note importate prima che l'app le sapesse disegnare: una volta
     // sola, e solo dai `.sdocx` che stanno qui. Se il giro si interrompe si rifa' al prossimo avvio,
     // e salta i file che hanno gia' le loro pagine.
