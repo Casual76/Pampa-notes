@@ -92,6 +92,11 @@ android {
       minifyEnabled true
       shrinkResources true
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+      ndk {
+        // I binari nativi di PDFium/Ink per emulatori x86/x86_64 pesano ~16,8 MiB:
+        // in release teniamo solo le ABI dei dispositivi fisici Android, lasciando debug universale.
+        abiFilters 'arm64-v8a', 'armeabi-v7a'
+      }
       if (hasReleaseKey) {
         signingConfig signingConfigs.release
       } else {
