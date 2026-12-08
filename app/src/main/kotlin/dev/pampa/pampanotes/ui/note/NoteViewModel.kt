@@ -7,6 +7,7 @@ import dev.pampa.pampanotes.core.relay.RelayFileAvailability
 import dev.pampa.pampanotes.core.relay.RelayKind
 import dev.pampa.pampanotes.core.archive.RelayUnavailable
 import dev.pampa.pampanotes.core.files.FilesInUse
+import dev.pampa.pampanotes.player.PlaybackCoordinator
 import dev.pampa.pampanotes.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -117,6 +118,7 @@ class NoteViewModel @Inject constructor(
   private val repairer: dev.pampa.pampanotes.core.importing.SdocxRepairer,
   private val jobDao: JobDao,
   private val fileAvailability: RelayFileAvailability,
+  private val playbackCoordinator: PlaybackCoordinator,
 ) : ViewModel() {
 
   private val noteId: String = savedStateHandle.get<String>("noteId").orEmpty()
@@ -268,6 +270,8 @@ class NoteViewModel @Inject constructor(
   }
 
   fun delete(onDone: () -> Unit) = viewModelScope.launch {
+    val sessionIds = sessionRepository.byNote(noteId).map { it.session.id }
+    playbackCoordinator.invalidateSessions(sessionIds)
     notes.delete(noteId)
     onDone()
   }
@@ -310,6 +314,7 @@ class NoteViewModel @Inject constructor(
       val busyLocally = activeLocal || current.activeJobs[id] != null
       val busyRemotely = current.elsewhere[id] != null
       if (!busyLocally && !busyRemotely) {
+        playbackCoordinator.invalidateSessions(listOf(id))
         sessionRepository.deleteSession(id)
       }
     }

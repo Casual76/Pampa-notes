@@ -97,8 +97,11 @@ object WordTimings {
    * cammina sul testo vero e si appaiano ai suoi token. Quando i conti non tornano — il servizio
    * spezza «dell'idealismo» in due, o ne unisce due — si ripiega sulla distribuzione proporzionale
    * dentro l'intervallo del segmento: meglio una stima su una frase che nessuna evidenziazione.
+   * @param interpolateMismatched se falso, i segmenti in cui il numero di parole del riconoscitore
+   *   non coincide coi token del testo vengono saltati (evitando di spacciare tempi interpolati per
+   *   tempi parola misurati nel salto al tocco).
    */
-  fun spans(text: String, sources: List<WordSource>): List<WordSpan> {
+  fun spans(text: String, sources: List<WordSource>, interpolateMismatched: Boolean = true): List<WordSpan> {
     val result = mutableListOf<WordSpan>()
     sources.forEach { source ->
       val from = source.range.first.coerceIn(0, text.length)
@@ -110,7 +113,7 @@ object WordTimings {
         tokens.forEachIndexed { index, token ->
           result += WordSpan(token.first, token.last + 1, words[index].startMs, words[index].endMs)
         }
-      } else {
+      } else if (interpolateMismatched) {
         val span = (source.endMs - source.startMs).coerceAtLeast(0L)
         val total = tokens.sumOf { it.last - it.first + 1 }.coerceAtLeast(1)
         var consumed = 0

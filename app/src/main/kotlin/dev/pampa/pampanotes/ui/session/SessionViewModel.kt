@@ -57,6 +57,7 @@ import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.spending.CloudSpending
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.ui.cloudcost.CloudPreflightUiState
+import dev.pampa.pampanotes.player.PlaybackCoordinator
 import dev.pampa.pampanotes.player.PlayablePart
 import dev.pampa.pampanotes.player.PlaybackState
 import dev.pampa.pampanotes.player.SessionPlayer
@@ -236,6 +237,7 @@ class SessionViewModel @Inject constructor(
   private val cloudTranscription: dev.pampa.pampanotes.ui.cloudcost.SessionCloudTranscription,
   private val fileAvailability: RelayFileAvailability,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
+  private val playbackCoordinator: PlaybackCoordinator,
 ) : ViewModel() {
 
   private val sessionId: String = savedStateHandle.get<String>("sessionId").orEmpty()
@@ -294,7 +296,7 @@ class SessionViewModel @Inject constructor(
   /** Cosa e' in mano a questa pagina, in [FilesInUse] (vedi [holdFiles]). */
   @Volatile private var heldFiles: Set<String> = emptySet()
 
-  private val player = SessionPlayer(context, viewModelScope)
+  private val player = SessionPlayer(viewModelScope, sessionId, playbackCoordinator)
 
   val playback: StateFlow<PlaybackState> = player.state
 
@@ -461,8 +463,13 @@ class SessionViewModel @Inject constructor(
       // La playlist segue le parti: riordinarle mentre si ascolta non ferma l'ascolto.
       uiState.collect { state ->
         if (!state.playable) return@collect
+        val notificationTitle = state.session?.let { s ->
+          listOf(s.title, s.date).filter { it.isNotBlank() }.joinToString(" · ")
+        }.orEmpty()
         player.load(
-          state.parts.map { PlayablePart(id = it.id, file = files.audioFile(it.fileName), durationMs = it.durationMs) },
+          playable = state.parts.map { PlayablePart(id = it.id, file = files.audioFile(it.fileName), durationMs = it.durationMs) },
+          title = notificationTitle,
+          subtitle = state.note?.title,
         )
         seekIfAsked()
         resumeIfAsked()
@@ -495,6 +502,12 @@ class SessionViewModel @Inject constructor(
     playback.collect { state ->
       if (!skipSilence.value || !state.ready) return@collect
       val jump = skipper.onTick(state.positionMs, state.playing) ?: return@collect
+      // Con il timer «a fine parte» armato non saltiamo oltre il confine della parte corrente.
+      if (state.sleepAtEndOfItem) {
+        val currentParts = uiState.value.parts.map { SessionAssembler.Part(it.id, it.durationMs) }
+        val targetPart = SessionAssembler.locate(currentParts, jump.toMs)?.partIndex
+        if (targetPart != null && targetPart != state.partIndex) return@collect
+      }
       player.seekTo(jump.toMs)
       showNotice(jump.skippedMs)
     }
@@ -527,9 +540,12 @@ class SessionViewModel @Inject constructor(
     // della scheda Registrazioni apre cosi' anche una sessione mai ascoltata qui. Con un momento
     // chiesto dalla ricerca vale quello: il lettore c'e' gia' ([seekIfAsked]) e parte da li'.
     if (jumpAtMs == null) {
-      settingsStore.lastListened.first()?.takeIf { it.sessionId == sessionId && !it.finished }?.let { player.seekTo(it.positionMs) }
+      val saved = settingsStore.lastListened.first()?.takeIf { it.sessionId == sessionId }
+      val fallback = saved?.takeIf { !it.finished }?.positionMs
+      player.resumeFrom(fallbackPositionMs = fallback, fallbackFinished = saved?.finished == true)
+    } else {
+      player.play()
     }
-    player.play()
   }
 
   /**
@@ -550,7 +566,14 @@ class SessionViewModel @Inject constructor(
       dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.usesCloudEvidence(raw)) {
       dev.pampa.pampanotes.core.alignment.CloudTranscriptMoments.moment(raw, current.parts, jumpQuery)?.timeMs
     } else at
-    verified?.let(::seekTo)
+    verified?.let { targetMs ->
+      // Posiziona solo la vista locale (o la testina se questa sessione possiede gia' la coda)
+      // senza sostituire un'altra sessione attiva/in pausa nel servizio; `resumeIfAsked` o il
+      // prossimo tocco su Play prenderanno il controllo a partire da `targetMs`.
+      skipper.onUserSeek(targetMs)
+      player.primePosition(targetMs)
+      _followPlayback.value = true
+    }
   }
 
   /**
@@ -648,6 +671,15 @@ class SessionViewModel @Inject constructor(
 
   fun playPause() = player.playPause()
 
+  /** Ferma il servizio di riproduzione e toglie subito la notifica (mantenendo coda e punto). */
+  fun stopPlayback() = player.stop()
+
+  fun setSleepTimer(minutes: Int) = player.setSleepTimer(minutes)
+
+  fun sleepAtEndOfItem() = player.sleepAtEndOfItem()
+
+  fun cancelSleepTimer() = player.cancelSleepTimer()
+
   fun skip(deltaMs: Long) {
     val state = playback.value
     skipper.onUserSeek((state.positionMs + deltaMs).coerceIn(0L, state.durationMs))
@@ -666,9 +698,14 @@ class SessionViewModel @Inject constructor(
     player.setSpeed(next)
   }
 
-  /** L'utente ha scorso via da solo: la lista smette di inseguire finche' non tocca un segmento. */
+  /** L'utente ha scorso via da solo: la lista smette di inseguire finche' non tocca un segmento o «Torna alla voce». */
   fun stopFollowing() {
     _followPlayback.value = false
+  }
+
+  /** «Torna alla voce»: riprende a tenere in vista la riga che si sta ascoltando. */
+  fun followPlayback() {
+    _followPlayback.value = true
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -738,33 +775,40 @@ class SessionViewModel @Inject constructor(
   }
 
   fun mergeIntoPrevious(onMerged: (String) -> Unit) = viewModelScope.launch {
+    playbackCoordinator.invalidateSessions(listOf(sessionId))
     repository.mergeIntoPrevious(sessionId)?.let { onMerged(it.id) }
   }
 
   fun deletePart(partId: String, onEmpty: () -> Unit) = viewModelScope.launch {
     runCatching { alignment.cancelSession(sessionId) }
     val remaining = uiState.value.parts.size - 1
-    player.pause()
+    // Ferma e svuota la coda attraverso il proprietario condiviso prima di toccare i file su disco,
+    // anche se il controller di questa schermata non si e' ancora collegato.
+    playbackCoordinator.invalidatePart(partId)
+    if (remaining <= 0) player.stopAndClear() else player.pause()
     repository.deletePart(partId)
     if (remaining <= 0) onEmpty()
   }
 
   fun deleteSession(onDone: () -> Unit) = viewModelScope.launch {
     runCatching { alignment.cancelSession(sessionId) }
-    player.pause()
+    playbackCoordinator.invalidateSessions(listOf(sessionId))
+    player.stopAndClear()
     repository.deleteSession(sessionId)
     onDone()
   }
 
   override fun onCleared() {
-    // L'ultimo punto, prima che il lettore se ne vada: lo scope del ViewModel e' gia' chiuso, e
-    // la scrittura va su uno che le sopravvive.
-    if (listened) {
-      val state = playback.value
-      if (state.durationMs > 0) {
-        val last = LastListened(sessionId, state.positionMs, System.currentTimeMillis(), state.durationMs)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { settingsStore.setLastListened(last) } }
+    // L'ultimo punto, prima che il controller se ne vada: lo scope del ViewModel e' gia' chiuso, e
+    // la scrittura va su uno che le sopravvive. La riproduzione in sottofondo nel servizio continua.
+    val state = playback.value
+    if ((listened || state.playing) && state.durationMs > 0) {
+      val last = LastListened(sessionId, state.positionMs, System.currentTimeMillis(), state.durationMs)
+      if (state.playing && heldFiles.isNotEmpty()) {
+        // Breve ponte di protezione mentre `LastListened` si salva su DataStore (poi vale `protectedSessionIds`).
+        inUse.hold(heldFiles, BACKGROUND_HANDOFF_HOLD_MS, owner = BACKGROUND_HANDOFF_OWNER)
       }
+      CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { settingsStore.setLastListened(last) } }
     }
     player.release()
     inUse.release(heldFiles, owner = this)
@@ -782,6 +826,8 @@ class SessionViewModel @Inject constructor(
      * scadenza serve solo se il processo non arriva a chiamarlo.
      */
     const val HOLD_MS = 12 * 60 * 60 * 1000L
+    const val BACKGROUND_HANDOFF_HOLD_MS = 15_000L
+    val BACKGROUND_HANDOFF_OWNER = Any()
     /** Ogni quanto si salva il punto mentre suona: abbastanza da non perdere piu' di una frase. */
     const val SAVE_EVERY_MS = 15_000L
     const val RESUME_CONSUMED = "resumeConsumed"

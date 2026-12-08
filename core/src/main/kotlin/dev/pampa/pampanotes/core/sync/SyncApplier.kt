@@ -103,6 +103,12 @@ class SyncApplier @Inject constructor(
   private val files: AppFiles,
   private val payloads: SyncPayloads,
 ) {
+  /**
+   * Invocato prima di spostare in quarantena (`trash/`) uno o piu' file audio rimossi dal sync:
+   * consente al servizio di riproduzione di fermare e svuotare la coda prima che il file sparisca.
+   */
+  @Volatile
+  var beforeQuarantineAudioFiles: suspend (Set<String>) -> Unit = {}
   private val json = SyncCodec.json
 
   /**
@@ -183,11 +189,24 @@ class SyncApplier @Inject constructor(
           sync.setApplying(0)
         }
       }
-      if (trash.isNotEmpty()) db.withTransaction {
-        // Alias retirement may leave another row using the same immutable local blob.
-        // Serialize the reference check and moves with other Room writers.
-        val retained = retainedFiles()
-        trash.distinctBy { it.canonicalFile }.filterNot { it.canonicalFile in retained }.forEach(::quarantine)
+      if (trash.isNotEmpty()) {
+        val candidates = db.withTransaction {
+          val retained = retainedFiles()
+          trash.distinctBy { it.canonicalFile }.filterNot { it.canonicalFile in retained }
+        }
+        val audioDir = runCatching { files.audio.canonicalFile }.getOrNull()
+        val audioNames = candidates
+          .filter { audioDir == null || it.canonicalFile.parentFile == audioDir }
+          .mapTo(mutableSetOf()) { it.name }
+        if (audioNames.isNotEmpty()) {
+          runCatching { beforeQuarantineAudioFiles(audioNames) }
+        }
+        if (candidates.isNotEmpty()) db.withTransaction {
+          // Alias retirement may leave another row using the same immutable local blob.
+          // Serialize the reference check and moves with other Room writers.
+          val retained = retainedFiles()
+          candidates.filterNot { it.canonicalFile in retained }.forEach(::quarantine)
+        }
       }
       outcome
     } finally {

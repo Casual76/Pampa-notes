@@ -13,7 +13,7 @@
 | **Pre** | Audit completo + Submodule R35 + `PIANO.md` | ✅ Completato | — | Piano e perimetro `D-01`–`D-08` approvati da Alessio |
 | **Fase 0** | Fondamenta R35, Build Verde, Fix Critici & Robolectric | ✅ Completato | ✅ Codex (`gpt-6.2-sol` xhigh) | `:app:assembleDebug` + 1583 `:core` (1 skipped) + 89 `:app` verdi |
 | **Fase 1** | Design System 4.0 & Salto Estetico R35 | ✅ Completato | ✅ Claude Opus 5.5 + Codex (`gpt-6.2-sol` xhigh) | 1A/1B/1C completi: toolbar/selezione, `FluidIcons`, `FluidSelect`, `FluidGlassTabs`, `FluidGlassButtonGroup`, `FluidCheckbox`, `FluidDropletActionButton` + Sweep, MORPH F8.140, `FluidShareSheet`/`FluidOpenWith`, `FluidNotificationHost`. `:app:assembleDebug` + 1583 `:core` + 100 `:app` verdi |
-| **Fase 2** | `engine-transcript`, `engine-playback`, `engine-revisions`, `engine-feedback`/`-diagnostics` | 🔄 In corso | — | Fix tap parola-per-parola, MediaSessionService, conflitti `SyncMerge`, diagnostica locale & segnala problema |
+| **Fase 2** | `engine-transcript`, `engine-playback`, `engine-revisions`, `engine-feedback`/`-diagnostics` | ✅ Completato | ✅ Claude Opus 5.5 + Codex (`gpt-6.2-sol` xhigh) | `FluidPlaybackService` + `PlaybackCoordinator` + `SleepTimerSheet`, `FluidTranscript` tap parola misurata + follower + TalkBack unificato, `FluidVersionChoiceSheet` transazionale + `NoteConflictLinks` write-ahead, diagnostica locale + `FluidFeedbackHost` + licenze. `:app:assembleDebug` + 1583 `:core` + 132 `:app` verdi |
 | **Fase 3** | `engine-viewer`/`-pdf`/`-office`/`-data`, `engine-ink` (`F8.155`), `engine-scan` | ⏳ In coda | — | Rimozione `pdfbox-android`; guard `FluidPdfIsolation.isIsolatedProcess()` |
 | **Fase 4** | `engine-account`/`-ui` (+ JWT `worker/` & rimozione `googleid`), `engine-ai-bridge`/`-ui` (`AllScopes`), `engine-search` (FTS4 IT), `engine-share-in` (`F8.154`/`F8.156`) | ⏳ In coda | — | Risolve nodo GPL-3.0/LibrePods |
 | **Fase 5** | `engine-audio` (registratore nativo + FGS microfono), `engine-qr`, `engine-security` | ⏳ In coda | — | Perimetro confermato da Alessio (`D-05`, `D-06`) |
@@ -37,6 +37,6 @@
 ---
 
 ## Registro Coordinamento Esterno & Verifiche
-- **Fluid engine v4** (`t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5`): nessuna modifica engine richiesta finora (prenotazione Tab S9 in Fase 6).
-- **Build Gradle eseguite**: Fase 0 (`pn-f0-green-6` PASS, 1583 `:core` + 89 `:app`); Fase 1 (`pn-f1-green-11` PASS in 1m 34s: `:app:assembleDebug` + `:core:testDebugUnitTest` 1583 test [1 skipped] + `:app:testDebugUnitTest` 100 test, 0 fallimenti).
-- **Verifiche `SECRET_HITS`**: `SECRET_HITS=0` su diff Fase 0 e Fase 1.
+- **Fluid engine v4** (`t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5`): segnalati e confermati in R36 come `PN-01` (`PN-01a`, `PN-01b`, `PN-01c`) 3 bug su `engine-playback` (già mitigati lato app); prenotazione Tab S9 prevista in Fase 6.
+- **Build Gradle eseguite**: Fase 0 (`pn-f0-green-6` PASS, 1583 `:core` + 89 `:app`); Fase 1 (`pn-f1-green-11` PASS, 1583 `:core` + 100 `:app`); Fase 2 (`pn-f2-fix-12` PASS in 1m 28s: `:app:assembleDebug` + `:core:testDebugUnitTest` 1583 test [1 skipped] + `:app:testDebugUnitTest` 132 test, 0 fallimenti).
+- **Verifiche `SECRET_HITS`**: `SECRET_HITS=0` su diff Fase 0, Fase 1 e Fase 2.

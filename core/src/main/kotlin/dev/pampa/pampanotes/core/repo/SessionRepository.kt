@@ -47,6 +47,13 @@ class SessionRepository @Inject constructor(
   private val db: PampaDatabase,
 ) {
 
+  /**
+   * Chiamato subito prima di rimuovere file audio su disco (cancellazione parte/sessione/registrazioni):
+   * permette al servizio di riproduzione di fermare e svuotare la coda prima che il file sparisca.
+   */
+  @Volatile
+  var beforeDeleteAudioFiles: suspend (Set<String>) -> Unit = {}
+
   fun observe(sessionId: String): Flow<SessionWithParts?> = sessions.observe(sessionId)
 
   fun observeByNote(noteId: String): Flow<List<SessionWithParts>> = sessions.observeByNote(noteId)
@@ -290,7 +297,10 @@ class SessionRepository @Inject constructor(
     return names.mapNotNull { name -> audioIdentity(name)?.takeIf { it !in retained }?.let { AudioDeletion(name, it) } }
   }
 
-  private fun deleteAudioFiles(names: List<AudioDeletion>) {
+  private suspend fun deleteAudioFiles(names: List<AudioDeletion>) {
+    if (names.isEmpty()) return
+    val fileNames = names.mapTo(HashSet()) { it.name }
+    runCatching { beforeDeleteAudioFiles(fileNames) }
     names.forEach { candidate ->
       // A substituted root/path after commit is not the path whose references were checked.
       if (audioIdentity(candidate.name) == candidate.identity) runCatching { files.audioFile(candidate.name).delete() }

@@ -158,6 +158,11 @@ dependencies {
   implementation project(':engine-config')
   implementation project(':engine-update')
   implementation project(':engine-ai')
+  implementation project(':engine-playback')
+  implementation project(':engine-transcript')
+  implementation project(':engine-revisions')
+  implementation project(':engine-diagnostics')
+  implementation project(':engine-feedback')
 
   implementation platform(libs.compose.bom)
   implementation libs.bundles.compose
@@ -171,6 +176,7 @@ dependencies {
   implementation libs.datastore.preferences
   implementation libs.serialization.json
   implementation libs.media3.exoplayer
+  implementation libs.media3.session
   implementation libs.androidx.documentfile
 
   ksp libs.hilt.compiler

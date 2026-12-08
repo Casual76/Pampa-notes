@@ -5,7 +5,11 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
 import dev.antigravity.fluidengine.config.EngineRemoteConfig
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig
 import dev.antigravity.fluidengine.foundation.EngineFlag
+import dev.antigravity.fluidengine.playback.FluidPlayback
+import dev.antigravity.fluidengine.playback.FluidPlaybackConfig
 import dev.pampa.pampanotes.core.db.NoteDao
 import dev.pampa.pampanotes.core.files.AppFiles
 import dev.pampa.pampanotes.core.importing.HandwritingPages
@@ -14,6 +18,8 @@ import dev.pampa.pampanotes.core.repo.TranscriptionRepository
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.transcription.GroqWhisperProvider
 import dev.pampa.pampanotes.core.transcription.OpenAiCompatProvider
+import dev.pampa.pampanotes.player.PlaybackCoordinator
+import dev.pampa.pampanotes.player.SessionPlayer
 import dev.pampa.pampanotes.work.AppNotifications
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
@@ -43,6 +49,9 @@ class PampaNotesApp : Application(), Configuration.Provider {
   @Inject lateinit var files: AppFiles
   @Inject lateinit var repairs: StartupRepairs
   @Inject lateinit var storage: dev.pampa.pampanotes.core.repo.StorageRepository
+  @Inject lateinit var sessionRepository: dev.pampa.pampanotes.core.repo.SessionRepository
+  @Inject lateinit var syncApplier: dev.pampa.pampanotes.core.sync.SyncApplier
+  @Inject lateinit var playbackCoordinator: PlaybackCoordinator
   @Inject lateinit var updates: dev.pampa.pampanotes.update.UpdateController
   @Inject lateinit var transcribingMarkers: dev.pampa.pampanotes.work.TranscribingMarkers
 
@@ -51,6 +60,25 @@ class PampaNotesApp : Application(), Configuration.Provider {
 
   override fun onCreate() {
     super.onCreate()
+    // Diagnostica locale (crash, chiusure di sistema, JankStats per pagina): endpoint nullo,
+    // quindi i rapporti restano solo su questo dispositivo e non aprono mai la rete.
+    FluidDiagnostics.install(
+      this,
+      FluidDiagnosticsConfig(
+        appName = "Pampa Notes",
+        endpoint = null,
+      ),
+    )
+    // Configura il servizio di riproduzione prima che una notifica o le cuffie lo risveglino:
+    // parlato (mette in pausa su chiamate), salti da 10 s come i tasti della barra, coda ricordata.
+    FluidPlayback.configure(
+      FluidPlaybackConfig(
+        speech = true,
+        skipBackMillis = SessionPlayer.SKIP_MS,
+        skipForwardMillis = SessionPlayer.SKIP_MS,
+        restoreOnStart = true,
+      ),
+    )
     AppNotifications.createChannels(this)
     // Una versione nuova su GitHub: in silenzio, al massimo una volta all'ora (vedi UpdateController).
     updates.checkIfDue()
@@ -60,6 +88,12 @@ class PampaNotesApp : Application(), Configuration.Provider {
       val last = settingsStore.lastListened.first()
       if (last != null && System.currentTimeMillis() - last.at < PROTECT_LISTENED_MS) setOf(last.sessionId) else emptySet()
     }
+    // Prima che una cancellazione (nota, cartella, sessione, sync) tolga file audio su disco,
+    // il servizio di riproduzione ferma e svuota l'eventuale coda che punta a quei file.
+    storage.beforeDeleteAudioFiles = { names -> playbackCoordinator.invalidateAudioFiles(names) }
+    sessionRepository.beforeDeleteAudioFiles = { names -> playbackCoordinator.invalidateAudioFiles(names) }
+    syncApplier.beforeQuarantineAudioFiles = { names -> playbackCoordinator.invalidateAudioFiles(names) }
+    playbackCoordinator.startIfRememberedQueueExists()
     // Il file di controllo, se la copia in cache e' vecchia. Non blocca niente: finche' non arriva,
     // l'app usa l'ultima risposta valida (o i default compilati).
     applicationScope.launch { runCatching { remoteConfig.refreshIfStale() } }

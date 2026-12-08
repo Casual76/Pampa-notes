@@ -30,7 +30,12 @@ if (engineDir.exists()) {
    'engine-config',
    'engine-update',
    'engine-vault',
-   'engine-ai'
+   'engine-ai',
+   'engine-playback',
+   'engine-transcript',
+   'engine-revisions',
+   'engine-diagnostics',
+   'engine-feedback'
   ].each { name ->
     include ":$name"
     project(":$name").projectDir = new File(engineDir, name)

@@ -11,6 +11,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsPage
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidBottomInset
 import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
@@ -217,6 +218,7 @@ private fun detailRouteOf(entry: NavBackStackEntry): String? {
 /** Le pagine che elencano: le schede principali, le cartelle, cerca, lavori, impostazioni. */
 fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostController) {
   composable(Routes.HOME) {
+    FluidDiagnosticsPage("home")
     TabPage {
       HomeRoute(
         onOpenNote = actions::openNote,
@@ -228,6 +230,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     }
   }
   composable(Routes.FOLDERS) {
+    FluidDiagnosticsPage("folders")
     TabPage {
       FoldersRoute(
         onOpenFolder = actions::openFolder,
@@ -236,6 +239,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     }
   }
   composable(Routes.RECORDINGS) {
+    FluidDiagnosticsPage("recordings")
     TabPage {
       RecordingsRoute(
         onOpenFolder = actions::openFolder,
@@ -248,6 +252,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     }
   }
   composable(Routes.MORE) {
+    FluidDiagnosticsPage("more")
     TabPage {
       MoreRoute(
         onOpenSearch = actions::openSearch,
@@ -259,6 +264,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     }
   }
   composable(Routes.SEARCH) {
+    FluidDiagnosticsPage("search")
     SearchRoute(
       onBack = { host.popBackStack() },
       onOpenNote = actions::openNote,
@@ -266,9 +272,11 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     )
   }
   composable(Routes.JOBS) {
+    FluidDiagnosticsPage("jobs")
     JobsRoute(onBack = { host.popBackStack() }, onOpenSession = actions::openSession)
   }
   composable(Routes.SETTINGS) {
+    FluidDiagnosticsPage("settings")
     SettingsRoute(onBack = { host.popBackStack() }, onOpenSection = actions::openSettingsSection)
   }
   composable(
@@ -276,6 +284,7 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
     arguments = listOf(navArgument("folderId") { type = NavType.StringType }),
     transition = FluidPageTransition.Expand,
   ) { entry ->
+    FluidDiagnosticsPage("folder")
     FolderRoute(
       folderId = entry.arguments?.getString("folderId").orEmpty(),
       onBack = { host.popBackStack() },
@@ -304,6 +313,7 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
     ),
     transition = FluidPageTransition.Expand,
   ) { entry ->
+    FluidDiagnosticsPage("note")
     NoteRoute(
       initialTab = entry.arguments?.getString("tab"),
       onBack = { host.popBackStack() },
@@ -323,6 +333,7 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
     ),
     transition = FluidPageTransition.Expand,
   ) { entry ->
+    FluidDiagnosticsPage("session")
     SessionRoute(
       onOpenNote = actions::openNote,
       onBack = { host.popBackStack() },
@@ -340,9 +351,11 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
     // back a dito parte solo dal bordo. Il `BackHandler` della pagina salva, in tutti e due i casi.
     backSwipe = FluidBackSwipe.EdgeOnly,
   ) {
+    FluidDiagnosticsPage("editor")
     EditorRoute(onDone = { host.popBackStack() })
   }
   composable(Routes.IMPORT, transition = FluidPageTransition.Expand) {
+    FluidDiagnosticsPage("import")
     ImportRoute(
       onClose = { host.popBackStack() },
       onOpenNote = { id -> actions.finishImport(host, id) },
@@ -352,8 +365,10 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
     route = Routes.SETTINGS_SECTION,
     arguments = listOf(navArgument("section") { type = NavType.StringType }),
   ) { entry ->
+    val section = SettingsSection.fromRoute(entry.arguments?.getString("section")) ?: SettingsSection.SERVICES
+    FluidDiagnosticsPage("settings/${section.route}")
     SettingsSectionRoute(
-      section = SettingsSection.fromRoute(entry.arguments?.getString("section")) ?: SettingsSection.SERVICES,
+      section = section,
       onBack = { host.popBackStack() },
       onOpenSection = actions::openSettingsSection,
     )

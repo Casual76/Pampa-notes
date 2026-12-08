@@ -6,18 +6,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
+import dev.antigravity.fluidengine.feedback.FluidFeedbackLabels
+import dev.antigravity.fluidengine.feedback.FluidFeedbackTags
+import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.icons.Checklist
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Forum
 import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.antigravity.fluidengine.ui.fluid.icons.Tune
@@ -102,6 +108,8 @@ fun MoreRoute(
 
     item { FluidSectionHeader(title = stringResource(R.string.more_section_app)) }
     item {
+      val feedback = LocalFluidFeedback.current
+      val feedbackLabels = FluidFeedbackLabels.of(fluidLanguage())
       FluidListGroup {
         FluidListRow(
           title = stringResource(R.string.settings_title),
@@ -110,6 +118,17 @@ fun MoreRoute(
           leadingTile = false,
           onClick = onOpenSettings,
         )
+        if (feedback != null) {
+          FluidListDivider()
+          FluidListRow(
+            title = feedbackLabels.title,
+            subtitle = feedbackLabels.rowSubtitle,
+            leading = { RowIcon(FluidIcons.Forum, FluidTone.Primary) },
+            leadingTile = false,
+            modifier = Modifier.testTag(FluidFeedbackTags.Row),
+            onClick = { feedback.open() },
+          )
+        }
         FluidListDivider()
         FluidListRow(
           title = stringResource(R.string.settings_version),

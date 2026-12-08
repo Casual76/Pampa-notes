@@ -17,24 +17,36 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -54,8 +66,20 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import dev.pampa.pampanotes.core.playback.SilenceSkipper
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import dev.antigravity.fluidengine.transcript.FluidTranscript
+import dev.antigravity.fluidengine.transcript.FluidTranscriptDefaults
+import dev.antigravity.fluidengine.transcript.FluidTranscriptParagraph
+import dev.antigravity.fluidengine.transcript.FluidTranscriptSeek
+import dev.antigravity.fluidengine.transcript.FluidTranscriptSpan
+import dev.antigravity.fluidengine.transcript.FluidTranscriptStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.Bedtime
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
 import dev.antigravity.fluidengine.ui.fluid.icons.Description
@@ -67,6 +91,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.fluid.icons.Stop
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.pampa.pampanotes.core.transcription.JobPhase
 import dev.pampa.pampanotes.core.transcription.TranscribeOverrides
@@ -74,7 +99,9 @@ import dev.pampa.pampanotes.core.transcription.TranscriptSearch
 import dev.pampa.pampanotes.ui.common.TranscribeOptionsSheet
 import dev.pampa.pampanotes.ui.common.rememberOnceOpened
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -165,10 +192,15 @@ fun SessionRoute(
     onBack = onBack,
     onOpenNote = onOpenNote,
     onPlayPause = viewModel::playPause,
+    onStopPlayback = viewModel::stopPlayback,
+    onSetSleepTimer = viewModel::setSleepTimer,
+    onSleepAtEndOfItem = viewModel::sleepAtEndOfItem,
+    onCancelSleepTimer = viewModel::cancelSleepTimer,
     onSkip = viewModel::skip,
     onSeek = viewModel::seekTo,
     onCycleSpeed = viewModel::cycleSpeed,
     onUserScrolled = viewModel::stopFollowing,
+    onFollowPlayback = viewModel::followPlayback,
     onTranscribe = { viewModel.transcribe() },
     onTranscribeWith = { viewModel.transcribe(it) },
     cloudPreflight = cloudPreflight,
@@ -207,10 +239,15 @@ private fun SessionScreen(
   onBack: () -> Unit,
   onOpenNote: (String) -> Unit,
   onPlayPause: () -> Unit,
+  onStopPlayback: () -> Unit,
+  onSetSleepTimer: (Int) -> Unit,
+  onSleepAtEndOfItem: () -> Unit,
+  onCancelSleepTimer: () -> Unit,
   onSkip: (Long) -> Unit,
   onSeek: (Long) -> Unit,
   onCycleSpeed: () -> Unit,
   onUserScrolled: () -> Unit,
+  onFollowPlayback: () -> Unit,
   onTranscribe: () -> Unit,
   /** «Ritrascrivi» con le impostazioni scelte per questa volta sola ([TranscribeOptionsSheet]). */
   onTranscribeWith: (TranscribeOverrides) -> Unit,
@@ -256,7 +293,9 @@ private fun SessionScreen(
   var choosingTranscribeOptions by remember { mutableStateOf(false) }
   var showingCloudCosts by remember { mutableStateOf(false) }
   var refining by remember { mutableStateOf(false) }
-  // Sorgente reale del tasto «Altro» nella barra per MORPH F8.140 di RefineSheet e SessionRenameSheet.
+  var showingSleepTimer by remember { mutableStateOf(false) }
+  var followRequest by remember { mutableIntStateOf(0) }
+  // Sorgente reale del tasto «Altro» nella barra per MORPH F8.140 di RefineSheet, SessionRenameSheet e SleepTimerSheet.
   val moreSource = rememberFluidToolbarTransitionSource("more")
   // «Rinomina le voci»: la voce toccata, e dove sta la sua etichetta (il pop-up nasce da li').
   var editingVoice by remember { mutableStateOf<VoiceLabel?>(null) }
@@ -266,6 +305,11 @@ private fun SessionScreen(
   val cloudRaw = CloudTranscript.appliesTo(active)
   // Exact cloud text never enters Paragraph/WordTimings, even while its display is preparing.
   val paragraphs = remember(state.segments, cloudRaw) { if (cloudRaw) emptyList() else paragraphsOf(state.segments) }
+  // Indice leggero di `engine-transcript` (solo confini di paragrafo/segmento, zero decodifica JSON sul thread UI).
+  val fluidTranscript = remember(paragraphs) { FluidTranscript(paragraphs.map { it.fluidHeader }) }
+  val rawParagraphsShown = active?.kind == TranscriptKind.RAW && !cloudRaw && paragraphs.isNotEmpty()
+  val transcriptStrings = FluidTranscriptStrings.of(fluidLanguage())
+  val paragraphLayouts = remember(paragraphs) { HashMap<Int, TextLayoutResult>() }
   val preparedCloud by produceState<CloudTranscript?>(null, active, state.parts) {
     value = null
     value = if (cloudRaw && active != null) withContext(Dispatchers.Default) { CloudTranscript.prepare(active, state.parts) } else null
@@ -278,30 +322,22 @@ private fun SessionScreen(
   val runSummary = remember(resources, state.runOfRaw, state.raw, state.segments, state.parts) {
     RunText.sessionLine(resources, state.runOfRaw, state.pace)
   }
-  // Quale paragrafo si sta ascoltando: l'ultimo cominciato.
-  //
-  // Derivato dallo stato della posizione, letto dentro il calcolo: la pagina si ricompone quando
-  // cambia il paragrafo, cioe' ogni qualche decina di secondi, e non a ogni battito del lettore.
-  // Con la posizione passata come valore (com'era prima) derivedStateOf non vedeva cambiare niente,
-  // e il paragrafo attivo restava il primo per tutta la lezione.
-  val activeParagraph by remember(paragraphs, cloud, active?.kind, cloudRaw) {
+  // Quale paragrafo si sta ascoltando: ricerca binaria dell'engine (`FluidTranscript.paragraphAt`),
+  // derivata dallo stato della posizione cosi' la pagina ricompone solo al cambio di paragrafo.
+  val activeParagraph by remember(fluidTranscript, cloud, active?.kind, cloudRaw) {
     derivedStateOf {
       when {
         cloudRaw -> cloud?.activeBlock(playback.value.positionMs) ?: -1
         active?.kind != TranscriptKind.RAW -> -1
-        else -> paragraphs.indexOfLast { it.startMs <= playback.value.positionMs }.coerceAtLeast(0)
+        else -> fluidTranscript.paragraphAt(playback.value.positionMs)
       }
     }
   }
   val playing by remember { derivedStateOf { playback.value.playing } }
-
-  ScrollFollower(
-    listState = listState,
-    following = following,
-    playing = playing,
-    targetIndex = activeParagraph,
-    onUserScrolled = onUserScrolled,
-  )
+  val canStopPlayback by remember { derivedStateOf { playback.value.canStop } }
+  val sleepAtMillis by remember { derivedStateOf { playback.value.sleepAtMillis } }
+  val sleepAtEndOfItem by remember { derivedStateOf { playback.value.sleepAtEndOfItem } }
+  val remainingSleepMinutes = rememberRemainingSleepMinutes(if (sleepAtEndOfItem) null else sleepAtMillis)
 
   // --- Cerca dentro la registrazione -------------------------------------------------------------
   //
@@ -310,6 +346,23 @@ private fun SessionScreen(
   // e mentre la ricerca e' aperta la si mostra a blocchi di testo semplice, gli unici in cui si puo'
   // evidenziare (vedi `TranscriptSearch.plainBlocks`).
   val search = rememberTranscriptSearchState()
+
+  ScrollFollower(
+    listState = listState,
+    following = following,
+    playing = playing,
+    rawParagraphsShown = rawParagraphsShown,
+    cloudRaw = cloudRaw && active?.kind == TranscriptKind.RAW && cloud != null,
+    cloudBlockCount = cloud?.blocks?.size ?: 0,
+    searchOpen = search.open,
+    transcript = fluidTranscript,
+    spokenOffsetOf = { index, pos -> paragraphs.getOrNull(index)?.spokenOffsetAt(pos) ?: -1 },
+    positionMs = { playback.value.positionMs },
+    targetIndex = activeParagraph,
+    layouts = paragraphLayouts,
+    followRequest = followRequest,
+    onUserScrolled = onUserScrolled,
+  )
   val scope = rememberCoroutineScope()
   val searchOnRaw = active?.kind == TranscriptKind.RAW && (cloudRaw || paragraphs.isNotEmpty())
   // I blocchi della raffinata si preparano fuori dal thread della UI e solo a ricerca aperta: servono
@@ -346,7 +399,13 @@ private fun SessionScreen(
 
   fun revealMatch(match: TranscriptSearch.Match, seek: Boolean) {
     if (cloudRaw && (searchIndex == null || resultsForIndex !== searchIndex)) { onUserScrolled(); return }
-    scope.launch { scrollToKeyed(listState, if (searchOnRaw) PARAGRAPH_KEY else REFINED_BLOCK_KEY, match.block) }
+    val targetPrefix = if (searchOnRaw) PARAGRAPH_KEY else REFINED_BLOCK_KEY
+    val targetCount = if (searchOnRaw) {
+      if (cloudRaw) cloud?.blocks?.size ?: 0 else paragraphs.size
+    } else {
+      refinedBlocks.size
+    }
+    scope.launch { scrollToKeyed(listState, targetPrefix, match.block, targetCount) }
     val paragraph = paragraphs.getOrNull(match.block)
     val time = when {
       !seek || !searchOnRaw -> null
@@ -413,7 +472,8 @@ private fun SessionScreen(
         }
         val block = search.currentMatch?.block ?: cloud?.activeBlock(jumpAt)?.takeIf { it >= 0 }
           ?: paragraphs.indexOfLast { it.startMs <= jumpAt }.coerceAtLeast(0)
-        scrollToKeyed(listState, PARAGRAPH_KEY, block)
+        val count = if (cloudRaw) cloud?.blocks?.size ?: 0 else paragraphs.size
+        scrollToKeyed(listState, PARAGRAPH_KEY, block, count)
         return@LaunchedEffect
       }
     }
@@ -452,7 +512,7 @@ private fun SessionScreen(
     // l'inizio di un paragrafo, perche' un silenzio di un minuto va sempre a capo.
     onSeek(chapter.startMs)
     val paragraph = paragraphs.indexOfFirst { it.startMs >= chapter.startMs }.takeIf { it >= 0 } ?: return
-    scope.launch { scrollToKeyed(listState, PARAGRAPH_KEY, paragraph) }
+    scope.launch { scrollToKeyed(listState, PARAGRAPH_KEY, paragraph, paragraphs.size) }
   }
 
   val renameLabel = stringResource(R.string.session_rename)
@@ -462,6 +522,13 @@ private fun SessionScreen(
   val deleteLabel = stringResource(R.string.session_delete)
   val moreLabel = stringResource(R.string.action_more)
   val chaptersLabel = stringResource(R.string.session_chapters)
+  val stopPlaybackLabel = stringResource(R.string.player_stop)
+  val sleepTimerLabel = when {
+    sleepAtEndOfItem -> stringResource(R.string.player_sleep_timer_active_end)
+    remainingSleepMinutes != null -> stringResource(R.string.player_sleep_timer_active_minutes, remainingSleepMinutes)
+    else -> stringResource(R.string.player_sleep_timer)
+  }
+  val hasSleepTimer = sleepAtMillis != null || sleepAtEndOfItem
   // Lo stato nel nome, perche' il menu dell'engine non ha una spunta; e la soglia, perche' le righe
   // della trascrizione dicono solo i silenzi di un minuto e piu', e un salto di 14 secondi senza
   // la soglia sembrerebbe un errore.
@@ -524,6 +591,25 @@ private fun SessionScreen(
                 ),
               )
             }
+            if (state.playable) {
+              add(
+                FluidContextAction(
+                  label = sleepTimerLabel,
+                  icon = FluidIcons.Bedtime,
+                  selected = hasSleepTimer,
+                  onClick = { showingSleepTimer = true },
+                ),
+              )
+              if (canStopPlayback) {
+                add(
+                  FluidContextAction(
+                    label = stopPlaybackLabel,
+                    icon = FluidIcons.Stop,
+                    onClick = onStopPlayback,
+                  ),
+                )
+              }
+            }
             if (chapters.isNotEmpty()) {
               add(FluidContextAction(label = chaptersLabel, icon = FluidIcons.FormatListBulleted) { showingChapters = true })
             }
@@ -560,6 +646,23 @@ private fun SessionScreen(
       )
     },
     overlay = { backdrop ->
+      val hasTimedTranscript = (rawParagraphsShown && fluidTranscript.hasTimes) ||
+        (cloudRaw && active?.kind == TranscriptKind.RAW && cloud?.hasMeasured == true)
+      if (playing && !following && !search.open && hasTimedTranscript) {
+        FluidGlassButton(
+          text = transcriptStrings.returnToVoice,
+          onClick = {
+            onFollowPlayback()
+            followRequest++
+          },
+          backdrop = backdrop,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(bottom = if (state.playable) PlayerBarHeight + 24.dp else 20.dp)
+            .fluidNotificationAvoidance(),
+        )
+      }
       if (state.playable) {
         PlayerBar(
           state = playback.value,
@@ -643,12 +746,25 @@ private fun SessionScreen(
       currentChapter = currentChapter,
       onOpenChapters = { showingChapters = true },
       voiceNames = voiceNames,
+      transcriptStrings = transcriptStrings,
+      onParagraphLayout = { index, layout -> paragraphLayouts[index] = layout },
       onVoiceClick = { voice, origin ->
         voiceOrigin = origin
         editingVoice = voice
       },
     )
   }
+
+  SleepTimerSheet(
+    visible = showingSleepTimer && state.playable,
+    sleepAtMillis = sleepAtMillis,
+    sleepAtEndOfItem = sleepAtEndOfItem,
+    source = moreSource,
+    onSelectMinutes = onSetSleepTimer,
+    onSelectEndOfPart = onSleepAtEndOfItem,
+    onCancel = onCancelSleepTimer,
+    onDismiss = { showingSleepTimer = false },
+  )
 
   // I capitoli contano le voci per numero; i nomi dati si ritrovano dalla chiave di ciascuna.
   val namesByNumber = remember(state.segments, voiceNames) {
@@ -1165,6 +1281,8 @@ private fun LazyListScope.transcriptBody(
   onOpenChapters: () -> Unit = {},
   /** «Rinomina le voci»: i nomi dati alle voci di questa sessione (vedi `VoiceNames`). */
   voiceNames: Map<String, String> = emptyMap(),
+  transcriptStrings: FluidTranscriptStrings = FluidTranscriptStrings(),
+  onParagraphLayout: (Int, TextLayoutResult) -> Unit = { _, _ -> },
   /** Un tocco sull'etichetta di una voce, con dove sta: apre «Chi e' Voce 2?». */
   onVoiceClick: ((VoiceLabel, Rect?) -> Unit)? = null,
 ) {
@@ -1259,6 +1377,8 @@ private fun LazyListScope.transcriptBody(
         // parametro ogni battito rimisurerebbe il paragrafo. Cosi' cambia solo il disegno.
         positionMs = { if (isActive) positionMs() else 0L },
         onSeek = onSeek,
+        onLayout = { onParagraphLayout(index, it) },
+        transcriptStrings = transcriptStrings,
         highlights = search.byBlock[index].orEmpty(),
         currentHighlight = search.currentMatch?.takeIf { it.block == index }?.let { it.start until it.end },
       )
@@ -1318,16 +1438,46 @@ internal fun ParagraphCard(
   isActive: Boolean,
   positionMs: () -> Long,
   onSeek: (Long) -> Unit,
+  onLayout: ((TextLayoutResult) -> Unit)? = null,
+  transcriptStrings: FluidTranscriptStrings = FluidTranscriptStrings.of(fluidLanguage()),
   /** Le occorrenze della ricerca in questo paragrafo, e quella corrente se e' qui. */
   highlights: List<IntRange> = emptyList(),
   currentHighlight: IntRange? = null,
   /** Un tocco sulla voce: «Chi e' Voce 2?». */
   onVoiceClick: ((VoiceLabel, Rect?) -> Unit)? = null,
 ) {
-  var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+  var layout by remember(paragraph) { mutableStateOf<TextLayoutResult?>(null) }
+  var voiceBounds by remember(paragraph, voice?.key) { mutableStateOf<Rect?>(null) }
   val scheme = MaterialTheme.colorScheme
+  // Usa solo `fluidHeader` in composizione: zero decodifica JSON parole finche' l'utente non tocca.
+  val header = paragraph.fluidHeader
+  val timed = header.hasTimes
+  val seekParagraphStart = { FluidTranscriptSeek.paragraphStart(header)?.let(onSeek); Unit }
+  val renameVoiceAction = stringResource(R.string.session_voice_rename_action)
+  val latestSeekStart = rememberUpdatedState(seekParagraphStart)
+  val latestOnSeek = rememberUpdatedState(onSeek)
+  val latestVoice = rememberUpdatedState(voice)
+  val latestOnVoiceClick = rememberUpdatedState(onVoiceClick)
 
-  FluidCard(highlighted = isActive, onClick = null, animateContent = false) {
+  // Un solo nodo TalkBack per paragrafo (ora + eventuale voce + testo): «Ascolta da qui» come azione
+  // principale e «Dai un nome alla voce» come azione personalizzata, esattamente come `FluidTranscriptView`.
+  FluidCard(
+    highlighted = isActive,
+    onClick = null,
+    animateContent = false,
+    modifier = Modifier.semantics(mergeDescendants = true) {
+      if (timed) onClick(label = transcriptStrings.listenFromHere) { latestSeekStart.value(); true }
+      if (isActive) stateDescription = transcriptStrings.nowPlaying
+      if (voice != null && onVoiceClick != null) {
+        customActions = listOf(
+          CustomAccessibilityAction(label = renameVoiceAction) {
+            latestVoice.value?.let { v -> latestOnVoiceClick.value?.invoke(v, voiceBounds) }
+            true
+          },
+        )
+      }
+    },
+  ) {
     val time = Formats.timestamp(paragraph.startMs)
     val labelColor = if (isActive) scheme.primary else scheme.onSurfaceVariant
     if (voice == null) {
@@ -1337,10 +1487,30 @@ internal fun ParagraphCard(
         style = MaterialTheme.typography.labelMedium,
         color = labelColor,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.semantics { contentDescription = atLabel },
+        modifier = Modifier
+          .then(
+            if (timed) {
+              Modifier
+                .touchHeight()
+                .pointerInput(paragraph) { detectTapGestures { latestSeekStart.value() } }
+                .wrapContentHeight()
+                .clip(FluidCapsuleShape)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+            } else {
+              Modifier
+            },
+          )
+          .semantics { contentDescription = atLabel },
       )
     } else {
-      VoiceTimeLabel(time = time, voice = voice, color = labelColor, onVoiceClick = onVoiceClick)
+      VoiceTimeLabel(
+        time = time,
+        voice = voice,
+        color = labelColor,
+        onVoiceClick = onVoiceClick,
+        onTimeClick = if (timed) seekParagraphStart else null,
+        onVoiceBoundsChanged = { voiceBounds = it },
+      )
     }
     // Il paragrafo che si sta ascoltando si accende parola per parola; gli altri stanno nel colore
     // pieno, perche' un testo velato che nessuno sta ascoltando e' solo un testo sbiadito.
@@ -1351,7 +1521,10 @@ internal fun ParagraphCard(
       style = MaterialTheme.typography.bodyLarge,
       spokenColor = scheme.onSurface,
       pendingColor = if (isActive) scheme.onSurfaceVariant.copy(alpha = 0.55f) else scheme.onSurface,
-      onTextLayout = { layout = it },
+      onTextLayout = {
+        layout = it
+        onLayout?.invoke(it)
+      },
       modifier = Modifier
         .fillMaxWidth()
         .searchHighlights(
@@ -1361,21 +1534,32 @@ internal fun ParagraphCard(
           color = scheme.primary.copy(alpha = HIGHLIGHT_ALPHA),
           currentColor = scheme.primary.copy(alpha = CURRENT_HIGHLIGHT_ALPHA),
         )
-        .pointerInput(paragraph) {
-          detectTapGestures { position ->
-            val result = layout ?: return@detectTapGestures
-            val offset = result.getOffsetForPosition(position)
-            paragraph.segmentAt(offset)?.let { onSeek(it.sessionStartMs) }
-          }
-        },
+        .then(
+          if (timed) {
+            Modifier.pointerInput(paragraph) {
+              detectTapGestures { position ->
+                val result = layout ?: return@detectTapGestures
+                // Decodifica `paragraph.fluid` solo al tocco effettivo (zero lavoro durante lo scroll).
+                FluidTranscriptSeek.target(paragraph.fluid, spokenCharAt(result, position))?.let {
+                  latestOnSeek.value(it)
+                }
+              }
+            }
+          } else {
+            Modifier
+          },
+        ),
     )
   }
 }
 
 /**
- * Un paragrafo di [TranscriptParagraphs], con quello che serve solo alla schermata: le parole da
- * accendere e il segmento sotto un tocco. La divisione e' quella del core, la stessa dell'export:
- * prima la pagina ne aveva una copia sua, e una regola in due copie e' due regole.
+ * Un paragrafo di [TranscriptParagraphs], con quello che serve solo alla schermata:
+ *  - [words]: parole per l'evidenziazione visiva (`FluidSpokenText`, decodificate solo sul paragrafo attivo);
+ *  - [fluidHeader]: metadati leggeri (paragrafo + frasi, senza JSON parole) per la ricerca binaria `FluidTranscript`;
+ *  - [fluid]: rappresentazione `FluidTranscriptParagraph` con sole parole **misurate** (`!wordsEstimated`),
+ *    cosi' `FluidTranscriptSeek.target` salta alla parola esatta dove esiste e ripiega sull'inizio della frase
+ *    per i segmenti legacy/stimati.
  */
 internal class Paragraph(val base: TranscriptParagraphs.Paragraph) {
   val segments: List<SegmentEntity> get() = base.segments
@@ -1393,12 +1577,23 @@ internal class Paragraph(val base: TranscriptParagraphs.Paragraph) {
   /** La chiave della voce, a cui si attacca il nome dato dall'utente (`VoiceNames`). */
   val voiceKey: String? get() = base.voiceKey
 
+  private val segmentSpans: List<FluidTranscriptSpan> by lazy {
+    segments.mapIndexed { index, segment ->
+      val range = ranges[index]
+      val end = if (range.isEmpty()) range.first else range.last + 1
+      FluidTranscriptSpan(
+        start = range.first,
+        end = end,
+        startMillis = segment.sessionStartMs,
+        endMillis = segment.sessionEndMs,
+      )
+    }
+  }
+
   /**
-   * Le parole con i loro tempi, nel tempo della sessione.
-   *
-   * Calcolate una volta per paragrafo e non a ogni battito del cronometro: cambiano solo quando
-   * cambiano i segmenti. I tempi salvati sono relativi all'inizio del segmento dentro la parte —
-   * quello che non cambia mai — e qui si riportano alla sessione.
+   * Le parole per l'evidenziazione visiva (`FluidSpokenText`), nel tempo della sessione.
+   * Include stime proporzionali sui segmenti senza tempi parola, ma non viene mai costruita
+   * preventivamente per tutti i paragrafi: solo per quello attivo.
    */
   val words: List<FluidSpokenWord> by lazy {
     val sources = segments.mapIndexed { index, segment ->
@@ -1412,10 +1607,95 @@ internal class Paragraph(val base: TranscriptParagraphs.Paragraph) {
     WordTimings.spans(text, sources).map { FluidSpokenWord(it.start, it.end, it.startMs, it.endMs) }
   }
 
+  /**
+   * Sole parole con tempi **misurati** dal riconoscitore (`!wordsEstimated && !wordsJson.isNullOrBlank()`).
+   * I segmenti legacy o stimati restano fuori, cosi' il tocco ripiega sull'inizio della frase.
+   */
+  private val measuredWords: List<FluidSpokenWord> by lazy {
+    val measuredSources = segments.mapIndexedNotNull { index, segment ->
+      if (segment.wordsEstimated || segment.wordsJson.isNullOrBlank()) return@mapIndexedNotNull null
+      val decoded = WordTimings.decode(segment.wordsJson, originMs = segment.sessionStartMs)
+      if (decoded.isEmpty()) return@mapIndexedNotNull null
+      WordSource(
+        range = ranges[index],
+        startMs = segment.sessionStartMs,
+        endMs = segment.sessionEndMs,
+        words = decoded,
+      )
+    }
+    if (measuredSources.isEmpty()) {
+      emptyList()
+    } else {
+      // `interpolateMismatched = false`: se il conteggio parole del riconoscitore non coincide coi
+      // token del testo, salta quel segmento cosi' il tocco ripiega sull'inizio della frase reale.
+      WordTimings.spans(text, measuredSources, interpolateMismatched = false)
+        .map { FluidSpokenWord(it.start, it.end, it.startMs, it.endMs) }
+    }
+  }
+
+  /** Versione leggera (senza parole) per l'indice globale `FluidTranscript`: zero decodifica JSON all'apertura. */
+  val fluidHeader: FluidTranscriptParagraph by lazy {
+    FluidTranscriptParagraph(
+      text = text,
+      startMillis = startMs,
+      endMillis = endMs,
+      words = emptyList(),
+      segments = segmentSpans,
+      speaker = voiceKey,
+      key = startMs,
+    )
+  }
+
+  /** Rappresentazione `engine-transcript` per il salto al tocco: parola misurata > frase > paragrafo. */
+  val fluid: FluidTranscriptParagraph by lazy {
+    FluidTranscriptParagraph(
+      text = text,
+      startMillis = startMs,
+      endMillis = endMs,
+      words = measuredWords,
+      segments = segmentSpans,
+      speaker = voiceKey,
+      key = startMs,
+    )
+  }
+
+  /** Offset del carattere parlato per la fascia di inseguimento (decodifica le parole solo del paragrafo attivo). */
+  fun spokenOffsetAt(positionMs: Long): Int {
+    val activeParagraph = FluidTranscriptParagraph(
+      text = text,
+      startMillis = startMs,
+      endMillis = endMs,
+      words = words,
+      segments = segmentSpans,
+      speaker = voiceKey,
+      key = startMs,
+    )
+    return FluidTranscript(listOf(activeParagraph)).spokenOffset(0, positionMs)
+  }
+
   fun segmentAt(offset: Int): SegmentEntity? {
     val index = ranges.indexOfFirst { offset in it }
     return segments.getOrNull(if (index >= 0) index else ranges.lastIndex)
   }
+}
+
+/**
+ * Il carattere sotto il dito in [layout], per [FluidTranscriptSeek.target]: usa il riquadro del
+ * carattere invece del punto di inserimento (stessa regola di `engine-transcript`), cosi' toccare
+ * la meta' destra dell'ultima lettera di una parola non salta allo spazio dopo.
+ */
+internal fun spokenCharAt(layout: TextLayoutResult, position: Offset): Int {
+  val text = layout.layoutInput.text
+  if (text.isEmpty()) return 0
+  val caret = layout.getOffsetForPosition(position)
+  val char = if (caret < text.length && layout.getBoundingBox(caret).let { position.x >= it.left && position.x < it.right }) {
+    caret
+  } else {
+    (caret - 1).coerceAtLeast(0)
+  }
+  val line = layout.getLineForOffset(char)
+  val wrappedSpace = text[char].isWhitespace() && line < layout.lineCount - 1 && char == layout.getLineEnd(line) - 1
+  return if (wrappedSpace && char > 0) char - 1 else char
 }
 
 /**
@@ -1430,53 +1710,223 @@ internal fun paragraphsOf(segments: List<SegmentEntity>): List<Paragraph> =
 // -------------------------------------------------------------------------------------------------
 
 /**
- * Porta la lista dove si sta ascoltando, e smette appena l'utente scorre da solo.
- *
- * Una lista che insegue il cronometro mentre qualcuno sta leggendo un altro punto e' una lista che
- * strappa la pagina di mano. Il dito vince: da quel momento il testo sta fermo finche' non si tocca
- * una frase, che e' il modo esplicito di dire "riportami qui".
+ * Porta la lista dove si sta ascoltando usando la fascia di calma di `engine-transcript`
+ * ([FluidTranscriptDefaults.BandTop]..[FluidTranscriptDefaults.BandBottom]), e smette appena il
+ * dito scorre la lista. Resta completamente fermo sulla scheda raffinata e mentre la ricerca e'
+ * aperta, e usa un'unica coroutine cancellabile cosi' inseguimento e «Torna alla voce» non gareggiano.
  */
 @Composable
-private fun ScrollFollower(
+internal fun ScrollFollower(
   listState: LazyListState,
   following: Boolean,
   playing: Boolean,
+  rawParagraphsShown: Boolean,
+  cloudRaw: Boolean,
+  searchOpen: Boolean,
+  transcript: FluidTranscript,
+  spokenOffsetOf: (Int, Long) -> Int,
+  positionMs: () -> Long,
   targetIndex: Int,
+  layouts: Map<Int, TextLayoutResult>,
+  followRequest: Int,
   onUserScrolled: () -> Unit,
+  cloudBlockCount: Int = 0,
 ) {
-  LaunchedEffect(listState) {
-    listState.interactionSource.interactions.collect { interaction ->
-      if (interaction is DragInteraction.Start) onUserScrolled()
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+  val followingState = rememberUpdatedState(following)
+  val latestPosition = rememberUpdatedState(positionMs)
+  val latestSpokenOffset = rememberUpdatedState(spokenOffsetOf)
+  val latestTargetIndex = rememberUpdatedState(targetIndex)
+  val scope = rememberCoroutineScope()
+  val activeScroll = remember { object { var job: Job? = null } }
+
+  fun runScroll(block: suspend () -> Unit) {
+    activeScroll.job?.cancel()
+    activeScroll.job = scope.launch { block() }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      activeScroll.job?.cancel()
+      activeScroll.job = null
     }
   }
 
-  // Il paragrafo si trova per chiave, non contando quello che gli sta sopra. Il conto a mano
-  // (lavoro, parti, versioni, avviso...) sbagliava ogni volta che sopra compariva una riga nuova —
-  // la nota «tempi stimati», l'intestazione della pagina — e il lettore portava la lista un
-  // paragrafo o due fuori posto. Da un paragrafo visibile qualunque si ricava di quanto sono
-  // spostati tutti; se non se ne vede nessuno, ci si avvicina e si corregge.
-  LaunchedEffect(targetIndex, following, playing) {
-    if (!following || !playing || targetIndex < 0) return@LaunchedEffect
-    scrollToKeyed(listState, PARAGRAPH_KEY, targetIndex)
+  // Cancella subito eventuali animazioni in corso quando si mette in pausa, si cambia scheda,
+  // si apre la ricerca o l'utente smette di seguire.
+  LaunchedEffect(playing, following, rawParagraphsShown, cloudRaw, searchOpen) {
+    if (!playing || !following || searchOpen || (!rawParagraphsShown && !cloudRaw)) {
+      activeScroll.job?.cancel()
+      activeScroll.job = null
+    }
+  }
+
+  LaunchedEffect(listState) {
+    listState.interactionSource.interactions.collect { interaction ->
+      if (interaction is DragInteraction.Start) {
+        activeScroll.job?.cancel()
+        onUserScrolled()
+      }
+    }
+  }
+
+  // Segue la posizione emessa dal lettore (`snapshotFlow`, senza svegliarsi a ogni fotogramma)
+  // solo quando la lista mostra davvero i paragrafi grezzi e la ricerca e' chiusa.
+  LaunchedEffect(listState, transcript, playing, rawParagraphsShown, searchOpen, reducedMotion) {
+    if (!playing || !rawParagraphsShown || searchOpen || !transcript.hasTimes) return@LaunchedEffect
+    var lastParagraph = Int.MIN_VALUE
+    var lastOffset = Int.MIN_VALUE
+    snapshotFlow { latestPosition.value() }
+      .distinctUntilChanged()
+      .collect { pos ->
+        val paragraph = transcript.paragraphAt(pos)
+        if (paragraph < 0) return@collect
+        val offset = latestSpokenOffset.value(paragraph, pos)
+        if (paragraph == lastParagraph && offset == lastOffset) return@collect
+        lastParagraph = paragraph
+        lastOffset = offset
+        if (followingState.value) {
+          runScroll {
+            keepParagraphLineInView(
+              listState = listState,
+              prefix = PARAGRAPH_KEY,
+              paragraphCount = transcript.paragraphs.size,
+              paragraphIndex = paragraph,
+              offset = offset,
+              layouts = layouts,
+              reducedMotion = reducedMotion,
+              force = false,
+            )
+          }
+        }
+      }
+  }
+
+  // Fallback per la vista cloud esatta (blocchi senza `FluidTranscript`), solo a ricerca chiusa.
+  LaunchedEffect(targetIndex, following, playing, cloudRaw, cloudBlockCount, searchOpen, reducedMotion) {
+    if (!cloudRaw || !following || !playing || searchOpen || targetIndex < 0 || cloudBlockCount <= 0) return@LaunchedEffect
+    runScroll { scrollToKeyed(listState, PARAGRAPH_KEY, targetIndex, cloudBlockCount, reducedMotion) }
+  }
+
+  val playingState = rememberUpdatedState(playing)
+  val rawShownState = rememberUpdatedState(rawParagraphsShown)
+  val cloudRawState = rememberUpdatedState(cloudRaw)
+  val cloudCountState = rememberUpdatedState(cloudBlockCount)
+  val searchOpenState = rememberUpdatedState(searchOpen)
+  val transcriptState = rememberUpdatedState(transcript)
+  val reducedMotionState = rememberUpdatedState(reducedMotion)
+  var handledFollowRequest by remember { mutableIntStateOf(followRequest) }
+
+  // «Torna alla voce»: consuma ogni richiesta ESATTAMENTE una volta (non si ripete chiudendo la
+  // ricerca, cambiando scheda o in pausa).
+  LaunchedEffect(followRequest) {
+    if (followRequest == 0 || followRequest == handledFollowRequest) return@LaunchedEffect
+    handledFollowRequest = followRequest
+    if (!playingState.value || !followingState.value || searchOpenState.value) return@LaunchedEffect
+    if (cloudRawState.value) {
+      val idx = latestTargetIndex.value
+      val count = cloudCountState.value
+      if (idx >= 0 && count > 0) {
+        runScroll { scrollToKeyed(listState, PARAGRAPH_KEY, idx, count, reducedMotionState.value) }
+      }
+      return@LaunchedEffect
+    }
+    val currentTranscript = transcriptState.value
+    if (!rawShownState.value || !currentTranscript.hasTimes) return@LaunchedEffect
+    val pos = latestPosition.value()
+    val paragraph = currentTranscript.paragraphAt(pos)
+    if (paragraph >= 0) {
+      val offset = latestSpokenOffset.value(paragraph, pos)
+      runScroll {
+        keepParagraphLineInView(
+          listState = listState,
+          prefix = PARAGRAPH_KEY,
+          paragraphCount = currentTranscript.paragraphs.size,
+          paragraphIndex = paragraph,
+          offset = offset,
+          layouts = layouts,
+          reducedMotion = reducedMotionState.value,
+          force = true,
+        )
+      }
+    }
+  }
+}
+
+private suspend fun keepParagraphLineInView(
+  listState: LazyListState,
+  prefix: String,
+  paragraphCount: Int,
+  paragraphIndex: Int,
+  offset: Int,
+  layouts: Map<Int, TextLayoutResult>,
+  reducedMotion: Boolean,
+  force: Boolean,
+) {
+  runCatching {
+    val info = listState.layoutInfo
+    val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+    if (viewport <= 0f) return@runCatching
+    val rest = viewport * FluidTranscriptDefaults.RestFraction
+    val key = "$prefix$paragraphIndex"
+    var visible = info.visibleItemsInfo.firstOrNull { it.key == key }
+    if (visible == null) {
+      // I paragrafi sono sempre gli ultimi `paragraphCount` elementi della lista: se nessuno e'
+      // ancora visibile in viewport calcoliamo la base direttamente senza mai saltare all'ultimo elemento.
+      val baseOffset = keyedOffset(listState, prefix) ?: (info.totalItemsCount - paragraphCount).coerceAtLeast(0)
+      val target = (paragraphIndex + baseOffset).coerceIn(0, (info.totalItemsCount - 1).coerceAtLeast(0))
+      val firstVisible = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+      if (reducedMotion || kotlin.math.abs(target - firstVisible) > 12) {
+        listState.scrollToItem(target, -rest.toInt())
+      } else {
+        listState.animateScrollToItem(target, -rest.toInt())
+      }
+      // Attende la misura del paragrafo appena entrato in composizione per allineare la riga parlata.
+      withFrameNanos { }
+      visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return@runCatching
+    }
+    val latestInfo = listState.layoutInfo
+    val latestViewport = (latestInfo.viewportEndOffset - latestInfo.viewportStartOffset).toFloat()
+    if (latestViewport <= 0f) return@runCatching
+    val layout = layouts[paragraphIndex]
+    val lineTop = if (layout != null && offset >= 0 && layout.layoutInput.text.isNotEmpty()) {
+      val safeOffset = offset.coerceIn(0, layout.layoutInput.text.length - 1)
+      layout.getLineTop(layout.getLineForOffset(safeOffset))
+    } else {
+      0f
+    }
+    val above = (visible.size - (layout?.size?.height ?: visible.size)).coerceAtLeast(0)
+    val y = visible.offset - latestInfo.viewportStartOffset + above + lineTop
+    val inBand = y >= latestViewport * FluidTranscriptDefaults.BandTop && y <= latestViewport * FluidTranscriptDefaults.BandBottom
+    if (inBand && !force) return@runCatching
+    val delta = y - latestViewport * FluidTranscriptDefaults.RestFraction
+    if (kotlin.math.abs(delta) < 1f) return@runCatching
+    if (reducedMotion) listState.scrollBy(delta) else listState.animateScrollBy(delta)
   }
 }
 
 /**
- * Porta a schermo il blocco numero [index] fra quelli la cui chiave comincia con [prefix]: i
- * paragrafi della grezza per il lettore e per la ricerca, i blocchi della raffinata per la ricerca.
+ * Porta a schermo il blocco numero [index] fra gli ultimi [itemCount] elementi della lista (la cui
+ * chiave comincia con [prefix]): calcola la base in O(1) senza mai saltare all'ultimo elemento.
  */
-private suspend fun scrollToKeyed(listState: LazyListState, prefix: String, index: Int) {
+private suspend fun scrollToKeyed(
+  listState: LazyListState,
+  prefix: String,
+  index: Int,
+  itemCount: Int,
+  reducedMotion: Boolean = false,
+) {
+  if (itemCount <= 0) return
   runCatching {
-    val offset = keyedOffset(listState, prefix)
-    if (offset != null) {
-      listState.animateScrollToItem(index + offset)
+    val info = listState.layoutInfo
+    if (info.totalItemsCount <= 0) return@runCatching
+    val baseOffset = keyedOffset(listState, prefix) ?: (info.totalItemsCount - itemCount).coerceAtLeast(0)
+    val target = (index + baseOffset).coerceIn(0, (info.totalItemsCount - 1).coerceAtLeast(0))
+    val firstVisible = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+    if (reducedMotion || kotlin.math.abs(target - firstVisible) > 12) {
+      listState.scrollToItem(target)
     } else {
-      // Nessun paragrafo a schermo: stanno in fondo alla lista, dopo tutto il resto. Un salto
-      // all'ultimo elemento ne mette qualcuno a schermo, e al fotogramma dopo si misura.
-      listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-      withFrameNanos { }
-      val measured = keyedOffset(listState, prefix) ?: return@runCatching
-      listState.animateScrollToItem(index + measured)
+      listState.animateScrollToItem(target)
     }
   }
 }

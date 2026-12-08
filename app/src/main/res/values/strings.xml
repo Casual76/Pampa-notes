@@ -109,6 +109,16 @@
   <string name="settings_section_appearance">Aspetto</string>
   <string name="settings_section_storage">Archiviazione</string>
   <string name="settings_section_about">Informazioni</string>
+  <string name="settings_section_diagnostics">Dati di diagnostica</string>
+  <string name="settings_section_diagnostics_detail">Crash e fotogrammi lenti salvati sul dispositivo</string>
+  <string name="settings_diagnostics_local_title">Raccogli diagnostica locale</string>
+  <string name="settings_diagnostics_local_subtitle">Crash e rallentamenti, solo su questo dispositivo</string>
+  <string name="settings_diagnostics_local_footnote">I rapporti restano su questo dispositivo e non partono mai in automatico. Puoi consultarli qui o allegarli quando segnali un problema.</string>
+  <string name="settings_diagnostics_local_sends">Salvato sul dispositivo</string>
+  <string name="settings_diagnostics_local_never">Mai salvato</string>
+  <string name="settings_diagnostics_local_not_collected">Raccolta spenta: non viene salvato niente su questo dispositivo.</string>
+  <string name="settings_diagnostics_local_empty_title">Nessun rapporto sul dispositivo</string>
+  <string name="settings_diagnostics_local_empty_detail">Quando l\'app si chiude da sola o va a scatti, il rapporto compare qui sul dispositivo.</string>
   <!-- Date -->
   <string name="date_today">oggi</string>
   <string name="date_yesterday">ieri</string>
@@ -669,6 +679,15 @@
   <string name="session_skip_silence_inactive">Salta i silenzi >%1$d s</string>
   <string name="session_skip_silence_active">Non saltare i silenzi</string>
   <string name="player_skipping_silence">Salta i silenzi è acceso</string>
+  <string name="player_stop">Ferma riproduzione</string>
+  <string name="player_sleep_timer">Timer di spegnimento</string>
+  <string name="player_sleep_timer_active_minutes">Timer · %1$d min</string>
+  <string name="player_sleep_timer_active_end">Timer · Fine parte</string>
+  <string name="player_sleep_off">Spento</string>
+  <string name="player_sleep_minutes">Fra %1$d minuti</string>
+  <string name="player_sleep_active_remaining">Si mette in pausa tra %1$d min</string>
+  <string name="player_sleep_end_of_part">Alla fine della parte</string>
+  <string name="player_sleep_footnote">La riproduzione continua anche con lo schermo spento e si mette in pausa allo scadere del timer.</string>
   <string name="session_search">Cerca nella trascrizione</string>
   <string name="session_search_placeholder">Cerca una parola</string>
   <string name="session_search_none">Nessuna</string>
@@ -1107,6 +1126,10 @@
   <string name="import_summary_updated">Aggiornata: %1$d registrazioni nuove, %2$d già presenti</string>
   <string name="editor_conflict_title">Nel frattempo la nota è cambiata</string>
   <string name="editor_conflict_message">Mentre scrivevi è arrivata un\'altra versione. Qui resta la tua; l\'altra è in «%1$s», nella stessa cartella.</string>
+  <string name="editor_conflict_resolve">Confronta e risolvi</string>
+  <string name="editor_conflict_this_device">Questo dispositivo</string>
+  <string name="editor_conflict_elsewhere">Altrove</string>
+  <string name="note_untitled">Senza titolo</string>
   <string name="note_handwriting_unavailable">Questa pagina è stata disegnata su un altro dispositivo e il computer di casa non l\'ha ancora ricevuta: aprila da lì, o usa «Ricava le pagine a mano».</string>
   <string name="note_handwriting_elsewhere">Sta su un altro dispositivo, e il computer non l\'ha ancora</string>
   <string name="backup_failure_folder_gone">La cartella scelta non è più raggiungibile.</string>

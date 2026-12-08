@@ -93,6 +93,9 @@ enum class SettingsSection(val route: String) {
   GUESTS("guests"),
   ABOUT("about"),
 
+  /** «Dati di diagnostica»: ci si arriva da Informazioni. */
+  DIAGNOSTICS("diagnostics"),
+
   /** «Installa sul tuo computer»: non sta nell'indice, ci si arriva da Servizi. */
   INSTALL("install");
 

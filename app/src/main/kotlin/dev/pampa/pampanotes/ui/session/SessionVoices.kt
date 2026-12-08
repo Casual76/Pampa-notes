@@ -1,6 +1,11 @@
 package dev.pampa.pampanotes.ui.session
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,10 +27,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -39,7 +48,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidCompactAdaptation
 import dev.antigravity.fluidengine.ui.fluid.fluidExpandOrigin
-import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidPresentationMode
@@ -57,11 +65,9 @@ data class VoiceLabel(val key: String, val number: Int, val name: String?)
 /**
  * «0:42 · Marco»: il tempo del paragrafo e la voce, nella riga piccola in cima alla card.
  *
- * Due nodi per TalkBack, non uno: il tempo si legge («Al minuto 0:42»), la voce e' un tasto che dice
- * cosa fa («Marco, tasto, Dai un nome alla voce»). Il tocco sta sulla sola voce, alto un dito
- * ([touchHeight]) ma nel layout alto quanto il testo, cosi' la card non cresce; il bordo in piu'
- * sborda sopra, nel margine della card — sotto c'e' il testo, disegnato dopo, che vince il tocco e
- * resta quello che fa saltare il lettore.
+ * I gesti visivi usano `pointerInput` (non `clickable`), cosi' TalkBack fonde l'intero paragrafo
+ * in un unico nodo (`mergeDescendants = true` su `ParagraphCard`), esponendo «Ascolta da qui» come
+ * azione principale e «Dai un nome alla voce» come azione personalizzata del paragrafo.
  */
 @Composable
 internal fun VoiceTimeLabel(
@@ -69,12 +75,18 @@ internal fun VoiceTimeLabel(
   voice: VoiceLabel,
   color: Color,
   onVoiceClick: ((VoiceLabel, Rect?) -> Unit)?,
+  onTimeClick: (() -> Unit)? = null,
+  onVoiceBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
   val atLabel = stringResource(R.string.session_at, time)
   val shown = voice.name ?: stringResource(R.string.session_voice, voice.number)
-  val renameAction = stringResource(R.string.session_voice_rename_action)
   var bounds by remember { mutableStateOf<Rect?>(null) }
-  val open = { onVoiceClick?.invoke(voice, bounds) }
+  val latestOnTimeClick = rememberUpdatedState(onTimeClick)
+  val latestOnVoiceClick = rememberUpdatedState(onVoiceClick)
+  val latestVoice = rememberUpdatedState(voice)
+  val voiceInteraction = remember { MutableInteractionSource() }
+  val voiceFocused by voiceInteraction.collectIsFocusedAsState()
+  val focusHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
 
   Row(verticalAlignment = Alignment.CenterVertically) {
     Text(
@@ -82,7 +94,20 @@ internal fun VoiceTimeLabel(
       style = MaterialTheme.typography.labelMedium,
       color = color,
       fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.semantics { contentDescription = atLabel },
+      modifier = Modifier
+        .then(
+          if (onTimeClick != null) {
+            Modifier
+              .touchHeight()
+              .pointerInput(Unit) { detectTapGestures { latestOnTimeClick.value?.invoke() } }
+              .wrapContentHeight()
+              .clip(FluidCapsuleShape)
+              .padding(end = 2.dp)
+          } else {
+            Modifier
+          },
+        )
+        .semantics { contentDescription = atLabel },
     )
     Text(
       text = shown,
@@ -92,15 +117,38 @@ internal fun VoiceTimeLabel(
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier
-        .fluidExpandOrigin(onMeasured = { bounds = it })
+        .fluidExpandOrigin(onMeasured = {
+          bounds = it
+          onVoiceBoundsChanged?.invoke(it)
+        })
         .touchHeight()
-        .fluidPressable(onClick = { open() }, enabled = onVoiceClick != null, pressedScale = 0.94f, role = Role.Button)
-        .semantics {
-          contentDescription = shown
-          if (onVoiceClick != null) onClick(label = renameAction) { open(); true }
-        }
         .wrapContentHeight()
         .clip(FluidCapsuleShape)
+        .then(if (voiceFocused) Modifier.background(focusHighlight) else Modifier)
+        .then(
+          if (onVoiceClick != null) {
+            Modifier
+              .focusable(interactionSource = voiceInteraction)
+              .onKeyEvent { event ->
+                val activate = event.key == Key.Enter ||
+                  event.key == Key.NumPadEnter ||
+                  event.key == Key.DirectionCenter ||
+                  event.key == Key.Spacebar
+                if (event.type == KeyEventType.KeyUp && activate) {
+                  latestOnVoiceClick.value?.invoke(latestVoice.value, bounds)
+                  true
+                } else {
+                  false
+                }
+              }
+              .pointerInput(voice.key) {
+                detectTapGestures { latestOnVoiceClick.value?.invoke(latestVoice.value, bounds) }
+              }
+          } else {
+            Modifier
+          },
+        )
+        .semantics { contentDescription = shown }
         .padding(horizontal = 6.dp, vertical = 2.dp),
     )
   }

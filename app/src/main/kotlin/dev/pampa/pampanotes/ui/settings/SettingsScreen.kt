@@ -19,9 +19,48 @@ import dev.pampa.pampanotes.ui.common.rememberUpdateStrings
 import dev.pampa.pampanotes.ui.theme.PampaNotesBrand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConsent
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsDataPage
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsKind
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsLabels
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsLicenses
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsRecord
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsSettingsGroup
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsTags
+import dev.antigravity.fluidengine.feedback.FluidFeedbackRow
+import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
+import dev.antigravity.fluidengine.playback.FluidPlaybackLicenses
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
+import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
+import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidLicense
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidSlider
+import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
+import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidAppearanceSection
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.Insights
+import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
+import dev.antigravity.fluidengine.ui.fluid.icons.Shield
+import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.fluid.icons.Warning
+import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearanceStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
@@ -154,6 +193,7 @@ fun SettingsSection.label(): String = stringResource(
     SettingsSection.SHARES -> R.string.settings_section_shares
     SettingsSection.GUESTS -> R.string.settings_section_guests
     SettingsSection.ABOUT -> R.string.settings_section_about
+    SettingsSection.DIAGNOSTICS -> R.string.settings_section_diagnostics
     SettingsSection.INSTALL -> R.string.install_title
   },
 )
@@ -166,6 +206,7 @@ private fun SettingsSection.detail(): String = stringResource(
     SettingsSection.REFINEMENT -> R.string.settings_section_refinement_detail
     SettingsSection.APPEARANCE -> R.string.settings_section_appearance_detail
     SettingsSection.ABOUT -> R.string.settings_section_about_detail
+    SettingsSection.DIAGNOSTICS -> R.string.settings_section_diagnostics_detail
     SettingsSection.EXPORT -> R.string.settings_section_export_detail
     SettingsSection.BACKUP -> R.string.settings_section_backup_detail
     SettingsSection.STORAGE -> R.string.settings_section_storage_detail
@@ -196,6 +237,7 @@ fun SettingsSectionRoute(
     SettingsSection.SYNC -> SyncSectionRoute(onBack = onBack)
     SettingsSection.SHARES -> SharesSectionRoute(onBack = onBack)
     SettingsSection.GUESTS -> GuestsSectionRoute(onBack = onBack)
+    SettingsSection.DIAGNOSTICS -> DiagnosticsSectionRoute(onBack = onBack)
     SettingsSection.INSTALL -> InstallCompanionRoute(onBack = onBack)
     else -> PreferencesSectionRoute(section = section, onBack = onBack, onOpenSection = onOpenSection)
   }
@@ -233,6 +275,9 @@ private fun PreferencesSectionRoute(
   val subjectNote = stringResource(R.string.settings_subject_accent_detail)
   val licensesTitle = stringResource(R.string.licenses_title)
   val licensesNote = stringResource(R.string.licenses_note, EngineBuild.VERSION)
+  val diagnostics = remember { FluidDiagnostics.get() }
+  val diagnosticsLabels = rememberLocalDiagnosticsLabels(diagnostics)
+  val hasFeedback = LocalFluidFeedback.current != null
   // Android chiede il permesso di installare una volta: di ritorno dalle sue impostazioni l'installazione riparte.
   if (section == SettingsSection.ABOUT) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updates.onResume() }
@@ -341,13 +386,17 @@ private fun PreferencesSectionRoute(
         update = update,
         updates = updates,
         updateStrings = updateStrings,
+        diagnostics = diagnostics,
+        diagnosticsLabels = diagnosticsLabels,
+        hasFeedback = hasFeedback,
+        onOpenDiagnostics = { onOpenSection(SettingsSection.DIAGNOSTICS) },
         licensesTitle = licensesTitle,
         licensesNote = licensesNote,
       )
       SettingsSection.EXPORT -> exportSection(defaults = exportDefaults, viewModel = viewModel)
       // Hanno una pagina loro, e qui non ci si arriva mai.
       SettingsSection.BACKUP, SettingsSection.STORAGE, SettingsSection.SYNC, SettingsSection.SHARES, SettingsSection.GUESTS,
-      SettingsSection.INSTALL -> Unit
+      SettingsSection.DIAGNOSTICS, SettingsSection.INSTALL -> Unit
     }
   }
 }
@@ -1205,13 +1254,273 @@ private fun LazyListScope.appearanceSection(
 }
 
 // -------------------------------------------------------------------------------------------------
-// Informazioni
+// Informazioni e diagnostica
 // -------------------------------------------------------------------------------------------------
+
+/** Tutte le licenze di terze parti dei moduli Fluid Engine inclusi in Pampa Notes. */
+internal val PampaLicenses: List<FluidLicense> =
+  FluidEngineLicenses + FluidPlaybackLicenses + FluidDiagnosticsLicenses
+
+@Composable
+internal fun rememberLocalDiagnosticsLabels(diagnostics: FluidDiagnostics?): FluidDiagnosticsLabels {
+  val base = FluidDiagnosticsLabels.of(fluidLanguage())
+  if (diagnostics?.config?.endpoint != null) return base
+  return base.copy(
+    consentSends = stringResource(R.string.settings_diagnostics_local_sends),
+    consentNever = stringResource(R.string.settings_diagnostics_local_never),
+    settingTitle = stringResource(R.string.settings_diagnostics_local_title),
+    settingSubtitle = stringResource(R.string.settings_diagnostics_local_subtitle),
+    settingFootnote = stringResource(R.string.settings_diagnostics_local_footnote),
+    emptyTitle = stringResource(R.string.settings_diagnostics_local_empty_title),
+    emptyDetail = stringResource(R.string.settings_diagnostics_local_empty_detail),
+    notSharedFootnote = stringResource(R.string.settings_diagnostics_local_not_collected),
+  )
+}
+
+@Composable
+internal fun DiagnosticsSectionRoute(
+  onBack: () -> Unit,
+  diagnostics: FluidDiagnostics? = remember { FluidDiagnostics.get() },
+) {
+  val labels = rememberLocalDiagnosticsLabels(diagnostics)
+  when {
+    diagnostics == null -> {
+      FluidScreen(
+        title = labels.dataTitle,
+        onBack = onBack,
+        ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
+      ) {
+        item { FluidEmptyState(title = labels.emptyTitle, detail = labels.emptyDetail) }
+      }
+    }
+    diagnostics.config.endpoint != null -> {
+      FluidDiagnosticsDataPage(
+        diagnostics = diagnostics,
+        onBack = onBack,
+        labels = labels,
+      )
+    }
+    else -> {
+      LocalDiagnosticsDataPage(
+        diagnostics = diagnostics,
+        onBack = onBack,
+        labels = labels,
+      )
+    }
+  }
+}
+
+private val LocalDiagnosticsPrettyJson = Json { prettyPrint = true }
+
+/**
+ * Pagina «Dati di diagnostica» in modalita' solo locale (`endpoint == null`): mostra una sola
+ * intestazione pulita sopra ciascun elenco (senza impilare `whatHeader` + `consentSends`), lo
+ * stato vuoto locale, il JSON dei rapporti salvati e la cancellazione con conferma.
+ */
+@Composable
+internal fun LocalDiagnosticsDataPage(
+  diagnostics: FluidDiagnostics,
+  onBack: () -> Unit,
+  labels: FluidDiagnosticsLabels = rememberLocalDiagnosticsLabels(diagnostics),
+  modifier: Modifier = Modifier,
+) {
+  val count by diagnostics.queue.count.collectAsStateWithLifecycle()
+  val read by produceState<List<FluidDiagnosticsRecord>?>(initialValue = null, diagnostics, count) {
+    value = withContext(Dispatchers.IO) {
+      diagnostics.queue.refreshCount()
+      diagnostics.queue.records().asReversed().distinctBy { it.id }
+    }
+  }
+  val records = read.orEmpty()
+  val locale = fluidFormatLocale()
+  var shownId by rememberSaveable { mutableStateOf<String?>(null) }
+  val shown = shownId?.let { id -> records.firstOrNull { it.id == id } }
+  var confirmClear by rememberSaveable { mutableStateOf(false) }
+
+  FluidScreen(
+    title = labels.dataTitle,
+    onBack = onBack,
+    modifier = modifier.testTag(FluidDiagnosticsTags.DataPage),
+  ) {
+    item(key = "what") {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FluidSectionHeader(labels.consentSends)
+        FluidListGroup {
+          FluidListRow(
+            title = labels.sendsCrashes, subtitle = "", disclosure = false, tone = FluidTone.Warning,
+            leading = { FluidIcon(FluidIcons.Warning, contentDescription = null) },
+          )
+          FluidListDivider()
+          FluidListRow(
+            title = labels.sendsFrames, subtitle = "", disclosure = false, tone = FluidTone.Info,
+            leading = { FluidIcon(FluidIcons.Speed, contentDescription = null) },
+          )
+          FluidListDivider()
+          FluidListRow(
+            title = labels.sendsDevice, subtitle = "", disclosure = false, tone = FluidTone.Neutral,
+            leading = { FluidIcon(FluidIcons.PhoneAndroid, contentDescription = null) },
+          )
+        }
+        FluidSectionHeader(labels.consentNever)
+        FluidListGroup {
+          FluidListRow(
+            title = labels.neverDetail, subtitle = "", disclosure = false, tone = FluidTone.Success,
+            leading = { FluidIcon(FluidIcons.Shield, contentDescription = null) },
+          )
+        }
+      }
+    }
+    item(key = "phone") {
+      Column {
+        FluidSectionHeader(labels.onPhoneHeader)
+        if (read?.isEmpty() == true) {
+          FluidEmptyState(labels.emptyTitle, labels.emptyDetail, Modifier.testTag(FluidDiagnosticsTags.Empty))
+        }
+      }
+    }
+    fluidGroupedItems(count = records.size, key = { i -> "rapporto:${records[i].id}" }, animateItems = false) { i ->
+      val record = records[i]
+      val title = localDiagnosticsTitle(record, labels)
+      val subtitle = localDiagnosticsSubtitle(record, labels, locale)
+      FluidListRow(
+        title = title,
+        subtitle = subtitle,
+        modifier = Modifier.testTag(FluidDiagnosticsTags.record(record.id)),
+        leading = {
+          FluidIcon(
+            when (record.kind) {
+              FluidDiagnosticsKind.Crash, FluidDiagnosticsKind.Exit -> FluidIcons.Warning
+              FluidDiagnosticsKind.Frames -> FluidIcons.Speed
+            },
+            contentDescription = null,
+          )
+        },
+        tone = when (record.kind) {
+          FluidDiagnosticsKind.Crash -> FluidTone.Danger
+          FluidDiagnosticsKind.Exit -> FluidTone.Warning
+          FluidDiagnosticsKind.Frames -> FluidTone.Info
+        },
+        onClick = { shownId = record.id },
+      )
+    }
+    item(key = "actions") {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
+        FluidButton(
+          text = labels.clear,
+          onClick = { confirmClear = true },
+          modifier = Modifier.testTag(FluidDiagnosticsTags.Clear),
+          style = FluidButtonStyle.Destructive,
+          enabled = records.isNotEmpty(),
+          fillWidth = true,
+          leading = { FluidIcon(FluidIcons.Delete, contentDescription = null) },
+        )
+      }
+    }
+  }
+  FluidGlassSheet(
+    item = shown,
+    onDismissRequest = { shownId = null },
+    detents = remember { setOf(FluidSheetDetent.Medium, FluidSheetDetent.Large) },
+    paneTitle = labels.dataTitle,
+  ) { record ->
+    FluidSheetScaffold(
+      title = localDiagnosticsTitle(record, labels),
+      message = localDiagnosticsSubtitle(record, labels, locale),
+      actions = {
+        FluidButton(text = labels.close, onClick = { shownId = null }, style = FluidButtonStyle.Tinted, fillWidth = true)
+      },
+    ) {
+      Text(
+        text = LocalDiagnosticsPrettyJson.encodeToString(JsonObject.serializer(), record.toJson()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag(FluidDiagnosticsTags.Json),
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        softWrap = false,
+      )
+    }
+  }
+  FluidConfirmationDialog(
+    visible = confirmClear,
+    onDismissRequest = { confirmClear = false },
+    title = labels.clearConfirmTitle,
+    actions = listOf(FluidAlertAction(labels.clearConfirm, { diagnostics.clear() }, FluidAlertAction.Emphasis.Destructive)),
+    cancelLabel = labels.cancel,
+  )
+}
+
+private fun localDiagnosticsTitle(record: FluidDiagnosticsRecord, labels: FluidDiagnosticsLabels): String = when (record.kind) {
+  FluidDiagnosticsKind.Crash -> labels.kindCrash
+  FluidDiagnosticsKind.Exit -> labels.kindExit(record.exit?.reason.orEmpty())
+  FluidDiagnosticsKind.Frames -> labels.kindFrames(record.frames?.page.orEmpty())
+}
+
+private fun localDiagnosticsSubtitle(
+  record: FluidDiagnosticsRecord,
+  labels: FluidDiagnosticsLabels,
+  locale: java.util.Locale,
+): String {
+  val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)
+    .format(Date(record.hourMillis))
+  val detail = when (record.kind) {
+    FluidDiagnosticsKind.Crash -> record.crash?.type
+    FluidDiagnosticsKind.Exit -> record.exit?.importance
+    FluidDiagnosticsKind.Frames -> record.frames?.let { labels.framesDetail(it.frames, it.slow, it.hangs) }
+  }
+  return listOfNotNull(detail?.takeIf { it.isNotBlank() }, date).joinToString(" · ")
+}
+
+@Composable
+internal fun LocalDiagnosticsSettingsGroup(
+  diagnostics: FluidDiagnostics,
+  onOpenData: () -> Unit,
+  labels: FluidDiagnosticsLabels = rememberLocalDiagnosticsLabels(diagnostics),
+  modifier: Modifier = Modifier,
+) {
+  if (diagnostics.config.endpoint != null) {
+    FluidDiagnosticsSettingsGroup(
+      diagnostics = diagnostics,
+      onOpenData = onOpenData,
+      modifier = modifier,
+      labels = labels,
+    )
+    return
+  }
+  // Con endpoint nullo niente parte in automatico: l'interruttore riflette fedelmente `isCollecting`
+  // (`consent != Denied`) invece di mostrarsi spento mentre la raccolta locale e' attiva.
+  val consent by diagnostics.consent.collectAsStateWithLifecycle()
+  val count by diagnostics.queue.count.collectAsStateWithLifecycle()
+  val collecting = consent != FluidDiagnosticsConsent.Denied
+  Column(modifier) {
+    FluidListGroup {
+      FluidToggleRow(
+        title = labels.settingTitle,
+        subtitle = labels.settingSubtitle,
+        checked = collecting,
+        onCheckedChange = { diagnostics.setConsent(it) },
+        modifier = Modifier.testTag(FluidDiagnosticsTags.Toggle),
+        leading = { FluidIcon(FluidIcons.Insights, contentDescription = null) },
+        tone = FluidTone.Info,
+      )
+      FluidListDivider()
+      FluidListRow(
+        title = labels.dataTitle,
+        subtitle = if (count == 0) labels.dataNone else labels.dataCount(count),
+        modifier = Modifier.testTag(FluidDiagnosticsTags.DataRow),
+        onClick = onOpenData,
+      )
+    }
+    FluidSectionFootnote(if (collecting) labels.settingFootnote else labels.notSharedFootnote)
+  }
+}
 
 private fun LazyListScope.aboutSection(
   update: UpdateUiState,
   updates: UpdateViewModel,
   updateStrings: FluidUpdateStrings,
+  diagnostics: FluidDiagnostics?,
+  diagnosticsLabels: FluidDiagnosticsLabels,
+  hasFeedback: Boolean,
+  onOpenDiagnostics: () -> Unit,
   licensesTitle: String,
   licensesNote: String,
 ) {
@@ -1225,7 +1534,23 @@ private fun LazyListScope.aboutSection(
     }
   }
   updatesSection(update, updates, updateStrings)
+  if (hasFeedback) {
+    item(key = "feedback") {
+      FluidListGroup {
+        FluidFeedbackRow()
+      }
+    }
+  }
+  if (diagnostics != null) {
+    item(key = "diagnostics") {
+      LocalDiagnosticsSettingsGroup(
+        diagnostics = diagnostics,
+        onOpenData = onOpenDiagnostics,
+        labels = diagnosticsLabels,
+      )
+    }
+  }
   // Dalla 3.0 l'engine porta codice GPL-3.0 (LibrePods) e l'app si distribuisce con la stessa licenza: la
   // pagina lo dice, con le parole dell'app e con dove stanno i sorgenti.
-  fluidLicensesSection(title = licensesTitle, footnote = licensesNote)
+  fluidLicensesSection(title = licensesTitle, footnote = licensesNote, licences = PampaLicenses)
 }

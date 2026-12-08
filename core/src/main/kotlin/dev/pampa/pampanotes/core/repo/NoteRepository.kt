@@ -67,16 +67,25 @@ class NoteRepository @Inject constructor(
    * versione nuova fra la lettura e la scrittura verrebbe sovrascritto senza passare dal confronto.
    *
    * @param title il titolo nuovo, o null se l'editor non l'ha toccato
+   * @param body il corpo nuovo, o null se l'editor ha cambiato solo il titolo
+   * @param conflictId l'id da assegnare all'eventuale copia di conflitto (pre-registrato su disco
+   *   prima della transazione cosi' una morte del processo non lascia copie orfane)
    * @return la nota di conflitto, se e' nata
    */
-  suspend fun saveEdit(id: String, title: String?, body: String, baseBody: String): NoteEntity? = notes.inTransaction {
+  suspend fun saveEdit(
+    id: String,
+    title: String?,
+    body: String?,
+    baseBody: String,
+    conflictId: String = Ids.newId(),
+  ): NoteEntity? = notes.inTransaction {
     val current = notes.get(id) ?: return@inTransaction null
     val now = System.currentTimeMillis()
     var conflict: NoteEntity? = null
-    if (current.body != baseBody && current.body != body) {
+    if (body != null && current.body != baseBody && current.body != body) {
       val stamp = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now))
       conflict = current.copy(
-        id = Ids.newId(),
+        id = conflictId,
         title = "${current.title} (conflitto — altrove, $stamp)",
         pinned = false,
         createdAt = now,
@@ -86,8 +95,132 @@ class NoteRepository @Inject constructor(
     }
     val cleanTitle = title?.trim()?.ifEmpty { current.title } ?: current.title
     if (cleanTitle != current.title) notes.updateTitle(id, cleanTitle, now)
-    if (body != current.body) notes.updateBody(id, body, now)
+    if (body != null && body != current.body) notes.updateBody(id, body, now)
     conflict
+  }
+
+  /**
+   * Identita' di una copia di conflitto al momento in cui e' stata mostrata all'utente.
+   * Serve a verificare nella transazione di risoluzione che la copia non sia cambiata nel frattempo.
+   */
+  data class NoteRevisionSnapshot(
+    val id: String,
+    val body: String,
+    val updatedAt: Long,
+  )
+
+  /** Esito di [resolveConflict]. */
+  sealed class ConflictResolutionResult {
+    /** Risoluzione commessa in un'unica transazione. */
+    data class Applied(
+      val title: String,
+      val body: String,
+      val updatedAt: Long,
+    ) : ConflictResolutionResult()
+
+    /**
+     * Nel frattempo la nota principale o una copia di conflitto e' cambiata (es. per un giro di sync):
+     * la scelta vecchia non e' stata applicata e il chiamante deve mostrare le revisioni aggiornate.
+     */
+    data class Stale(
+      val latestNote: NoteEntity?,
+      val latestCopies: List<NoteEntity>,
+      val newConflict: NoteEntity?,
+    ) : ConflictResolutionResult()
+  }
+
+  /**
+   * Risolve un conflitto di modifica in un'unica transazione SQLite, controllando che ne' la nota
+   * principale ne' le copie mostrate nel foglio siano cambiate nel frattempo.
+   *
+   * - Se la nota principale e' cambiata altrove mentre l'editor aveva testo non salvato ([draftBody]),
+   *   la versione arrivata nel frattempo viene messa al sicuro in una copia di conflitto aggiuntiva
+   *   (come fa [saveEdit]) e ritorna [ConflictResolutionResult.Stale] senza eliminare nulla.
+   * - Se e' cambiata la nota principale senza modifiche locali non salvate, o se una copia di conflitto
+   *   e' cambiata o sparita, ritorna [ConflictResolutionResult.Stale] senza scrivere ne' cancellare.
+   * - Se tutte le revisioni corrispondono, applica l'eventuale titolo modificato ([draftTitle]),
+   *   aggiorna il corpo secondo [keepIds] ed elimina in transazione le sole copie scartate (e la copia
+   *   promossa a nota principale quando non si tiene la versione attuale).
+   */
+  suspend fun resolveConflict(
+    noteId: String,
+    expectedMainBody: String,
+    draftTitle: String?,
+    draftBody: String,
+    expectedCopies: List<NoteRevisionSnapshot>,
+    keepIds: Set<String>,
+    extraConflictId: String = Ids.newId(),
+  ): ConflictResolutionResult {
+    lateinit var result: ConflictResolutionResult
+    notes.inTransaction {
+      val current = notes.get(noteId)
+      if (current == null) {
+        result = ConflictResolutionResult.Stale(null, emptyList(), null)
+        return@inTransaction null
+      }
+      val livePairs = expectedCopies.map { it to notes.get(it.id) }
+      val copyChanged = livePairs.any { (expected, live) ->
+        live == null || live.body != expected.body || live.updatedAt != expected.updatedAt
+      }
+      val mainChanged = current.body != expectedMainBody
+      val now = System.currentTimeMillis()
+
+      if (mainChanged || copyChanged) {
+        var extraConflict: NoteEntity? = null
+        var latestMain = current
+        if (mainChanged && draftBody != expectedMainBody && draftBody != current.body) {
+          val stamp = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now))
+          val forked = current.copy(
+            id = extraConflictId,
+            title = "${current.title} (conflitto — altrove, $stamp)",
+            pinned = false,
+            createdAt = now,
+            updatedAt = now,
+          )
+          notes.upsert(forked)
+          val cleanTitle = draftTitle?.trim()?.ifEmpty { current.title } ?: current.title
+          if (cleanTitle != current.title) notes.updateTitle(noteId, cleanTitle, now)
+          notes.updateBody(noteId, draftBody, now)
+          extraConflict = forked
+          latestMain = current.copy(title = cleanTitle, body = draftBody, updatedAt = now)
+        }
+        val latestCopies = livePairs.mapNotNull { it.second } + listOfNotNull(extraConflict)
+        result = ConflictResolutionResult.Stale(
+          latestNote = latestMain,
+          latestCopies = latestCopies,
+          newConflict = extraConflict,
+        )
+        return@inTransaction null
+      }
+
+      val cleanTitle = draftTitle?.trim()?.ifEmpty { current.title } ?: current.title
+      if (cleanTitle != current.title) notes.updateTitle(noteId, cleanTitle, now)
+
+      val keepCurrent = noteId in keepIds
+      val finalBody = if (keepCurrent) {
+        if (draftBody != current.body) notes.updateBody(noteId, draftBody, now)
+        expectedCopies.filter { it.id !in keepIds }.forEach { notes.delete(it.id) }
+        draftBody
+      } else {
+        val promoted = livePairs.firstOrNull { (expected, _) -> expected.id in keepIds }?.second
+        if (promoted == null) {
+          result = ConflictResolutionResult.Stale(current, livePairs.mapNotNull { it.second }, null)
+          return@inTransaction null
+        }
+        if (promoted.body != current.body) notes.updateBody(noteId, promoted.body, now)
+        expectedCopies
+          .filter { it.id == promoted.id || it.id !in keepIds }
+          .forEach { notes.delete(it.id) }
+        promoted.body
+      }
+
+      result = ConflictResolutionResult.Applied(title = cleanTitle, body = finalBody, updatedAt = now)
+      null
+    }
+    if (result is ConflictResolutionResult.Applied) {
+      storage.sweepOrphans()
+    }
+    return result
   }
 
   /** Aggiunge testo in fondo alla nota, separato da una riga vuota: quello che fa ogni import. */

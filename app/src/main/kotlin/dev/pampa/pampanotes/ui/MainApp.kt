@@ -49,6 +49,11 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsPage
+import dev.antigravity.fluidengine.feedback.FluidFeedbackConfig
+import dev.antigravity.fluidengine.feedback.FluidFeedbackGitHub
+import dev.antigravity.fluidengine.feedback.FluidFeedbackHost
+import dev.antigravity.fluidengine.feedback.rememberFluidFeedbackState
 import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
@@ -142,36 +147,47 @@ fun MainApp(
       FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
         FluidSweepHost(controller = sweepController, modifier = Modifier.fillMaxSize()) {
           FluidSelectHost(modifier = Modifier.fillMaxSize()) {
+            val feedbackState = rememberFluidFeedbackState(
+              config = remember {
+                FluidFeedbackConfig(
+                  appName = "Pampa Notes",
+                  github = FluidFeedbackGitHub(owner = "Casual76", repo = "Pampa-notes"),
+                )
+              },
+            )
             Box(modifier = Modifier.fillMaxSize()) {
               // La pagina sotto un modale di vetro resta visibile — e' il senso del materiale — quindi
               // va tolta all'accessibilita' a mano, o TalkBack cammina dentro allo scrim.
               Box(modifier = Modifier.fillMaxSize().fluidGlassModalObscured()) {
-                // Finche' non si sa se il primo avvio e' stato fatto non si disegna niente: mezzo
-                // secondo di pagina vuota e' meno peggio di un lampo di benvenuto a ogni apertura.
-                when (onboardingDone) {
-                  null -> Unit
-                  false -> {
-                    OnboardingLinks(
-                      incomingIntents = incomingIntents,
-                      onLinkIntent = viewModel::onLinkIntent,
-                      linkApplied = viewModel.linkApplied,
-                    )
-                    OnboardingRoute(onDone = viewModel::completeOnboarding)
-                  }
-                  true -> {
-                    AppShell(
-                      chromeController = chromeController,
-                      incomingIntents = incomingIntents,
-                      onIntent = viewModel::onIntent,
-                      linkApplied = viewModel.linkApplied,
-                      onPickFiles = viewModel::onFilesPicked,
-                      onPickIntoFolder = viewModel::onPickIntoFolder,
-                      onPickPersonal = viewModel::onPickPersonal,
-                      onPickerCancelled = viewModel::onPickerCancelled,
-                    )
-                    // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
-                    // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
-                    NotificationPermissionGate()
+                FluidFeedbackHost(state = feedbackState) {
+                  // Finche' non si sa se il primo avvio e' stato fatto non si disegna niente: mezzo
+                  // secondo di pagina vuota e' meno peggio di un lampo di benvenuto a ogni apertura.
+                  when (onboardingDone) {
+                    null -> Unit
+                    false -> {
+                      FluidDiagnosticsPage("onboarding")
+                      OnboardingLinks(
+                        incomingIntents = incomingIntents,
+                        onLinkIntent = viewModel::onLinkIntent,
+                        linkApplied = viewModel.linkApplied,
+                      )
+                      OnboardingRoute(onDone = viewModel::completeOnboarding)
+                    }
+                    true -> {
+                      AppShell(
+                        chromeController = chromeController,
+                        incomingIntents = incomingIntents,
+                        onIntent = viewModel::onIntent,
+                        linkApplied = viewModel.linkApplied,
+                        onPickFiles = viewModel::onFilesPicked,
+                        onPickIntoFolder = viewModel::onPickIntoFolder,
+                        onPickPersonal = viewModel::onPickPersonal,
+                        onPickerCancelled = viewModel::onPickerCancelled,
+                      )
+                      // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
+                      // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
+                      NotificationPermissionGate()
+                    }
                   }
                 }
               }

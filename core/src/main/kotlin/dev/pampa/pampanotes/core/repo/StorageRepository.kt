@@ -92,6 +92,13 @@ class StorageRepository internal constructor(
   @Volatile
   var protectedSessionIds: suspend () -> Set<String> = { emptySet() }
 
+  /**
+   * Chiamato subito prima di rimuovere file audio orfani su disco (cancellazione nota/cartella):
+   * permette al servizio di riproduzione di fermare e svuotare la coda prima che il file sparisca.
+   */
+  @Volatile
+  var beforeDeleteAudioFiles: suspend (Set<String>) -> Unit = {}
+
   fun observeAudioTotal(): Flow<SizeTotal> = audioParts.observeTotal()
   fun observeSourcesTotal(): Flow<SizeTotal> = sources.observeTotal()
 
@@ -346,8 +353,16 @@ class StorageRepository internal constructor(
       val activeJobs = jobs.all().filter { !it.state.isTerminal ||
         (it.type == dev.pampa.pampanotes.core.db.JobType.TRANSCRIBE && it.provider != "custom" &&
           work.hasRetainedWork(java.io.File(files.jobs, it.id))) }.map { it.id }.toSet()
+      val referencedAudio = audioParts.fileNames().toSet()
+      val orphanAudioNames = files.audio.listFiles()
+        ?.mapNotNull { file -> file.name.takeIf { file.isFile && it !in referencedAudio } }
+        ?.toSet()
+        .orEmpty()
+      if (orphanAudioNames.isNotEmpty()) {
+        runCatching { beforeDeleteAudioFiles(orphanAudioNames) }
+      }
       files.sweepOrphans(
-        referencedAudio = audioParts.fileNames().toSet(),
+        referencedAudio = referencedAudio,
         referencedSources = sources.storedFileNames().toSet(),
         activeJobIds = activeJobs,
         snapshot = snapshot,
