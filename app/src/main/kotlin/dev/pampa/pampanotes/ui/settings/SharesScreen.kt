@@ -4,8 +4,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
+import dev.pampa.pampanotes.security.startExternalSafe
 import dev.pampa.pampanotes.ui.common.ConfirmDestructive
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -90,7 +94,10 @@ fun SharesSectionRoute(
     }
   }
 
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
   var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
 
   fun send(title: String, url: String) {
     sharingItem = FluidShareItem.link(url = url, title = title.ifBlank { url })
@@ -99,11 +106,19 @@ fun SharesSectionRoute(
 
   FluidShareSheet(
     item = sharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
 
   fun open(url: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching {
+      startExternalSafe(
+        context,
+        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        appLock,
+        recordingsLock,
+      )
+    }
   }
 
   FluidScreen(

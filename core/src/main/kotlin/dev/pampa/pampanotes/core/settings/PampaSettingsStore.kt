@@ -151,6 +151,12 @@ data class PampaSettings(
   val exportDefaultsJson: String = "",
   /** Il provider finto, solo nelle build di debug: la UI si prova senza spendere quota. */
   val fakeProviderEnabled: Boolean = false,
+  /** Qualita' del registratore vocale nativo (`FluidRecordingQuality.id`: voice, standard, high, lossless). */
+  val recordingQualityId: String = "standard",
+  /** Taglia automaticamente i silenzi in testa e in coda nelle registrazioni vocali in-app. */
+  val recordingTrimSilence: Boolean = false,
+  /** Protegge con impronta/codice del telefono la sola sezione «Registrazioni». */
+  val lockRecordingsSection: Boolean = false,
 ) {
   val hasEndpoint: Boolean get() = endpointUrl.isNotBlank() || endpointRemoteUrl.isNotBlank()
 
@@ -195,6 +201,9 @@ class PampaSettingsStore(
   suspend fun setMirrorEnabled(enabled: Boolean) = edit { it[MirrorEnabled] = enabled }
   suspend fun setAutoTranscribeOnImport(enabled: Boolean) = edit { it[AutoTranscribe] = enabled }
   suspend fun setSpeakerSeparation(mode: SpeakerSeparation) = edit { it[SpeakerSeparationKey] = mode.name }
+  suspend fun setRecordingQualityId(id: String) = edit { it[RecordingQualityId] = id.trim().ifEmpty { "standard" } }
+  suspend fun setRecordingTrimSilence(enabled: Boolean) = edit { it[RecordingTrimSilence] = enabled }
+  suspend fun setLockRecordingsSection(enabled: Boolean) = edit { it[LockRecordingsSection] = enabled }
   /**
    * Il computer di casa, scritto da chi lo usa: se cambia qualcosa, la modifica e' nata qui e
    * deve salire all'account ([touchEndpoint]). `touch = false` per chi rimette un valore che non
@@ -873,6 +882,9 @@ class PampaSettingsStore(
     lastExportPresetId = this[LastExportPreset] ?: "",
     exportDefaultsJson = this[ExportDefaults] ?: "",
     fakeProviderEnabled = this[FakeProvider] ?: false,
+    recordingQualityId = this[RecordingQualityId] ?: "standard",
+    recordingTrimSilence = this[RecordingTrimSilence] ?: false,
+    lockRecordingsSection = this[LockRecordingsSection] ?: false,
   )
 
   private companion object {
@@ -927,6 +939,9 @@ class PampaSettingsStore(
     val LastExportPreset = stringPreferencesKey("last_export_preset")
     val ExportDefaults = stringPreferencesKey("export_defaults")
     val FakeProvider = booleanPreferencesKey("fake_provider")
+    val RecordingQualityId = stringPreferencesKey("recording_quality_id")
+    val RecordingTrimSilence = booleanPreferencesKey("recording_trim_silence")
+    val LockRecordingsSection = booleanPreferencesKey("lock_recordings_section")
 
     // --- sincronizzazione: account, orfani, computer di un altro account ---
     val SyncOwnerId = stringPreferencesKey("sync_owner_id")

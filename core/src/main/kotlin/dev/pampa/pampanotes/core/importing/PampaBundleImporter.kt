@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.core.importing
 import androidx.room.withTransaction
 import dev.pampa.pampanotes.core.db.*
 import dev.pampa.pampanotes.core.files.AppFiles
+import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.core.transcription.VoiceNames
 import java.io.File
 import java.util.UUID
@@ -31,6 +32,7 @@ class PampaBundleImporter @Inject constructor(
     file: File,
     updateExisting: Boolean = true,
     intoFolderId: String? = null,
+    forbidPersonal: suspend () -> Boolean = { false },
     onProgress: (Float, PampaBundleProgress) -> Unit = { _, _ -> },
   ): PampaBundleImportResult = withContext(Dispatchers.IO) {
     val ctx = currentCoroutineContext()
@@ -54,7 +56,14 @@ class PampaBundleImporter @Inject constructor(
       withContext(NonCancellable) {
         val result = db.withTransaction {
           staging.requireProtected()
-          persist(measured, intoFolderId, stored, checkpoint, publicLegacy = PampaBundleWarning.LEGACY_FORMAT in read.warnings) { p, title -> onProgress(0.7f + 0.29f * p, title) }
+          persist(
+            data = measured,
+            intoFolderId = intoFolderId,
+            stored = stored,
+            checkpoint = checkpoint,
+            publicLegacy = PampaBundleWarning.LEGACY_FORMAT in read.warnings,
+            forbidPersonal = forbidPersonal,
+          ) { p, title -> onProgress(0.7f + 0.29f * p, title) }
         }
         committed = true
         // Reconciliation can reuse an existing canonical file instead of a newly staged legacy copy.
@@ -96,6 +105,7 @@ class PampaBundleImporter @Inject constructor(
   internal suspend fun persist(
     data: PampaBundleData, intoFolderId: String?, stored: Map<Pair<Boolean, String>, String>,
     checkpoint: () -> Unit = {}, publicLegacy: Boolean? = null,
+    forbidPersonal: suspend () -> Boolean = { false },
     onProgress: (Float, PampaBundleProgress) -> Unit = { _, _ -> },
   ): PampaBundleImportResult {
     // New entities also need this check: merge/retained-file checks alone cannot catch a
@@ -111,7 +121,26 @@ class PampaBundleImporter @Inject constructor(
       ancestor = db.folders().get(ancestor)?.parentId
     }
     val oldFolders = db.folders().all().associateBy { it.id }
-    PampaBundleFolderPlan.build(oldFolders.values.toList(), data.folders, intoFolderId, publicLegacy).forEach { next ->
+    val plannedFolders = PampaBundleFolderPlan.build(oldFolders.values.toList(), data.folders, intoFolderId, publicLegacy)
+    if (forbidPersonal()) {
+      val existingPersonal = PersonalScope.folderIds(oldFolders.values.toList())
+      val mergedFolders = oldFolders.toMutableMap().apply { plannedFolders.forEach { put(it.id, it) } }.values.toList()
+      val resultingPersonal = PersonalScope.folderIds(mergedFolders)
+      if (intoFolderId != null && (intoFolderId in existingPersonal || intoFolderId in resultingPersonal)) {
+        throw SecurityException("La sezione Registrazioni è bloccata.")
+      }
+      if (plannedFolders.any { it.id in existingPersonal || it.id in resultingPersonal }) {
+        throw SecurityException("La sezione Registrazioni è bloccata.")
+      }
+      val touchesPersonalNote = data.notes.any { n ->
+        val oldFolder = db.notes().get(n.note.id)?.folderId
+        (oldFolder != null && oldFolder in existingPersonal) || n.note.folderId in resultingPersonal
+      }
+      if (touchesPersonalNote) {
+        throw SecurityException("La sezione Registrazioni è bloccata.")
+      }
+    }
+    plannedFolders.forEach { next ->
       checkpoint()
       if (next != oldFolders[next.id]) db.folders().upsert(next)
     }

@@ -3,10 +3,14 @@ package dev.pampa.pampanotes.ui.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.pampa.pampanotes.core.db.FolderDao
+import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.core.repo.SearchRepository
 import dev.pampa.pampanotes.core.repo.SearchResult
+import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.transcription.TranscriptSearch
 import dev.pampa.pampanotes.search.PampaSearchEngine
+import dev.pampa.pampanotes.security.RecordingsLockState
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -20,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,6 +59,9 @@ data class MomentLookup(
 class SearchViewModel @Inject constructor(
   private val search: SearchRepository,
   private val engine: PampaSearchEngine,
+  private val folders: FolderDao,
+  private val settingsStore: PampaSettingsStore,
+  private val recordingsLock: RecordingsLockState,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(SearchUiState())
@@ -77,6 +85,8 @@ class SearchViewModel @Inject constructor(
   private val lookupDispatcher = Dispatchers.IO.limitedParallelism(2)
 
   private var opening: Job? = null
+  @Volatile private var lockRecordingsEnabled: Boolean = true
+  @Volatile private var hidePersonalCurrent: Boolean = true
 
   init {
     viewModelScope.launch {
@@ -91,21 +101,50 @@ class SearchViewModel @Inject constructor(
         .debounce(90)
       // Se il lavoro pesante termina mentre la ricerca e' aperta, `engine.indexVersion` avanza e
       // i risultati a schermo si aggiornano automaticamente senza dover riscrivere la domanda.
-      combine(debouncedQuery, engine.indexVersion) { query, _ -> query }
-        .collect { query ->
+      val hidePersonalFlow = combine(
+        settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+        recordingsLock.unlocked,
+      ) { lock, unlocked ->
+        lockRecordingsEnabled = lock
+        val hide = lock && !unlocked
+        hidePersonalCurrent = hide
+        hide
+      }.distinctUntilChanged()
+      combine(debouncedQuery, engine.indexVersion, hidePersonalFlow) { query, _, hidePersonal ->
+        query to hidePersonal
+      }
+        .collectLatest { (query, hidePersonal) ->
           if (query.isBlank()) {
             forgetMoments()
             _uiState.update { it.copy(results = emptyList(), corrected = null, resultsFor = "", searching = false) }
-            return@collect
+            return@collectLatest
           }
-          _uiState.update { it.copy(searching = true) }
+          if (hidePersonal) {
+            // Svuota subito gli eventuali risultati personali gia' a schermo mentre ricalcola.
+            forgetMoments()
+            _uiState.update { it.copy(results = emptyList(), corrected = null, resultsFor = "", searching = true) }
+          } else {
+            _uiState.update { it.copy(searching = true) }
+          }
           val outcome = try {
-            engine.searchGrouped(query)
+            engine.searchGrouped(query, excludePersonal = hidePersonal)
           } catch (cancelled: CancellationException) {
             throw cancelled
           } catch (_: Exception) {
             // Ripiego sicuro sull'indice Room classico se l'indice `engine-search` non e' disponibile.
-            dev.pampa.pampanotes.search.PampaSearchOutcome(results = search.search(query))
+            val raw = search.search(query)
+            val filtered = if (!hidePersonal) raw else {
+              val personalIds = PersonalScope.folderIds(folders.all())
+              raw.filterNot { it.note.folderId in personalIds }
+            }
+            dev.pampa.pampanotes.search.PampaSearchOutcome(results = filtered)
+          }
+          val mustHideNow = hidePersonalCurrent || (lockRecordingsEnabled && !recordingsLock.isEffectivelyUnlocked())
+          if (!hidePersonal && mustHideNow) {
+            // Registrazioni si e' richiusa mentre la ricerca era in volo: non pubblicare risultati personali.
+            forgetMoments()
+            _uiState.update { it.copy(results = emptyList(), corrected = null, resultsFor = "", searching = false) }
+            return@collectLatest
           }
           val resultsForQuery = outcome.corrected?.takeIf { it.isNotBlank() } ?: query
           // Solo se nel frattempo la domanda non e' cambiata: una risposta vecchia che arriva

@@ -1851,4 +1851,62 @@
     <string name="share_in_review_recover_failed">Il file non è integro o non è leggibile: puoi scartarlo.</string>
     <string name="share_in_review_discarded">Copia scartata.</string>
     <string name="share_in_review_discard_failed">Impossibile rimuovere la copia adesso: elenco aggiornato.</string>
+
+    <!-- Fase 5: Registratore vocale nativo (engine-audio), QR (engine-qr), Sicurezza (engine-security) -->
+    <string name="action_open">Apri</string>
+    <string name="channel_recording">Registrazione vocale</string>
+    <string name="channel_recording_detail">Notifica attiva mentre registri una lezione o un appunto vocale.</string>
+
+    <string name="settings_section_security">Sicurezza</string>
+    <string name="settings_section_security_detail">Blocco dell\'app, PIN e protezione di Registrazioni</string>
+
+    <string name="settings_recording_header">Registrazione vocale</string>
+    <string name="settings_recording_trim_silence">Taglia il silenzio ai bordi</string>
+    <string name="settings_recording_trim_silence_detail">Elimina il silenzio iniziale e finale quando salvi la registrazione.</string>
+    <string name="settings_recording_footnote">La qualità scelta vale per le nuove registrazioni dal microfono; le lezioni importate restano intatte.</string>
+
+    <string name="security_app_lock_header">Blocco dell\'app</string>
+    <string name="security_app_lock_pin_tip">Imposta anche un PIN dell\'app come riserva: ti permette di sbloccare Pampa Notes anche se rimuovi il blocco schermo del telefono.</string>
+    <string name="security_app_lock_footnote">Quando è attivo, l\'anteprima nelle app recenti è oscurata e i dati non rispondono a «Cerca in Pampa» né ad Aria finché non sblocchi Pampa Notes.</string>
+    <string name="backup_unlock_recordings_title">Sblocca Registrazioni</string>
+    <string name="backup_unlock_recordings_subtitle">Il backup completo include anche le note di Registrazioni: conferma la tua identità per procedere.</string>
+    <string name="security_recordings_header">Sezione Registrazioni</string>
+    <string name="security_recordings_toggle">Proteggi Registrazioni</string>
+    <string name="security_recordings_toggle_detail">Richiedi impronta, volto o codice del telefono per aprire la sezione Registrazioni.</string>
+    <string name="security_recordings_unavailable">Imposta un blocco schermo nelle impostazioni del telefono per proteggere Registrazioni.</string>
+    <string name="security_recordings_footnote">Finché Registrazioni è bloccata, le note personali restano nascoste da Home, ricerca locale, «Cerca in Pampa» e Aria; la sezione si richiude quando esci dall\'app.</string>
+    <string name="security_recordings_confirm_disable_title">Sblocca per disattivare</string>
+    <string name="security_recordings_confirm_disable_subtitle">Conferma la tua identità per togliere la protezione da Registrazioni.</string>
+    <string name="security_auth_failed">Autenticazione non riuscita. Riprova.</string>
+
+    <string name="recorder_default_title">Nuova registrazione</string>
+    <string name="recorder_action_record">Registra</string>
+    <string name="recorder_action_pause">Pausa</string>
+    <string name="recorder_action_resume">Riprendi</string>
+    <string name="recorder_action_done">Fine</string>
+    <string name="recorder_action_discard">Scarta</string>
+    <string name="recorder_action_minimize">Riduci a pillola</string>
+    <string name="recorder_notification_recording">Registrazione in corso…</string>
+    <string name="recorder_notification_paused">Registrazione in pausa</string>
+    <string name="recorder_target_note">Aggiungi a questa nota</string>
+    <string name="recorder_target_folder">In %1$s</string>
+    <string name="recorder_saved_note_title">Registrazione · %1$s</string>
+    <string name="recorder_session_title">Registrazione · %1$s</string>
+    <string name="recorder_recovered_title">Registrazione recuperata · %1$s</string>
+    <string name="recorder_recovered_session">Recuperata · %1$s</string>
+    <string name="recorder_saved_notice_title">Registrazione salvata</string>
+    <string name="recorder_saving">Salvataggio registrazione…</string>
+    <string name="recorder_pill_recording">Registrazione in corso, tocca per aprire</string>
+    <string name="recorder_pill_paused">Registrazione in pausa, tocca per aprire</string>
+    <string name="recorder_discard_title">Scartare la registrazione?</string>
+    <string name="recorder_discard_message">L\'audio registrato finora verrà eliminato definitivamente.</string>
+    <string name="recorder_discard_confirm">Scarta</string>
+    <string name="recorder_permission_title">Serve il microfono</string>
+    <string name="recorder_permission_message">Consenti l\'accesso al microfono nelle impostazioni di Android per registrare direttamente dentro Pampa Notes.</string>
+    <string name="recorder_open_settings">Apri impostazioni</string>
+    <string name="recorder_error_permission">Permesso del microfono non concesso.</string>
+    <string name="recorder_error_busy">Il microfono è occupato da un\'altra app.</string>
+    <string name="recorder_error_service">Impossibile avviare il servizio di registrazione in primo piano.</string>
+    <string name="recorder_error_save_failed">Impossibile salvare la registrazione.</string>
+    <string name="recorder_error_generic">Impossibile avviare la registrazione audio.</string>
 </resources>

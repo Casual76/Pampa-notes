@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.sync.SyncApi
 import dev.pampa.pampanotes.core.sync.SyncRepository
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.work.AlignmentScheduler
 import dev.pampa.pampanotes.work.SyncWorker
 import dev.pampa.pampanotes.work.WorkScheduler
@@ -67,7 +68,11 @@ class Fase1SettingsHardeningTest {
     coEvery { service.inspect(uri) } returns manifest
     coEvery { service.restore(uri, any()) } coAnswers { restoreGate.await() }
 
-    val viewModel = BackupViewModel(context, service, settings, work, alignment)
+    val recordingsLock = mockk<RecordingsLockState>(relaxed = true)
+    every { recordingsLock.unlocked } returns MutableStateFlow(false)
+    every { settings.settings } returns flowOf(PampaSettings())
+
+    val viewModel = BackupViewModel(context, service, settings, work, alignment, recordingsLock)
     advanceUntilIdle()
 
     viewModel.inspect(uri)
@@ -110,7 +115,11 @@ class Fase1SettingsHardeningTest {
     coEvery { service.inspect(firstUri) } returns firstManifest
     coEvery { service.inspect(secondUri) } coAnswers { secondGate.await() }
 
-    val viewModel = BackupViewModel(context, service, settings, work, alignment)
+    val recordingsLock = mockk<RecordingsLockState>(relaxed = true)
+    every { recordingsLock.unlocked } returns MutableStateFlow(false)
+    every { settings.settings } returns flowOf(PampaSettings())
+
+    val viewModel = BackupViewModel(context, service, settings, work, alignment, recordingsLock)
     advanceUntilIdle()
 
     viewModel.inspect(firstUri)

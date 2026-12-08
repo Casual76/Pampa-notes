@@ -59,6 +59,11 @@ class AudioImporter @Inject constructor(
   /** Quello che il contenitore dice di se': la durata, e la data scritta dal registratore se c'e'. */
   data class Probe(val durationMs: Long, val metadataDate: String?)
 
+  /** Restituisce tutte le parti audio gia' persistite con questo SHA-256 (anti-duplicazione nel recupero bozze). */
+  suspend fun findPartsBySha256(sha256: String): List<AudioPartEntity> = withContext(Dispatchers.IO) {
+    parts.allBySha(sha256)
+  }
+
   /** Una lettura sola per durata e data: aprire il file due volte su un'ora di audio si sente. */
   fun probe(file: File): Probe = runCatching {
     MediaMetadataRetriever().use { retriever ->
@@ -86,19 +91,41 @@ class AudioImporter @Inject constructor(
 
     // Un giorno scelto a mano vale per tutte: chi l'ha scelto ha gia' deciso che e' una lezione.
     newSession.date?.let { chosen ->
-      return@withContext importInto(createSession(noteId, chosen, newSession.title), candidates)
+      return@withContext importIntoNewSession(noteId, chosen, newSession.title, candidates)
     }
 
     // Altrimenti lo dicono le registrazioni: una sessione per giorno, datata col giorno in cui sono
     // state fatte e non con quello dell'import. Nella stessa sessione, le parti di quel giorno.
     val byDay = RecordingDate.groupByDay(candidates, { it.recordedOn?.knownDate })
     byDay.flatMap { (day, group) ->
-      importInto(createSession(noteId, day.toString(), newSession.title), group)
+      importIntoNewSession(noteId, day.toString(), newSession.title, group)
+    }
+  }
+
+  private suspend fun importIntoNewSession(
+    noteId: String,
+    date: String,
+    title: String,
+    candidates: List<ImportCandidate>,
+  ): List<ImportedItem> {
+    val sessionId = createSession(noteId, date, title)
+    return try {
+      val results = importInto(sessionId, candidates)
+      if (results.none { it.status == SourceStatus.OK }) {
+        runCatching { sessions.delete(sessionId) }
+      }
+      results
+    } catch (t: Throwable) {
+      if (parts.bySession(sessionId).isEmpty()) {
+        runCatching { sessions.delete(sessionId) }
+      }
+      throw t
     }
   }
 
   private suspend fun importInto(sessionId: String, candidates: List<ImportCandidate>): List<ImportedItem> {
     val results = mutableListOf<ImportedItem>()
+    val tempsToDelete = mutableListOf<File>()
     var position = parts.nextPosition(sessionId)
 
     // In ordine di registrazione quando lo si sa (un `.sdocx`), altrimenti di nome: un registratore
@@ -137,8 +164,16 @@ class AudioImporter @Inject constructor(
             recordedAtPrecision = candidate.recordingOrigin?.precision,
           ),
         )
-        temp.delete()
-        results += ImportedItem(candidate.id, candidate.displayName, candidate.kind, SourceStatus.OK)
+        tempsToDelete += temp
+        results += ImportedItem(
+          candidateId = candidate.id,
+          displayName = candidate.displayName,
+          kind = candidate.kind,
+          status = SourceStatus.OK,
+          sessionId = sessionId,
+          partId = partId,
+          storedFileName = fileName,
+        )
       } catch (cancelled: CancellationException) {
         // La copia resta: la riga potrebbe essere gia' scritta (l'annullamento arriva anche dopo il
         // commit), e se non lo e' ci pensa `sweepOrphans`.
@@ -156,6 +191,9 @@ class AudioImporter @Inject constructor(
       val captured = VoiceNames.capture(session.voiceNames, parts.bySession(sessionId).map { it.id }, session.updatedAt)
       sessions.upsert(session.copy(voiceNames = captured, updatedAt = System.currentTimeMillis()))
     }
+    // Elimina i file sorgente temporanei SOLO dopo che anche la transazione finale e' riuscita:
+    // se la transazione fallisce, la bozza resta recuperabile su disco.
+    tempsToDelete.forEach { runCatching { it.delete() } }
     return results
   }
 

@@ -6,12 +6,15 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.CAMERA" />
 
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.camera.any" android:required="false" />
   <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
   <!-- Per sapere se Tailscale c'e', aprirlo e chiedergli di accendersi (il promemoria fuori casa). -->
   <queries>
@@ -47,6 +50,12 @@
       android:name="androidx.work.impl.foreground.SystemForegroundService"
       android:foregroundServiceType="dataSync"
       tools:node="merge" />
+
+    <!-- Il registratore vocale nativo (`engine-audio`): microfono attivo anche a schermo spento. -->
+    <service
+      android:name=".recording.VoiceRecorderService"
+      android:exported="false"
+      android:foregroundServiceType="microphone" />
 
     <!-- «Annulla» nella notifica di una trascrizione: annulla il lavoro, non il worker. Solo dall'app. -->
     <receiver

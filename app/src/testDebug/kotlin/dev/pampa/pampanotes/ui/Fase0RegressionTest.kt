@@ -318,6 +318,8 @@ class Fase0RegressionTest {
         transcription = mockk(relaxed = true),
         cloudCredentials = creds,
         alignment = mockk(relaxed = true),
+        appLock = mockk(relaxed = true),
+        recordingsLock = mockk(relaxed = true),
       )
 
       vm.saveGroqKey("fake-groq-test-token")

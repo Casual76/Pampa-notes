@@ -8,13 +8,20 @@ import dev.antigravity.fluidengine.ai.bridge.AiToolHostProvider
 import dev.antigravity.fluidengine.ai.bridge.ReadyState
 import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
+import dev.antigravity.fluidengine.security.FluidAppLock
+import dev.antigravity.fluidengine.security.FluidAppLockState
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfIsolation
 import dev.pampa.pampanotes.core.db.FolderDao
 import dev.pampa.pampanotes.core.db.NoteDao
 import dev.pampa.pampanotes.core.db.SessionDao
 import dev.pampa.pampanotes.core.db.SourceDao
 import dev.pampa.pampanotes.core.db.TranscriptDao
+import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.search.PampaSearchEngine
+import dev.pampa.pampanotes.security.RecordingsLockState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 /**
  * Ospite del ponte firmato (`engine-ai-bridge`) di Pampa Notes.
@@ -29,6 +36,9 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
   @InstallIn(SingletonComponent::class)
   interface NotesBridgeEntryPoint {
     fun searchEngine(): PampaSearchEngine
+    fun appLock(): FluidAppLock
+    fun recordingsLock(): RecordingsLockState
+    fun settingsStore(): PampaSettingsStore
     fun folderDao(): FolderDao
     fun noteDao(): NoteDao
     fun sessionDao(): SessionDao
@@ -53,19 +63,35 @@ class NotesToolHostProvider : AiToolHostProvider<NotesToolContext>() {
 
   override fun partsAuthority(): String? = context?.let { "${it.packageName}.fileprovider" }
 
+  private fun isAppLocked(): Boolean =
+    runCatching { entryPoint().recordingsLock().isAppEffectivelyLocked() }.getOrDefault(true)
+
   override fun ready(): ReadyState {
     if (FluidPdfIsolation.isIsolatedProcess()) {
       return ReadyState(false, "Pampa Notes non è pronta in questo processo")
     }
-    return ReadyState(context?.applicationContext != null, "Pampa Notes non è ancora avviata")
+    if (context?.applicationContext == null) {
+      return ReadyState(false, "Pampa Notes non è ancora avviata")
+    }
+    if (isAppLocked()) {
+      return ReadyState(false, "Pampa Notes è bloccata")
+    }
+    return ReadyState(true, "")
   }
+
+  private fun isRecordingsLocked(): Boolean = runCatching {
+    val ep = entryPoint()
+    val enabled = runBlocking(Dispatchers.IO) { ep.settingsStore().settings.first().lockRecordingsSection }
+    enabled && !ep.recordingsLock().isEffectivelyUnlocked()
+  }.getOrDefault(true)
 
   override fun registry(): ToolRegistry<NotesToolContext> {
     cachedRegistry?.let { return it }
     val ep = entryPoint()
     return NotesBridgeTools.buildRegistry(
       searchEngine = ep.searchEngine(),
-      locked = { false },
+      locked = ::isAppLocked,
+      recordingsLocked = ::isRecordingsLocked,
     ).also { cachedRegistry = it }
   }
 

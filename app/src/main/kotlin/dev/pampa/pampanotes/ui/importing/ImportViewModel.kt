@@ -27,13 +27,17 @@ import dev.pampa.pampanotes.core.repo.FolderRepository
 import dev.pampa.pampanotes.core.repo.NoteRepository
 import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.ui.common.FolderIcon
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -76,6 +80,10 @@ data class ImportUiState(
   val errorDiagnostic: String? = null,
   /** Come dividere le registrazioni. Nasce entrando nel passo audio, e segue le esclusioni. */
   val grouping: AudioGrouping? = null,
+  /** Vero quando la sezione «Registrazioni» e' protetta e attualmente bloccata: cartelle/note personali nascoste. */
+  val hidePersonal: Boolean = false,
+  /** Vero se il wizard era fissato su una nota/cartella personale ora protetta dal blocco Registrazioni. */
+  val lockedPersonalTarget: Boolean = false,
 ) {
   val bundleCandidate: ImportCandidate? get() = candidates.singleOrNull()?.takeIf { it.bundle != null }
   val blocked: Boolean get() = candidates.any { it.inspectionError != null } ||
@@ -85,16 +93,28 @@ data class ImportUiState(
   /** Le materie, nell'ordine di sempre. */
   val schoolFolders: List<FolderEntity> get() = destinationFolders.filterNot { it.id in personalFolderIds }
 
-  /** Le cartelle di Registrazioni: un gruppo loro, cosi' un audio che non e' una lezione ha dove andare. */
-  val personalFolders: List<FolderEntity> get() = destinationFolders.filter { it.id in personalFolderIds }
+  /** Le cartelle di Registrazioni: nascoste se la protezione della sezione e' bloccata. */
+  val personalFolders: List<FolderEntity> get() =
+    if (hidePersonal) emptyList() else destinationFolders.filter { it.id in personalFolderIds }
 
-  private val destinationFolders: List<FolderEntity> get() = bundleCandidate?.bundle?.let { preview ->
-    folders.filter { preview.canImportInto(it.id, folders, updateExisting) }
-  } ?: folders
+  /** Tutte le cartelle attualmente visibili nel selettore destinazione. */
+  val visibleFolders: List<FolderEntity> get() = schoolFolders + personalFolders
+
+  private val destinationFolders: List<FolderEntity> get() {
+    val allowed = if (hidePersonal) folders.filterNot { it.id in personalFolderIds } else folders
+    return bundleCandidate?.bundle?.let { preview ->
+      allowed.filter { preview.canImportInto(it.id, folders, updateExisting) }
+    } ?: allowed
+  }
 
   internal fun withCompatibleBundleDestination(): ImportUiState {
     val preview = bundleCandidate?.bundle ?: return this
-    return if (preview.canImportInto(selectedFolderId, folders, updateExisting)) this else copy(selectedFolderId = null)
+    val forbiddenPersonal = hidePersonal && selectedFolderId != null && selectedFolderId in personalFolderIds
+    return if (!forbiddenPersonal && preview.canImportInto(selectedFolderId, folders, updateExisting)) {
+      this
+    } else {
+      copy(selectedFolderId = null)
+    }
   }
 
   /** Va in Registrazioni: le parole della scuola («lezione») li' non valgono. */
@@ -186,20 +206,42 @@ class ImportViewModel @Inject constructor(
   private val transcription: dev.pampa.pampanotes.core.repo.TranscriptionRepository,
   private val bundleImporter: PampaBundleImporter,
   private val scheduler: dev.pampa.pampanotes.work.WorkScheduler,
+  val recordingsLock: RecordingsLockState,
 ) : ViewModel() {
 
-  private val _uiState = MutableStateFlow(ImportUiState())
+  private val _uiState = MutableStateFlow(ImportUiState(hidePersonal = true))
   val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
   private var ownedRequest: OwnedImportRequest? = null
   private var paneHoldToken: Long? = null
   private var handoffCleanupDir: java.io.File? = null
+  private var rawCandidates: List<ImportCandidate> = emptyList()
+  private var fixedNoteId: String? = null
+  private var fixedFolderId: String? = null
+  private var requestedPreferPersonal: Boolean = false
+  private var stashedPersonalFolderId: String? = null
+  private var runningTargetPersonal: Boolean = false
+  private var userSelectedFolderExplicitly: Boolean = false
+  @Volatile private var lockRecordingsEnabled: Boolean = false
 
   init {
+    viewModelScope.launch {
+      combine(
+        settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+        recordingsLock.unlocked,
+        folders.observeAll().map { PersonalScope.folderIds(it) }.distinctUntilChanged(),
+        notes.observePersonalRows().map { rows -> rows.mapTo(HashSet()) { it.note.id } }.distinctUntilChanged(),
+      ) { lock, unlocked, livePersonalFolderIds, _ ->
+        lockRecordingsEnabled = lock
+        (lock && !unlocked) to livePersonalFolderIds
+      }.collect { (hide, livePersonalFolderIds) ->
+        applyPersonalVisibility(hide, livePersonalFolderIds)
+      }
+    }
     // La richiesta e' gia' li' quando il wizard si apre: la si prende e la si svuota, cosi' una
     // rotazione non la importa una seconda volta.
     val owned = requests.takeOwned()
     if (owned == null) {
-      _uiState.value = ImportUiState(step = ImportStep.REVIEW)
+      _uiState.value = ImportUiState(step = ImportStep.REVIEW, hidePersonal = true)
       // Fallback difensivo: se una richiesta arriva subito dopo l'apertura del wizard vuoto
       // (es. ripristino da disco), la raccoglie AL MASSIMO una volta e poi chiude il collector,
       // cosi' una seconda condivisione in coda non viene mai consumata mentre questo wizard chiude.
@@ -238,23 +280,50 @@ class ImportViewModel @Inject constructor(
     preferPersonal: Boolean = false,
   ) {
     viewModelScope.launch {
-      _uiState.value = ImportUiState(step = ImportStep.INSPECTING, selectedNoteId = intoNoteId, preferPersonal = preferPersonal)
+      fixedNoteId = intoNoteId
+      fixedFolderId = intoFolderId
+      requestedPreferPersonal = preferPersonal
+      stashedPersonalFolderId = null
+      runningTargetPersonal = false
+      userSelectedFolderExplicitly = false
+      val hidePersonal = isHidePersonalNow()
+      _uiState.value = ImportUiState(
+        step = ImportStep.INSPECTING,
+        selectedNoteId = intoNoteId,
+        preferPersonal = preferPersonal && !hidePersonal,
+        hidePersonal = hidePersonal,
+      )
       try {
         val fromFiles = coordinator.inspect(uris)
-        _uiState.update { it.copy(candidates = fromFiles) }
         val fromText = sharedText?.takeIf { it.isNotBlank() }?.let {
           listOf(coordinator.inspectText(it, defaultTextName(it)))
         }.orEmpty()
-        val all = fromFiles + fromText
-        _uiState.update { it.copy(candidates = all) }
+        val rawAll = fromFiles + fromText
+        rawCandidates = rawAll
 
         val allFolders = folders.all()
         val paths = allFolders.associate { it.id to folders.parentPathString(it.id) }
         val personal = PersonalScope.folderIds(allFolders)
-        val startFolder = intoFolderId?.takeIf { id -> allFolders.any { it.id == id } }
+        val hideNow = isHidePersonalNow()
+        val all = sanitizeCandidates(rawAll, personal, hideNow)
+        val fixedTargetIsPersonal = (intoNoteId != null && isPersonalNote(intoNoteId, personal)) ||
+          (intoFolderId != null && intoFolderId in personal)
+        val startFolder = intoFolderId?.takeIf { id ->
+          allFolders.any { it.id == id } && (!hideNow || id !in personal)
+        }
 
         if (all.isEmpty()) {
-          _uiState.update { it.copy(step = ImportStep.REVIEW, candidates = emptyList(), folders = allFolders, folderPaths = paths, personalFolderIds = personal) }
+          _uiState.update {
+            it.copy(
+              step = ImportStep.REVIEW,
+              candidates = emptyList(),
+              folders = allFolders,
+              folderPaths = paths,
+              personalFolderIds = personal,
+              hidePersonal = hideNow,
+              lockedPersonalTarget = hideNow && fixedTargetIsPersonal,
+            )
+          }
           return@launch
         }
 
@@ -266,11 +335,13 @@ class ImportViewModel @Inject constructor(
           ?: all.first().displayName.substringBeforeLast('.')
         // E dal titolo si indovina la materia: «Fichte» da solo non basta, ma «Storia» o «Filosofia»
         // nel titolo o nelle prime righe si'. Quando non si indovina resta la prima cartella.
-        val guessedFolder = samsung?.takeUnless { preferPersonal }?.let { doc ->
+        val effectivePreferPersonal = preferPersonal && !hideNow
+        val guessedFolder = samsung?.takeUnless { effectivePreferPersonal }?.let { doc ->
           val hint = FolderIcon.guessFrom(listOfNotNull(doc.title, doc.body.take(400)).joinToString(" "))
           // Solo fra le materie: una nota di scuola non si indovina dentro Registrazioni.
           if (hint == FolderIcon.Folder) null else allFolders.firstOrNull { it.id !in personal && FolderIcon.guessFrom(it.name) == hint }
         }
+        val firstSchoolFolder = allFolders.firstOrNull { it.id !in personal }
 
         _uiState.update {
           it.copy(
@@ -284,25 +355,35 @@ class ImportViewModel @Inject constructor(
             folders = allFolders,
             folderPaths = paths,
             personalFolderIds = personal,
+            preferPersonal = effectivePreferPersonal,
+            hidePersonal = hideNow,
+            lockedPersonalTarget = hideNow && fixedTargetIsPersonal,
             // Di ripiego la prima materia, non la prima cartella qualsiasi: una lezione finita per
             // caso in Registrazioni sparirebbe dalla home e dalle statistiche della scuola. Dalla
-            // scheda Registrazioni il contrario: la prima di Registrazioni, in ordine di elenco.
+            // scheda Registrazioni il contrario: la prima di Registrazioni, solo se sbloccata.
             selectedFolderId = when {
               all.any { it.bundle != null } -> startFolder
               intoNoteId != null -> null
               startFolder != null -> startFolder
-              preferPersonal -> (allFolders.filter { it.parentId == null && it.id in personal }.minByOrNull { it.sortOrder }
-                ?: allFolders.firstOrNull { it.id in personal } ?: allFolders.firstOrNull())?.id
-              else -> (guessedFolder ?: allFolders.firstOrNull { it.id !in personal } ?: allFolders.firstOrNull())?.id
+              effectivePreferPersonal -> (allFolders.filter { it.parentId == null && it.id in personal }.minByOrNull { it.sortOrder }
+                ?: allFolders.firstOrNull { it.id in personal } ?: firstSchoolFolder)?.id
+              // Se la richiesta nasce da Registrazioni o con destinazione personale fissa ma la sezione
+              // e' bloccata, NON preselezionare silenziosamente una materia scolastica (cosi' allo
+              // sblocco si ripristina `fixedFolderId` senza interferenze).
+              (preferPersonal || fixedTargetIsPersonal) && hideNow -> null
+              hideNow -> (guessedFolder ?: firstSchoolFolder)?.id
+              else -> (guessedFolder ?: firstSchoolFolder ?: allFolders.firstOrNull())?.id
             },
             newNoteTitle = defaultTitle,
           ).withCompatibleBundleDestination()
         }
-        if (intoNoteId != null) loadSessions(intoNoteId)
+        if (intoNoteId != null && !(hideNow && fixedTargetIsPersonal)) loadSessions(intoNoteId)
         val chosen = _uiState.value.selectedFolderId
-        if (intoNoteId == null && chosen != null && (startFolder != null || preferPersonal)) {
+        if (intoNoteId == null && chosen != null && (startFolder != null || effectivePreferPersonal) && !(hideNow && chosen in personal)) {
           val inFolder = notes.byFolder(chosen)
-          _uiState.update { it.copy(notesInFolder = inFolder) }
+          if (!isHidePersonalNow() || chosen !in personal) {
+            _uiState.update { it.copy(notesInFolder = inFolder) }
+          }
         }
       } catch (error: Exception) {
         if (error is kotlinx.coroutines.CancellationException) throw error
@@ -320,7 +401,13 @@ class ImportViewModel @Inject constructor(
   }
 
   fun selectFolder(folderId: String) {
-    if (_uiState.value.bundleCandidate != null) {
+    val cur = _uiState.value
+    if ((cur.hidePersonal || (lockRecordingsEnabled && !recordingsLock.isEffectivelyUnlocked())) && folderId in cur.personalFolderIds) {
+      return
+    }
+    stashedPersonalFolderId = null
+    userSelectedFolderExplicitly = true
+    if (cur.bundleCandidate != null) {
       _uiState.update { it.copy(selectedFolderId = folderId.takeUnless { id -> id == it.selectedFolderId }).withCompatibleBundleDestination() }
       return
     }
@@ -328,14 +415,25 @@ class ImportViewModel @Inject constructor(
     // e un «accoda alla lezione di oggi» rimasto indietro metterebbe l'audio nella nota sbagliata.
     _uiState.update { it.copy(selectedFolderId = folderId, selectedNoteId = null, existingSessions = emptyList(), appendToSessionId = null) }
     viewModelScope.launch {
+      val hide = isHidePersonalNow()
+      if (hide && PersonalScope.isPersonal(folderId, folders.all())) return@launch
       val inFolder = notes.byFolder(folderId)
-      _uiState.update { it.copy(notesInFolder = inFolder) }
+      if (isHidePersonalNow() && PersonalScope.isPersonal(folderId, folders.all())) return@launch
+      _uiState.update { state ->
+        if (state.selectedFolderId == folderId) state.copy(notesInFolder = inFolder) else state
+      }
     }
   }
 
   fun selectNote(noteId: String?) {
+    if (noteId == null) {
+      _uiState.update { it.copy(selectedNoteId = null, existingSessions = emptyList(), appendToSessionId = null) }
+      return
+    }
+    val cur = _uiState.value
+    if (cur.hidePersonal && cur.selectedFolderId != null && cur.selectedFolderId in cur.personalFolderIds) return
     _uiState.update { it.copy(selectedNoteId = noteId, existingSessions = emptyList(), appendToSessionId = null) }
-    if (noteId != null) loadSessions(noteId)
+    loadSessions(noteId)
   }
 
   fun setNewNoteTitle(title: String) = _uiState.update { it.copy(newNoteTitle = title) }
@@ -367,14 +465,16 @@ class ImportViewModel @Inject constructor(
    */
   fun createFolder(name: String, tone: String?, icon: String?) {
     val state = _uiState.value
-    val personal = state.preferPersonal || state.toPersonal
+    val personal = !state.hidePersonal && !(lockRecordingsEnabled && !recordingsLock.isEffectivelyUnlocked()) &&
+      (state.preferPersonal || state.toPersonal)
     viewModelScope.launch {
+      val effectivePersonal = personal && !isHidePersonalNow()
       val folder = folders.create(
         name,
         tone = tone,
         icon = icon,
         untitled = context.getString(dev.pampa.pampanotes.R.string.import_folder),
-        kind = if (personal) FolderEntity.KIND_PERSONAL else FolderEntity.KIND_SCHOOL,
+        kind = if (effectivePersonal) FolderEntity.KIND_PERSONAL else FolderEntity.KIND_SCHOOL,
       )
       val allFolders = folders.all()
       val paths = allFolders.associate { it.id to folders.parentPathString(it.id) }
@@ -444,7 +544,18 @@ class ImportViewModel @Inject constructor(
 
   private fun loadSessions(noteId: String) {
     viewModelScope.launch {
+      if (isHidePersonalNow() && isPersonalNote(noteId)) {
+        _uiState.update { state ->
+          if (state.selectedNoteId == noteId && !state.targetIsFixed) {
+            state.copy(selectedNoteId = null, existingSessions = emptyList(), appendToSessionId = null)
+          } else {
+            state.copy(existingSessions = emptyList(), appendToSessionId = null)
+          }
+        }
+        return@launch
+      }
       val list = sessions.byNote(noteId).map { it.session }
+      if (isHidePersonalNow() && isPersonalNote(noteId)) return@launch
       _uiState.update { state ->
         // Due tocchi veloci su due note: arriva per ultima la risposta della prima, e non vale piu'.
         if (state.selectedNoteId != noteId) return@update state
@@ -464,18 +575,39 @@ class ImportViewModel @Inject constructor(
 
   private fun runBundle(state: ImportUiState) {
     val candidate = state.bundleCandidate ?: return
-    val owned = ownedRequest
-    if (owned != null) {
-      if (!requests.markRunning(owned)) return
-      paneHoldToken = owned.token
-    }
     viewModelScope.launch {
+      val targetPersonal = state.selectedFolderId != null && PersonalScope.isPersonal(state.selectedFolderId, folders.all())
+      if (isHidePersonalNow() && targetPersonal) {
+        _uiState.update { it.copy(step = ImportStep.REVIEW, selectedFolderId = null, errorRes = dev.pampa.pampanotes.R.string.import_error_no_target) }
+        return@launch
+      }
+      runningTargetPersonal = targetPersonal
+      val owned = ownedRequest
+      if (owned != null) {
+        if (!requests.markRunning(owned)) return@launch
+        paneHoldToken = owned.token
+      }
       try {
-        val result = bundleImporter.import(requireNotNull(candidate.file), state.updateExisting, state.selectedFolderId) { progress, label ->
+        val result = bundleImporter.import(
+          file = requireNotNull(candidate.file),
+          updateExisting = state.updateExisting,
+          intoFolderId = state.selectedFolderId,
+          forbidPersonal = { isHidePersonalNow() },
+        ) { progress, label ->
           _uiState.update { it.copy(progress = progress, progressLabel = bundleProgressLabel(label)) }
         }
         val imported = result.noteIds.mapNotNull { id -> notes.get(id)?.let { CreatedNote(id, it.title, 0) } }
-        _uiState.update { it.copy(step = ImportStep.DONE, bundleResult = result, createdNotes = imported, progress = 1f) }
+        val hideAfter = isHidePersonalNow()
+        val touchedPersonal = imported.any { isPersonalNote(it.id) }
+        _uiState.update {
+          it.copy(
+            step = ImportStep.DONE,
+            bundleResult = result,
+            createdNotes = imported,
+            progress = 1f,
+            lockedPersonalTarget = it.lockedPersonalTarget || (hideAfter && touchedPersonal),
+          )
+        }
         cleanHandoffDir()
         // The transaction has succeeded. A later scheduling failure must not claim it failed.
         runCatching {
@@ -560,13 +692,31 @@ class ImportViewModel @Inject constructor(
       ?: AudioPlacement.NewSession(date = state.sessionDate)
 
     val groups = state.groupsView.takeIf { state.canGroup && it.size > 1 }
-    val owned = ownedRequest
-    if (owned != null) {
-      if (!requests.markRunning(owned)) return
-      paneHoldToken = owned.token
-    }
-
     viewModelScope.launch {
+      val targetPersonal = isTargetPersonal(target)
+      if (isHidePersonalNow() && targetPersonal) {
+        if (state.selectedFolderId != null && state.selectedFolderId in state.personalFolderIds) {
+          stashedPersonalFolderId = state.selectedFolderId
+        }
+        _uiState.update {
+          it.copy(
+            step = ImportStep.REVIEW,
+            selectedFolderId = null,
+            notesInFolder = emptyList(),
+            existingSessions = emptyList(),
+            appendToSessionId = null,
+            errorRes = dev.pampa.pampanotes.R.string.import_error_no_target,
+            errorDiagnostic = null,
+          )
+        }
+        return@launch
+      }
+      runningTargetPersonal = targetPersonal
+      val owned = ownedRequest
+      if (owned != null) {
+        if (!requests.markRunning(owned)) return@launch
+        paneHoldToken = owned.token
+      }
       runCatching {
         if (groups == null) {
           val outcome = coordinator.importAll(items, target, placement) { done, total, label -> publish(done, total, label) }
@@ -576,6 +726,8 @@ class ImportViewModel @Inject constructor(
         }
       }.onSuccess { results ->
         val outcomes = results.map { it.first }
+        val hideAfter = isHidePersonalNow()
+        val touchedPersonal = outcomes.any { isPersonalNote(it.noteId) }
         _uiState.update {
           it.copy(
             step = ImportStep.DONE,
@@ -583,6 +735,7 @@ class ImportViewModel @Inject constructor(
             outcome = ImportOutcome(noteId = outcomes.first().noteId, imported = outcomes.flatMap { o -> o.imported }),
             createdNotes = results.map { r -> r.second }.distinctBy { n -> n.id },
             progress = 1f,
+            lockedPersonalTarget = it.lockedPersonalTarget || (hideAfter && touchedPersonal),
           )
         }
         cleanHandoffDir()
@@ -678,9 +831,118 @@ class ImportViewModel @Inject constructor(
   }
 
   /** La nota sta in Registrazioni adesso: si guarda la sua cartella, non quella scelta nel wizard. */
-  private suspend fun isPersonalNote(noteId: String): Boolean {
+  private suspend fun isPersonalNote(noteId: String, knownPersonalFolderIds: Set<String>? = null): Boolean {
     val folderId = notes.get(noteId)?.folderId ?: return false
-    return PersonalScope.isPersonal(folderId, folders.all())
+    val personalIds = knownPersonalFolderIds ?: PersonalScope.folderIds(folders.all())
+    return folderId in personalIds
+  }
+
+  private suspend fun isTargetPersonal(target: ImportTarget): Boolean = when (target) {
+    is ImportTarget.NewNote -> PersonalScope.isPersonal(target.folderId, folders.all())
+    is ImportTarget.ExistingNote -> isPersonalNote(target.noteId)
+    is ImportTarget.UpdateNote -> isPersonalNote(target.noteId)
+  }
+
+  private suspend fun isHidePersonalNow(): Boolean {
+    val lockEnabled = runCatching { settingsStore.current().lockRecordingsSection }.getOrDefault(lockRecordingsEnabled)
+    lockRecordingsEnabled = lockEnabled
+    return lockEnabled && !recordingsLock.isEffectivelyUnlocked()
+  }
+
+  private suspend fun sanitizeCandidates(
+    raw: List<ImportCandidate>,
+    personalFolderIds: Set<String>,
+    hidePersonal: Boolean,
+  ): List<ImportCandidate> {
+    if (!hidePersonal || personalFolderIds.isEmpty()) return raw
+    return raw.map { c ->
+      val dupPersonal = c.duplicateOfNoteId?.let { isPersonalNote(it, personalFolderIds) } == true
+      val updPersonal = c.updateOfNoteId?.let { isPersonalNote(it, personalFolderIds) } == true
+      if (!dupPersonal && !updPersonal) {
+        c
+      } else {
+        c.copy(
+          duplicateOfNoteId = if (dupPersonal) null else c.duplicateOfNoteId,
+          duplicateOfNoteTitle = if (dupPersonal) null else c.duplicateOfNoteTitle,
+          updateOfNoteId = if (updPersonal) null else c.updateOfNoteId,
+          updateOfNoteTitle = if (updPersonal) null else c.updateOfNoteTitle,
+          updateOfSourceId = if (updPersonal) null else c.updateOfSourceId,
+        )
+      }
+    }
+  }
+
+  private suspend fun applyPersonalVisibility(hide: Boolean, livePersonalFolderIds: Set<String>) {
+    val cur = _uiState.value
+    val personal = livePersonalFolderIds
+    val fixedPersonal = (fixedNoteId != null && isPersonalNote(fixedNoteId!!, personal)) ||
+      (fixedFolderId != null && fixedFolderId in personal) ||
+      (cur.step == ImportStep.RUNNING && runningTargetPersonal) ||
+      (cur.step == ImportStep.DONE && cur.createdNotes.any { isPersonalNote(it.id, personal) })
+    val sanitized = if (rawCandidates.isEmpty()) cur.candidates else sanitizeCandidates(rawCandidates, personal, hide)
+    val selectedFolderPersonal = cur.selectedFolderId != null && cur.selectedFolderId in personal
+    val selectedNotePersonal = !cur.targetIsFixed && cur.selectedNoteId != null && isPersonalNote(cur.selectedNoteId, personal)
+
+    if (hide && selectedFolderPersonal) {
+      stashedPersonalFolderId = cur.selectedFolderId
+    }
+    var restoredFolderId: String? = null
+    _uiState.update { state ->
+      val nextFolderId = when {
+        // Mai sostituire silenziosamente una cartella personale con una materia scolastica:
+        // si azzera la scelta (richiede scelta esplicita) e si ripristina allo sblocco.
+        hide && selectedFolderPersonal -> null
+        !hide && state.selectedFolderId == null && stashedPersonalFolderId != null &&
+          state.folders.any { it.id == stashedPersonalFolderId } -> stashedPersonalFolderId.also { restoredFolderId = it }
+        !hide && state.selectedFolderId == null && stashedPersonalFolderId == null &&
+          requestedPreferPersonal && state.bundleCandidate == null && !state.targetIsFixed ->
+          (state.folders.filter { it.parentId == null && it.id in personal }.minByOrNull { it.sortOrder }
+            ?: state.folders.firstOrNull { it.id in personal })?.id?.also { restoredFolderId = it }
+        else -> state.selectedFolderId
+      }
+      val clearFolderDetails = hide && (selectedFolderPersonal || selectedNotePersonal)
+      val nextStep = if (hide && selectedFolderPersonal && state.step == ImportStep.AUDIO) {
+        ImportStep.DESTINATION
+      } else {
+        state.step
+      }
+      state.copy(
+        step = nextStep,
+        candidates = sanitized,
+        personalFolderIds = personal,
+        hidePersonal = hide,
+        lockedPersonalTarget = hide && fixedPersonal,
+        preferPersonal = requestedPreferPersonal && !hide,
+        selectedFolderId = nextFolderId,
+        notesInFolder = if (clearFolderDetails) emptyList() else state.notesInFolder,
+        selectedNoteId = if (hide && selectedNotePersonal) null else state.selectedNoteId,
+        existingSessions = if (clearFolderDetails || (hide && fixedPersonal)) emptyList() else state.existingSessions,
+        appendToSessionId = if (clearFolderDetails || (hide && fixedPersonal)) null else state.appendToSessionId,
+      ).withCompatibleBundleDestination()
+    }
+    restoredFolderId?.let { folderId ->
+      stashedPersonalFolderId = null
+      val inFolder = runCatching { notes.byFolder(folderId) }.getOrDefault(emptyList())
+      _uiState.update { state ->
+        if (!state.hidePersonal && state.selectedFolderId == folderId) state.copy(notesInFolder = inFolder) else state
+      }
+    }
+    if (!hide && fixedPersonal && cur.lockedPersonalTarget) {
+      fixedNoteId?.let { loadSessions(it) }
+      val folderToLoad = fixedFolderId?.takeIf { fixedNoteId == null && restoredFolderId == null && !userSelectedFolderExplicitly }
+      if (folderToLoad != null && _uiState.value.selectedFolderId == null) {
+        val inFolder = runCatching { notes.byFolder(folderToLoad) }.getOrDefault(emptyList())
+        _uiState.update { state ->
+          if (!state.hidePersonal && state.selectedFolderId == null && !userSelectedFolderExplicitly) {
+            val restored = state.copy(selectedFolderId = folderToLoad, notesInFolder = inFolder)
+              .withCompatibleBundleDestination()
+            if (restored.selectedFolderId == folderToLoad) restored else restored.copy(notesInFolder = emptyList())
+          } else {
+            state
+          }
+        }
+      }
+    }
   }
 
   /**

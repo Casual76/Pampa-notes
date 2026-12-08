@@ -170,6 +170,9 @@ dependencies {
   implementation project(':engine-ai-ui')
   implementation project(':engine-search')
   implementation project(':engine-share-in')
+  implementation project(':engine-audio')
+  implementation project(':engine-qr')
+  implementation project(':engine-security')
 
   implementation platform(libs.compose.bom)
   implementation libs.bundles.compose

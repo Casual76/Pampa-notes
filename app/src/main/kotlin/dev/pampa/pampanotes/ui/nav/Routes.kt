@@ -94,6 +94,7 @@ enum class SettingsSection(val route: String) {
   EXPORT("export"),
   BACKUP("backup"),
   APPEARANCE("appearance"),
+  SECURITY("security"),
   STORAGE("storage"),
   SYNC("sync"),
   SHARES("shares"),

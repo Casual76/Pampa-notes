@@ -81,6 +81,7 @@ fun FolderRoute(
   /** Importa dentro questa cartella: e' quello che fa «Importa» in una cartella di Registrazioni. */
   onImportInto: (String) -> Unit = {},
   onListenSession: (String) -> Unit = {},
+  onRecordVoice: (folderId: String, folderName: String, personal: Boolean) -> Unit = { _, _, _ -> },
   viewModel: FolderViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -90,6 +91,9 @@ fun FolderRoute(
       onOpenNote = onOpenNote,
       onListenSession = onListenSession,
       onImportInto = onImportInto,
+      onRecordVoice = { id, name ->
+        onRecordVoice(id ?: folderId, name ?: state.folder?.name.orEmpty(), true)
+      },
       onBack = onBack,
     )
     return
@@ -102,6 +106,9 @@ fun FolderRoute(
     // In Registrazioni si importa dove si e': il wizard non propone le materie, e un audio lungo
     // finito in Storia per un tocco distratto sarebbe da ritrovare e spostare.
     onImport = if (state.personal) ({ onImportInto(folderId) }) else onImport,
+    onRecordVoice = {
+      onRecordVoice(folderId, state.folder?.name.orEmpty(), state.personal)
+    },
     onQueryChange = viewModel::setQuery,
     onCreateSubfolder = viewModel::createSubfolder,
     // Una nota nuova e' vuota: si apre per scriverci, con la nota sotto per quando si torna indietro.
@@ -129,6 +136,7 @@ private fun FolderScreen(
   onOpenFolder: (String) -> Unit,
   onOpenNote: (String) -> Unit,
   onImport: () -> Unit,
+  onRecordVoice: () -> Unit,
   onQueryChange: (String) -> Unit,
   onCreateSubfolder: (String, String?, String?) -> Unit,
   onCreateNote: (String) -> Unit,
@@ -184,6 +192,7 @@ private fun FolderScreen(
   val unpinLabel = stringResource(R.string.note_unpin)
   val newNoteLabel = stringResource(R.string.folder_new_note)
   val newSubfolderLabel = stringResource(R.string.folder_new_subfolder)
+  val recordLabel = stringResource(R.string.recorder_action_record)
   val importLabel = stringResource(R.string.action_import)
   val exportLabel = stringResource(R.string.action_export)
   val selectLabel = stringResource(R.string.action_select)
@@ -274,6 +283,7 @@ private fun FolderScreen(
       } else {
         button(id = "new-note", icon = FluidIcons.Add, label = newNoteLabel, onClick = { creatingNote = true })
         overflow {
+          button(id = "record-voice", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
           button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
           button(id = "new-subfolder", icon = FluidIcons.Folder, label = newSubfolderLabel, onClick = { creatingFolder = true })
           if (state.notes.isNotEmpty()) {

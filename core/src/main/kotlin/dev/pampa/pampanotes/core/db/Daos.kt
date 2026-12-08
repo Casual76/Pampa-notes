@@ -404,6 +404,9 @@ interface AudioPartDao {
   @Query("SELECT * FROM audio_parts WHERE sha256 = :sha LIMIT 1")
   suspend fun findBySha(sha: String): AudioPartEntity?
 
+  @Query("SELECT * FROM audio_parts WHERE sha256 = :sha")
+  suspend fun allBySha(sha: String): List<AudioPartEntity>
+
   @Query("SELECT COUNT(*) FROM audio_parts WHERE sessionId = :sessionId")
   suspend fun countIn(sessionId: String): Int
 

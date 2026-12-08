@@ -144,6 +144,8 @@ data class SessionUiState(
    * schermata lo dice con parole sue.
    */
   val emptyPartIds: Set<String> = emptySet(),
+  val personal: Boolean = false,
+  val lockRecordingsSection: Boolean = false,
   val loading: Boolean = true,
 ) {
   val durationMs: Long get() = parts.sumOf { it.durationMs }
@@ -238,8 +240,11 @@ class SessionViewModel @Inject constructor(
   private val fileAvailability: RelayFileAvailability,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
   private val playbackCoordinator: PlaybackCoordinator,
+  val recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState,
   ariaClient: dev.pampa.pampanotes.ui.aria.AskAriaClientBridge,
 ) : ViewModel() {
+
+  val recordingsUnlocked: StateFlow<Boolean> = recordingsLock.unlocked
 
   val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
     dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
@@ -343,14 +348,15 @@ class SessionViewModel @Inject constructor(
   }
 
   @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-  private val folderFlow: Flow<FolderEntity?> = noteFlow.flatMapLatest { note ->
+  private val folderFlow: Flow<Pair<FolderEntity?, Boolean>> = noteFlow.flatMapLatest { note ->
     // Una nota di Registrazioni non ha una materia: la schermata resta dell'accento dell'app, come
     // la sezione da cui si arriva (vedi `PersonalScope`).
     note?.let { n ->
       folders.observeAll().map { all ->
-        all.firstOrNull { it.id == n.folderId }?.takeUnless { dev.pampa.pampanotes.core.repo.PersonalScope.isPersonal(it.id, all) }
+        val personal = dev.pampa.pampanotes.core.repo.PersonalScope.isPersonal(n.folderId, all)
+        all.firstOrNull { it.id == n.folderId }?.takeUnless { personal } to personal
       }
-    } ?: flowOf(null)
+    } ?: flowOf(null to false)
   }
 
   @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -388,6 +394,7 @@ class SessionViewModel @Inject constructor(
     _relayParts,
     _relayProblem,
     dismissedJobs,
+    settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
   ) { values ->
     @Suppress("UNCHECKED_CAST")
     val withParts = values[0] as SessionWithParts?
@@ -396,10 +403,13 @@ class SessionViewModel @Inject constructor(
       it.sessionId == session?.id && it.requestedActiveId == session?.activeTranscriptId
     }
     val transcripts = selection?.transcripts.orEmpty()
+    val folderPair = values[5] as Pair<FolderEntity?, Boolean>
     SessionUiState(
       session = session,
       note = values[1] as NoteEntity?,
-      folder = values[5] as FolderEntity?,
+      folder = folderPair.first,
+      personal = folderPair.second,
+      lockRecordingsSection = values[14] as Boolean,
       parts = withParts?.partsSorted.orEmpty(),
       transcripts = transcripts,
       activeTranscript = selection?.active,
@@ -475,6 +485,7 @@ class SessionViewModel @Inject constructor(
           playable = state.parts.map { PlayablePart(id = it.id, file = files.audioFile(it.fileName), durationMs = it.durationMs) },
           title = notificationTitle,
           subtitle = state.note?.title,
+          personal = state.personal,
         )
         seekIfAsked()
         resumeIfAsked()

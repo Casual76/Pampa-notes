@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidBottomInset
 import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageTransition
+import dev.pampa.pampanotes.recording.RecordingTarget
 import dev.pampa.pampanotes.ui.editor.EditorRoute
 import dev.pampa.pampanotes.ui.folder.FolderRoute
 import dev.pampa.pampanotes.ui.folders.FoldersRoute
@@ -58,6 +59,8 @@ class PampaNavActions(
   private val onOpenInk: ((noteId: String, sourceId: String?) -> Unit)? = null,
   /** Apre lo scanner documenti (`engine-scan`), di serie come overlay a schermo intero in `AppShell`. */
   private val onOpenScan: ((noteId: String?, folderId: String?) -> Unit)? = null,
+  /** Apre il registratore vocale nativo (`engine-audio`) con la destinazione scelta. */
+  val onRecordVoice: (RecordingTarget) -> Unit = {},
   /** Vero se c'e' un'altra richiesta d'import gia' in coda (es. seconda condivisione a wizard aperto). */
   private val hasPendingImport: () -> Boolean = { false },
 ) {
@@ -333,6 +336,14 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
         // `openSession` sul tablet le registrazioni si impilavano una sull'altra nel dettaglio.
         onListenSession = actions::resumeSession,
         onImportInto = actions.pickFilesIntoFolder,
+        onRecordVoice = { folderId, folderName ->
+          val target = if (folderId != null && folderName != null) {
+            RecordingTarget.IntoFolder(folderId, folderName, isPersonal = true)
+          } else {
+            RecordingTarget.QuickPersonal
+          }
+          actions.onRecordVoice(target)
+        },
       )
     }
   }
@@ -379,6 +390,9 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
       onOpenEditor = actions::openEditor,
       onImportInto = actions.pickFilesIntoFolder,
       onListenSession = actions::resumeSession,
+      onRecordVoice = { id, name, personal ->
+        actions.onRecordVoice(RecordingTarget.IntoFolder(id, name, isPersonal = personal))
+      },
     )
   }
 }
@@ -409,6 +423,9 @@ fun NavGraphBuilder.detailDestinations(actions: PampaNavActions, host: NavHostCo
       onOpenSourceViewer = actions::openSourceViewer,
       onScanDocument = actions::openScan,
       onNewSketch = { noteId -> actions.openInk(noteId, sourceId = null) },
+      onRecordVoice = { noteId, noteTitle ->
+        actions.onRecordVoice(RecordingTarget.IntoNote(noteId, noteTitle))
+      },
     )
   }
   composable(

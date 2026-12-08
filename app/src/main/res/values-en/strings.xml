@@ -1816,4 +1816,62 @@
     <string name="share_in_review_recover_failed">The file is incomplete or unreadable: you can discard it.</string>
     <string name="share_in_review_discarded">Copy discarded.</string>
     <string name="share_in_review_discard_failed">Could not remove the copy right now: list refreshed.</string>
+
+    <!-- Phase 5: Native Voice Recorder (engine-audio), QR (engine-qr), Security (engine-security) -->
+    <string name="action_open">Open</string>
+    <string name="channel_recording">Voice recording</string>
+    <string name="channel_recording_detail">Active notification while recording a lecture or voice memo.</string>
+
+    <string name="settings_section_security">Security</string>
+    <string name="settings_section_security_detail">App lock, PIN, and Recordings protection</string>
+
+    <string name="settings_recording_header">Voice recording</string>
+    <string name="settings_recording_trim_silence">Trim edge silence</string>
+    <string name="settings_recording_trim_silence_detail">Remove leading and trailing silence when saving a recording.</string>
+    <string name="settings_recording_footnote">The chosen quality applies to new microphone recordings; imported audio stays untouched.</string>
+
+    <string name="security_app_lock_header">App lock</string>
+    <string name="security_app_lock_pin_tip">Set an app PIN as backup too: it lets you unlock Pampa Notes even if you remove your device screen lock.</string>
+    <string name="security_app_lock_footnote">When turned on, the recent apps preview is hidden and data stays locked to Search in Pampa and Aria until you unlock Pampa Notes.</string>
+    <string name="backup_unlock_recordings_title">Unlock Recordings</string>
+    <string name="backup_unlock_recordings_subtitle">A full backup also includes your Recordings notes: verify your identity to continue.</string>
+    <string name="security_recordings_header">Recordings section</string>
+    <string name="security_recordings_toggle">Protect Recordings</string>
+    <string name="security_recordings_toggle_detail">Require fingerprint, face, or device passcode to open the Recordings section.</string>
+    <string name="security_recordings_unavailable">Set up a screen lock in device settings to protect Recordings.</string>
+    <string name="security_recordings_footnote">While Recordings is locked, personal notes stay hidden from Home, local search, Search in Pampa, and Aria; the section locks again when you leave the app.</string>
+    <string name="security_recordings_confirm_disable_title">Unlock to turn off</string>
+    <string name="security_recordings_confirm_disable_subtitle">Verify your identity to turn off protection for Recordings.</string>
+    <string name="security_auth_failed">Authentication failed. Please try again.</string>
+
+    <string name="recorder_default_title">New recording</string>
+    <string name="recorder_action_record">Record</string>
+    <string name="recorder_action_pause">Pause</string>
+    <string name="recorder_action_resume">Resume</string>
+    <string name="recorder_action_done">Done</string>
+    <string name="recorder_action_discard">Discard</string>
+    <string name="recorder_action_minimize">Minimize to pill</string>
+    <string name="recorder_notification_recording">Recording in progress…</string>
+    <string name="recorder_notification_paused">Recording paused</string>
+    <string name="recorder_target_note">Add to this note</string>
+    <string name="recorder_target_folder">In %1$s</string>
+    <string name="recorder_saved_note_title">Recording · %1$s</string>
+    <string name="recorder_session_title">Recording · %1$s</string>
+    <string name="recorder_recovered_title">Recovered recording · %1$s</string>
+    <string name="recorder_recovered_session">Recovered · %1$s</string>
+    <string name="recorder_saved_notice_title">Recording saved</string>
+    <string name="recorder_saving">Saving recording…</string>
+    <string name="recorder_pill_recording">Recording in progress, tap to open</string>
+    <string name="recorder_pill_paused">Recording paused, tap to open</string>
+    <string name="recorder_discard_title">Discard recording?</string>
+    <string name="recorder_discard_message">The audio recorded so far will be permanently deleted.</string>
+    <string name="recorder_discard_confirm">Discard</string>
+    <string name="recorder_permission_title">Microphone required</string>
+    <string name="recorder_permission_message">Allow microphone access in Android settings to record directly inside Pampa Notes.</string>
+    <string name="recorder_open_settings">Open settings</string>
+    <string name="recorder_error_permission">Microphone permission not granted.</string>
+    <string name="recorder_error_busy">The microphone is in use by another app.</string>
+    <string name="recorder_error_service">Could not start the foreground recording service.</string>
+    <string name="recorder_error_save_failed">Could not save the recording.</string>
+    <string name="recorder_error_generic">Could not start audio recording.</string>
 </resources>

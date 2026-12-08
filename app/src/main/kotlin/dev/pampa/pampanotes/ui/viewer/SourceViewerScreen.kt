@@ -25,9 +25,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.icons.Edit
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
 import dev.antigravity.fluidengine.ui.fluid.share.FluidOpenWith
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.allowLeavingApp
+import dev.pampa.pampanotes.security.cancelLeavingApp
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
 import dev.antigravity.fluidengine.ui.fluid.share.rememberFluidNoOtherAppNotice
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidFileViewer
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPagePassword
@@ -270,20 +275,28 @@ fun SourceViewerRoute(
   DisposableEffect(viewModel) {
     onDispose { viewModel.clearSharedPdfs() }
   }
-  SourceViewerScreen(
-    state = state,
+  // Il visore e' in sola lettura e la modalita' presentazione PPTX/ODP apre una finestra Dialog
+  // separata: smontarlo al blocco (`preserveWhenLocked = false`) chiude subito anche le slide.
+  dev.pampa.pampanotes.security.PersonalNoteLockGuard(
+    noteId = state.noteId,
     onBack = onBack,
-    onPageChanged = { index ->
-      val pageSourceId = state.items.getOrNull(index)?.source?.id
-      viewModel.clearSharedPdfsExcept(pageSourceId)
-      viewModel.onPageChanged(index)
-      pageSourceId?.let(onCurrentSourceChanged)
-    },
-    onAnnotate = { sourceId, sharedPdf ->
-      viewModel.replaceSharedPdf(sourceId, sharedPdf)
-      onAnnotate(state.noteId, sourceId)
-    },
-  )
+    preserveWhenLocked = false,
+  ) {
+    SourceViewerScreen(
+      state = state,
+      onBack = onBack,
+      onPageChanged = { index ->
+        val pageSourceId = state.items.getOrNull(index)?.source?.id
+        viewModel.clearSharedPdfsExcept(pageSourceId)
+        viewModel.onPageChanged(index)
+        pageSourceId?.let(onCurrentSourceChanged)
+      },
+      onAnnotate = { sourceId, sharedPdf ->
+        viewModel.replaceSharedPdf(sourceId, sharedPdf)
+        onAnnotate(state.noteId, sourceId)
+      },
+    )
+  }
 }
 
 @Composable
@@ -333,6 +346,8 @@ internal fun SourceViewerScreen(
       }
     }
   }
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
   // Passiamo `openWith` e `share` anche a `rememberFluidViewerFiles` cosi' la pagina «Nessuna
   // anteprima» (es. `.sdocx` o PDF rotti) mostra subito i tasti «Apri con…» e «Condividi».
   val files = rememberFluidViewerFiles(
@@ -340,12 +355,16 @@ internal fun SourceViewerScreen(
     options = remember { FluidViewerOptions(readOnly = true) },
     openWith = { file ->
       val contentUri = shareableUriOf(file) ?: return@rememberFluidViewerFiles
+      allowLeavingApp(appLock, recordingsLock)
       FluidOpenWith.openWith(
         context = context,
         uri = contentUri,
         mimeType = file.mimeType ?: "*/*",
         title = file.name,
-        onNoOtherApp = { noOtherApp(file.name) },
+        onNoOtherApp = {
+          cancelLeavingApp(appLock, recordingsLock)
+          noOtherApp(file.name)
+        },
       )
     },
     share = { file ->
@@ -428,8 +447,12 @@ internal fun SourceViewerScreen(
     }
   }
 
+  val contentLocked = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
+  val visibleSharingItem = if (contentLocked) null else sharingItem
+  val shareLockGuard = rememberShareSheetLockGuard(visibleSharingItem != null)
   FluidShareSheet(
-    item = sharingItem,
+    item = visibleSharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
 }

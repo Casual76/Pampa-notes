@@ -179,6 +179,14 @@ fun SessionRoute(
   viewModel: SessionViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val recordingsUnlocked by viewModel.recordingsUnlocked.collectAsStateWithLifecycle()
+  if (state.personal && state.lockRecordingsSection && !recordingsUnlocked) {
+    dev.pampa.pampanotes.security.RecordingsLockedScreen(
+      recordingsLock = viewModel.recordingsLock,
+      onBack = onBack,
+    )
+    return
+  }
   val cloudPreflight by viewModel.cloudPreflight.collectAsStateWithLifecycle()
   val transcribeChecking by viewModel.transcribeChecking.collectAsStateWithLifecycle()
   val transcribeError by viewModel.transcribeError.collectAsStateWithLifecycle()

@@ -5,7 +5,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.DelegatingAiTool
 import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.search.FluidSearchBridge
 import dev.antigravity.fluidengine.search.FluidSearchChanges
 import dev.antigravity.fluidengine.search.FluidSearchDocument
@@ -36,6 +38,7 @@ import dev.pampa.pampanotes.core.db.TranscriptDao
 import dev.pampa.pampanotes.core.db.TranscriptEntity
 import dev.pampa.pampanotes.core.db.TranscriptKind
 import dev.pampa.pampanotes.core.db.TranscriptSearchMeta
+import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.core.repo.SearchResult
 import dev.pampa.pampanotes.core.repo.TranscriptSnippet
 import javax.inject.Inject
@@ -50,7 +53,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Risultato della ricerca locale di Pampa Notes basata su `engine-search` (solo testo FTS4, D-04):
@@ -211,15 +221,17 @@ class PampaSearchEngine private constructor(
   }
 
   private suspend fun computeDbFingerprint(): String = withContext(Dispatchers.IO) {
-    val folderMetas = folders.searchMetas()
-    val folderHash = folderMetas.fold(17) { acc, f ->
-      31 * acc + f.id.hashCode() + 7 * f.parentId.orEmpty().hashCode() + 13 * f.name.hashCode()
+    val allFolders = folders.all()
+    val personalIds = PersonalScope.folderIds(allFolders)
+    val folderHash = allFolders.fold(17) { acc, f ->
+      31 * acc + f.id.hashCode() + 7 * f.parentId.orEmpty().hashCode() + 13 * f.name.hashCode() +
+        if (f.id in personalIds) 29 else 0
     }
     val n = notes.searchSummary()
     val s = sessions.searchSummary()
     val t = transcripts.searchSummary()
     val src = sources.searchSummary()
-    "f:${folderMetas.size}:$folderHash|" +
+    "f:${allFolders.size}:${personalIds.size}:$folderHash|" +
       "n:${n.count}:${n.maxTs}:${n.metricA}:${n.metricB}|" +
       "s:${s.count}:${s.maxTs}:${s.metricA}:${s.metricB}|" +
       "t:${t.count}:${t.maxTs}:${t.metricA}:${t.metricB}|" +
@@ -230,7 +242,11 @@ class PampaSearchEngine private constructor(
    * Ricerca raggruppata per nota: usa l'analisi italiana e BM25F di `engine-search`, preservando
    * i `TranscriptSnippet` per «La ricerca che salta al minuto» (`SearchRepository.momentOf`).
    */
-  suspend fun searchGrouped(query: String, limit: Int = 60): PampaSearchOutcome = withContext(Dispatchers.IO) {
+  suspend fun searchGrouped(
+    query: String,
+    limit: Int = 60,
+    excludePersonal: Boolean = false,
+  ): PampaSearchOutcome = withContext(Dispatchers.IO) {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return@withContext PampaSearchOutcome(emptyList())
 
@@ -243,6 +259,7 @@ class PampaSearchEngine private constructor(
     val raw: FluidSearchResults = idx.search(
       FluidSearchQuery(
         text = trimmed,
+        kinds = if (excludePersonal) SCHOOL_KINDS else emptySet(),
         limit = limit.coerceIn(1, FluidSearchQuery.MaxLimit),
         typos = true,
       ),
@@ -255,7 +272,9 @@ class PampaSearchEngine private constructor(
       )
     }
 
-    val allFolders = folders.all().associateBy { it.id }
+    val folderList = folders.all()
+    val allFolders = folderList.associateBy { it.id }
+    val personalIds = if (excludePersonal) PersonalScope.folderIds(folderList) else emptySet()
     val noteHits = LinkedHashMap<String, FluidSearchHit>()
     val transcriptHitsByNote = LinkedHashMap<String, MutableList<FluidSearchHit>>()
     val attachmentHitsByNote = LinkedHashMap<String, MutableList<FluidSearchHit>>()
@@ -263,13 +282,13 @@ class PampaSearchEngine private constructor(
 
     for (hit in raw.hits) {
       val noteId = hit.attributes[ATTR_NOTE_ID]?.firstOrNull()
-        ?: hit.id.removePrefix(PREFIX_NOTE).substringBefore('#').takeIf { hit.kind == KIND_NOTE }
+        ?: hit.id.removePrefix(PREFIX_NOTE).substringBefore('#').takeIf { hit.kind == KIND_NOTE || hit.kind == KIND_PERSONAL_NOTE }
         ?: continue
       orderedNoteIds.add(noteId)
       when (hit.kind) {
-        KIND_NOTE -> noteHits.putIfAbsent(noteId, hit)
-        KIND_TRANSCRIPT -> transcriptHitsByNote.getOrPut(noteId) { mutableListOf() }.add(hit)
-        KIND_ATTACHMENT -> attachmentHitsByNote.getOrPut(noteId) { mutableListOf() }.add(hit)
+        KIND_NOTE, KIND_PERSONAL_NOTE -> noteHits.putIfAbsent(noteId, hit)
+        KIND_TRANSCRIPT, KIND_PERSONAL_TRANSCRIPT -> transcriptHitsByNote.getOrPut(noteId) { mutableListOf() }.add(hit)
+        KIND_ATTACHMENT, KIND_PERSONAL_ATTACHMENT -> attachmentHitsByNote.getOrPut(noteId) { mutableListOf() }.add(hit)
       }
     }
 
@@ -286,6 +305,7 @@ class PampaSearchEngine private constructor(
 
     val results = orderedNoteIds.mapNotNull { noteId ->
       val note = loadedNotes[noteId] ?: return@mapNotNull null
+      if (excludePersonal && note.folderId in personalIds) return@mapNotNull null
       val folderPath = buildFolderPath(note.folderId, allFolders)
       val noteHit = noteHits[noteId]
       val attachmentHit = attachmentHitsByNote[noteId]?.firstOrNull()
@@ -336,10 +356,12 @@ class PampaSearchEngine private constructor(
    */
   fun <C> searchTool(
     locked: () -> Boolean = { false },
+    recordingsLocked: () -> Boolean = { false },
     kindLabels: Map<String, String> = DEFAULT_KIND_LABELS,
   ): AiTool<C> {
-    val base = FluidSearchBridge.searchTool<C>(
-      index = indexBlocking(),
+    val idx = indexBlocking()
+    val allTool = FluidSearchBridge.searchTool<C>(
+      index = idx,
       exposure = FluidSearchExposure(
         kinds = EXPOSED_KINDS,
         kindLabels = kindLabels,
@@ -349,31 +371,163 @@ class PampaSearchEngine private constructor(
         embedder = null, // D-04: solo testo, nessun embedder semantico.
       ),
     )
-    return object : DelegatingAiTool<C>(base) {
-      override suspend fun run(args: JsonObject, ctx: C): ToolOutput {
-        if (!locked()) {
-          withTimeoutOrNull(BRIDGE_REFRESH_TIMEOUT_MS) {
-            runCatching { refreshForeground() }.onFailure { if (it is CancellationException) throw it }
-          }
+    val schoolOnlyTool = FluidSearchBridge.searchTool<C>(
+      index = idx,
+      exposure = FluidSearchExposure(
+        kinds = SCHOOL_KINDS,
+        kindLabels = kindLabels,
+        snippets = true,
+        locked = locked,
+        maxHits = 20,
+        embedder = null,
+      ),
+    )
+    return object : DelegatingAiTool<C>(allTool) {
+      private suspend fun executeGuarded(
+        args: JsonObject,
+        runTool: suspend (AiTool<C>) -> ToolOutput,
+      ): ToolOutput {
+        if (locked()) return lockedBridgeOutput(args)
+        withTimeoutOrNull(BRIDGE_REFRESH_TIMEOUT_MS) {
+          runCatching { refreshForeground() }.onFailure { if (it is CancellationException) throw it }
         }
-        return wrapped.run(args, ctx)
+        if (locked()) return lockedBridgeOutput(args)
+        val hidePersonalBefore = recordingsLocked()
+        var output = runTool(if (hidePersonalBefore) schoolOnlyTool else allTool)
+        if (locked()) return lockedBridgeOutput(args)
+        val hidePersonalNow = recordingsLocked()
+        if (!hidePersonalBefore && hidePersonalNow) {
+          output = runTool(schoolOnlyTool)
+          if (locked()) return lockedBridgeOutput(args)
+        }
+        return if (hidePersonalNow) {
+          verifyBridgeOutputAgainstRoom(output, args, kindLabels, locked)
+        } else {
+          if (locked()) lockedBridgeOutput(args) else output
+        }
       }
 
-      override suspend fun run(args: JsonObject, ctx: C, execution: ToolExecution): ToolOutput {
-        if (!locked()) {
-          withTimeoutOrNull(BRIDGE_REFRESH_TIMEOUT_MS) {
-            runCatching { refreshForeground() }.onFailure { if (it is CancellationException) throw it }
-          }
-        }
-        return wrapped.run(args, ctx, execution)
+      override suspend fun run(args: JsonObject, ctx: C): ToolOutput =
+        executeGuarded(args) { tool -> tool.run(args, ctx) }
+
+      override suspend fun run(args: JsonObject, ctx: C, execution: ToolExecution): ToolOutput =
+        executeGuarded(args) { tool -> tool.run(args, ctx, execution) }
+    }
+  }
+
+  /**
+   * Difesa in profondita' per `cerca_in_pampa` quando Registrazioni e' bloccata: verifica ogni
+   * risultato contro l'appartenenza corrente in Room (cosi' una nota appena spostata in
+   * Registrazioni non trapela mai nemmeno se il refresh incrementale dell'indice FTS e' incompleto).
+   */
+  private suspend fun verifyBridgeOutputAgainstRoom(
+    output: ToolOutput,
+    args: JsonObject,
+    kindLabels: Map<String, String>,
+    locked: () -> Boolean,
+  ): ToolOutput = withContext(Dispatchers.IO) {
+    if (locked()) return@withContext lockedBridgeOutput(args)
+    val data = output.result?.data ?: return@withContext output
+    val hits = data["hits"] as? JsonArray ?: return@withContext output
+    if (hits.isEmpty()) return@withContext output
+
+    val personalFolderIds = PersonalScope.folderIds(folders.all())
+
+    val noteIds = LinkedHashSet<String>()
+    val sessionIds = LinkedHashSet<String>()
+    val sourceIds = LinkedHashSet<String>()
+    for (el in hits) {
+      val id = (el.jsonObject["id"] as? JsonPrimitive)?.contentOrNull ?: continue
+      when {
+        id.startsWith(PREFIX_NOTE) -> noteIds.add(id.removePrefix(PREFIX_NOTE).substringBefore('#'))
+        id.startsWith(PREFIX_TRANSCRIPT) -> sessionIds.add(id.removePrefix(PREFIX_TRANSCRIPT).substringBefore('#'))
+        id.startsWith(PREFIX_ATTACHMENT) -> sourceIds.add(id.removePrefix(PREFIX_ATTACHMENT).substringBefore('#'))
       }
     }
+
+    val sessionById = if (sessionIds.isEmpty()) emptyMap() else sessions.getAll(sessionIds.toList()).associateBy { it.id }
+    val sourceById = HashMap<String, dev.pampa.pampanotes.core.db.SourceEntity>(sourceIds.size)
+    for (sid in sourceIds) {
+      sources.get(sid)?.let { sourceById[sid] = it }
+    }
+    for (s in sessionById.values) noteIds.add(s.noteId)
+    for (src in sourceById.values) noteIds.add(src.noteId)
+    val noteById = if (noteIds.isEmpty()) emptyMap() else notes.getAll(noteIds.toList()).associateBy { it.id }
+
+    if (locked()) return@withContext lockedBridgeOutput(args)
+
+    val safeHits = hits.filter { el ->
+      val obj = el.jsonObject
+      val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return@filter false
+      val kind = (obj["kind"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+      if (kind == KIND_PERSONAL_NOTE || kind == KIND_PERSONAL_TRANSCRIPT || kind == KIND_PERSONAL_ATTACHMENT) {
+        return@filter false
+      }
+      val resolvedNoteId = when {
+        id.startsWith(PREFIX_NOTE) -> id.removePrefix(PREFIX_NOTE).substringBefore('#')
+        id.startsWith(PREFIX_TRANSCRIPT) -> sessionById[id.removePrefix(PREFIX_TRANSCRIPT).substringBefore('#')]?.noteId
+        id.startsWith(PREFIX_ATTACHMENT) -> sourceById[id.removePrefix(PREFIX_ATTACHMENT).substringBefore('#')]?.noteId
+        else -> null
+      } ?: return@filter false
+      val note = noteById[resolvedNoteId] ?: return@filter false
+      note.folderId !in personalFolderIds
+    }
+
+    if (safeHits.size == hits.size) return@withContext output
+
+    val queryText = (args["query"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    val filteredData = buildJsonObject {
+      for ((k, v) in data) {
+        when (k) {
+          "hits" -> put("hits", buildJsonArray { safeHits.forEach(::add) })
+          "total" -> put("total", safeHits.size)
+          else -> put(k, v)
+        }
+      }
+    }
+    val text = if (safeHits.isEmpty()) {
+      "nessun risultato per: $queryText"
+    } else {
+      buildString {
+        append("risultati: ").append(safeHits.size).append('\n')
+        for (el in safeHits) {
+          val obj = el.jsonObject
+          val title = (obj["title"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+          val kind = (obj["kind"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+          val snippet = (obj["snippet"] as? JsonPrimitive)?.contentOrNull
+          append("- ").append(title)
+          kindLabels[kind]?.let { append(" (").append(it).append(')') }
+          if (!snippet.isNullOrBlank()) append(": ").append(snippet)
+          append('\n')
+        }
+      }.trimEnd()
+    }
+    ToolOutput(text, result = ToolResultDetails(ToolOutcome.COMPLETED, data = filteredData))
+  }
+
+  private fun lockedBridgeOutput(args: JsonObject): ToolOutput {
+    val queryText = (args["query"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    val data = buildJsonObject {
+      put("query", queryText)
+      put("locked", true)
+      put("total", 0)
+      put("meaning", false)
+      put("hits", buildJsonArray {})
+    }
+    return ToolOutput(
+      "l'app e' bloccata: va aperta e sbloccata dalla persona",
+      result = ToolResultDetails(ToolOutcome.COMPLETED, data = data),
+    )
   }
 
   companion object {
     const val KIND_NOTE = "nota"
     const val KIND_TRANSCRIPT = "trascrizione"
     const val KIND_ATTACHMENT = "allegato"
+    const val KIND_PERSONAL_NOTE = "nota_privata"
+    const val KIND_PERSONAL_TRANSCRIPT = "trascrizione_privata"
+    const val KIND_PERSONAL_ATTACHMENT = "allegato_privato"
 
     const val PREFIX_NOTE = "note:"
     const val PREFIX_TRANSCRIPT = "tx:"
@@ -387,17 +541,28 @@ class PampaSearchEngine private constructor(
     private const val LOCAL_SEARCH_REFRESH_TIMEOUT_MS = 300L
     private const val BRIDGE_REFRESH_TIMEOUT_MS = 800L
 
-    val EXPOSED_KINDS: Set<String> = setOf(KIND_NOTE, KIND_TRANSCRIPT, KIND_ATTACHMENT)
+    val SCHOOL_KINDS: Set<String> = setOf(KIND_NOTE, KIND_TRANSCRIPT, KIND_ATTACHMENT)
+    val EXPOSED_KINDS: Set<String> = setOf(
+      KIND_NOTE,
+      KIND_TRANSCRIPT,
+      KIND_ATTACHMENT,
+      KIND_PERSONAL_NOTE,
+      KIND_PERSONAL_TRANSCRIPT,
+      KIND_PERSONAL_ATTACHMENT,
+    )
 
     val DEFAULT_KIND_LABELS: Map<String, String> = mapOf(
       KIND_NOTE to "Note",
       KIND_TRANSCRIPT to "Trascrizioni",
       KIND_ATTACHMENT to "Allegati",
+      KIND_PERSONAL_NOTE to "Note",
+      KIND_PERSONAL_TRANSCRIPT to "Trascrizioni",
+      KIND_PERSONAL_ATTACHMENT to "Allegati",
     )
 
     val Schema: FluidSearchSchema = FluidSearchSchema(
       name = "pampa_notes_search",
-      version = 2,
+      version = 3,
       fields = listOf(
         FluidSearchField("title", weight = 3f),
         FluidSearchField("folder", weight = 1.5f),
@@ -462,7 +627,12 @@ internal class PampaNotesSearchSource(
     val entityKey: String
     val stamp: String
 
-    data class Note(val meta: NoteSearchMeta, val folderPath: String, override val stamp: String) : PendingEntity {
+    data class Note(
+      val meta: NoteSearchMeta,
+      val folderPath: String,
+      val personal: Boolean,
+      override val stamp: String,
+    ) : PendingEntity {
       override val entityKey: String = "${PampaSearchEngine.PREFIX_NOTE}${meta.id}"
     }
 
@@ -471,6 +641,7 @@ internal class PampaNotesSearchSource(
       val transcriptMeta: TranscriptSearchMeta,
       val noteMeta: NoteSearchMeta,
       val folderPath: String,
+      val personal: Boolean,
       override val stamp: String,
     ) : PendingEntity {
       override val entityKey: String = "${PampaSearchEngine.PREFIX_TRANSCRIPT}${session.id}"
@@ -480,6 +651,7 @@ internal class PampaNotesSearchSource(
       val meta: SourceSearchMeta,
       val noteMeta: NoteSearchMeta,
       val folderPath: String,
+      val personal: Boolean,
       override val stamp: String,
     ) : PendingEntity {
       override val entityKey: String = "${PampaSearchEngine.PREFIX_ATTACHMENT}${meta.id}"
@@ -490,7 +662,9 @@ internal class PampaNotesSearchSource(
     val stepLimit = limit.coerceAtLeast(1)
     val previous = decodeCursor(cursor)
 
-    val folderMetas = folders.searchMetas().associateBy { it.id }
+    val allFolders = folders.all()
+    val personalIds = PersonalScope.folderIds(allFolders)
+    val folderMetas = allFolders.associate { it.id to FolderSearchMeta(it.id, it.parentId, it.name) }
     val noteMetas = notes.searchMetas()
     val notesById = noteMetas.associateBy { it.id }
     val allSessions = sessions.all()
@@ -501,8 +675,9 @@ internal class PampaNotesSearchSource(
 
     for (noteMeta in noteMetas) {
       val folderPath = PampaSearchEngine.buildFolderPathFromMetas(noteMeta.folderId, folderMetas)
-      val stamp = noteStamp(noteMeta, folderPath)
-      val item = PendingEntity.Note(noteMeta, folderPath, stamp)
+      val personal = noteMeta.folderId in personalIds
+      val stamp = noteStamp(noteMeta, folderPath, personal)
+      val item = PendingEntity.Note(noteMeta, folderPath, personal, stamp)
       currentEntities[item.entityKey] = item
     }
 
@@ -513,16 +688,18 @@ internal class PampaNotesSearchSource(
       val txMeta = activeTranscriptMetaOf(session, transcriptsById, transcriptsBySession) ?: continue
       if (txMeta.textLen <= 0) continue
       val folderPath = PampaSearchEngine.buildFolderPathFromMetas(noteMeta.folderId, folderMetas)
-      val stamp = transcriptStamp(session, txMeta, noteMeta, folderPath)
-      val item = PendingEntity.Transcript(session, txMeta, noteMeta, folderPath, stamp)
+      val personal = noteMeta.folderId in personalIds
+      val stamp = transcriptStamp(session, txMeta, noteMeta, folderPath, personal)
+      val item = PendingEntity.Transcript(session, txMeta, noteMeta, folderPath, personal, stamp)
       currentEntities[item.entityKey] = item
     }
 
     for (sourceMeta in sourceMetas) {
       val noteMeta = notesById[sourceMeta.noteId] ?: continue
       val folderPath = PampaSearchEngine.buildFolderPathFromMetas(noteMeta.folderId, folderMetas)
-      val stamp = sourceStamp(sourceMeta, noteMeta, folderPath)
-      val item = PendingEntity.Attachment(sourceMeta, noteMeta, folderPath, stamp)
+      val personal = noteMeta.folderId in personalIds
+      val stamp = sourceStamp(sourceMeta, noteMeta, folderPath, personal)
+      val item = PendingEntity.Attachment(sourceMeta, noteMeta, folderPath, personal, stamp)
       currentEntities[item.entityKey] = item
     }
 
@@ -589,14 +766,14 @@ internal class PampaNotesSearchSource(
   private suspend fun buildDocuments(entity: PendingEntity): List<FluidSearchDocument> = when (entity) {
     is PendingEntity.Note -> {
       val note = notes.get(entity.meta.id) ?: return emptyList()
-      noteDocuments(note, entity.folderPath)
+      noteDocuments(note, entity.folderPath, entity.personal)
     }
     is PendingEntity.Transcript -> {
       val transcript = transcripts.get(entity.transcriptMeta.id) ?: return emptyList()
       if (transcript.text.isBlank()) emptyList()
-      else transcriptDocuments(entity.session, transcript, entity.noteMeta, entity.folderPath)
+      else transcriptDocuments(entity.session, transcript, entity.noteMeta, entity.folderPath, entity.personal)
     }
-    is PendingEntity.Attachment -> listOf(sourceDocument(entity.meta, entity.noteMeta, entity.folderPath))
+    is PendingEntity.Attachment -> listOf(sourceDocument(entity.meta, entity.noteMeta, entity.folderPath, entity.personal))
   }
 
   private fun activeTranscriptMetaOf(
@@ -609,23 +786,24 @@ internal class PampaNotesSearchSource(
     return candidates.lastOrNull { it.kind == TranscriptKind.RAW } ?: candidates.lastOrNull()
   }
 
-  private fun noteStamp(meta: NoteSearchMeta, folderPath: String): String =
-    "n:${meta.updatedAt}:${meta.pinned}:${meta.title.hashCode()}:${meta.bodyLen}:${folderPath.hashCode()}"
+  private fun noteStamp(meta: NoteSearchMeta, folderPath: String, personal: Boolean): String =
+    "n:${meta.updatedAt}:${meta.pinned}:${meta.title.hashCode()}:${meta.bodyLen}:${folderPath.hashCode()}:$personal"
 
   private fun transcriptStamp(
     session: SessionEntity,
     transcript: TranscriptSearchMeta,
     note: NoteSearchMeta,
     folderPath: String,
+    personal: Boolean,
   ): String =
     "t:${transcript.id}:${session.updatedAt}:${session.title.hashCode()}:${session.date.hashCode()}:" +
-      "${transcript.wordCount}:${transcript.textLen}:${note.title.hashCode()}:${folderPath.hashCode()}"
+      "${transcript.wordCount}:${transcript.textLen}:${note.title.hashCode()}:${folderPath.hashCode()}:$personal"
 
-  private fun sourceStamp(source: SourceSearchMeta, note: NoteSearchMeta, folderPath: String): String =
+  private fun sourceStamp(source: SourceSearchMeta, note: NoteSearchMeta, folderPath: String, personal: Boolean): String =
     "s:${source.importedAt}:${source.originalName.hashCode()}:${source.detail.orEmpty().hashCode()}:" +
-      "${source.sizeBytes}:${note.title.hashCode()}:${folderPath.hashCode()}"
+      "${source.sizeBytes}:${note.title.hashCode()}:${folderPath.hashCode()}:$personal"
 
-  private fun noteDocuments(note: NoteEntity, folderPath: String): List<FluidSearchDocument> {
+  private fun noteDocuments(note: NoteEntity, folderPath: String, personal: Boolean): List<FluidSearchDocument> {
     val entityKey = "${PampaSearchEngine.PREFIX_NOTE}${note.id}"
     val chunks = splitIntoParagraphChunks(note.body)
     return chunks.mapIndexed { index, chunk ->
@@ -636,7 +814,7 @@ internal class PampaNotesSearchSource(
           "folder" to folderPath,
           "body" to chunk,
         ),
-        kind = PampaSearchEngine.KIND_NOTE,
+        kind = if (personal) PampaSearchEngine.KIND_PERSONAL_NOTE else PampaSearchEngine.KIND_NOTE,
         timestamp = note.updatedAt,
         boost = if (note.pinned) 1.2f else 1f,
         link = "pampanotes://note/${note.id}",
@@ -654,6 +832,7 @@ internal class PampaNotesSearchSource(
     transcript: TranscriptEntity,
     note: NoteSearchMeta,
     folderPath: String,
+    personal: Boolean,
   ): List<FluidSearchDocument> {
     val entityKey = "${PampaSearchEngine.PREFIX_TRANSCRIPT}${session.id}"
     val heading = listOf(session.title.trim(), session.date.trim()).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -668,7 +847,7 @@ internal class PampaNotesSearchSource(
           "folder" to contextLabel,
           "body" to chunk,
         ),
-        kind = PampaSearchEngine.KIND_TRANSCRIPT,
+        kind = if (personal) PampaSearchEngine.KIND_PERSONAL_TRANSCRIPT else PampaSearchEngine.KIND_TRANSCRIPT,
         timestamp = session.updatedAt,
         boost = 1f,
         link = "pampanotes://session/${session.id}",
@@ -682,7 +861,7 @@ internal class PampaNotesSearchSource(
     }
   }
 
-  private fun sourceDocument(source: SourceSearchMeta, note: NoteSearchMeta, folderPath: String): FluidSearchDocument {
+  private fun sourceDocument(source: SourceSearchMeta, note: NoteSearchMeta, folderPath: String, personal: Boolean): FluidSearchDocument {
     val detail = listOfNotNull(note.title.takeIf { it.isNotBlank() }, source.detail?.takeIf { it.isNotBlank() })
       .joinToString(" · ")
     return FluidSearchDocument(
@@ -692,7 +871,7 @@ internal class PampaNotesSearchSource(
         "folder" to folderPath,
         "body" to detail,
       ),
-      kind = PampaSearchEngine.KIND_ATTACHMENT,
+      kind = if (personal) PampaSearchEngine.KIND_PERSONAL_ATTACHMENT else PampaSearchEngine.KIND_ATTACHMENT,
       timestamp = source.importedAt,
       boost = 0.9f,
       link = "pampanotes://note/${source.noteId}?tab=fonti",
@@ -706,7 +885,7 @@ internal class PampaNotesSearchSource(
   private companion object {
     /** Spezza testi molto lunghi in blocchi per paragrafo senza mai perdere testo in fondo. */
     const val CHUNK_MAX_CHARS = 24_000
-    const val CURSOR_HEADER = "v2"
+    const val CURSOR_HEADER = "v3"
 
     fun docIdFor(entityKey: String, index: Int, total: Int): String =
       if (total <= 1) entityKey else "$entityKey#$index"

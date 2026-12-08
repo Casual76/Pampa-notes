@@ -29,8 +29,15 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.QrCodeScanner
 import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
+import dev.antigravity.fluidengine.security.FluidAppLock
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.RecordingsLockState
+import dev.pampa.pampanotes.security.cancelLeavingApp
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
+import dev.pampa.pampanotes.security.startExternalSafe
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -64,12 +71,16 @@ fun InstallCompanionRoute(
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val services by viewModel.services.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
   // Il risultato di «Cerca» vale per la ricerca fatta qui: quello rimasto dalla pagina dei servizi
   // non deve comparire prima che si tocchi il tasto.
   var searched by remember { mutableStateOf(false) }
   var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
   FluidShareSheet(
     item = sharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
   FluidScreen(
@@ -81,7 +92,14 @@ fun InstallCompanionRoute(
       settings = settings,
       check = if (searched) services.endpointCheck else CheckState.Idle,
       onShare = { sharingItem = companionShareItem(context) },
-      onOpen = { openCompanionLink(context, onNoBrowser = { sharingItem = companionShareItem(context) }) },
+      onOpen = {
+        openCompanionLink(
+          context = context,
+          appLock = appLock,
+          recordingsLock = recordingsLock,
+          onNoBrowser = { sharingItem = companionShareItem(context) },
+        )
+      },
       onSearch = {
         searched = true
         viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
@@ -202,21 +220,41 @@ fun companionShareItem(context: Context): FluidShareItem = FluidShareItem.text(
 )
 
 /** Il link come testo, per mandarlo al PC: mail, chat, «Invia a me stesso». */
-fun shareCompanionLink(context: Context) {
+fun shareCompanionLink(
+  context: Context,
+  appLock: FluidAppLock? = null,
+  recordingsLock: RecordingsLockState? = null,
+) {
   val text = context.getString(R.string.install_share_text, COMPANION_RELEASES_URL)
   val send = Intent(Intent.ACTION_SEND).apply {
     type = "text/plain"
     putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.install_share_subject))
     putExtra(Intent.EXTRA_TEXT, text)
   }
-  context.startActivity(Intent.createChooser(send, context.getString(R.string.install_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  startExternalSafe(
+    context,
+    Intent.createChooser(send, context.getString(R.string.install_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    appLock,
+    recordingsLock,
+  )
 }
 
-fun openCompanionLink(context: Context, onNoBrowser: (() -> Unit)? = null) {
+fun openCompanionLink(
+  context: Context,
+  appLock: FluidAppLock? = null,
+  recordingsLock: RecordingsLockState? = null,
+  onNoBrowser: (() -> Unit)? = null,
+) {
   try {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(COMPANION_RELEASES_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    startExternalSafe(
+      context,
+      Intent(Intent.ACTION_VIEW, Uri.parse(COMPANION_RELEASES_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      appLock,
+      recordingsLock,
+    )
   } catch (_: ActivityNotFoundException) {
+    cancelLeavingApp(appLock, recordingsLock)
     // Nessun browser: resta «Condividi», che almeno lo copia.
-    if (onNoBrowser != null) onNoBrowser() else shareCompanionLink(context)
+    if (onNoBrowser != null) onNoBrowser() else shareCompanionLink(context, appLock, recordingsLock)
   }
 }

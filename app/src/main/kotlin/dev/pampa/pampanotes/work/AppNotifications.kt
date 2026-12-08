@@ -24,6 +24,7 @@ import dev.pampa.pampanotes.ui.common.jobErrorRes
 object AppNotifications {
   const val CHANNEL_JOBS = "jobs"
   const val CHANNEL_RESULTS = "results"
+  const val CHANNEL_RECORDING = "recording"
 
   const val ID_TRANSCRIPTION_FOREGROUND = 1001
   const val ID_REFINEMENT_FOREGROUND = 1002
@@ -31,6 +32,7 @@ object AppNotifications {
   const val ID_FETCH_FOREGROUND = 1004
   private const val ID_NEEDS_APP = 1005
   private const val ID_TAILSCALE = 1006
+  const val ID_RECORDING_FOREGROUND = 1007
   private const val ID_RESULT_BASE = 2000
 
   fun createChannels(context: Context) {
@@ -46,6 +48,12 @@ object AppNotifications {
     manager.createNotificationChannel(
       NotificationChannel(CHANNEL_RESULTS, context.getString(R.string.channel_results), NotificationManager.IMPORTANCE_DEFAULT).apply {
         description = context.getString(R.string.channel_results_detail)
+      },
+    )
+    manager.createNotificationChannel(
+      NotificationChannel(CHANNEL_RECORDING, context.getString(R.string.channel_recording), NotificationManager.IMPORTANCE_LOW).apply {
+        description = context.getString(R.string.channel_recording_detail)
+        setShowBadge(false)
       },
     )
   }

@@ -53,6 +53,8 @@ class TailscaleReminderViewModel @Inject constructor(
   @ApplicationContext private val context: Context,
   private val reminder: TailscaleReminder,
   repository: TranscriptionRepository,
+  private val appLock: dev.antigravity.fluidengine.security.FluidAppLock,
+  private val recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState,
 ) : ViewModel() {
 
   private val turningOn = MutableStateFlow(false)
@@ -80,7 +82,7 @@ class TailscaleReminderViewModel @Inject constructor(
     viewModelScope.launch {
       turningOn.value = true
       try {
-        if (!reminder.turnOn()) Tailscale.open(context)
+        if (!reminder.turnOn()) Tailscale.open(context, appLock, recordingsLock)
       } finally {
         turningOn.value = false
         refresh.value++
@@ -89,7 +91,7 @@ class TailscaleReminderViewModel @Inject constructor(
   }
 
   fun open() {
-    Tailscale.open(context)
+    Tailscale.open(context, appLock, recordingsLock)
   }
 }
 

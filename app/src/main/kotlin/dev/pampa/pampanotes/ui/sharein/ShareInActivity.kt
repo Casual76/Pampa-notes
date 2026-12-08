@@ -16,6 +16,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.security.FluidAppLock
+import dev.antigravity.fluidengine.security.FluidAppLockHost
+import dev.antigravity.fluidengine.security.FluidAppLockState
+import dev.antigravity.fluidengine.security.FluidSecurityLabels
+import dev.antigravity.fluidengine.security.LocalFluidSecurityLabels
 import dev.antigravity.fluidengine.sharein.FluidShareInDestination
 import dev.antigravity.fluidengine.sharein.FluidShareInFiles
 import dev.antigravity.fluidengine.sharein.FluidShareInLabels
@@ -25,14 +30,22 @@ import dev.antigravity.fluidengine.sharein.FluidShareInWindow
 import dev.antigravity.fluidengine.sharein.rememberFluidShareInState
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.ui.fluid.FluidLabels
+import dev.antigravity.fluidengine.ui.fluid.FluidSecureWindowHold
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidLabels
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.pampa.pampanotes.MainActivity
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.security.RecordingsLockState
+import dev.pampa.pampanotes.security.allowLeavingApp
+import dev.pampa.pampanotes.security.cancelLeavingApp
 import dev.pampa.pampanotes.ui.MainViewModel
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Foglio di arrivo trasparente sopra l'app di partenza (`engine-share-in`, F8.10).
@@ -48,7 +61,10 @@ import javax.inject.Inject
 class ShareInActivity : ComponentActivity() {
 
   @Inject lateinit var engineSettingsStore: EngineSettingsStore
+  @Inject lateinit var settingsStore: PampaSettingsStore
   @Inject lateinit var saver: ShareInSaver
+  @Inject lateinit var appLock: FluidAppLock
+  @Inject lateinit var recordingsLock: RecordingsLockState
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -67,64 +83,104 @@ class ShareInActivity : ComponentActivity() {
         CompositionLocalProvider(
           LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
           LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
+          LocalFluidSecurityLabels provides if (english) FluidSecurityLabels.English else FluidSecurityLabels(),
         ) {
           val appTitle = stringResource(R.string.app_name)
-          val newNoteInFolder = stringResource(R.string.share_in_new_note_in_folder)
-          val defaultFolderName = stringResource(R.string.import_folder)
-          val untitledNote = stringResource(R.string.note_untitled)
-          val arrivalsRoot = remember { ShareInSaver.arrivalsDir(appContext) }
+          val lockState by appLock.state.collectAsStateWithLifecycle()
+          val lockRecordings by remember(settingsStore) {
+            settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged()
+          }.collectAsStateWithLifecycle(initialValue = true)
+          val recordingsUnlocked by recordingsLock.unlocked.collectAsStateWithLifecycle()
+          val hidePersonal = lockRecordings && !recordingsUnlocked
+          FluidSecureWindowHold(active = lockRecordings, blockScreenshots = false)
 
-          var destinations by remember { mutableStateOf<List<FluidShareInDestination>>(emptyList()) }
-          LaunchedEffect(newNoteInFolder, defaultFolderName) {
-            destinations = saver.loadDestinations(
-              newNoteInFolderLabel = newNoteInFolder,
-              defaultFolderLabel = defaultFolderName,
+          FluidAppLockHost(
+            lock = appLock,
+            appName = appTitle,
+          ) {
+            val newNoteInFolder = stringResource(R.string.share_in_new_note_in_folder)
+            val defaultFolderName = stringResource(R.string.import_folder)
+            val untitledNote = stringResource(R.string.note_untitled)
+            val arrivalsRoot = remember { ShareInSaver.arrivalsDir(appContext) }
+
+            var destinations by remember { mutableStateOf<List<FluidShareInDestination>>(emptyList()) }
+            var safeInitialDest by remember(initialDest) { mutableStateOf<String?>(null) }
+            LaunchedEffect(lockState, hidePersonal, newNoteInFolder, defaultFolderName, initialDest) {
+              // Carica note/cartelle recenti solo quando l'app e' sbloccata e filtra le destinazioni
+              // personali se Registrazioni e' protetta e non ancora sbloccata.
+              if (lockState == FluidAppLockState.Unlocked) {
+                destinations = saver.loadDestinations(
+                  newNoteInFolderLabel = newNoteInFolder,
+                  defaultFolderLabel = defaultFolderName,
+                  excludePersonal = hidePersonal,
+                )
+                safeInitialDest = initialDest?.takeUnless { hidePersonal && saver.isPersonalDestination(it) }
+              } else {
+                destinations = emptyList()
+                safeInitialDest = null
+              }
+            }
+
+            val state = rememberFluidShareInState(
+              intent = intent,
+              policy = ShareInSaver.Policy,
+              copiesIn = arrivalsRoot,
+              onSessionClosed = { folder, saved ->
+                if (!saved) FluidShareInFiles.dropNow(folder)
+              },
+            )
+
+            FluidShareInSheet(
+              state = state,
+              destinations = destinations,
+              initialDestination = safeInitialDest,
+              title = appTitle,
+              labels = FluidShareInLabels.of(fluidLanguage()),
+              editableName = true,
+              showRetry = true,
+              onSave = { destination, content ->
+                if (appLock.state.value != FluidAppLockState.Unlocked) {
+                  throw SecurityException("L'app è bloccata.")
+                }
+                val excludePersonalNow = settingsStore.current().lockRecordingsSection && !recordingsLock.isEffectivelyUnlocked()
+                val result = saver.save(
+                  destination = destination,
+                  content = content,
+                  sessionFolder = state.folder,
+                  untitledNote = untitledNote,
+                  defaultFolderName = defaultFolderName,
+                  excludePersonal = excludePersonalNow,
+                )
+                // Non pubblicare scorciatoie Direct Share quando il blocco globale e' attivo o per
+                // destinazioni personali (evita leak di titoli nel foglio di sistema Android).
+                val canPublishShortcut = !appLock.settings.value.enabled && !saver.isPersonalDestination(destination.id)
+                if (canPublishShortcut) {
+                  runCatching {
+                    FluidShareInShortcuts.publish(
+                      context = appContext,
+                      destination = destination,
+                      activity = ShareInActivity::class.java,
+                      category = ShareInSaver.SHARE_TARGET_CATEGORY,
+                    )
+                  }
+                }
+                if (result is ShareInSaveResult.OpenWizard) {
+                  allowLeavingApp(appLock, recordingsLock, within = 10.seconds)
+                  val openWizard = Intent(appContext, MainActivity::class.java).apply {
+                    action = MainViewModel.ACTION_OPEN_PENDING_IMPORT
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                  }
+                  try {
+                    appContext.startActivity(openWizard)
+                  } catch (t: Throwable) {
+                    cancelLeavingApp(appLock, recordingsLock)
+                    throw t
+                  }
+                }
+              },
+              onClose = { finish() },
             )
           }
-
-          val state = rememberFluidShareInState(
-            intent = intent,
-            policy = ShareInSaver.Policy,
-            copiesIn = arrivalsRoot,
-            onSessionClosed = { folder, saved ->
-              if (!saved) FluidShareInFiles.dropNow(folder)
-            },
-          )
-
-          FluidShareInSheet(
-            state = state,
-            destinations = destinations,
-            initialDestination = initialDest,
-            title = appTitle,
-            labels = FluidShareInLabels.of(fluidLanguage()),
-            editableName = true,
-            showRetry = true,
-            onSave = { destination, content ->
-              val result = saver.save(
-                destination = destination,
-                content = content,
-                sessionFolder = state.folder,
-                untitledNote = untitledNote,
-                defaultFolderName = defaultFolderName,
-              )
-              runCatching {
-                FluidShareInShortcuts.publish(
-                  context = appContext,
-                  destination = destination,
-                  activity = ShareInActivity::class.java,
-                  category = ShareInSaver.SHARE_TARGET_CATEGORY,
-                )
-              }
-              if (result is ShareInSaveResult.OpenWizard) {
-                val openWizard = Intent(appContext, MainActivity::class.java).apply {
-                  action = MainViewModel.ACTION_OPEN_PENDING_IMPORT
-                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                appContext.startActivity(openWizard)
-              }
-            },
-            onClose = { finish() },
-          )
         }
       }
     }

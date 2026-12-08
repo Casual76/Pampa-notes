@@ -90,6 +90,7 @@ data class NoteUiState(
   val missingParts: Set<String> = emptySet(),
   val relaySources: Set<String> = emptySet(),
   val relayParts: Set<String> = emptySet(),
+  val lockRecordingsSection: Boolean = false,
   val loading: Boolean = true,
 ) {
   val audioDurationMs: Long get() = sessions.sumOf { it.durationMs }
@@ -119,8 +120,11 @@ class NoteViewModel @Inject constructor(
   private val jobDao: JobDao,
   private val fileAvailability: RelayFileAvailability,
   private val playbackCoordinator: PlaybackCoordinator,
+  val recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState,
   ariaClient: dev.pampa.pampanotes.ui.aria.AskAriaClientBridge,
 ) : ViewModel() {
+
+  val recordingsUnlocked: StateFlow<Boolean> = recordingsLock.unlocked
 
   val aria: dev.pampa.pampanotes.ui.aria.AskAriaSession =
     dev.pampa.pampanotes.ui.aria.AskAriaSession(ariaClient, viewModelScope)
@@ -177,6 +181,7 @@ class NoteViewModel @Inject constructor(
     jobDao.observeLatestFailed(),
     relaySources,
     relayParts,
+    settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
   ) { values ->
     @Suppress("UNCHECKED_CAST")
     NoteUiState(
@@ -201,6 +206,7 @@ class NoteViewModel @Inject constructor(
       }.associateBy { it.sessionId },
       relaySources = values[12] as Set<String>,
       relayParts = values[13] as Set<String>,
+      lockRecordingsSection = values[14] as Boolean,
       loading = false,
     )
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoteUiState())

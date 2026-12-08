@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.config.EngineConfigSource
 import dev.antigravity.fluidengine.config.EngineRemoteConfig
 import dev.antigravity.fluidengine.foundation.AppUpdater
 import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.storage.EngineConfigCache
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.update.AndroidAppUpdateInstaller
@@ -57,4 +58,8 @@ object EngineModule {
   fun askAriaClientBridge(
     impl: dev.pampa.pampanotes.ui.aria.AndroidAskAriaClientBridge,
   ): dev.pampa.pampanotes.ui.aria.AskAriaClientBridge = impl
+
+  @Provides
+  @Singleton
+  fun fluidAppLock(@ApplicationContext context: Context): FluidAppLock = FluidAppLock(context)
 }

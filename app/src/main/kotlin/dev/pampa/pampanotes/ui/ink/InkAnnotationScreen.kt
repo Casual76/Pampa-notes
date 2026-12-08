@@ -714,6 +714,26 @@ private fun InkAnnotationHost(
   onSaved: (noteId: String, newSourceId: String) -> Unit,
 ) {
   val state by controller.uiState.collectAsStateWithLifecycle()
+  dev.pampa.pampanotes.security.PersonalNoteLockGuard(
+    noteId = state.noteId,
+    onBack = onBack,
+  ) {
+    InkAnnotationHostBody(
+      controller = controller,
+      state = state,
+      onBack = onBack,
+      onSaved = onSaved,
+    )
+  }
+}
+
+@Composable
+private fun InkAnnotationHostBody(
+  controller: InkAnnotationController,
+  state: InkAnnotationUiState,
+  onBack: () -> Unit,
+  onSaved: (noteId: String, newSourceId: String) -> Unit,
+) {
   val context = LocalContext.current
   val resources = LocalResources.current
   val notifications = LocalFluidNotificationHostState.current

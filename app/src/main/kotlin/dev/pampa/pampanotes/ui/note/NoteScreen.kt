@@ -116,9 +116,18 @@ fun NoteRoute(
   onOpenSourceViewer: (noteId: String, sourceId: String) -> Unit = { _, _ -> },
   onScanDocument: (noteId: String) -> Unit = {},
   onNewSketch: (noteId: String) -> Unit = {},
+  onRecordVoice: (noteId: String, noteTitle: String) -> Unit = { _, _ -> },
   viewModel: NoteViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val recordingsUnlocked by viewModel.recordingsUnlocked.collectAsStateWithLifecycle()
+  if (state.personal && state.lockRecordingsSection && !recordingsUnlocked) {
+    dev.pampa.pampanotes.security.RecordingsLockedScreen(
+      recordingsLock = viewModel.recordingsLock,
+      onBack = onBack,
+    )
+    return
+  }
   var relayOpen by remember { mutableStateOf(false) }
   if (rememberOnceOpened(relayOpen)) {
     dev.pampa.pampanotes.ui.cloudrelay.CloudRelaySheet(visible = relayOpen, onDismiss = { relayOpen = false })
@@ -224,6 +233,7 @@ fun NoteRoute(
     },
     onScanDocument = { state.note?.let { onScanDocument(it.id) } },
     onNewSketch = { state.note?.let { onNewSketch(it.id) } },
+    onRecordVoice = { state.note?.let { onRecordVoice(it.id, it.title) } },
     onRederiveHandwriting = {
       notify("note-handwriting", resources.getString(R.string.note_handwriting_working))
       viewModel.rederiveHandwriting(
@@ -269,6 +279,7 @@ private fun NoteScreen(
   onOpenSource: (SourceEntity) -> Unit,
   onScanDocument: () -> Unit = {},
   onNewSketch: () -> Unit = {},
+  onRecordVoice: () -> Unit = {},
   onRederiveHandwriting: () -> Unit,
   onRepairRecordings: () -> Unit,
 ) {
@@ -328,6 +339,7 @@ private fun NoteScreen(
   val relayLabel = stringResource(R.string.relay_send_note)
   val scanLabel = stringResource(R.string.note_scan_document)
   val sketchLabel = stringResource(R.string.note_new_sketch)
+  val recordLabel = stringResource(R.string.recorder_action_record)
 
   val aria = rememberFluidAskAriaState()
   val ariaStatus by ariaSession.status.collectAsStateWithLifecycle()
@@ -415,15 +427,18 @@ private fun NoteScreen(
             unavailable = ariaUnavailable,
           )
         }
-        // La matita solo dove c'e' qualcosa da scrivere: nella scheda Audio e in Fonti modificare gli
-        // appunti non c'entra, e il tasto piu' in vista deve essere quello che serve li'.
-        if (tab == NoteTab.TEXT) {
-          button(id = "edit", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
+        // La matita solo dove c'e' qualcosa da scrivere: nella scheda Audio il tasto in vista e' il
+        // microfono del registratore nativo.
+        when (tab) {
+          NoteTab.TEXT -> button(id = "edit", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
+          NoteTab.AUDIO -> button(id = "record", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
+          NoteTab.SOURCES -> Unit
         }
         overflow {
           when (tab) {
             NoteTab.TEXT -> {
               button(id = "edit-overflow", icon = FluidIcons.Edit, label = editLabel, onClick = onEdit)
+              button(id = "record-overflow", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
               button(id = "new-sketch", icon = FluidIcons.Palette, label = sketchLabel, onClick = onNewSketch)
               button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
               button(id = "import", icon = FluidIcons.Download, label = importLabel, onClick = onImport)
@@ -432,7 +447,8 @@ private fun NoteScreen(
               }
             }
             NoteTab.AUDIO -> {
-              button(id = "add-audio", icon = FluidIcons.Mic, label = addAudioLabel, onClick = onImport)
+              button(id = "record-overflow", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecordVoice)
+              button(id = "add-audio", icon = FluidIcons.Download, label = addAudioLabel, onClick = onImport)
               // Ne' quelle in lavoro qui, ne' quelle che un altro dispositivo sta gia' trascrivendo.
               val transcribable = state.sessions.filter { it.parts.isNotEmpty() && state.activeJobs[it.session.id] == null && it.session.id !in state.elsewhere }
               if (transcribable.any { state.transcripts[it.session.id] != null }) {
@@ -516,7 +532,7 @@ private fun NoteScreen(
 
     when (tab) {
       NoteTab.TEXT -> textTab(state, aria, onEdit, onOpenSource)
-      NoteTab.AUDIO -> audioTab(state, onImport, onTranscribe, onCancelJob, onDismissJob, onOpenSession) { sessionId ->
+      NoteTab.AUDIO -> audioTab(state, onRecordVoice, onImport, onTranscribe, onCancelJob, onDismissJob, onOpenSession) { sessionId ->
         pendingSessionIds = setOf(sessionId)
         confirmingRetranscribe = true
       }
@@ -684,6 +700,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
 
 private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
   state: NoteUiState,
+  onRecordVoice: () -> Unit,
   onImport: () -> Unit,
   onTranscribe: (String) -> Unit,
   onCancelJob: (String) -> Unit,
@@ -699,13 +716,22 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
       )
     }
     item {
-      FluidButton(
-        text = stringResource(R.string.note_add_audio),
-        onClick = onImport,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FluidButton(
+          text = stringResource(R.string.recorder_action_record),
+          onClick = onRecordVoice,
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          modifier = Modifier.weight(1f),
+        )
+        FluidButton(
+          text = stringResource(R.string.note_add_audio),
+          onClick = onImport,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.weight(1f),
+        )
+      }
     }
     return
   }
@@ -859,13 +885,22 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioTab(
     }
   }
   item {
-    FluidButton(
-      text = stringResource(R.string.note_add_audio),
-      onClick = onImport,
-      style = FluidButtonStyle.Plain,
-      fillWidth = true,
-      modifier = Modifier.fillMaxWidth(),
-    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FluidButton(
+        text = stringResource(R.string.recorder_action_record),
+        onClick = onRecordVoice,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+        modifier = Modifier.weight(1f),
+      )
+      FluidButton(
+        text = stringResource(R.string.note_add_audio),
+        onClick = onImport,
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        modifier = Modifier.weight(1f),
+      )
+    }
   }
 }
 

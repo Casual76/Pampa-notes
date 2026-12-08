@@ -65,6 +65,10 @@ data class ImportedItem(
    * quando c'e' questo, la schermata usa questo.
    */
   val summary: ImportSummary? = null,
+  /** Per gli import audio: id effettivo della sessione creata/aggiornata, della parte e del file archiviato. */
+  val sessionId: String? = null,
+  val partId: String? = null,
+  val storedFileName: String? = null,
 )
 
 /** Gli esiti che il wizard dice con le sue parole. */

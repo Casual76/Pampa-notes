@@ -55,24 +55,30 @@ fun EditorRoute(
   viewModel: EditorViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  EditorScreen(
+  val closeAndSave = {
+    viewModel.saveNow()
+    onDone()
+  }
+  dev.pampa.pampanotes.security.PersonalNoteLockGuard(
     noteId = state.noteId,
-    title = state.title,
-    body = state.body,
-    updatedAt = state.updatedAt,
-    currentRevisionToken = state.currentRevisionToken,
-    saving = state.saving,
-    conflictTitle = state.conflictTitle,
-    conflicts = state.conflicts,
-    onTitleChange = viewModel::setTitle,
-    onBodyChange = viewModel::setBody,
-    onRefreshConflicts = viewModel::refreshConflicts,
-    onResolveConflict = viewModel::resolveConflict,
-    onDone = {
-      viewModel.saveNow()
-      onDone()
-    },
-  )
+    onBack = closeAndSave,
+  ) {
+    EditorScreen(
+      noteId = state.noteId,
+      title = state.title,
+      body = state.body,
+      updatedAt = state.updatedAt,
+      currentRevisionToken = state.currentRevisionToken,
+      saving = state.saving,
+      conflictTitle = state.conflictTitle,
+      conflicts = state.conflicts,
+      onTitleChange = viewModel::setTitle,
+      onBodyChange = viewModel::setBody,
+      onRefreshConflicts = viewModel::refreshConflicts,
+      onResolveConflict = viewModel::resolveConflict,
+      onDone = closeAndSave,
+    )
+  }
 }
 
 @Composable
@@ -235,8 +241,9 @@ internal fun EditorScreen(
     }
   }
 
+  val contentLocked = dev.pampa.pampanotes.security.LocalPersonalContentLocked.current
   FluidVersionChoiceSheet(
-    choice = versionChoice,
+    choice = if (contentLocked) null else versionChoice,
     onDecision = { decision -> onResolveConflict(decision) { resolvingConflict = false } },
     onDismissRequest = { resolvingConflict = false },
     source = resolveSource,

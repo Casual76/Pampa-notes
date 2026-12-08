@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.db.SessionDao
 import dev.pampa.pampanotes.core.db.SourceDao
 import dev.pampa.pampanotes.core.db.TranscriptDao
 import dev.pampa.pampanotes.core.db.TranscriptKind
+import dev.pampa.pampanotes.core.repo.PersonalScope
 import dev.pampa.pampanotes.search.PampaSearchEngine
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,35 +69,58 @@ object NotesBridgeTools {
   fun buildRegistry(
     searchEngine: PampaSearchEngine,
     locked: () -> Boolean = { false },
+    recordingsLocked: () -> Boolean = { false },
   ): ToolRegistry<NotesToolContext> {
-    val searchTool: AiTool<NotesToolContext> = searchEngine.searchTool(locked = locked)
+    val searchTool: AiTool<NotesToolContext> = searchEngine.searchTool(
+      locked = locked,
+      recordingsLocked = recordingsLocked,
+    )
     return ToolRegistry(
-      tools = readTools() + searchTool,
+      tools = readTools(locked = locked, recordingsLocked = recordingsLocked) + searchTool,
       groups = listOf(NotesToolGroup.READ, FluidSearchBridge.Group),
     )
   }
 
-  internal fun readTools(): List<AiTool<NotesToolContext>> = listOf(
-    ListFoldersTool,
-    ListRecentNotesTool,
-    ReadNoteTool,
-    ReadTranscriptTool,
+  internal fun readTools(
+    locked: () -> Boolean = { false },
+    recordingsLocked: () -> Boolean = { false },
+  ): List<AiTool<NotesToolContext>> = listOf(
+    listFoldersTool(locked, recordingsLocked),
+    listRecentNotesTool(locked, recordingsLocked),
+    readNoteTool(locked, recordingsLocked),
+    readTranscriptTool(locked, recordingsLocked),
   )
 
-  private val ListFoldersTool = object : AiTool<NotesToolContext> {
+  private fun lockedError(language: String): ToolOutput =
+    ToolOutput.error(if (isEnglish(language)) "Pampa Notes is locked." else "Pampa Notes è bloccata.")
+
+  private fun listFoldersTool(
+    locked: () -> Boolean,
+    recordingsLocked: () -> Boolean,
+  ): AiTool<NotesToolContext> = object : AiTool<NotesToolContext> {
     override val name = "elenca_materie"
     override val group = NotesToolGroup.READ
     override val description = "Elenca tutte le materie e le cartelle di Pampa Notes con il numero di note."
     override val parameters = Schema.obj(emptyMap())
 
     override suspend fun run(args: JsonObject, ctx: NotesToolContext): ToolOutput {
+      if (locked()) return lockedError(ctx.language)
+      val hidePersonal = recordingsLocked()
       val allFolders = ctx.folders.all()
-      if (allFolders.isEmpty()) {
+      val personalIds = if (hidePersonal) PersonalScope.folderIds(allFolders) else emptySet()
+      val visibleFolders = if (hidePersonal) allFolders.filterNot { it.id in personalIds } else allFolders
+      if (locked() || (!hidePersonal && recordingsLocked())) {
+        if (locked()) return lockedError(ctx.language)
+        return run(args, ctx)
+      }
+      if (visibleFolders.isEmpty()) {
         return ToolOutput(if (isEnglish(ctx.language)) "No folders or subjects yet." else "Nessuna materia o cartella presente.")
       }
       val byId = allFolders.associateBy { it.id }
       val noteCounts = ctx.notes.all().groupingBy { it.folderId }.eachCount()
-      val sorted = allFolders.sortedBy { PampaSearchEngine.buildFolderPath(it.id, byId).lowercase(Locale.ROOT) }
+      val sorted = visibleFolders.sortedBy { PampaSearchEngine.buildFolderPath(it.id, byId).lowercase(Locale.ROOT) }
+      if (locked()) return lockedError(ctx.language)
+      if (!hidePersonal && recordingsLocked()) return run(args, ctx)
       return ToolText.output {
         for (folder in sorted) {
           val path = PampaSearchEngine.buildFolderPath(folder.id, byId)
@@ -108,7 +132,10 @@ object NotesBridgeTools {
     }
   }
 
-  private val ListRecentNotesTool = object : AiTool<NotesToolContext> {
+  private fun listRecentNotesTool(
+    locked: () -> Boolean,
+    recordingsLocked: () -> Boolean,
+  ): AiTool<NotesToolContext> = object : AiTool<NotesToolContext> {
     override val name = "elenca_note_recenti"
     override val group = NotesToolGroup.READ
     override val description = "Elenca le note piu' recenti di Pampa Notes, opzionalmente filtrate per nome materia o cartella."
@@ -120,10 +147,16 @@ object NotesBridgeTools {
     )
 
     override suspend fun run(args: JsonObject, ctx: NotesToolContext): ToolOutput {
+      if (locked()) return lockedError(ctx.language)
+      val hidePersonal = recordingsLocked()
       val filter = args.str("materia")?.trim()?.lowercase(Locale.ROOT).orEmpty()
       val limit = (args.int("limite") ?: 10).coerceIn(1, 30)
-      val foldersById = ctx.folders.all().associateBy { it.id }
-      val allNotes = ctx.notes.all()
+      val allFolders = ctx.folders.all()
+      val personalIds = if (hidePersonal) PersonalScope.folderIds(allFolders) else emptySet()
+      val foldersById = allFolders.associateBy { it.id }
+      val allNotes = ctx.notes.all().let { list ->
+        if (hidePersonal) list.filterNot { it.folderId in personalIds } else list
+      }
       val filtered = if (filter.isEmpty()) {
         allNotes
       } else {
@@ -133,11 +166,17 @@ object NotesBridgeTools {
         }
       }.take(limit)
 
+      if (locked() || (!hidePersonal && recordingsLocked())) {
+        if (locked()) return lockedError(ctx.language)
+        return run(args, ctx)
+      }
       if (filtered.isEmpty()) {
         return ToolOutput(if (isEnglish(ctx.language)) "No matching notes found." else "Nessuna nota trovata.")
       }
       val sessionsByNote = ctx.sessions.all().groupBy { it.noteId }
       val sourcesByNote = ctx.sources.all().filter { it.derivedFromId == null }.groupBy { it.noteId }
+      if (locked()) return lockedError(ctx.language)
+      if (!hidePersonal && recordingsLocked()) return run(args, ctx)
       return ToolText.output {
         for (note in filtered) {
           val path = PampaSearchEngine.buildFolderPath(note.folderId, foldersById)
@@ -150,7 +189,10 @@ object NotesBridgeTools {
     }
   }
 
-  private val ReadNoteTool = object : AiTool<NotesToolContext> {
+  private fun readNoteTool(
+    locked: () -> Boolean,
+    recordingsLocked: () -> Boolean,
+  ): AiTool<NotesToolContext> = object : AiTool<NotesToolContext> {
     override val name = "leggi_nota"
     override val group = NotesToolGroup.READ
     override val description = "Legge titolo, materia, appunti, elenco allegati e sessioni audio di una nota tramite nota_id o titolo."
@@ -162,21 +204,30 @@ object NotesBridgeTools {
     )
 
     override suspend fun run(args: JsonObject, ctx: NotesToolContext): ToolOutput {
+      if (locked()) return lockedError(ctx.language)
       val id = args.str("nota_id")?.trim().orEmpty()
       val titleQuery = args.str("titolo")?.trim().orEmpty()
       if (id.isEmpty() && titleQuery.isEmpty()) {
         return ToolOutput.error("Indica nota_id oppure titolo.")
       }
+      val allFolders = ctx.folders.all()
+      val personalIds = PersonalScope.folderIds(allFolders)
+      val hidePersonal = recordingsLocked()
       val note = if (id.isNotEmpty()) {
-        ctx.notes.get(id)
+        ctx.notes.get(id)?.takeUnless { hidePersonal && it.folderId in personalIds }
       } else {
-        ctx.notes.byExactTitle(titleQuery).firstOrNull() ?: ctx.notes.byTitle(titleQuery, 1).firstOrNull()
+        ctx.notes.byExactTitle(titleQuery).firstOrNull { !hidePersonal || it.folderId !in personalIds }
+          ?: ctx.notes.byTitle(titleQuery, 20).firstOrNull { !hidePersonal || it.folderId !in personalIds }
       } ?: return ToolOutput.error("Nota non trovata.")
 
-      val foldersById = ctx.folders.all().associateBy { it.id }
+      val foldersById = allFolders.associateBy { it.id }
       val path = PampaSearchEngine.buildFolderPath(note.folderId, foldersById)
       val sessions = ctx.sessions.plainByNote(note.id)
       val sources = ctx.sources.byNote(note.id).filter { it.derivedFromId == null }
+      if (locked()) return lockedError(ctx.language)
+      if (recordingsLocked() && note.folderId in personalIds) {
+        return ToolOutput.error("Nota non trovata.")
+      }
 
       return ToolText.output(maxChars = 6_000) {
         line("Titolo", note.title)
@@ -210,7 +261,10 @@ object NotesBridgeTools {
     }
   }
 
-  private val ReadTranscriptTool = object : AiTool<NotesToolContext> {
+  private fun readTranscriptTool(
+    locked: () -> Boolean,
+    recordingsLocked: () -> Boolean,
+  ): AiTool<NotesToolContext> = object : AiTool<NotesToolContext> {
     override val name = "leggi_trascrizione"
     override val group = NotesToolGroup.READ
     override val description = "Legge il testo della trascrizione attiva di una sessione (da sessione_id o nota_id), con paginazione opzionale da_carattere."
@@ -223,6 +277,7 @@ object NotesBridgeTools {
     )
 
     override suspend fun run(args: JsonObject, ctx: NotesToolContext): ToolOutput {
+      if (locked()) return lockedError(ctx.language)
       val sessionId = args.str("sessione_id")?.trim().orEmpty()
       val noteId = args.str("nota_id")?.trim().orEmpty()
       val offset = (args.int("da_carattere") ?: 0).coerceAtLeast(0)
@@ -236,13 +291,23 @@ object NotesBridgeTools {
           ?: ctx.sessions.plainByNote(noteId).lastOrNull()
       } ?: return ToolOutput.error("Sessione non trovata.")
 
+      val note = ctx.notes.get(session.noteId)
+      val personalIds = PersonalScope.folderIds(ctx.folders.all())
+      if (recordingsLocked() && note != null && note.folderId in personalIds) {
+        return ToolOutput.error("Sessione non trovata.")
+      }
+
       val allForSession = ctx.transcripts.bySession(session.id)
       val transcript = session.activeTranscriptId?.let { activeId -> allForSession.firstOrNull { it.id == activeId } }
         ?: allForSession.lastOrNull { it.kind == TranscriptKind.RAW }
         ?: allForSession.lastOrNull()
         ?: return ToolOutput.error("Nessuna trascrizione disponibile per questa sessione.")
 
-      val note = ctx.notes.get(session.noteId)
+      if (locked()) return lockedError(ctx.language)
+      if (recordingsLocked() && note != null && note.folderId in personalIds) {
+        return ToolOutput.error("Sessione non trovata.")
+      }
+
       val fullText = transcript.text
       if (offset >= fullText.length) {
         return ToolOutput("Fine della trascrizione raggiunta (lunghezza totale: ${fullText.length} caratteri).")

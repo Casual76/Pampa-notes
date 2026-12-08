@@ -95,10 +95,20 @@ object Tailscale {
   }
 
   /** Apre Tailscale, o lo store se non c'e'. Falso se non si e' aperto niente. */
-  fun open(context: Context): Boolean = try {
-    context.startActivity(launchIntent(context) ?: storeIntent())
+  fun open(
+    context: Context,
+    appLock: dev.antigravity.fluidengine.security.FluidAppLock? = null,
+    recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState? = null,
+  ): Boolean = try {
+    dev.pampa.pampanotes.security.startExternalSafe(
+      context,
+      launchIntent(context) ?: storeIntent(),
+      appLock,
+      recordingsLock,
+    )
     true
   } catch (missing: ActivityNotFoundException) {
+    dev.pampa.pampanotes.security.cancelLeavingApp(appLock, recordingsLock)
     false
   }
 }

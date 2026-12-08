@@ -40,21 +40,31 @@ class CloudRecoveryViewModel @Inject constructor(private val repository: Transcr
 
 /** Exact received text can be read/selected/copied without an upload or a transcript write. */
 @Composable
-fun CloudRecoveryReader(jobId: String?, onDismiss: () -> Unit, viewModel: CloudRecoveryViewModel = hiltViewModel()) {
-  val liveState: RecoveryLoadState? = if (jobId != null) {
-    key(jobId) {
-      val flow = remember(jobId) { viewModel.observe(jobId).map<RecoveredCloudWork?, RecoveryLoadState>(RecoveryLoadState::Loaded) }
+fun CloudRecoveryReader(
+  jobId: String?,
+  onDismiss: () -> Unit,
+  redacted: Boolean = false,
+  viewModel: CloudRecoveryViewModel = hiltViewModel(),
+) {
+  val effectiveJobId = if (redacted) null else jobId
+  val liveState: RecoveryLoadState? = if (effectiveJobId != null) {
+    key(effectiveJobId) {
+      val flow = remember(effectiveJobId) { viewModel.observe(effectiveJobId).map<RecoveredCloudWork?, RecoveryLoadState>(RecoveryLoadState::Loaded) }
       flow.collectAsStateWithLifecycle(initialValue = RecoveryLoadState.Loading).value
     }
   } else {
     null
   }
   var lastClosedState by remember { mutableStateOf<RecoveryLoadState>(RecoveryLoadState.Loading) }
-  if (liveState != null) lastClosedState = liveState
-  val shownState = liveState ?: lastClosedState
-  val openState = rememberUpdatedState(jobId != null)
+  if (redacted) {
+    lastClosedState = RecoveryLoadState.Loading
+  } else if (liveState != null) {
+    lastClosedState = liveState
+  }
+  val shownState = if (redacted) RecoveryLoadState.Loading else (liveState ?: lastClosedState)
+  val openState = rememberUpdatedState(effectiveJobId != null)
   FluidGlassModalPortal(
-    visible = jobId != null,
+    visible = effectiveJobId != null,
     onDismissRequest = { if (openState.value) onDismiss() },
     presentation = FluidGlassModalPresentation.FullScreen,
     paneTitle = stringResource(R.string.cloud_recovery_title),
@@ -70,6 +80,7 @@ fun CloudRecoveryReader(jobId: String?, onDismiss: () -> Unit, viewModel: CloudR
       }
     },
   ) {
+    if (redacted) return@FluidGlassModalPortal
     SheetBody(scrollable = false) {
       Text(stringResource(R.string.cloud_recovery_intro), style = MaterialTheme.typography.bodyMedium)
       when (shownState) {

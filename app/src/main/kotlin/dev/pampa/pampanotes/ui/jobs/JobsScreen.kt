@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +52,22 @@ fun JobsRoute(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var recoveryJob by remember { mutableStateOf<String?>(null) }
-  if (rememberOnceOpened(recoveryJob != null)) {
-    dev.pampa.pampanotes.ui.common.CloudRecoveryReader(jobId = recoveryJob, onDismiss = { recoveryJob = null })
+  // Se Registrazioni si richiude mentre il lettore di recupero cloud e' aperto su un lavoro
+  // personale, revoca subito `activeRecoveryJob` e oscura il contenuto del portale.
+  val activeRecoveryJob = recoveryJob?.takeIf { id ->
+    (state.active + state.finished).any { it.job.id == id && it.recoveryAvailable }
+  }
+  LaunchedEffect(activeRecoveryJob) {
+    if (recoveryJob != null && activeRecoveryJob == null) {
+      recoveryJob = null
+    }
+  }
+  if (rememberOnceOpened(activeRecoveryJob != null)) {
+    dev.pampa.pampanotes.ui.common.CloudRecoveryReader(
+      jobId = activeRecoveryJob,
+      redacted = state.hidePersonal && activeRecoveryJob == null,
+      onDismiss = { recoveryJob = null },
+    )
   }
   val holes: HolesOfferViewModel = hiltViewModel()
   val offer by holes.offer.collectAsStateWithLifecycle()
@@ -119,7 +134,11 @@ fun JobsRoute(
             // registrazione non si presenta in tre modi diversi.
             val silent = row.silent
             FluidListRow(
-              title = row.noteTitle.ifBlank { stringResource(R.string.jobs_unknown_note) },
+              title = when {
+                row.redactedPersonal -> stringResource(R.string.recordings_title)
+                row.noteTitle.isNotBlank() -> row.noteTitle
+                else -> stringResource(R.string.jobs_unknown_note)
+              },
               subtitle = when {
                 row.standing == FailureStanding.UNCERTAIN -> stringResource(R.string.cloud_request_uncertain)
                 superseded -> stringResource(R.string.job_superseded_detail)
@@ -196,7 +215,11 @@ fun JobsRoute(
 private fun ActiveJobCard(row: JobRow, onCancel: () -> Unit, cancelLabel: String, onOpen: (() -> Unit)?) {
   FluidCard {
     FluidListRow(
-      title = row.noteTitle.ifBlank { stringResource(R.string.jobs_unknown_note) },
+      title = when {
+        row.redactedPersonal -> stringResource(R.string.recordings_title)
+        row.noteTitle.isNotBlank() -> row.noteTitle
+        else -> stringResource(R.string.jobs_unknown_note)
+      },
       subtitle = jobPhaseText(row.job),
       eyebrow = jobStateLabel(row.job.state),
       meta = sessionDateLabel(row.sessionDate),

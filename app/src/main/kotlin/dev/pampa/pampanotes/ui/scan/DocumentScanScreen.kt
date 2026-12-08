@@ -137,8 +137,8 @@ internal interface ScanOverlayEntryPoint {
  * e committa atomicamente (file prima, poi transazione Room per nota + allegati) sia PDF che JPEG.
  */
 internal class DocumentScanController(
-  private val noteId: String?,
-  private val folderId: String?,
+  internal val noteId: String?,
+  internal val folderId: String?,
   private val attachmentSaver: NoteAttachmentSaver,
   private val notes: NoteRepository,
   private val folders: FolderRepository,
@@ -404,6 +404,25 @@ internal fun DocumentScanOverlay(
 
 @Composable
 private fun DocumentScanHost(
+  controller: DocumentScanController,
+  onBack: () -> Unit,
+  onSaved: (noteId: String, sourceId: String) -> Unit,
+) {
+  dev.pampa.pampanotes.security.PersonalNoteLockGuard(
+    noteId = controller.noteId,
+    folderId = controller.folderId,
+    onBack = onBack,
+  ) {
+    DocumentScanHostBody(
+      controller = controller,
+      onBack = onBack,
+      onSaved = onSaved,
+    )
+  }
+}
+
+@Composable
+private fun DocumentScanHostBody(
   controller: DocumentScanController,
   onBack: () -> Unit,
   onSaved: (noteId: String, sourceId: String) -> Unit,

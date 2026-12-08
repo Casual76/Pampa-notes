@@ -65,6 +65,42 @@ fun ImportRoute(
   viewModel: ImportViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  if (state.lockedPersonalTarget) {
+    var confirmingLeaveLocked by remember { mutableStateOf(false) }
+    val handleLockedBack: () -> Unit = {
+      if (state.step == ImportStep.RUNNING) {
+        confirmingLeaveLocked = true
+      } else {
+        viewModel.cancelAndClean()
+        onClose()
+      }
+    }
+    FluidBackHandler(enabled = true, onBack = handleLockedBack)
+    dev.pampa.pampanotes.security.RecordingsLockedScreen(
+      recordingsLock = viewModel.recordingsLock,
+      onBack = handleLockedBack,
+    )
+    if (confirmingLeaveLocked) {
+      FluidAlert(
+        onDismissRequest = { confirmingLeaveLocked = false },
+        title = stringResource(R.string.import_leave_title),
+        message = stringResource(if (state.bundleCandidate != null) R.string.import_bundle_leave_message else R.string.import_leave_message),
+        actions = listOf(
+          FluidAlertAction(label = stringResource(R.string.import_leave_stay), onClick = { confirmingLeaveLocked = false }, emphasis = FluidAlertAction.Emphasis.Preferred),
+          FluidAlertAction(
+            label = stringResource(R.string.import_leave_anyway),
+            emphasis = FluidAlertAction.Emphasis.Destructive,
+            onClick = {
+              confirmingLeaveLocked = false
+              viewModel.cancelAndClean()
+              onClose()
+            },
+          ),
+        ),
+      )
+    }
+    return
+  }
   ImportScreen(
     state = state,
     onClose = {
@@ -416,7 +452,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.samsungStep(
   }
   if (updating) {
     // Niente da scegliere: la nota e la sua cartella ci sono gia'.
-  } else if (state.folders.isEmpty()) {
+  } else if (state.visibleFolders.isEmpty()) {
     item {
       FluidEmptyState(
         title = stringResource(R.string.home_empty_title),
@@ -515,7 +551,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.destinationStep(
 ) {
   item { FluidSectionHeader(title = stringResource(R.string.import_folder)) }
 
-  if (state.folders.isEmpty()) {
+  if (state.visibleFolders.isEmpty()) {
     item {
       FluidEmptyState(
         title = stringResource(R.string.home_empty_title),

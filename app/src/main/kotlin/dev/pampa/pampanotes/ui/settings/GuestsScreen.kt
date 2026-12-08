@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareIntents
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -122,8 +123,10 @@ fun GuestsSectionRoute(
     sharingItem = inviteShareItem(invite)
   }
 
+  val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
   FluidShareSheet(
     item = sharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
 

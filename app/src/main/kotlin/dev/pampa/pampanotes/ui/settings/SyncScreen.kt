@@ -18,7 +18,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
-import dev.antigravity.fluidengine.account.ui.PampaAccountRow
+import dev.pampa.pampanotes.security.LockSafePampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -75,7 +75,7 @@ fun SyncSectionRoute(
 
     item {
       FluidListGroup {
-        PampaAccountRow()
+        LockSafePampaAccountRow()
         if (state.account.isNotBlank()) {
           FluidListDivider()
           FluidListRow(

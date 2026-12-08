@@ -24,6 +24,7 @@ import dev.pampa.pampanotes.core.stats.TranscriptionStats
 import dev.pampa.pampanotes.core.transcription.NoteTranscribingElsewhere
 import dev.pampa.pampanotes.core.transcription.TranscribingMarker
 import dev.pampa.pampanotes.work.WorkScheduler
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.ui.common.NoteBulkActions
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -127,7 +129,13 @@ class HomeViewModel @Inject constructor(
   private val settingsStore: PampaSettingsStore,
   private val scheduler: WorkScheduler,
   private val bulk: NoteBulkActions,
+  private val recordingsLock: RecordingsLockState,
 ) : ViewModel() {
+
+  private val personalLocked: Flow<Boolean> = combine(
+    settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+    recordingsLock.unlocked,
+  ) { lock, unlocked -> lock && !unlocked }
 
   private val stats = combine(
     audioParts.observeDurationIn(personal = false),
@@ -182,13 +190,16 @@ class HomeViewModel @Inject constructor(
     noteDao.observeTodo(TODO_FETCHED),
     folders.observeAll(),
     workByNote,
-    resume,
-  ) { recent, todo, allFolders, work, resume ->
+    combine(resume, personalLocked) { r, locked -> r to locked },
+  ) { recent, todo, allFolders, work, resumeState ->
+    val (resume, hidePersonal) = resumeState
     val (byNote, elsewhere) = work
     val byId = allFolders.associateBy { it.id }
+    val personalIds = PersonalScope.folderIds(allFolders)
     fun wrap(row: NoteRow) = RecentNote(row, byId[row.note.folderId], byNote[row.note.id]?.firstOrNull(), elsewhere[row.note.id])
     val shownTodo = todo.take(TODO_SHOWN).map(::wrap)
     val shownIds = shownTodo.mapTo(mutableSetOf()) { it.row.note.id }
+    val safeResume = resume?.takeUnless { hidePersonal && it.folderId in personalIds }
     HomeUiState(
       // Una nota che sta gia' in «Da fare» non si ripete sotto: sono le stesse righe, due volte.
       recent = recent.filterNot { it.note.id in shownIds }.take(RECENT_SHOWN).map(::wrap),
@@ -196,9 +207,9 @@ class HomeViewModel @Inject constructor(
       todoCount = todo.size,
       todoRest = todo.drop(TODO_SHOWN).take(TODO_EXPANDED - TODO_SHOWN).map(::wrap),
       canTranscribeAll = todo.any { row -> wrap(row).toTranscribe > byNote[row.note.id].orEmpty().size },
-      resume = resume?.copy(folder = byId[resume.folderId]),
+      resume = safeResume?.copy(folder = byId[safeResume.folderId]),
       // Le cartelle delle materie: quelle di Registrazioni hanno la loro scheda.
-      folderCount = allFolders.size - PersonalScope.folderIds(allFolders).size,
+      folderCount = allFolders.size - personalIds.size,
       loading = false,
     )
   }

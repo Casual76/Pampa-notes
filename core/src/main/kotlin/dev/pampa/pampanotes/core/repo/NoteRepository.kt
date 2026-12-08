@@ -16,6 +16,7 @@ class NoteRepository @Inject constructor(
   private val storage: StorageRepository,
 ) {
   fun observeRows(folderId: String): Flow<List<NoteRow>> = notes.observeRows(folderId)
+  fun observePersonalRows(): Flow<List<NoteRow>> = notes.observePersonalRows()
   fun observeRecent(limit: Int = 8): Flow<List<NoteRow>> = notes.observeRecent(limit)
   fun observe(id: String): Flow<NoteEntity?> = notes.observe(id)
   fun observeCount(): Flow<Int> = notes.observeCount()

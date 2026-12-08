@@ -3,8 +3,8 @@ package dev.pampa.pampanotes.work
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +54,7 @@ fun NotificationPermissionGate(viewModel: NotificationPermissionViewModel = hilt
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
   val context = LocalContext.current
   val active by viewModel.activeJobs.collectAsStateWithLifecycle(initialValue = 0)
-  val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  val launcher = rememberAppLockSafeLauncher(ActivityResultContracts.RequestPermission()) { }
   LaunchedEffect(active > 0) {
     if (active <= 0) return@LaunchedEffect
     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

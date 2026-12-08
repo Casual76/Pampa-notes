@@ -33,7 +33,10 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** I flag remoti, dichiarati con il valore con cui la build e' stata provata. */
@@ -52,6 +55,7 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
   @Inject lateinit var alignment: dev.pampa.pampanotes.work.AlignmentScheduler
   @Inject lateinit var transcription: TranscriptionRepository
   @Inject lateinit var handwriting: HandwritingPages
+  @Inject lateinit var folderDao: dev.pampa.pampanotes.core.db.FolderDao
   @Inject lateinit var notes: NoteDao
   @Inject lateinit var files: AppFiles
   @Inject lateinit var repairs: StartupRepairs
@@ -63,6 +67,10 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
   @Inject lateinit var transcribingMarkers: dev.pampa.pampanotes.work.TranscribingMarkers
   @Inject lateinit var accountSignIn: dev.pampa.pampanotes.ui.settings.AccountSignIn
   @Inject lateinit var searchEngine: dev.pampa.pampanotes.search.PampaSearchEngine
+  @Inject lateinit var appLock: dev.antigravity.fluidengine.security.FluidAppLock
+  @Inject lateinit var recordingsLock: dev.pampa.pampanotes.security.RecordingsLockState
+  @Inject lateinit var voiceRecorder: dev.pampa.pampanotes.recording.VoiceRecorderController
+  @Inject lateinit var shareInSaver: dev.pampa.pampanotes.ui.sharein.ShareInSaver
 
   /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -82,6 +90,10 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
         endpoint = null,
       ),
     )
+    // Prima che `FluidPlaybackService` possa nascere o rispondere a `onPlaybackResumption()` a
+    // processo freddo (cuffie/notifiche), elimina SINCRONAMENTE ogni coda ricordata personale se
+    // la protezione di «Registrazioni» e' attiva.
+    PlaybackCoordinator.purgeProtectedRememberedQueueSync(this)
     // Configura il servizio di riproduzione prima che una notifica o le cuffie lo risveglino:
     // parlato (mette in pausa su chiamate), salti da 10 s come i tasti della barra, coda ricordata.
     FluidPlayback.configure(
@@ -96,6 +108,23 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
     // Uscita da remoto dall'Account Pampa: ferma la sincronizzazione e revoca la sessione locale
     // (solo se autenticata con Account Pampa) senza cancellare le note custodite sul telefono.
     PampaAccount.onWiped(this) { accountSignIn.wipeRemoteSession() }
+    // Osserva i blocchi di sicurezza E l'appartenenza a «Registrazioni» (cartelle e note personali)
+    // per ritirare subito le scorciatoie Direct Share protette dal chooser Android anche quando
+    // una nota o una cartella viene spostata dentro Registrazioni, e per riallineare la privacy
+    // della coda di riproduzione Media3.
+    applicationScope.launch(Dispatchers.IO) {
+      combine(
+        appLock.settings.map { it.enabled }.distinctUntilChanged(),
+        settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+        folderDao.observeAll().map { dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(it) }.distinctUntilChanged(),
+        notes.observePersonalRows().map { rows -> rows.mapTo(HashSet()) { it.note.id } }.distinctUntilChanged(),
+      ) { appLockOn, recLockOn, _, _ -> appLockOn to recLockOn }
+        .collect { (appLockOn, recLockOn) ->
+          PlaybackCoordinator.mirrorLockRecordingsSync(this@PampaNotesApp, recLockOn)
+          runCatching { shareInSaver.pruneProtectedShortcuts(appLockOn, recLockOn) }
+          runCatching { playbackCoordinator.reconcileProtectedPlayback() }
+        }
+    }
     // Osserva anche uscite locali o cambi account in Pampa Store per chiudere la sessione precedente.
     applicationScope.launch {
       PampaAccount.state(this@PampaNotesApp).collect { state ->
@@ -163,6 +192,8 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
         )
         dev.pampa.pampanotes.ui.sharein.ShareInSaver.cleanStalePendingImports(this@PampaNotesApp)
       }
+      // Pulizia bozze del registratore vocale e recupero di eventuali WAV orfani da crash improvvisi.
+      runCatching { voiceRecorder.recoverOrCleanDrafts() }
       // Aggiorna l'indice FTS4 italiano in primo piano (lavoro leggero) e accoda eventuali code in carica.
       runCatching {
         searchEngine.refreshForeground()

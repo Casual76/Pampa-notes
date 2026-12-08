@@ -105,13 +105,79 @@ class ShareInSaver @Inject constructor(
   /** Ultima nota creata/aggiornata in questa sessione Share-In (fallback se tutti i file erano gia' persistiti). */
   private val lastPersistedNoteBySession = ConcurrentHashMap<String, String>()
 
+  suspend fun isPersonalDestination(destinationId: String): Boolean = withContext(Dispatchers.IO) {
+    val allFolders = folders.all()
+    val personalIds = dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(allFolders)
+    if (personalIds.isEmpty()) return@withContext false
+    when {
+      destinationId.startsWith(PREFIX_NOTE) -> {
+        val noteId = destinationId.removePrefix(PREFIX_NOTE)
+        val note = notes.get(noteId) ?: return@withContext false
+        note.folderId in personalIds
+      }
+      destinationId.startsWith(PREFIX_FOLDER) -> {
+        val folderId = destinationId.removePrefix(PREFIX_FOLDER)
+        folderId in personalIds
+      }
+      else -> false
+    }
+  }
+
+  /**
+   * Ritira dal chooser Android (`ShortcutManagerCompat`) le scorciatoie Direct Share protette:
+   * - se il blocco globale dell'app e' attivo, rimuove tutte le scorciatoie `fluid-share-in:`;
+   * - se e' attivo solo il blocco di Registrazioni, rimuove le scorciatoie di note/cartelle personali.
+   */
+  suspend fun pruneProtectedShortcuts(
+    appLockEnabled: Boolean,
+    lockRecordingsSection: Boolean,
+  ) = withContext(Dispatchers.IO) {
+    if (!appLockEnabled && !lockRecordingsSection) return@withContext
+    val flags = androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or
+      androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_CACHED
+    val published = runCatching {
+      androidx.core.content.pm.ShortcutManagerCompat.getShortcuts(context, flags)
+    }.getOrDefault(emptyList())
+    val shareShortcuts = published.filter { it.id.startsWith(SHORTCUT_PREFIX) }
+    if (shareShortcuts.isEmpty()) return@withContext
+    val toRemove = if (appLockEnabled) {
+      shareShortcuts.map { it.id }
+    } else {
+      val allFolders = folders.all()
+      val personalIds = dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(allFolders)
+      shareShortcuts.mapNotNull { info ->
+        val destId = info.id.removePrefix(SHORTCUT_PREFIX)
+        val isPersonalOrMissing = when {
+          destId.startsWith(PREFIX_NOTE) -> {
+            val note = notes.get(destId.removePrefix(PREFIX_NOTE))
+            note == null || note.folderId in personalIds
+          }
+          destId.startsWith(PREFIX_FOLDER) -> {
+            val folderId = destId.removePrefix(PREFIX_FOLDER)
+            folderId in personalIds || allFolders.none { it.id == folderId }
+          }
+          else -> false
+        }
+        info.id.takeIf { isPersonalOrMissing }
+      }
+    }
+    if (toRemove.isNotEmpty()) {
+      runCatching { androidx.core.content.pm.ShortcutManagerCompat.removeDynamicShortcuts(context, toRemove) }
+      runCatching { androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(context, toRemove) }
+    }
+  }
+
   suspend fun loadDestinations(
     newNoteInFolderLabel: String,
     defaultFolderLabel: String,
+    excludePersonal: Boolean = false,
   ): List<FluidShareInDestination> = withContext(Dispatchers.IO) {
     val allFolders = folders.all()
+    val personalIds = if (excludePersonal) dev.pampa.pampanotes.core.repo.PersonalScope.folderIds(allFolders) else emptySet()
     val foldersById = allFolders.associateBy { it.id }
-    val recentNotes = notes.all().take(MAX_RECENT_NOTES)
+    val recentNotes = notes.all()
+      .let { list -> if (excludePersonal) list.filterNot { it.folderId in personalIds } else list }
+      .take(MAX_RECENT_NOTES)
 
     val list = ArrayList<FluidShareInDestination>()
     for (note in recentNotes) {
@@ -125,7 +191,9 @@ class ShareInSaver @Inject constructor(
         ),
       )
     }
-    val topFolders = allFolders.sortedWith(compareBy({ it.isPersonal }, { it.sortOrder }, { it.name.lowercase(Locale.ROOT) }))
+    val topFolders = allFolders
+      .let { list -> if (excludePersonal) list.filterNot { it.id in personalIds } else list }
+      .sortedWith(compareBy({ it.isPersonal }, { it.sortOrder }, { it.name.lowercase(Locale.ROOT) }))
     for (folder in topFolders.take(MAX_FOLDERS)) {
       list.add(
         FluidShareInDestination(
@@ -155,7 +223,11 @@ class ShareInSaver @Inject constructor(
     sessionFolder: File?,
     untitledNote: String,
     defaultFolderName: String,
+    excludePersonal: Boolean = false,
   ): ShareInSaveResult = withContext(Dispatchers.IO) {
+    if (excludePersonal && isPersonalDestination(destination.id)) {
+      throw SecurityException("La sezione Registrazioni è bloccata.")
+    }
     if (content.files.isNotEmpty()) {
       return@withContext saveFiles(
         destination = destination,
@@ -641,6 +713,7 @@ class ShareInSaver @Inject constructor(
     const val PREFIX_NOTE = "note:"
     const val PREFIX_FOLDER = "folder:"
     const val DEST_DEFAULT = "default"
+    const val SHORTCUT_PREFIX = "fluid-share-in:"
     const val ARRIVALS_KEEP_MS = 30L * 24 * 60 * 60 * 1000L
     const val PENDING_IMPORTS_KEEP_MS = 7L * 24 * 60 * 60 * 1000L
 

@@ -1,8 +1,17 @@
 package dev.pampa.pampanotes.ui
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.antigravity.fluidengine.qr.ProvideFluidQr
+import dev.antigravity.fluidengine.security.FluidAppLockHost
+import dev.antigravity.fluidengine.security.FluidSecurityLabels
+import dev.antigravity.fluidengine.security.LocalFluidSecurityLabels
+import dev.antigravity.fluidengine.security.rememberFluidLockSafeLauncher
+import dev.pampa.pampanotes.recording.VoiceRecorderController
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.RecordingsLockState
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
+import dev.pampa.pampanotes.ui.recording.VoiceRecorderOverlay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -118,6 +127,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbientSurface
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidSecureWindowHold
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
 import dev.antigravity.fluidengine.ui.fluid.icons.GridView
@@ -137,13 +147,17 @@ fun MainApp(
   incomingIntents: Flow<Intent> = emptyFlow(),
 ) {
   val engineSettings by viewModel.engineSettings.collectAsStateWithLifecycle()
+  val appSettings by viewModel.settings.collectAsStateWithLifecycle()
   val onboardingDone by viewModel.onboardingDone.collectAsStateWithLifecycle()
+  // Protegge la miniatura nelle app recenti anche quando e' attiva solo la protezione di Registrazioni.
+  FluidSecureWindowHold(active = appSettings.lockRecordingsSection, blockScreenshots = false)
   val notificationHostState = rememberFluidNotificationHostState()
   val glassModalHostState = rememberFluidGlassModalHostState()
   // La materia in cui ci si trova colora l'app: le schermate si iscrivono qui, e il tema legge.
   val subjects = remember { SubjectRegistry() }
 
   PampaTheme(settings = engineSettings, subject = subjects.current) {
+    ProvideFluidQr {
     val chromeController = rememberFluidChromeController()
     val sweepController = rememberFluidSweepController()
     val appScope = rememberCoroutineScope()
@@ -151,12 +165,18 @@ fun MainApp(
     CompositionLocalProvider(
       LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
       LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
+      LocalFluidSecurityLabels provides if (english) FluidSecurityLabels.English else FluidSecurityLabels(),
+      LocalRecordingsLock provides viewModel.recordingsLock,
       LocalFluidNotificationHostState provides notificationHostState,
       LocalFluidGlassModalHostState provides glassModalHostState,
       LocalAppCoroutineScope provides appScope,
       LocalSubjectRegistry provides subjects,
     ) {
       FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
+        FluidAppLockHost(
+          lock = viewModel.appLock,
+          appName = stringResource(R.string.app_name),
+        ) {
         FluidSweepHost(controller = sweepController, modifier = Modifier.fillMaxSize()) {
           FluidSelectHost(modifier = Modifier.fillMaxSize()) {
             val feedbackState = rememberFluidFeedbackState(
@@ -187,6 +207,7 @@ fun MainApp(
                     }
                     true -> {
                       val importRunning by viewModel.isImportRunning.collectAsStateWithLifecycle()
+                      val recordingsLocked by viewModel.recordingsLocked.collectAsStateWithLifecycle()
                       AppShell(
                         chromeController = chromeController,
                         incomingIntents = incomingIntents,
@@ -200,6 +221,9 @@ fun MainApp(
                         hasPendingImport = viewModel::hasPendingImport,
                         onMoveImport = viewModel::prepareImportForPaneMove,
                         importRunning = importRunning,
+                        voiceRecorder = viewModel.voiceRecorder,
+                        recordingsLock = viewModel.recordingsLock,
+                        recordingsLocked = recordingsLocked,
                       )
                       // Il permesso delle notifiche si chiede la prima volta che c'e' un lavoro in coda:
                       // prima non si capirebbe a cosa serve, e senza «fatto» e «non riuscita» non arrivano.
@@ -226,7 +250,9 @@ fun MainApp(
             }
           }
         }
+        }
       }
+    }
     }
   }
 }
@@ -338,6 +364,9 @@ internal fun AppShell(
   hasPendingImport: () -> Boolean = { false },
   onMoveImport: () -> Unit = {},
   importRunning: Boolean = false,
+  voiceRecorder: VoiceRecorderController? = null,
+  recordingsLock: RecordingsLockState? = null,
+  recordingsLocked: Boolean = false,
   listGraph: NavGraphBuilder.(PampaNavActions, NavHostController) -> Unit = { actions, nav ->
     listDestinations(actions, nav)
     // Su una pagina stretta il dettaglio sta qui, sopra chi lo ha aperto.
@@ -422,11 +451,15 @@ internal fun AppShell(
           activeInk = null
           activeScan = ScanOverlayRequest(UUID.randomUUID().toString(), noteId, folderId)
         },
+        onRecordVoice = { target ->
+          voiceRecorder?.openFor(target)
+        },
         hasPendingImport = hasPendingImport,
       )
     }
     // Il selettore file: la stessa lista di tipi che il manifest dichiara per la condivisione.
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    // Protetto su entrambi i blocchi cosi' il rientro dal selettore non richiude l'app ne' Registrazioni.
+    val pickFiles = rememberAppLockSafeLauncher(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
       if (uris.isNotEmpty()) {
         onPickFiles(uris, null)
         actions.openImport(fresh = !pickingInto.value)
@@ -434,7 +467,9 @@ internal fun AppShell(
         onPickerCancelled()
       }
     }
-    launchPicker.value = { pickFiles.launch(ImportRequest.PICKER_MIME_TYPES) }
+    launchPicker.value = {
+      pickFiles.launch(ImportRequest.PICKER_MIME_TYPES)
+    }
 
     // Mentre un overlay a schermo intero o un import in `RUNNING` e' attivo sospendiamo `syncPanes`
     // per non smontare il visore (PDFium sotto lease) ne' cancellare la scrittura dell'import.
@@ -669,6 +704,17 @@ internal fun AppShell(
           },
         )
       }
+    }
+    if (voiceRecorder != null) {
+      VoiceRecorderOverlay(
+        controller = voiceRecorder,
+        backdrop = chromeController.activeBackdrop.value,
+        recordingsLocked = recordingsLocked,
+        onOpenSaved = { saved ->
+          if (saved.sessionId.isNotBlank()) actions.openSession(saved.sessionId)
+          else actions.openNote(saved.noteId, tab = "audio")
+        },
+      )
     }
   }
 }

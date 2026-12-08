@@ -9,8 +9,13 @@ import dev.antigravity.fluidengine.foundation.AppUpdateInstallState
 import dev.antigravity.fluidengine.foundation.AppUpdater
 import dev.antigravity.fluidengine.foundation.AvailableAppUpdate
 import dev.antigravity.fluidengine.foundation.UpdateChannel
+import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.security.RecordingsLockState
+import dev.pampa.pampanotes.security.allowLeavingApp
+import dev.pampa.pampanotes.security.cancelLeavingApp
+import dev.pampa.pampanotes.security.startExternalSafe
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Quello che la home e Informazioni mostrano degli aggiornamenti. */
 data class UpdateUiState(
@@ -60,6 +66,8 @@ class UpdateController @Inject constructor(
   @ApplicationContext private val context: Context,
   private val updater: AppUpdater,
   private val settings: PampaSettingsStore,
+  private val appLock: FluidAppLock,
+  private val recordingsLock: RecordingsLockState,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val _state = MutableStateFlow(UpdateUiState())
@@ -117,16 +125,38 @@ class UpdateController @Inject constructor(
     if (!context.packageManager.canRequestPackageInstalls()) {
       _state.update { it.copy(needsPermission = true, install = null) }
       runCatching {
-        context.startActivity(
+        startExternalSafe(
+          context,
           Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          appLock,
+          recordingsLock,
         )
       }
       return
     }
     _state.update { it.copy(needsPermission = false) }
     installJob = scope.launch {
-      updater.install(update).collect { step -> _state.update { it.copy(install = step) } }
+      // Concede l'eccezione solo quando il download e la verifica sono conclusi e `PackageInstaller`
+      // sta per fare commit / aprire la conferma di sistema (`Installing` / `AwaitingUserAction`),
+      // sempre sul filo principale dove vive `FluidAppLock.leaveUntil`.
+      try {
+        updater.install(update).collect { step ->
+          when (step) {
+            is AppUpdateInstallState.Installing,
+            is AppUpdateInstallState.AwaitingUserAction,
+            -> withContext(Dispatchers.Main.immediate) { allowLeavingApp(appLock, recordingsLock) }
+            is AppUpdateInstallState.Error,
+            is AppUpdateInstallState.Installed,
+            -> withContext(Dispatchers.Main.immediate) { cancelLeavingApp(appLock, recordingsLock) }
+            else -> Unit
+          }
+          _state.update { it.copy(install = step) }
+        }
+      } catch (t: Throwable) {
+        withContext(Dispatchers.Main.immediate) { cancelLeavingApp(appLock, recordingsLock) }
+        throw t
+      }
     }
   }
 

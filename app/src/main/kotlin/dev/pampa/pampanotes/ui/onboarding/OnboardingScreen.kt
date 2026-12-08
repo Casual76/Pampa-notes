@@ -1,8 +1,12 @@
 package dev.pampa.pampanotes.ui.onboarding
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.LockSafePampaAccountRow
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,7 +27,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
-import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
@@ -158,7 +161,9 @@ fun OnboardingRoute(
     }
   }
 
-  val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
+  val pickFolder = rememberAppLockSafeLauncher(ActivityResultContracts.OpenDocumentTree()) { uri ->
     if (uri != null) {
       runCatching {
         context.contentResolver.takePersistableUriPermission(
@@ -175,8 +180,10 @@ fun OnboardingRoute(
   var showInstall by rememberSaveable { mutableStateOf(false) }
   var installSearched by remember { mutableStateOf(false) }
   var sharingCompanion by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  val shareLockGuard = rememberShareSheetLockGuard(sharingCompanion != null)
   FluidShareSheet(
     item = sharingCompanion,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingCompanion = null },
   )
   if (showInstall) {
@@ -190,7 +197,14 @@ fun OnboardingRoute(
         settings = settings,
         check = if (installSearched) services.endpointCheck else CheckState.Idle,
         onShare = { sharingCompanion = companionShareItem(context) },
-        onOpen = { openCompanionLink(context, onNoBrowser = { sharingCompanion = companionShareItem(context) }) },
+        onOpen = {
+          openCompanionLink(
+            context = context,
+            appLock = appLock,
+            recordingsLock = recordingsLock,
+            onNoBrowser = { sharingCompanion = companionShareItem(context) },
+          )
+        },
         onSearch = {
           installSearched = true
           viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
@@ -327,7 +341,7 @@ private fun LazyListScope.accountStep(
   item { FluidSectionFootnote(text = stringResource(R.string.onboarding_account_detail)) }
   item {
     FluidListGroup {
-      PampaAccountRow()
+      LockSafePampaAccountRow()
     }
   }
   if (account.isNotBlank() && !state.busy) {

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.vault.VaultException
 import dev.pampa.pampanotes.core.settings.EndpointLink
@@ -14,6 +15,8 @@ import dev.pampa.pampanotes.core.settings.SyncLink
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.core.transcription.CompanionBindResult
 import dev.pampa.pampanotes.core.transcription.CompanionBinder
+import dev.pampa.pampanotes.recording.VoiceRecorderController
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.ui.importing.ImportRequest
 import dev.pampa.pampanotes.ui.importing.ImportRequestHolder
 import javax.inject.Inject
@@ -25,6 +28,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,6 +43,9 @@ class MainViewModel @Inject constructor(
   private val importRequests: ImportRequestHolder,
   private val scheduler: dev.pampa.pampanotes.work.WorkScheduler,
   private val binder: CompanionBinder,
+  val appLock: FluidAppLock,
+  val recordingsLock: RecordingsLockState,
+  val voiceRecorder: VoiceRecorderController,
 ) : ViewModel() {
 
   /** Il tema: parte dall'ultimo valore noto su disco (F8.72) per evitare lampi al primo fotogramma. */
@@ -46,6 +54,12 @@ class MainViewModel @Inject constructor(
 
   val settings: StateFlow<PampaSettings> = settingsStore.settings
     .stateIn(viewModelScope, SharingStarted.Eagerly, PampaSettings())
+
+  val recordingsLocked: StateFlow<Boolean> = combine(
+    settingsStore.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+    recordingsLock.unlocked,
+  ) { lock, unlocked -> lock && !unlocked }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
   /**
    * Se il primo avvio e' gia' stato fatto. `null` finche' non si sa.

@@ -3,8 +3,11 @@ package dev.pampa.pampanotes.ui.aria
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
+import dev.pampa.pampanotes.security.startExternalSafe
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -60,6 +63,8 @@ fun rememberAriaUnavailable(
   session: AskAriaSession,
 ): FluidAskAriaUnavailable? {
   val context = LocalContext.current
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
   val lang = fluidLanguage().tag
   val notifications = LocalFluidNotificationHostState.current
   val scope = rememberCoroutineScope()
@@ -80,7 +85,7 @@ fun rememberAriaUnavailable(
           else -> null
         }
         if (intent != null) {
-          runCatching { context.startActivity(intent) }
+          runCatching { startExternalSafe(context, intent, appLock, recordingsLock) }
         } else if (action == AiAssistEntry.ActionInstall || action == AiAssistEntry.ActionUpdate) {
           scope.launch {
             notifications?.show(
@@ -124,10 +129,10 @@ fun BoxScope.PampaAskAriaOverlay(
   var withPage by rememberSaveable { mutableStateOf(true) }
   var showWhatAriaSees by remember { mutableStateOf(false) }
 
-  val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+  val consentLauncher = rememberAppLockSafeLauncher(ActivityResultContracts.StartActivityForResult()) { result ->
     session.onConsentResult(AiAssistConsent.resultOf(result.resultCode, result.data))
   }
-  val chatLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ -> }
+  val chatLauncher = rememberAppLockSafeLauncher(ActivityResultContracts.StartActivityForResult()) { _ -> }
 
   LaunchedEffect(releasedId) {
     val id = releasedId ?: return@LaunchedEffect

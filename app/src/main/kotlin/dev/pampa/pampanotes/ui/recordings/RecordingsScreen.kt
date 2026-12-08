@@ -3,15 +3,21 @@ package dev.pampa.pampanotes.ui.recordings
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.security.FluidLockedContent
+import dev.antigravity.fluidengine.security.rememberFluidSystemAuthenticator
+import dev.antigravity.fluidengine.vault.VaultAuthResult
+import kotlinx.coroutines.launch
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
@@ -79,10 +85,16 @@ fun RecordingsRoute(
   onOpenNote: (String) -> Unit,
   onListenSession: (String) -> Unit,
   onImportInto: (String) -> Unit,
+  onRecordVoice: (folderId: String?, folderName: String?) -> Unit = { _, _ -> },
   onBack: (() -> Unit)? = null,
   viewModel: RecordingsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val recordingsUnlocked by viewModel.recordingsUnlocked.collectAsStateWithLifecycle()
+  val sectionLocked = state.lockRecordingsSection && !recordingsUnlocked
+  val authenticator = rememberFluidSystemAuthenticator()
+  val authScope = rememberCoroutineScope()
+  var authError by remember { mutableStateOf<String?>(null) }
   val transcribeAllAsk by viewModel.transcribeAllAsk.collectAsStateWithLifecycle()
   val computerOnlyAsk by viewModel.computerOnlyAsk.collectAsStateWithLifecycle()
   var editing by remember { mutableStateOf<RecordingsFolderEdit?>(null) }
@@ -94,7 +106,21 @@ fun RecordingsRoute(
   var moveTarget by remember { mutableStateOf<String?>(null) }
   val selection = rememberSelection()
   val selectionLabels = rememberSelectionLabels()
-  val selecting = selection.active
+  val selecting = selection.active && !sectionLocked
+  LaunchedEffect(sectionLocked) {
+    if (sectionLocked) {
+      selection.exit()
+      editing = null
+      pendingFolderDelete = null
+      movingOut = null
+      exporting = null
+      deleting = null
+      moving = false
+      moveTarget = null
+    } else {
+      authError = null
+    }
+  }
   val visible = remember(state.recordings, state.query) {
     state.recordings.filter {
       state.query.isBlank() || it.session.session.title.contains(state.query, true) ||
@@ -107,7 +133,11 @@ fun RecordingsRoute(
   val computerOnly = rememberComputerOnly()
   val newFolderLabel = stringResource(R.string.rv2_new_folder)
   val importLabel = stringResource(R.string.rv2_import)
+  val recordLabel = stringResource(R.string.recorder_action_record)
   val defaultFolderName = stringResource(R.string.recordings_title)
+  val authFailedLabel = stringResource(R.string.security_auth_failed)
+  val authUnavailableLabel = stringResource(R.string.security_recordings_unavailable)
+  val screenTitle = state.folder?.name ?: defaultFolderName
   val editLabel = stringResource(R.string.action_edit)
   val exportLabel = stringResource(R.string.action_export)
   val deleteLabel = stringResource(R.string.action_delete)
@@ -125,14 +155,16 @@ fun RecordingsRoute(
   val folderComputerAction = state.folder?.let { computerOnly.folderAction(it.id, it.name) }
 
   FluidScreen(
-    title = state.folder?.name ?: stringResource(R.string.recordings_title),
-    subtitle = if (selecting) null else stringResource(R.string.rv2_subtitle),
+    title = if (sectionLocked) defaultFolderName else screenTitle,
+    subtitle = if (selecting || sectionLocked) null else stringResource(R.string.rv2_subtitle),
     onBack = onBack,
     ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
-    isRefreshing = pull.isRefreshing,
-    onRefresh = pull.onRefresh.takeUnless { selecting },
+    isRefreshing = pull.isRefreshing && !sectionLocked,
+    onRefresh = pull.onRefresh.takeUnless { selecting || sectionLocked },
     toolbar = {
-      if (selecting) {
+      if (sectionLocked) {
+        // Sezione protetta: nessuna azione visibile prima dello sblocco.
+      } else if (selecting) {
         selection(
           state = selection.engineState,
           count = selected.size,
@@ -184,6 +216,12 @@ fun RecordingsRoute(
           )
         }
       } else {
+        button(
+          id = "record",
+          icon = FluidIcons.Mic,
+          label = recordLabel,
+          onClick = { onRecordVoice(state.folder?.id, state.folder?.name) },
+        )
         button(id = "import", icon = FluidIcons.Add, label = importLabel, onClick = importAction)
         overflow {
           button(id = "new-folder", icon = FluidIcons.Folder, label = newFolderLabel, onClick = { editing = RecordingsFolderEdit.New })
@@ -224,6 +262,47 @@ fun RecordingsRoute(
       }
     },
   ) {
+    if (sectionLocked) {
+      item(key = "recordings-locked") {
+        FluidLockedContent(
+          unlocked = false,
+          title = defaultFolderName,
+          message = authError,
+          onView = {
+            val auth = authenticator
+            if (auth == null) {
+              authError = authUnavailableLabel
+              return@FluidLockedContent
+            }
+            authScope.launch {
+              authError = null
+              viewModel.recordingsLock.allowLeaving()
+              when (val res = auth.authenticateUser(title = defaultFolderName, subtitle = null, fallback = null)) {
+                VaultAuthResult.Success -> {
+                  viewModel.recordingsLock.cancelLeaving()
+                  viewModel.recordingsLock.unlock()
+                }
+                VaultAuthResult.Cancelled -> {
+                  viewModel.recordingsLock.cancelLeaving()
+                }
+                is VaultAuthResult.Failed -> {
+                  viewModel.recordingsLock.cancelLeaving()
+                  authError = res.message.ifBlank { authFailedLabel }
+                }
+                is VaultAuthResult.Unavailable -> {
+                  viewModel.recordingsLock.cancelLeaving()
+                  authError = authUnavailableLabel
+                }
+                VaultAuthResult.Fallback -> {
+                  viewModel.recordingsLock.cancelLeaving()
+                }
+              }
+            }
+          },
+        ) {}
+      }
+      return@FluidScreen
+    }
     if (!selecting && viewModel.folderId == null && state.stats.recordedMs > 0) item(key = "hero") { RecordingsHero(state.stats) }
     if (!selecting && (state.recordings.isNotEmpty() || state.materials.isNotEmpty() || state.query.isNotBlank())) item(key = "search") {
       FluidTextField(value = state.query, onValueChange = viewModel::setQuery, placeholder = stringResource(R.string.rv2_search), modifier = Modifier.fillMaxWidth())
@@ -301,7 +380,18 @@ fun RecordingsRoute(
           detail = stringResource(R.string.rv2_empty_detail),
         )
       }
-      item(key = "import") { FluidButton(text = importLabel, onClick = importAction, fillWidth = true) }
+      if (state.query.isBlank()) {
+        item(key = "record-empty") {
+          FluidButton(
+            text = recordLabel,
+            onClick = { onRecordVoice(state.folder?.id, state.folder?.name) },
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            leading = { Icon(FluidIcons.Mic, contentDescription = null) },
+          )
+        }
+      }
+      item(key = "import") { FluidButton(text = importLabel, onClick = importAction, style = if (state.query.isBlank()) FluidButtonStyle.Plain else FluidButtonStyle.Tinted, fillWidth = true) }
     }
     if (!selecting) item(key = "where") {
       FluidSectionFootnote(text = stringResource(when (state.where) {
@@ -314,7 +404,7 @@ fun RecordingsRoute(
     }
   }
 
-  transcribeAllAsk?.let { ask ->
+  if (!sectionLocked) transcribeAllAsk?.let { ask ->
     val custom = ask.provider == TranscriptionProviderId.CUSTOM
     val provider = stringResource(when (ask.provider.id) {
       "custom" -> R.string.provider_custom
@@ -336,7 +426,7 @@ fun RecordingsRoute(
       ),
     )
   }
-  computerOnlyAsk?.let { preview ->
+  if (!sectionLocked) computerOnlyAsk?.let { preview ->
     ComputerOnlyConfirmAlert(title = stringResource(R.string.computer_only_confirm_title, stringResource(R.string.recordings_title)),
       preview = preview, onConfirm = viewModel::confirmComputerOnly, onDismiss = viewModel::dismissComputerOnly, confirmLabel = computerOnlyLabel)
   }

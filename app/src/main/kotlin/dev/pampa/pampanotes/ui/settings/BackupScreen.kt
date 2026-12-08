@@ -2,8 +2,12 @@ package dev.pampa.pampanotes.ui.settings
 
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.antigravity.fluidengine.security.rememberFluidSystemAuthenticator
+import dev.antigravity.fluidengine.vault.VaultAuthResult
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,11 +66,19 @@ fun BackupSectionRoute(
   viewModel: BackupViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val recordingsLocked by viewModel.recordingsLocked.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val authenticator = rememberFluidSystemAuthenticator()
+  val authScope = rememberCoroutineScope()
+  var backupAuthError by remember { mutableStateOf<String?>(null) }
+  val backupUnlockTitle = stringResource(R.string.backup_unlock_recordings_title)
+  val backupUnlockSubtitle = stringResource(R.string.backup_unlock_recordings_subtitle)
+  val authFailedLabel = stringResource(R.string.security_auth_failed)
+  val authUnavailableLabel = stringResource(R.string.security_recordings_unavailable)
 
   // Il permesso sulla cartella va reso permanente subito: senza, alla prossima apertura dell'app
   // l'URI salvato non vale piu' e il backup fallisce senza spiegazioni.
-  val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+  val pickFolder = rememberAppLockSafeLauncher(ActivityResultContracts.OpenDocumentTree()) { uri ->
     if (uri != null) {
       runCatching {
         context.contentResolver.takePersistableUriPermission(
@@ -80,7 +92,7 @@ fun BackupSectionRoute(
 
   // Tipi larghi apposta: Drive e OneDrive dichiarano uno zip in modi diversi, e un selettore che
   // non mostra il file che l'utente vede nella cartella e' peggio di uno permissivo.
-  val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+  val pickFile = rememberAppLockSafeLauncher(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) viewModel.inspect(uri)
   }
 
@@ -170,11 +182,53 @@ fun BackupSectionRoute(
           successLabel = stringResource(R.string.backup_done),
           errorLabel = stringResource(R.string.backup_failed),
           state = backupActionState,
-          onClick = viewModel::writeBackup,
+          onClick = {
+            backupAuthError = null
+            if (!recordingsLocked) {
+              viewModel.writeBackup()
+            } else {
+              val auth = authenticator
+              if (auth == null) {
+                backupAuthError = authUnavailableLabel
+              } else {
+                authScope.launch {
+                  viewModel.recordingsLock.allowLeaving()
+                  when (val res = auth.authenticateUser(backupUnlockTitle, backupUnlockSubtitle, null)) {
+                    VaultAuthResult.Success -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                      viewModel.recordingsLock.unlock()
+                      viewModel.writeBackup()
+                    }
+                    VaultAuthResult.Cancelled, VaultAuthResult.Fallback -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                    }
+                    is VaultAuthResult.Failed -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                      backupAuthError = res.message.ifBlank { authFailedLabel }
+                    }
+                    is VaultAuthResult.Unavailable -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                      backupAuthError = authUnavailableLabel
+                    }
+                  }
+                }
+              }
+            }
+          },
           enabled = state.canWrite,
           icon = FluidIcons.Save,
           resetAfterMillis = 2_400L,
           modifier = Modifier.fluidSweepOrigin(),
+        )
+      }
+    }
+
+    backupAuthError?.let { message ->
+      item {
+        FluidInlineMessage(
+          message = message,
+          tone = FluidTone.Danger,
+          onDismiss = { backupAuthError = null },
         )
       }
     }

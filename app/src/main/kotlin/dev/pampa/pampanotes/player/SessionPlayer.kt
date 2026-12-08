@@ -123,6 +123,7 @@ class SessionPlayer private constructor(
   private var connectFailed = false
   private var pausedAtEndOfPartIndex: Int? = null
   private var released = false
+  private var isPersonalSession = false
 
   private val listener = object : Player.Listener {
     override fun onIsPlayingChanged(isPlaying: Boolean) = publishFromController()
@@ -164,7 +165,9 @@ class SessionPlayer private constructor(
     playable: List<PlayablePart>,
     title: String = "",
     subtitle: String? = null,
+    personal: Boolean = false,
   ) {
+    isPersonalSession = personal
     val nextParts = playable.map { SessionAssembler.Part(it.id, it.durationMs) }
     val nextItems = playable.mapIndexed { index, part ->
       val partTitle = when {
@@ -214,6 +217,7 @@ class SessionPlayer private constructor(
         }
         val desiredSpeed = localSpeed
         pausedAtEndOfPartIndex = null
+        coordinator?.recordRememberedSessionPrivacy(sessionId, isPersonalSession)
         ctrl.setItems(
           items = nextItems,
           startIndex = startIndex,
@@ -565,6 +569,7 @@ class SessionPlayer private constructor(
     val desiredSpeed = localSpeed
     pausedAtEndOfPartIndex = null
     val target = SessionAssembler.locate(parts, startPosMs)
+    coordinator?.recordRememberedSessionPrivacy(sessionId, isPersonalSession)
     ctrl.setItems(
       items = items,
       startIndex = target?.partIndex ?: 0,

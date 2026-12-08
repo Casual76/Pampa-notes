@@ -2,8 +2,13 @@ package dev.pampa.pampanotes.ui.export
 
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
+import dev.pampa.pampanotes.security.LocalRecordingsLock
+import dev.pampa.pampanotes.security.allowLeavingApp
+import dev.pampa.pampanotes.security.cancelLeavingApp
+import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -74,10 +79,13 @@ fun ExportSheet(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val appLock = LocalFluidAppLock.current
+  val recordingsLock = LocalRecordingsLock.current
   val everything = stringResource(R.string.export_scope_everything)
   val labels = exportLabels()
   val noOtherApp = rememberFluidNoOtherAppNotice()
   var sharingItem by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
+  val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
   val latestScope by rememberUpdatedState(scope)
   val isOpen = scope != null
   val openState = rememberUpdatedState(isOpen)
@@ -90,7 +98,7 @@ fun ExportSheet(
 
   // Il selettore di cartella di sistema. Il permesso va reso permanente subito: senza, alla prossima
   // apertura dell'app l'URI salvato non vale piu' e il salvataggio fallisce senza spiegazioni.
-  val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+  val pickFolder = rememberAppLockSafeLauncher(ActivityResultContracts.OpenDocumentTree()) { uri ->
     if (uri != null) {
       runCatching {
         context.contentResolver.takePersistableUriPermission(
@@ -144,12 +152,16 @@ fun ExportSheet(
             onOpen = {
               if (!openState.value) return@DoneActions
               state.result?.let { result ->
+                allowLeavingApp(appLock, recordingsLock)
                 FluidOpenWith.openInDefaultApp(
                   context = context,
                   uri = result.uri,
                   mimeType = result.mimeType,
                   title = result.displayName,
-                  onNoOtherApp = { noOtherApp(result.displayName) },
+                  onNoOtherApp = {
+                    cancelLeavingApp(appLock, recordingsLock)
+                    noOtherApp(result.displayName)
+                  },
                 )
               }
             },
@@ -188,6 +200,7 @@ fun ExportSheet(
   }
   FluidShareSheet(
     item = sharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
   if (isOpen && state.confirmingWholeNotes) {

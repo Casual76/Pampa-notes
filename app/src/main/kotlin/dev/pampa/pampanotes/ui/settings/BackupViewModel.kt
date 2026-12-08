@@ -13,12 +13,18 @@ import dev.pampa.pampanotes.core.backup.BackupService
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.transcription.GroqWhisperProvider
 import dev.pampa.pampanotes.core.transcription.OpenAiCompatProvider
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -67,7 +73,19 @@ class BackupViewModel @Inject constructor(
   private val settings: PampaSettingsStore,
   private val work: WorkScheduler,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
+  val recordingsLock: RecordingsLockState,
 ) : ViewModel() {
+
+  @Volatile private var lockRecordingsEnabled: Boolean = false
+
+  val recordingsLocked: StateFlow<Boolean> = combine(
+    settings.settings.map { it.lockRecordingsSection }.distinctUntilChanged(),
+    recordingsLock.unlocked,
+  ) { lock, unlocked ->
+    lockRecordingsEnabled = lock
+    lock && !unlocked
+  }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
   private val _uiState = MutableStateFlow(BackupUiState())
   val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
@@ -116,12 +134,21 @@ class BackupViewModel @Inject constructor(
   fun writeBackup() {
     val state = _uiState.value
     if (state.busy || state.stage == BackupStage.RESTARTING) return
+    // Controllo diretto sullo stato vivo di `recordingsLock` (non sul `StateFlow` derivato con
+    // `combine`, che puo' non aver ancora emesso nel frame immediatamente successivo a `unlock()`).
+    if (lockRecordingsEnabled && !recordingsLock.isEffectivelyUnlocked()) return
     val folder = state.folderUri.takeIf { it.isNotBlank() } ?: return
     running?.cancel()
     pendingUri = null
     _uiState.update { it.copy(stage = BackupStage.WRITING, pending = null, progress = 0f, error = null, errorFromWrite = false, written = null) }
     running = viewModelScope.launch {
       try {
+        val currentSettings = settings.current()
+        lockRecordingsEnabled = currentSettings.lockRecordingsSection
+        if (currentSettings.lockRecordingsSection && !recordingsLock.isEffectivelyUnlocked()) {
+          _uiState.update { it.copy(stage = BackupStage.IDLE) }
+          return@launch
+        }
         val result = service.write(
           tree = Uri.parse(folder),
           app = generator(),

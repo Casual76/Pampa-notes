@@ -5,9 +5,14 @@ import dev.pampa.pampanotes.core.db.FolderEntity
 import dev.pampa.pampanotes.core.db.SourceKind
 import dev.pampa.pampanotes.core.importing.*
 import dev.pampa.pampanotes.core.repo.FolderRepository
+import dev.pampa.pampanotes.core.settings.PampaSettings
+import dev.pampa.pampanotes.core.settings.PampaSettingsStore
+import dev.pampa.pampanotes.security.RecordingsLockState
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -29,8 +34,17 @@ class ImportDiagnosticFlowTest {
 
   private fun model(coordinator: ImportCoordinator, folders: FolderRepository, importer: PampaBundleImporter): ImportViewModel {
     val requests = ImportRequestHolder().also { it.offer(ImportRequest(uris = listOf(mockk()))) }
-    return ImportViewModel(mockk(relaxed = true), coordinator, folders, mockk(), mockk(), requests,
-      mockk(), mockk(), importer, mockk())
+    every { folders.observeAll() } returns flowOf(emptyList())
+    val notesRepo = mockk<dev.pampa.pampanotes.core.repo.NoteRepository>(relaxed = true)
+    every { notesRepo.observePersonalRows() } returns flowOf(emptyList())
+    val settingsStore = mockk<PampaSettingsStore>(relaxed = true)
+    every { settingsStore.settings } returns flowOf(PampaSettings())
+    coEvery { settingsStore.current() } returns PampaSettings()
+    val recordingsLock = mockk<RecordingsLockState>(relaxed = true)
+    every { recordingsLock.unlocked } returns MutableStateFlow(false)
+    every { recordingsLock.isEffectivelyUnlocked() } returns false
+    return ImportViewModel(mockk(relaxed = true), coordinator, folders, notesRepo, mockk(relaxed = true), requests,
+      settingsStore, mockk(relaxed = true), importer, mockk(relaxed = true), recordingsLock)
   }
 
   @Test fun preparationFailureReportsItsStageWithoutDisplayingThePrivateException() = runTest {
@@ -54,7 +68,7 @@ class ImportDiagnosticFlowTest {
     coEvery { coordinator.inspect(any()) } returns listOf(candidate)
     coEvery { folders.all() } returns listOf(FolderEntity("f", "Subject", createdAt = 1, updatedAt = 1))
     coEvery { folders.parentPathString(any()) } returns "Subject"
-    coEvery { importer.import(any(), any(), any(), any()) } throws IllegalArgumentException("Included attachment integrity unavailable")
+    coEvery { importer.import(any(), any(), any(), any(), any()) } throws IllegalArgumentException("Included attachment integrity unavailable")
     val model = model(coordinator, folders, importer)
     runCurrent()
     assertEquals(ImportStep.REVIEW, model.uiState.value.step)
@@ -65,6 +79,6 @@ class ImportDiagnosticFlowTest {
     assertNull(model.uiState.value.error)
     // The wizard owns only its inspected temporary copy; original provider files are never referenced here.
     assertFalse(requireNotNull(candidate.file).exists())
-    coVerify(exactly = 1) { importer.import(any(), any(), any(), any()) }
+    coVerify(exactly = 1) { importer.import(any(), any(), any(), any(), any()) }
   }
 }

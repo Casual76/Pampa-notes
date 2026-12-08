@@ -35,6 +35,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
+import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
 import dev.pampa.pampanotes.ui.common.ConfirmDestructive
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -115,8 +116,10 @@ fun ShareSheet(
       .copy(subject = result.title.ifBlank { null })
   }
 
+  val shareLockGuard = rememberShareSheetLockGuard(sharingItem != null)
   FluidShareSheet(
     item = sharingItem,
+    onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingItem = null },
   )
 

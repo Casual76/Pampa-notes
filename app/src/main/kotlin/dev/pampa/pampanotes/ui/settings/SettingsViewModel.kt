@@ -8,8 +8,11 @@ import dev.antigravity.fluidengine.ai.keys.AiSettingsStore
 import dev.antigravity.fluidengine.ai.provider.ProviderId
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.foundation.audio.FluidRecordingQuality
+import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.vault.VaultException
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.core.export.ExportOptions
 import dev.pampa.pampanotes.core.export.ExportOptionsCodec
 import dev.pampa.pampanotes.core.refinement.RefinementService
@@ -111,6 +114,8 @@ class SettingsViewModel @Inject constructor(
   private val transcription: TranscriptionRepository,
   private val cloudCredentials: dev.pampa.pampanotes.core.transcription.CloudCredentials,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
+  val appLock: FluidAppLock,
+  val recordingsLock: RecordingsLockState,
 ) : ViewModel() {
   private val cloudSetup = dev.pampa.pampanotes.core.transcription.CloudSetupMetadata(http)
 
@@ -562,6 +567,17 @@ class SettingsViewModel @Inject constructor(
 
   fun setSpeakerSeparation(mode: dev.pampa.pampanotes.core.settings.SpeakerSeparation) =
     viewModelScope.launch { settingsStore.setSpeakerSeparation(mode) }
+
+  fun setRecordingQuality(quality: FluidRecordingQuality) =
+    viewModelScope.launch { settingsStore.setRecordingQualityId(quality.id) }
+
+  fun setRecordingTrimSilence(enabled: Boolean) =
+    viewModelScope.launch { settingsStore.setRecordingTrimSilence(enabled) }
+
+  fun setLockRecordingsSection(enabled: Boolean) = viewModelScope.launch {
+    settingsStore.setLockRecordingsSection(enabled)
+    if (enabled) recordingsLock.lock() else recordingsLock.unlock()
+  }
 
   /** La cartella dove finiscono backup ed export. La sceglie anche il primo avvio. */
   fun setBackupFolder(uri: android.net.Uri) = viewModelScope.launch {

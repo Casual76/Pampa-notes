@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.repo.TranscriptionRepository
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.core.stats.TranscriptionStats
+import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
 import kotlinx.coroutines.NonCancellable
@@ -79,6 +80,8 @@ data class RecordingsUiState(
   /** «Tieni tutto anche qui» e' acceso: la scelta della sezione qui non cambia niente. */
   val mirror: Boolean = false,
   val archiveEnabled: Boolean = false,
+  /** Protezione biometrica dedicata alla sola sezione «Registrazioni». */
+  val lockRecordingsSection: Boolean = false,
   val loading: Boolean = true,
 ) {
   val isEmpty: Boolean get() = !loading && recordings.isEmpty() && materials.isEmpty() && folders.isEmpty()
@@ -122,6 +125,7 @@ class RecordingsViewModel @Inject constructor(
   private val storage: StorageRepository,
   private val settingsStore: PampaSettingsStore,
   private val scheduler: WorkScheduler,
+  val recordingsLock: RecordingsLockState,
   audioParts: AudioPartDao,
   transcripts: TranscriptDao,
   stats: StatsRepository,
@@ -150,13 +154,24 @@ class RecordingsViewModel @Inject constructor(
 
   fun setQuery(value: String) { query.value = value }
 
+  val recordingsUnlocked: StateFlow<Boolean> = recordingsLock.unlocked
+
   val uiState: StateFlow<RecordingsUiState> = combine(
     content,
     sectionStats,
     settingsStore.keepPersonalHere,
-    settingsStore.settings.map { Triple(it.hasEndpoint, it.mirrorEnabled, it.archiveEnabled) }.distinctUntilChanged(),
-  ) { state, sectionStats, keepHere, (hasComputer, mirror, archive) ->
-    state.copy(stats = sectionStats, keepHere = keepHere, hasComputer = hasComputer, mirror = mirror, archiveEnabled = archive)
+    settingsStore.settings.map {
+      listOf(it.hasEndpoint, it.mirrorEnabled, it.archiveEnabled, it.lockRecordingsSection)
+    }.distinctUntilChanged(),
+  ) { state, sectionStats, keepHere, flags ->
+    state.copy(
+      stats = sectionStats,
+      keepHere = keepHere,
+      hasComputer = flags[0],
+      mirror = flags[1],
+      archiveEnabled = flags[2],
+      lockRecordingsSection = flags[3],
+    )
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RecordingsUiState())
 
   private val _transcribeAllAsk = MutableStateFlow<TranscribeAllAsk?>(null)

@@ -19,7 +19,7 @@ import dev.pampa.pampanotes.ui.common.rememberUpdateStrings
 import dev.pampa.pampanotes.ui.theme.PampaNotesBrand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import dev.antigravity.fluidengine.account.ui.PampaAccountRow
+import dev.pampa.pampanotes.security.LockSafePampaAccountRow
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConsent
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsDataPage
@@ -33,7 +33,17 @@ import dev.antigravity.fluidengine.feedback.FluidFeedbackRow
 import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
 import dev.antigravity.fluidengine.ink.FluidInkLicenses
 import dev.antigravity.fluidengine.playback.FluidPlaybackLicenses
+import dev.antigravity.fluidengine.qr.FluidQrLicenses
 import dev.antigravity.fluidengine.scan.FluidScanLicenses
+import dev.antigravity.fluidengine.security.FluidAppLockSettingsGroup
+import dev.antigravity.fluidengine.security.FluidBiometrics
+import dev.antigravity.fluidengine.security.rememberFluidSystemAuthenticator
+import dev.antigravity.fluidengine.vault.VaultAuthResult
+import dev.antigravity.fluidengine.foundation.audio.FluidRecordingQuality
+import dev.antigravity.fluidengine.ui.fluid.FluidRecordingQualityRow
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import dev.antigravity.fluidengine.viewer.office.FluidOfficeLicenses
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
@@ -148,6 +158,7 @@ private val settingsSections = listOf(
   SettingsSection.SYNC,
   SettingsSection.SHARES,
   SettingsSection.GUESTS,
+  SettingsSection.SECURITY,
   SettingsSection.APPEARANCE,
   SettingsSection.ABOUT,
 )
@@ -170,7 +181,7 @@ fun SettingsRoute(
   ) {
     item(key = "pampa_account") {
       FluidListGroup {
-        PampaAccountRow()
+        LockSafePampaAccountRow()
       }
     }
     item {
@@ -198,6 +209,7 @@ fun SettingsSection.label(): String = stringResource(
     SettingsSection.EXPORT -> R.string.settings_section_export
     SettingsSection.BACKUP -> R.string.settings_section_backup
     SettingsSection.APPEARANCE -> R.string.settings_section_appearance
+    SettingsSection.SECURITY -> R.string.settings_section_security
     SettingsSection.STORAGE -> R.string.settings_section_storage
     SettingsSection.SYNC -> R.string.settings_section_sync
     SettingsSection.SHARES -> R.string.settings_section_shares
@@ -215,6 +227,7 @@ private fun SettingsSection.detail(): String = stringResource(
     SettingsSection.TRANSCRIPTION -> R.string.settings_section_transcription_detail
     SettingsSection.REFINEMENT -> R.string.settings_section_refinement_detail
     SettingsSection.APPEARANCE -> R.string.settings_section_appearance_detail
+    SettingsSection.SECURITY -> R.string.settings_section_security_detail
     SettingsSection.ABOUT -> R.string.settings_section_about_detail
     SettingsSection.DIAGNOSTICS -> R.string.settings_section_diagnostics_detail
     SettingsSection.EXPORT -> R.string.settings_section_export_detail
@@ -249,6 +262,7 @@ fun SettingsSectionRoute(
     SettingsSection.GUESTS -> GuestsSectionRoute(onBack = onBack)
     SettingsSection.DIAGNOSTICS -> DiagnosticsSectionRoute(onBack = onBack)
     SettingsSection.INSTALL -> InstallCompanionRoute(onBack = onBack)
+    SettingsSection.SECURITY -> SecuritySectionRoute(onBack = onBack)
     else -> PreferencesSectionRoute(section = section, onBack = onBack, onOpenSection = onOpenSection)
   }
 }
@@ -406,7 +420,7 @@ private fun PreferencesSectionRoute(
       SettingsSection.EXPORT -> exportSection(defaults = exportDefaults, viewModel = viewModel)
       // Hanno una pagina loro, e qui non ci si arriva mai.
       SettingsSection.BACKUP, SettingsSection.STORAGE, SettingsSection.SYNC, SettingsSection.SHARES, SettingsSection.GUESTS,
-      SettingsSection.DIAGNOSTICS, SettingsSection.INSTALL -> Unit
+      SettingsSection.SECURITY, SettingsSection.DIAGNOSTICS, SettingsSection.INSTALL -> Unit
     }
   }
 }
@@ -599,6 +613,25 @@ private fun LazyListScope.transcriptionSection(
   viewModel: SettingsViewModel,
 ) {
   item { dev.pampa.pampanotes.ui.cloudcost.CloudCostsEntry() }
+  // --- 0. Registrazione vocale in-app (`engine-audio`, D-06) -----------------------------------
+  item { FluidSectionHeader(title = stringResource(R.string.settings_recording_header)) }
+  item {
+    val selectedQuality = FluidRecordingQuality.byId(settings.recordingQualityId) ?: FluidRecordingQuality.Standard
+    FluidListGroup {
+      FluidRecordingQualityRow(
+        selected = selectedQuality,
+        onSelected = viewModel::setRecordingQuality,
+      )
+      FluidListDivider()
+      FluidToggleRow(
+        title = stringResource(R.string.settings_recording_trim_silence),
+        subtitle = stringResource(R.string.settings_recording_trim_silence_detail),
+        checked = settings.recordingTrimSilence,
+        onCheckedChange = viewModel::setRecordingTrimSilence,
+      )
+    }
+  }
+  item { FluidSectionFootnote(text = stringResource(R.string.settings_recording_footnote)) }
   // --- 1. Chi trascrive ------------------------------------------------------------------------
   item { FluidSectionHeader(title = stringResource(R.string.settings_provider_header), detail = stringResource(R.string.settings_provider_header_detail)) }
   // Con «solo il computer di casa» la scelta non esiste piu': il selettore sparisce invece di
@@ -1296,14 +1329,142 @@ internal val PampaLicenses: List<FluidLicense>
         }
       }
     }
+    val qrLicenses = if (!english) {
+      FluidQrLicenses
+    } else {
+      FluidQrLicenses.map { item ->
+        if (item.name.contains("ZXing", ignoreCase = true)) {
+          item.copy(role = "QR code generation for shared links and text in the share sheet.")
+        } else {
+          item
+        }
+      }
+    }
     return FluidEngineLicenses +
       FluidPlaybackLicenses +
       FluidDiagnosticsLicenses +
       FluidPdfLicenses +
       FluidOfficeLicenses +
       inkLicenses +
-      scanLicenses
+      scanLicenses +
+      qrLicenses
   }
+
+/**
+ * Sezione Impostazioni → Sicurezza (`engine-security`, D-05):
+ * - blocco completo dell'app con impronta, volto, codice del telefono o PIN dell'app (`FluidAppLockSettingsGroup`);
+ * - protezione opzionale dedicata alla sola sezione «Registrazioni» (con verifica biometrica prima di spegnerla).
+ */
+@Composable
+internal fun SecuritySectionRoute(
+  onBack: () -> Unit,
+  viewModel: SettingsViewModel = hiltViewModel(),
+) {
+  val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val appLockSettings by viewModel.appLock.settings.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val authenticator = rememberFluidSystemAuthenticator()
+  var capability by remember { mutableStateOf(FluidBiometrics.capability(context)) }
+  var authError by remember { mutableStateOf(false) }
+
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    capability = FluidBiometrics.capability(context)
+  }
+
+  val confirmDisableTitle = stringResource(R.string.security_recordings_confirm_disable_title)
+  val confirmDisableSubtitle = stringResource(R.string.security_recordings_confirm_disable_subtitle)
+
+  FluidScreen(
+    title = SettingsSection.SECURITY.label(),
+    onBack = onBack,
+    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
+  ) {
+    item(key = "app_lock_header") {
+      FluidSectionHeader(title = stringResource(R.string.security_app_lock_header))
+    }
+    item(key = "app_lock_group") {
+      FluidAppLockSettingsGroup(
+        lock = viewModel.appLock,
+        appName = stringResource(R.string.app_name),
+      )
+    }
+    if (appLockSettings.enabled && !appLockSettings.hasPin) {
+      item(key = "app_lock_pin_recommendation") {
+        FluidInlineMessage(
+          message = stringResource(R.string.security_app_lock_pin_tip),
+          tone = FluidTone.Warning,
+        )
+      }
+    }
+    item(key = "app_lock_footnote") {
+      FluidSectionFootnote(text = stringResource(R.string.security_app_lock_footnote))
+    }
+    item(key = "recordings_lock_header") {
+      FluidSectionHeader(title = stringResource(R.string.security_recordings_header))
+    }
+    item(key = "recordings_lock_group") {
+      val hasSystemAuth = capability.anyBiometrics || capability.deviceCredential
+      val canProtectRecordings = hasSystemAuth || settings.lockRecordingsSection
+      FluidListGroup {
+        FluidToggleRow(
+          title = stringResource(R.string.security_recordings_toggle),
+          subtitle = stringResource(
+            if (hasSystemAuth) R.string.security_recordings_toggle_detail
+            else R.string.security_recordings_unavailable,
+          ),
+          checked = settings.lockRecordingsSection,
+          enabled = canProtectRecordings,
+          onCheckedChange = { wantEnabled ->
+            authError = false
+            if (wantEnabled) {
+              if (hasSystemAuth) {
+                dev.pampa.pampanotes.player.PlaybackCoordinator.mirrorLockRecordingsSync(context, true)
+                viewModel.setLockRecordingsSection(true)
+              }
+            } else {
+              // Spegnere la protezione di «Registrazioni» chiede prima chi sei, se il telefono ha
+              // impronta o codice (come iOS / FluidAppLockSettingsGroup).
+              if (!hasSystemAuth || authenticator == null) {
+                dev.pampa.pampanotes.player.PlaybackCoordinator.mirrorLockRecordingsSync(context, false)
+                viewModel.setLockRecordingsSection(false)
+              } else {
+                scope.launch {
+                  viewModel.recordingsLock.allowLeaving()
+                  when (authenticator.authenticateUser(confirmDisableTitle, confirmDisableSubtitle, null)) {
+                    VaultAuthResult.Success -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                      dev.pampa.pampanotes.player.PlaybackCoordinator.mirrorLockRecordingsSync(context, false)
+                      viewModel.setLockRecordingsSection(false)
+                    }
+                    VaultAuthResult.Cancelled, VaultAuthResult.Fallback -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                    }
+                    else -> {
+                      viewModel.recordingsLock.cancelLeaving()
+                      authError = true
+                    }
+                  }
+                }
+              }
+            }
+          },
+        )
+      }
+    }
+    if (authError) {
+      item(key = "recordings_lock_auth_error") {
+        FluidInlineMessage(
+          message = stringResource(R.string.security_auth_failed),
+          tone = FluidTone.Danger,
+        )
+      }
+    }
+    item(key = "recordings_lock_footnote") {
+      FluidSectionFootnote(text = stringResource(R.string.security_recordings_footnote))
+    }
+  }
+}
 
 @Composable
 internal fun rememberLocalDiagnosticsLabels(diagnostics: FluidDiagnostics?): FluidDiagnosticsLabels {

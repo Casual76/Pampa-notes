@@ -40,4 +40,11 @@ class BundleDestinationTest {
     assertEquals("outside", state("outside").withCompatibleBundleDestination().selectedFolderId)
     assertNull(state("deleted").withCompatibleBundleDestination().selectedFolderId)
   }
+
+  @Test fun `locked recordings hides personal bundle destinations and clears personal selection`() {
+    val locked = state("child", update = false).copy(hidePersonal = true).withCompatibleBundleDestination()
+    assertNull(locked.selectedFolderId)
+    assertTrue(locked.personalFolders.isEmpty())
+    assertEquals(listOf("F", "outside"), locked.schoolFolders.map { it.id })
+  }
 }
