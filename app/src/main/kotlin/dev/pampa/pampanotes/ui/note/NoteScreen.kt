@@ -5,6 +5,7 @@ import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import dev.pampa.pampanotes.ui.common.SelectionMark
@@ -54,6 +55,9 @@ import dev.antigravity.fluidengine.ui.fluid.icons.IosShare
 import dev.antigravity.fluidengine.ui.fluid.icons.Link
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
+import dev.antigravity.fluidengine.ui.fluid.icons.MoreVert
+import dev.antigravity.fluidengine.ui.fluid.fluidContextMenuAnchor
+import androidx.compose.ui.platform.testTag
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
@@ -691,22 +695,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.textTab(
     }
   }
 
-  // Le pagine scritte a mano stanno qui e non fra le fonti: sono appunti, come il testo sopra.
-  if (state.handwriting.isNotEmpty()) {
-    item { FluidSectionHeader(title = stringResource(R.string.note_handwriting_title)) }
-    state.handwriting.forEachIndexed { index, page ->
-      item(key = page.id) {
-        val file = page.storedFileName?.let { File(LocalContext.current.filesDir, "sources/$it") }
-        if (file != null) {
-          HandwritingPageCard(
-            label = stringResource(R.string.note_handwriting_page, index + 1),
-            file = file,
-            missing = page.id in state.missingSources,
-            archived = page.archivedAt > 0,
-            onOpen = { onOpenPage(page) },
-          )
-        }
-      }
+  // Le pagine scritte a mano stanno qui e non fra le fonti: sono appunti, come il testo sopra. Wave B: in una griglia
+  // di anteprime dell'engine, con un'altezza finita (vedi `HandwritingPagesGrid`), il tocco apre la pagina.
+  val pages = state.handwriting.filter { it.storedFileName != null }
+  if (pages.isNotEmpty()) {
+    item(key = "handwriting-header") { FluidSectionHeader(title = stringResource(R.string.note_handwriting_title)) }
+    item(key = "handwriting-grid") {
+      HandwritingPagesGrid(pages = pages, missing = state.missingSources, onOpen = onOpenPage)
     }
   }
 }
@@ -975,23 +970,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
     return
   }
 
-  item {
+  item(key = "sources") {
     FluidListGroup {
       state.sources.forEachIndexed { index, source ->
         if (index > 0) FluidListDivider()
-        FluidListRow(
-          title = source.originalName,
-          subtitle = sourceSubtitle(source, missing = source.id in state.missingSources, relayReady = source.id in state.relaySources),
-          eyebrow = sourceKindLabel(source.kind),
-          meta = Formats.bytes(source.sizeBytes),
-          tone = sourceTone(source.status),
-          // Stored originals can arrive through the relay even without a companion archive.
-          onClick = if (source.storedFileName != null) { { onOpenSource(source) } } else null,
-          badge = if (source.status != SourceStatus.OK) {
-            { FluidStatusBadge(label = sourceStatusLabel(source.status), tone = sourceTone(source.status)) }
-          } else {
-            null
-          },
+        SourceTile(
+          source = source,
+          missing = source.id in state.missingSources,
+          relayReady = source.id in state.relaySources,
+          onOpen = { onOpenSource(source) },
         )
       }
     }
@@ -1091,4 +1078,125 @@ internal fun sessionTitle(index: Int, title: String, date: String): String {
   val number = stringResource(R.string.note_session_number, index + 1)
   val prettyDate = dev.pampa.pampanotes.core.model.Dates.parseOrNull(date)?.let { Formats.relativeDate(it) } ?: date
   return if (title.isBlank()) "$number — $prettyDate" else "$number — $prettyDate · $title"
+}
+
+/** Wave B · Dove sta il file di una fonte, per lo stato della sua tessera. */
+internal enum class SourceAvailability { READY, REMOTE, UNAVAILABLE }
+
+/**
+ * Qui (si apre), sul computer o in arrivo dal relay (si scarica al tocco), o da nessuna parte raggiungibile adesso (si
+ * puo' solo riprovare a cercarla). Pura.
+ */
+internal fun sourceAvailability(missing: Boolean, relayReady: Boolean, archived: Boolean): SourceAvailability = when {
+  !missing -> SourceAvailability.READY
+  relayReady || archived -> SourceAvailability.REMOTE
+  else -> SourceAvailability.UNAVAILABLE
+}
+
+/** Il tag delle tessere delle fonti, per i test. */
+const val SOURCE_TILE_TAG = "note-source-tile"
+
+/**
+ * Wave B · Una fonte come tessera di file dell'engine (`FluidFileTile`): il nome intero (l'estensione resta), il peso,
+ * lo stato del file e — se il file e' qui ed e' un'immagine o un PDF — la sua miniatura, letta solo dal dispositivo.
+ * Il tocco apre (o scarica) come prima; i tre puntini hanno le stesse azioni e, se l'estrazione del testo non e' andata
+ * del tutto, lo dicono. Una fonte senza file conservato (un testo incollato) resta una riga.
+ */
+@Composable
+internal fun SourceTile(source: SourceEntity, missing: Boolean, relayReady: Boolean, onOpen: () -> Unit) {
+  if (source.storedFileName == null) {
+    FluidListRow(
+      title = source.originalName,
+      subtitle = sourceSubtitle(source, missing = missing, relayReady = relayReady),
+      eyebrow = sourceKindLabel(source.kind),
+      meta = Formats.bytes(source.sizeBytes),
+      tone = sourceTone(source.status),
+      // Un testo estratto solo in parte (o non estratto) lo dice anche senza un file da aprire.
+      badge = if (source.status != SourceStatus.OK) {
+        { FluidStatusBadge(label = sourceStatusLabel(source.status), tone = sourceTone(source.status)) }
+      } else {
+        null
+      },
+    )
+    return
+  }
+  val availability = sourceAvailability(missing = missing, relayReady = relayReady, archived = source.archivedAt > 0)
+  val status = when (availability) {
+    SourceAvailability.READY -> dev.antigravity.fluidengine.ui.fluid.FluidFileStatus.Ready
+    SourceAvailability.REMOTE -> dev.antigravity.fluidengine.ui.fluid.FluidFileStatus.Remote
+    SourceAvailability.UNAVAILABLE -> dev.antigravity.fluidengine.ui.fluid.FluidFileStatus.Failed
+  }
+  val context = LocalContext.current
+  val local = source.storedFileName.let { File(context.filesDir, "sources/$it") }
+  val previewable = source.kind == SourceKind.IMAGE || source.kind == SourceKind.PDF || source.mime.startsWith("image/")
+  // Se il file c'e' lo dice `missing`, guardato fuori dal thread della UI: niente `isFile` sul disco a ogni composizione.
+  val thumbnail = if (availability == SourceAvailability.READY && previewable) {
+    val sizePx = with(LocalDensity.current) { 40.dp.roundToPx() * 2 }
+    dev.antigravity.fluidengine.viewer.rememberFluidFileThumbnail(
+      file = dev.antigravity.fluidengine.viewer.FluidViewerFile(
+        uri = android.net.Uri.fromFile(local),
+        name = source.originalName,
+        mimeType = source.mime.ifBlank { null },
+        sizeBytes = source.sizeBytes.takeIf { it >= 0L },
+        revision = source.sha256.ifBlank { null },
+      ),
+      sizePx = sizePx,
+    )
+  } else {
+    null
+  }
+  val openLabel = stringResource(if (availability == SourceAvailability.READY) R.string.action_open else R.string.session_remote_fetch)
+  val extraction = when {
+    source.status != SourceStatus.OK -> sourceStatusLabel(source.status)
+    else -> null
+  }
+  val detail = sourceSubtitle(source, missing = missing, relayReady = relayReady)
+  val moreLabel = stringResource(R.string.source_tile_more, source.originalName)
+  dev.antigravity.fluidengine.ui.fluid.FluidFileTile(
+    name = source.originalName,
+    onClick = onOpen,
+    mimeType = source.mime.ifBlank { null },
+    sizeBytes = source.sizeBytes.takeIf { it >= 0L },
+    status = status,
+    // Una fonte che adesso non si trova (ne' qui, ne' sul computer, ne' in arrivo): «Riprova» la cerca di nuovo,
+    // come faceva il tocco sulla riga di prima.
+    onRetry = onOpen.takeIf { availability == SourceAvailability.UNAVAILABLE },
+    thumbnail = if (thumbnail != null) {
+      {
+        androidx.compose.foundation.Image(
+          bitmap = thumbnail.image,
+          contentDescription = null,
+          contentScale = thumbnail.contentScale,
+          // La miniatura riempie il riquadro da 40 × 40 della tessera, non solo la sua larghezza.
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+    } else {
+      null
+    },
+    trailingMenu = {
+      val menu = dev.antigravity.fluidengine.ui.fluid.rememberFluidContextMenu(
+        actions = {
+          buildList {
+            // Quello che la riga di prima diceva sotto il nome (caratteri estratti, dove sta il file) sta sotto
+            // l'azione; se l'estrazione del testo e' andata in parte, una voce che si legge, non un'azione.
+            if (availability != SourceAvailability.UNAVAILABLE) {
+              add(FluidContextAction(label = openLabel, subtitle = detail, onClick = onOpen))
+            } else {
+              add(FluidContextAction(label = detail, enabled = false) {})
+            }
+            extraction?.let { add(FluidContextAction(label = it, enabled = false) {}) }
+          }
+        },
+      )
+      dev.antigravity.fluidengine.ui.fluid.FluidGlassIconButton(
+        onClick = { menu.open() },
+        modifier = Modifier.fluidContextMenuAnchor(menu),
+        grip = dev.antigravity.fluidengine.ui.fluid.FluidPressGrip.YieldsToScroll,
+      ) {
+        dev.antigravity.fluidengine.ui.fluid.FluidIcon(FluidIcons.MoreVert, contentDescription = moreLabel)
+      }
+    },
+    modifier = Modifier.testTag(SOURCE_TILE_TAG),
+  )
 }

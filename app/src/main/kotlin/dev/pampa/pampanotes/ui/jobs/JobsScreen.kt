@@ -1,6 +1,10 @@
 package dev.pampa.pampanotes.ui.jobs
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -11,20 +15,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
+import dev.antigravity.fluidengine.ui.fluid.FluidDisclosureGroup
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidDisclosureState
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
@@ -120,27 +128,63 @@ fun JobsRoute(
       }
     }
 
-    if (state.finished.isNotEmpty()) {
-      item { FluidSectionHeader(title = stringResource(R.string.jobs_section_finished)) }
-      item {
-        FluidListGroup {
-          state.finished.forEachIndexed { index, row ->
+    // Wave B · Prima quello su cui c'e' da fare qualcosa, coi suoi tasti in vista: un lavoro fallito con «Riprova»
+    // nascosto nel menu tenendo premuto sembrava un lavoro da buttare.
+    val actionable = state.actionable
+    if (actionable.isNotEmpty()) {
+      item { FluidSectionHeader(title = stringResource(R.string.jobs_section_attention)) }
+      items(actionable, key = { "failed-${it.job.id}" }) { row ->
+        FailedJobCard(
+          row = row,
+          retryLabel = retryLabel,
+          deleteLabel = deleteLabel,
+          onRetry = if (row.standing == FailureStanding.RETRYABLE) {
+            { viewModel.retry(row.job.id) }
+          } else {
+            null
+          },
+          onDelete = { viewModel.delete(row.job.id) },
+          onRecover = { recoveryJob = row.job.id }.takeIf { row.recoveryAvailable },
+          onOpen = { onOpenSession(row.job.sessionId) }.takeIf { row.sessionExists },
+        )
+      }
+      // Si contano solo quelli che il tasto rimanderebbe: non i superati, non le registrazioni mute, non le
+      // sessioni cancellate.
+      val failed = state.retryable
+      if (failed > 1) {
+        item {
+          FluidButton(
+            text = stringResource(R.string.jobs_retry_failed),
+            onClick = viewModel::retryAllFailed,
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
+    }
+
+    // Wave B · La cronologia, sobria e chiusa: si apre se si vuole sapere com'e' andata. Righe e divisori dentro la
+    // sezione richiudibile, senza un secondo gruppo dentro il suo vetro.
+    val history = state.history
+    if (history.isNotEmpty()) {
+      item(key = "history") {
+        val disclosure = rememberFluidDisclosureState(initiallyExpanded = false)
+        FluidDisclosureGroup(
+          title = stringResource(R.string.jobs_section_finished),
+          state = disclosure,
+          summary = pluralStringResource(R.plurals.jobs_history_count, history.size, history.size),
+          modifier = Modifier.testTag(JobsTags.HISTORY),
+        ) {
+          history.forEachIndexed { index, row ->
             if (index > 0) FluidListDivider()
             // Un fallimento che una trascrizione piu' recente ha gia' rimediato non e' un guasto da
-            // guardare: «Superato», nel grigio, e niente «Riprova».
+            // guardare: «Superato», nel grigio. Una registrazione muta nemmeno: e' la risposta.
             val superseded = row.superseded
-            // Una registrazione muta nemmeno: e' la risposta, non un errore. Stesse parole e stesso
-            // grigio della scheda della sessione e della pagina Registrazioni, cosi' la stessa
-            // registrazione non si presenta in tre modi diversi.
             val silent = row.silent
             FluidListRow(
-              title = when {
-                row.redactedPersonal -> stringResource(R.string.recordings_title)
-                row.noteTitle.isNotBlank() -> row.noteTitle
-                else -> stringResource(R.string.jobs_unknown_note)
-              },
+              title = jobTitle(row),
               subtitle = when {
-                row.standing == FailureStanding.UNCERTAIN -> stringResource(R.string.cloud_request_uncertain)
                 superseded -> stringResource(R.string.job_superseded_detail)
                 silent -> stringResource(R.string.job_no_speech_title)
                 else -> row.job.errorCode?.let { jobErrorText(it, row.job.errorMessage, row.job.provider) } ?: jobStateLabel(row.job.state)
@@ -159,53 +203,98 @@ fun JobsRoute(
                   else -> FluidStatusBadge(label = jobStateLabel(row.job.state), tone = toneOf(row.job.state))
                 }
               },
-              // Un lavoro fallito si apre sulla sua lezione: e' li' che si capisce quale fosse.
               onClick = { onOpenSession(row.job.sessionId) }.takeIf { row.sessionExists },
-              contextActions = {
-                buildList {
-                  // «Riprova» solo dove serve davvero, con la stessa regola di «Riprova tutti»: una
-                  // registrazione muta si ritrascrive dalla sua sessione («Trascrivi lo stesso»),
-                  // dove si vede anche cosa c'e' dentro.
-                  if (row.standing == FailureStanding.RETRYABLE) {
-                    add(FluidContextAction(label = retryLabel) { viewModel.retry(row.job.id) })
-                  }
-                  add(FluidContextAction(label = deleteLabel, destructive = true) { viewModel.delete(row.job.id) })
-                }
-              },
+              contextActions = { listOf(FluidContextAction(label = deleteLabel, destructive = true) { viewModel.delete(row.job.id) }) },
             )
-            if (row.recoveryAvailable) {
-              FluidListDivider()
-              FluidListRow(title = stringResource(R.string.cloud_recovery_open),
-                subtitle = stringResource(R.string.cloud_recovery_local), onClick = { recoveryJob = row.job.id })
-            }
+          }
+          FluidListDivider()
+          // Il tasto e la nota stanno dentro il vetro del gruppo: coi margini, o toccano il bordo arrotondato.
+          Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FluidButton(
+              text = stringResource(R.string.jobs_clear_finished),
+              onClick = viewModel::clearFinished,
+              style = FluidButtonStyle.Plain,
+              fillWidth = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+              stringResource(R.string.cloud_recovery_clear_detail),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }
-      // Anche per uno solo: «Riprova» stava solo nel menu che si apre tenendo premuto, e un lavoro
-      // fallito senza un tasto sotto sembra un lavoro da buttare. Si contano solo quelli che il tasto
-      // rimanderebbe: non i superati, non le registrazioni mute, non le sessioni cancellate.
-      val failed = state.retryable
-      if (failed > 0) {
-        item {
-          FluidButton(
-            text = stringResource(if (failed == 1) R.string.action_retry else R.string.jobs_retry_failed),
-            onClick = viewModel::retryAllFailed,
-            style = FluidButtonStyle.Tinted,
-            fillWidth = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-      }
-      item {
+    }
+  }
+}
+
+/** Wave B · I tag di prova della pagina Lavori. */
+object JobsTags {
+  const val HISTORY = "jobs-history"
+  const val FAILED = "jobs-failed"
+}
+
+@Composable
+private fun jobTitle(row: JobRow): String = when {
+  row.redactedPersonal -> stringResource(R.string.recordings_title)
+  row.noteTitle.isNotBlank() -> row.noteTitle
+  else -> stringResource(R.string.jobs_unknown_note)
+}
+
+/**
+ * Wave B · Un lavoro finito su cui c'e' qualcosa da fare: il perche' in parole, e i tasti in vista — «Riprova» dove
+ * serve davvero (la regola di «Riprova tutti»), «Elimina» sempre, e il recupero del testo dal cloud se c'e'.
+ */
+@Composable
+private fun FailedJobCard(
+  row: JobRow,
+  retryLabel: String,
+  deleteLabel: String,
+  onRetry: (() -> Unit)?,
+  onDelete: () -> Unit,
+  onRecover: (() -> Unit)?,
+  onOpen: (() -> Unit)?,
+) {
+  FluidCard(modifier = Modifier.testTag(JobsTags.FAILED)) {
+    FluidListRow(
+      title = jobTitle(row),
+      subtitle = when {
+        row.standing == FailureStanding.UNCERTAIN -> stringResource(R.string.cloud_request_uncertain)
+        else -> row.job.errorCode?.let { jobErrorText(it, row.job.errorMessage, row.job.provider) } ?: jobStateLabel(row.job.state)
+      },
+      eyebrow = sessionDateLabel(row.sessionDate),
+      tone = if (row.job.state == JobState.FAILED) FluidTone.Danger else FluidTone.Neutral,
+      onClick = onOpen,
+    )
+    if (onRecover != null) {
+      FluidButton(
+        text = stringResource(R.string.cloud_recovery_open),
+        onClick = onRecover,
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FluidButton(
+        text = deleteLabel,
+        onClick = onDelete,
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        modifier = Modifier.weight(1f),
+      )
+      if (onRetry != null) {
         FluidButton(
-          text = stringResource(R.string.jobs_clear_finished),
-          onClick = viewModel::clearFinished,
-          style = FluidButtonStyle.Plain,
+          text = retryLabel,
+          onClick = onRetry,
+          style = FluidButtonStyle.Tinted,
           fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.weight(1f),
         )
-        Text(stringResource(R.string.cloud_recovery_clear_detail), style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
   }

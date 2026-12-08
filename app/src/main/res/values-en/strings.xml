@@ -1121,6 +1121,10 @@
     <item quantity="one">%d handwritten page</item>
     <item quantity="other">%d handwritten pages</item>
   </plurals>
+  <plurals name="note_handwriting_show_all">
+    <item quantity="one">Show %d page</item>
+    <item quantity="other">Show all %d pages</item>
+  </plurals>
 
   <!-- Fix recordings: names and days of Samsung Notes recordings -->
   <string name="note_repair">Fix recordings</string>
@@ -1905,4 +1909,78 @@
     <string name="recorder_error_service">Could not start the foreground recording service.</string>
     <string name="recorder_error_save_failed">Could not save the recording.</string>
     <string name="recorder_error_generic">Could not start audio recording.</string>
+
+  <!-- Wave B (Salto visivo 4.0) -->
+  <string name="home_band_eyebrow">Your library</string>
+  <string name="home_band_open_stats">Open statistics</string>
+  <string name="home_stats_title">Statistics</string>
+  <string name="home_stats_notes">Notes</string>
+  <string name="home_stats_recordings">Recordings</string>
+  <string name="home_stats_days">Lesson days</string>
+  <string name="home_resume_progress">%1$s of %2$s</string>
+  <string name="shortcut_record_short">Record</string>
+  <string name="shortcut_record_long">Record a voice note</string>
+  <string name="shortcut_import_short">Import</string>
+  <string name="shortcut_import_long">Import notes and files</string>
+  <string name="shortcut_search_short">Search</string>
+  <string name="shortcut_search_long">Search your notes</string>
+  <string name="jobs_section_attention">Needs attention</string>
+  <string name="more_section_data">Your data</string>
+  <string name="more_row_account">Pampa Account</string>
+  <string name="more_row_export_all">Export everything</string>
+  <string name="more_row_language">Language and vocabulary</string>
+  <string name="more_row_recordings">Recordings and lock</string>
+  <string name="more_row_help">Help and report a problem</string>
+  <string name="more_row_about">Updates and about</string>
+  <string name="more_computer_linked">Linked</string>
+  <string name="more_update_badge">New version</string>
+  <string name="services_computer_linked">Computer linked</string>
+  <string name="services_computer_change">Change</string>
+  <string name="storage_other">Cache and other</string>
+  <string name="storage_donut_description">Space used by the app</string>
+  <string name="storage_donut_empty">Nothing on this device yet</string>
+  <string name="storage_free_all_button">Free up %1$s</string>
+  <string name="storage_free_all_title">Free up to %1$s?</string>
+  <string name="storage_free_all_message">Removes from this device the recordings and originals your home computer already has (they come back when needed) and the exported packages. Notes and transcripts stay.</string>
+  <string name="storage_free_all_confirm">Free up</string>
+  <string name="cloud_cost_gauge_monthly">This month\'s spend</string>
+  <string name="cloud_cost_gauge_daily">Today\'s spend</string>
+  <string name="cloud_cost_gauge_near">Near the limit</string>
+  <string name="session_timing_chip_estimated">Estimated timings</string>
+  <string name="session_timing_chip_details">Details</string>
+  <string name="session_timing_chip_a11y">%1$s. Show details</string>
+  <string name="session_timing_words_estimated">Words light up with timings estimated within each sentence, not measured: they may run slightly early or late.</string>
+  <string name="session_cloud_confirm_title">Transcribe in the cloud?</string>
+  <string name="editor_tool_heading">Heading</string>
+  <string name="editor_tool_bold">Bold</string>
+  <string name="editor_tool_list">Bulleted list</string>
+  <string name="editor_tool_quote">Quote</string>
+  <string name="editor_tool_code">Code</string>
+  <string name="source_tile_more">Actions for %1$s</string>
+  <string name="onboarding_w_title">Welcome to Pampa Notes</string>
+  <string name="onboarding_w_notes_detail">Samsung Notes, PDF, Word and audio. Audio that isn\'t school goes to Recordings.</string>
+  <string name="onboarding_w_capture">Write, scan, sketch</string>
+  <string name="onboarding_w_capture_detail">Notes, page scans and sketches, right in the app</string>
+  <string name="onboarding_w_transcribe_detail">With your home computer or a cloud service</string>
+  <string name="onboarding_account_busy">Linking your account…</string>
+  <string name="onboarding_saving">Saving what you entered…</string>
+  <string name="onboarding_save_failed_title">Not saved</string>
+  <string name="onboarding_save_failed">The phone couldn\'t save what you entered in “Who transcribes” (the key or the computer). Try again, or choose “Later” and do it from Settings.</string>
+  <string name="onboarding_w_provider_message">Recordings become text. Choose who does it: you can change it anytime.</string>
+  <string name="onboarding_choice_computer">Computer</string>
+  <string name="onboarding_choice_cloud">Cloud</string>
+  <string name="onboarding_choice_later">Later</string>
+  <string name="onboarding_choice_later_detail">You can import and write right away; choose who transcribes from More.</string>
+  <string name="onboarding_cloud_key_saved">Key already saved</string>
+  <string name="onboarding_cloud_key_ok">Key verified</string>
+  <string name="onboarding_w_backup_title">Backup, and you\'re set</string>
+  <string name="onboarding_w_backup_message">Pick a folder for backups, Drive works too. You can do it later.</string>
+  <plurals name="jobs_history_count">
+    <item quantity="one">%d job</item>
+    <item quantity="other">%d jobs</item>
+  </plurals>
+  <plurals name="session_parts_disclosure">
+    <item quantity="one">%d recording</item>
+    <item quantity="other">%d recordings</item>
+  </plurals>
 </resources>

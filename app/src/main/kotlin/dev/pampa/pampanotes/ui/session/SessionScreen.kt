@@ -130,7 +130,6 @@ import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
@@ -158,7 +157,9 @@ import androidx.compose.ui.geometry.Rect
 import dev.antigravity.fluidengine.ui.fluid.fluidExpandOrigin
 import dev.pampa.pampanotes.ui.common.ReportSubject
 import dev.pampa.pampanotes.ui.common.asSubject
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.FluidDisclosureGroup
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidDisclosureState
+import androidx.compose.ui.platform.testTag
 import dev.antigravity.fluidengine.ui.fluid.FluidSpokenText
 import dev.antigravity.fluidengine.ui.fluid.FluidSpokenWord
 import dev.pampa.pampanotes.core.transcription.TranscriptParagraphs
@@ -188,6 +189,7 @@ fun SessionRoute(
     return
   }
   val cloudPreflight by viewModel.cloudPreflight.collectAsStateWithLifecycle()
+  val transcribesInCloud by viewModel.transcribesInCloud.collectAsStateWithLifecycle()
   val transcribeChecking by viewModel.transcribeChecking.collectAsStateWithLifecycle()
   val transcribeError by viewModel.transcribeError.collectAsStateWithLifecycle()
   androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
@@ -204,6 +206,8 @@ fun SessionRoute(
   val skipNotice by viewModel.skipNotice.collectAsStateWithLifecycle()
   val searchJump by viewModel.searchJump.collectAsStateWithLifecycle()
   val jumpPending by viewModel.jumpPending.collectAsStateWithLifecycle()
+  // Wave B · L'onda della sessione, solo dai file qui (vedi `SessionViewModel.envelope`).
+  val envelope by viewModel.envelope.collectAsStateWithLifecycle()
   LaunchedEffect(jumpPending) { if (!jumpPending && viewModel.openedWithJump) onJumpUsed() }
 
   SessionScreen(
@@ -226,6 +230,7 @@ fun SessionRoute(
     onTranscribe = { viewModel.transcribe() },
     onTranscribeWith = { viewModel.transcribe(it) },
     cloudPreflight = cloudPreflight,
+    transcribesInCloud = transcribesInCloud,
     transcribeChecking = transcribeChecking,
     transcribeError = transcribeError,
     onCancelJob = viewModel::cancelJob,
@@ -251,6 +256,7 @@ fun SessionRoute(
     skipNotice = skipNotice,
     searchJump = searchJump,
     onSearchJumpApplied = viewModel::searchJumpApplied,
+    envelope = envelope,
   )
 }
 
@@ -276,6 +282,8 @@ private fun SessionScreen(
   /** «Ritrascrivi» con le impostazioni scelte per questa volta sola ([TranscribeOptionsSheet]). */
   onTranscribeWith: (TranscribeOverrides) -> Unit,
   cloudPreflight: dev.pampa.pampanotes.ui.cloudcost.CloudPreflightUiState,
+  /** Wave B · Chi trascrive e' un servizio cloud ([SessionViewModel.transcribesInCloud]); nel dubbio si'. */
+  transcribesInCloud: Boolean = true,
   transcribeChecking: Boolean,
   transcribeError: String?,
   onCancelJob: (String) -> Unit,
@@ -301,6 +309,8 @@ private fun SessionScreen(
   skipNotice: SkipNotice?,
   searchJump: SearchJump?,
   onSearchJumpApplied: () -> Unit,
+  /** Wave B · L'onda della sessione se tutte le registrazioni sono qui; null: il lettore tiene lo scrubber. */
+  envelope: dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope? = null,
 ) {
   val listState = rememberLazyListState()
   // La lezione aspetta il computer e Tailscale e' spento: sotto la scheda del lavoro, «accendilo».
@@ -317,6 +327,10 @@ private fun SessionScreen(
   }
   var choosingTranscribeOptions by remember { mutableStateOf(false) }
   var showingCloudCosts by remember { mutableStateOf(false) }
+  // Wave B · «Trascrivi» nel cloud chiede prima, con la stima dei costi dentro la conferma.
+  var confirmingCloudTranscribe by remember { mutableStateOf(false) }
+  // Wave B · Il chip «Tempi stimati ⓘ» apre le note per esteso.
+  var showingTimingInfo by remember { mutableStateOf(false) }
   var refining by remember { mutableStateOf(false) }
   var showingSleepTimer by remember { mutableStateOf(false) }
   var followRequest by remember { mutableIntStateOf(0) }
@@ -346,6 +360,30 @@ private fun SessionScreen(
   val resources = LocalContext.current.resources
   val runSummary = remember(resources, state.runOfRaw, state.raw, state.segments, state.parts) {
     RunText.sessionLine(resources, state.runOfRaw, state.pace)
+  }
+  // Wave B · Le note tecniche sui tempi (stimati, mancanti, del cloud) in un chip solo, sopra il testo.
+  val timingInfo = remember(active?.kind, cloudRaw, cloud, rawParagraphsShown, state.segments, runSummary) {
+    TranscriptTimingInfo.of(
+      kind = active?.kind,
+      cloudRaw = cloudRaw,
+      cloudReady = cloud != null,
+      cloudMeasured = cloud?.hasMeasured == true,
+      rawParagraphs = rawParagraphsShown,
+      wordsEstimated = state.segments.any { it.wordsEstimated || it.wordsJson == null },
+      untimedSegments = state.segments.any { it.partEndMs <= it.partStartMs },
+      runSummary = runSummary,
+    )
+  }
+  // «Trascrivi»: col computer di casa parte subito; nel cloud chiede prima, con la stima dentro la conferma — anche
+  // quando la stima non e' ancora pronta: la conferma si apre e aspetta lei, col tasto spento.
+  val needsCloudConfirm = transcribeNeedsCloudConfirm(cloudPreflight, transcribesInCloud)
+  val cloudConfirmEnabled = cloudTranscribeEnabled(cloudPreflight, transcribesInCloud)
+  val requestTranscribe: () -> Unit = {
+    if (needsCloudConfirm) {
+      confirmingCloudTranscribe = true
+    } else {
+      onTranscribe()
+    }
   }
   // Quale paragrafo si sta ascoltando: ricerca binaria dell'engine (`FluidTranscript.paragraphAt`),
   // derivata dallo stato della posizione cosi' la pagina ricompone solo al cambio di paragrafo.
@@ -746,6 +784,7 @@ private fun SessionScreen(
           skippingSilence = skipSilence && state.segments.isNotEmpty() && state.segments.all { it.partEndMs > it.partStartMs },
           // I capitoli sono punti sulla pista: l'inizio di ognuno si raggiunge da li'.
           marks = remember(chapters, state.durationMs) { chapterMarks(chapters.map { it.startMs }, state.durationMs) },
+          envelope = envelope,
           modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
@@ -785,67 +824,107 @@ private fun SessionScreen(
       )
     },
   ) {
-    jobItem(state, onCancelJob, onRetryJob = {
-      if (it.type == JobType.REFINE) refining = true
-      else if (FailedJobs.requiresNewRequest(it)) confirmingRetranscribe = true
-      else if (it.errorCode == FailedJobs.NO_SPEECH) onTranscribe()
-      else onRetrySavedJob(it.id)
-    }, onDismissJob = onDismissJob, onRecoverJob = { recoveryJob = it })
-    val waitingForComputer = state.job?.let { JobPhase.parse(it.phase) } == JobPhase.Endpoint
-    if (waitingForComputer) {
-      tailscaleCard?.let { card ->
-        item(key = "tailscale") {
-          TailscaleReminderCard(card, onTurnOn = tailscale::turnOn, onOpen = tailscale::open)
+    // Wave B · Lettura prima: l'ordine delle sezioni sta in [SessionSectionOrder] — la trascrizione subito in cima, le
+    // registrazioni (richiudibili) in fondo. Sopra il testo restano solo le cose su cui si agisce.
+    for (section in SessionSectionOrder) {
+      when (section) {
+        SessionSection.JOB -> {
+          jobItem(state, onCancelJob, onRetryJob = {
+            if (it.type == JobType.REFINE) refining = true
+            else if (FailedJobs.requiresNewRequest(it)) confirmingRetranscribe = true
+            // «Trascrivi lo stesso» su una registrazione muta: la stessa strada di «Trascrivi», stima e budget compresi.
+            else if (it.errorCode == FailedJobs.NO_SPEECH) requestTranscribe()
+            else onRetrySavedJob(it.id)
+          }, onDismissJob = onDismissJob, onRecoverJob = { recoveryJob = it })
+          val waitingForComputer = state.job?.let { JobPhase.parse(it.phase) } == JobPhase.Endpoint
+          if (waitingForComputer) {
+            tailscaleCard?.let { card ->
+              item(key = "tailscale") {
+                TailscaleReminderCard(card, onTurnOn = tailscale::turnOn, onOpen = tailscale::open)
+              }
+            }
+          }
         }
-      }
-    }
-    // «Il testo che arriva a pezzi», sotto la scheda del lavoro finche' il lavoro va (PartialTranscriptBlock.kt).
-    if (state.job != null) partialTranscriptItems(state.partial, onSeek)
-    remoteAudioItem(state, onFetchMissing)
-    partsSection(state, onSeek, onMovePart, onMovePartTo, onSplitAt, onRetranscribe = { confirmingRetranscribe = true }) { confirmingPartDelete = it }
-    if (state.parts.isNotEmpty() && state.job == null && state.elsewhere == null) {
-      item(key = "cloud-preflight") {
-        dev.pampa.pampanotes.ui.cloudcost.CloudPreflightSummary(cloudPreflight)
-        if (transcribeError != null) FluidInlineMessage(message = jobErrorText(transcribeError, null), tone = FluidTone.Danger)
-        if (cloudPreflight.cloudItems.isNotEmpty()) FluidButton(
-          text = stringResource(R.string.cloud_cost_title), onClick = { showingCloudCosts = true },
-          style = FluidButtonStyle.Plain, fillWidth = true, loading = transcribeChecking,
+        // «Il testo che arriva a pezzi», sotto la scheda del lavoro finche' il lavoro va (PartialTranscriptBlock.kt).
+        SessionSection.PARTIAL -> if (state.job != null) partialTranscriptItems(state.partial, onSeek)
+        SessionSection.REMOTE_AUDIO -> remoteAudioItem(state, onFetchMissing)
+        // Una parte tornata senza testo, col tasto per rifarla: e' un avviso su cui si agisce.
+        SessionSection.ACTIONABLE_NOTICES -> untranscribedItem(state, onRetranscribe = { confirmingRetranscribe = true })
+        SessionSection.TRANSCRIPT_HEADER -> transcriptSection(
+          state,
+          requestTranscribe,
+          onShowTranscript,
+          transcribeChecking = transcribeChecking,
+          transcribeError = transcribeError,
+          refinementAvailable = refinementAvailable,
+        ) {
+          onPrepareRefinement()
+          refining = true
+        }
+        SessionSection.TIMING_CHIP -> if (timingInfo.shown && state.activeTranscript != null) {
+          item(key = "timing-chip") { TranscriptTimingChip(info = timingInfo, onOpen = { showingTimingInfo = true }) }
+        }
+        SessionSection.TRANSCRIPT -> transcriptBody(
+          state, paragraphs, activeParagraph, { playback.value.positionMs },
+          onSeek = { ms ->
+            if (aria.isOpen) aria.onPageInteraction()
+            onSeek(ms)
+          },
+          runSummary = runSummary,
+          cloudRaw = cloudRaw,
+          cloud = cloud,
+          cloudSearchReady = cloudSearchReady,
+          cloudHighlights = cloudHighlights,
+          search = search,
+          refinedBlocks = refinedBlocks.takeIf { search.open },
+          chapters = chapters,
+          currentChapter = currentChapter,
+          onOpenChapters = { showingChapters = true },
+          voiceNames = voiceNames,
+          transcriptStrings = transcriptStrings,
+          onParagraphLayout = { index, layout -> paragraphLayouts[index] = layout },
+          onVoiceClick = { voice, origin ->
+            voiceOrigin = origin
+            editingVoice = voice
+          },
         )
+        SessionSection.RECORDINGS -> partsSection(state, onSeek, onMovePart, onMovePartTo, onSplitAt) { confirmingPartDelete = it }
       }
     }
-    transcriptSection(
-      state,
-      onTranscribe,
-      onShowTranscript,
-      transcribeChecking = transcribeChecking,
-      refinementAvailable = refinementAvailable,
-    ) {
-      onPrepareRefinement()
-      refining = true
-    }
-    transcriptBody(
-      state, paragraphs, activeParagraph, { playback.value.positionMs },
-      onSeek = { ms ->
-        if (aria.isOpen) aria.onPageInteraction()
-        onSeek(ms)
-      },
-      runSummary = runSummary,
-      cloudRaw = cloudRaw,
-      cloud = cloud,
-      cloudSearchReady = cloudSearchReady,
-      cloudHighlights = cloudHighlights,
-      search = search,
-      refinedBlocks = refinedBlocks.takeIf { search.open },
-      chapters = chapters,
-      currentChapter = currentChapter,
-      onOpenChapters = { showingChapters = true },
-      voiceNames = voiceNames,
-      transcriptStrings = transcriptStrings,
-      onParagraphLayout = { index, layout -> paragraphLayouts[index] = layout },
-      onVoiceClick = { voice, origin ->
-        voiceOrigin = origin
-        editingVoice = voice
-      },
+  }
+
+  if (showingTimingInfo && timingInfo.shown) {
+    TranscriptTimingAlert(info = timingInfo, onDismiss = { showingTimingInfo = false })
+  }
+
+  // Wave B · La conferma di «Trascrivi» nel cloud, con la stima dentro: niente piu' riquadri fissi sopra la pagina.
+  if (confirmingCloudTranscribe) {
+    FluidAlert(
+      onDismissRequest = { confirmingCloudTranscribe = false },
+      title = stringResource(R.string.session_cloud_confirm_title),
+      message = cloudEstimateText(cloudPreflight),
+      actions = listOf(
+        FluidAlertAction(
+          label = stringResource(R.string.note_transcribe),
+          emphasis = FluidAlertAction.Emphasis.Preferred,
+          // Spento finche' la stima arriva, e quando il budget la blocca.
+          enabled = cloudConfirmEnabled,
+          onClick = {
+            if (cloudConfirmEnabled) {
+              confirmingCloudTranscribe = false
+              onTranscribe()
+            }
+          },
+        ),
+        FluidAlertAction(
+          label = stringResource(R.string.cloud_cost_title),
+          onClick = {
+            confirmingCloudTranscribe = false
+            showingCloudCosts = true
+          },
+        ),
+        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmingCloudTranscribe = false }),
+      ),
     )
   }
 
@@ -918,26 +997,49 @@ private fun SessionScreen(
     FluidAlert(
       onDismissRequest = { confirmingRetranscribe = false },
       title = stringResource(R.string.session_retranscribe_title),
-      message = stringResource(if (state.failedJob?.let { FailedJobs.requiresNewRequest(it) } == true)
-        R.string.cloud_recovery_resend_warning else R.string.session_retranscribe_message),
-      actions = listOf(
-        FluidAlertAction(
-          label = retranscribeLabel,
-          emphasis = FluidAlertAction.Emphasis.Preferred,
-          onClick = {
-            confirmingRetranscribe = false
-            onTranscribe()
-          },
-        ),
-        FluidAlertAction(
-          label = stringResource(R.string.tx_opts_choose),
-          onClick = {
-            confirmingRetranscribe = false
-            choosingTranscribeOptions = true
-          },
-        ),
-        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmingRetranscribe = false }),
-      ),
+      message = listOfNotNull(
+        stringResource(if (state.failedJob?.let { FailedJobs.requiresNewRequest(it) } == true)
+          R.string.cloud_recovery_resend_warning else R.string.session_retranscribe_message),
+        // Wave B · Nel cloud la stima sta dentro la conferma (anche mentre arriva).
+        cloudEstimateText(cloudPreflight).takeIf { needsCloudConfirm },
+      ).joinToString("\n\n"),
+      actions = buildList {
+        add(
+          FluidAlertAction(
+            label = retranscribeLabel,
+            emphasis = FluidAlertAction.Emphasis.Preferred,
+            // Come «Trascrivi» nel cloud: spento finche' la stima arriva e quando il budget la blocca.
+            enabled = cloudConfirmEnabled,
+            onClick = {
+              if (cloudConfirmEnabled) {
+                confirmingRetranscribe = false
+                onTranscribe()
+              }
+            },
+          ),
+        )
+        add(
+          FluidAlertAction(
+            label = stringResource(R.string.tx_opts_choose),
+            onClick = {
+              confirmingRetranscribe = false
+              choosingTranscribeOptions = true
+            },
+          ),
+        )
+        if (needsCloudConfirm) {
+          add(
+            FluidAlertAction(
+              label = stringResource(R.string.cloud_cost_title),
+              onClick = {
+                confirmingRetranscribe = false
+                showingCloudCosts = true
+              },
+            ),
+          )
+        }
+        add(FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmingRetranscribe = false }))
+      },
     )
   }
 
@@ -1163,13 +1265,41 @@ private fun LazyListScope.remoteAudioItem(state: SessionUiState, onFetch: () -> 
   }
 }
 
+/** Wave B · Le sezioni della pagina di una sessione. */
+enum class SessionSection { JOB, PARTIAL, REMOTE_AUDIO, ACTIONABLE_NOTICES, TRANSCRIPT_HEADER, TIMING_CHIP, TRANSCRIPT, RECORDINGS }
+
+/**
+ * Wave B · L'ordine «lettura prima»: il lavoro in corso e cio' su cui si agisce (scaricare, rifare una parte), poi
+ * subito la trascrizione — le schede delle versioni, il chip «Tempi stimati ⓘ», il testo — e solo in fondo le
+ * registrazioni, chiuse in una sezione richiudibile. Prima le registrazioni stavano sopra il testo, e per leggere la
+ * lezione si scorreva oltre l'elenco dei file.
+ */
+val SessionSectionOrder: List<SessionSection> = listOf(
+  SessionSection.JOB,
+  SessionSection.PARTIAL,
+  SessionSection.REMOTE_AUDIO,
+  SessionSection.ACTIONABLE_NOTICES,
+  SessionSection.TRANSCRIPT_HEADER,
+  SessionSection.TIMING_CHIP,
+  SessionSection.TRANSCRIPT,
+  SessionSection.RECORDINGS,
+)
+
+/** Wave B · Il tag della sezione richiudibile delle registrazioni, per i test. */
+const val PARTS_DISCLOSURE_TAG = "session-parts"
+
+/**
+ * Wave B · Le registrazioni della sessione, **sotto la trascrizione** e chiuse in una sezione richiudibile
+ * («3 registrazioni ›»): si leggono come un nastro solo, e servono quando si vuole riordinarle, separarle o toglierne
+ * una (tenendo premuta la riga), non ogni volta che si apre la lezione. Dentro, righe e divisori: nessun secondo
+ * gruppo dentro il vetro della sezione.
+ */
 private fun LazyListScope.partsSection(
   state: SessionUiState,
   onSeek: (Long) -> Unit,
   onMovePart: (String, Int) -> Unit,
   onMovePartTo: (String, String) -> Unit,
   onSplitAt: (String) -> Unit,
-  onRetranscribe: () -> Unit,
   onDeletePart: (String) -> Unit,
 ) {
   if (state.parts.isEmpty()) return
@@ -1180,49 +1310,52 @@ private fun LazyListScope.partsSection(
     val delete = stringResource(R.string.action_delete)
     val moveTo = stringResource(R.string.part_move_to)
     val siblingLabels = state.siblings.associateWith { sessionHeading(it.title, it.date) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(
-        text = pluralStringResource(R.plurals.session_parts, state.parts.size, state.parts.size),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp),
-      )
-      FluidListGroup {
-        var offset = 0L
-        state.parts.forEachIndexed { index, part ->
-          val start = offset
-          offset += part.durationMs
-          if (index > 0) FluidListDivider()
-          FluidListRow(
-            title = part.originalName,
-            subtitle = Formats.duration(part.durationMs),
-            eyebrow = stringResource(R.string.note_part_number, index + 1),
-            // Il tempo a cui comincia nella sessione: e' cosi' che due registrazioni separate si
-            // leggono come un nastro solo.
-            meta = stringResource(R.string.part_starts_at, Formats.timestamp(start)),
-            tone = if (part in state.missingText) FluidTone.Warning else FluidTone.Neutral,
-            onClick = { onSeek(start) },
-            contextActions = {
-              buildList {
-                if (index > 0) add(FluidContextAction(label = up) { onMovePart(part.id, -1) })
-                if (index < state.parts.lastIndex) add(FluidContextAction(label = down) { onMovePart(part.id, 1) })
-                if (index > 0) add(FluidContextAction(label = split) { onSplitAt(part.id) })
-                siblingLabels.forEach { (session, label) ->
-                  add(FluidContextAction(label = "$moveTo $label") { onMovePartTo(part.id, session.id) })
-                }
-                add(FluidContextAction(label = delete, destructive = true) { onDeletePart(part.id) })
+    val disclosure = rememberFluidDisclosureState(initiallyExpanded = false)
+    FluidDisclosureGroup(
+      title = pluralStringResource(R.plurals.session_parts_disclosure, state.parts.size, state.parts.size),
+      state = disclosure,
+      summary = Formats.durationShort(state.parts.sumOf { it.durationMs }),
+      modifier = Modifier.testTag(PARTS_DISCLOSURE_TAG),
+    ) {
+      var offset = 0L
+      state.parts.forEachIndexed { index, part ->
+        val start = offset
+        offset += part.durationMs
+        if (index > 0) FluidListDivider()
+        FluidListRow(
+          title = part.originalName,
+          subtitle = Formats.duration(part.durationMs),
+          eyebrow = stringResource(R.string.note_part_number, index + 1),
+          // Il tempo a cui comincia nella sessione: e' cosi' che due registrazioni separate si
+          // leggono come un nastro solo.
+          meta = stringResource(R.string.part_starts_at, Formats.timestamp(start)),
+          tone = if (part in state.missingText) FluidTone.Warning else FluidTone.Neutral,
+          onClick = { onSeek(start) },
+          contextActions = {
+            buildList {
+              if (index > 0) add(FluidContextAction(label = up) { onMovePart(part.id, -1) })
+              if (index < state.parts.lastIndex) add(FluidContextAction(label = down) { onMovePart(part.id, 1) })
+              if (index > 0) add(FluidContextAction(label = split) { onSplitAt(part.id) })
+              siblingLabels.forEach { (session, label) ->
+                add(FluidContextAction(label = "$moveTo $label") { onMovePartTo(part.id, session.id) })
               }
-            },
-          )
-        }
+              add(FluidContextAction(label = delete, destructive = true) { onDeletePart(part.id) })
+            }
+          },
+        )
       }
     }
   }
+}
 
-  // Tornate vuote e arrivate dopo sono due cose diverse: una registrazione che il servizio ha
-  // riportato senza parole — mentre le altre le avevano — non e' «un pezzo che manca», e l'avviso
-  // giallo la faceva sembrare un errore dell'app. E' una scheda quieta, col tasto per rifarla.
+/**
+ * Le registrazioni tornate senza testo o rimaste senza: un avviso su cui si agisce, quindi sopra la trascrizione.
+ *
+ * Tornate vuote e arrivate dopo sono due cose diverse: una registrazione che il servizio ha riportato senza parole —
+ * mentre le altre le avevano — non e' «un pezzo che manca», e l'avviso giallo la faceva sembrare un errore dell'app.
+ * E' una scheda quieta, col tasto per rifarla.
+ */
+private fun LazyListScope.untranscribedItem(state: SessionUiState, onRetranscribe: () -> Unit) {
   val returnedEmpty = state.returnedEmpty
   val missingText = state.missingText
   if (returnedEmpty.isNotEmpty() || missingText.isNotEmpty()) {
@@ -1267,11 +1400,62 @@ private fun LazyListScope.partsSection(
   }
 }
 
+/**
+ * Wave B · «Trascrivi» (e «Ritrascrivi») passano dalla conferma coi costi? Si' se la stima dice cloud; e anche se la
+ * stima non e' ancora pronta, o non si e' potuta fare, e chi trascrive e' un servizio cloud: prima un tocco veloce
+ * all'apertura della pagina, con la stima ancora in arrivo, partiva senza chiedere niente. Pura.
+ */
+internal fun transcribeNeedsCloudConfirm(
+  preflight: dev.pampa.pampanotes.ui.cloudcost.CloudPreflightUiState,
+  providerIsCloud: Boolean,
+): Boolean = preflight.cloudItems.isNotEmpty() || (providerIsCloud && (preflight.loading || preflight.failed))
+
+/**
+ * Wave B · Il tasto che fa partire la trascrizione dentro la conferma: spento mentre la stima del cloud arriva, e quando
+ * la stima dice che il budget la blocca. Pura.
+ */
+internal fun cloudTranscribeEnabled(
+  preflight: dev.pampa.pampanotes.ui.cloudcost.CloudPreflightUiState,
+  providerIsCloud: Boolean,
+): Boolean = !(providerIsCloud && preflight.loading) && !(preflight.cloudItems.isNotEmpty() && preflight.blocked)
+
+/**
+ * Wave B · La stima del cloud, in una frase da mettere **dentro** la conferma di «Trascrivi»: il modello e i minuti,
+ * la forbice di spesa, quanto resta del budget, e se qualcosa la blocca. Prima stava in un riquadro fisso sopra la
+ * pagina, anche per chi trascrive col computer di casa.
+ */
+@Composable
+internal fun cloudEstimateText(state: dev.pampa.pampanotes.ui.cloudcost.CloudPreflightUiState): String {
+  val lines = mutableListOf<String>()
+  if (state.loading) lines += stringResource(R.string.cloud_cost_loading)
+  if (state.failed) lines += stringResource(R.string.cloud_preflight_unavailable)
+  state.cloudItems.take(3).forEach { item ->
+    val duration = if (item.durationMs > 0) {
+      val mins = ((item.durationMs + 59_999) / 60_000).toInt().coerceAtLeast(1)
+      pluralStringResource(R.plurals.cloud_preflight_duration, mins, item.model, mins)
+    } else {
+      stringResource(R.string.cloud_preflight_unknown_duration, item.model)
+    }
+    val estimate = item.estimate
+    val cost = when {
+      estimate.userEstimated -> stringResource(R.string.cloud_preflight_user_estimate, dev.pampa.pampanotes.ui.cloudcost.usd(estimate.maxUsd))
+      estimate.maxUsd != null -> stringResource(R.string.cloud_preflight_estimate, dev.pampa.pampanotes.ui.cloudcost.usd(estimate.minUsd), dev.pampa.pampanotes.ui.cloudcost.usd(estimate.maxUsd))
+      else -> stringResource(R.string.cloud_preflight_unknown)
+    }
+    lines += "$duration · $cost"
+  }
+  state.availableUsd?.let { lines += "${stringResource(R.string.cloud_cost_available)}: ${dev.pampa.pampanotes.ui.cloudcost.usd(it)}" }
+  state.cloudItems.mapNotNull { it.blockedReason }.distinct().forEach { lines += jobErrorText(it, null) }
+  if (state.batchOverBudget) lines += stringResource(R.string.cloud_error_budget)
+  return lines.joinToString("\n")
+}
+
 private fun LazyListScope.transcriptSection(
   state: SessionUiState,
   onTranscribe: () -> Unit,
   onShowTranscript: (String) -> Unit,
   transcribeChecking: Boolean,
+  transcribeError: String?,
   refinementAvailable: Boolean,
   onRefine: () -> Unit,
 ) {
@@ -1347,6 +1531,11 @@ private fun LazyListScope.transcriptSection(
       }
     }
   }
+  // Il perche' di un «Trascrivi» che non e' partito (budget, prezzo che non si sa): sotto il tasto, non in un
+  // riquadro fisso sopra la pagina.
+  if (transcribeError != null && state.job == null) {
+    item(key = "transcribe-error") { FluidInlineMessage(message = jobErrorText(transcribeError, null), tone = FluidTone.Danger) }
+  }
 }
 
 /**
@@ -1383,15 +1572,8 @@ private fun LazyListScope.transcriptBody(
 ) {
   val active = state.activeTranscript ?: return
 
+  // Wave B · Le note su tempi e allineamento (e la riga del giro) stanno nel chip «Tempi stimati ⓘ» sopra il testo.
   if (cloudRaw) {
-    runSummary?.let { line -> item(key = "run-summary") { FluidSectionFootnote(text = line) } }
-    item(key = "cloud-alignment-evidence") {
-      FluidSectionFootnote(text = stringResource(when {
-        cloud == null -> R.string.alignment_ui_preparing
-        cloud.hasMeasured -> R.string.alignment_ui_model_times
-        else -> R.string.alignment_ui_text_only
-      }))
-    }
     if (cloud != null) {
       itemsIndexed(items = cloud.blocks, key = { index, _ -> "$PARAGRAPH_KEY$index" }) { index, block ->
         CloudTranscriptCard(
@@ -1408,9 +1590,6 @@ private fun LazyListScope.transcriptBody(
   }
 
   if (active.kind != TranscriptKind.RAW || paragraphs.isEmpty()) {
-    if (active.kind == TranscriptKind.RAW && state.segments.any { it.partEndMs <= it.partStartMs }) {
-      item(key = "untimed-transcript") { FluidSectionFootnote(text = stringResource(R.string.session_untimed)) }
-    }
     if (refinedBlocks != null) {
       itemsIndexed(items = refinedBlocks, key = { index, _ -> "$REFINED_BLOCK_KEY$index" }) { index, block ->
         FluidCard {
@@ -1431,17 +1610,6 @@ private fun LazyListScope.transcriptBody(
       }
     }
     return
-  }
-
-  // Com'e' andata la trascrizione e quanto svelto si parla: una riga, sotto le schede e sopra il
-  // testo, dove si guarda una volta e poi si legge. Le parole stimate (anche quando non ci sono affatto:
-  // una trascrizione di prima viene interpolata a schermo) stanno nella stessa riga, non in una nota in piu'.
-  val wordsEstimated = state.segments.any { it.wordsEstimated || it.wordsJson == null }
-  if (runSummary != null || wordsEstimated) {
-    item(key = "run-summary") {
-      val estimatedLabel = stringResource(R.string.session_words_estimated_short)
-      FluidSectionFootnote(text = listOfNotNull(runSummary, estimatedLabel.takeIf { wordsEstimated }).joinToString(" · "))
-    }
   }
 
   // «12 capitoli»: una riga sola sopra il testo, che apre l'elenco (vedi `ChaptersSheet`).

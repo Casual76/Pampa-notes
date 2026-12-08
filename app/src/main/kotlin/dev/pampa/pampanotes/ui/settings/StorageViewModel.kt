@@ -58,6 +58,29 @@ private data class ArchiveQueue(
   val periodicNextAt: Long? = null,
 )
 
+/** Wave B · Le tre fette dello spazio usato, per la ciambella di Archiviazione. */
+data class StorageBreakdown(val audioBytes: Long, val sourceBytes: Long, val otherBytes: Long) {
+  val totalBytes: Long get() = audioBytes + sourceBytes + otherBytes
+}
+
+/**
+ * Wave B · Lo spazio dell'app in tre fette disgiunte: le registrazioni, gli originali (fonti, pagine a mano), e tutto il
+ * resto (il database, i pezzi dei lavori, i pacchetti esportati, gli arrivi delle condivisioni). La somma e' il totale
+ * della riga «Totale». Pura.
+ */
+fun storageBreakdown(usage: StorageUsage, arrivalsBytes: Long): StorageBreakdown = StorageBreakdown(
+  audioBytes = usage.audio.bytes.coerceAtLeast(0L),
+  sourceBytes = usage.sources.bytes.coerceAtLeast(0L),
+  otherBytes = (usage.databaseBytes + usage.jobsBytes + usage.exportsBytes + arrivalsBytes).coerceAtLeast(0L),
+)
+
+/**
+ * Wave B · Quanto «Libera» puo' togliere senza perdere niente: quello che il computer ha gia' (registrazioni e
+ * originali) piu' i pacchetti esportati. Il numero e' un massimo: il computer si riguarda file per file. Pura.
+ */
+fun freeableBytes(usage: StorageUsage): Long =
+  (usage.evictableAudio.bytes + usage.evictableSources.bytes + usage.exportsBytes).coerceAtLeast(0L)
+
 data class StorageUiState(
   val usage: StorageUsage? = null,
   val working: Boolean = false,
@@ -323,6 +346,24 @@ class StorageViewModel @Inject constructor(
       _uiState.update { it.copy(working = true, event = null) }
       val gone = runCatching { storage.evictArchived(sources, audio) }.getOrNull()
       _uiState.update { it.copy(working = false, event = StorageEvent.Evicted(gone?.count ?: 0, gone?.bytes ?: 0L)) }
+      refresh()
+    }
+  }
+
+  /**
+   * Wave B · «Libera X»: in un colpo quello che si puo' togliere senza perdere niente — le registrazioni e gli
+   * originali che il computer di casa ha gia' (con le guardie di [StorageRepository.evictArchived]: il `HEAD` per file,
+   * i lavori in corso, cio' che e' aperto) e i pacchetti esportati nella cache. Dopo la conferma della pagina.
+   */
+  fun freeAll() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(working = true, event = null) }
+      val exportsBytes = _uiState.value.usage?.exportsBytes ?: 0L
+      val gone = runCatching { storage.evictArchived(true, true) }.getOrNull()
+      val cleared = runCatching { storage.clearExports() }.getOrDefault(0)
+      val files = (gone?.count ?: 0) + cleared
+      val bytes = (gone?.bytes ?: 0L) + if (cleared > 0) exportsBytes else 0L
+      _uiState.update { it.copy(working = false, event = StorageEvent.Evicted(files, bytes)) }
       refresh()
     }
   }

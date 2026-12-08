@@ -26,7 +26,11 @@ import dev.pampa.pampanotes.core.transcription.NoteTranscribingElsewhere
 import dev.pampa.pampanotes.core.transcription.TranscribingMarker
 import dev.pampa.pampanotes.work.WorkScheduler
 import dev.pampa.pampanotes.security.RecordingsLockState
+import dev.pampa.pampanotes.ui.common.LocalAudioPart
+import dev.pampa.pampanotes.ui.common.LocalWaveforms
 import dev.pampa.pampanotes.ui.common.NoteBulkActions
+import dev.pampa.pampanotes.core.files.AppFiles
+import dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope
 import dev.pampa.pampanotes.ui.settings.AccountSignIn
 import dev.pampa.pampanotes.ui.settings.PampaAccountSignInException
 import dev.pampa.pampanotes.ui.settings.PampaSignInFailure
@@ -45,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -80,7 +85,18 @@ data class ResumeCard(
   val at: Long,
   /** La materia, per il colore della riga: la mette la home, che ha gia' tutte le cartelle. */
   val folder: FolderEntity? = null,
-)
+  /**
+   * Wave B · Dove starebbero qui i file della sessione, in ordine, con la loro durata: il mini-lettore ne disegna l'onda
+   * se i `.fluidwave` ci sono gia' (vedi [HomeViewModel.resumeWave]). Mai una richiesta di rete per questo.
+   */
+  val audio: List<LocalAudioPart> = emptyList(),
+) {
+  /** Quanto manca alla fine, mai sotto zero. */
+  val remainingMs: Long get() = (durationMs - positionMs).coerceAtLeast(0L)
+
+  /** Dove si e' arrivati, da 0 a 1 (0 se la durata non si sa). */
+  val progress: Float get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
 
 /**
  * I numeri della scheda in cima alla home, contati su **tutto** l'archivio della scuola.
@@ -161,6 +177,42 @@ data class SyncHealth(
   }
 }
 
+/** I pezzi di impostazioni da cui la Home e la pagina Altro ricavano [SyncAttention]. */
+internal fun PampaSettingsStore.observeSyncHealth(): Flow<SyncHealth> = combine(
+  settings,
+  syncForeignOwner,
+  syncOfferDismissed,
+) { s, foreign, dismissed ->
+  SyncHealth(
+    enabled = s.syncEnabled,
+    serverUrl = s.syncServerUrl,
+    hasToken = s.syncHasToken,
+    lastError = s.lastSyncError,
+    lastErrorKind = s.lastSyncErrorKind,
+    foreignAccount = foreign.isNotBlank(),
+    offerDismissed = dismissed,
+  )
+}.distinctUntilChanged()
+
+/**
+ * B4 · «Sincronizza le note con Account Pampa», con un tocco: la stessa strada della pagina Sincronizzazione
+ * ([AccountSignIn.signIn]: sessione, sync acceso, primo giro al worker). L'esito va in [publish]: vuoto se e' andata,
+ * col perche' se no. Un annullamento pulisce e passa oltre. La usano la Home e (Wave B) la pagina Altro.
+ */
+internal suspend fun runSyncOffer(accountSignIn: AccountSignIn, context: Context, publish: (SyncOfferState) -> Unit) {
+  try {
+    accountSignIn.signIn(context, waitForFirstSync = false)
+    publish(SyncOfferState())
+  } catch (cancelled: CancellationException) {
+    publish(SyncOfferState())
+    throw cancelled
+  } catch (error: PampaAccountSignInException) {
+    publish(SyncOfferState(failure = error.failure, detail = error.detail))
+  } catch (error: Exception) {
+    publish(SyncOfferState(detail = error.message ?: error::class.java.simpleName))
+  }
+}
+
 /**
  * B4 · L'offerta della home accende la sincronizzazione con un tocco ([HomeViewModel.enableSync]): mentre
  * lavora lo dice, e se non va la riga stessa dice perche' (senza un secondo giro in Impostazioni).
@@ -186,6 +238,8 @@ data class HomeUiState(
   val resume: ResumeCard? = null,
   val noteCount: Int = 0,
   val folderCount: Int = 0,
+  /** Wave B · Le note di Registrazioni, per il foglio Statistiche (la Home non le mostra altrove). */
+  val recordingCount: Int = 0,
   val stats: HomeStats = HomeStats(),
   val activeJobs: Int = 0,
   val sync: SyncHealth = SyncHealth(),
@@ -212,6 +266,7 @@ class HomeViewModel @Inject constructor(
   private val bulk: NoteBulkActions,
   private val recordingsLock: RecordingsLockState,
   private val accountSignIn: AccountSignIn,
+  private val files: AppFiles,
 ) : ViewModel() {
 
   private val personalLocked: Flow<Boolean> = combine(
@@ -261,6 +316,7 @@ class HomeViewModel @Inject constructor(
             positionMs = last.positionMs,
             durationMs = duration,
             at = last.at,
+            audio = withParts.partsSorted.map { LocalAudioPart(files.audioFile(it.fileName), it.durationMs) },
           )
         }
       }
@@ -296,31 +352,28 @@ class HomeViewModel @Inject constructor(
     )
   }
 
-  private val syncHealth: Flow<SyncHealth> = combine(
-    settingsStore.settings,
-    settingsStore.syncForeignOwner,
-    settingsStore.syncOfferDismissed,
-  ) { s, foreign, dismissed ->
-    SyncHealth(
-      enabled = s.syncEnabled,
-      serverUrl = s.syncServerUrl,
-      hasToken = s.syncHasToken,
-      lastError = s.lastSyncError,
-      lastErrorKind = s.lastSyncErrorKind,
-      foreignAccount = foreign.isNotBlank(),
-      offerDismissed = dismissed,
-    )
-  }.distinctUntilChanged()
+  private val syncHealth: Flow<SyncHealth> = settingsStore.observeSyncHealth()
 
   val uiState: StateFlow<HomeUiState> = combine(
     home,
-    noteDao.observeCountIn(personal = false),
+    combine(noteDao.observeCountIn(personal = false), noteDao.observeCountIn(personal = true)) { school, personal -> school to personal },
     jobs.observeActiveCount(),
     stats,
     syncHealth,
-  ) { home, noteCount, activeJobs, stats, sync ->
-    home.copy(noteCount = noteCount, activeJobs = activeJobs, stats = stats, sync = sync)
+  ) { home, counts, activeJobs, stats, sync ->
+    home.copy(noteCount = counts.first, recordingCount = counts.second, activeJobs = activeJobs, stats = stats, sync = sync)
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+  /**
+   * Wave B · L'onda del mini-lettore «Riprendi»: solo dai `.fluidwave` gia' salvati qui accanto ai file
+   * ([LocalWaveforms.load] senza decodifica). Una lezione che sta solo sul computer di casa non ha onda, e il
+   * mini-lettore mostra la barra dell'avanzamento: nessuno scarica niente per un disegno.
+   */
+  val resumeWave: StateFlow<FluidAudioEnvelope?> = uiState
+    .map { it.resume?.audio.orEmpty() }
+    .distinctUntilChanged()
+    .mapLatest { parts -> LocalWaveforms.load(parts, decode = false, requireAudio = false) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
   /** «Nascondi» sulla riga che propone la sincronizzazione: non torna. */
   fun dismissSyncOffer() {
@@ -339,19 +392,7 @@ class HomeViewModel @Inject constructor(
   fun enableSync(context: Context) {
     if (_syncOffer.value.working || !accountSignIn.available) return
     _syncOffer.value = SyncOfferState(working = true)
-    viewModelScope.launch {
-      try {
-        accountSignIn.signIn(context, waitForFirstSync = false)
-        _syncOffer.value = SyncOfferState()
-      } catch (cancelled: CancellationException) {
-        _syncOffer.value = SyncOfferState()
-        throw cancelled
-      } catch (error: PampaAccountSignInException) {
-        _syncOffer.value = SyncOfferState(failure = error.failure, detail = error.detail)
-      } catch (error: Exception) {
-        _syncOffer.value = SyncOfferState(detail = error.message ?: error::class.java.simpleName)
-      }
-    }
+    viewModelScope.launch { runSyncOffer(accountSignIn, context) { _syncOffer.value = it } }
   }
 
   fun togglePinned(noteId: String, pinned: Boolean) {

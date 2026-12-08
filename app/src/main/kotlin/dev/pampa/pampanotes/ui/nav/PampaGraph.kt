@@ -342,6 +342,9 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
         onSearch = actions::openSearch,
         onScanDocument = { actions.openScan() },
         onOpenSync = { actions.openSettingsSection(SettingsSection.SYNC) },
+        // Wave B · «Registra» dalla Home: come la scorciatoia dell'icona, una nota rapida in Registrazioni
+        // (il registratore lascia scegliere dove salvarla).
+        onRecord = { actions.onRecordVoice(RecordingTarget.QuickPersonal) },
       )
     }
   }
@@ -378,12 +381,10 @@ fun NavGraphBuilder.listDestinations(actions: PampaNavActions, host: NavHostCont
   composable(Routes.MORE) {
     FluidDiagnosticsPage("more")
     TabPage {
+      // Wave B · Altro e' anche l'indice delle impostazioni: ogni riga apre la sua sezione (due livelli, non tre).
       MoreRoute(
-        onOpenSearch = actions::openSearch,
         onOpenJobs = actions::openJobs,
-        onOpenSettings = actions::openSettings,
-        onImport = actions.pickFiles,
-        onOpenAbout = { actions.openSettingsSection(SettingsSection.ABOUT) },
+        onOpenSection = actions::openSettingsSection,
       )
     }
   }

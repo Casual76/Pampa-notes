@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Le scorciatoie dell'icona dell'app (tenendola premuta) e i bersagli di Direct Share.
+  Wave B · Tre scorciatoie statiche: Registra, Importa, Cerca. Aprono MainActivity con un'azione sua
+  (MainViewModel.ACTION_SHORTCUT_*), che la shell trasforma nella pagina giusta.
+  Copia della build di debug: l'applicationId ha il suffisso .debug, e targetPackage deve essere
+  quello vero o il launcher non apre niente. Va tenuta uguale a src/main/res/xml/shortcuts.xml.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:shortcutId="record"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_record"
+    android:shortcutShortLabel="@string/shortcut_record_short"
+    android:shortcutLongLabel="@string/shortcut_record_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_RECORD"
+      android:targetPackage="dev.pampa.pampanotes.debug"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="import"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_import"
+    android:shortcutShortLabel="@string/shortcut_import_short"
+    android:shortcutLongLabel="@string/shortcut_import_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_IMPORT"
+      android:targetPackage="dev.pampa.pampanotes.debug"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="search"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_search"
+    android:shortcutShortLabel="@string/shortcut_search_short"
+    android:shortcutLongLabel="@string/shortcut_search_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_SEARCH"
+      android:targetPackage="dev.pampa.pampanotes.debug"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
+  <share-target android:targetClass="dev.pampa.pampanotes.ui.sharein.ShareInActivity">
+    <data android:mimeType="text/plain" />
+    <data android:mimeType="text/markdown" />
+    <data android:mimeType="text/x-markdown" />
+    <data android:mimeType="application/pdf" />
+    <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+    <data android:mimeType="application/msword" />
+    <data android:mimeType="image/*" />
+    <data android:mimeType="audio/*" />
+    <data android:mimeType="video/mp4" />
+    <data android:mimeType="application/zip" />
+    <data android:mimeType="application/x-zip-compressed" />
+    <data android:mimeType="application/octet-stream" />
+    <data android:mimeType="application/vnd.pampa.notes" />
+    <data android:mimeType="application/sdoc" />
+    <data android:mimeType="application/sdocx" />
+    <category android:name="dev.pampa.pampanotes.SHARE_TARGET" />
+  </share-target>
+</shortcuts>

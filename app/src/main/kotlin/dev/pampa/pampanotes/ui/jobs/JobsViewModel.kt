@@ -41,7 +41,26 @@ data class JobRow(
 
   /** Una registrazione senza parole: non un guasto, e niente rosso (vedi `FailedJobs.NO_SPEECH`). */
   val silent: Boolean get() = standing == FailureStanding.NO_SPEECH
+
+  /** Wave B · C'e' qualcosa da fare: riprovarlo, capire com'e' andata, o recuperare il testo. */
+  val actionable: Boolean
+    get() = recoveryAvailable || isActionableFailure(job, standing)
 }
+
+/**
+ * Wave B · Un fallimento su cui c'e' qualcosa da fare: da riprovare, o dall'esito incerto. Superati, registrazioni mute
+ * e lavori di una sessione che non c'e' piu' stanno nella cronologia, e non accendono niente di rosso. Pura.
+ */
+fun isActionableFailure(job: JobEntity, standing: FailureStanding?): Boolean =
+  job.state == dev.pampa.pampanotes.core.db.JobState.FAILED &&
+    (standing == FailureStanding.RETRYABLE || standing == FailureStanding.UNCERTAIN)
+
+/**
+ * Wave B · Quanti falliti mostra in vista la pagina Lavori ([JobsUiState.actionable], senza i recuperi del cloud, che non
+ * sono fallimenti): e' il numero del segno rosso su «Lavori» in Altro, che prima contava anche quelli in cronologia. Pura.
+ */
+fun actionableFailureCount(jobs: List<JobEntity>, standings: Map<String, FailureStanding>): Int =
+  jobs.count { isActionableFailure(it, standings[it.id]) }
 
 data class JobsUiState(
   val active: List<JobRow> = emptyList(),
@@ -53,6 +72,15 @@ data class JobsUiState(
 
   /** Quelli che «Riprova tutti» rimanderebbe davvero (vedi `FailedJobs`). */
   val retryable: Int get() = finished.count { it.standing == FailureStanding.RETRYABLE }
+
+  /**
+   * Wave B · I lavori finiti su cui c'e' qualcosa da fare: un fallimento da riprovare (o dall'esito incerto), o un
+   * testo arrivato dal cloud da recuperare. Stanno in vista, ognuno coi suoi tasti; il resto e' [history].
+   */
+  val actionable: List<JobRow> get() = finished.filter { it.actionable }
+
+  /** Wave B · La cronologia: completati, annullati, superati, registrazioni mute. Si legge se si vuole, chiusa. */
+  val history: List<JobRow> get() = finished.filterNot { it.actionable }
 }
 
 @HiltViewModel

@@ -1,5 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Le scorciatoie dell'icona dell'app (tenendola premuta) e i bersagli di Direct Share.
+  Wave B · Tre scorciatoie statiche: Registra, Importa, Cerca. Aprono MainActivity con un'azione sua
+  (MainViewModel.ACTION_SHORTCUT_*), che la shell trasforma nella pagina giusta.
+-->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:shortcutId="record"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_record"
+    android:shortcutShortLabel="@string/shortcut_record_short"
+    android:shortcutLongLabel="@string/shortcut_record_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_RECORD"
+      android:targetPackage="dev.pampa.pampanotes"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="import"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_import"
+    android:shortcutShortLabel="@string/shortcut_import_short"
+    android:shortcutLongLabel="@string/shortcut_import_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_IMPORT"
+      android:targetPackage="dev.pampa.pampanotes"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="search"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_search"
+    android:shortcutShortLabel="@string/shortcut_search_short"
+    android:shortcutLongLabel="@string/shortcut_search_long">
+    <intent
+      android:action="dev.pampa.pampanotes.action.SHORTCUT_SEARCH"
+      android:targetPackage="dev.pampa.pampanotes"
+      android:targetClass="dev.pampa.pampanotes.MainActivity" />
+  </shortcut>
   <share-target android:targetClass="dev.pampa.pampanotes.ui.sharein.ShareInActivity">
     <data android:mimeType="text/plain" />
     <data android:mimeType="text/markdown" />

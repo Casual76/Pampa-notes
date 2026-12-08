@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,6 +40,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope
+import dev.antigravity.fluidengine.ui.fluid.FluidAudioWaveform
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsule
@@ -84,6 +88,12 @@ fun PlayerBar(
   skippingSilence: Boolean = false,
   /** Dove cominciano i capitoli, in millisecondi dall'inizio: punti sulla pista (vedi [chapterMarks]). */
   marks: List<Long> = emptyList(),
+  /**
+   * Wave B · L'onda della sessione, se tutte le registrazioni sono qui ([dev.pampa.pampanotes.ui.common.LocalWaveforms]):
+   * al posto dello scrubber, l'onda da scorrere dell'engine (`FluidAudioWaveform`), in una capsula di vetro perche' si
+   * legga sopra il testo. Null (una parte sul computer di casa, onda non ancora pronta): lo scrubber di sempre.
+   */
+  envelope: FluidAudioEnvelope? = null,
 ) {
   val resources = LocalContext.current.resources
   // «1:05 di 3:20» nella lingua dell'app: quello dell'engine e' scritto in italiano.
@@ -103,7 +113,35 @@ fun PlayerBar(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
-    Row(
+    if (envelope != null && state.durationMs > 0) {
+      val waveSpoken = remember(resources) {
+        { position: Long, duration: Long ->
+          resources.getString(R.string.player_scrubber_spoken, Formats.timestamp(position), Formats.timestamp(duration))
+        }
+      }
+      // La capsula alta quanto la riga dello scrubber: il lettore non cambia misura (vedi [PlayerBarHeight]).
+      FluidFloatingCapsule(
+        backdrop = backdrop,
+        fillWidth = true,
+        minHeight = MinTouchTarget,
+        contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
+        modifier = Modifier.testTag(PLAYER_WAVEFORM_TAG),
+      ) {
+        FluidAudioWaveform(
+          envelope = envelope,
+          position = { state.positionMs },
+          onSeek = onSeek,
+          durationMillis = state.durationMs,
+          modifier = Modifier.weight(1f),
+          contentDescription = stringResource(R.string.player_scrubber),
+          valueDescription = waveSpoken,
+          keyStepMillis = SessionPlayer.SKIP_MS,
+          stepBackLabel = stringResource(R.string.player_back),
+          stepForwardLabel = stringResource(R.string.player_forward),
+        )
+        EndTime(positionMs = state.positionMs, durationMs = state.durationMs)
+      }
+    } else Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -170,6 +208,9 @@ fun chapterMarks(startsMs: List<Long>, durationMs: Long): List<Long> {
   val marks = startsMs.filter { it in 1 until durationMs }.distinct()
   return if (marks.size <= MAX_CHAPTER_MARKS) marks else emptyList()
 }
+
+/** Wave B · Il tag dell'onda del lettore, per i test. */
+const val PLAYER_WAVEFORM_TAG = "player-waveform"
 
 /** Oltre questo numero di capitoli la pista non li disegna. */
 const val MAX_CHAPTER_MARKS = 40

@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
@@ -8,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -18,11 +22,14 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidChartEntry
+import dev.antigravity.fluidengine.ui.fluid.FluidDonutChart
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
+import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -70,6 +77,8 @@ fun StorageSectionRoute(
   val usage = state.usage
   // Cosa si sta per togliere dal dispositivo: "sources" o "audio". Null: nessuna domanda aperta.
   var confirmEvict by remember { mutableStateOf<String?>(null) }
+  // Wave B · «Libera X»: la conferma del tasto unico in cima.
+  var confirmFreeAll by remember { mutableStateOf(false) }
   // «Solo sul computer»: l'elenco aperto, e la regola che si sta per togliere.
   val computerOnly: ComputerOnlyViewModel = hiltViewModel()
   val computerOnlySummary by computerOnly.summary.collectAsStateWithLifecycle()
@@ -85,6 +94,8 @@ fun StorageSectionRoute(
     onBack = onBack,
     ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
   ) {
+    // Wave B · In cima la ciambella dello spazio usato e un tasto solo, chiaro, per liberarne.
+    overviewSection(state, onFree = { confirmFreeAll = true })
     whereSection(state)
     toComputerSection(state, viewModel, onOpenServices)
     toHereSection(state, viewModel)
@@ -143,6 +154,26 @@ fun StorageSectionRoute(
     }
 
     item { FluidSectionFootnote(text = stringResource(R.string.storage_footnote)) }
+  }
+
+  if (confirmFreeAll) {
+    val freeable = state.usage?.let(::freeableBytes) ?: 0L
+    FluidAlert(
+      onDismissRequest = { confirmFreeAll = false },
+      title = stringResource(R.string.storage_free_all_title, Formats.bytes(freeable)),
+      message = stringResource(R.string.storage_free_all_message),
+      actions = listOf(
+        FluidAlertAction(
+          label = stringResource(R.string.storage_free_all_confirm),
+          emphasis = FluidAlertAction.Emphasis.Preferred,
+          onClick = {
+            confirmFreeAll = false
+            viewModel.freeAll()
+          },
+        ),
+        FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { confirmFreeAll = false }),
+      ),
+    )
   }
 
   keepingHere?.let { rule ->
@@ -696,6 +727,64 @@ private fun LazyListScope.reviewCopiesSection(
  * secondo, una lezione da un'ora senza il computer non si ascolta. Il tasto dice quanti file e
  * quanti byte: chi tocca deve sapere cosa sta per togliere prima della conferma, non dopo.
  */
+/** Wave B · I tag di prova di Archiviazione. */
+object StorageTags {
+  const val DONUT = "storage-donut"
+  const val FREE = "storage-free"
+}
+
+/**
+ * Wave B · Lo spazio in un colpo d'occhio: la ciambella dell'engine (`FluidDonutChart`) con le tre fette vere —
+ * registrazioni, originali, il resto — e il totale nel foro; sotto, **un solo tasto** «Libera X», quando c'e' qualcosa
+ * da togliere senza perdere niente ([freeableBytes]). Le pulizie una per una restano piu' sotto, come prima.
+ */
+private fun LazyListScope.overviewSection(state: StorageUiState, onFree: () -> Unit) {
+  if (state.usage == null) return
+  item(key = "overview") { StorageOverview(state = state, onFree = onFree) }
+}
+
+@Composable
+internal fun StorageOverview(state: StorageUiState, onFree: () -> Unit) {
+  val usage = state.usage ?: return
+  val breakdown = storageBreakdown(usage, state.arrivalsBytes)
+  val audioLabel = stringResource(R.string.storage_audio)
+  val sourcesLabel = stringResource(R.string.storage_sources)
+  val otherLabel = stringResource(R.string.storage_other)
+  val entries = listOf(
+    FluidChartEntry(audioLabel, breakdown.audioBytes.toFloat()),
+    FluidChartEntry(sourcesLabel, breakdown.sourceBytes.toFloat()),
+    FluidChartEntry(otherLabel, breakdown.otherBytes.toFloat()),
+  )
+  val freeable = freeableBytes(usage)
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    FluidCard {
+      FluidDonutChart(
+        entries = entries,
+        centerValue = Formats.bytes(breakdown.totalBytes),
+        centerLabel = stringResource(R.string.storage_total),
+        // I valori sono byte: la legenda li scrive come pesi, non come numeri nudi.
+        valueText = { slice -> Formats.bytes(slice.value.toLong()) },
+        // Le fette sono sempre tre e a volte piccole: nessuna sparisce in «Altro».
+        groupBelow = 0f,
+        contentDescription = stringResource(R.string.storage_donut_description),
+        emptyText = stringResource(R.string.storage_donut_empty),
+        modifier = Modifier.fillMaxWidth().testTag(StorageTags.DONUT),
+      )
+    }
+    if (freeable > 0L) {
+      FluidButton(
+        text = stringResource(R.string.storage_free_all_button, Formats.bytes(freeable)),
+        onClick = onFree,
+        enabled = !state.working,
+        loading = state.working,
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+        modifier = Modifier.fillMaxWidth().testTag(StorageTags.FREE),
+      )
+    }
+  }
+}
+
 private fun LazyListScope.spaceSection(
   state: StorageUiState,
   viewModel: StorageViewModel,

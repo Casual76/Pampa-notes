@@ -7,12 +7,25 @@ import dev.pampa.pampanotes.security.LocalRecordingsLock
 import dev.pampa.pampanotes.security.LockSafePampaAccountRow
 import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
 import dev.pampa.pampanotes.security.rememberShareSheetLockGuard
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
@@ -35,8 +49,10 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.FluidSelect
-import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
+import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
+import dev.antigravity.fluidengine.ui.fluid.FluidWelcomeContent
+import dev.antigravity.fluidengine.ui.fluid.FluidWelcomeFeature
+import dev.antigravity.fluidengine.ui.fluid.FluidWelcomePage
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
@@ -44,6 +60,9 @@ import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.Computer
 import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.DocumentScanner
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.Save
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
 import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
@@ -56,8 +75,6 @@ import dev.pampa.pampanotes.ui.common.RowIcon
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
 import dev.pampa.pampanotes.ui.settings.CheckState
-import dev.pampa.pampanotes.ui.settings.openRouterSettings
-import dev.pampa.pampanotes.ui.settings.mistralSettings
 import dev.pampa.pampanotes.ui.settings.ServicesUiState
 import dev.pampa.pampanotes.ui.settings.SettingsViewModel
 import dev.pampa.pampanotes.ui.settings.installCompanionContent
@@ -68,20 +85,50 @@ import dev.pampa.pampanotes.ui.settings.companionShareItem
 import dev.pampa.pampanotes.ui.settings.pampaAuthErrorText
 import dev.pampa.pampanotes.ui.common.jobErrorText
 
+/** Wave B · Le pagine del primo avvio, nell'ordine. L'account sta nella prima: quello che porta cambia le pagine dopo. */
+enum class OnboardingPage { WELCOME, PROVIDER, BACKUP }
+
+/** Le pagine: tre, sempre. Senza Account Pampa la prima e' solo il benvenuto. Pura. */
+fun onboardingPages(): List<OnboardingPage> = OnboardingPage.entries.toList()
+
+/** Wave B · La scelta chiara di «Chi trascrive»: il computer di casa, un servizio cloud con la tua chiave, o dopo. */
+enum class TranscriberChoice { COMPUTER, CLOUD, LATER }
+
+/**
+ * La scelta che la pagina mostra all'apertura, da quello che c'e' gia': il computer scelto (o arrivato dall'account),
+ * un servizio cloud con la sua chiave, altrimenti «Dopo». Pura.
+ */
+fun transcriberChoiceOf(provider: TranscriptionProviderId, hasEndpoint: Boolean, hasCloudKey: Boolean): TranscriberChoice = when {
+  provider == TranscriptionProviderId.CUSTOM || (hasEndpoint && !hasCloudKey) -> TranscriberChoice.COMPUTER
+  hasCloudKey -> TranscriberChoice.CLOUD
+  else -> TranscriberChoice.LATER
+}
+
+/** I tag di prova del primo avvio. */
+object OnboardingTags {
+  const val ROOT = "onboarding"
+  const val ACCOUNT = "onboarding-account"
+  const val CHOICE = "onboarding-choice"
+  const val BACKUP = "onboarding-backup"
+  const val INSTALL = "onboarding-install"
+  const val SAVE_FAILED = "onboarding-save-failed"
+}
+
 /**
  * Il primo avvio.
  *
- * Quattro passi, e nessuno e' obbligatorio tranne leggerli: si puo' arrivare in fondo senza
- * configurare niente, perche' un avvio che non lascia entrare finche' non gli si da' una chiave
- * API e' un avvio che si chiude. Quello che chiede lo chiede pero' **adesso**, che e' l'unico
- * momento in cui qualcuno e' disposto a scrivere l'indirizzo di un server.
+ * Wave B (4.0) · Tre pagine del benvenuto dell'engine (`FluidWelcomeContent`), da sfogliare col dito e col tasto fermo
+ * in basso: **Benvenuto** (cosa fa l'app, e l'Account Pampa in un tocco se lo Store e' collegato), **Chi trascrive** (il
+ * computer di casa, un servizio cloud, o dopo) e **Backup e pronti**. Nessuna e' obbligatoria: si puo' arrivare in fondo
+ * senza configurare niente, perche' un avvio che non lascia entrare finche' non gli si da' una chiave e' un avvio che si
+ * chiude. Unica attesa: mentre l'accesso all'account lavora il tasto aspetta, o si arriverebbe a «Chi trascrive» un
+ * attimo prima che il computer dell'account ci arrivi.
  *
- * Non insegna l'interfaccia: dice cosa fa l'app, da dove arrivano gli appunti, chi li trascrive e
- * dove finisce il backup. Un tutorial dei gesti si dimentica prima di essere finito.
- *
- * Con l'accesso Google compilato c'e' un passo in piu', subito dopo il benvenuto: chi ha gia'
- * usato l'app entra con l'account, e i passi dopo trovano gia' scritto quello che l'account sa —
- * il computer di casa per primo.
+ * I campi del computer e le chiavi si salvano anche andando avanti, non solo con «Prova»: lasciando la pagina (col tasto
+ * o col dito) quello che c'e' scritto vale gia' come un «si', questo». Si salva **solo quello della scelta mostrata**
+ * ([onboardingDrafts]: con «Servizio cloud» la chiave del servizio scelto, mai quella di un altro), un salvataggio alla
+ * volta, e l'ultimo tasto chiude il benvenuto **solo a salvataggio riuscito**: se il Keystore non risponde, il benvenuto
+ * resta aperto e lo dice, invece di chiudersi perdendo la chiave in silenzio.
  */
 @Composable
 fun OnboardingRoute(
@@ -89,12 +136,6 @@ fun OnboardingRoute(
   viewModel: SettingsViewModel = hiltViewModel(),
   onboarding: OnboardingViewModel = hiltViewModel(),
 ) {
-  // Il passo dell'account c'e' solo se questa build sa entrare con Google: senza client ID non
-  // c'e' niente da proporre, e un passo che dice «non disponibile» e' un passo in piu' e basta.
-  val steps = remember { OnboardingStep.entries.filter { it != OnboardingStep.ACCOUNT || onboarding.accountAvailable } }
-  // Salvabile: una rotazione a meta' del primo avvio non deve rimandare al benvenuto.
-  var index by rememberSaveable { mutableIntStateOf(0) }
-  val step = steps[index.coerceIn(0, steps.lastIndex)]
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val services by viewModel.services.collectAsStateWithLifecycle()
   val account by onboarding.account.collectAsStateWithLifecycle()
@@ -104,63 +145,80 @@ fun OnboardingRoute(
     if (services.openRouterKeyPresent) viewModel.loadOpenRouterModels()
   }
 
-  var groqKey by remember { mutableStateOf("") }
-  var openRouterKey by remember { mutableStateOf("") }
-  var mistralKey by remember { mutableStateOf("") }
-  // Gli indirizzi sopravvivono a una rotazione: riscriverli a meta' primo avvio e' il modo di farli
-  // saltare. Il codice e la chiave di Groq invece no — lo stato salvato finisce su disco, in chiaro,
-  // e un segreto non ci va: al massimo si riscrive.
+  // Le chiavi non sopravvivono a una rotazione: lo stato salvato finisce su disco, in chiaro, e un segreto non ci va.
+  // Una bozza per servizio: la chiave scritta per OpenRouter resta di OpenRouter anche passando a Groq.
+  val cloudKeys = remember { mutableStateMapOf<TranscriptionProviderId, String>() }
+  // Gli indirizzi si': riscriverli a meta' primo avvio e' il modo di farli saltare.
   var endpointUrl by rememberSaveable(settings.endpointUrl) { mutableStateOf(settings.endpointUrl) }
   var endpointRemoteUrl by rememberSaveable(settings.endpointRemoteUrl) { mutableStateOf(settings.endpointRemoteUrl) }
   var endpointToken by remember { mutableStateOf("") }
-  // Il computer arrivato dall'account si mostra come una riga; «Cambia» riapre i campi.
+  // Il computer arrivato dall'account (o gia' collegato) si mostra come una riga; «Cambia» riapre i campi.
   var editingEndpoint by rememberSaveable { mutableStateOf(false) }
-  val endpointFromAccount = settings.endpointFromAccount && settings.hasEndpoint && !editingEndpoint
+  val endpointLinked = settings.hasEndpoint && !editingEndpoint
+  val hasCloudKey = services.groqKeyPresent || services.openRouterKeyPresent || services.mistralKeyPresent
+  var choice by rememberSaveable { mutableStateOf<TranscriberChoice?>(null) }
+  val shownChoice = choice ?: transcriberChoiceOf(settings.preferredProvider, settings.hasEndpoint, hasCloudKey)
+  // Il servizio cloud toccato qui vale subito, anche prima che le preferenze lo riportino: la bozza della chiave va con
+  // il servizio che si vede.
+  var cloudPick by rememberSaveable { mutableStateOf<TranscriptionProviderId?>(null) }
+  val cloudProvider = cloudPick
+    ?: settings.preferredProvider.takeIf { it in CloudTranscribers }
+    ?: TranscriptionProviderId.GROQ
+  // Il servizio di prima, passando al computer: «Dopo» senza un computer ci torna ([providerForChoice]).
+  var beforeComputer by rememberSaveable { mutableStateOf<TranscriptionProviderId?>(null) }
 
-  var savingStep by remember { mutableStateOf(false) }
-
-  // Quello che e' scritto nei campi vale anche senza «Prova»: andare avanti e' gia' un «si', questo».
-  // Aspetta il salvataggio atomico dell'endpoint prima di svuotare la bozza o cambiare passo, cosi'
-  // un errore del portachiavi resta visibile qui senza perdere il codice scritto.
-  val leaveStepAndThen: (() -> Unit) -> Unit = { proceed ->
-    val saveOtherKeys = {
-      if (step == OnboardingStep.PROVIDER && mistralKey.isNotBlank()) {
-        viewModel.saveMistralKey(mistralKey)
-        mistralKey = ""
+  // Quello che e' scritto nei campi vale anche senza «Prova» (vedi l'intestazione): si salva lasciando la pagina e alla
+  // fine, un salvataggio alla volta, e la fine aspetta il suo esito.
+  var savingDrafts by remember { mutableStateOf(false) }
+  var finishing by remember { mutableStateOf(false) }
+  var finished by remember { mutableStateOf(false) }
+  var draftsFailed by remember { mutableStateOf(false) }
+  val currentOnDone by rememberUpdatedState(onDone)
+  val drafts = rememberUpdatedState(
+    onboardingDrafts(
+      choice = shownChoice,
+      endpointLinked = endpointLinked,
+      endpointUrl = endpointUrl,
+      endpointRemoteUrl = endpointRemoteUrl,
+      endpointToken = endpointToken,
+      savedEndpointUrl = settings.endpointUrl,
+      savedEndpointRemoteUrl = settings.endpointRemoteUrl,
+      cloudProvider = cloudProvider,
+      cloudKeys = cloudKeys.toMap(),
+    ),
+  )
+  val persistDrafts: () -> Unit = persist@{
+    // Chiuso (o un salvataggio gia' in volo, che a fine corsa chiude lui se si sta finendo): niente.
+    if (finished || savingDrafts) return@persist
+    val pending = drafts.value
+    if (pending.isEmpty) {
+      if (finishing) {
+        finished = true
+        currentOnDone()
       }
-      if (step == OnboardingStep.PROVIDER && openRouterKey.isNotBlank()) {
-        viewModel.saveOpenRouterKey(openRouterKey)
-        openRouterKey = ""
-      }
-      // Anche la chiave di Groq: incollata e lasciata li', andava persa, e la prima lezione falliva.
-      if (step == OnboardingStep.PROVIDER && groqKey.isNotBlank()) {
-        viewModel.saveGroqKey(groqKey)
-        groqKey = ""
-      }
+      return@persist
     }
-    if (step == OnboardingStep.PROVIDER && settings.preferredProvider == TranscriptionProviderId.CUSTOM && !endpointFromAccount &&
-      (endpointUrl != settings.endpointUrl || endpointRemoteUrl != settings.endpointRemoteUrl || endpointToken.isNotBlank())
-    ) {
-      val submittedUrl = endpointUrl
-      val submittedRemoteUrl = endpointRemoteUrl
-      val submittedToken = endpointToken
-      savingStep = true
-      viewModel.saveEndpoint(submittedUrl, submittedRemoteUrl, submittedToken) { saved ->
-        savingStep = false
-        val draftUnchanged = endpointUrl == submittedUrl &&
-          endpointRemoteUrl == submittedRemoteUrl &&
-          endpointToken == submittedToken
-        if (saved && draftUnchanged) {
-          endpointToken = ""
-          saveOtherKeys()
-          proceed()
+    savingDrafts = true
+    draftsFailed = false
+    viewModel.saveOnboardingDrafts(pending) { saved ->
+      savingDrafts = false
+      if (saved) {
+        // Salvati: i segreti non restano in memoria, e non si salvano una seconda volta.
+        pending.cloudKey?.let { draft -> if (cloudKeys[draft.provider] == draft.key) cloudKeys.remove(draft.provider) }
+        pending.endpoint?.let { draft -> if (endpointToken == draft.token) endpointToken = "" }
+        if (finishing) {
+          finished = true
+          currentOnDone()
         }
+      } else {
+        // Il benvenuto resta aperto, con l'errore: i campi sono ancora li', e «Inizia» riprova.
+        finishing = false
+        draftsFailed = true
       }
-    } else {
-      saveOtherKeys()
-      proceed()
     }
   }
+  // La pagina che si chiude chiama sempre l'ultima versione (le scelte cambiano mentre la pagina e' aperta).
+  val currentPersistDrafts = rememberUpdatedState(persistDrafts)
 
   val appLock = LocalFluidAppLock.current
   val recordingsLock = LocalRecordingsLock.current
@@ -177,7 +235,7 @@ fun OnboardingRoute(
   }
 
   // «Installa sul tuo computer», aperta da «Chi trascrive»: la stessa pagina delle impostazioni, qui
-  // sopra al passo invece che in una rotta, perche' il primo avvio non ha navigazione.
+  // sopra al benvenuto invece che in una rotta, perche' il primo avvio non ha navigazione.
   var showInstall by rememberSaveable { mutableStateOf(false) }
   var installSearched by remember { mutableStateOf(false) }
   var sharingCompanion by rememberSaveable(stateSaver = FluidShareItem.Saver) { mutableStateOf<FluidShareItem?>(null) }
@@ -187,151 +245,216 @@ fun OnboardingRoute(
     onShared = shareLockGuard::onOutcome,
     onDismissRequest = { sharingCompanion = null },
   )
-  if (showInstall) {
-    FluidBackHandler { showInstall = false }
-    FluidScreen(
-      title = stringResource(R.string.install_title),
-      onBack = { showInstall = false },
-      ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
-    ) {
-      installCompanionContent(
-        settings = settings,
-        check = if (installSearched) services.endpointCheck else CheckState.Idle,
-        onShare = { sharingCompanion = companionShareItem(context) },
-        onOpen = {
-          openCompanionLink(
-            context = context,
-            appLock = appLock,
-            recordingsLock = recordingsLock,
-            onNoBrowser = { sharingCompanion = companionShareItem(context) },
+
+  val welcomeFeatures = listOf(
+    FluidWelcomeFeature(FluidIcons.Download, stringResource(R.string.onboarding_step_import), stringResource(R.string.onboarding_w_notes_detail)),
+    FluidWelcomeFeature(FluidIcons.DocumentScanner, stringResource(R.string.onboarding_w_capture), stringResource(R.string.onboarding_w_capture_detail)),
+    FluidWelcomeFeature(FluidIcons.GraphicEq, stringResource(R.string.onboarding_step_transcribe), stringResource(R.string.onboarding_w_transcribe_detail)),
+    // Aria e' l'assistente: risponde sulle note in sola lettura (PampAI e' solo l'app che la ospita).
+    FluidWelcomeFeature(FluidIcons.AutoAwesome, stringResource(R.string.onboarding_step_aria), stringResource(R.string.onboarding_step_aria_detail)),
+    FluidWelcomeFeature(FluidIcons.CloudUpload, stringResource(R.string.onboarding_step_export), stringResource(R.string.onboarding_step_export_detail)),
+  )
+  val accountBusyReason = stringResource(R.string.onboarding_account_busy)
+  val savingReason = stringResource(R.string.onboarding_saving)
+  val pages = onboardingPages().map { page ->
+    when (page) {
+      OnboardingPage.WELCOME -> FluidWelcomePage(
+        title = stringResource(R.string.onboarding_w_title),
+        features = welcomeFeatures,
+        content = if (onboarding.accountAvailable) {
+          {
+            AccountSection(
+              account = settings.syncAccount,
+              pampaSignedIn = pampaAccountState is AccountState.SignedIn,
+              state = account,
+              computer = settings.endpointName.ifBlank { settings.endpointUrl.ifBlank { settings.endpointRemoteUrl } }
+                .takeIf { settings.endpointFromAccount && settings.hasEndpoint },
+              onSignIn = { onboarding.signIn(context) },
+            )
+          }
+        } else {
+          null
+        },
+        // Mentre l'accesso lavora si aspetta (vedi l'intestazione).
+        canContinue = { !account.busy },
+        blockedReason = accountBusyReason,
+      )
+      OnboardingPage.PROVIDER -> FluidWelcomePage(
+        title = stringResource(R.string.onboarding_provider_title),
+        icon = FluidIcons.Mic,
+        message = stringResource(R.string.onboarding_w_provider_message),
+        content = {
+          // Lasciando la pagina (col tasto o col dito) i campi scritti valgono come un «si'». «Installa sul tuo
+          // computer» non la lascia: si apre sopra, e il benvenuto sotto resta montato.
+          DisposableEffect(Unit) { onDispose { currentPersistDrafts.value() } }
+          if (draftsFailed) DraftsFailedMessage()
+          ProviderSection(
+            choice = shownChoice,
+            onChoice = { picked ->
+              choice = picked
+              val current = settings.preferredProvider
+              if (picked == TranscriberChoice.COMPUTER && current != TranscriptionProviderId.CUSTOM) beforeComputer = current
+              providerForChoice(picked, current, settings.hasEndpoint, cloudPick ?: beforeComputer)
+                ?.let(viewModel::setPreferredProvider)
+            },
+            cloudProvider = cloudProvider,
+            onCloudProvider = { picked ->
+              cloudPick = picked
+              viewModel.setPreferredProvider(picked)
+            },
+            services = services,
+            cloudKey = cloudKeys[cloudProvider].orEmpty(),
+            onCloudKeyChange = { cloudKeys[cloudProvider] = it },
+            onVerifyCloudKey = {
+              val key = cloudKeys[cloudProvider].orEmpty()
+              if (key.isNotBlank()) {
+                viewModel.saveCloudKey(cloudProvider, key)
+                cloudKeys.remove(cloudProvider)
+              }
+            },
+            linkedComputer = settings.endpointName.ifBlank { settings.endpointUrl.ifBlank { settings.endpointRemoteUrl } }
+              .takeIf { endpointLinked },
+            fromAccount = settings.endpointFromAccount,
+            onChangeComputer = { editingEndpoint = true },
+            onInstall = { showInstall = true },
+            endpointUrl = endpointUrl,
+            onEndpointUrlChange = { endpointUrl = it },
+            endpointRemoteUrl = endpointRemoteUrl,
+            onEndpointRemoteUrlChange = { endpointRemoteUrl = it },
+            endpointToken = endpointToken,
+            onEndpointTokenChange = { endpointToken = it },
+            onTestEndpoint = { viewModel.saveAndTestEndpoint(endpointUrl, endpointRemoteUrl, endpointToken) },
+            autoTranscribe = settings.autoTranscribeOnImport,
+            onAutoTranscribe = viewModel::setAutoTranscribe,
           )
         },
-        onSearch = {
-          installSearched = true
-          viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
+      )
+      OnboardingPage.BACKUP -> FluidWelcomePage(
+        title = stringResource(R.string.onboarding_w_backup_title),
+        icon = FluidIcons.Save,
+        message = stringResource(R.string.onboarding_w_backup_message),
+        actionLabel = stringResource(R.string.onboarding_start),
+        content = {
+          if (draftsFailed) DraftsFailedMessage()
+          FluidButton(
+            text = stringResource(
+              if (settings.backupFolderUri.isNotBlank()) R.string.onboarding_backup_chosen else R.string.onboarding_backup_choose,
+            ),
+            onClick = { pickFolder.launch(null) },
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(OnboardingTags.BACKUP),
+          )
         },
+        // «Inizia» aspetta il salvataggio in corso: un secondo tocco non ne parte un altro, e si chiude solo se riesce.
+        canContinue = { !savingDrafts },
+        blockedReason = savingReason,
       )
     }
-    return
   }
-
-  val last = steps.lastIndex
-  val goBack: () -> Unit = {
-    if (!savingStep) leaveStepAndThen { index -= 1 }
-  }
-  // Il tasto indietro del sistema fa quello che fa la freccia: un passo indietro. Al benvenuto
-  // lascia fare al sistema, che chiude l'app.
-  FluidBackHandler(enabled = index > 0, onBack = goBack)
-  FluidScreen(
-    title = stringResource(step.title),
-    subtitle = stringResource(R.string.onboarding_step, index + 1, last + 1),
-    onBack = if (index > 0) goBack else null,
-    ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
-  ) {
-    when (step) {
-      OnboardingStep.WELCOME -> welcomeStep()
-      OnboardingStep.ACCOUNT -> accountStep(
-        account = settings.syncAccount,
-        pampaSignedIn = pampaAccountState is AccountState.SignedIn,
-        state = account,
-        computer = settings.endpointName.ifBlank { settings.endpointUrl.ifBlank { settings.endpointRemoteUrl } }
-          .takeIf { settings.endpointFromAccount && settings.hasEndpoint },
-        onSignIn = { onboarding.signIn(context) },
+  OnboardingFrame(
+    showInstall = showInstall,
+    onCloseInstall = { showInstall = false },
+    modifier = Modifier.fillMaxSize().testTag(OnboardingTags.ROOT),
+    welcome = {
+      FluidWelcomeContent(
+        pages = pages,
+        onFinish = {
+          if (!finishing && !finished) {
+            finishing = true
+            persistDrafts()
+          }
+        },
+        // Il benvenuto occupa la finestra: sta sotto le barre di sistema e sopra la tastiera (i campi del computer).
+        // La pagina d'installazione sopra e' una `FluidScreen`, che le barre le gestisce da se'.
+        modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding(),
       )
-      OnboardingStep.IMPORT -> importStep(settings.autoTranscribeOnImport, viewModel::setAutoTranscribe)
-      OnboardingStep.PROVIDER -> {
-        providerStep(
-          provider = settings.preferredProvider,
-          onProvider = viewModel::setPreferredProvider,
-          accountComputer = settings.endpointName.ifBlank { settings.endpointUrl.ifBlank { settings.endpointRemoteUrl } }
-            .takeIf { endpointFromAccount },
-          onChangeComputer = { editingEndpoint = true },
-          onInstall = {
-            if (!savingStep) leaveStepAndThen { showInstall = true }
+    },
+    install = {
+      FluidScreen(
+        title = stringResource(R.string.install_title),
+        onBack = { showInstall = false },
+        ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
+      ) {
+        installCompanionContent(
+          settings = settings,
+          check = if (installSearched) services.endpointCheck else CheckState.Idle,
+          onShare = { sharingCompanion = companionShareItem(context) },
+          onOpen = {
+            openCompanionLink(
+              context = context,
+              appLock = appLock,
+              recordingsLock = recordingsLock,
+              onNoBrowser = { sharingCompanion = companionShareItem(context) },
+            )
           },
-          services = services,
-          groqKey = groqKey,
-          onGroqKeyChange = { groqKey = it },
-          onVerifyGroq = {
-            viewModel.saveGroqKey(groqKey)
-            groqKey = ""
-          },
-          endpointUrl = endpointUrl,
-          onEndpointUrlChange = { endpointUrl = it },
-          endpointRemoteUrl = endpointRemoteUrl,
-          onEndpointRemoteUrlChange = { endpointRemoteUrl = it },
-          endpointToken = endpointToken,
-          onEndpointTokenChange = { endpointToken = it },
-          onTestEndpoint = {
-            viewModel.saveAndTestEndpoint(endpointUrl, endpointRemoteUrl, endpointToken)
+          onSearch = {
+            installSearched = true
+            viewModel.testEndpoint(settings.endpointUrl, settings.endpointRemoteUrl)
           },
         )
-
-        if (settings.preferredProvider == TranscriptionProviderId.MISTRAL) {
-          mistralSettings(settings, services, mistralKey, { mistralKey = it }, {
-            viewModel.saveMistralKey(mistralKey)
-            mistralKey = ""
-          }, viewModel)
-        }
-        if (settings.preferredProvider == TranscriptionProviderId.OPENROUTER) {
-          openRouterSettings(settings, services, openRouterKey, { openRouterKey = it }, {
-            viewModel.saveOpenRouterKey(openRouterKey)
-            openRouterKey = ""
-          }, viewModel)
-        }
       }
-      OnboardingStep.BACKUP -> backupStep(
-        folderChosen = settings.backupFolderUri.isNotBlank(),
-        onPickFolder = { pickFolder.launch(null) },
-      )
-    }
-
-    item {
-      FluidButton(
-        text = stringResource(if (index == last) R.string.onboarding_start else R.string.onboarding_next),
-        onClick = {
-          leaveStepAndThen { if (index == last) onDone() else index++ }
-        },
-        // Mentre l'accesso lavora si aspetta: andare avanti a meta' vorrebbe dire arrivare a «Chi
-        // trascrive» un attimo prima che il computer dell'account ci arrivi.
-        enabled = !account.busy && !savingStep,
-        loading = savingStep,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    if (index < last) {
-      item {
-        FluidButton(
-          text = stringResource(R.string.onboarding_skip),
-          onClick = {
-            leaveStepAndThen { onDone() }
-          },
-          enabled = !savingStep,
-          style = FluidButtonStyle.Plain,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    }
-  }
-}
-
-/** I passi, nell'ordine. L'account viene subito dopo il benvenuto: quello che porta cambia i passi dopo. */
-private enum class OnboardingStep(val title: Int) {
-  WELCOME(R.string.onboarding_welcome_title),
-  ACCOUNT(R.string.onboarding_account_title),
-  IMPORT(R.string.onboarding_import_title),
-  PROVIDER(R.string.onboarding_provider_title),
-  BACKUP(R.string.onboarding_backup_title),
+    },
+  )
 }
 
 /**
- * «Hai gia' usato Pampa Notes?» Chi ha gia' un account entra, e trova le sue cose e il computer
- * di casa; chi e' nuovo va avanti. Non e' una registrazione: non si crea niente che non si possa
- * fare dopo, da Sincronizzazione.
+ * Wave B · Il benvenuto e, sopra, «Installa sul tuo computer». La pagina d'installazione e' uno **strato sopra**, non
+ * un'alternativa: prima un `return` prima del benvenuto lo smontava, e col suo `HorizontalPager` se ne andavano la pagina
+ * a cui si era (indietro riportava al primo passo) e i campi di «Chi trascrive», che uscendo dalla composizione si
+ * salvavano a meta'. Qui il benvenuto resta montato sotto — al suo posto, ma senza dito ne' TalkBack — e indietro chiude
+ * solo lo strato, tornando esattamente a «Chi trascrive».
  */
-private fun LazyListScope.accountStep(
+@Composable
+internal fun OnboardingFrame(
+  showInstall: Boolean,
+  onCloseInstall: () -> Unit,
+  modifier: Modifier = Modifier,
+  welcome: @Composable () -> Unit,
+  install: @Composable () -> Unit,
+) {
+  Box(modifier) {
+    Box(
+      Modifier
+        .fillMaxSize()
+        // Sotto lo strato il benvenuto non si legge: TalkBack non ci cammina dentro.
+        .then(if (showInstall) Modifier.clearAndSetSemantics {} else Modifier),
+    ) {
+      welcome()
+    }
+    FluidBackHandler(enabled = showInstall, onBack = onCloseInstall)
+    if (showInstall) {
+      Box(
+        Modifier
+          .fillMaxSize()
+          // Opaco, e prende ogni tocco: niente arriva al benvenuto sotto, nemmeno dove la pagina non ha niente.
+          .background(MaterialTheme.colorScheme.background)
+          .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+          .testTag(OnboardingTags.INSTALL),
+      ) {
+        install()
+      }
+    }
+  }
+}
+
+/** Il salvataggio di «Chi trascrive» non e' riuscito: lo si dice dove si e', coi campi ancora pieni. */
+@Composable
+private fun DraftsFailedMessage() {
+  FluidInlineMessage(
+    title = stringResource(R.string.onboarding_save_failed_title),
+    message = stringResource(R.string.onboarding_save_failed),
+    tone = FluidTone.Danger,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(OnboardingTags.SAVE_FAILED),
+  )
+}
+
+/**
+ * «Hai gia' usato Pampa Notes?», dentro il benvenuto: chi ha gia' un account entra con un tocco e trova le sue cose e il
+ * computer di casa; chi e' nuovo va avanti. Non e' una registrazione: si puo' fare dopo, da Sincronizzazione.
+ */
+@Composable
+private fun AccountSection(
   account: String,
   pampaSignedIn: Boolean,
   state: AccountStepState,
@@ -339,14 +462,11 @@ private fun LazyListScope.accountStep(
   computer: String?,
   onSignIn: () -> Unit,
 ) {
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_account_detail)) }
-  item {
-    FluidListGroup {
-      LockSafePampaAccountRow()
-    }
-  }
-  if (account.isNotBlank() && !state.busy) {
-    item {
+  Column(
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(OnboardingTags.ACCOUNT),
+  ) {
+    if (account.isNotBlank() && !state.busy) {
       FluidListGroup {
         FluidListRow(
           title = stringResource(R.string.onboarding_account_welcome, account),
@@ -369,9 +489,8 @@ private fun LazyListScope.accountStep(
           )
         }
       }
-    }
-  } else if (pampaSignedIn) {
-    item {
+    } else if (pampaSignedIn) {
+      // Lo Store e' collegato: un tocco, e l'account porta note, cartelle e computer di casa.
       FluidButton(
         text = stringResource(R.string.onboarding_account_signin),
         onClick = onSignIn,
@@ -380,102 +499,105 @@ private fun LazyListScope.accountStep(
         fillWidth = true,
         modifier = Modifier.fillMaxWidth(),
       )
+    } else {
+      FluidListGroup { LockSafePampaAccountRow() }
     }
-  }
-  item {
-    val authError = pampaAuthErrorText(state.failure, state.error)
-    if (authError != null) {
+    pampaAuthErrorText(state.failure, state.error)?.let { authError ->
       FluidInlineMessage(title = stringResource(R.string.sync_pampa_failed), message = authError, tone = FluidTone.Danger)
     }
   }
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_account_later)) }
 }
 
-private fun LazyListScope.welcomeStep() {
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_welcome_detail)) }
-  item {
-    FluidListGroup {
-      FluidListRow(
-        title = stringResource(R.string.onboarding_step_import),
-        subtitle = stringResource(R.string.onboarding_step_import_detail),
-        leading = { RowIcon(FluidIcons.Download, FluidTone.Success) },
-        leadingTile = false,
-      )
-      FluidListDivider()
-      FluidListRow(
-        title = stringResource(R.string.onboarding_step_transcribe),
-        subtitle = stringResource(R.string.onboarding_step_transcribe_detail),
-        leading = { RowIcon(FluidIcons.GraphicEq, FluidTone.Info) },
-        leadingTile = false,
-      )
-      FluidListDivider()
-      // Aria e' l'assistente: risponde sulle note in sola lettura (PampAI e' solo l'app che la ospita).
-      FluidListRow(
-        title = stringResource(R.string.onboarding_step_aria),
-        subtitle = stringResource(R.string.onboarding_step_aria_detail),
-        leading = { RowIcon(FluidIcons.AutoAwesome, FluidTone.Warning) },
-        leadingTile = false,
-      )
-      FluidListDivider()
-      FluidListRow(
-        title = stringResource(R.string.onboarding_step_export),
-        subtitle = stringResource(R.string.onboarding_step_export_detail),
-        leading = { RowIcon(FluidIcons.CloudUpload, FluidTone.Primary) },
-        leadingTile = false,
-      )
-    }
-  }
-  // Una riga sola per l'audio che non e' scuola: senza, chi registra un'intervista la metteva fra le
-  // materie, e finiva nelle lezioni da trascrivere e nelle statistiche.
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_welcome_recordings)) }
-}
-
-private fun LazyListScope.importStep(
+/**
+ * «Chi trascrive»: tre scelte chiare — il computer di casa (sul tuo PC, gratis), un servizio cloud con la tua chiave, o
+ * dopo — e sotto solo quello che serve alla scelta fatta.
+ */
+@Composable
+private fun ProviderSection(
+  choice: TranscriberChoice,
+  onChoice: (TranscriberChoice) -> Unit,
+  cloudProvider: TranscriptionProviderId,
+  onCloudProvider: (TranscriptionProviderId) -> Unit,
+  services: ServicesUiState,
+  cloudKey: String,
+  onCloudKeyChange: (String) -> Unit,
+  onVerifyCloudKey: () -> Unit,
+  /** Nome o indirizzo del computer gia' collegato (dall'account o da prima), non in modifica; `null` altrimenti. */
+  linkedComputer: String?,
+  fromAccount: Boolean,
+  onChangeComputer: () -> Unit,
+  onInstall: () -> Unit,
+  endpointUrl: String,
+  onEndpointUrlChange: (String) -> Unit,
+  endpointRemoteUrl: String,
+  onEndpointRemoteUrlChange: (String) -> Unit,
+  endpointToken: String,
+  onEndpointTokenChange: (String) -> Unit,
+  onTestEndpoint: () -> Unit,
   autoTranscribe: Boolean,
   onAutoTranscribe: (Boolean) -> Unit,
 ) {
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_import_detail)) }
-  item {
-    FluidListGroup {
-      FluidListRow(
-        title = stringResource(R.string.onboarding_import_samsung),
-        subtitle = stringResource(R.string.onboarding_import_samsung_detail),
+  val computerLabel = stringResource(R.string.onboarding_choice_computer)
+  val cloudLabel = stringResource(R.string.onboarding_choice_cloud)
+  val laterLabel = stringResource(R.string.onboarding_choice_later)
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    FluidSegmentedControl(
+      options = TranscriberChoice.entries.toList(),
+      selected = choice,
+      onSelect = onChoice,
+      label = {
+        when (it) {
+          TranscriberChoice.COMPUTER -> computerLabel
+          TranscriberChoice.CLOUD -> cloudLabel
+          TranscriberChoice.LATER -> laterLabel
+        }
+      },
+      modifier = Modifier.fillMaxWidth().testTag(OnboardingTags.CHOICE),
+    )
+    when (choice) {
+      TranscriberChoice.COMPUTER -> ComputerChoice(
+        linkedComputer = linkedComputer,
+        fromAccount = fromAccount,
+        onChangeComputer = onChangeComputer,
+        onInstall = onInstall,
+        services = services,
+        endpointUrl = endpointUrl,
+        onEndpointUrlChange = onEndpointUrlChange,
+        endpointRemoteUrl = endpointRemoteUrl,
+        onEndpointRemoteUrlChange = onEndpointRemoteUrlChange,
+        endpointToken = endpointToken,
+        onEndpointTokenChange = onEndpointTokenChange,
+        onTestEndpoint = onTestEndpoint,
       )
-      FluidListDivider()
-      FluidListRow(
-        title = stringResource(R.string.onboarding_import_share),
-        subtitle = stringResource(R.string.onboarding_import_share_detail),
+      TranscriberChoice.CLOUD -> CloudChoice(
+        provider = cloudProvider,
+        onProvider = onCloudProvider,
+        services = services,
+        key = cloudKey,
+        onKeyChange = onCloudKeyChange,
+        onVerify = onVerifyCloudKey,
       )
-      FluidListDivider()
-      FluidListRow(
-        title = stringResource(R.string.onboarding_import_picker),
-        subtitle = stringResource(R.string.onboarding_import_picker_detail),
-      )
+      TranscriberChoice.LATER -> FluidSectionFootnote(text = stringResource(R.string.onboarding_choice_later_detail))
     }
-  }
-  item {
-    FluidListGroup {
-      FluidToggleRow(
-        title = stringResource(R.string.settings_auto_transcribe),
-        subtitle = stringResource(R.string.settings_auto_transcribe_detail),
-        checked = autoTranscribe,
-        onCheckedChange = onAutoTranscribe,
-      )
+    if (choice != TranscriberChoice.LATER) {
+      FluidListGroup {
+        FluidToggleRow(
+          title = stringResource(R.string.settings_auto_transcribe),
+          checked = autoTranscribe,
+          onCheckedChange = onAutoTranscribe,
+        )
+      }
     }
   }
 }
 
-private fun LazyListScope.providerStep(
-  provider: TranscriptionProviderId,
-  onProvider: (TranscriptionProviderId) -> Unit,
-  /** Nome o indirizzo del computer arrivato dall'account e non ancora toccato qui; `null` altrimenti. */
-  accountComputer: String?,
+@Composable
+private fun ComputerChoice(
+  linkedComputer: String?,
+  fromAccount: Boolean,
   onChangeComputer: () -> Unit,
   onInstall: () -> Unit,
   services: ServicesUiState,
-  groqKey: String,
-  onGroqKeyChange: (String) -> Unit,
-  onVerifyGroq: () -> Unit,
   endpointUrl: String,
   onEndpointUrlChange: (String) -> Unit,
   endpointRemoteUrl: String,
@@ -484,182 +606,145 @@ private fun LazyListScope.providerStep(
   onEndpointTokenChange: (String) -> Unit,
   onTestEndpoint: () -> Unit,
 ) {
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_provider_detail)) }
-  item {
-    val options = listOf(
-      FluidSelectOption(TranscriptionProviderId.GROQ, stringResource(R.string.provider_groq)),
-      FluidSelectOption(TranscriptionProviderId.OPENROUTER, stringResource(R.string.provider_openrouter)),
-      FluidSelectOption(TranscriptionProviderId.MISTRAL, stringResource(R.string.provider_mistral)),
-      FluidSelectOption(TranscriptionProviderId.CUSTOM, stringResource(R.string.provider_custom)),
-    )
-    FluidSelect(
-      options = options,
-      selected = provider,
-      onSelect = onProvider,
-      modifier = Modifier.fillMaxWidth(),
-    )
-  }
-
-  if (provider == TranscriptionProviderId.GROQ) {
-    item {
-      FluidTextField(
-        value = groqKey,
-        onValueChange = onGroqKeyChange,
-        label = stringResource(R.string.settings_groq_key),
-        placeholder = "gsk_…",
-        secret = true,
-        supportingText = stringResource(R.string.settings_groq_key_hint),
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    item {
-      FluidButton(
-        text = stringResource(R.string.settings_verify),
-        onClick = onVerifyGroq,
-        enabled = groqKey.isNotBlank() && services.groqCheck !is CheckState.Running,
-        loading = services.groqCheck is CheckState.Running,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    (services.groqCheck as? CheckState.Ok)?.let { ok ->
-      item {
-        FluidInlineMessage(
-          message = stringResource(R.string.settings_groq_ok, ok.detail),
-          title = stringResource(R.string.settings_groq),
-          tone = FluidTone.Success,
-        )
-      }
-    }
-    (services.groqCheck as? CheckState.Failed)?.let { failed ->
-      item {
-        FluidInlineMessage(
-          message = jobErrorText(failed.reason, null),
-          title = stringResource(R.string.settings_groq),
-          tone = FluidTone.Danger,
-        )
-      }
-    }
-  } else if (provider == TranscriptionProviderId.OPENROUTER || provider == TranscriptionProviderId.MISTRAL) {
-    // Shared setup in the provider step.
-  } else if (accountComputer != null) {
-    // Arrivato con l'accesso: indirizzi e token ci sono gia', e chiederli di nuovo sarebbe chiedere
+  if (linkedComputer != null) {
+    // Gia' collegato (dall'account, o da un QR): indirizzi e token ci sono, chiederli di nuovo sarebbe chiedere
     // proprio quello che l'account doveva risparmiare.
-    item {
-      FluidListGroup {
-        FluidListRow(
-          title = stringResource(R.string.onboarding_computer_from_account, accountComputer),
-          subtitle = stringResource(R.string.onboarding_computer_from_account_detail),
-          tone = FluidTone.Success,
-          leading = { RowIcon(FluidIcons.Computer, FluidTone.Success) },
-          leadingTile = false,
-        )
-      }
-    }
-    item {
-      FluidButton(
-        text = stringResource(R.string.onboarding_computer_change),
-        onClick = onChangeComputer,
-        style = FluidButtonStyle.Plain,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
+    FluidListGroup {
+      FluidListRow(
+        title = stringResource(R.string.onboarding_computer_from_account, linkedComputer),
+        subtitle = if (fromAccount) stringResource(R.string.onboarding_computer_from_account_detail) else "",
+        tone = FluidTone.Success,
+        leading = { RowIcon(FluidIcons.Computer, FluidTone.Success) },
+        leadingTile = false,
       )
     }
-  } else {
-    item { FluidSectionFootnote(text = stringResource(R.string.onboarding_server_detail)) }
-    // Chi non ha ancora il companion: la strada per averlo, prima dei campi che presuppongono di si'.
-    item {
-      FluidListGroup {
-        FluidListRow(
-          title = stringResource(R.string.install_onboarding_row),
-          subtitle = stringResource(R.string.install_row_detail),
-          leading = { RowIcon(FluidIcons.SystemUpdateAlt, FluidTone.Primary) },
-          leadingTile = false,
-          onClick = onInstall,
-        )
-      }
-    }
-    item {
-      FluidTextField(
-        value = endpointUrl,
-        onValueChange = onEndpointUrlChange,
-        label = stringResource(R.string.settings_endpoint_url),
-        placeholder = "192.168.1.10:8765",
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    item {
-      FluidTextField(
-        value = endpointRemoteUrl,
-        onValueChange = onEndpointRemoteUrlChange,
-        label = stringResource(R.string.settings_endpoint_remote_url),
-        placeholder = "100.x.y.z:8765",
-        supportingText = stringResource(R.string.settings_endpoint_remote_hint),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    item {
-      FluidTextField(
-        value = endpointToken,
-        onValueChange = onEndpointTokenChange,
-        label = stringResource(R.string.settings_endpoint_token),
-        placeholder = stringResource(R.string.settings_endpoint_token_hint),
-        secret = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    item {
-      FluidButton(
-        text = stringResource(R.string.settings_test_connection),
-        onClick = onTestEndpoint,
-        enabled = (endpointUrl.isNotBlank() || endpointRemoteUrl.isNotBlank()) && services.endpointCheck !is CheckState.Running,
-        loading = services.endpointCheck is CheckState.Running,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    (services.endpointCheck as? CheckState.Ok)?.let { ok ->
-      item {
-        FluidInlineMessage(
-          message = stringResource(if (ok.detail == SettingsViewModel.ENDPOINT_VIA_REMOTE) R.string.settings_endpoint_ok_remote else R.string.settings_endpoint_ok_lan, ok.latencyMs),
-          title = stringResource(R.string.settings_endpoint),
-          tone = FluidTone.Success,
-        )
-      }
-    }
-    (services.endpointCheck as? CheckState.Failed)?.let { failed ->
-      item {
-        FluidInlineMessage(
-          message = jobErrorText(failed.reason, null, TranscriptionProviderId.CUSTOM.id),
-          title = stringResource(R.string.settings_endpoint),
-          tone = FluidTone.Danger,
-        )
-      }
-    }
-  }
-
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_provider_later)) }
-}
-
-private fun LazyListScope.backupStep(
-  folderChosen: Boolean,
-  onPickFolder: () -> Unit,
-) {
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_backup_detail)) }
-  item {
     FluidButton(
-      text = stringResource(
-        if (folderChosen) R.string.onboarding_backup_chosen else R.string.onboarding_backup_choose,
-      ),
-      onClick = onPickFolder,
-      style = FluidButtonStyle.Tinted,
+      text = stringResource(R.string.onboarding_computer_change),
+      onClick = onChangeComputer,
+      style = FluidButtonStyle.Plain,
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
+    return
   }
-  item { FluidSectionFootnote(text = stringResource(R.string.onboarding_backup_later)) }
+  // Chi non ha ancora il companion: la strada per averlo, prima dei campi che presuppongono di si'.
+  FluidListGroup {
+    FluidListRow(
+      title = stringResource(R.string.install_onboarding_row),
+      subtitle = "",
+      leading = { RowIcon(FluidIcons.SystemUpdateAlt, FluidTone.Primary) },
+      leadingTile = false,
+      onClick = onInstall,
+    )
+  }
+  FluidTextField(
+    value = endpointUrl,
+    onValueChange = onEndpointUrlChange,
+    label = stringResource(R.string.settings_endpoint_url),
+    placeholder = "192.168.1.10:8765",
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    modifier = Modifier.fillMaxWidth(),
+  )
+  FluidTextField(
+    value = endpointRemoteUrl,
+    onValueChange = onEndpointRemoteUrlChange,
+    label = stringResource(R.string.settings_endpoint_remote_url),
+    placeholder = "100.x.y.z:8765",
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    modifier = Modifier.fillMaxWidth(),
+  )
+  FluidTextField(
+    value = endpointToken,
+    onValueChange = onEndpointTokenChange,
+    label = stringResource(R.string.settings_endpoint_token),
+    placeholder = stringResource(R.string.settings_endpoint_token_hint),
+    secret = true,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  FluidButton(
+    text = stringResource(R.string.settings_test_connection),
+    onClick = onTestEndpoint,
+    enabled = (endpointUrl.isNotBlank() || endpointRemoteUrl.isNotBlank()) && services.endpointCheck !is CheckState.Running,
+    loading = services.endpointCheck is CheckState.Running,
+    style = FluidButtonStyle.Tinted,
+    fillWidth = true,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  (services.endpointCheck as? CheckState.Ok)?.let { ok ->
+    FluidInlineMessage(
+      message = stringResource(if (ok.detail == SettingsViewModel.ENDPOINT_VIA_REMOTE) R.string.settings_endpoint_ok_remote else R.string.settings_endpoint_ok_lan, ok.latencyMs),
+      title = stringResource(R.string.settings_endpoint),
+      tone = FluidTone.Success,
+    )
+  }
+  (services.endpointCheck as? CheckState.Failed)?.let { failed ->
+    FluidInlineMessage(
+      message = jobErrorText(failed.reason, null, TranscriptionProviderId.CUSTOM.id),
+      title = stringResource(R.string.settings_endpoint),
+      tone = FluidTone.Danger,
+    )
+  }
+}
+
+/** Un servizio cloud con la tua chiave: quale, e la chiave (verificata subito, o salvata andando avanti). */
+@Composable
+private fun CloudChoice(
+  provider: TranscriptionProviderId,
+  onProvider: (TranscriptionProviderId) -> Unit,
+  services: ServicesUiState,
+  key: String,
+  onKeyChange: (String) -> Unit,
+  onVerify: () -> Unit,
+) {
+  val groq = stringResource(R.string.provider_groq)
+  val openRouter = stringResource(R.string.provider_openrouter)
+  val mistral = stringResource(R.string.provider_mistral)
+  FluidSegmentedControl(
+    options = listOf(TranscriptionProviderId.GROQ, TranscriptionProviderId.OPENROUTER, TranscriptionProviderId.MISTRAL),
+    selected = provider,
+    onSelect = onProvider,
+    label = {
+      when (it) {
+        TranscriptionProviderId.OPENROUTER -> openRouter
+        TranscriptionProviderId.MISTRAL -> mistral
+        else -> groq
+      }
+    },
+    modifier = Modifier.fillMaxWidth(),
+  )
+  val (present, check) = when (provider) {
+    TranscriptionProviderId.OPENROUTER -> services.openRouterKeyPresent to services.openRouterCheck
+    TranscriptionProviderId.MISTRAL -> services.mistralKeyPresent to services.mistralCheck
+    else -> services.groqKeyPresent to services.groqCheck
+  }
+  FluidTextField(
+    value = key,
+    onValueChange = onKeyChange,
+    label = stringResource(
+      when (provider) {
+        TranscriptionProviderId.OPENROUTER -> R.string.openrouter_key
+        TranscriptionProviderId.MISTRAL -> R.string.mistral_key
+        else -> R.string.settings_groq_key
+      },
+    ),
+    placeholder = if (provider == TranscriptionProviderId.GROQ) "gsk_…" else null,
+    secret = true,
+    supportingText = if (present) stringResource(R.string.onboarding_cloud_key_saved) else null,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  FluidButton(
+    text = stringResource(R.string.settings_verify),
+    onClick = onVerify,
+    enabled = key.isNotBlank() && check !is CheckState.Running,
+    loading = check is CheckState.Running,
+    style = FluidButtonStyle.Tinted,
+    fillWidth = true,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  (check as? CheckState.Failed)?.let { failed ->
+    FluidInlineMessage(message = jobErrorText(failed.reason, null, provider.id), tone = FluidTone.Danger)
+  }
+  if (check is CheckState.Ok) {
+    FluidInlineMessage(message = stringResource(R.string.onboarding_cloud_key_ok), tone = FluidTone.Success)
+  }
 }

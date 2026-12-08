@@ -13,6 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import dev.antigravity.fluidengine.ui.fluid.fluidRowPressable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -28,6 +31,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
+import dev.antigravity.fluidengine.ui.fluid.FluidDateCapsule
+import dev.antigravity.fluidengine.ui.fluid.FluidDateSelection
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
@@ -744,22 +749,39 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sessionDateSection(
       }
     }
   }
-  item {
-    var typed by remember { mutableStateOf("") }
-    FluidTextField(
-      value = typed,
-      onValueChange = { text ->
-        typed = text
-        // Si prende solo quando e' una data: a meta' battitura resta quella di prima.
-        Formats.typedDate(text)?.let(onSessionDate)
-      },
-      label = stringResource(R.string.session_date_custom),
-      // Un esempio di oggi: una data di un anno fa suggeriva di scrivere proprio quella.
-      placeholder = remember { Formats.isoDate(java.time.LocalDate.now()) },
+  // Wave B · Piu' indietro della settimana: la capsula della data dell'engine (`FluidDateCapsule`), che toccata diventa
+  // il calendario, al posto del campo in cui si scriveva la data a mano. Mai nel futuro: una lezione non e' domani.
+  item(key = "date-capsule") {
+    val today = remember { java.time.LocalDate.now() }
+    val chosen = state.sessionDate?.let { Dates.parseOrNull(it) }
+    Row(
       modifier = Modifier.fillMaxWidth(),
-    )
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+      Text(
+        text = stringResource(R.string.session_date_custom),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.weight(1f),
+      )
+      FluidDateCapsule(
+        selection = FluidDateSelection.Single(chosen ?: days.singleOrNull() ?: today),
+        onSelectionChange = { selection ->
+          (selection as? FluidDateSelection.Single)?.date?.let { onSessionDate(Formats.isoDate(it)) }
+        },
+        label = stringResource(R.string.session_date_custom),
+        maxDate = today,
+        today = today,
+        closeOnSelection = true,
+        modifier = Modifier.testTag(IMPORT_DATE_CAPSULE_TAG),
+      )
+    }
   }
 }
+
+/** Wave B · Il tag della capsula della data nell'import, per i test. */
+const val IMPORT_DATE_CAPSULE_TAG = "import-date-capsule"
+
 
 @Composable
 private fun recordedSourceText(source: RecordingDateSource?): String = stringResource(

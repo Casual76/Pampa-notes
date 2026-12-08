@@ -3,39 +3,57 @@ package dev.pampa.pampanotes.ui.home
 import dev.pampa.pampanotes.ui.common.jobBadgeLabel
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidAudioWaveform
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidHero
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
+import dev.antigravity.fluidengine.ui.fluid.FluidHeroBand
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
+import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
 import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
+import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
 import dev.antigravity.fluidengine.ui.fluid.icons.DocumentScanner
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
@@ -56,8 +74,6 @@ import dev.antigravity.fluidengine.ui.theme.FluidMetricTile
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.core.db.JobEntity
-import dev.pampa.pampanotes.core.db.NoteRow
 import dev.pampa.pampanotes.core.export.ExportScope
 import dev.pampa.pampanotes.core.model.Dates
 import dev.pampa.pampanotes.core.stats.StatsFormat
@@ -65,13 +81,10 @@ import dev.pampa.pampanotes.core.stats.TranscriptionStats
 import dev.pampa.pampanotes.core.stats.displayTitle
 import dev.pampa.pampanotes.core.stats.lessonMs
 import dev.pampa.pampanotes.ui.common.Formats
-import dev.pampa.pampanotes.ui.common.HolesOfferCard
-import dev.pampa.pampanotes.ui.common.HolesOfferViewModel
 import dev.pampa.pampanotes.ui.common.NavPreviewCache
-import dev.pampa.pampanotes.ui.common.TailscaleReminderCard
-import dev.pampa.pampanotes.ui.common.TailscaleReminderViewModel
+import dev.pampa.pampanotes.ui.common.PageActions
+import dev.pampa.pampanotes.ui.common.SheetBody
 import dev.pampa.pampanotes.ui.common.folderIconOf
-import dev.pampa.pampanotes.ui.common.jobStateLabel
 import dev.pampa.pampanotes.ui.common.UpdateHomeCard
 import dev.pampa.pampanotes.ui.common.UpdateViewModel
 import dev.pampa.pampanotes.ui.common.folderVividColors
@@ -90,13 +103,19 @@ import dev.pampa.pampanotes.ui.common.selectedNotesLabel
 import java.time.LocalDate
 
 /**
- * La Home: prima quello che c'e' da fare, poi quello che hai scritto per ultimo.
+ * La Home: calma, e ogni cosa che mostra si puo' fare.
  *
- * Non e' l'indice delle cartelle — quello e' la scheda accanto — ma il punto in cui si riprende in
- * mano il lavoro: la lezione che si stava ascoltando, le registrazioni ancora da trascrivere, e le
- * note in ordine di quando sono state scritte davvero (vedi `NoteDates`), non di quando sono
- * arrivate. Le righe sono quelle compatte di una lista raggruppata: venti note si scorrono con un
- * pollice, venti card con due righe d'anteprima no.
+ * Wave B (4.0) · Prima la Home apriva con un pannello pieno di numeri e ripeteva le stesse tessere in fondo; sotto,
+ * avvisi tecnici («correzione dei buchi», Tailscale) che riguardano il computer di casa e non chi apre l'app per
+ * riprendere una lezione. Adesso l'ordine e' quello naturale:
+ *
+ * 1. una **fascia** sola ([FluidHeroBand], un fatto: quante note) che al tocco apre le **Statistiche** in un foglio;
+ * 2. **Riprendi** — un mini-lettore per l'ultima lezione ascoltata, con l'onda se il `.fluidwave` e' gia' qui;
+ * 3. lo **stato della sincronizzazione**, solo quando serve (la riga azionabile di Wave A, intatta);
+ * 4. **Da fare** — solo cose che si possono fare;
+ * 5. **Ultime note** — titolo e «Materia · ieri», un badge solo se c'e' un'azione vera.
+ *
+ * Le schede tecniche stanno in Lavori. «Registra» e' nella barra in alto, accanto a cerca e importa.
  */
 @Composable
 fun HomeRoute(
@@ -107,9 +126,12 @@ fun HomeRoute(
   onSearch: () -> Unit = {},
   onScanDocument: () -> Unit = {},
   onOpenSync: () -> Unit = {},
+  /** Wave B · «Registra» dalla Home: il registratore in-app, come la scorciatoia dell'icona. */
+  onRecord: () -> Unit = {},
   viewModel: HomeViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val resumeWave by viewModel.resumeWave.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val storeAccount by remember(context) { PampaAccount.state(context) }.collectAsStateWithLifecycle()
   val syncAttention = state.sync.attention(
@@ -119,16 +141,83 @@ fun HomeRoute(
   val syncOffer by viewModel.syncOffer.collectAsStateWithLifecycle()
   val updates: UpdateViewModel = hiltViewModel()
   val update by updates.state.collectAsStateWithLifecycle()
-  val holes: HolesOfferViewModel = hiltViewModel()
-  val holesOffer by holes.offer.collectAsStateWithLifecycle()
-  val tailscale: TailscaleReminderViewModel = hiltViewModel()
-  val tailscaleCard by tailscale.card.collectAsStateWithLifecycle()
+  HomeScreen(
+    state = state,
+    resumeWave = resumeWave,
+    syncAttention = syncAttention,
+    syncOffer = syncOffer,
+    updateCard = if (update.supported && update.offerOnHome) {
+      { UpdateHomeCard(update, updates) }
+    } else {
+      null
+    },
+    onOpenNote = onOpenNote,
+    onImport = onImport,
+    onOpenJobs = onOpenJobs,
+    onResumeSession = onResumeSession,
+    onSearch = onSearch,
+    onScanDocument = onScanDocument,
+    onRecord = onRecord,
+    onSyncClick = { attention -> if (attention == SyncAttention.OFFER_ENABLE) viewModel.enableSync(context) else onOpenSync() },
+    onDismissSyncOffer = viewModel::dismissSyncOffer,
+    onDismissResume = viewModel::dismissResume,
+    onTogglePinned = viewModel::togglePinned,
+    onDeleteNote = viewModel::deleteNote,
+    onDeleteNotes = viewModel::deleteNotes,
+    onTranscribeSelected = viewModel::transcribeSelected,
+    onTranscribeAll = viewModel::transcribeAll,
+  )
+}
+
+/** Wave B · I tag di prova della Home: i test cercano i pezzi per nome, non per posizione. */
+object HomeTags {
+  const val SUMMARY = "home-summary"
+  const val RESUME = "home-resume"
+  const val RESUME_WAVE = "home-resume-wave"
+  const val RESUME_PROGRESS = "home-resume-progress"
+  const val SYNC = "home-sync"
+  const val TODO = "home-todo"
+  const val RECENT = "home-recent"
+  const val STATS_SHEET = "home-stats-sheet"
+}
+
+/**
+ * La Home senza ViewModel: tutto quello che mostra arriva dai parametri, cosi' i test la compongono con uno stato
+ * scritto a mano (vedi `WaveBVisualUpgradeTest`).
+ */
+@Composable
+internal fun HomeScreen(
+  state: HomeUiState,
+  resumeWave: FluidAudioEnvelope?,
+  syncAttention: SyncAttention?,
+  syncOffer: SyncOfferState,
+  updateCard: (@Composable () -> Unit)?,
+  onOpenNote: (String) -> Unit,
+  onImport: () -> Unit,
+  onOpenJobs: () -> Unit,
+  onResumeSession: (String) -> Unit,
+  onSearch: () -> Unit,
+  onScanDocument: () -> Unit,
+  onRecord: () -> Unit,
+  onSyncClick: (SyncAttention) -> Unit,
+  onDismissSyncOffer: () -> Unit,
+  onDismissResume: () -> Unit,
+  onTogglePinned: (String, Boolean) -> Unit,
+  onDeleteNote: (String) -> Unit,
+  onDeleteNotes: (Collection<String>) -> Unit,
+  onTranscribeSelected: (Collection<String>) -> Unit,
+  onTranscribeAll: () -> Unit,
+  exportSheet: @Composable (ExportScope?, () -> Unit) -> Unit = { scope, dismiss -> ExportSheet(scope = scope, onDismiss = dismiss) },
+  computerOnlyOverride: dev.pampa.pampanotes.ui.common.ComputerOnlyControls? = null,
+  pullOverride: dev.pampa.pampanotes.ui.common.PullToSync? = null,
+) {
   var pendingDelete by remember { mutableStateOf<RecentNote?>(null) }
-  val computerOnly = rememberComputerOnly()
+  val computerOnly = computerOnlyOverride ?: rememberComputerOnly()
   var activeExportScope by remember { mutableStateOf<ExportScope?>(null) }
   var exitSelectionAfterExport by remember { mutableStateOf(false) }
+  var showingStats by rememberSaveable { mutableStateOf(false) }
   // Tirando giu' la home si sincronizza: quello che si e' fatto sull'altro dispositivo, adesso.
-  val pull = rememberPullToSync()
+  val pull = pullOverride ?: rememberPullToSync()
 
   val pinLabel = stringResource(R.string.note_pin)
   val unpinLabel = stringResource(R.string.note_unpin)
@@ -136,6 +225,7 @@ fun HomeRoute(
   val exportLabel = stringResource(R.string.action_export)
   val importLabel = stringResource(R.string.action_import)
   val scanLabel = stringResource(R.string.note_scan_document)
+  val recordLabel = stringResource(R.string.recorder_action_record)
   var todoExpanded by rememberSaveable { mutableStateOf(false) }
   val hideLabel = stringResource(R.string.home_resume_hide)
   val selectLabel = stringResource(R.string.action_select)
@@ -165,7 +255,7 @@ fun HomeRoute(
   val noteContextActions: (RecentNote) -> List<FluidContextAction> = { recent ->
     listOf(
       FluidContextAction(label = if (recent.row.note.pinned) unpinLabel else pinLabel) {
-        viewModel.togglePinned(recent.row.note.id, !recent.row.note.pinned)
+        onTogglePinned(recent.row.note.id, !recent.row.note.pinned)
       },
       FluidContextAction(label = selectLabel) { selection.start(recent.row.note.id) },
       FluidContextAction(label = exportLabel) {
@@ -202,7 +292,7 @@ fun HomeRoute(
               label = transcribeLabel,
               caption = transcribeLabel,
               onClick = {
-                viewModel.transcribeSelected(selectedIds)
+                onTranscribeSelected(selectedIds)
                 selection.exit()
               },
             )
@@ -232,6 +322,8 @@ fun HomeRoute(
       } else {
         // Sul telefono la ricerca stava solo in «Altro»: e' la cosa che si cerca dalla home.
         button(id = "search", icon = FluidIcons.Search, label = searchTitle, onClick = onSearch)
+        // Wave B · «Registra» a un tocco, come la scorciatoia dell'icona dell'app.
+        button(id = "record", icon = FluidIcons.Mic, label = recordLabel, onClick = onRecord)
         button(id = "import", icon = FluidIcons.Add, label = importLabel, onClick = onImport)
         overflow {
           button(id = "scan-doc", icon = FluidIcons.DocumentScanner, label = scanLabel, onClick = onScanDocument)
@@ -242,65 +334,23 @@ fun HomeRoute(
       }
     },
   ) {
-    if (!selecting) item {
-      FluidHero(
-        tone = FluidHeroTone.PrimaryToSecondary,
-        eyebrow = stringResource(R.string.home_hero_eyebrow),
-        value = state.noteCount.toString(),
-        title = pluralStringResource(R.plurals.home_hero_notes, state.noteCount, state.noteCount),
-        description = funDescription(state.stats, state.noteCount),
-        icon = FluidIcons.AutoAwesome,
-        metrics = buildList {
-          add(
-            FluidHeroMetric(
-              // «1 Materia», non «1 Materie»: l'etichetta segue il numero.
-              label = pluralStringResource(R.plurals.home_metric_folders, state.folderCount),
-              value = state.folderCount.toString(),
-            ),
-          )
-          if (state.stats.audioMs >= 60_000) {
-            add(FluidHeroMetric(label = stringResource(R.string.home_metric_hours), value = Formats.durationShort(state.stats.audioMs)))
-          }
-          if (state.stats.words > 0) {
-            add(FluidHeroMetric(label = stringResource(R.string.home_metric_words), value = Formats.compact(state.stats.words)))
-          }
-          if (state.activeJobs > 0) {
-            add(
-              FluidHeroMetric(
-                label = stringResource(R.string.home_metric_jobs),
-                value = state.activeJobs.toString(),
-                onClick = onOpenJobs,
-              ),
-            )
-          }
-        },
-      )
+    // La fascia: un fatto solo, e il tocco apre le statistiche. Le tessere stanno nel foglio, non due volte qui.
+    if (!selecting && !state.loading && !state.isEmpty) {
+      item(key = "summary") { HomeSummaryBand(state = state, onOpenStats = { showingStats = true }) }
     }
 
-    // Una versione nuova, sopra tutto il resto: e' l'unico modo in cui la trova chi non apre lo store.
-    if (!selecting && update.supported && update.offerOnHome) {
-      item(key = "update") { UpdateHomeCard(update, updates) }
-    }
-
-    // Lezioni ferme ad aspettare il computer, fuori casa con Tailscale spento: un tocco le fa partire.
-    tailscaleCard?.takeUnless { selecting }?.let { card ->
-      item(key = "tailscale") { TailscaleReminderCard(card, onTurnOn = tailscale::turnOn, onOpen = tailscale::open) }
-    }
-
-    // B4 · La sincronizzazione ferma (un altro account, l'accesso scaduto): una riga, e il tocco porta alla
-    // pagina che la risolve. Mai accesa con lo Store collegato: il tocco la accende subito, qui.
-    syncAttention?.takeUnless { selecting }?.let { attention ->
-      item(key = "sync-attention") {
-        SyncAttentionRow(
-          attention = attention,
-          offer = syncOffer,
-          onClick = if (attention == SyncAttention.OFFER_ENABLE) ({ viewModel.enableSync(context) }) else onOpenSync,
-          onDismiss = viewModel::dismissSyncOffer,
-        )
-      }
+    // Una versione nuova: e' l'unico modo in cui la trova chi non apre lo store.
+    if (!selecting && updateCard != null) {
+      item(key = "update") { updateCard() }
     }
 
     if (state.isEmpty) {
+      // Anche a Home vuota la sincronizzazione ferma si dice: e' spesso il motivo per cui e' vuota.
+      syncAttention?.takeUnless { selecting }?.let { attention ->
+        item(key = "sync-attention") {
+          SyncAttentionRow(attention = attention, offer = syncOffer, onClick = { onSyncClick(attention) }, onDismiss = onDismissSyncOffer)
+        }
+      }
       item {
         FluidEmptyState(
           title = stringResource(R.string.home_empty_title),
@@ -310,17 +360,26 @@ fun HomeRoute(
         )
       }
     } else {
+      // 1 · Riprendi.
       state.resume?.takeUnless { selecting }?.let { card ->
-        item(key = "resume-header") { FluidSectionHeader(title = stringResource(R.string.home_resume_section)) }
         item(key = "resume") {
-          ResumeRow(
+          ResumeMiniPlayer(
             card = card,
-            onClick = { onResumeSession(card.sessionId) },
-            contextActions = { listOf(FluidContextAction(label = hideLabel) { viewModel.dismissResume() }) },
+            wave = resumeWave,
+            onResume = { onResumeSession(card.sessionId) },
+            contextActions = { listOf(FluidContextAction(label = hideLabel) { onDismissResume() }) },
           )
         }
       }
 
+      // 2 · La sincronizzazione ferma (un altro account, l'accesso scaduto) o l'offerta a un tocco (B4, Wave A).
+      syncAttention?.takeUnless { selecting }?.let { attention ->
+        item(key = "sync-attention") {
+          SyncAttentionRow(attention = attention, offer = syncOffer, onClick = { onSyncClick(attention) }, onDismiss = onDismissSyncOffer)
+        }
+      }
+
+      // 3 · Da fare.
       if (state.todo.isNotEmpty()) {
         val shownTodo = if (todoExpanded) state.todo + state.todoRest else state.todo
         item(key = "todo-header") {
@@ -334,7 +393,7 @@ fun HomeRoute(
           )
         }
         item(key = "todo") {
-          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag(HomeTags.TODO)) {
             NoteGroup(notes = shownTodo, onOpenNote = onOpenNote, contextActions = noteContextActions, selection = selection)
             if (state.todoRest.isNotEmpty()) {
               FluidButton(
@@ -347,7 +406,7 @@ fun HomeRoute(
             if (state.canTranscribeAll && !selecting) {
               FluidButton(
                 text = stringResource(R.string.home_todo_transcribe_all),
-                onClick = viewModel::transcribeAll,
+                onClick = onTranscribeAll,
                 style = FluidButtonStyle.Tinted,
                 fillWidth = true,
                 leading = { Icon(FluidIcons.Mic, contentDescription = null) },
@@ -357,17 +416,7 @@ fun HomeRoute(
         }
       }
 
-      // Le lezioni da rifare dopo la correzione dei buchi sono cose da fare anche loro: sotto «Da
-      // fare», o al suo posto quando non c'e' altro.
-      holesOffer?.takeUnless { selecting }?.let { found ->
-        if (state.todo.isEmpty()) {
-          item(key = "holes-header") { FluidSectionHeader(title = stringResource(R.string.home_section_todo)) }
-        }
-        item(key = "holes") {
-          HolesOfferCard(offer = found, onRetranscribe = { holes.retranscribe(found) }, onDismiss = holes::dismiss)
-        }
-      }
-
+      // 4 · Ultime note.
       if (state.recent.isNotEmpty()) {
         item(key = "recent-header") { FluidSectionHeader(title = stringResource(R.string.home_section_recent)) }
         item(key = "recent") {
@@ -378,31 +427,40 @@ fun HomeRoute(
           } else {
             state.recent
           }
-          NoteGroup(notes = recent, onOpenNote = onOpenNote, contextActions = noteContextActions, selection = selection)
+          Box(Modifier.testTag(HomeTags.RECENT)) {
+            NoteGroup(notes = recent, onOpenNote = onOpenNote, contextActions = noteContextActions, selection = selection)
+          }
         }
       }
-
-      if (!selecting) transcriptionStatsSection(state.stats.transcription)
     }
   }
 
-  if (rememberOnceOpened(activeExportScope != null)) {
-    ExportSheet(
-      scope = activeExportScope,
-      onDismiss = {
-        val shouldExit = exitSelectionAfterExport
-        activeExportScope = null
-        exitSelectionAfterExport = false
-        if (shouldExit) selection.exit()
+  if (rememberOnceOpened(showingStats)) {
+    HomeStatsSheet(
+      visible = showingStats,
+      state = state,
+      onOpenJobs = {
+        showingStats = false
+        onOpenJobs()
       },
+      onDismiss = { showingStats = false },
     )
+  }
+
+  if (rememberOnceOpened(activeExportScope != null)) {
+    exportSheet(activeExportScope) {
+      val shouldExit = exitSelectionAfterExport
+      activeExportScope = null
+      exitSelectionAfterExport = false
+      if (shouldExit) selection.exit()
+    }
   }
 
   pendingDeleteSelection?.let { ids ->
     ConfirmDeleteNotes(
       count = ids.size,
       onConfirm = {
-        viewModel.deleteNotes(ids)
+        onDeleteNotes(ids)
         selection.exit()
       },
       onDismiss = { pendingDeleteSelection = null },
@@ -419,7 +477,7 @@ fun HomeRoute(
           label = deleteLabel,
           emphasis = FluidAlertAction.Emphasis.Destructive,
           onClick = {
-            viewModel.deleteNote(recent.row.note.id)
+            onDeleteNote(recent.row.note.id)
             pendingDelete = null
           },
         ),
@@ -430,13 +488,115 @@ fun HomeRoute(
 }
 
 /**
+ * Wave B · La fascia in cima: un fatto solo (quante note), sul colore pieno della pagina. Un tocco apre le
+ * Statistiche: i numeri ci sono tutti, ma in un foglio, non in testa a ogni apertura della Home.
+ */
+@Composable
+private fun HomeSummaryBand(state: HomeUiState, onOpenStats: () -> Unit) {
+  val openLabel = stringResource(R.string.home_band_open_stats)
+  val label = pluralStringResource(R.plurals.home_hero_notes, state.noteCount, state.noteCount)
+  FluidHeroBand(
+    tone = FluidHeroTone.PrimaryToSecondary,
+    eyebrow = stringResource(R.string.home_band_eyebrow),
+    value = state.noteCount.toString(),
+    label = label,
+    icon = FluidIcons.AutoAwesome,
+    modifier = Modifier
+      .testTag(HomeTags.SUMMARY)
+      .fluidPressable(onClick = onOpenStats, feedback = FluidPressFeedback.Expand, role = Role.Button)
+      .clearAndSetSemantics { contentDescription = "${state.noteCount} $label. $openLabel" },
+    trailing = { Icon(FluidIcons.ChevronRight, contentDescription = null) },
+  )
+}
+
+/**
+ * Wave B · «Riprendi»: il mini-lettore dell'ultima lezione ascoltata. La nota, il giorno e il minuto, l'avanzamento —
+ * l'onda vera se i `.fluidwave` sono gia' qui, altrimenti una barra pulita — quanto manca e il tasto per ripartire.
+ * Niente scaricamenti: l'onda di una lezione che sta solo sul computer di casa non c'e', e basta la barra.
+ */
+@Composable
+private fun ResumeMiniPlayer(
+  card: ResumeCard,
+  wave: FluidAudioEnvelope?,
+  onResume: () -> Unit,
+  contextActions: () -> List<FluidContextAction>,
+) {
+  val day = Dates.parseOrNull(card.sessionDate)?.let { Formats.relativeDate(it) } ?: card.sessionDate
+  val lesson = if (card.sessionTitle.isBlank()) day else "${card.sessionTitle} · $day"
+  val remainingLabel = stringResource(R.string.home_resume_left, Formats.durationShort(card.remainingMs))
+  val resumeLabel = stringResource(R.string.home_resume_play)
+  val position = stringResource(R.string.home_resume_position, lesson, Formats.duration(card.positionMs))
+  val progressDescription = stringResource(R.string.home_resume_progress, Formats.duration(card.positionMs), Formats.duration(card.durationMs))
+  val currentActions by rememberUpdatedState(contextActions)
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag(HomeTags.RESUME)) {
+    FluidSectionHeader(title = stringResource(R.string.home_resume_section))
+    FluidListGroup {
+      FluidListRow(
+        title = card.noteTitle,
+        subtitle = listOfNotNull(card.folder?.name, position).joinToString(" · "),
+        tone = toneFromName(card.folder?.tone),
+        leading = {
+          Icon(
+            imageVector = FluidIcons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = folderVividColors(toneFromName(card.folder?.tone)).start,
+          )
+        },
+        onClick = onResume,
+        contextActions = { currentActions() },
+      )
+    }
+    if (card.durationMs > 0) {
+      // L'avanzamento e' detto a parole (TalkBack legge la frase, non le barre).
+      Box(
+        Modifier
+          .fillMaxWidth()
+          .semantics(mergeDescendants = true) { contentDescription = progressDescription },
+      ) {
+        if (wave != null) {
+          Box(Modifier.fillMaxWidth().testTag(HomeTags.RESUME_WAVE).clearAndSetSemantics {}) {
+            FluidAudioWaveform(
+              envelope = wave,
+              position = { card.positionMs },
+              onSeek = {},
+              durationMillis = card.durationMs,
+              enabled = false,
+            )
+          }
+        } else {
+          Box(Modifier.fillMaxWidth().height(12.dp).testTag(HomeTags.RESUME_PROGRESS).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            FluidProgressBar(progress = { card.progress }, modifier = Modifier.fillMaxWidth())
+          }
+        }
+      }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        text = remainingLabel,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      FluidButton(
+        text = resumeLabel,
+        onClick = onResume,
+        style = FluidButtonStyle.Tinted,
+        leading = { Icon(FluidIcons.Filled.PlayArrow, contentDescription = null) },
+      )
+    }
+  }
+}
+
+/**
  * B4 · La riga della sincronizzazione. Per gli stati fermi il tocco apre la pagina Sincronizzazione; per
  * l'offerta accende la sincronizzazione con Account Pampa subito, da qui ([HomeViewModel.enableSync]): la
  * riga dice «Collegamento…» mentre lavora e, se non va, perche'. L'offerta si toglie tenendo premuto
  * («Nascondi»); gli stati fermi no, finche' non si risolvono.
  */
 @Composable
-private fun SyncAttentionRow(
+internal fun SyncAttentionRow(
   attention: SyncAttention,
   offer: SyncOfferState,
   onClick: () -> Unit,
@@ -459,7 +619,7 @@ private fun SyncAttentionRow(
     offerError != null -> offerError
     else -> ""
   }
-  FluidListGroup {
+  FluidListGroup(modifier = Modifier.testTag(HomeTags.SYNC)) {
     FluidListRow(
       title = title,
       subtitle = subtitle,
@@ -476,9 +636,9 @@ private fun SyncAttentionRow(
 }
 
 /**
- * Un gruppo di note, una riga ciascuna: la materia nel suo colore sopra il titolo, una riga di
- * contenuto, la data vera, e a destra quello che conta adesso — il lavoro in corso, «Da
- * trascrivere», o quanto dura.
+ * Un gruppo di note, una riga ciascuna e calma: il titolo, e sotto «Materia · ieri». A sinistra l'icona nel colore
+ * della materia; a destra un badge **solo** se c'e' qualcosa da fare (un lavoro in corso, «Da trascrivere», in
+ * trascrizione altrove). Prima ogni riga impilava sei segnali (occhiello, conteggi, data, fissata, durata, badge).
  */
 @Composable
 private fun NoteGroup(
@@ -493,15 +653,12 @@ private fun NoteGroup(
     notes.forEachIndexed { index, recent ->
       if (index > 0) FluidListDivider()
       val note = recent.row.note
-      val date = Formats.relativeDate(note.updatedAt)
       val checked = note.id in selection
       FluidListRow(
         title = note.title,
-        subtitle = noteSubtitle(recent.row),
-        eyebrow = recent.folder?.name,
-        meta = if (note.pinned) "$pinned · $date" else date,
+        subtitle = calmSubtitle(recent.folder?.name, Formats.relativeDate(note.updatedAt), pinned.takeIf { note.pinned }),
         tone = if (checked) FluidTone.Primary else toneFromName(recent.folder?.tone),
-        badge = noteBadge(recent),
+        badge = actionBadge(recent),
         // L'icona nel colore della materia, come la sua tessera: la riga e' compatta, ma Storia si
         // riconosce ancora a colpo d'occhio.
         leading = {
@@ -528,141 +685,124 @@ private fun NoteGroup(
   }
 }
 
+/** «Fissata · Storia · ieri», «Storia · ieri», o solo «ieri» per una nota senza materia. Pura. */
+internal fun calmSubtitle(folder: String?, date: String, pinned: String?): String =
+  listOfNotNull(pinned, folder?.takeIf { it.isNotBlank() }, date.takeIf { it.isNotBlank() }).joinToString(" · ")
+
 /**
- * La riga di contenuto: quante lezioni e quante fonti, o le prime parole per una nota di solo testo.
- * Una riga sola — l'anteprima di due righe era quello che rendeva la home lunga il doppio.
+ * Il badge di una nota, solo quando c'e' un'azione vera: un lavoro in corso (lo si puo' seguire), lezioni da
+ * trascrivere, o un altro dispositivo che le sta trascrivendo (per non rifarle). La durata non e' un'azione.
  */
 @Composable
-private fun noteSubtitle(row: NoteRow): String {
-  val parts = buildList {
-    if (row.sessionCount > 0) add(pluralStringResource(R.plurals.home_session_count, row.sessionCount, row.sessionCount))
-    if (row.sourceCount > 0) add(pluralStringResource(R.plurals.note_source_count, row.sourceCount, row.sourceCount))
-  }
-  if (parts.isNotEmpty()) return parts.joinToString(" · ")
-  return firstWords(row.note.body) ?: stringResource(R.string.note_text_only)
-}
-
-/** Le prime parole del corpo, senza i titoli Markdown, tagliate a una parola intera. */
-private fun firstWords(body: String, maxChars: Int = 60): String? {
-  val line = body.lineSequence().firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }?.trim() ?: return null
-  if (line.length <= maxChars) return line
-  val cut = line.take(maxChars).substringBeforeLast(' ').ifBlank { line.take(maxChars) }
-  return "$cut…"
-}
-
-@Composable
-private fun noteBadge(recent: RecentNote): (@Composable () -> Unit)? {
+private fun actionBadge(recent: RecentNote): (@Composable () -> Unit)? {
   val job = recent.job
-  val row = recent.row
   val (label, tone) = when {
     job != null -> jobBadgeLabel(job) to FluidTone.Primary
     recent.toTranscribe > 0 -> stringResource(R.string.note_to_transcribe) to FluidTone.Warning
     // Tutto quello che mancava lo sta trascrivendo un altro dispositivo: e' in corso, non da fare.
     recent.elsewhere != null && recent.elsewhere.untranscribed > 0 ->
       stringResource(R.string.transcribing_elsewhere, recent.elsewhere.device) to FluidTone.Primary
-    row.audioCount > 0 -> Formats.durationShort(row.audioDurationMs) to FluidTone.Neutral
     else -> return null
   }
   return { FluidStatusBadge(label = label, tone = tone) }
 }
 
-
 /**
- * «Riprendi ad ascoltare»: la nota, il giorno della lezione e il minuto, e quanto ne manca. Un
- * tocco apre la sessione e riparte da li'; tenendo premuto la si toglie.
+ * Wave B · Le **Statistiche**, dalla fascia della Home: i contatori dell'archivio (note, materie, registrazioni, ore,
+ * parole, lavori in corso) e «Le tue trascrizioni». Gli stessi numeri veri di prima, contati su tutto l'archivio
+ * della scuola (vedi [HomeStats]); solo non piu' in testa alla pagina.
  */
 @Composable
-private fun ResumeRow(
-  card: ResumeCard,
-  onClick: () -> Unit,
-  contextActions: () -> List<FluidContextAction>,
+private fun HomeStatsSheet(
+  visible: Boolean,
+  state: HomeUiState,
+  onOpenJobs: () -> Unit,
+  onDismiss: () -> Unit,
 ) {
-  val day = Dates.parseOrNull(card.sessionDate)?.let { Formats.relativeDate(it) } ?: card.sessionDate
-  val lesson = if (card.sessionTitle.isBlank()) day else "${card.sessionTitle} · $day"
-  val remaining = (card.durationMs - card.positionMs).coerceAtLeast(0)
-  val remainingLabel = stringResource(R.string.home_resume_left, Formats.durationShort(remaining))
-  val resumeLabel = stringResource(R.string.home_resume_play)
-  FluidListGroup {
-    FluidListRow(
-      title = card.noteTitle,
-      subtitle = stringResource(R.string.home_resume_position, lesson, Formats.duration(card.positionMs)),
-      eyebrow = card.folder?.name,
-      meta = stringResource(R.string.home_resume_listened, Formats.relativeDate(card.at)),
-      tone = toneFromName(card.folder?.tone),
-      badge = if (card.durationMs > 0) {
-        { FluidStatusBadge(label = remainingLabel, tone = FluidTone.Info) }
-      } else {
-        null
-      },
-      leading = { Icon(imageVector = FluidIcons.Filled.PlayArrow, contentDescription = resumeLabel) },
-      onClick = onClick,
-      contextActions = contextActions,
-    )
-  }
-}
-
-
-/**
- * La frase sotto il numero grande: due cose vere e un po' divertenti sull'archivio.
- *
- * Le parole trascritte confrontate con qualcosa che si sa quanto e' — un romanzo sono novantamila
- * parole, una pagina trecento — e la materia piu' ascoltata. Al massimo due frasi: la terza e' un
- * bollettino. Quando non c'e' ancora niente da dire, resta la frase di sempre.
- */
-@Composable
-private fun funDescription(stats: HomeStats, noteCount: Int): String {
-  val sentences = buildList {
-    if (stats.words >= 3_000) {
-      val comparison = if (stats.words >= 90_000) {
-        val novels = (stats.words / 90_000).toInt()
-        pluralStringResource(R.plurals.home_fun_novels, novels, novels)
-      } else {
-        val pages = (stats.words / 300).toInt()
-        pluralStringResource(R.plurals.home_fun_pages, pages, pages)
+  val openState = rememberUpdatedState(visible)
+  FluidGlassModalPortal(
+    visible = visible,
+    onDismissRequest = { if (openState.value) onDismiss() },
+    presentation = FluidGlassModalPresentation.FullScreen,
+    paneTitle = stringResource(R.string.home_stats_title),
+    footer = {
+      PageActions {
+        FluidButton(
+          text = stringResource(R.string.action_close),
+          onClick = { if (openState.value) onDismiss() },
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
       }
-      add(stringResource(R.string.home_fun_words, Formats.spoken(stats.words), comparison))
-    }
-    stats.topSubject?.takeIf { it.durationMs >= 60_000 }?.let { top ->
-      add(stringResource(R.string.home_fun_subject, top.name, Formats.durationShort(top.durationMs)))
-    }
-    if (size < 2 && stats.lessonDays >= 2) add(stringResource(R.string.home_fun_days, stats.lessonDays))
-  }
-  return sentences.take(2).joinToString(" ").ifEmpty {
-    pluralStringResource(R.plurals.home_hero_description, noteCount)
-  }
-}
-
-/** Una tessera della sezione «Le tue trascrizioni», gia' scritta. */
-private data class StatTile(val label: String, val value: String, val detail: String, val tone: FluidTone = FluidTone.Neutral)
-
-/**
- * «Le tue trascrizioni»: quante ore, quanto svelto, chi parla piu' veloce, la lezione piu' lunga.
- *
- * Quattro tessere al massimo, due per riga, e ognuna c'e' solo se ha qualcosa di vero da dire: la
- * velocita' finche' questo dispositivo non ha misurato niente non c'e', i record con una lezione
- * sola nemmeno. Una sezione senza tessere non ha neanche il titolo.
- */
-private fun LazyListScope.transcriptionStatsSection(stats: TranscriptionStats) {
-  if (stats.isEmpty) return
-  item(key = "stats-header") { FluidSectionHeader(title = stringResource(R.string.home_stats_section)) }
-  item(key = "stats-tiles") {
-    val tiles = transcriptionTiles(stats)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      tiles.chunked(2).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-          row.forEach { tile ->
-            FluidMetricTile(
-              label = tile.label,
-              value = tile.value,
-              detail = tile.detail,
-              tone = tile.tone,
-              glass = true,
-              modifier = Modifier.weight(1f),
-            )
-          }
+    },
+  ) {
+    // Il portale a tutto schermo scorre gia' da solo: un corpo scorrevole dentro crasha.
+    SheetBody(scrollable = false, modifier = Modifier.testTag(HomeTags.STATS_SHEET)) {
+      FluidSectionHeader(title = stringResource(R.string.home_stats_title))
+      val tiles = homeCounterTiles(state)
+      TileGrid(tiles)
+      if (state.activeJobs > 0) {
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.home_metric_jobs),
+            subtitle = "",
+            meta = state.activeJobs.toString(),
+            onClick = onOpenJobs,
+          )
         }
       }
+      if (!state.stats.transcription.isEmpty) {
+        FluidSectionHeader(title = stringResource(R.string.home_stats_section))
+        TileGrid(transcriptionTiles(state.stats.transcription))
+      }
     }
+  }
+}
+
+@Composable
+private fun TileGrid(tiles: List<StatTile>) {
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    tiles.chunked(2).forEach { row ->
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        row.forEach { tile ->
+          FluidMetricTile(
+            label = tile.label,
+            value = tile.value,
+            detail = tile.detail,
+            tone = tile.tone,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        if (row.size == 1) Box(Modifier.weight(1f))
+      }
+    }
+  }
+}
+
+/** Una tessera delle Statistiche, gia' scritta. */
+private data class StatTile(val label: String, val value: String, val detail: String, val tone: FluidTone = FluidTone.Neutral)
+
+@Composable
+private fun homeCounterTiles(state: HomeUiState): List<StatTile> = buildList {
+  add(StatTile(label = stringResource(R.string.home_stats_notes), value = state.noteCount.toString(), detail = ""))
+  add(
+    StatTile(
+      // «1 Materia», non «1 Materie»: l'etichetta segue il numero.
+      label = pluralStringResource(R.plurals.home_metric_folders, state.folderCount),
+      value = state.folderCount.toString(),
+      detail = "",
+    ),
+  )
+  add(StatTile(label = stringResource(R.string.home_stats_recordings), value = state.recordingCount.toString(), detail = ""))
+  if (state.stats.audioMs >= 60_000) {
+    add(StatTile(label = stringResource(R.string.home_metric_hours), value = Formats.durationShort(state.stats.audioMs), detail = ""))
+  }
+  if (state.stats.words > 0) {
+    add(StatTile(label = stringResource(R.string.home_metric_words), value = Formats.compact(state.stats.words), detail = ""))
+  }
+  if (state.stats.lessonDays > 0) {
+    add(StatTile(label = stringResource(R.string.home_stats_days), value = state.stats.lessonDays.toString(), detail = ""))
   }
 }
 
@@ -699,7 +839,6 @@ private fun transcriptionTiles(stats: TranscriptionStats): List<StatTile> = buil
             else -> stringResource(R.string.home_stats_speed_detail_single)
           }
         },
-        // La tessera della velocita' prende l'accento: e' il numero che la home non aveva.
         tone = FluidTone.Primary,
       ),
     )

@@ -4,10 +4,13 @@ import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.antigravity.fluidengine.qr.ProvideFluidQr
 import dev.antigravity.fluidengine.security.FluidAppLockHost
+import dev.antigravity.fluidengine.security.FluidAppLockState
+import dev.antigravity.fluidengine.security.LocalFluidAppLock
 import dev.antigravity.fluidengine.security.FluidSecurityLabels
 import dev.antigravity.fluidengine.security.LocalFluidSecurityLabels
 import dev.antigravity.fluidengine.security.rememberFluidLockSafeLauncher
 import dev.pampa.pampanotes.recording.VoiceRecorderController
+import dev.pampa.pampanotes.recording.RecordingTarget
 import dev.pampa.pampanotes.security.LocalRecordingsLock
 import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.security.rememberAppLockSafeLauncher
@@ -39,6 +42,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -135,7 +139,11 @@ import dev.pampa.pampanotes.ui.nav.listDestinations
 import dev.pampa.pampanotes.ui.nav.syncPanes
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbientSurface
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
@@ -519,10 +527,20 @@ internal fun AppShell(
         actions.openImport()
       }
     }
+    // Wave B · Il blocco dell'app: quello che un intent apre (il selettore dei documenti di sistema, una pagina, il
+    // registratore) aspetta che l'app sia aperta, e le scorciatoie anche che inchiostro e scanner siano chiusi.
+    val appLock = LocalFluidAppLock.current
     LaunchedEffect(listNav, incomingIntents) {
       incomingIntents.collect { intent ->
-        // Prima la condivisione, poi i deep link: un intent di SEND non e' un link e non ha una rotta.
-        when (val outcome = onIntent(intent)) {
+        // Prima la condivisione, poi i deep link: un intent di SEND non e' un link e non ha una rotta. `onIntent` subito:
+        // gli URI di una condivisione valgono una volta sola, e si copiano adesso; ad aspettare e' solo quello che si apre.
+        val outcome = onIntent(intent)
+        awaitIntentGate(
+          gate = intentGateOf(outcome),
+          lockState = appLock?.state,
+          captureOpen = snapshotFlow { activeInk != null || activeScan != null },
+        )
+        when (outcome) {
           IntentOutcome.Import -> actions.openImport()
           is IntentOutcome.OpenNote -> actions.openNote(outcome.noteId, outcome.tab)
           // B5 · `?q=` apre anche la ricerca nella sessione (e porta il lettore al minuto, se c'e');
@@ -533,6 +551,12 @@ internal fun AppShell(
             else -> actions.openSessionLink(outcome.sessionId, outcome.atMs, outcome.query)
           }
           // La conferma la mostra la radice; quello che segue a «Collega» arriva da `linkApplied`.
+          // Wave B · Le scorciatoie dell'icona: dritte all'azione.
+          is IntentOutcome.Shortcut -> when (outcome.action) {
+            ShortcutAction.RECORD -> actions.onRecordVoice(RecordingTarget.QuickPersonal)
+            ShortcutAction.IMPORT -> actions.pickFiles()
+            ShortcutAction.SEARCH -> actions.openSearch()
+          }
           IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked, IntentOutcome.LinkFailed -> Unit
           IntentOutcome.None -> listNav.handleDeepLink(intent)
         }
@@ -989,4 +1013,38 @@ private fun Modifier.slideOffBottom(hidden: () -> Float): Modifier = layout { me
   layout(placeable.width, placeable.height) {
     placeable.place(0, (placeable.height * hidden().coerceIn(0f, 1f)).roundToInt())
   }
+}
+
+/** Wave B · Che cosa aspetta un intent prima di aprire qualcosa. */
+internal enum class IntentGate {
+  /** Niente: la conferma di un link la mostra la radice, e quello che segue arriva da `linkApplied`. */
+  NONE,
+
+  /** L'app aperta: mai una pagina o il selettore di sistema sopra la schermata di blocco (o il `BiometricPrompt`). */
+  UNLOCKED,
+
+  /**
+   * L'app aperta e nessun inchiostro o scanner a schermo: una scorciatoia («Registra», «Importa», «Cerca») toccata con
+   * un'annotazione non salvata aperta non le passa sotto (ne' le apre sopra il selettore di sistema), aspetta che si chiuda.
+   */
+  UNLOCKED_NO_CAPTURE,
+}
+
+/** Wave B · La porta di un intent, dal suo esito ([IntentGate]). Pura. */
+internal fun intentGateOf(outcome: IntentOutcome): IntentGate = when (outcome) {
+  is IntentOutcome.Shortcut -> IntentGate.UNLOCKED_NO_CAPTURE
+  IntentOutcome.LinkPending, is IntentOutcome.EndpointLinked, is IntentOutcome.SyncLinked, IntentOutcome.LinkFailed -> IntentGate.NONE
+  IntentOutcome.Import, is IntentOutcome.OpenNote, is IntentOutcome.OpenSession, IntentOutcome.None -> IntentGate.UNLOCKED
+}
+
+/**
+ * Wave B · Aspetta che un intent possa aprire quello che apre ([gate]): l'app sbloccata ([lockState], null se non c'e'
+ * un blocco) e, per le scorciatoie, nessuna cattura a schermo ([captureOpen]). Le due cose devono valere **insieme**:
+ * chiusa l'annotazione, l'app puo' essersi bloccata nel frattempo.
+ */
+internal suspend fun awaitIntentGate(gate: IntentGate, lockState: Flow<FluidAppLockState>?, captureOpen: Flow<Boolean>) {
+  if (gate == IntentGate.NONE) return
+  val unlocked = lockState?.map { it == FluidAppLockState.Unlocked } ?: flowOf(true)
+  val clear = if (gate == IntentGate.UNLOCKED_NO_CAPTURE) captureOpen.map { !it } else flowOf(true)
+  combine(unlocked, clear) { open, free -> open && free }.first { it }
 }

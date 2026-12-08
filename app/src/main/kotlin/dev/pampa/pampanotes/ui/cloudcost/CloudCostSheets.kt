@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -108,6 +109,8 @@ fun CloudCostsSheet(
         FluidSectionFootnote(text = stringResource(R.string.cloud_cost_loading))
       } else {
         val totals = SpendingLedger.totals(data, System.currentTimeMillis())
+        // Wave B · Con un budget, quanto se n'e' andato a colpo d'occhio: il quadrante dell'engine, speso su budget.
+        cloudGaugeReading(totals, saved.budgetUsd)?.let { reading -> SpendingGauge(reading, saved.period) }
         FluidListGroup {
           FluidListRow(title = stringResource(R.string.cloud_cost_actual), subtitle = "", meta = usd(totals.actualUsd))
           FluidListDivider()
@@ -227,6 +230,48 @@ fun CloudCostsSheet(
       FluidAlertAction(label = stringResource(R.string.cloud_cost_confirm), onClick = { viewModel.reset(); reset = false }),
       FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { reset = false }),
     ))
+}
+
+/** Wave B · Il quadrante della spesa: speso nel periodo (confermato + riservato) e il budget. */
+data class CloudGaugeReading(val spentUsd: Float, val budgetUsd: Float) {
+  /** Dove sta la lancetta, da 0 a 1 (oltre il budget si ferma in fondo, il numero resta vero). */
+  val fraction: Float get() = if (budgetUsd > 0f) (spentUsd / budgetUsd).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * Il quadrante della spesa, o null senza un budget (niente da misurare contro). Speso = confermato + riservato: e'
+ * quello che il budget conta per decidere se un lavoro parte. Pura.
+ */
+fun cloudGaugeReading(totals: SpendingTotals, budgetUsd: String?): CloudGaugeReading? {
+  val budget = Usd.amount(budgetUsd)?.toFloat()?.takeIf { it > 0f && it.isFinite() } ?: return null
+  val spent = (Usd.amount(totals.actualUsd) ?: BigDecimal.ZERO) + (Usd.amount(totals.reservedUsd) ?: BigDecimal.ZERO)
+  return CloudGaugeReading(spentUsd = spent.toFloat().coerceAtLeast(0f), budgetUsd = budget)
+}
+
+/** Il tag del quadrante, per i test. */
+const val CLOUD_GAUGE_TAG = "cloud-cost-gauge"
+
+@Composable internal fun SpendingGauge(reading: CloudGaugeReading, period: BudgetPeriod) {
+  val template = stringResource(R.string.cloud_cost_usd)
+  val locale = LocalConfiguration.current.locales[0]
+  val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { minimumFractionDigits = 2; maximumFractionDigits = 2 } }
+  val label = stringResource(if (period == BudgetPeriod.DAILY) R.string.cloud_cost_gauge_daily else R.string.cloud_cost_gauge_monthly)
+  androidx.compose.foundation.layout.Box(
+    modifier = Modifier.fillMaxWidth().testTag(CLOUD_GAUGE_TAG),
+    contentAlignment = androidx.compose.ui.Alignment.Center,
+  ) {
+    FluidGauge(
+      value = reading.spentUsd,
+      range = 0f..reading.budgetUsd,
+      style = FluidGaugeStyle.Arc,
+      label = label,
+      valueText = { value -> template.format(format.format(value.toDouble())) },
+      // Quasi al limite all'80%: c'e' ancora tempo per cambiare servizio prima che il budget blocchi un lavoro.
+      thresholds = listOf(
+        FluidGaugeThreshold(value = reading.budgetUsd * 0.8f, label = stringResource(R.string.cloud_cost_gauge_near)),
+      ),
+    )
+  }
 }
 
 @Composable private fun PriceSummary(price: ModelPrice?) {

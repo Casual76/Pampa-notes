@@ -273,6 +273,15 @@ class SessionViewModel @Inject constructor(
     .map { CloudPreflightUiState(items = listOf(it), loading = false) }
     .catch { emit(CloudPreflightUiState(loading = false, failed = true)) }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CloudPreflightUiState())
+  /**
+   * Wave B · Chi trascrive questa sessione e' un servizio cloud: lo stesso `PampaSettings.transcriptionProvider` che
+   * usano `enqueue` e la stima dei costi (con «solo il computer» e' sempre il computer). Finche' non si sa vale «si'»:
+   * un tocco su «Trascrivi» appena aperta la pagina, con la stima non ancora pronta, passa dalla conferma.
+   */
+  val transcribesInCloud: StateFlow<Boolean> = settingsStore.settings
+    .map { it.transcriptionProvider != dev.pampa.pampanotes.core.settings.TranscriptionProviderId.CUSTOM }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
   private val checkingCloud = MutableStateFlow(false)
   val transcribeChecking: StateFlow<Boolean> = checkingCloud
   private val cloudError = MutableStateFlow<String?>(null)
@@ -370,6 +379,16 @@ class SessionViewModel @Inject constructor(
   private val _relayProblem = MutableStateFlow<RelayResult?>(null)
   private var availabilityJob: Job? = null
   private var availabilityExpiry: Job? = null
+
+  /**
+   * Wave B · L'onda della sessione per il lettore: c'e' solo quando **tutte** le parti sono su questo dispositivo
+   * (`_missing` vuoto) e si e' potuta leggere dal `.fluidwave` o dal file stesso, su `Dispatchers.IO`
+   * ([LocalWaveforms.load]). Una parte sul computer di casa: null, e il lettore tiene lo scrubber. Mai un download.
+   */
+  private val _envelope = MutableStateFlow<dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope?>(null)
+  val envelope: StateFlow<dev.antigravity.fluidengine.foundation.audio.FluidAudioEnvelope?> = _envelope
+  private var envelopeJob: Job? = null
+  private var envelopeKey: List<Pair<String, Long>>? = null
 
   private val sessionFlow: Flow<SessionWithParts?> = repository.observe(sessionId)
 
@@ -666,7 +685,31 @@ class SessionViewModel @Inject constructor(
     val missing = withContext(Dispatchers.IO) { fetcher.missing(parts) }
     val changed = missing != _missing.value
     _missing.value = missing
+    refreshEnvelope(parts, missing)
     if (changed || refreshRelay) refreshRelayAvailability()
+  }
+
+  /** Wave B · Rilegge l'onda quando cambiano le parti (riordino, unione) o quando arrivano tutte qui. */
+  private fun refreshEnvelope(parts: List<AudioPartEntity>, missing: List<AudioPartEntity>) {
+    val key = parts.map { it.fileName to it.durationMs }
+    if (parts.isEmpty() || missing.isNotEmpty()) {
+      envelopeJob?.cancel()
+      envelopeKey = null
+      _envelope.value = null
+      return
+    }
+    if (key == envelopeKey) return
+    envelopeKey = key
+    envelopeJob?.cancel()
+    // Le parti sono cambiate (riordino, separazione, unione): l'onda di prima non e' piu' allineata al tempo della
+    // sessione, quindi via subito, e il lettore tiene lo scrubber finche' quella nuova non e' pronta.
+    _envelope.value = null
+    envelopeJob = viewModelScope.launch {
+      _envelope.value = dev.pampa.pampanotes.ui.common.LocalWaveforms.load(
+        parts.map { dev.pampa.pampanotes.ui.common.LocalAudioPart(files.audioFile(it.fileName), it.durationMs) },
+        decode = true,
+      )
+    }
   }
 
   fun refreshAvailability() = viewModelScope.launch {

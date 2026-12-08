@@ -112,6 +112,11 @@ class MainViewModel @Inject constructor(
   }
 
   fun onIntent(intent: Intent): IntentOutcome {
+    // Wave B · Le scorciatoie statiche dell'icona: valgono una volta, come l'intent di partenza.
+    shortcutOutcome(intent.action)?.let { outcome ->
+      intent.action = null
+      return outcome
+    }
     if (intent.action == ACTION_OPEN_PENDING_IMPORT) {
       // Handoff interno da ShareInActivity: la richiesta e' in memoria o su disco (`pending-imports`).
       intent.action = null
@@ -286,6 +291,11 @@ class MainViewModel @Inject constructor(
 
   companion object {
     const val ACTION_OPEN_PENDING_IMPORT = "dev.pampa.pampanotes.OPEN_PENDING_IMPORT"
+
+    /** Wave B · Le azioni delle scorciatoie statiche (`res/xml/shortcuts.xml`). */
+    const val ACTION_SHORTCUT_RECORD = "dev.pampa.pampanotes.action.SHORTCUT_RECORD"
+    const val ACTION_SHORTCUT_IMPORT = "dev.pampa.pampanotes.action.SHORTCUT_IMPORT"
+    const val ACTION_SHORTCUT_SEARCH = "dev.pampa.pampanotes.action.SHORTCUT_SEARCH"
     private const val BIND_TIMEOUT_MS = 30_000L
   }
 }
@@ -320,8 +330,25 @@ sealed interface IntentOutcome {
    */
   data class OpenSession(val sessionId: String, val atMs: Long? = null, val query: String? = null) : IntentOutcome
 
+  /**
+   * Wave B · Una scorciatoia statica dell'icona dell'app (tenendola premuta): «Registra», «Importa», «Cerca». La shell
+   * porta direttamente all'azione: il registratore, il selettore dei file, la ricerca.
+   */
+  data class Shortcut(val action: ShortcutAction) : IntentOutcome
+
   /** Niente di nostro: si lascia alla navigazione, che magari ci riconosce una rotta. */
   data object None : IntentOutcome
+}
+
+/** Wave B · Le tre scorciatoie statiche. */
+enum class ShortcutAction { RECORD, IMPORT, SEARCH }
+
+/** L'azione di una scorciatoia statica, o null per qualunque altra azione. Pura. */
+internal fun shortcutOutcome(action: String?): IntentOutcome.Shortcut? = when (action) {
+  MainViewModel.ACTION_SHORTCUT_RECORD -> IntentOutcome.Shortcut(ShortcutAction.RECORD)
+  MainViewModel.ACTION_SHORTCUT_IMPORT -> IntentOutcome.Shortcut(ShortcutAction.IMPORT)
+  MainViewModel.ACTION_SHORTCUT_SEARCH -> IntentOutcome.Shortcut(ShortcutAction.SEARCH)
+  else -> null
 }
 
 /**

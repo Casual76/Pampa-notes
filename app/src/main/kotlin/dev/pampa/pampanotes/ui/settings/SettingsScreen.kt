@@ -139,9 +139,13 @@ import dev.pampa.pampanotes.ui.common.jobErrorText
 import dev.pampa.pampanotes.ui.export.ExportChoices
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.SystemUpdateAlt
+import dev.antigravity.fluidengine.ui.fluid.icons.Computer
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.pampa.pampanotes.ui.nav.SettingsSection
+
+/** Wave B · Il tag della riga «PC collegato · Cambia» di Servizi, per i test. */
+const val SERVICES_COMPUTER_SUMMARY_TAG = "services-computer-summary"
 
 /**
  * Le sezioni, nell'ordine in cui si leggono.
@@ -334,6 +338,8 @@ private fun PreferencesSectionRoute(
   }
 
   var setupProvider by rememberSaveable(settings.transcriptionProvider) { mutableStateOf(settings.transcriptionProvider) }
+  // Wave B · Con un computer gia' collegato la pagina mostra una riga («PC collegato · Cambia»), non i campi aperti.
+  var editingComputer by rememberSaveable { mutableStateOf(false) }
   FluidScreen(
     title = section.label(),
     onBack = onBack,
@@ -357,15 +363,7 @@ private fun PreferencesSectionRoute(
             modifier = Modifier.fillMaxWidth(),
           )
         }
-        item {
-          FluidListGroup {
-            FluidListRow(
-              title = stringResource(R.string.settings_provider_header),
-              subtitle = stringResource(if (settings.customOnly) R.string.settings_custom_only_detail else R.string.services_choose_active),
-              onClick = { onOpenSection(SettingsSection.TRANSCRIPTION) },
-            )
-          }
-        }
+        // Wave B · «Chi trascrive» si sceglie in un posto solo (Trascrizione): qui si configurano i servizi.
         if (setupProvider == TranscriptionProviderId.OPENROUTER) {
           openRouterSettings(settings, services, openRouterKey, { openRouterKey = it }, {
             viewModel.saveOpenRouterKey(openRouterKey)
@@ -397,6 +395,9 @@ private fun PreferencesSectionRoute(
             viewModel.saveAndTestEndpoint(endpointUrl, endpointRemoteUrl, endpointToken)
           },
           onInstall = { onOpenSection(SettingsSection.INSTALL) },
+          computerLinked = settings.hasEndpoint && !editingComputer,
+          computerAddress = settings.endpointUrl.ifBlank { settings.endpointRemoteUrl },
+          onChangeComputer = { editingComputer = true },
         )
       }
 
@@ -460,6 +461,10 @@ private fun LazyListScope.servicesSection(
   onEndpointTokenChange: (String) -> Unit,
   onTestEndpoint: () -> Unit,
   onInstall: () -> Unit,
+  /** Wave B · Il computer di casa e' gia' collegato e non lo si sta cambiando: una riga, non il modulo. */
+  computerLinked: Boolean = false,
+  computerAddress: String = "",
+  onChangeComputer: () -> Unit = {},
 ) {
   if (provider == TranscriptionProviderId.GROQ) {
     item {
@@ -528,9 +533,30 @@ private fun LazyListScope.servicesSection(
   item {
     FluidSectionHeader(
       title = stringResource(R.string.settings_endpoint),
-      detail = stringResource(R.string.settings_endpoint_detail),
+      detail = stringResource(R.string.settings_endpoint_detail).takeUnless { computerLinked },
     )
   }
+  if (computerLinked) {
+    // Wave B · «PC collegato · Cambia»: l'indirizzo in una riga, «Prova» per vedere se risponde, «Cambia» apre i campi.
+    item(key = "computer-linked") {
+      FluidListGroup(modifier = Modifier.testTag(SERVICES_COMPUTER_SUMMARY_TAG)) {
+        FluidListRow(
+          title = stringResource(R.string.services_computer_linked),
+          subtitle = computerAddress,
+          leading = { RowIcon(FluidIcons.Computer, FluidTone.Success) },
+          leadingTile = false,
+          badge = { FluidStatusBadge(label = stringResource(R.string.services_computer_change), tone = FluidTone.Primary) },
+          onClick = onChangeComputer,
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.settings_test_connection),
+          subtitle = "",
+          onClick = if (services.endpointCheck !is CheckState.Running) onTestEndpoint else null,
+        )
+      }
+    }
+  } else {
   // Prima dei campi: chi non ha ancora il companion non ha niente da scriverci.
   item {
     FluidListGroup {
@@ -585,6 +611,7 @@ private fun LazyListScope.servicesSection(
       fillWidth = true,
       modifier = Modifier.fillMaxWidth(),
     )
+  }
   }
   (services.endpointCheck as? CheckState.Ok)?.let { ok ->
     item {

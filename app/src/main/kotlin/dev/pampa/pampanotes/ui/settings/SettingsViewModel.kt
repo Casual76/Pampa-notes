@@ -31,6 +31,7 @@ import dev.pampa.pampanotes.core.transcription.GroqWhisperProvider
 import dev.pampa.pampanotes.core.transcription.OpenAiCompatProvider
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.core.transcription.TranscriptionHttp
+import dev.pampa.pampanotes.ui.onboarding.OnboardingDrafts
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -207,14 +208,19 @@ class SettingsViewModel @Inject constructor(
    * aspettato la decodifica di un'ora di audio e' il momento peggiore in cui scoprirlo.
    */
   private var groqLoad: Job? = null
-  fun saveGroqKey(key: String) {
+  fun saveGroqKey(key: String) = checkGroq(store = key)
+
+  /** Prova la chiave di Groq; con [store] prima la salva (`null`: e' gia' salvata, si prova e basta). */
+  private fun checkGroq(store: String?) {
     groqLoad?.cancel()
     groqLoad = viewModelScope.launch {
       _services.update { it.copy(groqCheck = CheckState.Running) }
       try {
-        val previousKey = keys.key(ProviderId.GROQ)
-        keys.set(ProviderId.GROQ, key)
-        if (previousKey != key.trim() && transcription.queuedCount("groq") > 0) scheduler.wake("groq")
+        if (store != null) {
+          val previousKey = keys.key(ProviderId.GROQ)
+          keys.set(ProviderId.GROQ, store)
+          if (previousKey != store.trim() && transcription.queuedCount("groq") > 0) scheduler.wake("groq")
+        }
         val stored = keys.key(ProviderId.GROQ) ?: throw TranscriptionError.Unauthorized("Missing Groq key")
         val whisper = cloudSetup.groq(stored)
         // Il default dell'engine e' whisper-large-v3; qui vogliamo il turbo, che costa meno
@@ -319,14 +325,19 @@ class SettingsViewModel @Inject constructor(
   }
 
   private var mistralCheck: Job? = null
-  fun saveMistralKey(key: String) {
+  fun saveMistralKey(key: String) = checkMistral(store = key)
+
+  /** Prova la chiave di Mistral; con [store] prima la salva (`null`: e' gia' salvata, si prova e basta). */
+  private fun checkMistral(store: String?) {
     mistralCheck?.cancel()
     mistralCheck = viewModelScope.launch {
       _services.update { it.copy(mistralCheck = CheckState.Running) }
       try {
-        val previousKey = cloudCredentials.key("mistral")
-        cloudCredentials.saveMistral(key)
-        if (previousKey != key.trim() && transcription.queuedCount("mistral") > 0) scheduler.wake("mistral")
+        if (store != null) {
+          val previousKey = cloudCredentials.key("mistral")
+          cloudCredentials.saveMistral(store)
+          if (previousKey != store.trim() && transcription.queuedCount("mistral") > 0) scheduler.wake("mistral")
+        }
         val stored = cloudCredentials.key("mistral") ?: throw TranscriptionError.Unauthorized("Missing Mistral key")
         val health = cloudSetup.mistral(stored)
         _services.update { it.copy(mistralCheck = CheckState.Ok(modelCount = health.models.size)) }
@@ -344,6 +355,90 @@ class SettingsViewModel @Inject constructor(
   }
   fun setMistralModel(model: String) = viewModelScope.launch { settingsStore.setMistralTranscriptionModel(model) }
   fun setGroqModel(model: String) = viewModelScope.launch { settingsStore.setGroqTranscriptionModel(model) }
+
+  /**
+   * Wave B · La chiave del servizio cloud [provider], salvata e provata: la strada di «Verifica» nel primo avvio, col
+   * servizio detto esplicitamente (prima un servizio non riconosciuto finiva nella chiave di Groq). Il computer di casa
+   * non ha una chiave: niente.
+   */
+  fun saveCloudKey(provider: TranscriptionProviderId, key: String) {
+    when (provider) {
+      TranscriptionProviderId.GROQ -> saveGroqKey(key)
+      TranscriptionProviderId.OPENROUTER -> saveOpenRouterKey(key)
+      TranscriptionProviderId.MISTRAL -> saveMistralKey(key)
+      TranscriptionProviderId.CUSTOM -> Unit
+    }
+  }
+
+  /**
+   * Wave B · Il primo avvio che lascia «Chi trascrive» (o finisce): quello che e' scritto nei campi si salva **davvero**,
+   * e [onResult] dice se e' andato. Un errore del Keystore ([VaultException]) — o di DataStore — dice `false`, segna
+   * l'errore sulla riga che lo riguarda, e il benvenuto resta aperto invece di chiudersi perdendo la chiave o il token
+   * in silenzio. Scritta una chiave, la verifica (modelli, quota) parte come da Impostazioni, ma non si aspetta: per
+   * andare avanti conta che sia stata salvata.
+   */
+  fun saveOnboardingDrafts(drafts: OnboardingDrafts, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+    var saved = true
+    drafts.endpoint?.let { endpoint ->
+      try {
+        val current = settingsStore.current()
+        settingsStore.saveEndpointConfig(
+          url = endpoint.url,
+          remoteUrl = endpoint.remoteUrl,
+          name = current.endpointName,
+          model = current.endpointModel,
+          token = endpoint.token.takeIf { it.isNotBlank() },
+          replaceToken = false,
+        )
+        shareEndpointWithAccount()
+      } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        val code = if (error is VaultException) "vault_unavailable" else TranscriptionError.from(error).code
+        _services.update { it.copy(endpointCheck = CheckState.Failed(code)) }
+        saved = false
+      }
+    }
+    drafts.cloudKey?.let { draft ->
+      if (storeCloudKey(draft.provider, draft.key)) verifyStoredKey(draft.provider) else saved = false
+    }
+    onResult(saved)
+  }
+
+  /** Scrive la chiave di [provider] e basta (la prova [verifyStoredKey]); `false` se non e' finita nel Keystore. */
+  private suspend fun storeCloudKey(provider: TranscriptionProviderId, key: String): Boolean = try {
+    val previous = when (provider) {
+      TranscriptionProviderId.GROQ -> keys.key(ProviderId.GROQ).also { keys.set(ProviderId.GROQ, key) }
+      TranscriptionProviderId.OPENROUTER -> keys.key(ProviderId.OPENROUTER).also { keys.set(ProviderId.OPENROUTER, key) }
+      TranscriptionProviderId.MISTRAL -> cloudCredentials.key("mistral").also { cloudCredentials.saveMistral(key) }
+      TranscriptionProviderId.CUSTOM -> throw IllegalArgumentException("The home computer has no cloud key")
+    }
+    if (previous != key.trim() && transcription.queuedCount(provider.id) > 0) scheduler.wake(provider.id)
+    true
+  } catch (cancel: kotlinx.coroutines.CancellationException) {
+    throw cancel
+  } catch (error: Exception) {
+    val failed = CheckState.Failed(if (error is VaultException) "vault_unavailable" else TranscriptionError.from(error).code)
+    _services.update {
+      when (provider) {
+        TranscriptionProviderId.GROQ -> it.copy(groqCheck = failed)
+        TranscriptionProviderId.OPENROUTER -> it.copy(openRouterCheck = failed)
+        TranscriptionProviderId.MISTRAL -> it.copy(mistralCheck = failed)
+        TranscriptionProviderId.CUSTOM -> it
+      }
+    }
+    false
+  }
+
+  /** La verifica di una chiave appena salvata, senza riscriverla. */
+  private fun verifyStoredKey(provider: TranscriptionProviderId) {
+    when (provider) {
+      TranscriptionProviderId.GROQ -> checkGroq(store = null)
+      TranscriptionProviderId.OPENROUTER -> loadOpenRouterModels()
+      TranscriptionProviderId.MISTRAL -> checkMistral(store = null)
+      TranscriptionProviderId.CUSTOM -> Unit
+    }
+  }
 
   // --- Server personale ---
   fun setEndpoint(url: String, model: String) = viewModelScope.launch {
