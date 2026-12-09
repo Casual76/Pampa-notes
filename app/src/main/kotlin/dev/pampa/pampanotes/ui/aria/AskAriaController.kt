@@ -288,8 +288,9 @@ fun AiAssistProgress.toAskAriaTurn(
  * - [forFolder]: la materia, i numeri, i titoli delle note recenti; **null** per una cartella di Registrazioni bloccata.
  * - [forSource]: il file aperto, il tipo, la nota madre (`address`), un estratto locale per testo e Markdown.
  *
- * Solo `AllScopes` (testo e pagina), nessun `ScopeFile` (D-07): `AiAssistRequest.file` resta null su R35, pronto per
- * PN-03 quando arrivera' con R36. Tutto sta nei tetti del protocollo (2.400 caratteri, 8 righe da 160).
+ * Solo `AllScopes` (testo e pagina), nessun `ScopeFile` (D-07): `AiAssistRequest.file` resta null anche con R36, che
+ * lo permetterebbe (PN-03), perche' Pampa Notes non manda file a PampAI. Tutto sta nei tetti del protocollo (2.400
+ * caratteri, 8 righe da 160).
  */
 object PampaAriaPages {
   /** Quanto testo «in vista» si prova a far entrare nelle righe prima del taglio della pagina. */

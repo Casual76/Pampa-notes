@@ -40,7 +40,7 @@ Due moduli più l'engine come submodule.
 |---|---|
 | `:core` | dominio, Room, DataStore, file, import, trascrizione, raffinamento, export. I package puri (pianificatore dei chunk, cucitura, writer Markdown, parser DOCX) non importano niente di Android e si provano in JVM. |
 | `:app` | UI Compose, navigazione, DI, worker, share target, lettore audio. |
-| `engine/` | [Fluid Engine](https://github.com/Casual76/fluid-engine) 4.0 (R35), submodule. **Non si modifica da qui**: una modifica non committata a monte sparisce al primo aggiornamento. |
+| `engine/` | [Fluid Engine](https://github.com/Casual76/fluid-engine) 4.0 (R36), submodule. **Non si modifica da qui**: una modifica non committata a monte sparisce al primo aggiornamento. |
 
 Il design system è quello dell'engine: `FluidScreen`, `FluidListGroup`/`FluidListRow`,
 `ContinuousCornerShape` (mai `RoundedCornerShape`), nessun colore o dimensione scritti a mano, nessuna
@@ -246,7 +246,7 @@ che si accende.
 | Milestone | |
 |---|---|
 | M21 engine 3.0: GPL-3.0, pagine di `FluidNavHost`, pulsanti che tengono il dito, menu liquidi, e i pezzi che l'app si era scritta passano all'engine (slider, scrubber, capsula del lettore, ricerca nella pagina, Markdown, aspetto, aggiornamenti, righe di scelta e di interruttore) | fatto |
-| M22 engine 4.0 (R35) + Wave A/B/C + QA Tab S9: migrazione ai 29 moduli R35 (`engine-playback`, `engine-transcript`, `engine-revisions`, `engine-viewer`/`-pdf`/`-office`/`-data`, `engine-ink`, `engine-scan`, `engine-account` EdDSA senza `googleid`, `engine-ai-bridge`/`-ui` Aria contestuale, `engine-search`, `engine-share-in`, `engine-audio`, `engine-qr`, `engine-security`), Home calma, `Altro` piatto a 2 livelli, `FluidDonutChart`/`FluidGauge`/`FluidKeyboardBar`/`FluidWelcomeContent`, 4 icone adattive `ICON_SET`, `PampaPeople`, allineamento 16 KB (8/8 `.so`) | fatto |
+| M22 engine 4.0 (R35) + Wave A/B/C + QA Tab S9: migrazione ai 29 moduli R35 (`engine-playback`, `engine-transcript`, `engine-revisions`, `engine-viewer`/`-pdf`/`-office`/`-data`, `engine-ink`, `engine-scan`, `engine-account` EdDSA senza `googleid`, `engine-ai-bridge`/`-ui` Aria contestuale, `engine-search`, `engine-share-in`, `engine-audio`, `engine-qr`, `engine-security`), Home calma, `Altro` piatto a 2 livelli, `FluidDonutChart`/`FluidGauge`/`FluidKeyboardBar`/`FluidWelcomeContent`, 4 icone adattive `ICON_SET`, `PampaPeople`, allineamento 16 KB (8/8 `.so`); poi engine R36 (`9ef28de4`: PN-01 timer «a fine parte», PN-02 vetro spento e rail al 200%, nessuna voce BREAKING) | fatto |
 
 Il piano per esteso: `C:\Users\casua\.claude\plans\praticamente-vorrei-un-applicazione-che-crispy-falcon.md`
 

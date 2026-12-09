@@ -419,7 +419,7 @@ internal fun SourceViewerScreen(
   )
 
   // Wave C · La pagina di Aria segue la fonte in vista: titolo, tipo, nota madre e, per testo e Markdown, un estratto
-  // letto qui (fuori dal thread della UI). Nessun file parte verso PampAI (`file = null`, D-07, pronto per PN-03 con R36).
+  // letto qui (fuori dal thread della UI). Nessun file parte verso PampAI (`file = null`, D-07: scelta di Alessio, anche se R36 lo permette).
   var currentIndex by remember(state.anchorRevision) { mutableIntStateOf(state.initialIndex) }
   val currentItem = state.items.getOrNull(currentIndex) ?: state.items.getOrNull(state.initialIndex)
   val aria = rememberFluidAskAriaState()

@@ -148,8 +148,8 @@ class PlaybackCoordinator internal constructor(
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       val ctrl = controller
       if (ctrl != null && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && ctrl.sleepAtEndOfItem) {
-        // Mitiga il bug upstream in FluidPlaybackService: consuma subito il timer «a fine parte»
-        // anche se SessionScreen e' chiusa.
+        // Nato come mitigazione di PN-01a (R35). Da R36 `FluidPlaybackService` consuma da se' il timer «a fine
+        // parte» anche a meta' coda; qui resta un azzeramento idempotente, anche con SessionScreen chiusa.
         ctrl.cancelSleepTimer()
       }
       onControllerChanged()

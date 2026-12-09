@@ -42,7 +42,7 @@ class AskAriaViewModel @Inject constructor(
 
 /**
  * Wave C · L'estratto di una fonte di testo per la pagina di Aria, letto **qui** dal file dell'app (nessun file passa a
- * PampAI: `ScopeFile` non c'e' su R35, D-07). Solo testo e Markdown, al piu' [MaxBytes] byte: un PDF o un DOCX hanno gia'
+ * PampAI: niente `ScopeFile`, D-07). Solo testo e Markdown, al piu' [MaxBytes] byte: un PDF o un DOCX hanno gia'
  * il loro testo nella nota.
  */
 object AriaSourceText {

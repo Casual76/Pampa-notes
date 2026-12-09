@@ -89,7 +89,7 @@ In alternativa puoi usare un computer raggiungibile con il server di `companion/
 
 Vedi [CLAUDE.md](CLAUDE.md): comandi, architettura, modello dei dati.
 
-L'app è costruita sul [Fluid Engine](https://github.com/Casual76/fluid-engine) **4.0 (R35)**, agganciato come
+L'app è costruita sul [Fluid Engine](https://github.com/Casual76/fluid-engine) **4.0 (R36)**, agganciato come
 submodule. Dopo il clone:
 
 ```bash
