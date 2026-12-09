@@ -21,6 +21,9 @@ Le registrazioni sono personali: le finestre restano sul PC, `registrazione` por
     venv-cohere\\Scripts\\python.exe riferimenti_tempi.py riferimenti --clip D:\\...\\clip ^
         --modello CohereLabs/cohere-transcribe-2.0-nano --revisione 5c711e69... --clean 10 --out riferimento-nano.json
 
+I file di `silenzi` si decodificano interi in memoria (diciannove ore sono ~4,5 GB e minuti di lavoro):
+mettere i piu' lunghi in fondo alla lista, che si ferma appena ha abbastanza finestre.
+
 `sorgenti.json`:
     {"tratti": [{"file": "...m4a", "nome": "lezione-1", "da_s": 600, "a_s": 840}, ...],
      "da_35": 2,
@@ -176,8 +179,13 @@ def taglia(args: argparse.Namespace) -> int:
         onsets = silence_onsets(db, quiet_below, voice - 20.0)
         # Lontani fra loro, e non all'inizio del file (deve essere «dentro» il file lungo).
         chosen: list[float] = []
+        total_s = len(audio) / RATE
         for onset in onsets:
-            if onset < 60 or any(abs(onset - other) < 600 for other in chosen):
+            # Dentro il file, e con tutta la finestra: una ripresa a meno di 25 s dalla fine dava una
+            # finestra corta segnata lo stesso «silenzio in testa» (terza prova sul PC, 9/12).
+            if onset < 60 or onset - HEAD_SILENCE_S + WINDOW_MAX_S > total_s:
+                continue
+            if any(abs(onset - other) < 600 for other in chosen):
                 continue
             chosen.append(onset)
             if len(chosen) >= wanted:

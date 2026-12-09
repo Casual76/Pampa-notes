@@ -90,7 +90,12 @@ prova vera sul PC di Alessio (scheda video, una lezione lunga, `tools/timings.py
   divergono. **Bug bloccante su Windows**: un thread su stdin fermava il caricamento delle DLL nel
   worker (corretto: nessun thread legge stdin, annullamento con un file). Corretti anche: lingua non
   imposta a Cohere (un file misto votava «en»), audio vuoto, prove isolate dove Cohere e' installato,
-  punteggio delle parole null, riga del registro con la durata vera. Da rifare sul PC dopo la correzione.
+  punteggio delle parole null, riga del registro con la durata vera.
+- **Seconda e terza prova sul PC, 9/12**: Cohere parte su Windows (52 s a freddo), 310 e poi 318 prove
+  verdi su Windows, file vuoto/annullamento/server ucciso puliti. Corretti ancora: giri a file di
+  segmenti uguali (anche nel rumore col lotto 11: «Calma.» ×116), Cohere al massimo a lotti da 12,
+  etichetta della lingua dal testo, file temporanei. Clip e riferimenti per P-38a pronti sul PC
+  (76 finestre, 31,5 min; il nano va in giro su una clip rumorosa, il full no).
 
 ### C2 — L'app si accorge del motore (Notes) · insieme a C1
 - «Computer di casa, avanzate»: il modello diventa «Cohere Transcribe 2 (di serie)» o Whisper.

@@ -984,8 +984,14 @@ le lezioni che Cohere non sa fare. Cose non ovvie:
   Il nano sbaglia le prime parole di un pezzo che comincia con 5 s di silenzio, il full no.
 - **La lingua a Cohere non si impone** (se l'app non la dice): la riconosce pezzo per pezzo e regge chi
   cambia lingua. Il voto di `spoken_language` (un Whisper `tiny` sul processore, `lid_vote`) serve solo
-  a scegliere il motore e a dare l'etichetta alla risposta: sulla registrazione di 3 h 20 del 9/12,
-  quasi tutta italiana con tratti in inglese, il voto diceva «en».
+  a scegliere il motore; l'etichetta della risposta viene dal testo trascritto (`text_language`, parole
+  frequentissime e scrittura), poi dal voto: sulla registrazione di 3 h 20 del 9/12, quasi tutta
+  italiana con tratti in inglese, il voto sull'audio diceva «en» con 0,52.
+- **Anche Cohere inventa nel rumore, ma a file**: «Calma.» 116 volte in 30 s, «Medico?» 95, «Corri!»
+  130 (quest'ultimo solo col lotto 16), un segmento brevissimo per volta, che la regola dei giri dentro
+  un segmento non vedeva. `_collapse_runs` tiene il primo di almeno tre segmenti uguali di al piu' tre
+  parole troppo veloci per essere detti. E **al massimo lotti da 12** (`COHERE_BATCH_MAX`): il 16 era il
+  27% piu' lento (la scheda al 31–34%: il lotto aspetta la riga piu' lunga) e dava il giro.
 - **I ripieghi** (`fallback` nella risposta, `engine_used` dice chi ha trascritto): `language` — una
   lingua che Cohere non conosce, riconosciuta **prima** di cominciare; `error` — Cohere ha provato e non ce l'ha
   fatta (la lezione si rifa' con WhisperX, i pezzi provvisori ripartono); `not_installed`. Il
@@ -1000,8 +1006,9 @@ le lezioni che Cohere non sa fare. Cose non ovvie:
   `whisper_model`; poi decide l'utente.
 - **Sul PC di Alessio** (RTX 4070 Ti, 9/12): una lezione di 44 min in 55 s (48× il tempo reale, WhisperX
   40×), 3 h 20 in 230 s, nessun testo nei 31 minuti muti di «Napoli 18h», picco di VRAM ~7 GB col lotto
-  12 (la stima del piano coincide). I tempi delle parole contro wav2vec2: mediana 0,08 s all'inizio,
-  e dove divergono di piu' ha ragione Cohere 26 volte su 36 (guardando il volume).
+  12, 0,22 GB per elemento del lotto. I tempi delle parole contro wav2vec2: mediana 0,08 s all'inizio,
+  e dove divergono di piu' ha ragione Cohere 26 volte su 36 (guardando il volume). Su Windows parte in
+  ~50 s la prima volta (processo, torch, modello) e lascia tutto pulito se il server muore.
 
 **Ogni registrazione va da se'.** Le parti di una sessione si trascrivono una per una, anche col
 computer di casa: si concatenano solo nell'ascolto. Il tetto vale per parte, con una tolleranza
