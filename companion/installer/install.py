@@ -740,7 +740,7 @@ def step_checks(ctx: Context) -> None:
     needed = needed_space_gb(ctx.upgrade, cohere_missing)
     if not enough_space(free, ctx.upgrade, cohere_missing):
         raise StepFailed(f"servono almeno {needed:.0f} GB liberi, ce ne sono {free / 1024**3:.1f}", network=False)
-    ctx.say(f"spazio libero: {free / 1024**3:.0f} GB")
+    ctx.say(f"spazio libero: {free / 1024**3:.0f} GB (ne servono {needed:.0f})")
 
 
 def find_nvidia_smi() -> str | None:
@@ -919,6 +919,8 @@ def step_cohere(ctx: Context) -> None:
         companion_lib = site_packages(ctx, ctx.python)
         cohere_lib = Path(site_packages(ctx, ctx.cohere_python))
         (cohere_lib / COHERE_PTH).write_text(pth_text(companion_lib), encoding="utf-8")
+        # La prima volta torch si carica da zero dall'altra venv: sul PC di Alessio 47 s senza una riga.
+        ctx.say("controllo che l'ambiente di Cohere veda torch (la prima volta puo' volerci un minuto)...")
         check = (
             "import torch, transformers, huggingface_hub; "
             "print('COHERE', transformers.__version__, huggingface_hub.__version__, torch.__version__, torch.cuda.is_available())"
