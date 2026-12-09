@@ -51,6 +51,13 @@ def setUpModule() -> None:
     boxed = mock.patch.object(fuori, "redirected_to", return_value=None)
     boxed.start()
     unittest.addModuleCleanup(boxed.stop)
+    # Ne' Cohere: sul PC dove l'installer l'ha messo (che e' dove il README dice di lanciare queste
+    # prove) cambierebbe /health, i modelli offerti e il modello di serie. Chi prova Cohere lo finge
+    # (test_cohere.py).
+    for target, name in ((server, "cohere_installed"), (server.cohere_engine, "installed")):
+        patcher = mock.patch.object(target, name, return_value=False)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
 
 HERE = Path(__file__).resolve().parent
 
@@ -1192,7 +1199,9 @@ class WordsTest(unittest.TestCase):
         }
         words = server.words_of(segment)
         self.assertEqual([w["word"] for w in words], ["uno", "quattro"])
-        self.assertEqual(words[1]["score"], 0.0)
+        # Una confidenza che non c'e' (NaN, o Cohere che non la da') e' null, non 0,0: «non lo so», non
+        # «sbagliata di sicuro». L'app non la legge; chi la legge non deve confonderle.
+        self.assertIsNone(words[1]["score"])
         json.dumps(words, allow_nan=False)
 
 

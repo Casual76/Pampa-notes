@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if companion_running(args.health_url):
         print(
-            "Il companion e' acceso (risponde su 127.0.0.1:8765). Fermalo dal menu dell'icona accanto "
+            f"Il companion e' acceso (risponde su {args.health_url}). Fermalo dal menu dell'icona accanto "
             "all'orologio («Esci») e riprova: questa prova carica Cohere sulla scheda come una lezione vera.",
             file=sys.stderr,
         )

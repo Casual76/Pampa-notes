@@ -85,7 +85,9 @@ def sweep_temp(folder: Path | None = None, now: float | None = None) -> int:
     folder = folder or Path(tempfile.gettempdir())
     now = time.time() if now is None else now
     removed = 0
-    for path in folder.glob(f"{TEMP_PREFIX}*.f32"):
+    for path in folder.glob(f"{TEMP_PREFIX}*"):
+        if path.suffix not in (".f32", ".cancel"):
+            continue
         try:
             if now - path.stat().st_mtime > TEMP_STALE_S:
                 path.unlink()
@@ -382,12 +384,16 @@ class CohereModel:
         handle, name = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".f32")
         os.close(handle)
         path = Path(name)
+        # Il file segnale dell'annullamento: il worker non legge stdin mentre lavora (vedi
+        # `cohere_worker`), quindi un «basta» glielo si dice cosi'.
+        cancel = path.with_suffix(".cancel")
         try:
             np.ascontiguousarray(audio, dtype="<f4").tofile(path)
             self.process.send(
                 {
                     "op": "transcribe", "id": job, "audio": str(path), "language": spoken,
                     "mode": mode if mode in TRANSCRIPT_MODES else DEFAULT_MODE, "batch_size": max(1, int(batch_size)),
+                    "cancel": str(cancel),
                 }
             )
             while True:
@@ -404,7 +410,7 @@ class CohereModel:
                             # Annullata (o un altro guasto del server): Cohere si ferma al lotto dopo,
                             # e le sue ultime righe per questo lavoro si leggono e si buttano, o la
                             # prossima lezione se le troverebbe davanti.
-                            self._abandon(job)
+                            self._abandon(job, cancel)
                             raise
                 elif kind == "result":
                     rows = event.get("rows") or []
@@ -415,14 +421,15 @@ class CohereModel:
                         raise CohereOutOfMemory(f"CUDA out of memory (Cohere): {message}")
                     raise CohereError(f"Cohere: {message}")
         finally:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            for leftover in (path, cancel):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-    def _abandon(self, job: str) -> None:
+    def _abandon(self, job: str, cancel: Path) -> None:
         try:
-            self.process.send({"op": "cancel", "id": job})
+            cancel.touch()
             while True:
                 event = self.process.next(DRAIN_TIMEOUT_S)
                 if event.get("id") == job and event.get("event") in ("result", "error"):

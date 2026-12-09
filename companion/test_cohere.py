@@ -94,6 +94,8 @@ class FakeProcess:
         self.script = list(script)
         self.sent: list[dict] = []
         self.closed = False
+        # Per ogni evento servito: il file segnale dell'annullamento c'era?
+        self.cancel_seen: list[bool] = []
 
     def send(self, message: dict) -> None:
         self.sent.append(message)
@@ -102,6 +104,9 @@ class FakeProcess:
         if not self.script:
             raise ce.CohereWorkerDied("finito")
         event = dict(self.script.pop(0))
+        asks = [m for m in self.sent if m.get("op") == "transcribe"]
+        if asks:
+            self.cancel_seen.append(Path(asks[-1]["cancel"]).exists())
         if event.get("id") == "$job":
             event["id"] = next(m["id"] for m in reversed(self.sent) if m["op"] == "transcribe")
         return event
@@ -165,7 +170,10 @@ class CohereModelTest(unittest.TestCase):
         ])
         with self.assertRaises(Stop):
             model.transcribe([0.0] * 100, language="it", progress_callback=stop)
-        self.assertEqual(process.sent[-1]["op"], "cancel")
+        ask = process.sent[-1]
+        self.assertEqual(ask["op"], "transcribe", "niente piu' «cancel» su stdin: il worker non lo legge mentre lavora")
+        self.assertEqual(process.cancel_seen, [False, True, True], "il file segnale c'e' da quando si annulla")
+        self.assertFalse(Path(ask["cancel"]).exists(), "e alla fine se ne va, con l'audio")
         self.assertEqual(process.script, [{"event": "result", "id": "dopo", "rows": []}], "le righe del lavoro annullato si leggono tutte")
 
     def test_a_load_that_runs_out_of_memory_closes_the_process(self) -> None:
@@ -224,6 +232,10 @@ class RealProcessTest(unittest.TestCase):
             self.assertEqual((event["event"], event["id"], event["kind"]), ("error", "x", "error"))
             self.assertIn("modello non caricato", event["message"])
             self.assertTrue(process.alive(), "un lavoro andato male non chiude il processo")
+            # Il server se ne va: stdin si chiude, e il worker esce da se'.
+            process.proc.stdin.close()
+            process.proc.wait(timeout=30)
+            self.assertFalse(process.alive())
         finally:
             process.close()
         self.assertFalse(process.alive())
@@ -413,7 +425,9 @@ class RoutingTest(StateMixin, unittest.TestCase):
         self.assertEqual((calls[0]["engine"].name, calls[0]["language"], result["fallback"]), ("large-v3", "ru", "language"))
         calls, result, _ = self.run_transcribe(None, spoken="it")
         self.assertTrue(calls[0]["engine"].cohere)
-        self.assertEqual((calls[0]["language"], calls[0]["detect"]), ("it", False), "Cohere la riceve esplicita, e non si cerca due volte")
+        self.assertEqual((calls[0]["language"], calls[0]["detect"]), (None, False),
+                         "a Cohere non si impone: la riconosce pezzo per pezzo; e non si cerca due volte")
+        self.assertEqual(result["language"], "it", "il voto resta l'etichetta della risposta")
         calls, result, _ = self.run_transcribe(None, spoken=None)
         self.assertTrue(calls[0]["engine"].cohere)
         self.assertIsNone(calls[0]["language"], "nessun voto sicuro: la riconosce Cohere")
@@ -428,6 +442,56 @@ class RoutingTest(StateMixin, unittest.TestCase):
         self.assertEqual([c["engine"].name for c in calls], ["cohere-transcribe-2", "large-v3"])
         self.assertEqual(calls[1]["prompt"], "Fichte", "Whisper il vocabolario lo legge")
         self.assertEqual((result["engine_used"], result["fallback"], result["model_used"]), ("whisperx", "error", "large-v3"))
+
+
+class WindowsChannelTest(unittest.TestCase):
+    """Il bug del 9/12 sul PC: un thread che legge stdin blocca su Windows il caricamento delle DLL."""
+
+    def test_no_thread_in_the_worker(self) -> None:
+        source = Path(cw.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("import threading", source)
+        self.assertNotIn("Thread(", source)
+
+    def test_an_empty_file_is_an_empty_transcription(self) -> None:
+        import tempfile
+
+        worker = cw.Worker()
+        worker.model = object()
+        with tempfile.NamedTemporaryFile(suffix=".f32", delete=False) as empty:
+            path = empty.name
+        try:
+            self.assertEqual(worker.transcribe("x", path, "it", "clean", 4), [])
+        finally:
+            Path(path).unlink()
+
+    def test_the_cancel_file_cancels(self) -> None:
+        import tempfile
+
+        worker = cw.Worker()
+        with tempfile.TemporaryDirectory() as folder:
+            worker.cancel_path = str(Path(folder) / "x.cancel")
+            worker.check("x")
+            Path(worker.cancel_path).touch()
+            with self.assertRaises(cw.Cancelled):
+                worker.check("x")
+
+
+class EmptyAudioTest(StateMixin, unittest.TestCase):
+    def test_zero_samples_give_an_empty_transcription(self) -> None:
+        server.STATE.update(name="cohere-transcribe-2", compute_type="bfloat16", batch_size=8, device="cuda")
+        called = mock.Mock()
+        with mock.patch.dict(sys.modules, {"whisperx": types.ModuleType("whisperx"),
+                                           "whisperx.audio": types.SimpleNamespace(SAMPLE_RATE=16000)}), \
+                mock.patch.object(server, "load_audio", return_value=[]), \
+                mock.patch.object(server, "probe_duration", return_value=0.0), \
+                mock.patch.object(server, "replan_for_job"), \
+                mock.patch.object(server, "cohere_installed", return_value=True), \
+                mock.patch.object(server, "spoken_language", return_value=None), \
+                mock.patch.object(server, "transcribe_audio", called), \
+                mock.patch.object(server.log, "info"):
+            result = server._transcribe("vuoto.m4a", "it", server.JobProgress())
+        called.assert_not_called()
+        self.assertEqual((result["segments"], result["text"], result["language"]), ([], "", "it"))
 
 
 class TimingsToolTest(unittest.TestCase):

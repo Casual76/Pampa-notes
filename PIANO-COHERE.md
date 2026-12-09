@@ -83,9 +83,14 @@ prova vera sul PC di Alessio (scheda video, una lezione lunga, `tools/timings.py
 - `/health`: `features` con `cohere` e `transcript_mode`, `engines`. Il motore «per questa volta»
   passa da `job_model` (`cohere-transcribe-2` o un Whisper), senza un campo nuovo.
 - Velocita' misurate per motore e dispositivo.
-- **Da fare sul PC di Alessio** (la VM non ha una GPU): 4–5 lezioni, una registrazione lunga, una
-  muta, una in inglese, una in una lingua fuori dalle 14; `tools/timings.py` su una lezione; la
-  memoria video vera per elemento del lotto.
+- **Prova sul PC di Alessio, 9/12** (rapporto in `D:\pampa-notes-qa\cohere-1.2.0\rapporto.md`):
+  installazione in 3 min 34 s (Cohere 1 min 54 s); lezione di 44 min in 55 s (48×; WhisperX 40×),
+  3 h 20 in 230 s, nessun testo inventato nei silenzi, ripieghi per lingua e per memoria giusti,
+  annullamento pulito; tempi delle parole vicini a wav2vec2 (mediana 0,08 s) e piu' giusti dove
+  divergono. **Bug bloccante su Windows**: un thread su stdin fermava il caricamento delle DLL nel
+  worker (corretto: nessun thread legge stdin, annullamento con un file). Corretti anche: lingua non
+  imposta a Cohere (un file misto votava «en»), audio vuoto, prove isolate dove Cohere e' installato,
+  punteggio delle parole null, riga del registro con la durata vera. Da rifare sul PC dopo la correzione.
 
 ### C2 — L'app si accorge del motore (Notes) · insieme a C1
 - «Computer di casa, avanzate»: il modello diventa «Cohere Transcribe 2 (di serie)» o Whisper.

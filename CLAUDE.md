@@ -965,7 +965,12 @@ le lezioni che Cohere non sa fare. Cose non ovvie:
   (`cohere_engine.CohereProcess`); torch non lo ha suo, lo prende dalla venv del companion con
   `zz-pampa-companion.pth` scritto dall'installer, che deve usare **lo stesso Python al minore**
   (con 3.11 accanto a 3.12 torch non si importa: provato). Chiudere il processo e' scaricare il
-  modello; se il server muore, il worker esce appena stdin si chiude.
+  modello. **Nel worker nessun thread legge stdin** (trovato sul PC il 9/12): su Windows, con una
+  lettura di stdin in corso in un thread, il caricamento di una DLL in un altro (numpy da `import
+  torch`, scipy dal modello) si ferma per sempre — la runtime C chiede `GetFileType` sugli handle
+  standard, e su una pipe con una lettura pendente aspetta. Le domande si leggono solo dal thread
+  principale fra un lavoro e l'altro, l'annullamento e' un file segnale (`<audio>.cancel`), e se il
+  server muore il worker esce alla prima risposta che non riesce a scrivere.
 - **Il modello si carica dalla cartella della cache, mai dal nome.** Col nome e senza rete il
   tokenizer dei tempi (`alignment_tokenizer/`) non si trova, Transformers ripiega in silenzio su
   quello del testo, e i tempi delle parole sbagliano di secondi senza errori (trovato il 9/12).
@@ -977,9 +982,12 @@ le lezioni che Cohere non sa fare. Cose non ovvie:
 - **I tempi delle parole sono di Cohere** (dallo stesso passaggio, a 10 ms): `cohere_realign`
   spento. `tools/timings.py` li confronta con wav2vec2 su una lezione vera; se perdono, si accende.
   Il nano sbaglia le prime parole di un pezzo che comincia con 5 s di silenzio, il full no.
+- **La lingua a Cohere non si impone** (se l'app non la dice): la riconosce pezzo per pezzo e regge chi
+  cambia lingua. Il voto di `spoken_language` (un Whisper `tiny` sul processore, `lid_vote`) serve solo
+  a scegliere il motore e a dare l'etichetta alla risposta: sulla registrazione di 3 h 20 del 9/12,
+  quasi tutta italiana con tratti in inglese, il voto diceva «en».
 - **I ripieghi** (`fallback` nella risposta, `engine_used` dice chi ha trascritto): `language` — una
-  lingua che Cohere non conosce, riconosciuta **prima** di cominciare da un Whisper `tiny` sul
-  processore (`lid_vote`, coi voti di `spoken_language`); `error` — Cohere ha provato e non ce l'ha
+  lingua che Cohere non conosce, riconosciuta **prima** di cominciare; `error` — Cohere ha provato e non ce l'ha
   fatta (la lezione si rifa' con WhisperX, i pezzi provvisori ripartono); `not_installed`. Il
   Whisper del ripiego e' `whisper_model` e **si scarica la prima volta che serve** (stato
   `downloading_model`); un'installazione nuova scarica solo Cohere e `tiny`.
@@ -987,8 +995,13 @@ le lezioni che Cohere non sa fare. Cose non ovvie:
   serie toglie «ehm» e parole ripetute dall'audio stesso (non e' un LLM che riscrive); «verbatim» li
   tiene. Cohere non ha prompt: il Vocabolario non gli arriva, e non va nemmeno al filtro delle
   allucinazioni (eco del vocabolario che con Cohere non possono esserci).
-- **Il passaggio una volta sola**: `adopt_cohere` alla partenza, se Cohere e' installato, mette
-  `cohere-transcribe-2` come modello e il Whisper di prima come `whisper_model`; poi decide l'utente.
+- **Il passaggio una volta sola**: `adopt_cohere` dentro `configure` (il companion vero parte dall'icona),
+  se Cohere e' installato, mette `cohere-transcribe-2` come modello e il Whisper di prima come
+  `whisper_model`; poi decide l'utente.
+- **Sul PC di Alessio** (RTX 4070 Ti, 9/12): una lezione di 44 min in 55 s (48× il tempo reale, WhisperX
+  40×), 3 h 20 in 230 s, nessun testo nei 31 minuti muti di «Napoli 18h», picco di VRAM ~7 GB col lotto
+  12 (la stima del piano coincide). I tempi delle parole contro wav2vec2: mediana 0,08 s all'inizio,
+  e dove divergono di piu' ha ragione Cohere 26 volte su 36 (guardando il volume).
 
 **Ogni registrazione va da se'.** Le parti di una sessione si trascrivono una per una, anche col
 computer di casa: si concatenano solo nell'ascolto. Il tetto vale per parte, con una tolleranza

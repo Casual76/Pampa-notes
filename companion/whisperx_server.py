@@ -2691,6 +2691,9 @@ async def transcriptions(
                     work, source, lang, vocabulary, cap, 0 if caller.kind == "owner" else 1, who, label, voices, overrides, mode,
                 )
             )
+            # Un lavoro annullato che nessuno aspetta piu' finisce con un'eccezione che nessuno legge, e
+            # asyncio lo scriveva nel registro («Task exception was never retrieved») a ogni annullamento.
+            work.task.add_done_callback(lambda task: task.cancelled() or task.exception())
             if key is not None:
                 INFLIGHT[key] = work
                 work.task.add_done_callback(lambda _task, k=key, w=work: INFLIGHT.pop(k, None) if INFLIGHT.get(k) is w else None)
@@ -2837,7 +2840,10 @@ async def _run_work(
             float(result.get("audio_s") or duration), work_s,
         )
     on_cpu = " sul processore" if result.get("device_used") == "cpu" and STATE["device"] != "cpu" else ""
-    log.info("%sfatto%s: %.1f min in %.0f s (%.0f volte il tempo reale)", who, on_cpu, duration / 60, elapsed, speed)
+    # La durata del file, non la fine dell'ultimo segmento: un finale muto (o tolto) conta lo stesso.
+    heard_s = float(result.get("audio_s") or duration)
+    speed = heard_s / elapsed if elapsed > 0 else 0
+    log.info("%sfatto%s: %.1f min in %.0f s (%.0f volte il tempo reale)", who, on_cpu, heard_s / 60, elapsed, speed)
     if STATE["idle_seconds"]:
         log.info("tengo il modello in memoria per %d minuti", STATE["idle_seconds"] // 60)
     return result
@@ -4809,6 +4815,42 @@ def transcribe_audio(
     }
 
 
+def _transcribe_with_fallback(
+    source: Any, sample_rate: int, language: str | None, progress: JobProgress, engine: Engine, cap: Any,
+    prompt: str | None, batch_size: int, device: str, detect: bool, extra: dict[str, Any],
+    overrides: JobOverrides | None, mode: str, confident: str | None,
+) -> dict[str, Any]:
+    """
+    [transcribe_audio] col motore scelto e, se Cohere non ce la fa, la stessa lezione con WhisperX.
+
+    Torna il lavoro con due chiavi in piu', `_engine` (chi ha trascritto davvero) e `_fallback`
+    («error» o None), che [_transcribe] toglie prima di rispondere.
+    """
+    try:
+        # Cohere il vocabolario non lo legge (non ha un prompt): passarlo al filtro delle allucinazioni
+        # cercherebbe «eco del vocabolario» che con Cohere non possono esserci, e toglierebbe un
+        # «Fichte. Fichte.» detto davvero. Il Vocabolario con Cohere serve alla correzione con Aria.
+        job = transcribe_audio(
+            source, sample_rate, language, progress, engine, max_minutes=cap,
+            prompt=None if engine.cohere else prompt, batch_size=batch_size, device=device, detect=detect, **extra,
+        )
+        return {**job, "_engine": engine, "_fallback": None}
+    except (cohere_engine.CohereError, cohere_engine.CohereOutOfMemory) as error:
+        # Solo gli errori di Cohere (il processo, il modello, la memoria anche sul processore): un
+        # errore nostro dopo la trascrizione rifarebbe la lezione con un audio gia' rilasciato.
+        if not engine.cohere:
+            raise
+        log.warning("Cohere non ce l'ha fatta (%s: %s): rifaccio la lezione con WhisperX", type(error).__name__, error)
+    progress.restart_partial()
+    whisper, size = whisper_engine(overrides, mode)
+    # A WhisperX la lingua del voto sicuro, se c'e' (lui la vuole); se no la riconosce da se'.
+    job = transcribe_audio(
+        source, sample_rate, language or confident, progress, whisper, max_minutes=cap, prompt=prompt,
+        batch_size=size, device=device, detect=detect, **extra,
+    )
+    return {**job, "_engine": whisper, "_fallback": "error"}
+
+
 def _transcribe(
     path: str,
     language: str | None,
@@ -4885,37 +4927,40 @@ def _transcribe(
     # La lingua piu' probabile anche senza un voto sicuro: solo per dire nella risposta in che lingua e'
     # il testo, quando Cohere l'ha riconosciuta da se' e non lo dice ([spoken_language]).
     guess: dict[str, Any] = {}
+    # La lingua riconosciuta con un voto sicuro, per il ripiego su WhisperX (che invece la vuole).
+    confident: str | None = None
     if engine.cohere and not language:
-        # La lingua prima di cominciare: se Cohere non la conosce la lezione va a WhisperX subito,
-        # non dopo un'ora di testo in un'altra lingua. Con una lingua sicura Cohere la riceve
-        # esplicita (sui pezzi corti va meglio); senza voti sicuri la riconosce da se'.
+        # La lingua prima di cominciare, ma solo per scegliere il motore: se Cohere non la conosce la
+        # lezione va a WhisperX subito, non dopo un'ora di testo in un'altra lingua. A Cohere non si
+        # passa: in automatico riconosce la lingua pezzo per pezzo (sui pezzi da 4 s in su va come con
+        # la lingua detta, dice la scheda) e regge chi cambia lingua. Imporgliene una sbagliava: la
+        # registrazione di 3 h 20 del 9/12, quasi tutta in italiano con tratti in inglese, aveva votato
+        # «en», e Cohere avrebbe scritto tutto in inglese. La lingua del voto resta l'etichetta.
         detect = False
-        language = spoken_language(source, FRAME_MS / 1000, engine, progress, guess=guess)
-        if language and language not in cohere_engine.LANGUAGES:
-            log.info("lingua %s: Cohere non la conosce, la lezione la fa WhisperX", language)
+        confident = spoken_language(source, FRAME_MS / 1000, engine, progress, guess=guess)
+        if confident and confident not in cohere_engine.LANGUAGES:
+            log.info("lingua %s: Cohere non la conosce, la lezione la fa WhisperX", confident)
             fallback = "language"
+            language = confident
             engine, batch_size = whisper_engine(overrides, mode)
-    try:
-        # Cohere il vocabolario non lo legge (non ha un prompt): passarlo al filtro delle allucinazioni
-        # cercherebbe «eco del vocabolario» che con Cohere non possono esserci, e toglierebbe un
-        # «Fichte. Fichte.» detto davvero. Il Vocabolario con Cohere serve alla correzione con Aria.
-        job = transcribe_audio(
-            source, SAMPLE_RATE, language, progress, engine, max_minutes=cap,
-            prompt=None if engine.cohere else prompt, batch_size=batch_size, device=device, detect=detect, **extra,
+        elif confident:
+            guess["language"] = confident
+    if audio_s <= 0:
+        # Un file che si decodifica a zero campioni: niente da dire, come una registrazione muta. Prima
+        # WhisperX si fermava in pyannote e la richiesta tornava un 500 che non spiegava niente.
+        log.info("il file non contiene audio: la trascrizione e' vuota")
+        source.release()
+        job = {
+            "segments": [], "language": language or guess.get("language"), "device_used": device, "batch_size": batch_size,
+            "alignment": None, "chunks": 0, "dropped": {}, "holes": None, "diarization": None, "diarize_s": 0.0,
+        }
+    else:
+        job = _transcribe_with_fallback(
+            source, SAMPLE_RATE, language, progress, engine, cap, prompt, batch_size, device, detect, extra,
+            overrides, mode, confident,
         )
-    except (cohere_engine.CohereError, cohere_engine.CohereOutOfMemory) as error:
-        # Solo gli errori di Cohere (il processo, il modello, la memoria anche sul processore): un
-        # errore nostro dopo la trascrizione rifarebbe la lezione con un audio gia' rilasciato.
-        if not engine.cohere:
-            raise
-        log.warning("Cohere non ce l'ha fatta (%s: %s): rifaccio la lezione con WhisperX", type(error).__name__, error)
-        fallback = "error"
-        progress.restart_partial()
-        engine, batch_size = whisper_engine(overrides, mode)
-        job = transcribe_audio(
-            source, SAMPLE_RATE, language, progress, engine, max_minutes=cap, prompt=prompt,
-            batch_size=batch_size, device=device, detect=detect, **extra,
-        )
+        engine = job.pop("_engine")
+        fallback = job.pop("_fallback") or fallback
     if job["alignment"] is not None and job["language"]:
         STATE["alignment"][job["language"]] = job["alignment"]
     if not job["language"]:
@@ -5013,7 +5058,8 @@ def words_of(segment: dict) -> list[dict]:
             "word": text,
             "start": start,
             "end": end,
-            "score": _finite(word.get("score"), 0.0),
+            # Cohere non da' una confidenza per parola: null, non uno 0,0 che sembra «sbagliata di sicuro».
+            "score": _finite_or_none(word.get("score")),
         }
         if word.get("speaker"):
             entry["speaker"] = word["speaker"]

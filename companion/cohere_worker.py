@@ -15,9 +15,17 @@ che e' lezione (pezzi, buchi, allucinazioni, voci, archivio) resta nel server; q
 Domande (una riga ciascuna):
     {"op": "load", "path": <cartella del modello>, "device": "cuda"|"cpu", "dtype": "auto"|...}
     {"op": "transcribe", "id": ..., "audio": <file float32 16 kHz mono>, "language": "it"|null,
-     "mode": "clean"|"verbatim", "batch_size": 8}
-    {"op": "cancel", "id": ...}
+     "mode": "clean"|"verbatim", "batch_size": 8, "cancel": <file segnale>}
     {"op": "quit"}
+Un lavoro si annulla creando il file `cancel`: il worker lo guarda fra un lotto e l'altro.
+
+**Nessun thread legge stdin** (trovato sul PC di Alessio, 9/12): su Windows, mentre un thread aspetta
+una riga su stdin, il caricamento di una libreria nativa in un altro thread si ferma — l'avvio della
+runtime C di ogni DLL chiede `GetFileType` sugli handle standard, e su una pipe con una lettura in
+corso quella chiamata aspetta la lettura. Cosi' `import torch` (numpy) e il caricamento del modello
+(scipy) restavano fermi per sempre. Le domande si leggono solo dal thread principale e solo quando il
+worker e' fermo; l'annullamento passa da un file. Se il server muore, la prima risposta che il
+worker prova a scrivere (l'avanzamento, a ogni lotto) fallisce e il worker esce.
 Risposte:
     {"event": "ready", ...}            all'avvio
     {"event": "loaded", ...}           o {"event": "error", "op": "load", ...}
@@ -38,9 +46,7 @@ from __future__ import annotations
 import io
 import json
 import os
-import queue
 import sys
-import threading
 import time
 import traceback
 from typing import Any
@@ -54,16 +60,20 @@ SEARCH_S = 5.0
 QUIET_WINDOW = 1600  # 100 ms
 
 # Il canale delle risposte. stdout vero e' solo nostro: qualunque libreria che stampa (una barra di
-# avanzamento, un avviso) finisce su stderr, che il server copia nel registro.
+# avanzamento, un avviso) finisce su stderr, che il server copia nel registro. Lo usa solo il thread
+# principale.
 _OUT = None
-_OUT_LOCK = threading.Lock()
 
 
 def send(message: dict[str, Any]) -> None:
     line = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
-    with _OUT_LOCK:
+    try:
         _OUT.write(line + "\n")
         _OUT.flush()
+    except (BrokenPipeError, OSError, ValueError):
+        # Il server non c'e' piu' (chiuso, riavviato, ucciso): nessuno aspetta questo lavoro, e
+        # finirlo terrebbe la scheda occupata magari per un'ora.
+        os._exit(0)
 
 
 def log(text: str) -> None:
@@ -144,8 +154,8 @@ class Worker:
         self.processor = None
         self.device = "cpu"
         self.dtype = None
-        self.cancelled: set[str] = set()
-        self.lock = threading.Lock()
+        # Il file segnale del lavoro in corso: se esiste, il lavoro e' annullato.
+        self.cancel_path: str | None = None
 
     def load(self, path: str, device: str, dtype: str) -> dict[str, Any]:
         import torch
@@ -184,10 +194,8 @@ class Worker:
                 pass
 
     def check(self, job: str) -> None:
-        with self.lock:
-            if job in self.cancelled:
-                self.cancelled.discard(job)
-                raise Cancelled()
+        if self.cancel_path and os.path.exists(self.cancel_path):
+            raise Cancelled()
 
     def transcribe(self, job: str, audio_path: str, language: str | None, mode: str, batch_size: int) -> list[dict]:
         import numpy as np
@@ -195,6 +203,9 @@ class Worker:
 
         if self.model is None:
             raise RuntimeError("modello non caricato")
+        # Un file vuoto (zero campioni) e' una registrazione senza niente da dire, non un errore.
+        if os.path.getsize(audio_path) < 4:
+            return []
         # Letto dal disco a finestre: diciannove ore in RAM sarebbero 4,4 GB.
         samples = np.memmap(audio_path, dtype="<f4", mode="r")
         bounds = split_points(samples, int(WINDOW_S * SAMPLE_RATE), int(SEARCH_S * SAMPLE_RATE))
@@ -258,29 +269,6 @@ class Worker:
         return rows
 
 
-def reader(commands: "queue.Queue[dict | None]", worker: Worker) -> None:
-    """Legge stdin su un thread suo: un «cancel» deve arrivare anche mentre si trascrive."""
-    stream = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
-    for line in stream:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            log(f"riga non valida: {line[:200]}")
-            continue
-        if message.get("op") == "cancel":
-            with worker.lock:
-                worker.cancelled.add(str(message.get("id")))
-            continue
-        commands.put(message)
-    # stdin chiuso: il server non c'e' piu' (chiuso, riavviato, ucciso). Nessuno aspetta il lavoro in
-    # corso, e finirlo vorrebbe dire tenere la scheda occupata magari per un'ora: si esce adesso.
-    log("il server ha chiuso il canale: esco")
-    os._exit(0)
-
-
 def main() -> int:
     global _OUT
     _OUT = io.TextIOWrapper(os.fdopen(os.dup(sys.stdout.fileno()), "wb"), encoding="utf-8", newline="\n")
@@ -290,8 +278,6 @@ def main() -> int:
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     sys.stdout = sys.stderr
     worker = Worker()
-    commands: queue.Queue[dict | None] = queue.Queue()
-    threading.Thread(target=reader, args=(commands, worker), daemon=True).start()
     versions: dict[str, str] = {}
     try:
         import torch
@@ -302,9 +288,17 @@ def main() -> int:
         send({"event": "error", "op": "start", "kind": "error", "message": f"{type(error).__name__}: {error}"})
         return 2
     send({"event": "ready", "pid": os.getpid(), "versions": versions})
-    while True:
-        message = commands.get()
-        if message is None or message.get("op") == "quit":
+    # Le domande si leggono qui, nel thread principale, e solo fra un lavoro e l'altro (vedi in cima).
+    for raw in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8"):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            log(f"riga non valida: {line[:200]}")
+            continue
+        if message.get("op") == "quit":
             return 0
         op = message.get("op")
         job = str(message.get("id") or "")
@@ -314,8 +308,7 @@ def main() -> int:
                 info = worker.load(str(message["path"]), str(message.get("device") or "cpu"), str(message.get("dtype") or "auto"))
                 send({"event": "loaded", **info})
             elif op == "transcribe":
-                with worker.lock:
-                    worker.cancelled.discard(job)
+                worker.cancel_path = str(message.get("cancel") or "") or None
                 rows = worker.transcribe(
                     job, str(message["audio"]), message.get("language") or None,
                     str(message.get("mode") or "clean"), int(message.get("batch_size") or 8),
@@ -333,9 +326,12 @@ def main() -> int:
         # Fuori dall'`except`: dentro, il traceback tiene vivi i tensori del lavoro (attivazioni,
         # caratteristiche) e la riserva di torch non si svuota. Anche dopo un lavoro riuscito: quello
         # che resta in riserva il server lo conterebbe come memoria «degli altri programmi».
+        worker.cancel_path = None
         worker.release()
         if failure is not None:
             send({"event": "error", "id": job, "op": op, **failure})
+    # stdin chiuso: il server se n'e' andato.
+    return 0
 
 
 if __name__ == "__main__":
