@@ -174,6 +174,20 @@ tocco provata sul Tab S9 con ripiego su `needsChoice`; Cohere cloud primo fra i 
 
 **Impegno di Notes (P-38):** quando parte la prova del nano, PampAI manda clip italiane e Notes
 restituisce un JSON coi tempi di ogni parola del full e del nano ufficiali (Transformers 5.27, caricati
-dalla cartella, sulla VM).
+dalla cartella, sulla VM). Mantenuto il 9/12, sul PC invece che sulla VM: le clip non si muovono.
+
+**Esito di P-38a (da PampAI, 9/12): si'.** Il nano sul Tab S9 con encoder 8 bit (calcolo fp32) e
+decoder 8 bit, ONNX Runtime 1.32.0, solo processore, 4 fili. Sulle 76 finestre di Notes: mediana 0,128
+del tempo reale (massimo 0,150), 1,115 GB di picco, 626 MB, 1,1 s a freddo, errore sulle parole
+FLEURS +0,00 e Notes +0,27, tempi delle parole a mediana 0 ms dai nostri riferimenti (76 su 76 coi
+tempi identici al controllo incrociato), silenzio in testa 19 su 20. Manca solo la prova della
+temperatura col tablet freddo; Alessio ha accettato i due criteri mancati alla lettera. Rapporto sul
+PC in `D:\fluid-engine-archivio\p-38a\RAPPORTO.md`. Le avvertenze vanno in `engine-ai-local` (P-38b):
+arena di memoria di ONNX spenta, trascrizione in un servizio in primo piano (Android congelava l'app
+con un'altra schermata davanti), tetto ai gettoni secondo la durata (nel rumore il nano ripete «no»
+fino al limite). **Per C5**: anche sulla strada del dispositivo il risultato passa da
+`HallucinationFilter` (giri a vuoto), come seconda difesa dopo il tetto di PampAI.
+Calendario: P-38b, poi P-39 e P-36b nella corsia 4 della R38, dopo l'unione della R37; la
+trascrizione cloud (P-36a) nella corsia 2.
 
 Nessuna richiesta PN-xx all'engine, per ora.
