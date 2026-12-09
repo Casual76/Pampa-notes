@@ -765,9 +765,9 @@ MODEL_BATCH_SCALE: dict[str, float] = {
     "large-v3-turbo": 0.3,
     "turbo": 0.3,
     "distil-large-v3": 0.25,
-    # Da misurare sulla scheda vera: un elemento del lotto e' un pezzo da 35 s, e il decoder ha otto
-    # strati contro i trentadue di large. Meta' di large e' una stima prudente, non una misura.
-    cohere_engine.COHERE_MODEL: 0.5,
+    # Misurato sul PC di Alessio il 9/12 (RTX 4070 Ti, la registrazione di 3 h 20): 7,06 GB col lotto
+    # 11 e 8,17 col 16, cioe' ~0,22 GB a elemento (la stima di prima, 0,16, stava corta).
+    cohere_engine.COHERE_MODEL: 0.7,
 }
 
 # I pesi per tipo di calcolo, rispetto a float16. Le attivazioni restano in float16 con
@@ -811,6 +811,10 @@ VRAM_MODES = ("auto", "manual")
 # Cohere ha un tipo solo: i pesi sono in bfloat16 (float16 sulle schede che non lo sanno fare, lo
 # sceglie il suo processo). `compute_type` di config.json vale per Whisper.
 COHERE_COMPUTE = "bfloat16"
+# Il lotto piu' grande per Cohere. Sul PC, il 9/12, il 16 andava il 27% piu' piano dell'11 (la scheda
+# lavorava al 31–34%: un lotto grande aspetta la riga piu' lunga) e su un tratto di rumore inventava un
+# giro che l'11 non dava. Fra 11 e 12 la lezione da 44 minuti non cambia.
+COHERE_BATCH_MAX = 12
 
 
 def needs_aligner(model: str) -> bool:
@@ -1041,6 +1045,8 @@ def decide_vram(tunables: dict[str, Any], device: str, gpu: dict[str, Any] | Non
     model = tunables["model"]
     compute = tunables.get("compute_type") or ""
     batch_max = max(1, int(tunables["batch_size_max"]))
+    if cohere_engine.is_cohere(model):
+        batch_max = min(batch_max, COHERE_BATCH_MAX)
     if device != "cuda":
         cohere = cohere_engine.is_cohere(model)
         # Cohere sul processore va in float32, e con un lotto piccolo: ogni elemento sono 35 s di
@@ -1385,6 +1391,51 @@ def whisper_engine(overrides: JobOverrides | None, transcript_mode: str | None =
     plan = plan_for_job(wanted)
     log.info("WhisperX per questa lezione: %s", describe_plan(plan))
     return Engine(plan["model"], plan["compute_type"], transcript_mode), plan["batch_size"]
+
+
+# Parole frequentissime per riconoscere la lingua dal testo, per le lingue di Cohere in alfabeto latino.
+# Le altre si riconoscono dalla scrittura. Basta per un'etichetta: decide su tutta la trascrizione.
+_TEXT_LANGUAGE_WORDS = {
+    "it": "di che il la non e è un una per ma sono ho questo come cosa anche più se poi perché ci mi del della nel gli",
+    "en": "the and is to of you that it in what this for on with be have do not are was we they so but i",
+    "es": "de que el la no es un una por pero los las con para se del como más está muy",
+    "fr": "de que le la ne pas est un une pour mais les des et je vous il elle dans ce qui",
+    "de": "der die das und ist nicht ein eine zu mit ich sie es den von auf für",
+    "pt": "de que o a não é um uma para mas os as com se do da em você",
+    "nl": "de het een en is niet van dat ik je met op te zijn voor",
+    "pl": "i w nie na się to że jest z do co jak ale tak",
+    "vi": "và là của không có được một những người cho trong",
+}
+_TEXT_LANGUAGE_MIN = 20
+
+
+def text_language(segments: list[dict]) -> str | None:
+    """La lingua di un testo trascritto, o None se non si capisce. Pura."""
+    text = " ".join(str(segment.get("text") or "") for segment in segments)
+    letters = [char for char in text if char.isalpha()]
+    if not letters:
+        return None
+    scripts = {
+        "ko": sum("\uac00" <= c <= "\ud7af" for c in letters),
+        "ja": sum("\u3040" <= c <= "\u30ff" for c in letters),
+        "zh": sum("\u4e00" <= c <= "\u9fff" for c in letters),
+        "el": sum("\u0370" <= c <= "\u03ff" for c in letters),
+        "ar": sum("\u0600" <= c <= "\u06ff" for c in letters),
+    }
+    best_script = max(scripts, key=lambda name: scripts[name])
+    if scripts[best_script] * 2 > len(letters):
+        # Il giapponese mescola kana e kanji: un po' di kana basta a dirlo giapponese.
+        return "ja" if best_script == "zh" and scripts["ja"] * 10 > scripts["zh"] else best_script
+    words = normalized_words(text)
+    counts = {
+        language: sum(word in vocabulary for word in words)
+        for language, vocabulary in ((name, set(listed.split())) for name, listed in _TEXT_LANGUAGE_WORDS.items())
+    }
+    ranked = sorted(counts, key=lambda name: counts[name], reverse=True)
+    first, second = counts[ranked[0]], counts[ranked[1]]
+    # E' un'etichetta, non una scelta: basta che una lingua stacchi un po' le altre. Un file misto ha
+    # l'etichetta della lingua in cui si parla di piu'.
+    return ranked[0] if first >= _TEXT_LANGUAGE_MIN and first > 1.2 * second else None
 
 
 def adopt_cohere(settings: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
@@ -4434,7 +4485,41 @@ def drop_hallucinations(
                 counts["frasi"] += 1
                 continue
         kept.append(segment)
+    kept = _collapse_runs(kept, counts)
     return kept, {reason: count for reason, count in counts.items() if count}
+
+
+# Un giro fatto di segmenti invece che dentro un segmento: «Corri!» 130 volte in mezzo minuto, 0,14 s
+# l'uno (9/12, Cohere col lotto 16, su un tratto di rumore). La regola dei giri guarda dentro un
+# segmento e non lo vedeva. Si tiene il primo di una fila di almeno [RUN_MIN] segmenti uguali, ognuno
+# di al piu' [RUN_MAX_WORDS] parole e troppo veloce per essere detto ([SHORT_SPAN_S], [FAST_CHARS_PER_S]):
+# «No! No! No!» gridato, un terzo di secondo l'uno, resta tutto.
+RUN_MIN = 3
+RUN_MAX_WORDS = 3
+
+
+def _collapse_runs(segments: list[dict], counts: dict[str, int]) -> list[dict]:
+    def key(segment: dict) -> str | None:
+        text = (segment.get("text") or "").strip()
+        words = normalized_words(text)
+        span = segment["end"] - segment["start"]
+        fast = span < SHORT_SPAN_S or (len(text) / span if span > 0 else math.inf) > FAST_CHARS_PER_S
+        return " ".join(words) if words and len(words) <= RUN_MAX_WORDS and fast else None
+
+    out: list[dict] = []
+    index = 0
+    while index < len(segments):
+        current = key(segments[index])
+        end = index + 1
+        while current is not None and end < len(segments) and key(segments[end]) == current:
+            end += 1
+        if current is not None and end - index >= RUN_MIN:
+            counts["giri"] += 1
+            out.append(segments[index])
+        else:
+            out.extend(segments[index:end])
+        index = end
+    return out
 
 
 def describe_dropped(counts: dict[str, int]) -> str:
@@ -4929,7 +5014,7 @@ def _transcribe(
     guess: dict[str, Any] = {}
     # La lingua riconosciuta con un voto sicuro, per il ripiego su WhisperX (che invece la vuole).
     confident: str | None = None
-    if engine.cohere and not language:
+    if engine.cohere and not language and audio_s > 0:
         # La lingua prima di cominciare, ma solo per scegliere il motore: se Cohere non la conosce la
         # lezione va a WhisperX subito, non dopo un'ora di testo in un'altra lingua. A Cohere non si
         # passa: in automatico riconosce la lingua pezzo per pezzo (sui pezzi da 4 s in su va come con
@@ -4964,8 +5049,10 @@ def _transcribe(
     if job["alignment"] is not None and job["language"]:
         STATE["alignment"][job["language"]] = job["alignment"]
     if not job["language"]:
-        # Cohere senza lingua sicura: la piu' probabile, o «en» come ha sempre fatto WhisperX.
-        job["language"] = guess.get("language") or "en"
+        # Cohere senza lingua detta dall'app: l'etichetta viene dal testo che ha scritto (sulla
+        # registrazione di 3 h 20 il voto sull'audio diceva «en» con 0,52, il testo era italiano per
+        # quattro quinti), poi dal voto, poi «en» come ha sempre fatto WhisperX.
+        job["language"] = text_language(job["segments"]) or guess.get("language") or "en"
     if job.get("diarization") is not None:
         STATE["diarization"] = job["diarization"]
 

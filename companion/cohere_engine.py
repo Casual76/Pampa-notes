@@ -55,7 +55,10 @@ CLOSE_WAIT_S = 5.0
 # I file dell'audio che il server passa al processo, uno per lavoro. Se il processo o il server muoiono
 # a meta' restano in %TEMP% (anche gigabyte): al lancio si tolgono quelli vecchi.
 TEMP_PREFIX = "pampa-cohere-"
-TEMP_STALE_S = 3600.0
+# Due minuti bastano: su Windows un file ancora aperto dal worker non si cancella (l'errore si ignora),
+# e su Linux il worker che l'ha gia' aperto continua a leggerlo. Un server morto a meta' lasciava
+# 162 MiB per 44 minuti di lezione, 4,4 GB per diciannove ore (prova sul PC del 9/12).
+TEMP_STALE_S = 120.0
 
 # --- come le righe di Cohere diventano segmenti --------------------------------------------------
 #
@@ -381,6 +384,7 @@ class CohereModel:
 
         job = uuid.uuid4().hex
         spoken = language if language in LANGUAGES else None
+        sweep_temp()
         handle, name = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".f32")
         os.close(handle)
         path = Path(name)

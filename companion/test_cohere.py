@@ -494,6 +494,44 @@ class EmptyAudioTest(StateMixin, unittest.TestCase):
         self.assertEqual((result["segments"], result["text"], result["language"]), ([], "", "it"))
 
 
+class SecondPcRunTest(StateMixin, unittest.TestCase):
+    """I rilievi della seconda prova sul PC (9/12)."""
+
+    def test_a_run_of_tiny_identical_segments_keeps_one(self) -> None:
+        loop = [{"start": 5880.0 + i * 0.25, "end": 5880.14 + i * 0.25, "text": "Corri!", "words": []} for i in range(130)]
+        speech = [{"start": 6000.0, "end": 6004.0, "text": "Poi siamo andati al mare.", "words": []}]
+        kept, dropped = server.drop_hallucinations(loop + speech)
+        self.assertEqual([s["text"] for s in kept], ["Corri!", "Poi siamo andati al mare."])
+        self.assertEqual(dropped.get("giri"), 1)
+
+    def test_shouted_repetitions_stay(self) -> None:
+        shouts = [{"start": i * 0.5, "end": i * 0.5 + 0.33, "text": "No!", "words": []} for i in range(3)]
+        kept, _ = server.drop_hallucinations(shouts)
+        self.assertEqual(len(kept), 3, "un terzo di secondo per «No!» e' parlato vero")
+
+    def test_two_identical_tiny_segments_are_not_a_loop(self) -> None:
+        pair = [{"start": i * 0.2, "end": i * 0.2 + 0.1, "text": "Sì.", "words": []} for i in range(2)]
+        self.assertEqual(len(server._collapse_runs(pair, {"giri": 0})), 2)
+
+    def test_the_label_comes_from_the_text(self) -> None:
+        italian = [{"text": "Allora oggi parliamo di Kant e della critica, che non e' una cosa semplice ma ci proviamo."}] * 4
+        english = [{"text": "So what we have to do is to read the text and then we talk about it with the class."}] * 4
+        self.assertEqual(server.text_language(italian * 2 + english), "it")
+        self.assertEqual(server.text_language(english * 3), "en")
+        self.assertEqual(server.text_language([{"text": "你好世界，我们今天学习。"}]), "zh")
+        self.assertEqual(server.text_language([{"text": "こんにちは、今日は勉強します。"}]), "ja")
+        self.assertIsNone(server.text_language([{"text": "Ciao."}]), "troppo poco per dirlo")
+        self.assertIsNone(server.text_language([]))
+
+    def test_cohere_never_batches_more_than_twelve(self) -> None:
+        tunables = server.tunables_of(dict(config.DEFAULTS, model="cohere-transcribe-2", batch_size=16, vram_mode="manual", vram_gb=24.0))
+        plan = server.decide_vram(tunables, "cuda", {"name": "x", "total_gb": 24.0})
+        self.assertEqual(plan["batch_size"], server.COHERE_BATCH_MAX)
+        whisper = server.decide_vram(server.tunables_of(dict(config.DEFAULTS, batch_size=16, vram_mode="manual", vram_gb=24.0)),
+                                     "cuda", {"name": "x", "total_gb": 24.0})
+        self.assertEqual(whisper["batch_size"], 16, "Whisper resta com'era")
+
+
 class ReferenceToolTest(unittest.TestCase):
     """`tools/riferimenti_tempi.py` (P-38a): finestre nelle pause e silenzi in testa."""
 
