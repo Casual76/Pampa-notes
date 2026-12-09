@@ -148,4 +148,14 @@ del repo di PampAI):
   Notes, «Trascrivi qui col nano» se e' installato. Scheda e notifica le proponiamo di Notes;
 - l'avanzamento lo mostra Notes; PampAI solo la notifica muta che Android pretende.
 
+Rilievi di Notes sulla proposta R37 (`proposta-r37-ia.md`, `191fb4c`), accettati tutti da PampAI il 9/12:
+`mode` di serie `verbatim` solo per le altre app (Notes manda sempre il suo, di serie `clean`);
+`detectedLanguage` + `languageSource` (con `TextClassifier.detectLanguage` per il nano); ripresa senza
+tocco provata sul Tab S9 con ripiego su `needsChoice`; Cohere cloud primo fra i candidati di
+`other_service`; prova del silenzio in testa anche a meta' file; `confidence` delle parole facoltativo.
+
+**Impegno di Notes (P-38):** quando parte la prova del nano, PampAI manda clip italiane e Notes
+restituisce un JSON coi tempi di ogni parola del full e del nano ufficiali (Transformers 5.27, caricati
+dalla cartella, sulla VM).
+
 Nessuna richiesta PN-xx all'engine, per ora.
