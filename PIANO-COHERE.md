@@ -66,7 +66,7 @@ Ramo nuovo da `d22c1c9` (non tocca `t3/fluid-engine-r35-migration`, gia' pronta 
 L'engine resta su R36 fino all'engine finale (regola di Alessio dell'8/12). Ogni fase ha una revisione
 indipendente di un modello diverso dall'autore.
 
-### C1 — Il companion trascrive con Cohere (PC) · fatto sulla VM, da provare sul PC
+### C1 — Il companion trascrive con Cohere (PC) · fatto e provato sul PC, si pubblica con l'app
 
 Fatto il 9/12 (companion 1.2.0): processo e venv di Cohere, instradamento e ripieghi, `transcript_mode`,
 lingua col Whisper `tiny`, piano VRAM, installer, `tools/timings.py`, 39 prove nuove. Resta la
@@ -99,6 +99,11 @@ prova vera sul PC di Alessio (scheda video, una lezione lunga, `tools/timings.py
 - **Aggiornamento 1.1.0 → 1.2.0 provato sul PC, 9/12**: `install.py --upgrade` in 80 s (Cohere 63 s,
   Whisper non si riscarica), `config.json` intatto; al primo avvio Cohere adottato una volta sola col
   Whisper di prima come ripiego; archivio intatto; la scelta dell'utente resta dopo un riavvio.
+  La cartella di quella prova e' stata cancellata; `D:\pampa-notes-qa\cohere-1.2.0` resta fino alla
+  pubblicazione.
+- **Pubblicazione (Alessio, 9/12)**: la release `companion-v1.2.0` esce **insieme alla prossima
+  release dell'app** (con C2), che a sua volta esce insieme alle altre app della famiglia. Fino ad
+  allora niente setup pubblicato: l'icona dei companion installati non offre l'aggiornamento.
 
 ### C2 — L'app si accorge del motore (Notes) · insieme a C1
 - «Computer di casa, avanzate»: il modello diventa «Cohere Transcribe 2 (di serie)» o Whisper.
