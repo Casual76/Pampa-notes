@@ -494,6 +494,38 @@ class EmptyAudioTest(StateMixin, unittest.TestCase):
         self.assertEqual((result["segments"], result["text"], result["language"]), ([], "", "it"))
 
 
+class ReferenceToolTest(unittest.TestCase):
+    """`tools/riferimenti_tempi.py` (P-38a): finestre nelle pause e silenzi in testa."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(HERE / "tools"))
+        import riferimenti_tempi
+
+        self.tool = riferimenti_tempi
+
+    def test_windows_end_in_the_quietest_place_and_never_exceed_30_s(self) -> None:
+        import numpy
+
+        db = numpy.full(1000, -20.0, dtype=numpy.float32)  # 100 s di voce
+        db[250] = -80.0  # una pausa a 25 s
+        windows = self.tool.pause_cuts(db, 100.0)
+        self.assertEqual(windows[0], (0.0, 25.0))
+        self.assertTrue(all(end - start <= 30.0 for start, end in windows))
+        self.assertEqual(windows[-1][1], 100.0)
+
+    def test_speech_after_a_real_silence(self) -> None:
+        import numpy
+
+        db = numpy.full(400, -20.0, dtype=numpy.float32)
+        db[100:170] = -90.0  # 7 s di silenzio, poi voce a 17 s
+        db[300:330] = -90.0  # 3 s: troppo corto
+        self.assertEqual(self.tool.silence_onsets(db, -70.0, -40.0), [17.0])
+
+    def test_words_are_prepared_like_the_processor(self) -> None:
+        self.assertEqual(self.tool.normalized("Perché"), "perché")
+        self.assertEqual(self.tool.normalized("ﬁne"), "fine")
+
+
 class TimingsToolTest(unittest.TestCase):
     """`tools/timings.py`: si confrontano solo le parole uguali nello stesso ordine."""
 
