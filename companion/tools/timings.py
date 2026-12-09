@@ -90,12 +90,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--out", default="timings-report.json", help="dove scrivere il rapporto (JSON)")
     parser.add_argument("--config", help="il config.json da cui leggere dispositivo e archivio")
     parser.add_argument("--archive", help="la cartella dell'archivio, se non e' quella di config.json")
+    parser.add_argument(
+        "--health-url", default="http://127.0.0.1:8765/health",
+        help="il companion che deve essere fermo (di serie quello vero); per una copia di prova, la sua porta",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if companion_running():
+    if companion_running(args.health_url):
         print(
             "Il companion e' acceso (risponde su 127.0.0.1:8765). Fermalo dal menu dell'icona accanto "
             "all'orologio («Esci») e riprova: questa prova carica Cohere sulla scheda come una lezione vera.",
