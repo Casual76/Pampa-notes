@@ -71,9 +71,24 @@ def add_local_bin() -> None:
 add_local_bin()
 
 DEFAULTS: dict[str, Any] = {
-    # large-v3, medium, small... Il modello e' quello scelto qui e non cambia per richiesta:
-    # cambiarlo a meta' di una lezione vorrebbe dire rileggere qualche gigabyte di pesi.
+    # cohere-transcribe-2, oppure un Whisper: large-v3, medium, small... Il modello e' quello scelto
+    # qui e non cambia per richiesta: cambiarlo a meta' di una lezione vorrebbe dire rileggere qualche
+    # gigabyte di pesi. Qui resta large-v3: Cohere lo scrive l'installer, o lo adotta il server una
+    # volta sola quando lo trova installato (`adopt_cohere`). Un companion senza la venv di Cohere
+    # (quello di sviluppo) trascrive come prima.
     "model": "large-v3",
+    # Il Whisper che fa le lezioni che Cohere non sa fare (lingue che non conosce, un suo errore) e
+    # quelle per cui l'app lo chiede. Si scarica la prima volta che serve.
+    "whisper_model": "large-v3",
+    # Come Cohere scrive «ehm» e le parole ripetute: «clean» li toglie (di serie), «verbatim» li tiene.
+    "transcript_mode": "clean",
+    # Rifare i tempi delle parole di Cohere con l'allineatore di WhisperX. Spento: Cohere li da' da se'.
+    "cohere_realign": False,
+    # Il Python della venv di Cohere (la crea l'installer, `venv-cohere`). Vuoto = cercala accanto.
+    "cohere_python": "",
+    # Il passaggio a Cohere come modello di serie e' gia' avvenuto (una volta sola, vedi
+    # `adopt_cohere` nel server): da li' in poi il modello e' quello che l'utente sceglie.
+    "cohere_adopted": False,
     # cuda, cpu, oppure auto: decide [resolve_device] guardando se torch vede la scheda.
     "device": "auto",
     # Vuoto = float16 sulla scheda, int8 sul processore.

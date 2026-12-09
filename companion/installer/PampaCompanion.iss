@@ -73,6 +73,7 @@ Name: "{app}\logs"
 Source: "..\*.py"; Excludes: "test_*.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\avvio.pyw"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\requirements-cohere.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\*.cmd"; DestDir: "{app}"; Flags: ignoreversion
@@ -93,6 +94,7 @@ Name: "{group}\Disinstalla Pampa Notes companion"; Filename: "{uninstallexe}"
 [UninstallDelete]
 ; Quello che il setup non ha copiato ma install.py ha creato. config.json no: lo decide la domanda.
 Type: filesandordirs; Name: "{app}\.venv"
+Type: filesandordirs; Name: "{app}\venv-cohere"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\logs"

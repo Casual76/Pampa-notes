@@ -75,6 +75,15 @@ PYTHON_VERSION = "3.11"
 DEFAULT_PORT = 8765
 MIN_FREE_GB = 10.0
 MIN_FREE_GB_UPGRADE = 2.0
+# Cohere Transcribe 2 (dalla 1.2.0): 4,3 GB di modello e qualche centinaio di MB di pacchetti. Un
+# aggiornamento che non l'ha ancora ne chiede tanti in piu'.
+COHERE_FREE_GB = 6.0
+COHERE_MODEL = "cohere-transcribe-2"
+COHERE_REQUIREMENTS = "requirements-cohere.txt"
+# Il file che fa vedere alla venv di Cohere i pacchetti di quella del companion (torch soprattutto).
+# «zz» perche' i .pth si leggono in ordine alfabetico e questa cartella va in fondo: i pacchetti della
+# venv di Cohere (transformers, huggingface_hub) devono vincere su quelli del companion.
+COHERE_PTH = "zz-pampa-companion.pth"
 # Il driver minimo per le ruote di torch: CUDA 12.8 vuole il ramo 570, 12.6 il 560; sotto, le
 # ruote 12.x girano ancora dal 528 (compatibilita' fra versioni minori), ma e' il momento di dirlo.
 DRIVER_CU128 = 570
@@ -261,8 +270,33 @@ def windows_status(major: int, build: int) -> tuple[bool, str]:
     return True, "Windows 11" if build >= 22000 else "Windows 10"
 
 
-def enough_space(free_bytes: int, upgrade: bool) -> bool:
-    return free_bytes / 1024**3 >= (MIN_FREE_GB_UPGRADE if upgrade else MIN_FREE_GB)
+def needed_space_gb(upgrade: bool, cohere_missing: bool = False) -> float:
+    """Quanti GB liberi servono. Un'installazione nuova li ha gia' nel conto (Whisper grande non si scarica piu')."""
+    if not upgrade:
+        return MIN_FREE_GB
+    return MIN_FREE_GB_UPGRADE + (COHERE_FREE_GB if cohere_missing else 0.0)
+
+
+def enough_space(free_bytes: int, upgrade: bool, cohere_missing: bool = False) -> bool:
+    return free_bytes / 1024**3 >= needed_space_gb(upgrade, cohere_missing)
+
+
+def cohere_config(merged: dict[str, Any], choice: "ModelChoice") -> dict[str, Any]:
+    """
+    Un config.json nuovo con Cohere di serie: il modello e' Cohere, e il Whisper che l'installer avrebbe
+    scelto diventa quello del ripiego (`whisper_model`), che si scarica solo quando serve. Il calcolo
+    e il dispositivo restano quelli scelti per la scheda: valgono per Whisper, Cohere ha i suoi.
+    """
+    out = dict(merged)
+    out["model"] = COHERE_MODEL
+    out["whisper_model"] = choice.model
+    out["cohere_adopted"] = True
+    return out
+
+
+def pth_text(companion_site_packages: str) -> str:
+    """Il contenuto di [COHERE_PTH]: una riga, la cartella dei pacchetti della venv del companion."""
+    return companion_site_packages.strip() + "\n"
 
 
 def looks_like_network(text: str) -> bool:
@@ -554,6 +588,8 @@ class Context:
     flavor: str = "cpu"
     cuda_works: bool = False
     choice: ModelChoice | None = None
+    # Cohere Transcribe 2 installato e verificato (venv, pacchetti, modello): vedi [step_cohere].
+    cohere_ready: bool = False
     summary: list[str] = field(default_factory=list)
     process: subprocess.Popen[str] | None = None
     cancelled: bool = False
@@ -565,6 +601,14 @@ class Context:
     @property
     def python(self) -> Path:
         return self.venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+    @property
+    def cohere_venv(self) -> Path:
+        return self.app / "venv-cohere"
+
+    @property
+    def cohere_python(self) -> Path:
+        return self.cohere_venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
     @property
     def pythonw(self) -> Path:
@@ -692,8 +736,9 @@ def step_checks(ctx: Context) -> None:
         ctx.note(f"non e' Windows ({platform.system()}): vado avanti, ma il setup e' pensato per Windows", warn=True)
     ctx.app.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(ctx.app).free
-    needed = MIN_FREE_GB_UPGRADE if ctx.upgrade else MIN_FREE_GB
-    if not enough_space(free, ctx.upgrade):
+    cohere_missing = not getattr(ctx.options, "no_cohere", False) and not ctx.cohere_python.exists()
+    needed = needed_space_gb(ctx.upgrade, cohere_missing)
+    if not enough_space(free, ctx.upgrade, cohere_missing):
         raise StepFailed(f"servono almeno {needed:.0f} GB liberi, ce ne sono {free / 1024**3:.1f}", network=False)
     ctx.say(f"spazio libero: {free / 1024**3:.0f} GB")
 
@@ -743,17 +788,18 @@ def step_venv(ctx: Context) -> None:
     ctx.must([sys.executable, "-m", "venv", str(ctx.venv)], "l'ambiente Python non si crea")
 
 
-def pip_install(ctx: Context, arguments: list[str], message: str) -> None:
+def pip_install(ctx: Context, arguments: list[str], message: str, python: Path | None = None) -> None:
     def show(line: str) -> None:
         if any(word in line for word in ("Downloading", "Downloaded", "Collecting", "Installing", "Prepared", "Resolved", "Installed")):
             ctx.reporter.status(line.strip()[:140])
 
+    target = python or ctx.python
     if ctx.uv:
-        command = [str(ctx.uv), "pip", "install", "--python", str(ctx.python), *arguments]
+        command = [str(ctx.uv), "pip", "install", "--python", str(target), *arguments]
     else:
         # I due nomi che cambiano fra uv e pip.
         translated = ["--force-reinstall" if argument == "--reinstall" else argument for argument in arguments]
-        command = [str(ctx.python), "-m", "pip", "install", *translated]
+        command = [str(target), "-m", "pip", "install", *translated]
     ctx.must(command, message, on_line=show)
 
 
@@ -809,6 +855,103 @@ def step_verify(ctx: Context) -> None:
     ctx.say(f"torch {values[0] if values else '?'}" + (" con la scheda" if ctx.cuda_works else ", sul processore"))
 
 
+def site_packages(ctx: Context, python: Path) -> str:
+    code, lines = ctx.run([str(python), "-c", "import sysconfig; print('PURELIB ' + sysconfig.get_paths()['purelib'])"])
+    for line in reversed(lines):
+        if code == 0 and line.startswith("PURELIB "):
+            return line[len("PURELIB "):].strip()
+    raise StepFailed("non trovo la cartella dei pacchetti", "\n".join(lines), network=False)
+
+
+def python_version(ctx: Context, python: Path) -> str:
+    """«3.11»: la versione di [python], al minore."""
+    code, lines = ctx.run([str(python), "-c", "import sys; print('PYVER %d.%d' % sys.version_info[:2])"])
+    for line in reversed(lines):
+        if code == 0 and line.startswith("PYVER "):
+            return line.split()[1]
+    raise StepFailed("non riesco a chiedere la versione di Python", "\n".join(lines), network=False)
+
+
+def show_download(ctx: Context, label: str) -> Callable[[str], None]:
+    """Le righe `PROGRESS fatti totale` di fetch_model.py come barra."""
+
+    def show(line: str) -> None:
+        if not line.startswith("PROGRESS "):
+            return
+        try:
+            done, total = (int(value) for value in line.split()[1:3])
+        except ValueError:
+            return
+        if total > 0:
+            ctx.reporter.progress(min(1.0, done / total))
+            ctx.reporter.status(f"{label}: {done / 1024**3:.2f} di {total / 1024**3:.2f} GB")
+        else:
+            ctx.reporter.progress(None)
+            ctx.reporter.status(f"{label}: {done / 1024**3:.2f} GB")
+
+    return show
+
+
+def step_cohere(ctx: Context) -> None:
+    """
+    Cohere Transcribe 2, il motore di serie dalla 1.2.0: una venv sua (WhisperX vuole
+    `huggingface_hub<1.0`, questa Transformers `>=2.4`) che prende torch da quella del companion con un
+    `.pth`, il modello nella cache di Hugging Face, e il Whisper piccolo che riconosce la lingua.
+    Se qualcosa va storto il companion trascrive come prima, con WhisperX: e' un avviso, non un errore.
+    """
+    if getattr(ctx.options, "no_cohere", False):
+        ctx.say("Cohere saltato (--no-cohere): trascrive WhisperX")
+        return
+    try:
+        # Lo stesso Python della venv del companion, al minore: torch e' compilato per quello, e la venv
+        # di Cohere lo prende da li'. Con un 3.11 accanto a un 3.12 torch non si importa (provato).
+        version = python_version(ctx, ctx.python)
+        if ctx.cohere_python.exists() and python_version(ctx, ctx.cohere_python) != version:
+            ctx.say("l'ambiente di Cohere ha un altro Python: lo rifaccio")
+            shutil.rmtree(ctx.cohere_venv, ignore_errors=True)
+        if not ctx.cohere_python.exists():
+            if ctx.uv is None:
+                raise StepFailed("per la venv di Cohere serve uv", network=False)
+            ctx.say(f"preparo l'ambiente di Cohere (Python {version})...")
+            ctx.must([str(ctx.uv), "venv", "--python", version, "--seed", str(ctx.cohere_venv)], "l'ambiente di Cohere non si crea")
+        ctx.say("installo Transformers per Cohere (qualche centinaio di MB)...")
+        pip_install(ctx, ["-r", str(ctx.app / COHERE_REQUIREMENTS)], "i pacchetti di Cohere non si installano", python=ctx.cohere_python)
+        companion_lib = site_packages(ctx, ctx.python)
+        cohere_lib = Path(site_packages(ctx, ctx.cohere_python))
+        (cohere_lib / COHERE_PTH).write_text(pth_text(companion_lib), encoding="utf-8")
+        check = (
+            "import torch, transformers, huggingface_hub; "
+            "print('COHERE', transformers.__version__, huggingface_hub.__version__, torch.__version__, torch.cuda.is_available())"
+        )
+        code, lines = ctx.run([str(ctx.cohere_python), "-c", check])
+        found = next((line.split() for line in reversed(lines) if line.startswith("COHERE ")), None)
+        if code != 0 or found is None:
+            raise StepFailed("l'ambiente di Cohere non vede torch", "\n".join(lines), network=False)
+        ctx.say(f"Cohere: transformers {found[1]}, torch {found[3]}" + (" con la scheda" if found[4] == "True" else ", sul processore"))
+        if ctx.options.skip_model:
+            # Senza modello Cohere non e' pronto: un config nuovo resta su Whisper, e il server lo adotta
+            # da se' quando il modello arriva (`adopt_cohere`).
+            ctx.say("scaricamento di Cohere saltato (--skip-model)")
+            return
+        else:
+            ctx.say("scarico Cohere Transcribe 2 (4,3 GB)...")
+            fetch = str(HERE / "fetch_model.py")
+            code, lines = ctx.run([str(ctx.python), fetch, "--cohere"], on_line=show_download(ctx, "Cohere Transcribe 2"))
+            ctx.reporter.progress(None)
+            if code != 0:
+                raise StepFailed("Cohere Transcribe 2 non si scarica", "\n".join(lines))
+            # Il Whisper piccolo che dice la lingua prima di cominciare (75 MB): senza, Cohere la
+            # riconosce da se', ma le lingue che non conosce non passano a WhisperX in anticipo.
+            code, lines = ctx.run([str(ctx.python), fetch, "tiny"])
+            if code != 0:
+                ctx.note("Il riconoscimento della lingua arrivera' con la prima lezione: adesso non si e' scaricato.", warn=True)
+        ctx.cohere_ready = True
+    except StepFailed as error:
+        if error.network:
+            raise
+        ctx.note(f"Cohere non e' pronto ({error}): per ora trascrive WhisperX.", warn=True)
+
+
 def server_planner(ctx: Context) -> Callable[[float], dict[str, Any]]:
     """`plan_vram` del companion vero, dentro l'ambiente; se non si lascia importare, la copia."""
 
@@ -832,6 +975,11 @@ def server_planner(ctx: Context) -> Callable[[float], dict[str, Any]]:
 
 def step_model(ctx: Context) -> None:
     ctx.choice = choose_model(ctx.gpu, ctx.cuda_works, server_planner(ctx))
+    if ctx.cohere_ready:
+        # Con Cohere di serie, Whisper serve solo da ripiego e si scarica la prima volta che serve
+        # (scelta di Alessio del 9/12): tre gigabyte in meno all'installazione.
+        ctx.note(f"Modello: Cohere Transcribe 2. Whisper {ctx.choice.download} si scarica solo se serve.")
+        return
     if ctx.choice.on_cpu:
         ctx.note(f"Modello: {ctx.choice.download} ({ctx.choice.note}).")
     else:
@@ -879,6 +1027,11 @@ def step_config(ctx: Context) -> None:
     choice = ctx.choice or choose_model(ctx.gpu, ctx.cuda_works)
     existing = read_config(ctx.config_path)
     merged, added = merge_config(existing, choice, ctx.port, lambda: secrets.token_urlsafe(9))
+    if existing is None and ctx.cohere_ready:
+        # Su un config.json che c'era gia' il passaggio a Cohere lo fa il server alla partenza
+        # (`adopt_cohere`), una volta sola e tenendo il Whisper che c'era come ripiego.
+        merged = cohere_config(merged, choice)
+        added = list(merged)
     if existing is not None and not added:
         ctx.say("config.json c'era gia': resta com'e'")
     else:
@@ -1252,6 +1405,7 @@ STEPS: tuple[Step, ...] = (
     Step("torch per la scheda", step_torch),
     Step("ffmpeg", step_ffmpeg),
     Step("Verifica", step_verify),
+    Step("Cohere Transcribe 2", step_cohere),
     Step("Il modello", step_model),
     Step("Impostazioni", step_config),
     Step("Firewall", step_firewall),
@@ -1319,6 +1473,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--no-start", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--skip-model", action="store_true")
+    parser.add_argument("--no-cohere", action="store_true", help="senza Cohere Transcribe 2: trascrive WhisperX come prima della 1.2.0")
     parser.add_argument("--pair-only", action="store_true", help="solo: accendi il companion e mostra il QR")
     return parser.parse_args(argv)
 

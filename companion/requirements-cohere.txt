@@ -1,0 +1,12 @@
+# La venv di Cohere Transcribe 2 (vedi cohere_worker.py), separata da quella del companion perche'
+# WhisperX 3.8.6 vuole huggingface_hub<1.0 e questa versione di Transformers >=2.4.
+#
+# Torch qui non c'e' di proposito: la venv lo prende da quella del companion con un file .pth che
+# l'installer scrive dopo i pacchetti (zz-pampa-companion.pth), cosi' sul PC c'e' una sola copia di
+# torch per la scheda, con la variante CUDA che l'installer ha scelto. Transformers senza extra non lo
+# chiede.
+#
+# 5.27.0 e' la prima versione con Cohere Transcribe 2 (`cohere_asr_v2`, uscita il 7/12/2026): fissata,
+# perche' il worker usa `apply_transcription_request` e `align_word_timestamps`, che sono nuovi. Si
+# alza a mano, dopo averla provata.
+transformers==5.27.0

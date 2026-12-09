@@ -1203,7 +1203,10 @@ GPU_12 = {"name": "NVIDIA GeForce RTX 4070 Ti", "total_gb": 12.0}
 
 
 def tunables(**overrides: object) -> dict:
-    base = {"model": "large-v3", "compute_type": "", "vram_mode": "auto", "vram_gb": None, "batch_size_max": 16, "idle_minutes": 10}
+    base = {
+        "model": "large-v3", "compute_type": "", "vram_mode": "auto", "vram_gb": None, "batch_size_max": 16, "idle_minutes": 10,
+        "transcript_mode": "clean", "whisper_model": "large-v3", "cohere_realign": False,
+    }
     base.update(overrides)
     return base
 
@@ -2397,7 +2400,7 @@ class ServerTest(StateMixin, unittest.TestCase):
             set(data["features"]),
             {
                 "by_ref", "archive_upload", "server_chunks", "file_meta", "prompt", "auto_chunks", "partial", "holes",
-                "sdocx_index", "job_options", "forced_alignment_v1",
+                "sdocx_index", "job_options", "forced_alignment_v1", "transcript_mode",
             },
         )
 

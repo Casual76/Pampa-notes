@@ -81,8 +81,10 @@ import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.pampa.pampanotes.core.audio.ChunkPolicy
+import dev.pampa.pampanotes.core.transcription.CompanionModels
 import dev.pampa.pampanotes.core.transcription.CompanionSaveResult
 import dev.pampa.pampanotes.core.transcription.CompanionStatus
+import dev.pampa.pampanotes.core.transcription.TranscriptMode
 import dev.pampa.pampanotes.core.transcription.VramMode
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -647,6 +649,15 @@ private fun LazyListScope.servicesSection(
  * mezzo a «Chi parla»: chi entrava per cambiare la lingua passava davanti a due slider e una scheda
  * video. Il comportamento e' lo stesso; cambia solo dove sta ogni cosa.
  */
+/**
+ * La scelta «pulito/fedele» ha effetto solo con Cohere sul computer di casa: con il computer come
+ * servizio, e con un computer che Cohere ce l'ha. Finche' lo stato del computer non si sa la riga
+ * resta, per non farla comparire e sparire.
+ */
+internal fun offersTranscriptMode(settings: PampaSettings, companion: CompanionUiState): Boolean =
+  settings.transcriptionProvider == TranscriptionProviderId.CUSTOM && settings.hasEndpoint &&
+    ((companion.status as? CompanionStatus.Ready)?.offersCohere ?: true)
+
 private fun LazyListScope.transcriptionSection(
   settings: PampaSettings,
   companion: CompanionUiState,
@@ -793,7 +804,25 @@ private fun LazyListScope.transcriptionSection(
         },
         onSelected = viewModel::setLanguage,
       )
+      // «Testo» pulito o fedele: lo decide Cohere Transcribe 2 sul computer di casa, quindi la riga
+      // c'e' solo quando trascrive il computer e il computer ha Cohere (o non lo si sa ancora). Per
+      // dispositivo, e parte con ogni richiesta al computer che lo sa.
+      if (offersTranscriptMode(settings, companion)) {
+        FluidListDivider()
+        FluidPickerRow(
+          title = stringResource(R.string.settings_transcript_mode),
+          selectedKey = settings.transcriptMode,
+          options = listOf(
+            FluidPickerOption(TranscriptMode.CLEAN, stringResource(R.string.settings_transcript_mode_clean), stringResource(R.string.settings_transcript_mode_clean_detail)),
+            FluidPickerOption(TranscriptMode.VERBATIM, stringResource(R.string.settings_transcript_mode_verbatim), stringResource(R.string.settings_transcript_mode_verbatim_detail)),
+          ),
+          onSelected = viewModel::setTranscriptMode,
+        )
+      }
     }
+  }
+  if (offersTranscriptMode(settings, companion)) {
+    item { FluidSectionFootnote(text = stringResource(R.string.settings_transcript_mode_note)) }
   }
   item {
     var vocabulary by rememberDraft(settings.vocabulary, viewModel::setVocabulary)
@@ -812,6 +841,10 @@ private fun LazyListScope.transcriptionSection(
       showClearButton = false,
       modifier = Modifier.fillMaxWidth(),
     )
+  }
+  // Cohere Transcribe 2 non ha un prompt: con lui il vocabolario arriva solo a Whisper, quando fa da ripiego.
+  if (settings.transcriptionProvider == TranscriptionProviderId.CUSTOM && (companion.status as? CompanionStatus.Ready)?.usesCohere == true) {
+    item { FluidSectionFootnote(text = stringResource(R.string.settings_vocabulary_cohere)) }
   }
 
   // --- 3. Chi parla ----------------------------------------------------------------------------
@@ -1078,7 +1111,7 @@ private fun VramSectionContent(companion: CompanionUiState, viewModel: SettingsV
     )
     if (estimate != null) {
       FluidListDivider()
-      val model = draft?.model ?: estimate.model
+      val model = (draft?.model ?: estimate.model)?.let { modelLabel(it) }
       val detail = buildList {
         if (model != null && estimate.batchSize != null) add(stringResource(R.string.settings_vram_estimate_detail, model, estimate.batchSize!!))
         else if (model != null) add(model)
@@ -1143,14 +1176,16 @@ private fun VramSectionContent(companion: CompanionUiState, viewModel: SettingsV
 
   FluidSectionHeader(title = stringResource(R.string.settings_vram_model))
   // Un modello scelto sul computer che non e' fra i tre (un «large-v3-turbo») resta visibile:
-  // sparire vorrebbe dire far credere che sia stato cambiato.
-  val known = vramModels.map { it.first }
-  val models = vramModels + listOfNotNull(companion.saved?.model?.takeIf { it !in known }?.let { it to R.string.settings_vram_model_other })
+  // sparire vorrebbe dire far credere che sia stato cambiato. Cohere Transcribe 2 va per primo, ma
+  // solo se il computer lo ha (companion 1.2.0): sceglierlo senza vorrebbe dire trascrivere con Whisper.
+  val offered = (if (ready.offersCohere) listOf(CompanionModels.COHERE to R.string.settings_vram_model_cohere) else emptyList()) + vramModels
+  val known = offered.map { it.first }
+  val models = offered + listOfNotNull(companion.saved?.model?.takeIf { it !in known }?.let { it to R.string.settings_vram_model_other })
   Column {
     models.forEachIndexed { index, (model, detail) ->
       if (index > 0) FluidListDivider()
       FluidChoiceRow(
-        title = model,
+        title = modelLabel(model),
         subtitle = stringResource(detail),
         selected = draft.model == model,
         onSelect = { viewModel.updateCompanionDraft { it.copy(model = model) } },
@@ -1184,6 +1219,11 @@ private fun VramSectionContent(companion: CompanionUiState, viewModel: SettingsV
     null -> Unit
   }
 }
+
+/** Il nome di un modello del computer come si legge: «Cohere Transcribe 2», gli altri come sono. */
+@Composable
+private fun modelLabel(model: String): String =
+  if (CompanionModels.isCohere(model)) stringResource(R.string.settings_vram_model_cohere_title) else model
 
 /** «NVIDIA GeForce RTX 4070 Ti» → «RTX 4070 Ti»: la marca non aiuta a riconoscere la scheda. */
 private fun gpuShortName(name: String): String =

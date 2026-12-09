@@ -79,6 +79,7 @@ import uvicorn
 
 import archive
 import binding
+import cohere_engine
 import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
@@ -269,7 +270,12 @@ STOPPED = threading.Event()
 # Le percentuali sono vere: vengono dai callback di WhisperX (un passo per segmento della VAD in
 # trascrizione, uno per segmento in allineamento), non da una stima sul tempo.
 
-JOB_STATES = ("received", "queued", "decoding", "loading_model", "transcribing", "aligning", "diarizing", "done", "failed")
+# `downloading_model`: il modello non e' ancora sul PC e si sta scaricando (Whisper, quando serve da
+# ripiego dietro Cohere: vedi [Engine.needs_download]). Un'app che non lo conosce lo mostra come un caricamento.
+JOB_STATES = (
+    "received", "queued", "decoding", "downloading_model", "loading_model", "transcribing", "aligning", "diarizing",
+    "done", "failed",
+)
 JOB_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{8,64}")
 # Dopo la fine un lavoro resta leggibile dieci minuti: l'app lo chiede fino all'ultima risposta, e
 # una risposta persa per strada non deve trasformarsi in un 404 che sembra un companion vecchio.
@@ -277,7 +283,7 @@ JOB_KEEP_S = 10 * 60
 # Uno che non finisce mai (il telefono sparito a meta' caricamento) se ne va comunque.
 JOB_STALE_S = 6 * 3600
 JOB_LIMIT = 256
-ACTIVE_JOB_STATES = ("decoding", "loading_model", "transcribing", "aligning", "diarizing")
+ACTIVE_JOB_STATES = ("decoding", "downloading_model", "loading_model", "transcribing", "aligning", "diarizing")
 # «Il testo che arriva a pezzi»: i segmenti dei pezzi gia' finiti si tengono al massimo fin qui, per
 # lavoro (circa quindici ore di lezione). Oltre, i pezzi dopo si contano ma restano vuoti: la memoria
 # del computer non deve crescere con una registrazione da un giorno intero, e il testo vero arriva
@@ -382,6 +388,12 @@ class JobProgress:
                 # Il lavoro resta leggibile dieci minuti ([JobRegistry]), i suoi segmenti no.
                 self._partial = []
                 self._partial_count = 0
+
+    def restart_partial(self) -> None:
+        """La lezione riparte da capo con un altro motore ([_transcribe]): i pezzi provvisori di prima no."""
+        with self._lock:
+            self._partial = []
+            self._partial_count = 0
 
     def add_partial(self, segments: list[dict]) -> None:
         """
@@ -734,6 +746,9 @@ MODEL_WEIGHTS_GB: dict[str, float] = {
     "large-v3-turbo": 1.6,
     "turbo": 1.6,
     "distil-large-v3": 1.5,
+    # Cohere Transcribe 2: due miliardi di parametri in bfloat16 (il file e' 4,29 GB). Sta nel suo
+    # processo, quindi il contesto CUDA e' un altro: [CONTEXT_GB] lo copre.
+    cohere_engine.COHERE_MODEL: 4.3,
 }
 
 # Quanto pesa un elemento del lotto rispetto a large. Il costo sta nel decoder (strati per
@@ -750,6 +765,9 @@ MODEL_BATCH_SCALE: dict[str, float] = {
     "large-v3-turbo": 0.3,
     "turbo": 0.3,
     "distil-large-v3": 0.25,
+    # Da misurare sulla scheda vera: un elemento del lotto e' un pezzo da 35 s, e il decoder ha otto
+    # strati contro i trentadue di large. Meta' di large e' una stima prudente, non una misura.
+    cohere_engine.COHERE_MODEL: 0.5,
 }
 
 # I pesi per tipo di calcolo, rispetto a float16. Le attivazioni restano in float16 con
@@ -790,6 +808,21 @@ MIN_USEFUL_BATCH = 4
 # lo tiene: la catena parte dal suo modello e non sale mai ([downgrade_chain]).
 SMALLER_MODELS = ("medium",)
 VRAM_MODES = ("auto", "manual")
+# Cohere ha un tipo solo: i pesi sono in bfloat16 (float16 sulle schede che non lo sanno fare, lo
+# sceglie il suo processo). `compute_type` di config.json vale per Whisper.
+COHERE_COMPUTE = "bfloat16"
+
+
+def needs_aligner(model: str) -> bool:
+    """Whisper si allinea sempre; Cohere solo con `cohere_realign` (vedi [Engine.align])."""
+    if not cohere_engine.is_cohere(model):
+        return True
+    return bool((STATE.get("tunables") or {}).get("cohere_realign"))
+
+
+def cohere_compute(device: str | None) -> str:
+    """Il tipo di Cohere: bfloat16 sulla scheda, float32 sul processore (lo stesso che sceglie il suo processo)."""
+    return COHERE_COMPUTE if device == "cuda" else "float32"
 
 
 def model_family(model: str) -> str:
@@ -801,6 +834,8 @@ def model_family(model: str) -> str:
     sbaglia per eccesso toglie un po' di velocita', una che sbaglia per difetto la toglie tutta.
     """
     name = (model or "").strip().lower()
+    if cohere_engine.is_cohere(name):
+        return cohere_engine.COHERE_MODEL
     if name in MODEL_WEIGHTS_GB:
         return name
     base = name.rsplit("/", 1)[-1].removeprefix("faster-whisper-").removeprefix("faster-")
@@ -820,7 +855,7 @@ def vram_breakdown(model: str, compute_type: str, batch_size: int, align: bool =
 def _vram_parts(model: str, compute_type: str, batch_size: int, align: bool = True) -> dict[str, float]:
     """[vram_breakdown] senza arrotondare: i conti del piano si fanno su questi."""
     family = model_family(model)
-    compute = compute_type or "float16"
+    compute = COHERE_COMPUTE if family == cohere_engine.COHERE_MODEL else (compute_type or "float16")
     weights = MODEL_WEIGHTS_GB[family] * COMPUTE_WEIGHT_FACTOR.get(compute, 1.0)
     per_item = BATCH_ITEM_GB * MODEL_BATCH_SCALE[family] * COMPUTE_BATCH_FACTOR.get(compute, 1.0)
     batch = per_item * max(0, int(batch_size))
@@ -847,6 +882,12 @@ def downgrade_chain(model: str, compute_type: str) -> list[tuple[str, str]]:
     Prima si toglie precisione ai pesi (float16 → int8_float16: meta' memoria, lo stesso testo),
     poi si scende di modello. Mai in su: chi ha scelto medium l'ha scelto.
     """
+    if cohere_engine.is_cohere(model):
+        # Cohere non ha versioni int8 ne' modelli piu' piccoli da cui scendere (il nano e' per il
+        # telefono): se non ci sta, la lezione va sul processore con lo stesso modello, che sulla VM
+        # carica del 9/12 andava gia' a due volte il tempo reale. Cambiare motore e' un'altra cosa:
+        # lo decide [_transcribe], per la lingua o per un errore.
+        return [(cohere_engine.COHERE_MODEL, COHERE_COMPUTE)]
     compute = compute_type or "float16"
     chain = [(model, compute)]
     if not compute.startswith("int8"):
@@ -858,7 +899,7 @@ def downgrade_chain(model: str, compute_type: str) -> list[tuple[str, str]]:
     return chain
 
 
-def plan_vram(model: str, compute_type: str, batch_max: int, budget_gb: float) -> dict[str, Any]:
+def plan_vram(model: str, compute_type: str, batch_max: int, budget_gb: float, align: bool = True) -> dict[str, Any]:
     """
     Modello, calcolo e lotto che stanno nell'85% di `budget_gb`, senza superare `batch_max`.
 
@@ -867,7 +908,7 @@ def plan_vram(model: str, compute_type: str, batch_max: int, budget_gb: float) -
     se non ci sta niente, l'ultima con lotto 1 e `fits` falso — a quel punto decide il ripiego sul
     processore di [run_job]. Pura: la chiamano [configure], l'anteprima dell'app e le prove.
     """
-    compute = compute_type or "float16"
+    compute = COHERE_COMPUTE if cohere_engine.is_cohere(model) else (compute_type or "float16")
     batch_max = max(1, int(batch_max))
     usable = float(budget_gb) * HEADROOM
     chain = downgrade_chain(model, compute)
@@ -875,7 +916,8 @@ def plan_vram(model: str, compute_type: str, batch_max: int, budget_gb: float) -
     chosen: tuple[str, str, int] | None = None
     fallback: tuple[str, str, int] | None = None
     for candidate, kind in chain:
-        parts = _vram_parts(candidate, kind, 0)
+        # L'allineatore si conta solo per chi lo usa: Cohere tiene i suoi tempi ([needs_aligner]).
+        parts = _vram_parts(candidate, kind, 0, align and needs_aligner(candidate))
         room = (usable - parts["total"]) / parts["per_batch_item"]
         # Il piccolo epsilon: 10.2 - 4.2 diviso 0.25 non deve fare 23.999999.
         batch = min(batch_max, math.floor(room + 1e-9))
@@ -891,7 +933,7 @@ def plan_vram(model: str, compute_type: str, batch_max: int, budget_gb: float) -
         fits = False
         chosen = (chain[-1][0], chain[-1][1], 1)
     name, kind, batch = chosen
-    breakdown = vram_breakdown(name, kind, batch)
+    breakdown = vram_breakdown(name, kind, batch, align and needs_aligner(name))
     return {
         "budget_gb": round(float(budget_gb), 1),
         "usable_gb": round(usable, 1),
@@ -1000,18 +1042,22 @@ def decide_vram(tunables: dict[str, Any], device: str, gpu: dict[str, Any] | Non
     compute = tunables.get("compute_type") or ""
     batch_max = max(1, int(tunables["batch_size_max"]))
     if device != "cuda":
+        cohere = cohere_engine.is_cohere(model)
+        # Cohere sul processore va in float32, e con un lotto piccolo: ogni elemento sono 35 s di
+        # attivazioni in RAM, e la velocita' sul processore il lotto non la cambia.
+        kind = cohere_compute(device) if cohere else (compute or "int8")
         return {
             "mode": mode,
             "device": device,
             "budget_gb": None,
             "usable_gb": None,
             "estimate_gb": None,
-            "batch_size": batch_max,
+            "batch_size": min(batch_max, CPU_BATCH_SIZE) if cohere else batch_max,
             "model": model,
-            "compute_type": compute or "int8",
+            "compute_type": kind,
             "fits": True,
             "downgraded": False,
-            "requested": {"model": model, "compute_type": compute or "int8", "batch_size_max": batch_max},
+            "requested": {"model": model, "compute_type": kind, "batch_size_max": batch_max},
             "breakdown": None,
         }
     budget: float | None = None
@@ -1025,8 +1071,9 @@ def decide_vram(tunables: dict[str, Any], device: str, gpu: dict[str, Any] | Non
         # tutto va sei volte piu' lento (23/09). Si rimisura a ogni lezione ([replan_for_job]).
         others = others_gb()
         budget = max(0.0, float(gpu["total_gb"]) - (others or 0.0))
+    realign = bool(tunables.get("cohere_realign"))
     if budget is None:
-        breakdown = vram_breakdown(model, compute, batch_max)
+        breakdown = vram_breakdown(model, compute, batch_max, not cohere_engine.is_cohere(model) or realign)
         plan = {
             "budget_gb": None,
             "usable_gb": None,
@@ -1040,7 +1087,7 @@ def decide_vram(tunables: dict[str, Any], device: str, gpu: dict[str, Any] | Non
             "breakdown": breakdown,
         }
     else:
-        plan = plan_vram(model, compute, batch_max, budget)
+        plan = plan_vram(model, compute, batch_max, budget, align=not cohere_engine.is_cohere(model) or realign)
     if others is not None:
         plan["others_gb"] = round(others, 1)
     return {"mode": mode, "device": device, **plan}
@@ -1235,29 +1282,132 @@ def ensure_model(name: str | None = None, compute_type: str | None = None) -> No
     """
     name = name or STATE["name"]
     compute_type = compute_type or STATE["compute_type"]
+    cohere = cohere_engine.is_cohere(name)
+    if cohere:
+        compute_type = cohere_compute(STATE["device"])
     wanted = (name, STATE["device"], compute_type)
     if STATE["model"] is not None:
-        if STATE["loaded_as"] in (None, wanted):
+        # Il processo di Cohere puo' essere morto da solo (la memoria finita male, un driver): un
+        # modello che non c'e' piu' si ricarica, invece di mandargli la lezione e scoprirlo dopo.
+        if STATE["loaded_as"] in (None, wanted) and getattr(STATE["model"], "alive", lambda: True)():
             return
         unload_model("impostazioni cambiate")
-    import whisperx
 
     started = time.time()
     before_gb = vram_gb()
     log.info("carico %s su %s (%s)...", name, STATE["device"], compute_type)
-    STATE["model"] = whisperx.load_model(
-        name,
-        device=STATE["device"],
-        compute_type=compute_type,
-        vad_options=dict(VAD_OPTIONS),
-        asr_options=dict(ASR_OPTIONS),
-    )
+    if cohere:
+        python, snapshot = cohere_paths()
+        STATE["model"] = cohere_engine.CohereModel(python, snapshot, STATE["device"])
+    else:
+        import whisperx
+
+        STATE["model"] = whisperx.load_model(
+            name,
+            device=STATE["device"],
+            compute_type=compute_type,
+            vad_options=dict(VAD_OPTIONS),
+            asr_options=dict(ASR_OPTIONS),
+        )
     STATE["loaded_as"] = wanted
     # Quanto e' nostro, per sapere poi quanto e' degli altri ([others_gb]).
     STATE["own_gb"] = max(0.0, vram_gb() - before_gb)
     STATE["last_load_s"] = time.time() - started
     STATE["loads"] = STATE.get("loads", 0) + 1
     log.info("pronto in %.0f s (%.1f GB di VRAM)", time.time() - started, vram_gb())
+
+
+# --- Cohere Transcribe 2 e i suoi ripieghi ------------------------------------------------------
+#
+# Dal companion 1.2.0 il motore di serie e' Cohere Transcribe 2 (vedi `cohere_engine`), e WhisperX
+# resta per tre cose: le lingue che Cohere non conosce, un errore di Cohere, e chi lo sceglie per una
+# lezione (`job_model`). Il modello di Whisper per il ripiego e' `whisper_model` di config.json; su
+# un'installazione nuova non c'e' finche' non serve (lo si scarica allora: [Engine.needs_download]).
+
+# Il Whisper che riconosce la lingua per Cohere: il piu' piccolo, sul processore. Lo scarica
+# l'installer (75 MB); voti e soglie sono quelli di sempre ([spoken_language]).
+LID_MODEL = "tiny"
+
+
+def default_transcript_mode() -> str:
+    mode = (STATE.get("tunables") or {}).get("transcript_mode")
+    return mode if mode in cohere_engine.TRANSCRIPT_MODES else cohere_engine.DEFAULT_MODE
+
+
+def fallback_whisper() -> str:
+    """Il modello di Whisper per il ripiego: quello di config.json, mai Cohere."""
+    name = str((STATE.get("tunables") or {}).get("whisper_model") or config.DEFAULTS["whisper_model"])
+    return config.DEFAULTS["whisper_model"] if cohere_engine.is_cohere(name) else name
+
+
+def cohere_paths() -> tuple[Path, Path]:
+    """Python della venv di Cohere e cartella del modello, o [cohere_engine.CohereError] se mancano."""
+    python = cohere_engine.python_path(STATE.get("cohere_python") or None)
+    snapshot = cohere_engine.snapshot_path()
+    if python is None or snapshot is None:
+        missing = "la venv" if python is None else "il modello"
+        raise cohere_engine.CohereError(f"Cohere non e' installato su questo computer (manca {missing})")
+    return python, snapshot
+
+
+def cohere_installed() -> bool:
+    return cohere_engine.installed(STATE.get("cohere_python") or None)
+
+
+def whisper_cached(name: str) -> bool:
+    """I pesi di Whisper [name] sono gia' nella cache di Hugging Face? Senza rete, senza scaricare."""
+    try:
+        from faster_whisper.utils import download_model
+
+        download_model(name, local_files_only=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def lid_vote(audio: Any) -> tuple[str | None, float | None]:
+    """La lingua di [audio] secondo il Whisper piccolo, con la sua probabilita'."""
+    import numpy as np
+
+    model = STATE.get("lid")
+    if model is None:
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(LID_MODEL, device="cpu", compute_type="int8")
+        STATE["lid"] = model
+    language, probability, _ = model.detect_language(audio=np.asarray(audio, dtype=np.float32))
+    return language, float(probability)
+
+
+def whisper_engine(overrides: JobOverrides | None, transcript_mode: str | None = None) -> tuple[Engine, int]:
+    """Il ripiego su WhisperX per una lezione: modello di `whisper_model`, coi conti della VRAM di sempre."""
+    wanted = dataclasses.replace(overrides, model=fallback_whisper()) if overrides else JobOverrides(model=fallback_whisper())
+    plan = plan_for_job(wanted)
+    log.info("WhisperX per questa lezione: %s", describe_plan(plan))
+    return Engine(plan["model"], plan["compute_type"], transcript_mode), plan["batch_size"]
+
+
+def adopt_cohere(settings: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    """
+    Cohere diventa il modello di serie, una volta sola: la scelta di Alessio del 9/12 («Cohere di
+    serie da subito»). Il Whisper che c'era resta come ripiego (`whisper_model`), cosi' chi lo
+    rivuole lo sceglie dall'app e il PC non riscarica niente. Solo con Cohere installato davvero: un
+    companion aggiornato senza la venv di Cohere (quello di sviluppo, `setup.ps1`) resta com'era.
+    """
+    if settings.get("cohere_adopted") or not cohere_engine.installed(str(settings.get("cohere_python") or "") or None):
+        return settings
+    changes: dict[str, Any] = {"cohere_adopted": True}
+    current = str(settings.get("model") or "")
+    if not cohere_engine.is_cohere(current):
+        changes["model"] = cohere_engine.COHERE_MODEL
+        if current in MODEL_WEIGHTS_GB:
+            changes["whisper_model"] = current
+    try:
+        config.set_values(changes, path or config.CONFIG_PATH)
+    except OSError as error:
+        log.warning("non riesco a scrivere il passaggio a Cohere in config.json (%s): vale solo per adesso", error)
+    log.info("Cohere Transcribe 2 diventa il modello di serie (Whisper %s resta come ripiego)", changes.get("whisper_model", settings.get("whisper_model")))
+    return {**settings, **changes}
 
 
 def warm_imports() -> None:
@@ -1383,6 +1533,9 @@ def unload_model(reason: str) -> None:
     if STATE["model"] is None and not STATE["align"]:
         return
     before = vram_gb()
+    if isinstance(STATE["model"], cohere_engine.CohereModel):
+        # Il processo se ne va con tutto quello che teneva: pesi, riserva di torch, contesto CUDA.
+        STATE["model"].close()
     STATE["model"] = None
     STATE["loaded_as"] = None
     STATE["own_gb"] = 0.0
@@ -1426,7 +1579,9 @@ async def idle_watch() -> None:
             continue
         async with GATE.slot(0):
             if (STATE["model"] is not None or STATE["align"]) and not STATE["busy"]:
-                unload_model(f"{quiet / 60:.0f} minuti senza richieste")
+                # Su un thread: chiudere il processo di Cohere puo' chiedere qualche secondo, e /health
+                # deve continuare a rispondere.
+                await asyncio.to_thread(unload_model, f"{quiet / 60:.0f} minuti senza richieste")
 
 
 async def unload_now(reason: str) -> bool:
@@ -1441,7 +1596,7 @@ async def unload_now(reason: str) -> bool:
     async with GATE.slot(0):
         if STATE["busy"] or (STATE["model"] is None and not STATE["align"]):
             return False
-        unload_model(reason)
+        await asyncio.to_thread(unload_model, reason)
         return True
 
 
@@ -1651,6 +1806,8 @@ def _load_align_model(whisperx: Any, language: str, device: str):
 FEATURES = (
     "by_ref", "archive_upload", "server_chunks", "file_meta", "prompt", "auto_chunks", "partial", "holes", "sdocx_index",
     "job_options", "forced_alignment_v1",
+    # Il campo `transcript_mode` della richiesta e delle impostazioni (pulito/fedele), dalla 1.2.0.
+    "transcript_mode",
 )
 
 
@@ -1701,7 +1858,13 @@ def health() -> dict[str, Any]:
         # Quello che questo companion sa fare in piu' della chiamata di OpenAI. L'app lo legge prima
         # di ogni lavoro: senza la lista (un companion vecchio) fa tutto da se', come prima.
         # `diarize` c'e' solo con un token di Hugging Face: vedi [diarization_available].
-        "features": list(FEATURES) + (["diarize"] if diarization_available() else []),
+        "features": list(FEATURES)
+        + (["diarize"] if diarization_available() else [])
+        + (["cohere"] if cohere_installed() else []),
+        # I motori sul PC: Cohere (venv e modello) e il Whisper del ripiego (scaricato o no). L'app
+        # mostra «Cohere Transcribe 2» fra i modelli solo se c'e'.
+        "engines": {"cohere": cohere_installed(), "whisper": fallback_whisper(), "whisper_ready": whisper_cached(fallback_whisper())},
+        "transcript_mode": default_transcript_mode(),
         # «Chi parla»: se si puo', con quale modello, e com'e' andata l'ultima volta. Mai il token.
         "diarization": diarization_status(),
     }
@@ -2189,6 +2352,11 @@ TUNABLE_KEYS: dict[str, str] = {
     "vram_gb": "vram_gb",
     "batch_size_max": "batch_size",
     "idle_minutes": "idle_minutes",
+    # Cohere: come scrive (pulito/fedele), il Whisper del ripiego, e se rifare i tempi con
+    # l'allineatore di WhisperX invece di tenere i suoi (vedi [Engine.align]).
+    "transcript_mode": "transcript_mode",
+    "whisper_model": "whisper_model",
+    "cohere_realign": "cohere_realign",
 }
 BATCH_MAX_LIMIT = 64
 IDLE_MAX_MINUTES = 24 * 60
@@ -2236,6 +2404,15 @@ def validate_tunables(changes: Any, current: dict[str, Any]) -> dict[str, Any]:
         elif key == "idle_minutes":
             if not _is_int(value) or not 0 <= value <= IDLE_MAX_MINUTES:
                 raise ValueError(f"idle_minutes e' un intero fra 0 e {IDLE_MAX_MINUTES}")
+        elif key == "transcript_mode":
+            if value not in cohere_engine.TRANSCRIPT_MODES:
+                raise ValueError(f"transcript_mode e' {' o '.join(cohere_engine.TRANSCRIPT_MODES)}")
+        elif key == "whisper_model":
+            if not isinstance(value, str) or value not in MODEL_WEIGHTS_GB or cohere_engine.is_cohere(value):
+                raise ValueError(f"whisper_model sconosciuto: {value!r}")
+        elif key == "cohere_realign":
+            if not isinstance(value, bool):
+                raise ValueError("cohere_realign e' vero o falso")
         merged[key] = value
     if merged.get("vram_mode") == "manual" and not merged.get("vram_gb"):
         raise ValueError("con vram_mode «manual» serve vram_gb: quanta VRAM ha la scheda")
@@ -2249,7 +2426,8 @@ def settings_answer(tunables: dict[str, Any], plan: dict[str, Any]) -> dict[str,
         "vram": plan,
         "gpu": gpu_status(),
         "device": STATE["device"],
-        "models": list(MODEL_WEIGHTS_GB),
+        # Cohere solo se e' installato: sceglierlo senza farebbe trascrivere WhisperX lo stesso.
+        "models": [name for name in MODEL_WEIGHTS_GB if not cohere_engine.is_cohere(name) or cohere_installed()],
         "compute_types": ["", *COMPUTE_WEIGHT_FACTOR],
     }
 
@@ -2362,6 +2540,9 @@ async def transcriptions(
     job_model: str = Form(default=""),
     job_vram_gb: str = Form(default=""),
     job_batch_max: str = Form(default=""),
+    # «clean» (di serie) o «verbatim»: come Cohere scrive «ehm» e le parole ripetute. Vuoto = come nelle
+    # impostazioni del computer. Vale per tutti, ospiti compresi: e' come la lingua, non tocca il PC.
+    transcript_mode: str = Form(default=""),
 ):
     """
     La chiamata vera. Multipart come OpenAI, risposta `verbose_json` con i segmenti.
@@ -2478,6 +2659,9 @@ async def transcriptions(
         vocabulary = prompt.strip() or None
         lang = language.strip() or None
         voices = diarize_request(diarize, min_speakers, max_speakers)
+        mode = transcript_mode.strip().lower() or None
+        if mode is not None and mode not in cohere_engine.TRANSCRIPT_MODES:
+            raise HTTPException(status_code=400, detail=f"transcript_mode e' {' o '.join(cohere_engine.TRANSCRIPT_MODES)}")
 
         # La stessa registrazione, con le stesse richieste, gia' in corso per qualcun altro — il tablet
         # che non sapeva che il telefono l'aveva mandata, o il telefono che la rimanda dopo aver perso
@@ -2485,7 +2669,7 @@ async def transcriptions(
         # Le opzioni della lezione ne fanno parte: la stessa registrazione con un altro modello o un'altra
         # VRAM e' un'altra trascrizione, e agganciarla a quella in corso darebbe a chi ha chiesto «con
         # medium» il testo di large (o viceversa). Uguali si uniscono, come tutto il resto.
-        key = (sha, lang or "", vocabulary or "", cap or 0, voices, overrides) if sha and archived else None
+        key = (sha, lang or "", vocabulary or "", cap or 0, voices, overrides, mode or default_transcript_mode()) if sha and archived else None
         # Annullata mentre il file arrivava (`DELETE /v1/jobs/{id}` o il telefono che se ne va): il
         # lavoro non si comincia, e non ci si aggancia a quello di un altro. Prima lo si scopriva solo
         # un secondo dopo, in [_await_work], con il lavoro gia' creato e magari gia' in decodifica.
@@ -2503,7 +2687,9 @@ async def transcriptions(
         else:
             work = SharedWork(key=key, progress=JobProgress("w" + secrets.token_hex(8)))
             work.task = asyncio.create_task(
-                _run_work(work, source, lang, vocabulary, cap, 0 if caller.kind == "owner" else 1, who, label, voices, overrides)
+                _run_work(
+                    work, source, lang, vocabulary, cap, 0 if caller.kind == "owner" else 1, who, label, voices, overrides, mode,
+                )
             )
             if key is not None:
                 INFLIGHT[key] = work
@@ -2589,7 +2775,7 @@ INFLIGHT: dict[tuple, SharedWork] = {}
 async def _run_work(
     work: SharedWork, source: Path, language: str | None, prompt: str | None, cap: int | str | None,
     priority: int, who: str, label: str, voices: "DiarizeRequest | None" = None,
-    overrides: JobOverrides | None = None,
+    overrides: JobOverrides | None = None, transcript_mode: str | None = None,
 ) -> dict[str, Any]:
     """La trascrizione vera: il turno nella fila, poi WhisperX su un thread."""
     progress = work.progress
@@ -2613,6 +2799,8 @@ async def _run_work(
                 # Idem le opzioni: senza, [_transcribe] e' chiamata come prima.
                 if overrides is not None:
                     extra["overrides"] = overrides
+                if transcript_mode is not None:
+                    extra["transcript_mode"] = transcript_mode
                 result = await asyncio.to_thread(
                     _transcribe, str(source), language, progress, prompt=prompt, max_minutes=cap, **extra,
                 )
@@ -2642,7 +2830,12 @@ async def _run_work(
     # separazione delle voci, che non e' trascrizione ([diarize_segments]).
     load_s = STATE.get("last_load_s", 0.0) if STATE.get("loads", 0) != loads else 0.0
     work_s = transcription_work_s(elapsed, load_s, float(result.get("diarize_s") or 0.0))
-    record_speed(result.get("device_used") or STATE["device"], float(result.get("audio_s") or duration), work_s)
+    # Dopo un ripiego per errore il tempo contiene anche la prova fallita di Cohere: non e' una velocita'.
+    if result.get("fallback") != "error":
+        record_speed(
+            speed_key(result.get("device_used") or STATE["device"], result.get("engine_used") == "cohere"),
+            float(result.get("audio_s") or duration), work_s,
+        )
     on_cpu = " sul processore" if result.get("device_used") == "cpu" and STATE["device"] != "cpu" else ""
     log.info("%sfatto%s: %.1f min in %.0f s (%.0f volte il tempo reale)", who, on_cpu, duration / 60, elapsed, speed)
     if STATE["idle_seconds"]:
@@ -3109,12 +3302,27 @@ class Engine:
     modello. Valgono dalla lezione successiva, come quando la lezione e' intera.
     """
 
-    def __init__(self, name: str | None = None, compute_type: str | None = None) -> None:
+    def __init__(self, name: str | None = None, compute_type: str | None = None, transcript_mode: str | None = None) -> None:
         self.name = name or STATE["name"]
         self.compute_type = compute_type or STATE["compute_type"]
+        if cohere_engine.is_cohere(self.name):
+            self.compute_type = cohere_compute(STATE["device"])
+        # «Pulito» o «fedele» (vedi `cohere_engine.TRANSCRIPT_MODES`): conta solo per Cohere.
+        self.transcript_mode = transcript_mode or default_transcript_mode()
+        # Il piano dice che il modello ci sta nella scheda? Vedi [_transcribe].
+        self.fits = True
+
+    @property
+    def cohere(self) -> bool:
+        return cohere_engine.is_cohere(getattr(self, "name", None))
 
     def main_model(self) -> Any:
+        if self.cohere and STATE["device"] == "cuda" and getattr(self, "fits", True) is False:
+            # Come una scheda piena al caricamento: [run_job] passa al processore.
+            raise cohere_engine.CohereOutOfMemory("CUDA out of memory (Cohere non ci sta secondo il piano della VRAM)")
         ensure_model(self.name, self.compute_type)
+        if self.cohere:
+            return cohere_engine.Bound(STATE["model"], self.transcript_mode)
         return STATE["model"]
 
     def needs_load(self) -> bool:
@@ -3122,8 +3330,19 @@ class Engine:
         wanted = (self.name, STATE["device"], self.compute_type)
         return STATE["model"] is None or STATE["loaded_as"] not in (None, wanted)
 
+    def needs_download(self) -> bool:
+        """
+        I pesi non sono ancora sul PC? Vale per Whisper, che da Cohere in poi si scarica la prima volta
+        che serve (scelta di Alessio del 9/12): l'app mostra «scarico il modello» invece di un
+        caricamento che dura dieci minuti. Cohere lo scarica l'installer.
+        """
+        name = getattr(self, "name", None)
+        return bool(name) and not self.cohere and self.needs_load() and not whisper_cached(name)
+
     def detect_language(self, audio: Any) -> str | None:
         """La lingua dei primi trenta secondi di [audio], o None se il modello non lo sa fare."""
+        if self.cohere:
+            return lid_vote(audio)[0]
         detect = getattr(self.main_model(), "detect_language", None)
         return detect(audio) if callable(detect) else None
 
@@ -3137,7 +3356,12 @@ class Engine:
         di ctranslate2) tenendo il numero. Un modello che quei pezzi non li ha (una versione diversa,
         quelli finti delle prove) dice solo la lingua, con probabilita' None: «non lo so», che vale
         come un voto sicuro, cioe' come prima.
+
+        Con Cohere la lingua la dice un Whisper piccolo ([lid_vote]): Cohere la riconosce da se' ma
+        non dice quale, e al server serve per mandare a WhisperX le lingue che Cohere non conosce.
         """
+        if self.cohere:
+            return lid_vote(audio)
         pipeline = self.main_model()
         whisper = getattr(pipeline, "model", None)
         native = getattr(whisper, "model", None)
@@ -3151,6 +3375,10 @@ class Engine:
         return self.detect_language(audio), None
 
     def cpu_model(self) -> Any:
+        if self.cohere:
+            log.warning("carico Cohere sul processore per questa lezione: sara' piu' lenta")
+            python, snapshot = cohere_paths()
+            return cohere_engine.Bound(cohere_engine.CohereModel(python, snapshot, "cpu"), self.transcript_mode)
         import whisperx
 
         log.warning("carico %s sul processore (int8) per questa lezione: sara' piu' lenta", self.name)
@@ -3166,6 +3394,12 @@ class Engine:
         device: str,
         progress_callback: Callable[[float], None] | None = None,
     ) -> list[dict]:
+        if self.cohere and not STATE["tunables"].get("cohere_realign"):
+            # Cohere da' gia' i tempi di ogni parola, dallo stesso passaggio che trascrive: sull'italiano
+            # provati il 9/12 (la prima parola a 1,34 s con la voce che parte a 1,3 s, anche dopo dieci
+            # secondi di silenzio). L'allineatore di WhisperX si puo' riaccendere (`cohere_realign`)
+            # se sulle lezioni vere i tempi di Cohere si rivelassero peggiori: lo dice `tools/timings.py`.
+            return segments
         import whisperx
 
         model, metadata = align_model_for(language, device)
@@ -3286,7 +3520,8 @@ def run_job(
 
     try:
         if engine.needs_load():
-            progress.set("loading_model", detail=note())
+            downloading = getattr(engine, "needs_download", lambda: False)()
+            progress.set("downloading_model" if downloading else "loading_model", detail=note())
         model = engine.main_model()
     except Exception as error:
         if device != "cuda" or not is_oom(error):
@@ -3299,7 +3534,8 @@ def run_job(
         # processo nuovo: si riparte appena il computer e' libero ([restart_when_idle]).
         driver = nvidia_query(max_age_s=0)
         needed = estimate_vram_gb(getattr(engine, "name", STATE["name"]), getattr(engine, "compute_type", STATE["compute_type"]), 1)
-        if driver is not None and driver["free_gb"] >= needed:
+        # Con Cohere la scheda la usa il processo figlio, non questo: riavviare il server non servirebbe.
+        if driver is not None and driver["free_gb"] >= needed and not getattr(engine, "cohere", False):
             STATE["restart_wanted"] = True
             log.warning(
                 "la scheda ha %.1f GB liberi ma questo processo non li vede: mi riavvio appena ho finito",
@@ -3339,21 +3575,25 @@ def run_job(
                     progress_callback=progress.callback("transcribing"), **windows,
                 )
         finally:
+            # Cohere sul processore e' un processo a parte: chiuderlo e' restituire la RAM subito.
+            getattr(cpu, "close", lambda: None)()
             del cpu
             engine.release()
 
-    detected = transcription.get("language") or language or "en"
+    # Whisper la lingua la dice sempre. Cohere no: senza una lingua sicura resta None, e non diventa
+    # «en» per i pezzi dopo (che Cohere avrebbe trascritto come inglese) ne' per l'allineamento.
+    detected = transcription.get("language") or language or (None if getattr(engine, "cohere", False) else "en")
     segments = transcription.get("segments", [])
 
     # Niente segmenti (tutto silenzio, o tutto tolto dal VAD): niente da allineare, nessun modello da
     # caricare per la lingua che Whisper ha tirato a indovinare sul rumore, e niente da dire in
     # /health su come va l'allineamento in quella lingua (None).
-    alignment: str | None = "ok" if segments else None
+    alignment: str | None = "ok" if segments and detected else None
     progress.check_cancelled()
     try:
         align_device = device_used
         try:
-            if segments:
+            if segments and detected:
                 progress.set("aligning", detail=note())
                 segments = engine.align(segments, detected, audio, align_device, progress_callback=progress.callback("aligning"))
                 # Quello che l'allineamento ha usato resta nella riserva di torch, e il pezzo dopo lo
@@ -3421,15 +3661,22 @@ AUTO_PIECE_WORK_S = 4 * 60
 AUTO_MIN_MINUTES = 15
 AUTO_MAX_MINUTES = 120
 # Quanto va veloce, prima di averlo misurato: large-v3 su una scheda di fascia media, e sul processore.
-DEFAULT_SPEED = {"cuda": 25.0, "cpu": 1.5}
+# Le velocita' si tengono per motore e dispositivo ([speed_key]): Cohere e Whisper vanno a velocita'
+# diverse, e mescolarle farebbe tagliare i pezzi dell'uno con i numeri dell'altro. Cohere sulla scheda
+# non e' ancora misurato (si parte come Whisper); sul processore, sulla VM carica del 9/12, ~2x.
+DEFAULT_SPEED = {"cuda": 25.0, "cpu": 1.5, "cohere:cuda": 25.0, "cohere:cpu": 2.0}
 SPEED_SAMPLES = 10
+
+
+def speed_key(device: str, cohere: bool = False) -> str:
+    return f"cohere:{device}" if cohere else device
 
 
 def recent_speed(device: str) -> float:
     """Quante volte il tempo reale va questo computer, dalle ultime lezioni (la mediana) o una stima."""
     samples = sorted(STATE.get("speeds", {}).get(device, []))
     if not samples:
-        return DEFAULT_SPEED.get(device, 1.5)
+        return DEFAULT_SPEED.get(device, DEFAULT_SPEED.get(device.rsplit(":", 1)[-1], 1.5))
     return samples[len(samples) // 2]
 
 
@@ -3838,7 +4085,9 @@ def speech_windows(energies: Any, frame_s: float, count: int = LANGUAGE_VOTES, w
     return [start * frame_s for start in chosen]
 
 
-def spoken_language(source: Any, frame_s: float, engine: Engine, progress: JobProgress) -> str | None:
+def spoken_language(
+    source: Any, frame_s: float, engine: Engine, progress: JobProgress, guess: dict[str, Any] | None = None,
+) -> str | None:
     """
     La lingua delle finestre di [speech_windows], a maggioranza (a pari merito, la piu' parlata).
 
@@ -3855,6 +4104,7 @@ def spoken_language(source: Any, frame_s: float, engine: Engine, progress: JobPr
             progress.set("loading_model")
         votes: list[str] = []
         heard: list[str] = []
+        weights: dict[str, float] = {}
         for start_s in speech_windows(source.energies(), frame_s):
             progress.check_cancelled()
             window = source.piece(start_s, min(source.duration_s, start_s + LANGUAGE_WINDOW_S))
@@ -3862,6 +4112,7 @@ def spoken_language(source: Any, frame_s: float, engine: Engine, progress: JobPr
             if not language:
                 return None
             heard.append(language if probability is None else f"{language} {probability:.2f}")
+            weights[language] = weights.get(language, 0.0) + (probability if probability is not None else 1.0)
             if probability is None or probability >= LANGUAGE_MIN_PROBABILITY:
                 votes.append(language)
     except JobCancelled:
@@ -3873,6 +4124,10 @@ def spoken_language(source: Any, frame_s: float, engine: Engine, progress: JobPr
     if not votes:
         if heard:
             log.info("lingua: nessun voto sicuro (%s), la riconosce il primo pezzo", ", ".join(heard))
+        # Per chi la vuole solo come etichetta (Cohere, che non la dice): la piu' probabile, senza soglia.
+        # Non decide niente: non sceglie il motore e non va al modello.
+        if guess is not None and weights:
+            guess["language"] = max(weights, key=lambda language: weights[language])
         return None
     best = max(votes, key=lambda language: (votes.count(language), -votes.index(language)))
     log.info("lingua: %s (%s)", best, ", ".join(heard))
@@ -4448,6 +4703,7 @@ def transcribe_audio(
     batch_size: int | None = None,
     device: str | None = None,
     diarize: "DiarizeRequest | None" = None,
+    detect: bool = True,
 ) -> dict[str, Any]:
     """
     [run_job] sull'audio intero, o su ogni pezzo se [max_minutes] lo chiede ([piece_count]).
@@ -4479,7 +4735,9 @@ def transcribe_audio(
         log.info("divido %.1f min in %d pezzi (tetto %d min)", total_s / 60, len(bounds), max_minutes)
 
     segments: list[dict] = []
-    detected = language or spoken_language(source, frame_s, engine, progress)
+    # Senza [detect] la lingua l'ha gia' cercata chi chiama ([_transcribe], per Cohere): None vuol dire
+    # «nessun voto sicuro», e la riconosce il motore.
+    detected = language or (spoken_language(source, frame_s, engine, progress) if detect else None)
     device_used = device
     # None finche' nessun pezzo ha avuto qualcosa da allineare: vedi [run_job].
     alignment: str | None = None
@@ -4494,10 +4752,15 @@ def transcribe_audio(
         # I buchi del pezzo, nel tempo del pezzo e prima dei pezzi provvisori: chi guarda la lezione
         # arrivare dal telefono deve vedere anche il testo ritrovato ([fill_holes]).
         first = int(round(start_s / frame_s))
-        found_segments, found = fill_holes(
-            LoadedAudio(piece, source.sample_rate), job["segments"], detected, engine, batch_size, device, progress,
-            prompt=prompt, energies=energies[first : first + int(round((end_s - start_s) / frame_s))],
-        )
+        if getattr(engine, "cohere", False):
+            # I buchi nascono dal VAD e dalle finestre di WhisperX. Cohere non ha un VAD e ignora le
+            # manopole di [fill_holes]: ritrascriverebbe lo stesso audio allo stesso modo, per niente.
+            found_segments, found = job["segments"], {"found": 0, "filled": 0, "seconds": 0.0, "words": 0}
+        else:
+            found_segments, found = fill_holes(
+                LoadedAudio(piece, source.sample_rate), job["segments"], detected, engine, batch_size, device, progress,
+                prompt=prompt, energies=energies[first : first + int(round((end_s - start_s) / frame_s))],
+            )
         piece = None
         for key in holes:
             holes[key] += found[key]
@@ -4533,7 +4796,8 @@ def transcribe_audio(
         )
     return {
         "segments": kept,
-        "language": detected or "en",
+        # Cohere senza una lingua sicura: None, e decide chi chiama ([_transcribe]).
+        "language": detected or (None if getattr(engine, "cohere", False) else "en"),
         "device_used": device_used,
         "batch_size": used_batch,
         "alignment": alignment,
@@ -4553,6 +4817,7 @@ def _transcribe(
     max_minutes: int | str | None = None,
     diarize: "DiarizeRequest | None" = None,
     overrides: JobOverrides | None = None,
+    transcript_mode: str | None = None,
 ) -> dict[str, Any]:
     """
     Il lavoro vero, su un thread suo: WhisperX blocca, e bloccare il loop ferma anche /health.
@@ -4565,16 +4830,33 @@ def _transcribe(
     from whisperx.audio import SAMPLE_RATE
 
     progress = progress or JobProgress()
+    mode = transcript_mode if transcript_mode in cohere_engine.TRANSCRIPT_MODES else default_transcript_mode()
     if overrides is None:
         replan_for_job()
         # Da qui in poi la lezione usa queste impostazioni fino alla fine, pezzo dopo pezzo: vedi [Engine].
-        engine = Engine()
+        engine = Engine(transcript_mode=mode)
         batch_size, device = STATE["batch_size"], STATE["device"]
+        plan = STATE.get("vram") or {}
     else:
         plan = plan_for_job(overrides)
         log.info("per questa lezione, impostazioni dell'app: %s", describe_plan(plan))
-        engine = Engine(plan["model"], plan["compute_type"])
+        engine = Engine(plan["model"], plan["compute_type"], mode)
         batch_size, device = plan["batch_size"], STATE["device"]
+    # Cohere che secondo il piano non ci sta nella scheda non ci prova nemmeno: su Windows una scheda
+    # piena non da' «out of memory», travasa nella RAM condivisa e va sei volte piu' lento. Va subito
+    # sul processore, con lo stesso modello ([Engine.main_model], poi il ripiego di [run_job]).
+    engine.fits = plan.get("fits", True) is not False
+    # Perche' la lezione non la fa Cohere, quando era lui il motore scelto: «not_installed», «language»
+    # (una lingua che non conosce), «error» (ha provato e non ce l'ha fatta). None = nessun ripiego.
+    fallback: str | None = None
+    if engine.cohere and not cohere_installed():
+        log.warning("Cohere non e' installato: questa lezione la fa WhisperX")
+        fallback = "not_installed"
+        engine, batch_size = whisper_engine(overrides, mode)
+    if engine.cohere and language and language not in cohere_engine.LANGUAGES:
+        log.info("lingua %s: Cohere non la conosce, la lezione la fa WhisperX", language)
+        fallback = "language"
+        engine, batch_size = whisper_engine(overrides, mode)
     # Annullata mentre si pianificava: non si decodifica un'ora di audio per nessuno.
     progress.check_cancelled()
     # ffmpeg che decodifica un'ora di m4a sono secondi veri: meglio dirlo che restare «in coda».
@@ -4585,7 +4867,7 @@ def _transcribe(
     # la lezione sta in memoria; dopo con quella vera.
     expected_s = probe_duration(path)
     if expected_s and expected_s > STREAM_ABOVE_S:
-        planned = auto_piece_minutes(expected_s, device) if max_minutes == "auto" else max_minutes
+        planned = auto_piece_minutes(expected_s, speed_key(device, engine.cohere)) if max_minutes == "auto" else max_minutes
         streamed = piece_count(expected_s, planned) > 1
     else:
         streamed = False
@@ -4597,14 +4879,48 @@ def _transcribe(
     progress.check_cancelled()
     audio_s = source.duration_s
     progress.audio_s = audio_s
-    cap = auto_piece_minutes(audio_s, device) if max_minutes == "auto" else max_minutes
-    extra = {"diarize": diarize} if diarize is not None else {}
-    job = transcribe_audio(
-        source, SAMPLE_RATE, language, progress, engine, max_minutes=cap, prompt=prompt, batch_size=batch_size, device=device,
-        **extra,
-    )
-    if job["alignment"] is not None:
+    cap = auto_piece_minutes(audio_s, speed_key(device, engine.cohere)) if max_minutes == "auto" else max_minutes
+    extra: dict[str, Any] = {"diarize": diarize} if diarize is not None else {}
+    detect = True
+    # La lingua piu' probabile anche senza un voto sicuro: solo per dire nella risposta in che lingua e'
+    # il testo, quando Cohere l'ha riconosciuta da se' e non lo dice ([spoken_language]).
+    guess: dict[str, Any] = {}
+    if engine.cohere and not language:
+        # La lingua prima di cominciare: se Cohere non la conosce la lezione va a WhisperX subito,
+        # non dopo un'ora di testo in un'altra lingua. Con una lingua sicura Cohere la riceve
+        # esplicita (sui pezzi corti va meglio); senza voti sicuri la riconosce da se'.
+        detect = False
+        language = spoken_language(source, FRAME_MS / 1000, engine, progress, guess=guess)
+        if language and language not in cohere_engine.LANGUAGES:
+            log.info("lingua %s: Cohere non la conosce, la lezione la fa WhisperX", language)
+            fallback = "language"
+            engine, batch_size = whisper_engine(overrides, mode)
+    try:
+        # Cohere il vocabolario non lo legge (non ha un prompt): passarlo al filtro delle allucinazioni
+        # cercherebbe «eco del vocabolario» che con Cohere non possono esserci, e toglierebbe un
+        # «Fichte. Fichte.» detto davvero. Il Vocabolario con Cohere serve alla correzione con Aria.
+        job = transcribe_audio(
+            source, SAMPLE_RATE, language, progress, engine, max_minutes=cap,
+            prompt=None if engine.cohere else prompt, batch_size=batch_size, device=device, detect=detect, **extra,
+        )
+    except (cohere_engine.CohereError, cohere_engine.CohereOutOfMemory) as error:
+        # Solo gli errori di Cohere (il processo, il modello, la memoria anche sul processore): un
+        # errore nostro dopo la trascrizione rifarebbe la lezione con un audio gia' rilasciato.
+        if not engine.cohere:
+            raise
+        log.warning("Cohere non ce l'ha fatta (%s: %s): rifaccio la lezione con WhisperX", type(error).__name__, error)
+        fallback = "error"
+        progress.restart_partial()
+        engine, batch_size = whisper_engine(overrides, mode)
+        job = transcribe_audio(
+            source, SAMPLE_RATE, language, progress, engine, max_minutes=cap, prompt=prompt,
+            batch_size=batch_size, device=device, detect=detect, **extra,
+        )
+    if job["alignment"] is not None and job["language"]:
         STATE["alignment"][job["language"]] = job["alignment"]
+    if not job["language"]:
+        # Cohere senza lingua sicura: la piu' probabile, o «en» come ha sempre fatto WhisperX.
+        job["language"] = guess.get("language") or "en"
     if job.get("diarization") is not None:
         STATE["diarization"] = job["diarization"]
 
@@ -4631,6 +4947,11 @@ def _transcribe(
         # possono essere diversi da quelli di serie, e il piano puo' aver sceso il modello chiesto.
         "model_used": engine.name,
         "compute_type_used": engine.compute_type,
+        # Il motore che ha trascritto davvero, e se e' un ripiego perche' (vedi sopra). Il modo
+        # («clean»/«verbatim») solo per Cohere: Whisper non ne ha.
+        "engine_used": "cohere" if engine.cohere else "whisperx",
+        "fallback": fallback,
+        "transcript_mode": engine.transcript_mode if engine.cohere else None,
         # La durata vera del file, non la fine dell'ultimo segmento: un finale muto conta lo stesso.
         "audio_s": audio_s,
         "chunks": job["chunks"],
@@ -5260,6 +5581,8 @@ def configure(settings: dict[str, Any], path: Path | None = None) -> dict[str, A
     `auto` e vuole sapere com'e' finita. `path` e' il config.json da cui vengono, dove
     /v1/admin/settings riscrive: quello accanto al server se non si dice altro.
     """
+    # Qui e non in `main`: il companion vero parte dall'icona (`tray.py`), che chiama solo questa.
+    settings = adopt_cohere(settings, path)
     resolved = dict(settings)
     resolved["device"] = config.resolve_device(settings["device"])
     tunables = tunables_of(settings)
@@ -5290,6 +5613,7 @@ def configure(settings: dict[str, Any], path: Path | None = None) -> dict[str, A
     STATE["index_url"] = str(resolved.get("index_url") or "").strip()
     STATE["owner"] = str(resolved.get("owner") or "").strip()
     STATE["accept_anonymous"] = bool(resolved.get("accept_anonymous"))
+    STATE["cohere_python"] = str(resolved.get("cohere_python") or "").strip()
     # «Chi parla»: il token di config.json, o quello dell'ambiente (HF_TOKEN, la variabile che
     # Hugging Face stesso legge). Mai nel registro: si dice solo se c'e'.
     STATE["hf_token"] = resolve_hf_token(resolved)

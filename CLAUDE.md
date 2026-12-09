@@ -951,9 +951,44 @@ Due strade, stessa interfaccia (`TranscriptionProvider`):
 - **Groq** con la chiave dell'utente (`AiKeyStore` dell'engine la cifra col Keystore). Limite 25 MB
   per richiesta sul piano gratuito, quindi un'ora di audio va decodificata a PCM 16 kHz mono,
   tagliata nei silenzi e ricucita.
-- **Endpoint compatibile OpenAI** (`{base}/v1/audio/transcriptions`): il PC di casa con WhisperX
-  dietro il server in `companion/`. Di serie il file va **intero** — piu' contesto per Whisper — e
-  in Impostazioni si puo' mettere un tetto (30, 60, 120 minuti: `customMaxMinutes`).
+- **Endpoint compatibile OpenAI** (`{base}/v1/audio/transcriptions`): il PC di casa col server in
+  `companion/` — dalla 1.2.0 **Cohere Transcribe 2** di serie, WhisperX come ripiego (vedi sotto). Di
+  serie il file va **intero** — piu' contesto — e in Impostazioni si puo' mettere un tetto (30, 60,
+  120 minuti: `customMaxMinutes`).
+
+**Cohere Transcribe 2 sul computer di casa** (companion 1.2.0, decisioni di Alessio del 9/12 in
+`PIANO-COHERE.md`). Il modello full (2B, Apache 2.0, 14 lingue) e' il motore di serie; WhisperX fa
+le lezioni che Cohere non sa fare. Cose non ovvie:
+- **Un processo suo, una venv sua.** WhisperX 3.8.6 vuole `huggingface_hub<1.0`, Transformers 5.27
+  (la prima con Cohere) `>=2.4`: nella stessa venv non stanno. `cohere_worker.py` gira in
+  `venv-cohere` e parla col server una riga JSON per messaggio su stdin/stdout
+  (`cohere_engine.CohereProcess`); torch non lo ha suo, lo prende dalla venv del companion con
+  `zz-pampa-companion.pth` scritto dall'installer, che deve usare **lo stesso Python al minore**
+  (con 3.11 accanto a 3.12 torch non si importa: provato). Chiudere il processo e' scaricare il
+  modello; se il server muore, il worker esce appena stdin si chiude.
+- **Il modello si carica dalla cartella della cache, mai dal nome.** Col nome e senza rete il
+  tokenizer dei tempi (`alignment_tokenizer/`) non si trova, Transformers ripiega in silenzio su
+  quello del testo, e i tempi delle parole sbagliano di secondi senza errori (trovato il 9/12).
+- **Per il server e' un modello come gli altri**: `cohere-transcribe-2` in `MODEL_WEIGHTS_GB`,
+  `CohereModel.transcribe` ha la firma di WhisperX e `segments_from_rows` rifa le frasi (fine al
+  punto, a capo a ogni pausa di un secondo, tetto a 30 s/80 parole), quindi pezzi, buchi,
+  allucinazioni, voci e pezzi provvisori non cambiano. Niente int8 ne' modelli piu' piccoli: se non
+  sta nella scheda va sul processore (float32, lotto 4; sulla VM carica ~2x il tempo reale).
+- **I tempi delle parole sono di Cohere** (dallo stesso passaggio, a 10 ms): `cohere_realign`
+  spento. `tools/timings.py` li confronta con wav2vec2 su una lezione vera; se perdono, si accende.
+  Il nano sbaglia le prime parole di un pezzo che comincia con 5 s di silenzio, il full no.
+- **I ripieghi** (`fallback` nella risposta, `engine_used` dice chi ha trascritto): `language` — una
+  lingua che Cohere non conosce, riconosciuta **prima** di cominciare da un Whisper `tiny` sul
+  processore (`lid_vote`, coi voti di `spoken_language`); `error` — Cohere ha provato e non ce l'ha
+  fatta (la lezione si rifa' con WhisperX, i pezzi provvisori ripartono); `not_installed`. Il
+  Whisper del ripiego e' `whisper_model` e **si scarica la prima volta che serve** (stato
+  `downloading_model`); un'installazione nuova scarica solo Cohere e `tiny`.
+- **Pulito o fedele** (`transcript_mode`, campo della richiesta e impostazione del PC): «clean» di
+  serie toglie «ehm» e parole ripetute dall'audio stesso (non e' un LLM che riscrive); «verbatim» li
+  tiene. Cohere non ha prompt: il Vocabolario non gli arriva, e non va nemmeno al filtro delle
+  allucinazioni (eco del vocabolario che con Cohere non possono esserci).
+- **Il passaggio una volta sola**: `adopt_cohere` alla partenza, se Cohere e' installato, mette
+  `cohere-transcribe-2` come modello e il Whisper di prima come `whisper_model`; poi decide l'utente.
 
 **Ogni registrazione va da se'.** Le parti di una sessione si trascrivono una per una, anche col
 computer di casa: si concatenano solo nell'ascolto. Il tetto vale per parte, con una tolleranza
@@ -1438,6 +1473,15 @@ cartella quando fallisce `no_speech`, e `retry` la butta per quelle di prima
 (`FailedJobs.discardsWorkOnRetry`).
 
 ## Il companion per tutti
+
+Dalla 1.2.0 l'installer ha un passo «Cohere Transcribe 2» dopo la verifica di torch: crea
+`venv-cohere` con lo stesso Python della venv del companion, installa `requirements-cohere.txt`
+(solo Transformers), scrive il `.pth` verso i pacchetti del companion, controlla che torch si veda e
+scarica il modello (`fetch_model.py --cohere`, 4,3 GB) e `tiny`. Se qualcosa va storto e' un avviso,
+non un errore: il companion trascrive con WhisperX come prima (`--no-cohere` lo salta apposta). Un
+config.json nuovo nasce con Cohere di serie; uno vecchio lo adotta il server. Un aggiornamento senza
+Cohere chiede 6 GB in piu' di spazio libero. La disinstallazione toglie `venv-cohere` e, se si
+sceglie, anche `models--CohereLabs--cohere-transcribe-2.0`.
 
 Fino alla 0.3.0 il companion si installava a mano (`setup.ps1`, una venv, torch rimesso dopo
 WhisperX). Adesso c'e' un installer per Windows in `companion/installer/`:

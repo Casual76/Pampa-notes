@@ -32,6 +32,15 @@ class BackupCloudPreferencesTest {
     assertFalse(restored.autoTranscribeOnImport)
   }
 
+  @Test fun `il testo pulito o fedele viaggia nel backup, e un backup di prima vale pulito`() {
+    val saved = PampaSettings(transcriptMode = dev.pampa.pampanotes.core.transcription.TranscriptMode.VERBATIM).toBackup()
+    val restored = json.decodeFromString(BackupSettings.serializer(), json.encodeToString(BackupSettings.serializer(), saved))
+    assertEquals(dev.pampa.pampanotes.core.transcription.TranscriptMode.VERBATIM, restored.mode())
+    assertEquals(dev.pampa.pampanotes.core.transcription.TranscriptMode.CLEAN, json.decodeFromString(BackupSettings.serializer(), "{}").mode())
+    assertEquals(dev.pampa.pampanotes.core.transcription.TranscriptMode.CLEAN,
+      json.decodeFromString(BackupSettings.serializer(), """{"transcriptMode":"boh"}""").mode())
+  }
+
   @Test fun `public model preferences travel without installation account or device state`() {
     val settings = PampaSettings(
       preferredProvider = TranscriptionProviderId.MISTRAL,

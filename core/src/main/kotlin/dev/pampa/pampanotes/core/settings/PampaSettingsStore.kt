@@ -176,6 +176,11 @@ data class PampaSettings(
   val autoTranscribeOnImport: Boolean = false,
   /** «Separa le voci»: vedi [SpeakerSeparation]. */
   val speakerSeparation: SpeakerSeparation = SpeakerSeparation.PERSONAL,
+  /**
+   * «Testo» pulito o fedele per Cohere Transcribe 2 sul computer di casa: vedi
+   * [dev.pampa.pampanotes.core.transcription.TranscriptMode]. Per dispositivo, non si sincronizza.
+   */
+  val transcriptMode: dev.pampa.pampanotes.core.transcription.TranscriptMode = dev.pampa.pampanotes.core.transcription.TranscriptMode.CLEAN,
   /** L'indirizzo di casa, sulla rete locale. */
   val endpointUrl: String = "",
   /** L'indirizzo che vale anche da fuori (Tailscale). Vuoto se non lo si usa. */
@@ -318,6 +323,7 @@ class PampaSettingsStore(
   suspend fun setMirrorEnabled(enabled: Boolean) = edit { it[MirrorEnabled] = enabled }
   suspend fun setAutoTranscribeOnImport(enabled: Boolean) = edit { it[AutoTranscribe] = enabled }
   suspend fun setSpeakerSeparation(mode: SpeakerSeparation) = edit { it[SpeakerSeparationKey] = mode.name }
+  suspend fun setTranscriptMode(mode: dev.pampa.pampanotes.core.transcription.TranscriptMode) = edit { it[TranscriptModeKey] = mode.wire }
   suspend fun setRecordingQualityId(id: String) = edit { it[RecordingQualityId] = id.trim().ifEmpty { "standard" } }
   suspend fun setRecordingTrimSilence(enabled: Boolean) = edit { it[RecordingTrimSilence] = enabled }
   suspend fun setLockRecordingsSection(enabled: Boolean) = edit { it[LockRecordingsSection] = enabled }
@@ -1234,6 +1240,8 @@ class PampaSettingsStore(
     autoTranscribeOnImport = this[AutoTranscribe] ?: false,
     speakerSeparation = this[SpeakerSeparationKey]?.let { runCatching { SpeakerSeparation.valueOf(it) }.getOrNull() }
       ?: SpeakerSeparation.PERSONAL,
+    transcriptMode = dev.pampa.pampanotes.core.transcription.TranscriptMode.fromWire(this[TranscriptModeKey])
+      ?: dev.pampa.pampanotes.core.transcription.TranscriptMode.CLEAN,
     endpointUrl = this[EndpointUrl] ?: "",
     endpointRemoteUrl = this[EndpointRemoteUrl] ?: "",
     endpointName = this[EndpointName] ?: "",
@@ -1294,6 +1302,7 @@ class PampaSettingsStore(
     val MirrorEnabled = booleanPreferencesKey("mirror_enabled")
     val AutoTranscribe = booleanPreferencesKey("auto_transcribe")
     val SpeakerSeparationKey = stringPreferencesKey("speaker_separation")
+    val TranscriptModeKey = stringPreferencesKey("transcript_mode")
     val EndpointUrl = stringPreferencesKey("endpoint_url")
     val EndpointRemoteUrl = stringPreferencesKey("endpoint_remote_url")
     val EndpointName = stringPreferencesKey("endpoint_name")

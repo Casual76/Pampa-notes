@@ -482,6 +482,73 @@ class TranscriptionRunnerTest {
   }
 
   @Test
+  fun `il testo pulito o fedele si chiede solo a chi lo dichiara, anche a un ospite`() = runBlocking {
+    val request = TranscribeRequest("m", transcriptMode = "verbatim")
+
+    val knows = FakeCompanion(allFeatures + CompanionFeatures.TRANSCRIPT_MODE)
+    runner.transcribeSession("job-t", listOf(archivedPart("a")), knows, request, chunkMinutes = 10)
+    assertEquals(listOf<String?>("verbatim"), knows.requests.map { it.transcriptMode })
+
+    val unaware = FakeCompanion(allFeatures)
+    runner.transcribeSession("job-u", listOf(archivedPart("b")), unaware, request, chunkMinutes = 10)
+    assertEquals("un computer di prima non riceve il campo", listOf<String?>(null), unaware.requests.map { it.transcriptMode })
+
+    val old = FakeCompanion(features = emptySet())
+    runner.transcribeSession("job-o", listOf(archivedPart("c", local = true)), old, request, chunkMinutes = 10)
+    assertEquals(listOf<String?>(null), old.requests.map { it.transcriptMode })
+
+    // Il campo non e' del proprietario: un ospite, sulla strada di sempre, lo manda lo stesso.
+    val guest = FakeCompanion(allFeatures + CompanionFeatures.TRANSCRIPT_MODE, upload = { throw TranscriptionError.OwnerOnly("owner_only") })
+    runner.transcribeSession("job-g", listOf(part("d", 0)), guest, request, chunkMinutes = 10)
+    assertEquals(listOf<String?>("verbatim", "verbatim"), guest.requests.map { it.transcriptMode })
+
+    // Groq non lo riceve mai, anche se il delegato direbbe di conoscerlo.
+    val delegate = FakeCompanion(allFeatures + CompanionFeatures.TRANSCRIPT_MODE)
+    val groqLike = object : TranscriptionProvider by delegate {
+      override val id = GroqWhisperProvider.ID
+    }
+    runner.transcribeSession("job-q", listOf(part("e", 0)), groqLike, request, chunkMinutes = 10)
+    assertEquals(listOf<String?>(null), delegate.requests.map { it.transcriptMode })
+  }
+
+  @Test
+  fun `la trascrizione ricorda il modello che il computer ha usato davvero`() = runBlocking {
+    fun answer(model: String?) = TranscriptResult("a", listOf(RawSegment(0, 5_000, "a")), "it", 60_000, modelUsed = model)
+
+    val cohere = FakeCompanion(allFeatures, byRef = { answer("cohere-transcribe-2") })
+    val one = runner.transcribeSession("job-c", listOf(archivedPart("a")), cohere, TranscribeRequest("large-v3"), chunkMinutes = 10)
+    assertEquals("cohere-transcribe-2", one.model)
+
+    // Una parte con Cohere e una col ripiego su Whisper: si dicono tutti e due, nell'ordine.
+    val mixed = FakeCompanion(allFeatures, byRef = { sha -> answer(if (sha.endsWith("b")) "large-v3" else "cohere-transcribe-2") })
+    val two = runner.transcribeSession("job-m", listOf(archivedPart("a"), archivedPart("b", 1)), mixed, TranscribeRequest("m"), chunkMinutes = 10)
+    assertEquals("cohere-transcribe-2, large-v3", two.model)
+
+    // Un companion che non lo dice lascia il modello della richiesta.
+    val silent = FakeCompanion(allFeatures, byRef = { answer(null) })
+    assertEquals("m", runner.transcribeSession("job-s", listOf(archivedPart("c")), silent, TranscribeRequest("m"), chunkMinutes = 10).model)
+  }
+
+  @Test
+  fun `anche sulla strada di sempre e in una ripresa il modello e' quello usato`() = runBlocking {
+    fun answer(model: String?) = TranscriptResult("a", listOf(RawSegment(0, 5_000, "a")), "it", 60_000, modelUsed = model)
+
+    // Un ospite (o un companion che non lavora da se'): la strada di sempre, ma la risposta lo dice.
+    val guest = FakeCompanion(features = emptySet(), plain = { answer("cohere-transcribe-2") })
+    val plain = runner.transcribeSession("job-g", listOf(archivedPart("a", local = true)), guest, TranscribeRequest("large-v3"), chunkMinutes = 10)
+    assertEquals("cohere-transcribe-2", plain.model)
+
+    // La parte gia' fatta dal computer, riletta da computer.json: il modello resta quello di allora.
+    var calls = 0
+    val first = FakeCompanion(allFeatures, byRef = { calls++; answer("cohere-transcribe-2") })
+    runner.transcribeSession("job-r", listOf(archivedPart("a")), first, TranscribeRequest("large-v3"), chunkMinutes = 10)
+    val again = FakeCompanion(allFeatures, byRef = { calls++; answer("large-v3") })
+    val resumed = runner.transcribeSession("job-r", listOf(archivedPart("a")), again, TranscribeRequest("large-v3"), chunkMinutes = 10)
+    assertEquals(1, calls)
+    assertEquals("cohere-transcribe-2", resumed.model)
+  }
+
+  @Test
   fun `un companion vecchio segue la strada di sempre`() = runBlocking {
     val companion = FakeCompanion(features = emptySet())
 

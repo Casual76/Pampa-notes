@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.RefinementPreset
 import dev.pampa.pampanotes.core.settings.SpeakerSeparation
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
+import dev.pampa.pampanotes.core.transcription.TranscriptMode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -60,6 +61,8 @@ data class BackupSettings(
   /** Public STT model choices only; keys and provider cooldown/account state never travel. */
   val groqTranscriptionModel: String = "whisper-large-v3-turbo",
   val mistralTranscriptionModel: String = "voxtral-mini-transcribe-3",
+  /** «Testo» pulito o fedele ([TranscriptMode.wire]); un backup di prima non ce l'ha e vale pulito. */
+  val transcriptMode: String = "clean",
 )
 
 /**
@@ -145,6 +148,7 @@ fun PampaSettings.toBackup(): BackupSettings = BackupSettings(
   customOnly = customOnly,
   autoTranscribeOnImport = autoTranscribeOnImport,
   speakerSeparation = speakerSeparation.name,
+  transcriptMode = transcriptMode.wire,
   endpointUrl = endpointUrl,
   endpointName = endpointName,
   endpointModel = endpointModel,
@@ -164,6 +168,8 @@ fun BackupSettings.preset(): RefinementPreset =
 
 fun BackupSettings.separation(): SpeakerSeparation =
   runCatching { SpeakerSeparation.valueOf(speakerSeparation) }.getOrDefault(SpeakerSeparation.PERSONAL)
+
+fun BackupSettings.mode(): TranscriptMode = TranscriptMode.fromWire(transcriptMode) ?: TranscriptMode.CLEAN
 
 private val backupStamp: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT)
 

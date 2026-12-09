@@ -90,7 +90,8 @@ private val RUNNING_STATES = setOf(JobState.PREPARING, JobState.UPLOADING, JobSt
 /** Qualcuno sta lavorando, ma non dice quanto manca. */
 private fun JobPhase?.isUnmeasuredWork(): Boolean = when (this) {
   is JobPhase.Uploading -> awaiting
-  is JobPhase.Remote -> stage in setOf(RemoteStage.RECEIVED, RemoteStage.QUEUED, RemoteStage.DECODING, RemoteStage.LOADING_MODEL, RemoteStage.DONE)
+  is JobPhase.Remote -> stage in setOf(RemoteStage.RECEIVED, RemoteStage.QUEUED, RemoteStage.DECODING, RemoteStage.LOADING_MODEL, RemoteStage.DONE) ||
+    (stage == RemoteStage.DOWNLOADING_MODEL && stepPercent == null)
   is JobPhase.Transcribing, JobPhase.Stitching -> true
   else -> false
 }

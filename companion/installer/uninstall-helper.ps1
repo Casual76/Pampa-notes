@@ -14,7 +14,8 @@
                    una cartella qualunque;
     purge-models   cancella dalla cache di Hugging Face i modelli che il companion scarica, e solo
                    quelli: Whisper (Systran/faster-whisper-*, Systran/faster-distil-whisper-*,
-                   mobiuslabsgmbh/faster-whisper-large-v3-turbo), le voci (pyannote/*) e
+                   mobiuslabsgmbh/faster-whisper-large-v3-turbo), Cohere Transcribe 2
+                   (CohereLabs/cohere-transcribe-2.0), le voci (pyannote/*) e
                    l'allineamento delle parole (jonatasgrosman/wav2vec2-*); e dalla cache di torch
                    (hub\checkpoints) l'allineamento di torchaudio (wav2vec2_*, voxpopuli_*), che per
                    inglese, francese, tedesco, spagnolo e italiano non passa da Hugging Face. Sono
@@ -39,6 +40,7 @@ $ModelPatterns = @(
   "models--Systran--faster-whisper-*",
   "models--Systran--faster-distil-whisper-*",
   "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+  "models--CohereLabs--cohere-transcribe-2.0",
   "models--pyannote--*",
   "models--jonatasgrosman--wav2vec2-*"
 )

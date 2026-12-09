@@ -57,6 +57,13 @@ data class TranscribeRequest(
    * [CompanionFeatures.JOB_OPTIONS], mai a Groq.
    */
   val computer: ComputerOverrides? = null,
+  /**
+   * «Testo» pulito o fedele ([TranscriptMode.wire]) per Cohere Transcribe 2 sul computer di casa
+   * (`transcript_mode`). Lo decide [dev.pampa.pampanotes.core.repo.TranscriptionRepository.requestFor]
+   * dalla preferenza del dispositivo; [TranscriptionRunner] lo lascia solo per un companion che
+   * dichiara [CompanionFeatures.TRANSCRIPT_MODE], mai a Groq. Null: il computer usa il suo.
+   */
+  val transcriptMode: String? = null,
   /** Local authorization/accounting context; never serialized into provider fields. */
   val cloudSessionId: String? = null,
   val cloudPartId: String? = null,
@@ -108,6 +115,17 @@ data class TranscriptResult(
   val serverChunks: Int? = null,
   /** Il tetto dei pezzi usato davvero, in minuti (0 = intera): con `max_minutes=auto` e' la scelta del computer. */
   val maxMinutesUsed: Int? = null,
+  /**
+   * Il modello con cui il computer ha trascritto davvero (`model_used`): con Cohere di serie e i
+   * ripieghi su Whisper puo' non essere quello chiesto. Null se non lo dice (Groq, un companion vecchio).
+   */
+  val modelUsed: String? = null,
+  /** Il motore che ha trascritto (`engine_used`: «cohere» o «whisperx»), companion 1.2.0. */
+  val engineUsed: String? = null,
+  /** Perche' Whisper ha fatto da ripiego (`fallback`: «language», «error», «not_installed»); null se non serviva. */
+  val fallback: String? = null,
+  /** Il modo con cui Cohere ha scritto (`transcript_mode`); null per Whisper, che non ne ha. */
+  val transcriptMode: String? = null,
 )
 
 /** A che punto e' l'invio di un file: la barra di avanzamento ha bisogno di questo, non di uno spinner. */
@@ -125,6 +143,8 @@ enum class RemoteStage(val code: String) {
   RECEIVED("received"),
   QUEUED("queued"),
   DECODING("decoding"),
+  /** Il computer scarica il modello che non ha ancora (Whisper per il ripiego, companion 1.2.0). */
+  DOWNLOADING_MODEL("downloading_model"),
   LOADING_MODEL("loading_model"),
   TRANSCRIBING("transcribing"),
   ALIGNING("aligning"),
@@ -266,6 +286,15 @@ object CompanionFeatures {
    * (`PampaSettingsStore.markHolesSince`) e le offre in Lavori e nella home.
    */
   const val HOLES = "holes"
+
+  /**
+   * Accetta `transcript_mode` («clean» o «verbatim») nella richiesta e nelle impostazioni (companion
+   * 1.2.0): come scrive Cohere Transcribe 2. Non e' una cosa del proprietario: vale anche per un ospite.
+   */
+  const val TRANSCRIPT_MODE = "transcript_mode"
+
+  /** Cohere Transcribe 2 e' installato sul computer, e si puo' chiedere come modello ([CompanionModels.COHERE]). */
+  const val COHERE = "cohere"
 }
 
 /** Come caricare un file al companion quando sa fare di piu' di un server qualsiasi. */

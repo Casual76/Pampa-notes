@@ -73,6 +73,11 @@ object VerboseJson {
       archived = root["archived"].asString()?.lowercase() == "true",
       serverChunks = root["chunks"].asDouble()?.toInt()?.takeIf { it > 0 },
       maxMinutesUsed = root["max_minutes_used"].asDouble()?.toInt()?.takeIf { it >= 0 },
+      // Companion 1.2.0: chi ha trascritto davvero (Cohere o il ripiego su Whisper), e come.
+      modelUsed = root["model_used"].word(),
+      engineUsed = root["engine_used"].word(),
+      fallback = root["fallback"].word(),
+      transcriptMode = root["transcript_mode"].word(),
     )
   }
 
@@ -106,6 +111,9 @@ object VerboseJson {
     var segments = (root["segments"] as? JsonArray)?.mapNotNull { parseSegment(it) }.orEmpty()
     return RemotePartial(from = from, piecesDone = done, piecesTotal = total, segments = segments)
   }
+
+  /** Una parola del companion («cohere», «large-v3»): null se manca, e' null o e' vuota. */
+  private fun JsonElement?.word(): String? = asString()?.trim()?.takeIf { it.isNotEmpty() }
 
   private fun parseSegment(element: JsonElement): RawSegment? {
     val obj = element as? JsonObject ?: return null

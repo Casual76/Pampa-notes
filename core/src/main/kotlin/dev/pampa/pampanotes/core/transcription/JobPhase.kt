@@ -77,6 +77,8 @@ sealed interface JobPhase {
 
     override val stepPercent: Int?
       get() = percent.takeIf { stage == RemoteStage.TRANSCRIBING || stage == RemoteStage.ALIGNING || stage == RemoteStage.DIARIZING }
+        // Lo scaricamento del modello ha una barra solo se il computer dice a che punto e' (1.2.0 no).
+        ?: percent.takeIf { stage == RemoteStage.DOWNLOADING_MODEL && it > 0 }
   }
 
   data class Refining(val chunk: Int, val chunks: Int) : JobPhase {

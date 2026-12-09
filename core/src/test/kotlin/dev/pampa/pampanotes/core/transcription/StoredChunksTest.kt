@@ -22,6 +22,20 @@ class StoredChunksTest {
   private fun chunk(spec: ChunkSpec, text: String) = ChunkTranscript(spec, listOf(RawSegment(1_000, 4_000, text, words = listOf(RawWord(1_000, 1_500, text)))))
 
   @Test
+  fun `pulito o fedele entra nella firma solo sul computer`() {
+    assertEquals("|mode=verbatim", StoredChunks.modeSuffix(computer = true, transcriptMode = "verbatim"))
+    assertEquals("", StoredChunks.modeSuffix(computer = true, transcriptMode = null))
+    assertEquals("il cloud resta com'era", "", StoredChunks.modeSuffix(computer = false, transcriptMode = "clean"))
+  }
+
+  @Test
+  fun `il modello del computer si rilegge col pezzo`() {
+    val spec = ChunkSpec(0, 0, 600_000)
+    val withModel = chunk(spec, "Kant.").copy(sourceModel = "cohere-transcribe-2")
+    assertEquals("cohere-transcribe-2", StoredChunks.decode(StoredChunks.encode(withModel, groq), spec, groq)?.sourceModel)
+  }
+
+  @Test
   fun `lo stesso pezzo dello stesso piano si rilegge com'era`() {
     val spec = ChunkSpec(1, 600_000, 1_205_000)
     val stored = StoredChunks.encode(chunk(spec, "Kant."), groq)

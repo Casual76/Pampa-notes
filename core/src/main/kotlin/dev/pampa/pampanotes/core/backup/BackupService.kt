@@ -308,6 +308,7 @@ class BackupService @Inject constructor(
     settings.setCustomOnly(saved.customOnly)
     settings.setAutoTranscribeOnImport(saved.autoTranscribeOnImport)
     settings.setSpeakerSeparation(saved.separation())
+    settings.setTranscriptMode(saved.mode())
     settings.setEndpoint(saved.endpointUrl, saved.endpointName, saved.endpointModel, touch = false)
     settings.setEndpointTimeoutMinutes(saved.endpointTimeoutMinutes)
     settings.setRefinementEnabled(saved.refinementEnabled)

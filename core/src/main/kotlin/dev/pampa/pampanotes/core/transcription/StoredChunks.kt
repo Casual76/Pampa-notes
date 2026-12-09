@@ -33,6 +33,13 @@ object StoredChunks {
     return "$providerId|$cap|${capabilities.maxUploadBytes ?: 0}"
   }
 
+  /**
+   * Il modo del testo di Cohere nella firma, solo per il computer di casa e solo se la richiesta lo
+   * porta: vuoto per il cloud e per chi non lo manda, cosi' le firme di prima restano uguali.
+   */
+  fun modeSuffix(computer: Boolean, transcriptMode: String?): String =
+    if (computer && !transcriptMode.isNullOrBlank()) "|mode=$transcriptMode" else ""
+
   fun encode(chunk: ChunkTranscript, signature: String): String = json.encodeToString(
     StoredChunk(
       index = chunk.spec.index,

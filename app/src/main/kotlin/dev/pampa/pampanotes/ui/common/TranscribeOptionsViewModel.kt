@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.settings.TranscriptionProviderId
+import dev.pampa.pampanotes.core.transcription.CompanionModels
 import dev.pampa.pampanotes.core.transcription.CompanionSettings
 import dev.pampa.pampanotes.core.transcription.CompanionSettingsApi
 import dev.pampa.pampanotes.core.transcription.CompanionStatus
@@ -36,6 +37,20 @@ data class TranscribeOptionsUiState(
 
   /** Si possono scegliere modello, memoria e lotto: il computer lo sa fare e chi chiede e' il proprietario. */
   val canTuneComputer: Boolean get() = onComputer && ready?.let { it.jobOptions && it.canEdit && it.settings != null } == true
+
+  /**
+   * I modelli che si possono chiedere per questo lavoro: quelli di Whisper di sempre, e davanti
+   * Cohere Transcribe 2 quando il computer lo ha (companion 1.2.0).
+   */
+  val computerModels: List<String>
+    get() = if (ready?.offersCohere == true) listOf(CompanionModels.COHERE) + WHISPER_MODELS else WHISPER_MODELS
+
+  /** «Testo» pulito o fedele: solo col computer di casa che conosce il campo (`transcript_mode`). */
+  val offersTranscriptMode: Boolean get() = onComputer && ready?.let { it.transcriptMode && it.offersCohere } == true
+
+  internal companion object {
+    val WHISPER_MODELS = listOf("large-v3", "medium", "small")
+  }
 }
 
 /**

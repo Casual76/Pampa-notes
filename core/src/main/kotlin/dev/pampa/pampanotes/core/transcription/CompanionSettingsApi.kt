@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -55,6 +56,17 @@ data class CompanionSettings(
   val vramGb: Double? = null,
   val batchSizeMax: Int? = null,
   val idleMinutes: Int? = null,
+  /**
+   * Companion 1.2.0: il modo di serie di Cohere sul computer, il Whisper del ripiego e se rifare i
+   * tempi con l'allineatore di WhisperX. Si leggono e basta: l'app non li cambia (il modo lo manda per
+   * richiesta, vedi [TranscribeRequest.transcriptMode]) e non li rimanda ([CompanionSettingsJson.encode]).
+   * Il companion che li conosce fonde le chiavi mandate con le sue, e rimandarle scriverebbe in
+   * `config.json` i valori di serie di oggi; uno di prima rifiuterebbe le chiavi che non conosce.
+   * Null quando il companion non li dice.
+   */
+  val transcriptMode: String? = null,
+  val whisperModel: String? = null,
+  val cohereRealign: Boolean? = null,
 )
 
 /** Cosa si sa del computer di casa, per la pagina Trascrizione. */
@@ -90,7 +102,29 @@ sealed interface CompanionStatus {
     val speakersKnown: Boolean = true,
     /** Accetta modello, memoria e lotto per una trascrizione sola ([CompanionFeatures.JOB_OPTIONS]). */
     val jobOptions: Boolean = false,
-  ) : CompanionStatus
+    /** Accetta «Testo» pulito o fedele per richiesta ([CompanionFeatures.TRANSCRIPT_MODE]). */
+    val transcriptMode: Boolean = false,
+    /** Cohere Transcribe 2 c'e' sul computer ([CompanionFeatures.COHERE], o `engines.cohere`). */
+    val cohere: Boolean = false,
+    /** I modelli che il computer accetta, dalle sue impostazioni (`models`); vuoto per un ospite. */
+    val models: List<String> = emptyList(),
+    /** Il modello che `/health` dice in uso: per chi non legge le impostazioni (un ospite). */
+    val model: String? = null,
+    /** I motori installati (`engines`), null per un companion di prima. */
+    val engines: CompanionEngines? = null,
+    /** Il modo di serie del computer (`transcript_mode` di `/health`), null se non lo dice. */
+    val defaultTranscriptMode: TranscriptMode? = null,
+  ) : CompanionStatus {
+    /** Cohere Transcribe 2 si puo' scegliere come modello: il computer lo ha, o lo elenca. */
+    val offersCohere: Boolean get() = cohere || CompanionModels.COHERE in models
+
+    /**
+     * Le lezioni le trascrive Cohere Transcribe 2: c'e', ed e' il modello scelto sul computer (dalle
+     * impostazioni, o da `/health` per chi non le legge). Allora il Vocabolario non conta, se non per
+     * Whisper quando fa da ripiego.
+     */
+    val usesCohere: Boolean get() = cohere && CompanionModels.isCohere(settings?.model ?: model)
+  }
 }
 
 /** Com'e' andato un salvataggio. */
@@ -141,15 +175,22 @@ class CompanionSettingsApi @Inject constructor(
     if (CompanionFeatures.HOLES in features) settingsStore.markHolesSince(System.currentTimeMillis())
     val parsed = CompanionSettingsJson.parseHealth(health) ?: return CompanionStatus.Unsupported
 
-    val settings = runCatching { authorized { headers -> http.getJson("$base/admin/settings", headers, readTimeoutMillis = TIMEOUT_MS) } }
+    val answer = runCatching { authorized { headers -> http.getJson("$base/admin/settings", headers, readTimeoutMillis = TIMEOUT_MS) } }
       .onFailure { if (it is CancellationException) throw it }
       .getOrNull()
-      ?.let(CompanionSettingsJson::parseSettings)
+    val settings = answer?.let(CompanionSettingsJson::parseSettings)
+    val engines = CompanionSettingsJson.parseEngines(health)
     return CompanionStatus.Ready(
       gpu = parsed.gpu, vram = parsed.vram, settings = settings, canEdit = settings != null,
       diarize = CompanionFeatures.DIARIZE in features,
       speakersKnown = (health as? JsonObject)?.containsKey("diarization") == true,
       jobOptions = CompanionFeatures.JOB_OPTIONS in features,
+      transcriptMode = CompanionFeatures.TRANSCRIPT_MODE in features,
+      cohere = CompanionFeatures.COHERE in features || engines?.cohere == true,
+      models = settings?.let { CompanionSettingsJson.parseModels(answer) }.orEmpty(),
+      model = CompanionSettingsJson.parseHealthModel(health),
+      engines = engines,
+      defaultTranscriptMode = CompanionSettingsJson.parseDefaultTranscriptMode(health),
     )
   }
 
@@ -274,8 +315,35 @@ object CompanionSettingsJson {
       vramGb = obj.double("vram_gb"),
       batchSizeMax = obj.int("batch_size_max"),
       idleMinutes = obj.int("idle_minutes"),
+      transcriptMode = obj.string("transcript_mode")?.takeIf { it.isNotBlank() },
+      whisperModel = obj.string("whisper_model")?.takeIf { it.isNotBlank() },
+      cohereRealign = obj.primitive("cohere_realign")?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull(),
     )
   }
+
+  /** I modelli che il computer accetta (`models` della risposta delle impostazioni); vuoto se non li dice. */
+  fun parseModels(element: JsonElement?): List<String> {
+    val array = (element as? JsonObject)?.get("models") as? JsonArray ?: return emptyList()
+    return array.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf(String::isNotEmpty) }
+  }
+
+  /** `engines` di `/health` (companion 1.2.0): i motori sul PC. Null per un companion di prima. */
+  fun parseEngines(element: JsonElement?): CompanionEngines? {
+    val engines = (element as? JsonObject)?.get("engines") as? JsonObject ?: return null
+    return CompanionEngines(
+      cohere = engines.primitive("cohere")?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull() == true,
+      whisper = engines.string("whisper")?.takeIf { it.isNotBlank() },
+      whisperReady = engines.primitive("whisper_ready")?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull(),
+    )
+  }
+
+  /** Il modo di serie del computer (`transcript_mode` di `/health`); null se non c'e' o non si conosce. */
+  fun parseDefaultTranscriptMode(element: JsonElement?): TranscriptMode? =
+    TranscriptMode.fromWire((element as? JsonObject)?.string("transcript_mode"))
+
+  /** Il modello che `/health` dice in uso (`model`); null se non c'e'. */
+  fun parseHealthModel(element: JsonElement?): String? =
+    (element as? JsonObject)?.string("model")?.takeIf { it.isNotBlank() }
 
   /** Il corpo di un POST: i campi che ci sono. In automatico `vram_gb` non si manda. */
   fun encode(settings: CompanionSettings): String = buildJsonObject {
@@ -285,6 +353,7 @@ object CompanionSettingsJson {
     if (settings.vramMode == VramMode.MANUAL) settings.vramGb?.let { put("vram_gb", it) }
     settings.batchSizeMax?.let { put("batch_size_max", it) }
     settings.idleMinutes?.let { put("idle_minutes", it) }
+    // `transcript_mode`, `whisper_model` e `cohere_realign` no: vedi [CompanionSettings.transcriptMode].
   }.toString()
 
   private fun JsonObject.primitive(key: String): JsonPrimitive? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }

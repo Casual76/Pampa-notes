@@ -79,4 +79,17 @@ class JobPhaseTest {
     assertTrue(JobPhase.Uploading(1, 1, 100).awaiting)
     assertEquals(45, JobPhase.Uploading(1, 1, 45).stepPercent)
   }
+
+  @Test
+  fun `il computer che scarica il modello si scrive e si rilegge`() {
+    roundTrip(JobPhase.Remote(RemoteStage.DOWNLOADING_MODEL, 1, 2, 0))
+    roundTrip(JobPhase.Remote(RemoteStage.DOWNLOADING_MODEL, 1, 1, 35))
+    assertEquals(
+      JobPhase.Remote(RemoteStage.DOWNLOADING_MODEL, 1, 1, 0),
+      JobPhase.parse("remote:downloading_model:1/1:0"),
+    )
+    // Con la percentuale la seconda barra c'e'; senza (il companion 1.2.0 non la manda) e' un'attesa.
+    assertEquals(35, JobPhase.Remote(RemoteStage.DOWNLOADING_MODEL, 1, 1, 35).stepPercent)
+    assertNull(JobPhase.Remote(RemoteStage.DOWNLOADING_MODEL, 1, 1, 0).stepPercent)
+  }
 }

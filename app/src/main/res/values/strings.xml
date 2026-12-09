@@ -467,6 +467,8 @@
   <string name="job_phase_remote_queued_position">in coda sul computer: sei il %1$d°</string>
   <string name="job_phase_remote_decoding">il computer apre l\'audio</string>
   <string name="job_phase_remote_loading">il computer carica il modello</string>
+  <string name="job_phase_remote_downloading">scarico il modello sul computer</string>
+  <string name="job_phase_remote_downloading_percent">scarico il modello sul computer · %1$d%%</string>
   <string name="job_phase_remote_transcribing">trascrivo · %1$d%%</string>
   <string name="job_phase_remote_aligning">allineo le parole · %1$d%%</string>
   <string name="job_phase_remote_diarizing">separo le voci · %1$d%%</string>
@@ -585,6 +587,8 @@
   <string name="settings_vram_model_medium">Quasi altrettanto buono in italiano, più veloce e con meno memoria</string>
   <string name="settings_vram_model_small">Veloce e leggero, per schede piccole o il processore; sbaglia di più i nomi</string>
   <string name="settings_vram_model_other">Scelto sul computer</string>
+  <string name="settings_vram_model_cohere_title">Cohere Transcribe 2</string>
+  <string name="settings_vram_model_cohere">Di serie. Quattordici lingue, italiano compreso; per le altre passa da solo a Whisper</string>
   <string name="settings_vram_over">La stima supera la memoria disponibile: il computer dimezzerà i lotti e, alla peggio, trascriverà col processore. Un modello più piccolo ci sta.</string>
   <string name="settings_vram_save">Salva sul computer</string>
   <string name="settings_vram_saved">Salvato: vale dalla prossima lezione.</string>
@@ -608,6 +612,13 @@
   <string name="settings_vocabulary">Vocabolario</string>
   <string name="settings_vocabulary_hint">Termidoro, Monti, Feuerbach…</string>
   <string name="settings_vocabulary_detail">Nomi e termini che il modello non conosce. Vederli prima e\u0300 la differenza fra «Termidoro» e «term e d\'oro».</string>
+  <string name="settings_vocabulary_cohere">Cohere Transcribe 2 non usa il Vocabolario: lo usa Whisper quando fa da ripiego.</string>
+  <string name="settings_transcript_mode">Testo: pulito o fedele</string>
+  <string name="settings_transcript_mode_clean">Pulito</string>
+  <string name="settings_transcript_mode_clean_detail">Senza ehm e ripetizioni</string>
+  <string name="settings_transcript_mode_verbatim">Fedele</string>
+  <string name="settings_transcript_mode_verbatim_detail">Con ehm e parole ripetute</string>
+  <string name="settings_transcript_mode_note">Vale quando trascrive Cohere Transcribe 2 sul computer di casa: toglie ehm e ripetizioni mentre ascolta, non riscrive le frasi.</string>
   <string name="language_auto">Auto</string>
   <string name="settings_provider_header">Chi trascrive</string>
   <string name="settings_provider_row">Servizio</string>

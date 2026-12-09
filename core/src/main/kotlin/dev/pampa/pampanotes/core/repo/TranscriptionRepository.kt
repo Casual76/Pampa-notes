@@ -713,6 +713,9 @@ class TranscriptionRepository @Inject constructor(
         SpeakerSeparation.ALWAYS -> true
         SpeakerSeparation.PERSONAL -> note != null && PersonalScope.isPersonal(note.folderId, db.folders().all())
       },
+      // «Testo» pulito o fedele, per Cohere sul computer di casa. Il runner lo manda solo a un
+      // companion che conosce il campo; a Groq e ai servizi nel cloud mai.
+      transcriptMode = settings.transcriptMode.wire,
     )
     // Quello che chi ritrascrive ha scelto per questo lavoro sta sopra a tutto il resto.
     return overrides?.applyTo(request) ?: request

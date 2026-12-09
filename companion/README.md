@@ -1,7 +1,31 @@
 # Il tuo computer come servizio di trascrizione
 
 Pampa Notes può mandare le registrazioni a Groq, oppure al tuo computer. Questa cartella contiene
-il secondo: WhisperX dietro le tre chiamate dell'API di OpenAI che l'app conosce.
+il secondo: dalla 1.2.0 **Cohere Transcribe 2** (con WhisperX come ripiego) dietro le tre chiamate
+dell'API di OpenAI che l'app conosce.
+
+## Cohere Transcribe 2
+
+Dalla 1.2.0 il modello di serie è [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+(due miliardi di parametri, Apache 2.0, 14 lingue fra cui l'italiano). Rispetto a Whisper inventa
+molto meno nei silenzi e dà i tempi di ogni parola da solo. Gli mancano tre cose, e il companion le
+copre: **chi parla** lo fa pyannote come prima; **il Vocabolario** Cohere non lo legge (lo usa
+Whisper quando fa da ripiego); **la lingua** Cohere la riconosce ma non la dice, e il companion la
+chiede prima a un Whisper piccolissimo (`tiny`), così una lingua che Cohere non conosce va subito a
+WhisperX.
+
+Gira in un processo a parte, con un ambiente Python suo (`venv-cohere`), perché la versione di
+Transformers che lo conosce e WhisperX vogliono due `huggingface_hub` diversi. Torch è uno solo:
+l'ambiente di Cohere usa quello del companion. L'installer prepara tutto e scarica il modello
+(4,3 GB); Whisper si scarica solo la prima volta che serve.
+
+Due modi di scrivere: **pulito** (di serie: niente «ehm» né parole ripetute, li toglie Cohere
+dall'audio) o **fedele**. Si sceglie dall'app, anche per una lezione sola.
+
+WhisperX fa la lezione quando la lingua non è fra le 14, quando Cohere dà errore, o quando lo
+chiedi dall'app «per questa volta». La risposta dice chi ha trascritto (`engine_used`) e perché
+(`fallback`). Per tornare a WhisperX sempre: dall'app, il modello del computer, oppure `model` in
+`config.json`.
 
 ## Chi può usarlo
 

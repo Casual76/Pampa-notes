@@ -91,6 +91,12 @@ object JobPhaseText {
         ?.let { context.getString(R.string.job_phase_remote_queued_position, it) }
         ?: context.getString(R.string.job_phase_remote_queued)
       RemoteStage.DECODING -> context.getString(R.string.job_phase_remote_decoding)
+      // Il computer scarica Whisper per il ripiego (companion 1.2.0): la percentuale solo se la dice.
+      RemoteStage.DOWNLOADING_MODEL -> if (phase.percent > 0) {
+        context.getString(R.string.job_phase_remote_downloading_percent, phase.percent)
+      } else {
+        context.getString(R.string.job_phase_remote_downloading)
+      }
       RemoteStage.LOADING_MODEL -> context.getString(R.string.job_phase_remote_loading)
       RemoteStage.TRANSCRIBING -> context.getString(R.string.job_phase_remote_transcribing, phase.percent)
       RemoteStage.ALIGNING -> context.getString(R.string.job_phase_remote_aligning, phase.percent)

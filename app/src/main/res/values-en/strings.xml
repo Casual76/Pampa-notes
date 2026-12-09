@@ -454,6 +454,8 @@
   <string name="job_phase_remote_queued_position">queued on the computer: you\'re #%1$d</string>
   <string name="job_phase_remote_decoding">the computer is opening the audio</string>
   <string name="job_phase_remote_loading">the computer is loading the model</string>
+  <string name="job_phase_remote_downloading">downloading the model on the computer</string>
+  <string name="job_phase_remote_downloading_percent">downloading the model on the computer · %1$d%%</string>
   <string name="job_phase_remote_transcribing">transcribing · %1$d%%</string>
   <string name="job_phase_remote_aligning">aligning the words · %1$d%%</string>
   <string name="job_phase_remote_diarizing">telling the voices apart · %1$d%%</string>
@@ -552,6 +554,8 @@
   <string name="settings_vram_model_medium">Almost as good in Italian, faster and with less memory</string>
   <string name="settings_vram_model_small">Fast and light, for small cards or the processor; gets more names wrong</string>
   <string name="settings_vram_model_other">Chosen on the computer</string>
+  <string name="settings_vram_model_cohere_title">Cohere Transcribe 2</string>
+  <string name="settings_vram_model_cohere">The default. Fourteen languages, Italian included; for the others it switches to Whisper by itself</string>
   <string name="settings_vram_over">The estimate exceeds the available memory: the computer will halve the batches and, at worst, transcribe on the processor. A smaller model fits.</string>
   <string name="settings_vram_save">Save on the computer</string>
   <string name="settings_vram_saved">Saved: it applies from the next lecture.</string>
@@ -575,6 +579,13 @@
   <string name="settings_vocabulary">Vocabulary</string>
   <string name="settings_vocabulary_hint">Thermidor, Feuerbach, Termidoro…</string>
   <string name="settings_vocabulary_detail">Names and terms the model does not know. Seeing them first is the difference between a name and nonsense.</string>
+  <string name="settings_vocabulary_cohere">Cohere Transcribe 2 doesn\'t use the Vocabulary: Whisper uses it when it steps in.</string>
+  <string name="settings_transcript_mode">Text: clean or verbatim</string>
+  <string name="settings_transcript_mode_clean">Clean</string>
+  <string name="settings_transcript_mode_clean_detail">Without ums and repetitions</string>
+  <string name="settings_transcript_mode_verbatim">Verbatim</string>
+  <string name="settings_transcript_mode_verbatim_detail">With ums and repeated words</string>
+  <string name="settings_transcript_mode_note">Applies when Cohere Transcribe 2 transcribes on your home computer: it drops ums and repetitions while listening, it doesn\'t rewrite sentences.</string>
   <string name="language_auto">Auto</string>
   <string name="settings_provider_header">Who transcribes</string>
   <string name="settings_provider_row">Service</string>

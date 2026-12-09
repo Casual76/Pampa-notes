@@ -221,6 +221,71 @@ class ConfigStepTest(unittest.TestCase):
             self.assertEqual((app / "config.json").read_text(encoding="utf-8"), "{ rotto")
 
 
+class CohereInstallTest(unittest.TestCase):
+    """Cohere Transcribe 2 dalla 1.2.0: venv sua, torch condiviso, modello di serie su un config nuovo."""
+
+    def test_space(self) -> None:
+        self.assertEqual(install.needed_space_gb(False), install.MIN_FREE_GB)
+        self.assertEqual(install.needed_space_gb(True), install.MIN_FREE_GB_UPGRADE)
+        self.assertEqual(install.needed_space_gb(True, cohere_missing=True), install.MIN_FREE_GB_UPGRADE + install.COHERE_FREE_GB)
+        self.assertFalse(install.enough_space(5 * 1024**3, True, cohere_missing=True))
+        self.assertTrue(install.enough_space(5 * 1024**3, True))
+
+    def test_fresh_config_with_cohere_keeps_whisper_as_fallback(self) -> None:
+        merged, _ = install.merge_config(None, ConfigMergeTest.GPU, 8765, lambda: "codice")
+        out = install.cohere_config(merged, ConfigMergeTest.GPU)
+        self.assertEqual((out["model"], out["whisper_model"], out["cohere_adopted"]), ("cohere-transcribe-2", "large-v3", True))
+        self.assertEqual((out["compute_type"], out["device"], out["token"]), ("", "auto", "codice"))
+        cpu = install.cohere_config(install.merge_config(None, ConfigMergeTest.CPU, 8765, lambda: "c")[0], ConfigMergeTest.CPU)
+        self.assertEqual((cpu["whisper_model"], cpu["compute_type"], cpu["device"]), ("small", "int8", "cpu"))
+
+    def test_the_pth_is_one_line(self) -> None:
+        self.assertEqual(install.pth_text("  C:/x/.venv/Lib/site-packages \n"), "C:/x/.venv/Lib/site-packages\n")
+        self.assertTrue(install.COHERE_PTH.startswith("zz-"), "va in fondo: i pacchetti di Cohere vincono")
+
+    def test_cohere_comes_after_the_check_and_before_the_model(self) -> None:
+        titles = [step.run for step in install.STEPS]
+        self.assertLess(titles.index(install.step_verify), titles.index(install.step_cohere))
+        self.assertLess(titles.index(install.step_cohere), titles.index(install.step_model))
+
+    def test_the_server_finds_the_venv_the_installer_makes(self) -> None:
+        import cohere_engine
+
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            options = install.parse_args(["--app", folder, "--console"])
+            ctx = install.Context(app=app, port=8765, upgrade=False, uv=None, options=options,
+                                  reporter=install.Reporter(), log_path=app / "install.log")
+            ctx.cohere_python.parent.mkdir(parents=True)
+            ctx.cohere_python.write_text("", encoding="utf-8")
+            # Il server sta nella stessa cartella dell'installazione (`{app}`): la venv la trova da se'.
+            with mock.patch.object(cohere_engine, "__file__", str(app / "cohere_engine.py")), \
+                    mock.patch.dict("os.environ", {"PAMPA_COHERE_PYTHON": ""}):
+                self.assertEqual(cohere_engine.python_path(None), ctx.cohere_python)
+
+    def test_without_cohere_nothing_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            options = install.parse_args(["--app", folder, "--console", "--no-cohere"])
+            ctx = install.Context(app=app, port=8799, upgrade=False, uv=None, options=options,
+                                  reporter=install.Reporter(), log_path=app / "logs" / "install.log")
+            install.step_cohere(ctx)
+            self.assertFalse(ctx.cohere_ready)
+            install.step_config(ctx)
+            stored = json.loads((app / "config.json").read_text(encoding="utf-8"))
+            self.assertNotEqual(stored["model"], "cohere-transcribe-2")
+
+    def test_a_cohere_failure_is_a_warning_not_a_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            options = install.parse_args(["--app", folder, "--console"])
+            ctx = install.Context(app=app, port=8799, upgrade=False, uv=None, options=options,
+                                  reporter=install.Reporter(), log_path=app / "logs" / "install.log")
+            install.step_cohere(ctx)  # niente uv: la venv non si crea
+            self.assertFalse(ctx.cohere_ready)
+            self.assertIn("Cohere non e' pronto", (app / "logs" / "install.log").read_text(encoding="utf-8"))
+
+
 # --- aggiornamenti ---------------------------------------------------------------------------------
 
 
@@ -516,7 +581,7 @@ class ReleaseContentsTest(unittest.TestCase):
         self.assertFalse(server.pyannote_version_ok(""))
 
     def test_version_is_the_release(self) -> None:
-        self.assertEqual((COMPANION / "VERSION").read_text(encoding="utf-8").strip(), "1.1.0")
+        self.assertEqual((COMPANION / "VERSION").read_text(encoding="utf-8").strip(), "1.2.0")
 
     @staticmethod
     def local_imports(path: Path) -> set[str]:

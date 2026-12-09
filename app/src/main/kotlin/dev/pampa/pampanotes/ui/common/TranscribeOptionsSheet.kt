@@ -32,9 +32,11 @@ import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.transcription.CompanionModels
 import dev.pampa.pampanotes.core.transcription.ComputerOverrides
 import dev.pampa.pampanotes.core.transcription.Pieces
 import dev.pampa.pampanotes.core.transcription.TranscribeOverrides
+import dev.pampa.pampanotes.core.transcription.TranscriptMode
 
 /**
  * Le impostazioni di **una** trascrizione: si apre da «Ritrascrivi» per chi vuole sistemare qualcosa
@@ -69,6 +71,7 @@ fun TranscribeOptionsSheet(
   var language by remember { mutableStateOf<String?>(null) }
   var vocabulary by remember(settings?.vocabulary) { mutableStateOf(settings?.vocabulary.orEmpty()) }
   var diarize by remember { mutableStateOf<Boolean?>(null) }
+  var transcriptMode by remember { mutableStateOf<String?>(null) }
   var pieces by remember { mutableStateOf<Pieces?>(null) }
   var model by remember { mutableStateOf<String?>(null) }
   var vramGb by remember { mutableStateOf<Double?>(null) }
@@ -81,6 +84,7 @@ fun TranscribeOptionsSheet(
     language = null
     vocabulary = settings?.vocabulary.orEmpty()
     diarize = null
+    transcriptMode = null
     pieces = null
     model = null
     vramGb = null
@@ -103,6 +107,7 @@ fun TranscribeOptionsSheet(
       // Il vocabolario e' una scelta solo se e' diverso da quello delle impostazioni.
       vocabulary = vocabulary.takeIf { settings != null && it.trim() != settings.vocabulary.trim() },
       diarize = diarize.takeIf { effectiveState.onComputer && ready?.diarize == true },
+      transcriptMode = transcriptMode.takeIf { effectiveState.offersTranscriptMode },
       pieces = pieces.takeIf { effectiveState.onComputer },
       computer = computerChoice.takeIf { tune && !it.isEmpty },
     )
@@ -197,6 +202,26 @@ fun TranscribeOptionsSheet(
         },
       )
 
+      // Pulito o fedele: lo fa Cohere Transcribe 2 mentre ascolta, e solo il computer che lo dichiara.
+      if (effectiveState.offersTranscriptMode) {
+        val clean = stringResource(R.string.settings_transcript_mode_clean)
+        val verbatim = stringResource(R.string.settings_transcript_mode_verbatim)
+        FluidSectionHeader(title = stringResource(R.string.settings_transcript_mode))
+        Choices(
+          options = listOf<String?>(null, TranscriptMode.CLEAN.wire, TranscriptMode.VERBATIM.wire),
+          selected = transcriptMode,
+          onSelect = { transcriptMode = it },
+          label = {
+            when (it) {
+              null -> asNow
+              TranscriptMode.VERBATIM.wire -> verbatim
+              else -> clean
+            }
+          },
+        )
+        FluidSectionFootnote(text = stringResource(R.string.settings_transcript_mode_note))
+      }
+
       val onOpenRouter = effectiveProvider == dev.pampa.pampanotes.core.settings.TranscriptionProviderId.OPENROUTER
       FluidTextField(
         enabled = !onOpenRouter,
@@ -210,6 +235,11 @@ fun TranscribeOptionsSheet(
         modifier = Modifier.fillMaxWidth(),
       )
       FluidSectionFootnote(text = stringResource(if (onOpenRouter) R.string.openrouter_vocabulary_ignored else R.string.tx_opts_vocabulary_detail))
+      // Cohere non ha un prompt: il vocabolario arriva solo a Whisper quando fa da ripiego.
+      val cohereThisTime = effectiveState.onComputer && effectiveState.ready?.let { r ->
+        model?.let { r.offersCohere && CompanionModels.isCohere(it) } ?: r.usesCohere
+      } == true
+      if (cohereThisTime) FluidSectionFootnote(text = stringResource(R.string.settings_vocabulary_cohere))
 
       // --- Il computer di casa ---------------------------------------------------------------
       if (effectiveState.onComputer) {
@@ -299,11 +329,18 @@ private fun ColumnScope.ComputerChoices(
   if (!state.canTuneComputer) return
 
   FluidSectionHeader(title = stringResource(R.string.settings_vram_model))
+  val cohereLabel = stringResource(R.string.settings_vram_model_cohere_title)
   Choices(
-    options = listOf<String?>(null) + MODELS,
+    options = listOf<String?>(null) + state.computerModels,
     selected = model,
     onSelect = onModel,
-    label = { it ?: asNow },
+    label = {
+      when {
+        it == null -> asNow
+        CompanionModels.isCohere(it) -> cohereLabel
+        else -> it
+      }
+    },
   )
   FluidSectionFootnote(text = stringResource(R.string.tx_opts_model_detail))
 
@@ -376,6 +413,5 @@ private fun gigabytes(value: Double): String {
 }
 
 private val PIECE_MINUTES = listOf(15, 30, 60, 120)
-private val MODELS = listOf("large-v3", "medium", "small")
 private val MEMORY_GB = listOf(2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 48.0)
 private val BATCHES = listOf(2, 4, 8, 16)

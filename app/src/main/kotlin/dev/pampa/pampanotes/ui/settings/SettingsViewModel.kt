@@ -689,6 +689,10 @@ class SettingsViewModel @Inject constructor(
   fun setSpeakerSeparation(mode: dev.pampa.pampanotes.core.settings.SpeakerSeparation) =
     viewModelScope.launch { settingsStore.setSpeakerSeparation(mode) }
 
+  /** «Testo» pulito o fedele, per dispositivo: parte con ogni richiesta al computer che lo conosce. */
+  fun setTranscriptMode(mode: dev.pampa.pampanotes.core.transcription.TranscriptMode) =
+    viewModelScope.launch { settingsStore.setTranscriptMode(mode) }
+
   fun setRecordingQuality(quality: FluidRecordingQuality) =
     viewModelScope.launch { settingsStore.setRecordingQualityId(quality.id) }
 

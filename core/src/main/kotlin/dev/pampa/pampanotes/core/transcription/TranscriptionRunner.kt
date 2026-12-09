@@ -153,7 +153,8 @@ class ProgressScale(durationsMs: List<Long>, private val uploadShare: Float) {
     const val TRANSCRIBE_SHARE = 0.75f
 
     fun remoteFraction(progress: RemoteProgress): Float = when (progress.stage) {
-      RemoteStage.RECEIVED, RemoteStage.QUEUED, RemoteStage.DECODING, RemoteStage.LOADING_MODEL, RemoteStage.FAILED -> 0f
+      RemoteStage.RECEIVED, RemoteStage.QUEUED, RemoteStage.DECODING, RemoteStage.DOWNLOADING_MODEL,
+      RemoteStage.LOADING_MODEL, RemoteStage.FAILED -> 0f
       RemoteStage.TRANSCRIBING -> TRANSCRIBE_SHARE * progress.fraction
       RemoteStage.ALIGNING -> TRANSCRIBE_SHARE + (1f - TRANSCRIBE_SHARE) * progress.fraction
       // Le voci vengono dopo tutti i pezzi, sull'audio intero: la parte e' trascritta, e il passo di
@@ -170,6 +171,8 @@ data class PartTranscript(
   val segments: List<StitchedSegment>,
   val language: String?,
   val cloudSource: CloudPartText? = null,
+  /** Il modello che il computer dice di aver usato per questa parte (`model_used`); null se non lo dice. */
+  val modelUsed: String? = null,
 ) {
   /** Niente parole: una parte muta, o tutti i suoi pezzi muti. */
   val isEmpty: Boolean get() = segments.isEmpty() && text.isBlank()
@@ -275,9 +278,12 @@ class TranscriptionRunner internal constructor(
     require(parts.isNotEmpty()) { "una sessione senza parti non si trascrive" }
     val request = if (provider is CloudTranscriptionGuard) provider.prepareRequest(request.copy(cloudSessionId = parts.first().sessionId, cloudPartId = parts.first().id)) else request
     // Changed plans retain paid data. A switch to the companion uses an isolated subdirectory.
-    val signature = StoredChunks.signature(provider.id, provider.capabilities, chunkMinutes) +
+    val planSignature = StoredChunks.signature(provider.id, provider.capabilities, chunkMinutes) +
       // Groq's existing cache signature stays compatible; its model is now pinned in the job.
       if (provider.id == OpenRouterTranscriptionProvider.ID || provider.id == MistralTranscriptionProvider.ID) "|${request.model}" else ""
+    // Sul computer anche «pulito»/«fedele»: un lavoro ripreso dopo che l'utente ha cambiato la scelta
+    // non mescola parti pulite e parti fedeli nella stessa sessione. Il cloud resta com'era.
+    val signature = planSignature + StoredChunks.modeSuffix(provider.id == OpenAiCompatProvider.ID, request.transcriptMode)
     val workDir = storage.prepare(files.jobDir(jobId), signature, request, provider.id != OpenAiCompatProvider.ID)
     if (provider.id != OpenAiCompatProvider.ID) {
       CloudWorkRecovery.prepare(workDir, parts, storage)
@@ -291,15 +297,20 @@ class TranscriptionRunner internal constructor(
     )
     // Una domanda per lavoro: il computer sa lavorare da se'? Se si', il telefono non decodifica e
     // non taglia niente, e una registrazione che il computer ha gia' non la scarica ne' la rimanda.
-    val computer = computerMode(provider, archiveUploads)
+    val features = companionFeatures(provider)
+    val computer = computerMode(provider, archiveUploads, features)
     // «Chi parla» si chiede solo a un computer che dichiara di saperlo fare, e solo sulla strada in
     // cui la parte va intera: sulla strada di sempre (Groq, un companion vecchio, un ospite) il campo
     // non parte, e i pezzi tagliati qui avrebbero comunque voci che non si riconoscono fra loro.
     // Lo stesso per modello, memoria e lotto (`job_*`): sono richieste a un computer che li conosce.
-    val plain = request.copy(diarize = false, computer = null, cloudJobId = jobId)
+    // Pulito o fedele invece vale su tutte e due le strade, ospite compreso: basta che il computer
+    // conosca il campo (companion 1.2.0); a Groq e a un companion di prima non parte mai.
+    val transcriptMode = request.transcriptMode.takeIf { CompanionFeatures.TRANSCRIPT_MODE in features }
+    val plain = request.copy(diarize = false, computer = null, transcriptMode = transcriptMode, cloudJobId = jobId)
     val onComputer = request.copy(
       diarize = request.diarize && computer?.diarize == true,
       computer = request.computer?.takeIf { computer?.jobOptions == true && !it.isEmpty },
+      transcriptMode = transcriptMode,
     )
     // Il testo provvisorio della sessione, parte per parte, nel tempo della sessione.
     val partials = PartialCollector(sorted.map { SessionAssembler.Part(it.id, it.durationMs) })
@@ -337,7 +348,7 @@ class TranscriptionRunner internal constructor(
     if (transcripts.all { it.isEmpty }) throw TranscriptionError.NoSpeech("il servizio non ha riconosciuto parole")
 
     onProgress(TranscriptionProgress.Stitching)
-    return SessionAssembler.assemble(transcripts, provider.id, request.model)
+    return SessionAssembler.assemble(transcripts, provider.id, modelOf(transcripts, request.model))
       .copy(emptyPartIds = emptyParts(transcripts),
         language = if (provider.id == OpenAiCompatProvider.ID) transcripts.firstNotNullOfOrNull { it.language }
           else dev.pampa.pampanotes.core.alignment.CloudSources.reportedLanguage(transcripts.map { it.language }),
@@ -365,14 +376,22 @@ class TranscriptionRunner internal constructor(
   }
 
   /**
+   * Le [CompanionFeatures] del computer di casa, una domanda per lavoro (il provider le ricorda).
+   * Vuote per Groq e per i servizi nel cloud: li' non si chiede niente.
+   */
+  private suspend fun companionFeatures(provider: TranscriptionProvider): Set<String> {
+    if (provider.id != OpenAiCompatProvider.ID) return emptySet()
+    return (provider as? CompanionTranscription)?.features().orEmpty()
+  }
+
+  /**
    * Null quando il computer non sa lavorare da se' — un companion vecchio, un altro server
    * compatibile OpenAI, Groq — e allora si fa tutto come prima. Con un tetto ai pezzi serve anche
    * che il computer sappia dividere: se non lo sa, il tetto lo applica il telefono, come prima.
    */
-  private suspend fun computerMode(provider: TranscriptionProvider, archiveUploads: Boolean): ComputerMode? {
+  private suspend fun computerMode(provider: TranscriptionProvider, archiveUploads: Boolean, features: Set<String>): ComputerMode? {
     if (provider.id != OpenAiCompatProvider.ID) return null
     val companion = provider as? CompanionTranscription ?: return null
-    val features = companion.features()
     if (CompanionFeatures.BY_REF !in features) return null
     val maxMinutes = provider.capabilities.maxChunkMinutes
     if (maxMinutes != null && CompanionFeatures.SERVER_CHUNKS !in features) return null
@@ -418,11 +437,11 @@ class TranscriptionRunner internal constructor(
       TranscriptionProgress.Transcribing(chunks, chunks, partIndex, partCount, scale.overall(partIndex, 1f)),
     )
 
-    fun transcript(chunk: ChunkTranscript, language: String?): PartTranscript {
+    fun transcript(chunk: ChunkTranscript, language: String?, modelUsed: String? = null): PartTranscript {
       // Il computer ha gia' passato la lezione dal suo filtro, che l'audio lo sente: qui si tolgono
       // i giri e i titoli di coda, non le eco del vocabolario ([TranscriptStitcher.stitchFromComputer]).
       val stitched = TranscriptStitcher.stitchFromComputer(chunk)
-      return PartTranscript(part, stitched.text, stitched.segments, language)
+      return PartTranscript(part, stitched.text, stitched.segments, language, modelUsed = modelUsed)
     }
 
     /**
@@ -446,7 +465,8 @@ class TranscriptionRunner internal constructor(
     // Gia' fatta in un giro precedente: si rilegge e si va avanti.
     readStored(stored, spec, signature)?.let {
       finished(1)
-      return shown(transcript(it, request.language))
+      // Il modello che il computer aveva detto, salvato col pezzo: una ripresa non lo perde.
+      return shown(transcript(it, request.language, it.sourceModel))
     }
 
     // Il computer racconta i suoi pezzi da se': sono quelli che la frase deve dire.
@@ -527,7 +547,18 @@ class TranscriptionRunner internal constructor(
       }
     }
 
-    val chunk = ChunkTranscript(spec, result.segments)
+    // Chi ha trascritto davvero (companion 1.2.0): Cohere, o Whisper come ripiego e perche'. Il
+    // modello finisce nella trascrizione ([modelOf]); motore, ripiego e modo non hanno un posto nel
+    // database, e restano nel registro.
+    if (result.engineUsed != null || result.fallback != null) {
+      android.util.Log.i(
+        "TranscriptionRunner",
+        "parte ${part.id}: motore ${result.engineUsed ?: "?"}, modello ${result.modelUsed ?: "?"}" +
+          (result.fallback?.let { ", ripiego ($it)" } ?: "") + (result.transcriptMode?.let { ", testo $it" } ?: ""),
+      )
+    }
+
+    val chunk = ChunkTranscript(spec, result.segments, sourceModel = result.modelUsed)
     // Senza segmenti non c'e' niente che valga la pena rileggere (il testo nudo non si salva).
     if (chunk.segments.isNotEmpty()) writeStored(stored, chunk, signature)
     finished(result.serverChunks ?: 1)
@@ -535,7 +566,7 @@ class TranscriptionRunner internal constructor(
     // Solo senza segmenti, pero': se c'erano e le difese li hanno tolti tutti, il testo del server
     // e' quello stesso «Grazie.» inventato, e rimetterlo vorrebbe dire rimettere l'allucinazione.
     return shown(
-      transcript(chunk, result.language).let {
+      transcript(chunk, result.language, result.modelUsed).let {
         if (it.text.isBlank() && result.segments.isEmpty()) it.copy(text = result.text.trim()) else it
       },
     )
@@ -587,7 +618,10 @@ class TranscriptionRunner internal constructor(
         provider = chunks.map { it.sourceProvider }.distinct().singleOrNull(),
         model = chunks.map { it.sourceModel }.distinct().singleOrNull(),
         exactTextKnown = chunks.all { it.sourceText != null })
-      return PartTranscript(part, stitched.text, stitched.segments, language, evidence)
+      // Sul computer (strada di sempre, o un ospite) il modello e' quello che il computer ha detto di aver
+      // usato: con Cohere di serie e Whisper di ripiego non e' detto che sia quello chiesto.
+      val used = if (cloud) null else chunks.mapNotNull { it.sourceModel }.distinct().joinToString(", ").ifEmpty { null }
+      return PartTranscript(part, stitched.text, stitched.segments, language, evidence, modelUsed = used)
     }
     if (!source.exists()) {
       // Relay first, then any durable companion copy. A temporary transfer never sets archivedAt.
@@ -639,7 +673,7 @@ class TranscriptionRunner internal constructor(
           ChunkTranscript(spec, result.segments, result.text.takeIf { result.segments.isEmpty() }.orEmpty(),
             sourceText = result.text.takeIf { cloud }, language = result.language,
             audioSha256 = hash?.takeIf { runCatching { dev.pampa.pampanotes.core.alignment.AlignmentProtocol.sha256(source) }.getOrNull() == it }, reportedLanguageKnown = cloud,
-            sourceProvider = provider.id.takeIf { cloud }, sourceModel = request.model.takeIf { cloud })
+            sourceProvider = provider.id.takeIf { cloud }, sourceModel = if (cloud) request.model else result.modelUsed)
             .also { writeStored(cached, it, signature); if (cloud) storage.finishUpload(cached) }
         }) {
             sendWithRetry(provider, source, part.mime, request.copy(cloudDurationMs = part.durationMs), waitingReporter(onProgress), remote(1, 1), uploading(1, 1))
@@ -699,7 +733,7 @@ class TranscriptionRunner internal constructor(
           ChunkTranscript(spec, result.segments, result.text.takeIf { result.segments.isEmpty() }.orEmpty(),
             sourceText = result.text.takeIf { cloud }, language = result.language,
             audioSha256 = hash, reportedLanguageKnown = cloud,
-            sourceProvider = provider.id.takeIf { cloud }, sourceModel = request.model.takeIf { cloud })
+            sourceProvider = provider.id.takeIf { cloud }, sourceModel = if (cloud) request.model else result.modelUsed)
             .also { writeStoredChunk(workDir, it, signature); if (cloud) storage.finishUpload(chunkFile(workDir, spec.index)) }
         }) {
             sendWithRetry(
@@ -888,6 +922,16 @@ class TranscriptionRunner internal constructor(
         .filter { it.isEmpty && (it.part.durationMs <= 0 || it.part.durationMs >= EMPTY_PART_NOTICE_MS) }
         .map { it.part.id }
     }
+
+    /**
+     * Il modello da scrivere nella trascrizione: quello che il computer dice di aver usato
+     * (`model_used`) — con Cohere di serie e Whisper di ripiego non e' detto che sia quello chiesto —,
+     * e se le parti ne hanno usati di diversi tutti, nell'ordine, separati da una virgola. Senza
+     * nessuna risposta che lo dica, quello della richiesta, come prima.
+     */
+    fun modelOf(transcripts: List<PartTranscript>, requested: String): String =
+      transcripts.mapNotNull { it.modelUsed }.distinct().joinToString(", ").ifEmpty { requested }
+
     const val BASE_BACKOFF_MS = 2_000L
     const val MAX_BACKOFF_MS = 32_000L
 

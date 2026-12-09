@@ -72,6 +72,34 @@ class TranscribeOverridesTest {
   }
 
   @Test
+  fun `il testo pulito o fedele vale per questa volta, e da solo e' una scelta`() {
+    val clean = settingsRequest.copy(transcriptMode = TranscriptMode.CLEAN.wire)
+    assertFalse(TranscribeOverrides(transcriptMode = "verbatim").isEmpty)
+    assertEquals("verbatim", TranscribeOverrides(transcriptMode = "verbatim").applyTo(clean).transcriptMode)
+    assertEquals("come nelle impostazioni", "clean", TranscribeOverrides().applyTo(clean).transcriptMode)
+    assertEquals("un modo sconosciuto non passa", "clean", TranscribeOverrides(transcriptMode = "poetico").applyTo(clean).transcriptMode)
+    assertEquals("Cohere arriva come modello del lavoro", "cohere-transcribe-2",
+      TranscribeOverrides(computer = ComputerOverrides(model = CompanionModels.COHERE)).applyTo(clean).computer?.model)
+  }
+
+  @Test
+  fun `il modo del testo si salva nella riga del lavoro, e una riga di prima si legge senza`() {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    val choice = TranscribeOverrides(transcriptMode = "verbatim", language = "it")
+    val back = json.decodeFromString(TranscribeOverrides.serializer(), json.encodeToString(TranscribeOverrides.serializer(), choice))
+    assertEquals("verbatim", back.transcriptMode)
+
+    // Una riga scritta prima della 1.2.0: c'erano le scelte, non il modo.
+    val legacy = dev.pampa.pampanotes.core.repo.TranscribeOptions.decode(
+      """{"endpointLosses":1,"overrides":{"language":"fr","diarize":true,"computer":{"model":"medium"}}}""",
+    )
+    assertEquals(1, legacy.endpointLosses)
+    assertEquals("fr", legacy.overrides?.language)
+    assertNull(legacy.overrides?.transcriptMode)
+    assertEquals("medium", legacy.overrides?.computer?.model)
+  }
+
+  @Test
   fun `la memoria si scrive con il punto, qualunque sia la lingua del telefono`() {
     val previous = java.util.Locale.getDefault()
     try {

@@ -342,6 +342,8 @@ class OpenAiCompatProvider(
       computer.vramGb?.let { fields[FIELD_JOB_VRAM_GB] = vramField(it) }
       computer.batchMax?.let { fields[FIELD_JOB_BATCH_MAX] = it.toString() }
     }
+    // Pulito o fedele (Cohere Transcribe 2): il runner lo lascia solo se il companion conosce il campo.
+    request.transcriptMode?.takeIf { it.isNotBlank() }?.let { fields[FIELD_TRANSCRIPT_MODE] = it }
     return fields
   }
 
@@ -685,6 +687,7 @@ class OpenAiCompatProvider(
     const val FIELD_JOB_MODEL = "job_model"
     const val FIELD_JOB_VRAM_GB = "job_vram_gb"
     const val FIELD_JOB_BATCH_MAX = "job_batch_max"
+    const val FIELD_TRANSCRIPT_MODE = "transcript_mode"
 
     /** Un decimale, col punto: il locale del telefono non deve decidere come il computer legge «6,5». */
     internal fun vramField(gb: Double): String = String.format(java.util.Locale.ROOT, "%.1f", gb)

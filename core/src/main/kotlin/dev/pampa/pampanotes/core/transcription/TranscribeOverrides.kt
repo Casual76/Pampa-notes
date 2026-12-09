@@ -26,6 +26,12 @@ data class TranscribeOverrides(
   val pieces: Pieces? = null,
   /** Il modello, la memoria e il lotto: solo per un computer che dichiara [CompanionFeatures.JOB_OPTIONS]. */
   val computer: ComputerOverrides? = null,
+  /**
+   * «Testo» pulito o fedele di questa sola volta ([TranscriptMode.wire]); solo per un computer che
+   * dichiara [CompanionFeatures.TRANSCRIPT_MODE]. In coda, con un default: una riga scritta prima
+   * della 1.2.0 si legge senza.
+   */
+  val transcriptMode: String? = null,
 ) {
   /** Una scelta cloud esplicita vale soltanto per il lavoro e il provider indicati. */
   fun explicitlyChoosesCloud(providerId: String): Boolean =
@@ -33,7 +39,8 @@ data class TranscribeOverrides(
 
   /** Niente da cambiare: il lavoro e' quello di sempre e `optionsJson` non ha bisogno di dirlo. */
   val isEmpty: Boolean
-    get() = provider == null && model == null && language == null && vocabulary == null && diarize == null && pieces == null && (computer == null || computer.isEmpty)
+    get() = provider == null && model == null && language == null && vocabulary == null && diarize == null && pieces == null &&
+      (computer == null || computer.isEmpty) && transcriptMode == null
 
   /**
    * La richiesta che le impostazioni e la nota avrebbero deciso, con sopra quello che chi ha
@@ -50,6 +57,8 @@ data class TranscribeOverrides(
     prompt = if (vocabulary != null) TranscriptionPrompt.of(vocabulary) else request.prompt,
     diarize = diarize ?: request.diarize,
     computer = computer?.takeUnless { it.isEmpty },
+    // Un modo che l'app non conosce (una riga scritta da una versione piu' nuova) vale «come sempre».
+    transcriptMode = TranscriptMode.fromWire(transcriptMode)?.wire ?: request.transcriptMode,
   )
 
   companion object {
