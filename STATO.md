@@ -74,6 +74,10 @@
 - **`PN-01` (`PN-01a/b/c`):** 3 bug `engine-playback`, **chiusi in R36**; la mitigazione in `PlaybackCoordinator` resta come azzeramento idempotente.
 - **`PN-02a/b/c`:** inset di `FluidInkEditor`, alone quadrato dei tasti di vetro spenti su API 31+, «Registrazio / ni» in `FluidTabRail` al 200%: **chiusi in R36**.
 - **`PN-03`:** `AiAssistPolicy.DEFAULT` con `ScopeFile` per Pampa Notes, **in R36**; lato app non usato (`D-07`).
-- **`PN-04` (R37):** `FluidBackHandler` interno a `FluidWelcomeContent`.
+- **`PN-04` (R37):** `FluidBackHandler` interno a `FluidWelcomeContent`. **Pubblicata in R37** (`c88891c6`, 10/12).
 - **`PN-05` (P0, in testa a R37):** `SaveableStateHolderImpl` (`Key <UUID> was used multiple times`) su `FluidNavHost.kt:214` / `FluidPageHost.kt:479` / `FluidPageHostState.kt:590,605-609` durante `saveState` + `restoreState` immediato; mitigato lato app in `PampaGraph.navigateTopLevelRoute` (`c281990`) con test di regressione Robolectric.
-- **`PN-06` (R37):** nota DX su `engine-ai-bridge` per distinguere in debug «firma diversa da PampAI installata» da «PampAI non installata».
+- **`PN-06` (R37):** nota DX su `engine-ai-bridge` per distinguere in debug «firma diversa da PampAI installata» da «PampAI non installata». **Pubblicata in R37** (`c88891c6`, 10/12).
+- **R37 (10/12, `t3/liquid-glass-engine` `c88891c6`, sopra R36.1 `e0466b46`):** Notes **non la adotta** e resta su R36 fino all'engine finale (regola di Alessio dell'8/12). Da guardare all'adozione:
+  - `E-114`: cambia il costruttore binario di `FluidLabels`. Notes usa `FluidLabels()` e `FluidLabels.english()` (`MainApp.kt`, `ShareInActivity.kt`, tre test): basta ricompilare.
+  - `E-115` (`FluidViewerInfoAction`) e `FW-13` (`syncRemoteWipe`): Notes non li usa.
+  - `FluidPageHost`: dopo una ricreazione la pila va data intera alla prima composizione, e una pagina tolta e rimessa con la stessa chiave non ritrova lo stato vecchio. Da riprovare con `syncPanes` (rotazione e cambio di regime, `MainApp.kt`), che sposta la nota fra i due host.
