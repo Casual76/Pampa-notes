@@ -1,0 +1,74 @@
+# Quello che abbiamo scelto e ciò che manca
+
+[Piano](../../PIANO-QUADERNO.md) · [Stato](STATO.md)
+
+**Registro dell'11 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno.
+
+## Decisioni di Alessio
+
+| ID | Vincolo da rispettare | Dove si verifica |
+|---|---| --- |
+| D01 | Nuovo progetto nello stesso prodotto, su worktree separato. Per ora piano e domande. Nessun allargamento automatico della grande release. | Q0; controllo ramo a ogni lotto |
+| D02 | Cambia il centro del prodotto: prendere e ritrovare **note**. Audio, trascrizioni e Aria sono comodi da raggiungere, ma non occupano la schermata quando non servono. | Q1a, Q3, Q10 · T15–T17 |
+| D03 | Foglio verticale continuo a larghezza fissa come predefinito; pagine separate per PDF e quando scelte. | Q3, Q5 · T01, T06, T17 |
+| D04 | La penna è fissata al foglio. Il testo le passa sopra. L'inchiostro si sposta con Seleziona, mai perché cambia un paragrafo. | Q3–Q5 · T01, T04 |
+| D05 | Scrittura da tastiera dal margine, un corpo con cursore e formattazione vera. Niente caselle di testo libere come strumento di scrittura. | Q5 · T01, T05 |
+| D06 | Stili di penna, pressione, inclinazione, evidenziatore e laser. Non investire in conversione scrittura a mano → testo. | Q4 · T03 |
+| D07 | Tasto laterale e contatto prima del rilascio = gomma temporanea configurabile, anche solo evidenziatore. Se non c'è stato contatto, **il rilascio** apre la ruota sulla pagina o sposta quella aperta sotto la punta. La durata da sola non la apre. | Q1b, Q4 · T02 |
+| D08 | Ruota multifunzione e accesso alle penne come nei sei riferimenti: strumento, colori, spessore, preferiti, adattamento ai bordi. Lazo con impostazioni, linee e figure con pausa alla fine del tratto. Ritaglio rapido tenendo premuta una foto. | Q4–Q5 · T02–T06 |
+| D09 | Vista scura reversibile: nero e bianco della penna si scambiano; altre tinte invariate. Stampa ed esportazioni visive sempre in chiaro. | Q4, Q8 · T14 |
+| D10 | Import completo `.sdocx` come obiettivo, non formato di lavoro. In caso di conflitto privilegiare la fedeltà visiva anche se una parte resta consultabile. Mai dichiarare completa una pagina che perde elementi. | Q6–Q7 · T07, T08 |
+| D11 | Tutto nei dati dell'app, con `.pn` esteso come formato nativo. Una o più note selezionate → Altro → Salva come → File Pampa Notes, PDF, Word. Nessuna cartella esterna richiesta per lavorare. | Q2, Q8 · T09, T10, T18, T19 |
+| D12 | Un tocco su testo o tratto permette di riascoltare il punto della registrazione. Si può scegliere di seguire sul foglio ciò che si scriveva. | Q7 · T08 |
+| D13 | Con Account Pampa si sincronizzano anche testo e tratti cifrati, non solo il catalogo. Protezione ordinaria e senza attriti superflui. | Q9a · T11, T13, T21 |
+| D14 | Media fra dispositivi dello stesso account: prima LAN, poi Tailscale, anche con i suoi ripetitori cifrati. Mai il server Pampa per i media. Telefono e tablet devono funzionare senza PC. | Q9b · T12, T13 |
+| D15 | Companion completamente opzionale. Può conservare un backup completo delle note e risincronizzare un dispositivo quando l'altro non si vede. | Q9c · T12, T20 |
+| D16 | Aria discreta, a un gesto. Pannello laterale su schermi larghi, foglio dal basso su schermi stretti, compresi tablet e telefono verticali. Nella navigazione può essere più visibile, mai predominante. | Q10 · T15, T16 |
+| D17 | Scorciatoie per riassumere solo gli appunti digitati, correggere la grammatica, chiedere su un insieme di appunti e cercare una nota. | Q10 · T15, T22 |
+| D18 | Nella chat, testo come testo; immagini automatiche delle pagine o zone rilevanti con penna, figure o PDF. Niente immagini per una nota di solo testo. Trascrizioni lette con uno strumento solo quando la domanda le richiede. Contenere i token. | Q1e, Q10 · T15, T22 |
+| D19 | Home sull'ultima cartella aperta. Percorso in alto con salto rapido, anteprime visibili e copertine personalizzabili da una raccolta predefinita. | Q3, Q5 · T17 |
+| D20 | Word con testo digitato realmente modificabile, grafia e figure come immagini ben posizionate. | Q8 · T14, T18 |
+| D21 | Selezione multipla: un file per nota di serie. «Unisci» facoltativo per PDF e per una raccolta `.pn`; le note restano distinte nel formato nativo. | Q8 · T18 |
+| D22 | Tablet con S Pen: penna per scrivere, un dito per scorrere e due per ingrandire. «Disegna col dito» esplicito. | Q4 · T02, T03 |
+| D23 | Lo zoom è solo una lente: a pari penna e pressione un tratto fatto al 300% torna spesso come quello fatto al 100%. | Q1b, Q4 · T03, T14 |
+| D24 | Carta bianca di serie, righe, quadretti e puntini a scelta. Ricordare l'ultima scelta per cartella. | Q5 · T17 |
+| D25 | Se resta solo il backup del companion, il nuovo telefono si autorizza dal PC con lo stesso Account Pampa. Nessuna password supplementare per ogni nota. | Q1e, Q9c · T20 |
+| D26 | Nuove registrazioni in Notes: trascrizione automatica sul companion attiva di serie. Si tenta subito a fine registrazione. PC assente = normale attesa; quando torna si parte o si chiede una sola apertura dell'app, poi tutto in background. | Q7 · T19, T23 |
+| D27 | Sul dispositivo: automatismo spento di serie, attivabile solo in carica o sempre. Distinto dalla trascrizione su PC e dalle richieste cloud esplicite. | Q7 · T23 |
+| D28 | Il `.pn` di «Salva come» è **solo l'ultima versione modificabile ripulita**. Niente storia o originali superflui. Il documento completo è interno e per il backup, mai un'opzione di esportazione. | Q2, Q8, Q9c · T18, T20, T24 |
+| D29 | «Salva come PN» include tutte le registrazioni ancora presenti e il contenuto vocale attuale: trascrizioni correnti, tempi, voci, segnalibri e legami. Esclude registrazioni rimosse e versioni precedenti. | Q7–Q8 · T08, T24 |
+| D30 | Con PC e locale abilitati il PC ha precedenza. Se manca, eseguire in locale quando consentito. Dopo la prima trascrizione locale rifarla comunque una volta col modello migliore al ritorno del PC. | Q7 · T23, T25 |
+| D31 | Automatismo di serie per le nuove registrazioni fatte in Notes, non per i file importati. All'import interruttore «Trascrivi tutto in automatico»; «Trascrivi tutto» facile anche in seguito. | Q6–Q7 · T19, T23, T25 |
+
+## Scelte affidate al progetto
+
+- **P01 · Trascrizioni.** Con la sync attiva, versioni e tempi viaggiano cifrati con il testo. Dare precedenza alla versione in uso e alle ancore, scaricare le altre su richiesta e comunque per il backup completo. L'audio rimane nel canale media. Le informazioni possono essere disponibili localmente senza per questo essere inviate ad Aria.
+- **P02 · Nomi di lavoro.** «Quaderno» distingue il progetto, non cambia il nome commerciale. «PN v2» identifica il contratto proposto, non decide il numero della prossima release.
+
+## Scelte di prodotto ancora aperte
+
+Non serve rispondere a tutto insieme. Il primo giro dopo il piano riguarda la posizione dei controlli e il tratto. Le altre domande aspettano la prova che le rende concrete. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24.
+
+| Quando | Domanda per Alessio | Proposta da valutare, non approvata |
+|---|---|---|
+| Prima dell'interfaccia | U02 · Preferisci barra in basso con ruota, preferiti fissi di lato o foglio con pannello richiamabile? Ti serve un assetto mancino? | Mostrare le tre [varianti](ESPERIENZA.md) nelle stesse condizioni prima di scegliere. |
+| Alla prima prova di penna | U05 · Quali preferiti vuoi al primo accesso? Il nastro copri/mostra e il righello sono strumenti quotidiani? | Stilografica nera, rossa e blu; evidenziatori; salvare rapidamente una combinazione propria. |
+| Alla prima prova di penna | U06 · Copertura parziale del lazo: prendi anche ciò che attraversa il contorno o solo ciò che è racchiuso? Cosa fa il primo passaggio della gomma? | Due modalità; partire con lazo libero su penna e gomma a tratto, impostazioni separabili dal tasto. |
+| Prima delle pagine | U08 · Come inserire un PDF in un foglio già lungo? E dove va una foto incollata mentre scrivi? | Sezione a pagine in quel punto oppure nuova nota. Foto al cursore se si digita, fissa se posata col comando penna. |
+| Prima del collaudo Samsung | U09 · Riesci a fornire pochi confronti di resa mirati, senza dover esportare di nuovo tutte le note? | Iniziare dai riferimenti mancanti indicati nel [registro](CAMPIONI.md). In alternativa usare piccoli documenti di prova vuoti di dati personali. |
+| Prima della voce | U10 · Quanto indietro deve partire l'audio rispetto al tocco? Durante il ripasso vuoi vedere la scrittura corrente illuminata o vederla comparire? | Breve anticipo regolabile e modalità «Segui» disattivabile. Niente riproduzione automatica delle parti cancellate. |
+| Dopo la consegna di base | U13 · Oltre a PN, PDF, Word e agli attuali strumenti Markdown, ti servono immagine, solo testo o presentazione? | Non blocca questo progetto; valutare in seguito la condivisione di una zona come immagine. |
+| Prima della sync | U14 · Su rete a consumo con Tailscale, scaricare tutto in automatico, solo gli elementi aperti o aspettare il Wi-Fi? | Elementi aperti su richiesta; in automatico il resto solo su rete non a consumo. |
+| Prima del backup | U15 · Quanto vuoi tenere le versioni sul PC? Ha senso «Disponibile offline» per una materia intera? | Copia corrente e storia limitata con spazio visibile; fissare nota o materia, senza svuotamenti automatici. |
+| Prima del passaggio ai dati veri | U16 · Oltre al blocco Registrazioni, serve blocco per singola nota? Come usi oggi i link di condivisione? | Tenere il blocco attuale; discutere l'estensione e i link separatamente. Nessun link di media tramite server Pampa. |
+| Solo dopo aver provato il recupero | U17 · Quale cartella vuoi usare per il primo collaudo su copie? | Una cartella scelta, poi verifica con Alessio prima di estendere. Non partire dall'intera biblioteca. |
+
+## Decisioni che richiedono evidenza, non un voto alla cieca
+
+- **Salvataggio:** quanta scrittura su disco per un tratto con ore di audio? Come recuperare l'ultima revisione dopo un arresto? Rispondere con la prova di due strategie.
+- **Ruota:** il sistema consegna pressione e rilascio in prossimità? Mostrarlo su un'app di prova con autorizzazione, non chiederlo all'utente come se fosse una scelta.
+- **Import:** le cinque immagini ritagliate di S18 sono visivamente fedeli? Le superfici finali dei PDF sono visibili? Dove cade il salto di S01? Rispondere per campione.
+- **Account:** quale servizio ammette il volume reale dei tratti, e quale percorso trasferisce media tra due Android sospesi? Mostrare cosa funziona davvero e cosa richiede che un'app sia aperta.
+- **Aria:** può ricevere testo e immagini pertinenti nello stesso dialogo senza allegare gli originali o leggere tutte le lezioni? Misurare i dati effettivi per i quattro comandi.
+
+Nessuna di queste domande riapre la decisione di tenere separata la grande release.
