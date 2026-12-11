@@ -39,6 +39,7 @@
 | D29 | «Salva come PN» include tutte le registrazioni ancora presenti e il contenuto vocale attuale: trascrizioni correnti, tempi, voci, segnalibri e legami. Esclude registrazioni rimosse e versioni precedenti. | Q7–Q8 · T08, T24 |
 | D30 | Con PC e locale abilitati il PC ha precedenza. Se manca, eseguire in locale quando consentito. Dopo la prima trascrizione locale rifarla comunque una volta col modello migliore al ritorno del PC. | Q7 · T23, T25 |
 | D31 | Automatismo di serie per le nuove registrazioni fatte in Notes, non per i file importati. All'import interruttore «Trascrivi tutto in automatico»; «Trascrivi tutto» facile anche in seguito. | Q6–Q7 · T19, T23, T25 |
+| D32 | Q1a, direzione provvisoria **1 + 3**: foglio con barra inferiore e ruota, pannello richiamabile quando serve. Accantonata la 2 con i preferiti fissi di lato. Per ora niente altre prove grafiche. | Q1a · T02, T16, T17 |
 
 ## Scelte affidate al progetto
 
@@ -47,11 +48,11 @@
 
 ## Scelte di prodotto ancora aperte
 
-Non serve rispondere a tutto insieme. Il primo giro dopo il piano riguarda la posizione dei controlli e il tratto. Le altre domande aspettano la prova che le rende concrete. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24.
+Non serve rispondere a tutto insieme. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24. Per U02 la direzione è fissata in D32; resta da valutare l'uso mancino, non da ripetere la scelta tra le tavole.
 
 | Quando | Domanda per Alessio | Proposta da valutare, non approvata |
 |---|---|---|
-| Prima dell'interfaccia | U02 · Preferisci barra in basso con ruota, preferiti fissi di lato o foglio con pannello richiamabile? Ti serve un assetto mancino? | Mostrare le tre [varianti](ESPERIENZA.md) nelle stesse condizioni prima di scegliere. |
+| Alla prima prova di penna | U02 · Ti serve un assetto mancino? | Verificare che ruota e pannello lascino libera la punta con entrambe le mani. |
 | Alla prima prova di penna | U05 · Quali preferiti vuoi al primo accesso? Il nastro copri/mostra e il righello sono strumenti quotidiani? | Stilografica nera, rossa e blu; evidenziatori; salvare rapidamente una combinazione propria. |
 | Alla prima prova di penna | U06 · Copertura parziale del lazo: prendi anche ciò che attraversa il contorno o solo ciò che è racchiuso? Cosa fa il primo passaggio della gomma? | Due modalità; partire con lazo libero su penna e gomma a tratto, impostazioni separabili dal tasto. |
 | Prima delle pagine | U08 · Come inserire un PDF in un foglio già lungo? E dove va una foto incollata mentre scrivi? | Sezione a pagine in quel punto oppure nuova nota. Foto al cursore se si digita, fissa se posata col comando penna. |

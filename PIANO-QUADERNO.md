@@ -1,6 +1,6 @@
 # Pampa Notes · Quaderno
 
-**Piano di prodotto e di sviluppo · 11 dicembre 2026 · Q0 revisionata, in attesa di approvazione**
+**Piano di prodotto e di sviluppo · 11 dicembre 2026 · Q1a: direzione provvisoria 1 + 3**
 
 Apri Pampa Notes e ritrovi l'ultima cartella, con le copertine e le anteprime dei tuoi appunti. Tocchi «Nuova nota» e scrivi subito. Se durante un esercizio devi cambiare colore, cancellare soltanto l'evidenziatore o ritagliare un'immagine, lo fai sul foglio. **Una nota senza registrazioni, trascrizioni o Aria è già una nota completa.**
 
@@ -13,7 +13,7 @@ Quaderno è il nome di lavoro del progetto, non una seconda app. L'obiettivo è 
 | Se vuoi… | Apri |
 |---|---|
 | Controllare che le tue risposte siano state capite | [Decisioni già prese e domande ancora aperte](docs/quaderno/DECISIONI.md) |
-| Immaginare la Home, la ruota della S Pen e il foglio | [Esperienza, gesti e tre direzioni per l'interfaccia](docs/quaderno/ESPERIENZA.md) |
+| Immaginare la Home, la ruota della S Pen e il foglio | [Esperienza, gesti e direzione 1 + 3](docs/quaderno/ESPERIENZA.md) |
 | Vedere cosa c'è nei 21 file e cosa rischiamo di perdere | [Inventario Samsung e casi difficili da importare](docs/quaderno/CAMPIONI.md) |
 | Capire cosa si può riutilizzare | [Mappa di Pampa Notes e Fluid Engine](docs/quaderno/BASE.md) |
 | Capire come si salva, si migra e si recupera una nota | [Documento e formato PN v2](docs/quaderno/DOCUMENTO.md) |
@@ -58,8 +58,8 @@ Ogni fase ha un risultato osservabile. «Dipende da» indica quando si può cons
 
 | Fase | Dipende da | Cosa si consegna e quando si passa oltre |
 |---|---|---|
-| **Q0 · Piano** | — | Requisiti, campioni, mappa tecnica, decisioni e prove. **Fermarsi per la conferma di Alessio.** |
-| **Q1 · Scelte e prove difficili** | Via dopo Q0 | Tre proposte di interfaccia sullo stesso compito, prova dei rischi elencati sotto e risposte su cosa richiede l'engine. Nessun dato reale migrato. |
+| **Q0 · Piano** | — | Requisiti, campioni, mappa tecnica, decisioni e prove. Piano consegnato; Alessio ha autorizzato la sola Q1a. |
+| **Q1 · Scelte e prove difficili** | Via per singolo passo | Tre proposte mostrate e direzione provvisoria scelta. Le prove tecniche Q1b–e restano da autorizzare. |
 | **Q2 · Documento e salvataggio** | Q1, esito positivo su geometria e persistenza | Modello neutro, lettore/scrittore PN v2, recupero, lettura v1 e conversione su copie. T09–T10 limitati al documento locale, T19 con code simulate. Se il salvataggio non è affidabile, non espandere l'editor. |
 | **Q3 · Primo quaderno utilizzabile** | Q2 e interfaccia scelta | Ultima cartella, percorso, creazione, foglio continuo, stilografica, gomma, testo dal margine, foto, annulla, riapertura e «Salva come PN». Prima dimostrazione offline: geometria e storia base T01/T04, navigazione T17, riapertura T09. |
 | **Q4 · Penna quotidiana** | Q3 | Ruota, preferiti, penne, pressione e inclinazione, evidenziatore, lazo, gomma configurabile, forme, laser, gesti, zoom, tema. T02–T03, parte penna di T01/T04/T14/T16 e prova reale autorizzata. |
@@ -73,9 +73,9 @@ Ogni fase ha un risultato osservabile. «Dipende da» indica quando si può cons
 
 **Ordine consigliato:** Q1 → Q2 → Q3, prima di moltiplicare le funzionalità. Dopo Q3, Q4 e Q5 possono procedere in parallelo se condividono la stessa geometria e la stessa cronologia. Anticipare in Q1 i rischi di Q6 e Q9; il protocollo di Q9 può maturare dopo Q2 anche mentre si perfeziona l'editor. Le ancore audio vanno previste in Q2, non aggiunte quando i tratti hanno già perso il tempo. Aria non blocca la prima prova del quaderno.
 
-## 4. Il prossimo pacchetto da approvare, non ancora iniziato
+## 4. Q1: direzione scelta e verifiche ancora da autorizzare
 
-1. **Q1a · Scegliere l'esperienza.** Mostrare tre alternative Pampa per libreria e foglio, su contenuto sintetico identico. Partirei da tutto foglio, barra inferiore sottile e ruota richiamabile. Confrontare con preferiti laterali e pannello di supporto a comparsa. Scegliere con Alessio prima delle schermate definitive.
+1. **Q1a · Direzione 1 + 3.** Un solo foglio con barra sottile in basso e ruota richiamabile. Il pannello della terza proposta compare solo su richiesta, senza spostare la barra in alto. Accantonata la striscia fissa di preferiti della seconda proposta. È un orientamento, non l'approvazione dei dettagli grafici.
 2. **Q1b · Un gesto e una pagina.** Penna e cursore sullo stesso foglio, cambio di zoom, interazione col tasto, rotazione e gomma. Confrontare lo stesso testo su due schermi e in stampa; un font diverso può spostare una riga rispetto alla formula anche se la penna è ferma. Se serve un'estensione dell'engine, specificarla prima dell'editor completo. La prova fisica richiede un via separato.
 3. **Q1c · Salvare e recuperare.** Confrontare le due strategie PN su una nota sintetica grande, verificare arresto e riscritture. Dimostrare indipendenza dal DB e dagli originali esterni. Scegliere il contenitore solo a quel punto.
 4. **Q1d · Fedeltà.** Ritagli S18, striscia S07, ancore S01 e coda PDF. Per ogni dubbio produrre un riscontro o un limite chiaro; decidere dove occorrono riferimenti visivi aggiuntivi.
@@ -83,4 +83,4 @@ Ogni fase ha un risultato osservabile. «Dipende da» indica quando si può cons
 
 **Non in questo perimetro:** conversione automatica grafia-testo, editor desktop autonomo, collaborazione simultanea fra persone diverse, esportazione Samsung, sostituzione del piano Cohere o copia integrale dell'interfaccia Samsung. Eventuali aggiunte passano dal registro delle decisioni.
 
-**Prima approvazione richiesta:** il perimetro e l'ordine qui sopra. Si può autorizzare la sola scelta visiva Q1a, senza autorizzare codice, dispositivi, infrastruttura o migrazioni.
+**Punto di arresto:** per ora nessun'altra prova grafica o simulazione. La scelta di Q1a non autorizza codice dell'app, prove tecniche, dispositivi, infrastruttura o migrazioni.

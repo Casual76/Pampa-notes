@@ -2,7 +2,7 @@
 
 [Piano principale](../../PIANO-QUADERNO.md) · [Decisioni](DECISIONI.md) · [Collaudo](PROVE.md)
 
-**Punto di ripresa · 11/12/2026:** Q0, piano pronto per l'approvazione di Alessio. Mandato: solo pianificazione e tracciamento. Nessun prototipo, cambiamento dell'app, build, prova hardware o modifica di servizi in corso. Il prossimo passo candidato è Q1a, solo dopo conferma.
+**Punto di ripresa · 11/12/2026:** Q1a, direzione provvisoria [1 + 3](ESPERIENZA.md) registrata. Per ora niente altre prove grafiche. Nessuna implementazione, build, prova hardware o modifica di servizi autorizzata. Q1b–e restano in attesa di un nuovo via.
 
 ## Separazione dalla release
 
@@ -15,8 +15,8 @@
 
 | Fase | Stato | Cosa manca per cambiare stato |
 |---|---|---|
-| Q0 | Piano revisionato, in attesa di Alessio | Conferma del perimetro e scelta del prossimo passo |
-| Q1a | Da autorizzare | Tre direzioni visive comparabili, scelta d'interfaccia |
+| Q0 | Piano consegnato e revisionato | Autorizzata soltanto la scelta visiva Q1a |
+| Q1a | Tre tavole mostrate; direzione 1 + 3 | Nessun'altra prova grafica richiesta; dettagli non definitivi |
 | Q1b–e | Da autorizzare | Prove tecniche isolate, contratti, fattibilità, stima e rischi residui |
 | Q2–Q3 | Non avviate | Salvataggio dimostrato e primo quaderno locale |
 | Q4–Q8 | Non avviate | Penna, scrittura, media, migrazione Samsung, riascolto ed export |
@@ -34,6 +34,7 @@
 | 11/12 | Revisione indipendente di Q0 | Recepiti i rilievi su code preesistenti, protezione delle cartelle, recuperabilità del backup, contratto Aria, impaginazione identica, fonti nascoste, prove di fedeltà e ordine delle verifiche. Si tratta di requisiti di progetto, non di difetti già corretti nell'app. |
 | 11/12 | Revisione aggiuntiva D25–D31 | PN corrente senza omissioni; recupero della richiesta dopo arresto; deduplicazione sul PC tra dispositivi; risultati tardivi dopo tagli audio. Requisiti collegati a T19, T20 e T23–T25. |
 | 11/12 | Ricontrollo | Confrontati i dati strutturali delle 21 righe con gli archivi (corretta la dimensione di S16), verificati riferimenti interni, tracciabilità delle decisioni e tabelle Markdown. Le prove dell'app T01–T25 sono **da eseguire**. |
+| 11/12 | Q1a · [D32](DECISIONI.md) | La 1 è la base, la 3 aggiunge il pannello al bisogno. La 2 è accantonata. Gli artefatti delle tavole non consentono di validare la resa definitiva. |
 
 ## Regola per i prossimi passaggi
 

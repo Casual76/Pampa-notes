@@ -97,14 +97,14 @@ Il testo automatico segue il contrasto della carta. Non applicare un negativo al
 - Proposta: un'immagine incollata mentre si scrive entra nel flusso al cursore; una posata dalla barra penna resta ferma sul foglio. Passaggio esplicito «in linea / fissa». Neppure una foto in linea trascina automaticamente l'inchiostro. Se cambia la zona di testo occupata, la vista non finge di aver preservato un'associazione inesistente.
 - Una sola cronologia ordinata per nota, tra tastiera, penna, foto e pagine. Digitare una parola, disegnare una linea e ritagliare produce tre passi coerenti, non tre pulsanti Annulla indipendenti. Le modifiche ricevute da altri dispositivi non entrano nella pila locale come se fossero mie.
 
-## 6. Scelta dell'interfaccia, prima del codice definitivo
+## 6. Q1a · Un foglio, due stati
 
-Preparare più avanti **tre proposte Pampa sullo stesso contenuto sintetico**. In tutte e tre la ruota, il tasto, il testo dal margine e «Salva come» funzionano allo stesso modo. Non stiamo chiedendo ad Alessio di scegliere di nuovo i gesti.
+**Direzione provvisoria scelta da Alessio l'11/12: 1 + 3.** Le tavole sulla stessa nota di fisica hanno mostrato due stati dello stesso editor, non due interfacce da mantenere. Gli artefatti delle immagini generate non permettono di giudicare misure, icone, materiali e precisione della grafia. Non usare le tavole come specifiche al pixel.
 
-| Proposta | Tablet | Cosa verificare |
+| Tavola | Scelta | Cosa significa sul foglio |
 |---|---|---|
-| A · Tutto foglio | Barra sottile inferiore per tastiera, penna, evidenziatore, gomma, lazo, annulla/ripeti e altro. Ruota vicino alla punta. Pannelli richiudibili. | Prima proposta: vicina al flusso mostrato. Verificare ingombro sotto il palmo e convivenza con la tastiera. |
-| B · Preferiti di lato | Punta corrente e preferiti in una striscia spostabile ai lati, barra contestuale ridotta. | Accesso continuo ai colori senza coprire lo scritto; costo in larghezza e uso mancino. |
-| C · Lezione affiancata | Foglio e, solo se richiesto, margine laterale per audio, segnalibri, pagine o Aria. Un comando torna a tutto foglio. | Seguire la voce senza uscire dalla nota, nessun salto dello scritto quando si apre il pannello. |
+| 1 · Tutto foglio | Base | Si entra per scrivere. Barra sottile in basso e ruota richiamabile vicino alla punta. Nessun pannello aperto di serie. |
+| 2 · Preferiti di lato | Accantonata | Niente striscia laterale permanente. Restano i preferiti nella ruota e il ventaglio quando la si richiama al bordo. |
+| 3 · Lezione affiancata | Stato su richiesta | Sul tablet largo si può aprire il pannello per riascolto e segnalibri o per Aria. Negli spazi stretti compare dal basso. La barra resta in basso, senza duplicarsi. |
 
-Per ciascuna: tablet orizzontale e verticale, telefono stretto, chiaro/scuro, tastiera aperta, ruota al centro e al bordo, registrazione attiva e media assente. Prova con la stessa sequenza: cambia colore, cancella solo il giallo, ritaglia e riascolta. Valutare tocchi, distanza della mano, visibilità della punta e recupero da un tocco sbagliato. Poi scegliere con Alessio; **nessun mockup è approvato ora**.
+Aprire e chiudere il pannello deve lasciare intatti punto di lettura, strumento, selezione e geometria della nota. La regola del tasto S Pen rimane quella di D07. **Per ora ci fermiamo qui**, senza nuove tavole né simulazioni. Le verifiche di usabilità restano future, non eseguite sulle immagini.
