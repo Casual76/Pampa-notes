@@ -52,6 +52,10 @@ class NotebookProcessExitTest {
       assertEquals(cut, !installed || !compact, staging.isFile)
       if (step == null) {
         assertTrue(cut, staging.length() > 0)
+        // A complete append delta may also fail as a standalone ZIP. Check
+        // separately that the writer has not emitted the final directory yet.
+        val tail = staging.readBytes().takeLast(22)
+        assertFalse(cut, tail.size == 22 && tail.take(4) == listOf<Byte>(0x50, 0x4b, 5, 6))
         assertThrows(ZipException::class.java) { ZipFile(staging).close() }
       }
       if (step == PublicationStep.STAGED) {
