@@ -11,13 +11,15 @@ import kotlinx.serialization.json.longOrNull
 
 /** D55 · In che ordine la biblioteca mostra le note. */
 object LibraryOrder {
-  /** Dentro una cartella: per data di creazione, la più recente prima. A parità resta l'ordine del catalogo. */
-  fun byCreation(notes: List<NoteInfo>): List<NoteInfo> = notes.sortedByDescending { it.createdAt }
+  /** Dentro una cartella: per data di creazione, la più recente prima. A parità (un'importazione a gruppi nello stesso
+   * millisecondo) decide l'identità, così l'ordine non cambia con quello del catalogo. */
+  fun byCreation(notes: List<NoteInfo>): List<NoteInfo> =
+    notes.sortedWith(compareByDescending<NoteInfo> { it.createdAt }.thenBy { it.id })
 
   /** «Tutte le note» e le altre viste fra le cartelle: per ultima apertura su questo dispositivo. Una nota mai
    * aperta qui (importata, arrivata da un altro dispositivo) conta dalla sua ultima modifica. */
   fun byLastOpened(notes: List<NoteInfo>, opened: Map<String, Long>): List<NoteInfo> =
-    notes.sortedByDescending { opened[it.id] ?: it.updatedAt }
+    notes.sortedWith(compareByDescending<NoteInfo> { opened[it.id] ?: it.updatedAt }.thenBy { it.id })
 }
 
 /**

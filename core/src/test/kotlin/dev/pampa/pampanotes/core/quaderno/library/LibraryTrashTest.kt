@@ -69,14 +69,15 @@ class LibraryTrashTest {
     val note = NoteInfo(id = "n", folderId = "modern", trashedAt = 0L)
     val now = 31 * day
     // Una nota ancora dentro tiene la cartella, anche scaduta.
-    assertEquals(trashed, trashed.purgeFolders(listOf(note)) { TrashPolicy.expired(it, now) })
-    val purged = trashed.purgeFolders(emptyList()) { TrashPolicy.expired(it, now) }
+    assertEquals(trashed, trashed.purgeFolders(listOf(note)) { _, at -> TrashPolicy.expired(at, now) })
+    val purged = trashed.purgeFolders(emptyList()) { _, at -> TrashPolicy.expired(at, now) }
     assertFalse("history" in purged.folders)
     assertFalse("modern" in purged.folders)
     assertTrue("later" in purged.folders)
     assertEquals(Paper.PLAIN, purged.paper("history"))
     assertFalse("history" in purged.papers)
-    val emptied = trashed.purgeFolders(emptyList()) { true }
+    val emptied = trashed.purgeFolders(emptyList()) { _, _ -> true }
+    assertEquals(setOf("later"), trashed.purgeFolders(emptyList()) { id, _ -> id == "history" }.trashedRoots().toSet())
     assertEquals(setOf("school", "physics", "home"), emptied.folders.keys)
   }
 
@@ -123,5 +124,13 @@ class LibraryTrashTest {
     val back = trashed.restoreFolder("subject")
     assertEquals(library.folders, back.folders)
     assertTrue(notes.none { back.inTrash(it.folderId) })
+  }
+
+  /** L3 · Da qui in avanti un campo nuovo nell'albero non rende illeggibili le cartelle. */
+  @Test fun aTreeWrittenByANewerBuildStillReads() = runBlocking {
+    val text = """{"folders":{"a":{"name":"Fisica","colour":"blue"}},"lastPath":["root","a"],"layout":"grid"}"""
+    val read = LibrarySerializer.readFrom(text.byteInputStream())
+    assertEquals("Fisica", read.folders.getValue("a").name)
+    assertEquals("a", read.currentId)
   }
 }

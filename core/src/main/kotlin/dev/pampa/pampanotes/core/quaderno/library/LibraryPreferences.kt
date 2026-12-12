@@ -172,14 +172,15 @@ data class LibraryPreferences(
     return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept })
   }
 
-  /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (col momento della loro eliminazione),
-   * con le sottocartelle e la carta ricordata. Una cartella in cui sta ancora una nota, viva o nel cestino, resta. */
-  fun purgeFolders(notes: List<NoteInfo>, expired: (Long) -> Boolean): LibraryPreferences {
+  /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (cartella e momento della sua eliminazione),
+   * con le sottocartelle e la carta ricordata. Una cartella in cui sta ancora una nota, viva o nel cestino, resta. Chi
+   * chiama deve sapere che [notes] sono tutte: una nota illeggibile adesso non c'è nell'elenco (M2). */
+  fun purgeFolders(notes: List<NoteInfo>, expired: (id: String, trashedAt: Long) -> Boolean): LibraryPreferences {
     val referenced = notes.mapTo(hashSetOf()) { it.folderId }
     val removed = hashSetOf<String>()
     for (id in trashedRoots()) {
       val scope = subtree(id)
-      if (expired(folders.getValue(id).trashedAt!!) && scope.none { it in referenced }) removed += scope
+      if (expired(id, folders.getValue(id).trashedAt!!) && scope.none { it in referenced }) removed += scope
     }
     if (removed.isEmpty()) return this
     return copy(folders = folders - removed, papers = papers - removed, lastPath = lastPath.filterNot { it in removed })
@@ -199,8 +200,12 @@ private fun String.foldTitle(): String = Normalizer.normalize(lowercase(), Norma
 object LibrarySerializer : Serializer<LibraryPreferences> {
   override val defaultValue = LibraryPreferences()
 
+  /** L3 · Da questa versione un campo che non conosce (come `trashedAt` per le versioni di prima) non rende illeggibile
+   * l'albero. Le versioni precedenti a questa leggono ancora in modo rigido: vedi SYNC.md. */
+  private val reader = Json { ignoreUnknownKeys = true }
+
   override suspend fun readFrom(input: InputStream): LibraryPreferences = try {
-    Json.decodeFromString<LibraryPreferences>(input.readBytes().decodeToString())
+    reader.decodeFromString<LibraryPreferences>(input.readBytes().decodeToString())
   } catch (error: IllegalArgumentException) {
     throw CorruptionException("Invalid notebook library", error)
   }

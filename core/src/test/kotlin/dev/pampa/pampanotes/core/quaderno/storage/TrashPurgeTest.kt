@@ -37,12 +37,25 @@ class TrashPurgeTest {
     store.purge(trashed.info.id, trashed.revision)
   }
 
+  /** L5 · Ogni eliminazione definitiva lascia una lapide durevole, e un rifiuto non ne lascia. */
+  @Test fun aPurgeLeavesADurableTombstoneAndARefusalLeavesNone() {
+    val kept = heavy("Resta")
+    val note = heavy("Va via")
+    assertThrows(IllegalArgumentException::class.java) { store.purge(kept.info.id, kept.revision, 5L) }
+    val trashed = store.save(note.copy(info = note.info.copy(trashedAt = 10L)))
+    store.purge(trashed.info.id, trashed.revision, purgedAt = 77L)
+    assertEquals(listOf(PurgedNote(trashed.info.id, trashed.revision, 77L)), store.purged())
+    File(directory, "purged.jsonl").appendText("{rotta\n")
+    assertEquals(listOf(PurgedNote(trashed.info.id, trashed.revision, 77L)), NotebookStore(directory).purged())
+    assertEquals(listOf(kept.info.id), store.catalog().notes.map { it.id })
+  }
+
   @Test fun onlyTheTrashTheSameRevisionAndAnAllowedFolderArePurged() {
     val active = heavy("Attiva")
     assertThrows(IllegalArgumentException::class.java) { store.purge(active.info.id, active.revision) }
     val trashed = store.save(active.copy(info = active.info.copy(trashedAt = 10L)))
     assertThrows(StaleRevision::class.java) { store.purge(active.info.id, active.revision) }
-    assertThrows(SecurityException::class.java) { store.purge(trashed.info.id, trashed.revision) { false } }
+    assertThrows(SecurityException::class.java) { store.purge(trashed.info.id, trashed.revision, 1L) { false } }
     assertEquals(1, store.catalog().notes.size)
   }
 

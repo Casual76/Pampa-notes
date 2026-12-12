@@ -13,8 +13,16 @@ class LibraryOrderTest {
     NoteInfo(id = "d", createdAt = 30L, updatedAt = 31L),
   )
 
-  @Test fun insideAFolderTheNewestCreationComesFirstAndTiesKeepTheCatalogOrder() {
+  @Test fun insideAFolderTheNewestCreationComesFirstAndTiesFollowTheIdentity() {
     assertEquals(listOf("b", "d", "c", "a"), LibraryOrder.byCreation(notes).map { it.id })
+  }
+
+  @Test fun notesCreatedOrOpenedInTheSameMillisecondFollowTheirIdentity() {
+    // Un'importazione a gruppi crea più note nello stesso millisecondo: l'ordine non dipende da quello del catalogo.
+    val batch = listOf(NoteInfo(id = "z", createdAt = 5L, updatedAt = 5L), NoteInfo(id = "a", createdAt = 5L, updatedAt = 5L))
+    assertEquals(listOf("a", "z"), LibraryOrder.byCreation(batch).map { it.id })
+    assertEquals(listOf("a", "z"), LibraryOrder.byLastOpened(batch, emptyMap()).map { it.id })
+    assertEquals(listOf("a", "z"), LibraryOrder.byLastOpened(batch, mapOf("a" to 9L, "z" to 9L)).map { it.id })
   }
 
   @Test fun allNotesFollowTheLastOpeningAndFallBackToTheLastChange() {
