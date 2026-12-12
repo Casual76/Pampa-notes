@@ -88,6 +88,6 @@ Il registro si riferisce ai controlli locali del 12 dicembre. Le righe valgono p
 | T20 | Recupero da una sola copia simulata con chiave disponibile sul PC e nessuna biblioteca Android precedente | Accesso Account e consegna delle chiavi dal solo companion |
 | T21 | Percorsi incerti esclusi da Aria e dal backup. Sezione protetta distinta e pubblicazione sospesa al cambio di classificazione | Politica di blocco lungo l'intero percorso Android, incluse miniature e passaggi tra account |
 | T22 | Scelta di testo, porzioni e revisione verificabili localmente | Chat a più turni con due zone aggiornate e strumento vocale reale |
-| T23 | Ordini sintetici e attese, ricarica, preferenza PC e ripresa | Companion e PampAI, comportamento delle notifiche e vincoli del sistema |
+| T23 | Ordini sintetici e attese, ricarica, preferenza PC, revoca durante la lettura, pausa e ripresa | Companion e PampAI, comportamento delle notifiche e vincoli del sistema |
 | T24 | Pulizia di PNG, PDF, PCM e AAC, assenza di fonti e storia, rifiuto di audio mancante o da verificare | Altri formati, tagli audio reali e controllo della copia ricevuta su installazione pulita |
-| T25 | Registro per utente e dispositivo, consenso di lotto, selezione mensile e cartella, errori compatibili, ricarica e annullamento. Versioni corrette e miglioramento PC simulato | Riconoscimento effettivo sul PC della stessa richiesta da due dispositivi |
+| T25 | Registro per utente e dispositivo, consenso di lotto, selezione mensile e cartella, errori compatibili, ricarica e annullamento. [Risposte sintetiche pubblicate](PN-V2.md#ripresa-di-una-risposta-locale-o-del-pc) con correzione manuale e arresto fra le due conferme | Riconoscimento effettivo sul PC della stessa richiesta da due dispositivi |

@@ -75,6 +75,12 @@ Il [registro delle richieste](../../core/src/main/kotlin/dev/pampa/pampanotes/co
 
 Una generazione che conferma un lotto porta un identificatore casuale nell'indice privato. La ripresa verifica identificatore del lotto, nota, revisione, parte audio e autorizzazione. Il solo numero di revisione non prova che l'utente abbia chiesto una trascrizione. Un salvataggio successivo consuma la prova prima di sostituirla. La copia corrente e la replica omettono il marcatore. La coda locale non deve entrare nei backup. Il danneggiamento della coda lascia accessibili le note estranee e impedisce di sovrascrivere una prova ancora necessaria.
 
+### Ripresa di una risposta locale o del PC
+
+L'[integrazione della coda](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/TranscriptionWork.kt) registra il passaggio richiesto prima di restituirlo al chiamante. L'[accesso alla parte audio](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/TranscriptionPart.kt) verifica la risorsa per intero e ne consente una seconda lettura dallo stesso archivio. Questa soluzione legge due volte la parte ed evita una copia temporanea su disco. Le letture sono limitate alla parte richiesta e alla durata della chiamata. Il controllo di una risposta già accettata non dà accesso all'audio. Serve un solo processo responsabile dei lavori per biblioteca, con autorizzazioni e condizioni di esecuzione aggiornate.
+
+Un risultato nuovo diventa una versione della registrazione. Se l'editor è aperto il chiamante deve trattenerlo e riprovare al termine. La pubblicazione ricontrolla la revisione del suono e la versione scelta dall'utente. La nota privata scrive insieme il testo e l'impronta di conferma, che lega proprietario, nota, generazione, passaggio, tentativo e contenuto. Solo dopo si conferma la coda. Se il processo si chiude fra le due scritture, la ripresa riconosce l'ultima versione già presente e lascia intatte le altre. La prova privata ha la stessa durata del marcatore di lotto e rimane esclusa dalla consegna.
+
 La prova copre l'ordine delle operazioni su disco. La variante anonima non dispone ancora di associazione al PC, esecuzione dei modelli, notifiche di ripresa o conferma di ricezione dal companion. Non viene dichiarata una trascrizione in esecuzione quando il trasporto non esiste.
 
 ## Stampa

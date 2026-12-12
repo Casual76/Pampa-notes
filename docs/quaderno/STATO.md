@@ -4,6 +4,12 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Risultati delle trascrizioni e ripresa
+
+**Q7, `72a720f`.** Il 12 dicembre il [percorso locale](PN-V2.md#ripresa-di-una-risposta-locale-o-del-pc) ha superato 629 prove core di Quaderno, comprese le prove di carico e sugli archivi autorizzati. Nelle [prove di ripresa](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/ResultRecoveryTest.kt) il risultato già pubblicato compare una sola volta dopo un'interruzione simulata. Una versione corretta a mano rimane corrente anche dopo la risposta del PC simulato. Una richiesta per una nota aperta rimanda la pubblicazione, così il lavoro dell'editor non viene sostituito.
+
+La revisione indipendente ha portato a distinguere la verifica di un lavoro già avviato dal permesso di leggere l'audio, a registrare la revoca del PC durante un'elaborazione locale, a conservare la conferma di ciascun passaggio e a riesaminare la carica durante una nuova registrazione. I [test](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/TranscriptionWorkTest.kt) coprono anche un documento vicino al limite di spazio per gli indici. Se i confini dei vecchi blocchi di grafia costano troppe voci, il salvataggio li ricompone una volta. Resta da collegare il chiamante autorizzato con le condizioni di esecuzione Android, il modello locale e il companion. La variante anonima resta offline.
+
 ## Ripresa di una scrittura interrotta su Android
 
 **Q2, T10, `6ea87ae`.** Il 12 dicembre sono riusciti [sedici arresti del processo](PROVA-PN.md#arresto-del-processo-android-durante-il-salvataggio) con due strategie di scrittura su Android 8 e 11. La prova distingue la preparazione dal momento che autorizza l'installazione della nuova versione. Una revisione indipendente ha suggerito di verificare anche la fine della directory ZIP e l'identità di ogni invocazione di recupero. Entrambi i controlli hanno fatto parte delle prove sui due emulatori. Il banco ha eliminato solo le cartelle dei test dopo averne controllato il contenuto. Nessuna modifica alle app installate su dispositivi fisici.
