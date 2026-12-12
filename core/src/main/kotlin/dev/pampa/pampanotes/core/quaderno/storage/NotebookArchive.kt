@@ -30,7 +30,7 @@ import kotlinx.serialization.json.intOrNull
 object NotebookArchive {
   private const val VERSION = 2
   internal const val MAX_NOTES = 1000
-  private const val MAX_METADATA = 16 * 1024 * 1024
+  internal const val MAX_METADATA = 16 * 1024 * 1024
   private val json = Json { encodeDefaults = true }
   private val textReader = Json { ignoreUnknownKeys = true }
   private val headerName = PampaNoteContainer.HEADER
@@ -74,6 +74,7 @@ object NotebookArchive {
   )
 
   internal data class Block(val digest: String, val size: Int, val strokes: List<PenStroke>)
+  internal class ReplicaCapacity : IllegalArgumentException("Replica index too large")
 
   internal class Plan(
     notes: List<NotebookDocument>,
@@ -81,12 +82,18 @@ object NotebookArchive {
     previousBlocks: Map<String, Block> = emptyMap(),
     val publication: String? = null,
     private val replica: Boolean = false,
+    isolateLong: Boolean = false,
+    maxMetadata: Int = MAX_METADATA,
   ) {
     private val records = mutableListOf<ByteArray>()
     private val payloads = linkedMapOf<String, Pair<Long, () -> InputStream>>()
     private val media = linkedMapOf<String, Asset>()
     private val absent = hashSetOf<String>()
     val blocks = mutableMapOf<String, Block>()
+    private var replicaBody: ByteArray? = null
+    internal val replicaInk by lazy { check(replica); blocks.values.associateBy { it.digest } }
+    internal fun replicaContent() = checkNotNull(replicaBody)
+    internal val replicaMetadataBytes get() = records.single().size + replicaContent().size
     fun retained(zip: ZipFile): Set<String> = buildSet {
       fun carry(digest: String, size: Long, verify: Boolean) {
         val name = blob(digest)
@@ -103,11 +110,14 @@ object NotebookArchive {
     }
 
     init {
+      require(maxMetadata in 1..MAX_METADATA)
+      require(replica || !isolateLong && maxMetadata == MAX_METADATA)
       require(notes.size in 1..MAX_NOTES && notes.distinctBy { it.info.id }.size == notes.size)
       require(profile == Profile.CURRENT || notes.size == 1)
       require(publication == null || profile == Profile.PRIVATE && NotebookDocument.validId(publication))
       var metadata = 0L
       val budget = inkBudget()
+      val previousEnds = if (replica) previousBlocks.values.mapTo(hashSetOf()) { it.strokes.last().id } else emptySet()
       for (note in notes) {
         note.validate()
         if (profile == Profile.CURRENT) checkCurrent(note)
@@ -118,14 +128,14 @@ object NotebookArchive {
           require(existing == null || existing.bytes == asset.bytes)
         }
         val pages = note.pages.map { page ->
-          val ink = InkBlocks.split(page.strokes, previousBlocks.keys).map { group ->
+          val ink = InkBlocks.split(page.strokes, previousBlocks.keys, previousEnds, isolateLong).map { group ->
             budget.strokes -= group.size
             budget.points -= group.sumOf { it.points.size }
             require(budget.strokes >= 0 && budget.points >= 0) { "Notebook ink limit" }
             val key = group.first().id
             val previous = previousBlocks[key]
             val block = if (previous != null && previous.strokes.size == group.size &&
-              group.indices.all { previous.strokes[it] === group[it] }) previous else {
+              group.indices.all { previous.strokes[it] === group[it] || replica && previous.strokes[it] == group[it] }) previous else {
               val bytes = InkBlocks.encode(group)
               Block(hash(bytes), bytes.size, group)
             }
@@ -145,6 +155,7 @@ object NotebookArchive {
         val body = Body(note.paginated, pages, if (voice == null) note.recordings else emptyList(),
           note.originals, note.draft, note.missingMedia, voice)
         val content = PampaNoteContainer.utf8(json.encodeToString(body))
+        if (replica) replicaBody = content
         val digest = hash(content)
         payloads[digest] = content.size.toLong() to { content.inputStream() }
         val duration = if (profile == Profile.CURRENT) 0L else note.recordings.fold(0L) { total, session ->
@@ -155,19 +166,28 @@ object NotebookArchive {
         require(record.size <= PampaNoteContainer.CHUNK_BYTES)
         records.add(record)
         metadata += content.size + record.size
+        if (replica && metadata > maxMetadata) throw ReplicaCapacity()
         require(metadata <= MAX_METADATA) { "Notebook metadata limit" }
       }
       require(payloads.keys.none { it in media || it in absent })
+      if (replica && records.size + payloads.size + 1 > PampaNoteContainer.MAX_ENTRIES) throw ReplicaCapacity()
       require(records.size + payloads.size + media.size + 1 <= PampaNoteContainer.MAX_ENTRIES)
     }
 
-    internal fun writeReplica(record: (ByteArray) -> Unit) {
+    internal fun replicaIdentity(): ByteArray {
+      require(replica)
+      return MessageDigest.getInstance("SHA-256").digest(records.single())
+    }
+
+    internal fun writeReplica(previous: Plan?, record: (ByteArray, ByteArray?) -> Unit) {
       require(replica && profile == Profile.PRIVATE && media.isEmpty() && records.size == 1 && publication == null)
-      record(records.single())
+      record(records.single(), null)
       val body = payloads.values.last()
-      record(body.second().use { it.readBytes() })
-      payloads.values.forEach { block ->
-        if (block !== body) record(block.second().use { it.readBytes() })
+      record(replicaContent(), previous?.replicaContent())
+      for ((key, block) in payloads) {
+        if (block !== body && previous?.replicaInk?.containsKey(key) != true) {
+          record(block.second().use { it.readBytes() }, null)
+        }
       }
     }
 
@@ -232,11 +252,11 @@ object NotebookArchive {
 
   private fun inkBudget() = InkBlocks.Budget(NotebookDocument.editableStrokes, NotebookDocument.editablePoints)
 
-  internal fun readReplica(readRecord: (Int) -> ByteArray): NotebookDocument {
-    val indexBytes = readRecord(PampaNoteContainer.CHUNK_BYTES)
+  internal fun readReplica(previous: Plan?, readRecord: (Int, ByteArray?) -> ByteArray): NotebookDocument {
+    val indexBytes = readRecord(PampaNoteContainer.CHUNK_BYTES, null)
     val index = json.decodeFromString<Index>(PampaNoteContainer.utf8(indexBytes))
     require(index.revision > 0 && index.activePart == null && index.publication == null)
-    val data = readRecord(MAX_METADATA - indexBytes.size)
+    val data = readRecord(MAX_METADATA - indexBytes.size, previous?.replicaContent())
     require(hash(data) == index.content)
     val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(data))
     require(body.draft == null && body.voiceBlock == null && body.pages.size in 1..NotebookDocument.MAX_PAGES)
@@ -244,9 +264,17 @@ object NotebookArchive {
     val budget = inkBudget()
     val pages = body.pages.map { page ->
       val strokes = page.ink.flatMap { digest ->
-        val bytes = readRecord(InkBlocks.MAX_BYTES)
-        require(hash(bytes) == digest)
-        InkBlocks.decode(bytes, budget)
+        val known = previous?.replicaInk?.get(digest)
+        if (known == null) {
+          val bytes = readRecord(InkBlocks.MAX_BYTES, null)
+          require(hash(bytes) == digest)
+          InkBlocks.decode(bytes, budget)
+        } else {
+          budget.strokes -= known.strokes.size
+          budget.points -= known.strokes.sumOf { it.points.size }
+          require(budget.strokes >= 0 && budget.points >= 0)
+          known.strokes
+        }
       }
       NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf)
     }

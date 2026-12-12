@@ -12,15 +12,22 @@ internal object InkBlocks {
   private const val VERSION = 1
   private const val MAX_STROKES = 128
   private const val TARGET_POINTS = 32_768
+  private const val STANDALONE_POINTS = TARGET_POINTS / 4
   const val MAX_BYTES = 5 * 1024 * 1024
 
-  fun split(strokes: List<PenStroke>, boundaries: Set<String>): List<List<PenStroke>> {
+  fun split(
+    strokes: List<PenStroke>,
+    boundaries: Set<String>,
+    previousEnds: Set<String> = emptySet(),
+    isolateLong: Boolean = false,
+  ): List<List<PenStroke>> {
     val result = mutableListOf<List<PenStroke>>()
     var start = 0
     var samples = 0
     for ((index, stroke) in strokes.withIndex()) {
       if (index > start && (index - start >= MAX_STROKES || samples + stroke.points.size > TARGET_POINTS ||
-        stroke.id in boundaries)) {
+        stroke.id in boundaries || strokes[index - 1].id in previousEnds ||
+        isolateLong && (stroke.points.size >= STANDALONE_POINTS || strokes[index - 1].points.size >= STANDALONE_POINTS))) {
         result.add(strokes.subList(start, index).toList())
         start = index
         samples = 0
