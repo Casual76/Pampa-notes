@@ -71,10 +71,13 @@ internal fun ImageEditorDialog(
   noteId: String,
   media: NotebookMedia,
   following: Boolean,
+  waiting: Boolean,
   onDismiss: () -> Unit,
   apply: (PageImage?, Boolean) -> Unit,
 ) {
-  val bitmap by produceState<Bitmap?>(null, image.asset, noteId) {
+  val bitmap by produceState<Bitmap?>(null, image.asset, noteId, waiting) {
+    value = null
+    if (waiting) return@produceState
     value = try {
       media.bitmap(noteId, image.asset, 1280)
     } catch (cancelled: CancellationException) {
@@ -97,36 +100,41 @@ internal fun ImageEditorDialog(
       modifier = Modifier.dismissPageSheetOnEscape(onDismiss).focusRequester(focus).focusable(),
       actions = {
         FluidButton(stringResource(R.string.qn_apply), { apply(result, false) },
-          enabled = result != null && bitmap != null, fillWidth = true)
+          enabled = !waiting && result != null && bitmap != null, fillWidth = true)
       },
     ) {
       if (following) {
         FluidButton(stringResource(R.string.qn_pin_photo), { apply(result, true) },
           enabled = result != null, style = FluidButtonStyle.Tinted, fillWidth = true)
       }
-      val source = bitmap
+      val source = bitmap.takeUnless { waiting }
       if (source != null) {
         CropArea(source, crop) { crop = it }
+      } else if (waiting) {
+        Text(androidx.compose.ui.res.pluralStringResource(R.plurals.qn_waiting_images, 1, 1),
+          style = MaterialTheme.typography.bodyMedium)
       } else {
         Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodyMedium)
       }
       Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller), {
-          scale = (scale / 1.15f).coerceAtLeast(.1f)
-        })
-        Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-        FluidCapsuleAction(FluidIcons.ExpandLess, stringResource(R.string.qn_larger), {
-          scale = (scale * 1.15f).coerceAtMost(5f)
-        })
-        FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_rotate), {
-          rotation = (rotation + 90) % 360
-        })
-        FluidCapsuleAction(FluidIcons.History, stringResource(R.string.qn_restore), {
-          rotation = 0f
-          scale = 1f
-          crop = Crop()
-        })
+        if (!waiting) {
+          FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller), {
+            scale = (scale / 1.15f).coerceAtLeast(.1f)
+          })
+          Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+          FluidCapsuleAction(FluidIcons.ExpandLess, stringResource(R.string.qn_larger), {
+            scale = (scale * 1.15f).coerceAtMost(5f)
+          })
+          FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_rotate), {
+            rotation = (rotation + 90) % 360
+          })
+          FluidCapsuleAction(FluidIcons.History, stringResource(R.string.qn_restore), {
+            rotation = 0f
+            scale = 1f
+            crop = Crop()
+          })
+        }
         FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), { apply(null, false) }, destructive = true)
       }
       FluidButton(stringResource(R.string.qn_cancel), onDismiss, fillWidth = true)

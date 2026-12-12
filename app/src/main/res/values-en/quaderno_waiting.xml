@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_waiting_pdf">1 PDF background pending. You can write, but marks may not line up.</string>
+  <plurals name="qn_waiting_images">
+    <item quantity="one">%1$d image pending. You can write.</item>
+    <item quantity="other">%1$d images pending. You can write.</item>
+  </plurals>
+  <plurals name="qn_waiting_pdf_images">
+    <item quantity="one">1 PDF background and %1$d image pending. You can write, but marks may not line up.</item>
+    <item quantity="other">1 PDF background and %1$d images pending. You can write, but marks may not line up.</item>
+  </plurals>
+</resources>

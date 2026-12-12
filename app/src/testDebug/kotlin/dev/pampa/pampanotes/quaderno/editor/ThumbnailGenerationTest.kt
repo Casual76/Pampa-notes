@@ -105,6 +105,15 @@ class ThumbnailGenerationTest {
     assertFalse(published)
   }
 
+  @Test fun aMissingPdfStillShowsTheWrittenSheetWithoutReadingAnyMediaBytes() = runBlocking {
+    val asset = Asset("c".repeat(64), 300_000_000, "application/pdf")
+    val page = NotePage(pdf = PdfBackground(asset, 0), text = PageText("Lezione di ottica"))
+    val note = store.save(NotebookDocument(pages = listOf(page), missingMedia = setOf(asset.sha256)))
+    render(note, 0)
+    assertTrue(published)
+    assertEquals(0, draws)
+  }
+
   @Test fun anOversizedAssetIsNotCopiedEvenOnceAndCancellationClosesTheStream() = runBlocking {
     val note = save()
     runCatching { render(note, 1) }

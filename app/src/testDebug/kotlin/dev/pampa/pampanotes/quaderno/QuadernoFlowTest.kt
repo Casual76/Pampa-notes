@@ -98,6 +98,26 @@ class QuadernoFlowTest {
     assertEquals(Paper.DOTS, model.session!!.state.value.page.paper)
   }
 
+  @Test fun waitingForTheMissingPdfDoesNotPreventTypingInTheOpenNote() {
+    launch()
+    val asset = Asset("a".repeat(64), 1000, "application/pdf")
+    val background = PdfBackground(asset, 1)
+    val saved = model.store.save(NotebookDocument(pages = listOf(NotePage(pdf = background)),
+      paginated = true, missingMedia = setOf(asset.sha256)))
+    rule.runOnIdle { model.open(saved.info.id) }
+    await()
+    rule.onNodeWithText(application.getString(R.string.qn_waiting_pdf)).assertIsDisplayed()
+    rule.onNodeWithText(application.getString(R.string.qn_media_error)).assertDoesNotExist()
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
+    rule.runOnIdle { bodyEditor().text.append("Quando torna lo sfondo") }
+    await()
+    val current = model.store.load(saved.info.id)
+    assertEquals("Quando torna lo sfondo", current.pages.single().text.value)
+    assertEquals(background, current.pages.single().pdf)
+    assertEquals(setOf(asset.sha256), current.missingMedia)
+    rule.onNodeWithText(application.getString(R.string.qn_media_error)).assertDoesNotExist()
+  }
+
   @Test fun wheelAndFormattingCanBeOpenedAtDoubleSizeInRtl() {
     launch(large = true)
     create()

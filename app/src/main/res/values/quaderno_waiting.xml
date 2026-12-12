@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_waiting_pdf">1 sfondo PDF in attesa. Puoi scrivere, ma i tratti potrebbero finire fuori posto.</string>
+  <plurals name="qn_waiting_images">
+    <item quantity="one">%1$d immagine in attesa. Puoi scrivere.</item>
+    <item quantity="other">%1$d immagini in attesa. Puoi scrivere.</item>
+  </plurals>
+  <plurals name="qn_waiting_pdf_images">
+    <item quantity="one">1 sfondo PDF e %1$d immagine in attesa. Puoi scrivere, ma i tratti potrebbero finire fuori posto.</item>
+    <item quantity="other">1 sfondo PDF e %1$d immagini in attesa. Puoi scrivere, ma i tratti potrebbero finire fuori posto.</item>
+  </plurals>
+</resources>

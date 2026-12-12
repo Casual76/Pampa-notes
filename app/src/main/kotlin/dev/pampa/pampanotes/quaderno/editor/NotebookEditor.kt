@@ -130,7 +130,7 @@ internal fun NotebookEditor(
   var confirmPrint by remember { mutableStateOf(false) }
   var image by remember(page.id) { mutableStateOf<PageImage?>(null) }
   var pictures by remember(page.id) { mutableStateOf(false) }
-  var loadError by remember(page.id, page.pdf) { mutableStateOf(false) }
+  var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
   var dockHeight by remember { mutableIntStateOf(0) }
   var returnToText by rememberSaveable { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(false) }
@@ -353,6 +353,7 @@ internal fun NotebookEditor(
         session.continueText(at)
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
+    WaitingMedia(page, note.missingMedia)
     if (loadError) {
       Text(stringResource(R.string.qn_media_error), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable {
@@ -400,7 +401,8 @@ internal fun NotebookEditor(
                 sheet.lastView = lastView
                 sheet.savedSelection = savedSelection
                 sheet.bind(latest.page, tools, dark, latest.document.paginated)
-                cache.bind(latest.page)
+                sheet.missingMedia = latest.document.missingMedia
+                cache.bind(latest.page, latest.document.missingMedia)
                 sheet.listening.index = timeline.takeIf { listening }
                 sheet.listening.onJump = { choices ->
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
@@ -537,7 +539,8 @@ internal fun NotebookEditor(
   }
   image?.let { selected ->
     val linked = page.text.figures.any { it.imageId == selected.id }
-    ImageEditorDialog(selected, info.id, media, linked, onDismiss = { image = null }) { replacement, pin ->
+    ImageEditorDialog(selected, info.id, media, linked, selected.asset.sha256 in note.missingMedia,
+      onDismiss = { image = null }) { replacement, pin ->
       if (!session.reframePicture(page.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
       image = null
     }

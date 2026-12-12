@@ -58,22 +58,29 @@ internal class SheetBitmaps(
   private var previousTransform: SheetTransform? = null
   private var previousImages: List<PageImage>? = null
   private var currentPdf: PdfBackground? = null
+  private var missingMedia: Set<String> = emptySet()
   private var paused = false
   private var maxEdge = 0
   var onFailure: () -> Unit = {}
 
-  fun bind(page: NotePage) {
+  @JvmOverloads
+  fun bind(page: NotePage, missingMedia: Set<String> = emptySet()) {
     val old = currentPdf
-    val current = page.pdf
-    if (old == current) return
+    val current = page.pdf?.takeUnless { it.asset.sha256 in missingMedia }
+    val changed = this.missingMedia != missingMedia
+    if (old == current && !changed) return
+    this.missingMedia = missingMedia
     currentPdf = current
     previousTransform = null
-    active.filterKeys { it.index != null && !it.isCurrentPdf() }.values.forEach { it.cancel() }
-    if (old != null && current?.asset != old.asset) {
-      cache.snapshot().keys.filter { it.index != null }.forEach { cache.remove(it) }
-      failed.removeAll { it.index != null }
-      scope.launch { pdf.release() }
+    // A job cancelled before its first dispatch never runs its finally block.
+    active.keys.filterNot { it.canLoad() }.forEach { active.remove(it)?.cancel() }
+    val releasePdf = old != null && current?.asset != old.asset
+    if (releasePdf || changed && missingMedia.isNotEmpty()) {
+      fun obsolete(key: BitmapKey) = key.asset.sha256 in missingMedia || releasePdf && key.index != null
+      cache.snapshot().keys.filter(::obsolete).forEach { cache.remove(it) }
+      failed.removeAll(::obsolete)
     }
+    if (releasePdf) scope.launch { pdf.release() }
   }
 
   fun pause() {
@@ -90,18 +97,21 @@ internal class SheetBitmaps(
 
   private fun BitmapKey.isCurrentPdf() = currentPdf?.let { it.asset == asset && it.index == index } == true
 
+  private fun BitmapKey.canLoad() = asset.sha256 !in missingMedia && (index == null || isCurrentPdf())
+
   fun get(sheet: NotebookSheet, asset: Asset, index: Int?, allowLoad: Boolean): Bitmap? {
-    if (paused) return null
+    if (paused || asset.sha256 in missingMedia) return null
     val view = sheet.transform ?: return null
     val page = sheet.page
     if (previousTransform !== view || previousImages !== page.images) {
       val visible = page.images.count { image ->
+        if (image.asset.sha256 in missingMedia) return@count false
         val radius = hypot(image.width, image.height) * view.scale / 2
         val centerX = view.origin.x + (image.left + image.width / 2) * view.scale
         val centerY = view.origin.y + (image.top + image.height / 2) * view.scale
         centerX + radius >= 0 && centerX - radius <= view.viewport.widthPx &&
           centerY + radius >= 0 && centerY - radius <= view.viewport.heightPx
-      } + if (page.pdf != null) 1 else 0
+      } + if (currentPdf != null) 1 else 0
       maxEdge = visibleEdge(visible, cache.maxSize())
       previousImages = page.images
       previousTransform = view
@@ -114,7 +124,7 @@ internal class SheetBitmaps(
       try {
         val image = if (index == null) media.bitmap(id, asset, key.edge)
         else pdf.bitmap(PdfBackground(asset, index), key.edge)
-        if (!isActive || paused || index != null && !key.isCurrentPdf()) {
+        if (!isActive || paused || !key.canLoad()) {
           image.recycle()
           return@launch
         }
@@ -123,7 +133,7 @@ internal class SheetBitmaps(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (!isActive || paused || index != null && !key.isCurrentPdf()) return@launch
+        if (!isActive || paused || !key.canLoad()) return@launch
         failed.add(key)
         onFailure()
       } finally {
@@ -200,7 +210,8 @@ internal suspend fun renderThumbnail(
     if (info.trashedAt != null || !allowed()) throw SecurityException()
     val expected = mapOf(info.id to revision)
     if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
-    val page = store.preview(info) { task.ensureActive() }.previewText()
+    val preview = store.previewWithMedia(info) { task.ensureActive() }
+    val page = preview.page.previewText()
     val size = 384
     val scale = size / page.width
     val typed = if (page.text.value.isNotBlank() && page.width > 128f) PrintText(context, page) else null
@@ -216,7 +227,7 @@ internal suspend fun renderThumbnail(
     var remaining = maxReadBytes
     suspend fun load(key: BitmapKey, edge: Int) {
       task.ensureActive()
-      if (key in bitmaps) return
+      if (key in bitmaps || key.asset.sha256 in preview.missingMedia) return
       require(key.asset.bytes in 1..remaining)
       remaining -= key.asset.bytes
       bitmaps[key] = media.bitmap(info.id, key.asset, edge, key.index)
@@ -225,6 +236,7 @@ internal suspend fun renderThumbnail(
     try {
       page.pdf?.let { pdf -> load(BitmapKey(pdf.asset, pdf.index), size * 2) }
       for (image in page.images) {
+        if (image.asset.sha256 in preview.missingMedia) continue
         val radius = hypot(image.width, image.height) / 2
         val x = image.left + image.width / 2
         val y = image.top + image.height / 2
@@ -239,7 +251,8 @@ internal suspend fun renderThumbnail(
       result = rendered
       val canvas = Canvas(rendered)
       canvas.drawColor(Color.WHITE)
-      PaperRenderer().draw(canvas, page, matrix, false) { asset, index -> bitmaps[BitmapKey(asset, index)] }
+      PaperRenderer().draw(canvas, page, matrix, false,
+        { asset, index -> bitmaps[BitmapKey(asset, index)] }, preview.missingMedia)
       NotebookInkRenderer().draw(canvas, page.strokes, matrix, false)
       if (typed != null) {
         canvas.concat(matrix)

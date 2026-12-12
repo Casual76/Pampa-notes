@@ -36,6 +36,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   val pdfNavigation = PdfNavigation(this)
   var recordingTime: () -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
+  var missingMedia: Set<String> = emptySet()
   var page = NotePage()
     private set
   var tools = NotebookTools()
@@ -268,7 +269,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   override fun onDraw(canvas: Canvas) {
     val view = transform ?: return
     canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
-    paper.draw(canvas, page, toScreen, dark, bitmap)
+    paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
     val clip = canvas.save()
     canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),

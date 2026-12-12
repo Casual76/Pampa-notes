@@ -20,11 +20,20 @@ internal typealias AssetBitmap = (Asset, Int?) -> Bitmap?
 
 internal class PaperRenderer {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val clock = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+  }
   private val clip = Rect()
   private val area = RectF()
   private val region = Rect()
 
-  fun draw(canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap) {
+  fun draw(canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap) =
+    draw(canvas, page, matrix, dark, bitmap, emptySet())
+
+  fun draw(
+    canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap, missingMedia: Set<String>,
+  ) {
     val saved = canvas.save()
     try {
       canvas.concat(matrix)
@@ -35,9 +44,12 @@ internal class PaperRenderer {
         ruling(canvas, page, dark)
       } else {
         area.set(0f, 0f, page.width, page.height)
-        val background = bitmap(pdf.asset, pdf.index)
-        if (background != null) canvas.drawBitmap(background, null, area, paint)
-        else missing(canvas, dark = false)
+        if (pdf.asset.sha256 in missingMedia) waiting(canvas, page.width, dark = false)
+        else {
+          val background = bitmap(pdf.asset, pdf.index)
+          if (background != null) canvas.drawBitmap(background, null, area, paint)
+          else missing(canvas, dark = false)
+        }
       }
       for (image in page.images) {
         val centerX = image.left + image.width / 2f
@@ -49,8 +61,11 @@ internal class PaperRenderer {
         canvas.rotate(image.rotation, centerX, centerY)
         area.set(image.left, image.top, image.left + image.width, image.top + image.height)
         if (!canvas.quickRejectCompat(area)) {
-          val original = bitmap(image.asset, null)
-          if (original != null) drawImage(canvas, image, original) else missing(canvas, dark)
+          if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, dark && pdf == null)
+          else {
+            val original = bitmap(image.asset, null)
+            if (original != null) drawImage(canvas, image, original) else missing(canvas, dark)
+          }
         }
         canvas.restoreToCount(before)
       }
@@ -69,6 +84,19 @@ internal class PaperRenderer {
     region.setCrop(image.crop, original.width, original.height)
     if (region.isEmpty) missing(canvas, dark = false)
     else canvas.drawBitmap(original, region, area, paint)
+  }
+
+  private fun waiting(canvas: Canvas, pageWidth: Float, dark: Boolean) {
+    missing(canvas, dark)
+    val radius = minOf(area.width(), area.height(), pageWidth / 4f) / 6f
+    val x = area.centerX()
+    val y = area.centerY()
+    clock.color = paint.color
+    clock.alpha = 128
+    clock.strokeWidth = radius / 7f
+    canvas.drawCircle(x, y, radius, clock)
+    canvas.drawLine(x, y, x, y - radius * .6f, clock)
+    canvas.drawLine(x, y, x + radius * .4f, y + radius * .2f, clock)
   }
 
   private fun missing(canvas: Canvas, dark: Boolean) {
