@@ -36,6 +36,19 @@ internal object InkSymbols {
     }
   }
 
+  val guide by lazy {
+    outline("Quaderno.Guide") {
+      moveTo(2.5f, 20f)
+      horizontalLineTo(21.5f)
+      moveTo(3f, 14f)
+      curveTo(11f, 7f, 10.1f, 1.4f, 7.3f, 4.9f)
+      curveTo(4.5f, 8.5f, 3.8f, 16.9f, 8.4f, 15.1f)
+      curveTo(11.1f, 14f, 12.2f, 8.9f, 14.3f, 9.2f)
+      curveTo(16.6f, 9.7f, 12.8f, 15.8f, 16.8f, 15.1f)
+      curveTo(18.5f, 14.8f, 19.4f, 13.6f, 21f, 11.6f)
+    }
+  }
+
   val marker by lazy {
     outline("Quaderno.Marker") {
       moveTo(6.4f, 11.8f)

@@ -1,0 +1,255 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import androidx.core.graphics.createBitmap
+import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
+import java.time.Duration
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w1080dp-h780dp-mdpi")
+class WritingLineTest {
+  private val sheet = NotebookSheet(ApplicationProvider.getApplicationContext<Application>())
+  private val changes = mutableListOf<NotePage>()
+  private val tools = NotebookTools(shapes = false)
+  private val image: Bitmap = createBitmap(1080, 780)
+  private val paint = Canvas(image)
+
+  init {
+    sheet.onChange = { changes.add(it) }
+    bind(NotePage(), tools)
+  }
+
+  private fun bind(page: NotePage = sheet.page, settings: NotebookTools = tools, dark: Boolean = false) {
+    sheet.bind(page, settings, dark, paginated = false)
+    sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    sheet.layout(0, 0, 1080, 780)
+  }
+
+  private fun pen(action: Int, x: Float, y: Float, button: Boolean = false) {
+    val p = sheet.transform!!.toScreen(SheetPoint(x.toDouble(), y.toDouble()))
+    val props = MotionEvent.PointerProperties().apply {
+      id = 4
+      toolType = MotionEvent.TOOL_TYPE_STYLUS
+    }
+    val coords = MotionEvent.PointerCoords().apply {
+      this.x = p.x.toFloat()
+      this.y = p.y.toFloat()
+      pressure = .62f
+      orientation = -.25f
+      setAxisValue(MotionEvent.AXIS_TILT, .3f)
+    }
+    val event = MotionEvent.obtain(100L, 103L, action, 1, arrayOf(props), arrayOf(coords), 0,
+      if (button) MotionEvent.BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  private fun letter(x: Float = 175f, y: Float = 220f) {
+    pen(MotionEvent.ACTION_DOWN, x, y - 20)
+    pen(MotionEvent.ACTION_MOVE, x + 2, y)
+    pen(MotionEvent.ACTION_UP, x + 12, y - 18)
+  }
+
+  // Read a column well away from every actual mark. There should be exactly
+  // one short band of pixels on either light or dark paper.
+  private fun line(): IntRange? {
+    sheet.draw(paint)
+    val pixels = (0 until image.height).filter { row ->
+      image.getPixel(844, row) != if (sheet.dark) Color.BLACK else Color.WHITE
+    }
+    if (pixels.isEmpty()) return null
+    assertTrue("Multiple guides $pixels", pixels.last() - pixels.first() < 5)
+    return pixels.first()..pixels.last()
+  }
+
+  @Test fun followsNewLineNotLettersAndLeavesInkAudioAndUndoAlone() {
+    sheet.recordingTime = { AudioAnchor("part", 110L, 124L) }
+    assertNull(line())
+    letter()
+    val first = requireNotNull(line())
+    assertTrue(first.first in 220..225)
+    val stroke = changes.single().strokes.single()
+    assertEquals(3, stroke.points.size)
+    assertEquals(220f, stroke.points.y(1), 0f)
+    assertEquals(.62f, stroke.points.pressure(1)!!, 0f)
+    assertEquals(AudioAnchor("part", 110L, 124L), stroke.audio)
+    letter(x = 390f, y = 224f)
+    assertEquals(first, line())
+    letter(x = 174f, y = 257f)
+    assertEquals(first.first + 37, requireNotNull(line()).first)
+    assertEquals(3, sheet.page.strokes.size)
+    assertEquals(3, changes.size)
+  }
+
+  @Test fun theLineIsVisibleWhileThePenIsDownAndFadesOnlyAfterPenUp() {
+    pen(MotionEvent.ACTION_DOWN, 300f, 201f)
+    pen(MotionEvent.ACTION_MOVE, 303f, 223f)
+    pen(MotionEvent.ACTION_MOVE, 308f, 202f)
+    val first = requireNotNull(line())
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(7))
+    assertEquals(first, line())
+    assertTrue(changes.isEmpty())
+    pen(MotionEvent.ACTION_UP, 312f, 235f)
+    assertEquals(first, line())
+    val time = SystemClock.uptimeMillis()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(6))
+    assertTrue(SystemClock.uptimeMillis() > time)
+    assertNull(line())
+    assertEquals(1, changes.size)
+    letter(x = 360f, y = 227f)
+    assertEquals(first, line())
+  }
+
+  @Test fun theLineMovesWithThePageButIsStillHairlineAtTripleZoom() {
+    bind(dark = true)
+    letter()
+    val first = requireNotNull(line())
+    assertTrue(first.first in 220..225)
+    val center = SheetPoint(290.0, 220.0)
+    sheet.restore(center, 3.0)
+    val enlarged = requireNotNull(line())
+    assertTrue(enlarged.first in 394..402)
+    assertTrue(kotlin.math.abs(first.count() - enlarged.count()) <= 1)
+    sheet.display(sheet.transform!!.panBy(0.0, -101.0))
+    assertEquals(enlarged.first - 101, requireNotNull(line()).first)
+    assertEquals(1, changes.size)
+  }
+
+  @Test fun cancellingOrSwitchingPagesNeverLeavesALineBehind() {
+    letter()
+    val page = sheet.page
+    pen(MotionEvent.ACTION_DOWN, 180f, 350f)
+    pen(MotionEvent.ACTION_MOVE, 184f, 372f)
+    pen(MotionEvent.ACTION_MOVE, 192f, 361f)
+    assertNotNull(line())
+    pen(MotionEvent.ACTION_CANCEL, 196f, 364f)
+    assertNull(line())
+    assertSame(page, sheet.page)
+    letter()
+    assertNotNull(line())
+    bind(NotePage())
+    assertNull(line())
+    assertTrue(sheet.page.strokes.isEmpty())
+  }
+
+  @Test fun keyboardWithStylusIsStillWritingButEraserMarkersLaserLassoAndPanningNeverAre() {
+    bind(settings = tools.copy(selected = EditorTool.TEXT))
+    letter()
+    assertNotNull(line())
+    for (t in listOf(EditorTool.ERASER, EditorTool.HIGHLIGHTER, EditorTool.LASER, EditorTool.LASSO)) {
+      bind(NotePage(), tools.copy(selected = t))
+      letter()
+      assertNull(t.name, line())
+    }
+    bind(NotePage())
+    pen(MotionEvent.ACTION_DOWN, 455f, 120f, button = true)
+    pen(MotionEvent.ACTION_MOVE, 455f, 152f, button = true)
+    pen(MotionEvent.ACTION_UP, 477f, 117f, button = true)
+    assertNull(line())
+    val before = sheet.page
+    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP).forEachIndexed { index, action ->
+      val finger = MotionEvent.obtain(400L, 400L + index * 10, action, 818f, 200f + 32 * index, 0)
+      try { sheet.dispatchTouchEvent(finger) } finally { finger.recycle() }
+    }
+    assertSame(before, sheet.page)
+    assertNull(line())
+  }
+
+  @Test fun disablingDuringAPauseRemovesOnlyTheLineAndPersistsAcrossNewNotes() {
+    letter()
+    assertNotNull(line())
+    val original = sheet.page
+    val settings = tools.copy(writingGuide = false, guideStrength = 74, keepGuide = true)
+    bind(original, settings)
+    assertSame(original, sheet.page)
+    assertNull(line())
+    val prefs = ToolPreferences(sheet.context)
+    prefs.save(settings)
+    assertEquals(settings, ToolPreferences(sheet.context).load())
+    letter()
+    assertNull(line())
+    bind(settings = settings.copy(writingGuide = true))
+    letter()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(35))
+    assertNotNull(line())
+    assertEquals(3, changes.size)
+  }
+
+  @Test fun anErasedLineNoLongerDeterminesTheNextWritingPosition() {
+    letter()
+    val y = requireNotNull(line()).first
+    pen(MotionEvent.ACTION_DOWN, 181f, 210f, button = true)
+    pen(MotionEvent.ACTION_UP, 181f, 210f, button = true)
+    assertTrue(sheet.page.strokes.isEmpty())
+    assertNull(line())
+    letter(y = 230f)
+    assertEquals(y + 10, requireNotNull(line()).first)
+  }
+
+  @Test fun pinchWithFingerDrawingEnabledRestoresTheCommittedLineAndOnlyZooms() {
+    bind(settings = tools.copy(drawWithFinger = true, keepGuide = true))
+    letter()
+    val y = requireNotNull(line()).first
+    val before = sheet.page
+    fun fingers(action: Int, right: Float, count: Int) {
+      val e = MotionEvent.obtain(200L, 220L, action, count,
+        Array(count) { i -> MotionEvent.PointerProperties().apply {
+          id = 4 + i
+          toolType = MotionEvent.TOOL_TYPE_FINGER
+        } }, Array(count) { i -> MotionEvent.PointerCoords().apply {
+          x = if (i == 0) 300f else right
+          this.y = 220f
+        } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+      try { sheet.dispatchTouchEvent(e) } finally { e.recycle() }
+    }
+    fingers(MotionEvent.ACTION_DOWN, 600f, 1)
+    val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    fingers(MotionEvent.ACTION_POINTER_DOWN or second, 600f, 2)
+    fingers(MotionEvent.ACTION_MOVE, 900f, 2)
+    fingers(MotionEvent.ACTION_POINTER_UP or second, 900f, 2)
+    fingers(MotionEvent.ACTION_UP, 0f, 1)
+    assertEquals(2.0, sheet.transform!!.zoom, .001)
+    assertSame(before, sheet.page)
+    assertEquals(1, changes.size)
+    val newLine = requireNotNull(line())
+    assertTrue(newLine.first in y..y + 5)
+  }
+
+  @Test fun switchingToTimedWhileAttachedSchedulesAFrameEvenIfTheUserStopsWriting() {
+    val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+    try {
+      activity.get().setContentView(sheet)
+      val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      looper.idle()
+      bind(settings = tools.copy(keepGuide = true))
+      letter()
+      looper.idleFor(Duration.ofMillis(100))
+      bind(settings = tools)
+      looper.idleFor(Duration.ofMillis(400))
+      val shadow = org.robolectric.Shadows.shadowOf(sheet)
+      shadow.clearWasInvalidated()
+      looper.idleFor(Duration.ofSeconds(4))
+      assertTrue("The display needs refreshing after the writing pause", shadow.wasInvalidated())
+    } finally { activity.pause().stop().destroy() }
+  }
+}

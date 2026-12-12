@@ -1,0 +1,8 @@
+<resources>
+  <string name="qtools_guide">Handwriting guide</string>
+  <string name="qtools_guide_visible">Show baseline</string>
+  <string name="qtools_guide_note">The line settles under your first letters and follows you to the next line. Your handwriting stays as you wrote it.</string>
+  <string name="qtools_guide_hold">Keep it visible between strokes</string>
+  <string name="qtools_guide_strength">Intensity</string>
+  <string name="qtools_panel_close">Close panel</string>
+</resources>

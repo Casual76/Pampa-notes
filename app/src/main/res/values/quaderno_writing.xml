@@ -1,0 +1,8 @@
+<resources>
+  <string name="qtools_guide">Guida alla scrittura</string>
+  <string name="qtools_guide_visible">Mostra la riga</string>
+  <string name="qtools_guide_note">La riga si posa sotto le prime lettere e ti segue a ogni nuova riga. I tratti restano come li scrivi.</string>
+  <string name="qtools_guide_hold">Lasciala visibile nelle pause</string>
+  <string name="qtools_guide_strength">Intensità</string>
+  <string name="qtools_panel_close">Chiudi pannello</string>
+</resources>

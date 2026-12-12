@@ -1,0 +1,99 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import androidx.core.graphics.createBitmap
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** Only synthetic events on an isolated view. Never opens a user's library or touches the clipboard. */
+class NotebookWritingDeviceTest {
+  private val runner = InstrumentationRegistry.getInstrumentation()
+  private val context = runner.targetContext
+  private var time = 0L
+  private var start = 0L
+
+  private fun onSheet(settings: NotebookTools, block: NotebookSheet.(Bitmap) -> Unit) {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    var failure: Throwable? = null
+    runner.runOnMainSync {
+      failure = runCatching {
+        val sheet = NotebookSheet(context)
+        sheet.bind(NotePage(), settings, dark = false, paginated = false)
+        sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY),
+          MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+        sheet.layout(0, 0, 1080, 780)
+        val pixels = createBitmap(1080, 780)
+        try { sheet.block(pixels) } finally { pixels.recycle() }
+      }.exceptionOrNull()
+    }
+    failure?.let { throw it }
+  }
+
+  private fun NotebookSheet.send(action: Int, x: Int, y: Int, finger: Boolean = false) {
+    val props = MotionEvent.PointerProperties().apply {
+      id = 4
+      toolType = if (finger) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS
+    }
+    val screen = transform!!.toScreen(SheetPoint(x.toDouble(), y.toDouble()))
+    val coords = MotionEvent.PointerCoords().apply {
+      this.x = screen.x.toFloat()
+      this.y = screen.y.toFloat()
+      pressure = .62f
+      setAxisValue(MotionEvent.AXIS_TILT, .3f)
+    }
+    time += 12
+    if (action == MotionEvent.ACTION_DOWN) start = time
+    val event = MotionEvent.obtain(start, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+      if (finger) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS, 0)
+    try { dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  @Test fun oneWritingLineBelowCursiveStaysStillUntilTheNextRowAtBothZoomLevels() {
+    onSheet(NotebookTools(keepGuide = true, shapes = false)) { pixels ->
+      val canvas = Canvas(pixels)
+      fun reference(): Int {
+        draw(canvas)
+        val rows = (0 until pixels.height).filter { pixels.getPixel(844, it) != Color.WHITE }
+        assertFalse(rows.isEmpty())
+        assertTrue(rows.last() - rows.first() < 5)
+        return rows.first()
+      }
+      send(MotionEvent.ACTION_DOWN, 225, 220)
+      send(MotionEvent.ACTION_MOVE, 232, 200)
+      send(MotionEvent.ACTION_MOVE, 239, 220)
+      send(MotionEvent.ACTION_MOVE, 242, 205)
+      val first = reference()
+      assertTrue(first in 220..225)
+      assertTrue(page.strokes.isEmpty())
+      send(MotionEvent.ACTION_MOVE, 320, 236)
+      send(MotionEvent.ACTION_UP, 389, 217)
+      assertEquals(first, reference())
+      assertEquals(6, page.strokes.single().points.size)
+      assertEquals(236f, page.strokes.single().points.y(4), 0f)
+      restore(SheetPoint(330.0, 220.0), 3.0)
+      val zoomed = reference()
+      assertTrue(zoomed in 393..403)
+      send(MotionEvent.ACTION_DOWN, 218, 238)
+      send(MotionEvent.ACTION_MOVE, 221, 258)
+      send(MotionEvent.ACTION_UP, 225, 245)
+      assertEquals(zoomed + 114, reference())
+      assertEquals(2, page.strokes.size)
+      val written = page
+      bind(written, tools.copy(writingGuide = false), false, false)
+      draw(canvas)
+      assertTrue((0 until pixels.height).all { pixels.getPixel(844, it) == Color.WHITE })
+      assertSame(written, page)
+    }
+  }
+}

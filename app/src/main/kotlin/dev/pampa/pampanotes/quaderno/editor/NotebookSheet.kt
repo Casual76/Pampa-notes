@@ -34,6 +34,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onImage: (PageImage) -> Unit = {}
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
   var onOverflow: (Int?) -> Unit = {}
+  val writing = WritingLine(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
   var recordingTime: () -> AudioAnchor? = { null }
@@ -113,6 +114,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
     if (replaced || switched) touch.reset()
+    if (replaced || switched || !tools.writingGuide || page.strokes !== this.page.strokes) writing.reset()
+    if (tools != this.tools) invalidate()
     if (replaced) {
       transform = null
       pageNeedsLayout = true
@@ -136,7 +139,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     this.paginated = paginated
     this.dark = dark
+    val reschedule = tools.keepGuide != this.tools.keepGuide
     this.tools = tools
+    if (reschedule) writing.schedule()
     if (replaced) {
       val length = editor.length()
       val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
@@ -275,6 +280,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     pdfNavigation.draw(canvas, toScreen)
     canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
       (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
+      writing.draw(canvas, view)
       val live = touch.live()
       val darkInk = dark && page.pdf == null
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)

@@ -57,6 +57,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     drawing = null
     live = null
     sheet.invalidate()
+    sheet.writing.cancel()
     sheet.onImage(image)
   }
 
@@ -148,6 +149,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
     }
     if (panning) return
+    if (current.selected != EditorTool.PEN) sheet.writing.cancel()
     if (current.selected != EditorTool.LASER) sheet.editor.finishEditing()
     if (first.x !in 0.0..view.sheetWidth || first.y !in 0.0..sheet.page.height.toDouble()) {
       suppressed = true
@@ -164,6 +166,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       drawing = InkPoints.Builder()
       lastSampleTime = 0
       anchor = sheet.recordingTime()
+      if (current.selected == EditorTool.PEN) sheet.writing.begin(first, current.pen.width)
       sample(event, index)
     }
     sheet.invalidate()
@@ -247,6 +250,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
       val orientation = if (stylus) axis(MotionEvent.AXIS_ORIENTATION).takeIf { it.isFinite() }?.coerceIn(-6.284f, 6.284f) else null
       points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
+      sheet.writing.sample(posX, posY)
       sampleX = posX
       sampleY = posY
       live = null
@@ -289,6 +293,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         current.selected == EditorTool.ERASER -> {
           sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke))
+          if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
         }
         current.selected == EditorTool.LASSO -> {
           val polygon = if (current.rectangle) corners() else trace
@@ -309,6 +314,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
               } else null
               val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
               sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
+              if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
             }
           }
         }
@@ -401,6 +407,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun stopGesture() {
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(align)
+    if (drawing != null) sheet.writing.interrupt()
     anchor = null
     drawing = null
     live = null
@@ -416,6 +423,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   fun cancel() {
+    sheet.writing.cancel()
     sheet.removeCallbacks(fade)
     stopGesture()
     button.cancel()
@@ -424,6 +432,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun reset() {
     cancel()
+    sheet.writing.reset()
     clearSelection()
   }
 

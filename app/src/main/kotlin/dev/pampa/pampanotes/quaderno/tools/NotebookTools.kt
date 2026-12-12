@@ -26,6 +26,9 @@ data class NotebookTools(
   val rectangle: Boolean = false,
   val shapes: Boolean = true,
   val drawWithFinger: Boolean = false,
+  val writingGuide: Boolean = true,
+  val guideStrength: Int = 58,
+  val keepGuide: Boolean = false,
 ) {
   val activePen: PenPreset get() = if (selected == EditorTool.HIGHLIGHTER) marker else pen
 }

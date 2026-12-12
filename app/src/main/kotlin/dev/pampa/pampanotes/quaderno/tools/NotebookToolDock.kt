@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
@@ -8,13 +9,16 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ink.FluidInkDefaults
-import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.fluidTransitionSource
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidColorRow
@@ -22,10 +26,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidColorWell
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsule
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRecentColors
-import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidSliderRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
@@ -51,7 +53,10 @@ internal fun NotebookToolDock(
   onWheel: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var options by rememberSaveable { mutableStateOf(false) }
+  val namespace = rememberFluidGlassNamespace()
+  var origin by remember { mutableStateOf<Any?>(null) }
+  val source = remember(origin, namespace) { origin?.let { FluidTransitionSource(it, namespace) } }
+  fun Modifier.anchor(id: Any) = fluidTransitionSource(id, namespace, FluidCapsuleShape)
   val settings = stringResource(R.string.qtools_settings)
   val recents = rememberFluidRecentColors()
   FluidFloatingCapsule(
@@ -66,7 +71,8 @@ internal fun NotebookToolDock(
         modifier = Modifier.inkSample(tools.activePen, dark),
         onClick = onWheel,
       )
-      FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { options = true })
+      FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { origin = Options.Settings },
+        modifier = Modifier.anchor(Options.Settings))
     },
   ) {
     Row(
@@ -76,12 +82,19 @@ internal fun NotebookToolDock(
     ) {
       Row(Modifier.selectableGroup()) {
         for (tool in dockOrder) {
-          ToolChoice(tool, tools, dark) {
-            if (tools.selected == tool) options = true
-            else onTools(tools.copy(selected = tool))
+          Box(Modifier.anchor(tool)) {
+            ToolChoice(tool, tools, dark) {
+              if (tools.selected == tool) origin = tool
+              else onTools(tools.copy(selected = tool))
+            }
           }
         }
       }
+      FluidCapsuleAction(
+        InkSymbols.guide, stringResource(R.string.qtools_guide), { origin = Options.Guide },
+        selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
+        modifier = Modifier.anchor(Options.Guide),
+      )
       val pen = tools.activePen
       FluidColorWell(
         color = pen.displayColor(dark),
@@ -100,14 +113,11 @@ internal fun NotebookToolDock(
     }
   }
 
-  FluidGlassSheet(visible = options, onDismissRequest = { options = false }, paneTitle = settings) {
-    FluidSheetScaffold(
-      title = stringResource(tools.selected.label),
-      insetBottom = false,
-      actions = {
-        FluidButton(stringResource(R.string.qtools_done), onClick = { options = false }, fillWidth = true)
-      },
-    ) {
+  val guide = origin == Options.Guide
+  NotebookToolPanel(origin != null, source,
+    stringResource(if (guide) R.string.qtools_guide else tools.selected.label), { origin = null }) {
+    if (guide) WritingOptions(tools, onTools, dark)
+    else {
       when (tools.selected) {
         EditorTool.PEN, EditorTool.HIGHLIGHTER -> InkOptions(tools, onTools, dark, recents)
         EditorTool.ERASER -> EraserOptions(tools, onTools)
@@ -130,6 +140,8 @@ internal fun NotebookToolDock(
     }
   }
 }
+
+private enum class Options { Guide, Settings }
 
 private val dockOrder = listOf(
   EditorTool.TEXT, EditorTool.PEN, EditorTool.HIGHLIGHTER,
