@@ -81,6 +81,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun MotionEvent.pressed() = buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
   private fun MotionEvent.screen(index: Int) = ScreenPoint(getX(index).toDouble(), getY(index).toDouble())
 
+  fun onInlineImage(event: MotionEvent): Boolean {
+    val page = sheet.page
+    if (page.text.figures.isEmpty()) return false
+    val point = sheet.transform?.toSheet(event.screen(0)) ?: return false
+    val image = page.images.lastOrNull { !it.locked && it.contains(point) } ?: return false
+    return page.text.figures.any { it.imageId == image.id }
+  }
+
   fun consume(event: MotionEvent): Boolean {
     if (sheet.transform == null) return false
     val index = event.actionIndex

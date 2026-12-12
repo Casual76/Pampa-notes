@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
+import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
@@ -63,7 +64,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private var revealCursor = false
   private var pageNeedsLayout = false
   private val grow = Runnable {
-    if (!paginated && editor.height > page.height) change(page.copy(height = editor.height + page.width / 2f))
+    if (!paginated && editor.height > page.height && page.height < 10_000_000f) {
+      change(page.copy(height = (editor.height + page.width / 2f).coerceAtMost(10_000_000f)))
+    }
   }
 
   init {
@@ -75,7 +78,15 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.pivotX = 0f
     editor.pivotY = 0f
     editor.recordingTime = { recordingTime() }
-    editor.onIncomingPhoto = { photo -> onIncomingPhoto(page.id, visibleCenter(), photo) }
+    editor.onIncomingPhoto = receive@{ photo ->
+      if (tools.selected == EditorTool.TEXT || editor.isFocused) {
+        val text = editor.pageText.value
+        val offset = editor.selectionEnd
+        if (offset !in 0..text.length || text.getOrNull(offset)?.isLowSurrogate() == true) return@receive false
+        photo.cursor = PhotoCursor(text, offset)
+      }
+      onIncomingPhoto(page.id, visibleCenter(), photo)
+    }
     editor.onChange = { text ->
       if (text != page.text) change(page.copy(text = text))
     }
@@ -92,6 +103,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   fun bind(page: NotePage, tools: NotebookTools, dark: Boolean, paginated: Boolean) {
+    editor.onSettled = null
     val replaced = page.id != this.page.id || page.width != this.page.width
     val cursor = if (replaced) savedSelection?.copyOf() else null
     val switched = this.tools.selected != tools.selected
@@ -107,7 +119,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     if (this.page !== page || dark != this.dark) {
       if (editor.bind(page.text, dark && page.pdf == null)) this.page = page
-      else if (!replaced) this.page = page.copy(text = editor.pageText)
+      else if (!replaced) {
+        // The current IME batch might be empty. In that case onChange will never
+        // fire, so install the deferred model once it is safe to replace the text.
+        editor.onSettled = { bind(page, tools, dark, paginated) }
+      }
       else {
         post { if (this.page.id != page.id) requestLayout() }
         return
@@ -143,6 +159,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
+    editor.onSettled = null
     page = accepted
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.pdf == null)
     requestLayout()
@@ -245,7 +262,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     listening.laidOut()
     pdfNavigation.laidOut()
     removeCallbacks(grow)
-    if (!paginated && editor.height > page.height) post(grow)
+    if (!paginated && editor.height > page.height && page.height < 10_000_000f) post(grow)
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -286,7 +303,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       pdfNavigation.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
-      textTouch = tools.selected == EditorTool.TEXT && !event.isStylus(0)
+      textTouch = tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
       originalTouch?.recycle()
       originalTouch = if (textTouch) MotionEvent.obtain(event) else null
       selectionStart = editor.selectionStart

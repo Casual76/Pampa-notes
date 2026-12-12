@@ -299,6 +299,7 @@ internal class NotebookFiles(
         if (error is UnclassifiedFolder) throw error
         if (directory == null) throw error
         failures[ids.single()] = when (error) {
+          is dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage -> R.string.qn_photo_overflow
           is StaleRevision -> R.string.qn_export_changed
           is UnavailableAudio -> R.string.qn_export_voice
           else -> R.string.qn_export_destination

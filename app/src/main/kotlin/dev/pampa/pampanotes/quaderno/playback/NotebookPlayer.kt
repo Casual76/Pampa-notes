@@ -93,6 +93,7 @@ internal class NotebookPlayer internal constructor(
         val index = recording.parts.indexOfFirst { it.id == partId }
         if (index < 0) continue
         val source = Source(note.info.id, recording.parts, index)
+        if (source.part.needsReview || source.part.asset.sha256 in note.missingMedia) return@trySend
         val current = active
         if (current != null && selected == source) {
           current.request(positionMs, true)

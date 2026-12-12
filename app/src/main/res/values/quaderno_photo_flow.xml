@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_pin_photo">Fissa sul foglio</string>
+  <string name="qn_manage_photos">Immagini sulla pagina</string>
+  <string name="qn_photo_number">Immagine %1$d</string>
+  <string name="qn_photo_following">Segue il testo</string>
+  <string name="qn_photo_fixed">Posizione fissa</string>
+  <string name="qn_photo_changed">L’immagine è cambiata. Selezionala di nuovo.</string>
+  <string name="qn_photo_retry">Il punto di inserimento è cambiato. Scegli dove incollare la foto e riprova.</string>
+</resources>

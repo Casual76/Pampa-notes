@@ -44,6 +44,12 @@ internal fun elapsedLabel(milliseconds: Long): String {
   return if (hours > 0) "$hours:$clock" else clock
 }
 
+internal fun RecordingPart.playbackIssue(note: NotebookDocument): Int? = when {
+  needsReview -> R.string.qn_part_check
+  asset.sha256 in note.missingMedia -> R.string.qn_media_waiting
+  else -> null
+}
+
 @Composable
 internal fun RecordingBar(
   session: NotebookSession,
@@ -215,21 +221,23 @@ internal fun VoicePanel(
           FluidListGroup {
             recording.parts.forEachIndexed { index, part ->
               val duration = elapsedLabel(part.durationMs)
+              val issue = part.playbackIssue(note)
               FluidListRow(
                 title = name,
-                subtitle = if (part.needsReview) stringResource(R.string.qn_part_check) else if (recording.parts.size == 1) duration else
+                subtitle = if (issue != null) stringResource(issue) else if (recording.parts.size == 1) duration else
                   stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · " + duration,
-                leading = { Icon(if (part.needsReview) FluidIcons.Info else FluidIcons.PlayArrow,
-                  if (part.needsReview) null else stringResource(R.string.qn_listen)) },
-                onClick = if (part.needsReview) null else ({ onDismiss(); play(AudioAnchor(part.id, 0)) }),
+                leading = { Icon(if (issue != null) FluidIcons.Info else FluidIcons.PlayArrow,
+                  if (issue != null) null else stringResource(R.string.qn_listen)) },
+                onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, 0)) }),
               )
             }
             recording.bookmarks.forEachIndexed { index, mark ->
+              val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
               FluidListRow(
                 title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, index + 1) },
-                subtitle = elapsedLabel(mark.audio.startMs),
+                subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
                 leading = { Icon(FluidIcons.Star, null) },
-                onClick = { onDismiss(); play(mark.audio) },
+                onClick = if (issue != null) null else ({ onDismiss(); play(mark.audio) }),
               )
             }
             if (version != null) {
@@ -339,6 +347,7 @@ private data class LinkedMark(val page: Int, val anchor: AudioAnchor, val text: 
 
 @Composable
 private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (AudioAnchor) -> Unit) {
+  val parts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
   val marks = remember(note.pages, note.recordings) {
     val sequence = note.recordings.flatMap { it.parts }.mapIndexed { index, part -> part.id to index }.toMap()
     buildList {
@@ -362,11 +371,15 @@ private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (Au
       itemsIndexed(marks) { _, mark ->
         val label = mark.text?.ifBlank { stringResource(R.string.qn_listen_text) }
           ?: stringResource(R.string.qn_listen_stroke, mark.stroke)
+        val part = parts[mark.anchor.partId]
+        val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(note)
         FluidListRow(
           title = label, titleMaxLines = 2,
-          subtitle = stringResource(R.string.qn_listen_location, mark.page, elapsedLabel(mark.anchor.startMs)),
-          leading = { Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here)) },
-          onClick = { play(mark.anchor) },
+          subtitle = if (issue != null) stringResource(issue) else
+            stringResource(R.string.qn_listen_location, mark.page, elapsedLabel(mark.anchor.startMs)),
+          leading = { if (issue == null) Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here))
+            else Icon(FluidIcons.Info, null) },
+          onClick = if (issue == null) ({ play(mark.anchor) }) else null,
         )
       }
     }
@@ -377,20 +390,28 @@ private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (Au
 internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close: () -> Unit, play: (AudioAnchor) -> Unit) {
   if (hits.isEmpty()) return
   val title = stringResource(R.string.qn_listen_multiple)
+  val choices = remember(hits) { hits.distinctBy { it.partId to it.startMs } }
+  val coincident = remember(choices) { choices.groupingBy { it.partId to it.startMs / 1000 }.eachCount() }
+  val locale = LocalResources.current.configuration.locales[0]
+  val separator = remember(locale) { java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator }
   FluidGlassModalPortal(visible = true, onDismissRequest = close, presentation = FluidGlassModalPresentation.Sheet,
     paneTitle = title) {
     FluidSheetScaffold(title = title) {
       FluidListGroup {
-        for (anchor in hits) {
+        for (anchor in choices) {
           val index = note.recordings.indexOfFirst { item -> item.parts.any { it.id == anchor.partId } }
           val recording = note.recordings.getOrNull(index) ?: continue
           val part = recording.parts.indexOfFirst { it.id == anchor.partId }
+          val issue = recording.parts[part].playbackIssue(note)
           val label = recording.title.ifBlank { stringResource(R.string.qn_record_name, index + 1) }
+          val time = if (coincident.getValue(anchor.partId to anchor.startMs / 1000) > 1)
+            elapsedLabel(anchor.startMs) + separator + (anchor.startMs % 1000).toString().padStart(3, '0')
+          else elapsedLabel(anchor.startMs)
           FluidListRow(
             title = label,
-            subtitle = stringResource(R.string.qn_part_name, part + 1, recording.parts.size) +
-              " · " + elapsedLabel(anchor.startMs),
-            onClick = { close(); play(anchor) },
+            subtitle = if (issue != null) stringResource(issue) else
+              stringResource(R.string.qn_part_name, part + 1, recording.parts.size) + " · " + time,
+            onClick = if (issue == null) ({ close(); play(anchor) }) else null,
           )
         }
       }

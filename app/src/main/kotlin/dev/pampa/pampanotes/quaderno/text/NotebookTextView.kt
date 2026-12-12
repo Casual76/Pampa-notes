@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.text
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
@@ -35,6 +36,8 @@ import kotlin.math.roundToInt
 class NotebookTextView(context: Context) : EditText(context) {
   var recordingTime: () -> dev.pampa.pampanotes.core.quaderno.model.AudioAnchor? = { null }
   var onChange: (PageText) -> Unit = {}
+  internal var onInput: () -> Unit = {}
+  internal var onSettled: (() -> Unit)? = null
   var onFormattingChange: (TextFormatting) -> Unit = {}
   var onCursorChange: (Int, Int) -> Unit = { _, _ -> }
   var onUndo: () -> Unit = {}
@@ -85,6 +88,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     setSelection(0)
     addTextChangedListener(object : TextWatcher {
       override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+        if (!updating) onInput()
         changing = true
       }
 
@@ -113,9 +117,19 @@ class NotebookTextView(context: Context) : EditText(context) {
       invalidate()
     }
     if (changed) {
-      val newText = page.value != editor.page.value
+      val old = editor.page
+      val newText = page.value != old.value
+      // Prefix/suffix matching alone places the caret above a photo on an empty
+      // paragraph, and can pick the wrong LF among consecutive empty lines.
+      val insertion = if (page.value.length == old.value.length + 1 && page.figures.size == old.figures.size + 1) {
+        val known = old.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+        page.figures.singleOrNull { it.imageId != null && it.imageId !in known }?.offset?.takeIf { at ->
+          page.value.regionMatches(0, old.value, 0, at) &&
+            page.value.regionMatches(at + 1, old.value, at, old.value.length - at)
+        }
+      } else null
       editor = PageTextEditor(page)
-      render(newText)
+      render(newText, insertedAt = insertion)
     }
     settle()
     return true
@@ -151,7 +165,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val line = lines.getLineForOffset(offset)
     val x = totalPaddingLeft + lines.getPrimaryHorizontal(offset).roundToInt() - scrollX
     val y = totalPaddingTop - scrollY
-    return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.getLineBottom(line))
+    return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.textBottom(line))
   }
 
   fun finishEditing() {
@@ -230,6 +244,17 @@ class NotebookTextView(context: Context) : EditText(context) {
       if (editor.page.paragraphs.isNotEmpty()) text.applyParagraphs(editor.page, width)
     }
     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    if (editor.page.figures.isEmpty()) return super.onDraw(canvas)
+    val saved = canvas.save()
+    try {
+      layout?.clipPhotoSpaces(canvas, totalPaddingTop)
+      super.onDraw(canvas)
+    } finally {
+      canvas.restoreToCount(saved)
+    }
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -330,6 +355,10 @@ class NotebookTextView(context: Context) : EditText(context) {
       if (editor.page != before) onChange(editor.page)
     }
     notifySelection()
+    onSettled?.let { complete ->
+      onSettled = null
+      complete()
+    }
   }
 
   private fun notifySelection() {
@@ -360,7 +389,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
   }
 
-  private fun render(replaceText: Boolean, caret: Int? = null) {
+  private fun render(replaceText: Boolean, caret: Int? = null, insertedAt: Int? = null) {
     updating = true
     try {
       if (replaceText) {
@@ -368,8 +397,11 @@ class NotebookTextView(context: Context) : EditText(context) {
         val value = editor.page.value
         val prefix = old.commonPrefixWith(value).length
         val suffix = old.substring(prefix).commonSuffixWith(value.substring(prefix)).length
+        val left = minOf(selectionStart, selectionEnd)
         fun position(offset: Int) = when {
-          offset < 0 || old.isEmpty() -> 0
+          offset < 0 -> 0
+          insertedAt != null -> if (offset > insertedAt || left == insertedAt) offset + 1 else offset
+          old.isEmpty() -> 0
           offset >= old.length - suffix -> value.length - (old.length - offset)
           else -> minOf(offset, prefix)
         }.coerceIn(0, value.length)
@@ -379,8 +411,7 @@ class NotebookTextView(context: Context) : EditText(context) {
         editor.select(start, end)
         setSelection(editor.selectionStart, editor.selectionEnd)
       }
-      text.applyRuns(editor.runs, boldFace, dark)
-      text.applyParagraphs(editor.page, paragraphWidth)
+      text.applyPageSpans(editor, paragraphWidth, boldFace, dark)
     } finally {
       updating = false
     }

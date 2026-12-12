@@ -91,6 +91,33 @@ class ListeningLeadPanelTest {
     assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
   }
 
+  @Test fun nearbyListeningPointsAreDistinctAndUnverifiedPartsCannotBePlayed() {
+    val first = AudioAnchor("part", 8100)
+    val next = AudioAnchor("part", 8900)
+    val other = AudioAnchor("later", 8300)
+    val part = RecordingPart("part", Asset("a".repeat(64), 100, "audio/wav"), 12_000)
+    val voice = Recording(title = "Suono", parts = listOf(part, part.copy(id = "later", needsReview = true)))
+    val note = NotebookDocument(recordings = listOf(voice))
+    rule.setContent {
+      PampaTheme(EngineSettings()) {
+        val host = rememberFluidGlassModalHostState()
+        val backdrop = rememberGlassBackdrop()
+        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+          Box(Modifier.fillMaxSize()) {
+            JumpToAudio(note, listOf(first, next, other), {}) { linked.add(it) }
+            FluidGlassModalHost(state = host, backdrop = backdrop)
+          }
+        }
+      }
+    }
+    rule.onNodeWithText("00:08,100", substring = true).performClick()
+    rule.onNodeWithText("00:08,900", substring = true).performClick()
+    rule.onNodeWithText("Audio da verificare", substring = true).assertHasNoClickAction()
+    rule.runOnIdle {
+      assertEquals(listOf(6100L, 6900L), linked.map(editor::startMs))
+    }
+  }
+
   @Test fun rtlKeyboardStepsByOneSecondAndCanSelectBothLimitsAtDoubleSize() {
     show(LayoutDirection.Rtl)
     val lead = rule.onNodeWithContentDescription("Riascolto di parole e tratti")

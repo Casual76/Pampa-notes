@@ -4,14 +4,19 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -25,20 +30,49 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Crop
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import kotlinx.coroutines.CancellationException
 import kotlin.math.*
 
 @Composable
+internal fun PagePictures(page: NotePage, close: () -> Unit, select: (PageImage) -> Unit) {
+  val images = remember(page.images) { page.images.filterNot { it.locked } }
+  val linked = remember(page.text.figures) { page.text.figures.mapNotNullTo(hashSetOf()) { it.imageId } }
+  val title = stringResource(R.string.qn_manage_photos)
+  FluidGlassModalPortal(visible = true, onDismissRequest = close,
+    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
+    FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
+      LazyColumn(Modifier.fillMaxWidth().focusRequester(focus).focusable()) {
+        fluidGroupedItems(images.size, key = { images[it].id }, animateItems = false) { index ->
+          val image = images[index]
+          FluidListRow(
+            title = stringResource(R.string.qn_photo_number, index + 1),
+            subtitle = stringResource(if (image.id in linked) R.string.qn_photo_following else R.string.qn_photo_fixed),
+            leading = { Icon(FluidIcons.Image, null) },
+            disclosure = true,
+            onClick = { select(image) },
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 internal fun ImageEditorDialog(
   image: PageImage,
   noteId: String,
   media: NotebookMedia,
+  following: Boolean,
   onDismiss: () -> Unit,
-  apply: (PageImage?) -> Unit,
+  apply: (PageImage?, Boolean) -> Unit,
 ) {
   val bitmap by produceState<Bitmap?>(null, image.asset, noteId) {
     value = try {
@@ -53,15 +87,23 @@ internal fun ImageEditorDialog(
   var scale by remember(image) { mutableFloatStateOf(1f) }
   var rotation by remember(image) { mutableFloatStateOf(image.rotation) }
   val label = stringResource(R.string.qn_crop)
-  val result = image.reframed(crop, scale, rotation)
+  val result = if (crop == image.crop && scale == 1f && rotation == image.rotation) image
+    else image.reframed(crop, scale, rotation)
   FluidGlassSheet(visible = true, onDismissRequest = onDismiss, paneTitle = label) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
     FluidSheetScaffold(
       title = label,
+      modifier = Modifier.dismissPageSheetOnEscape(onDismiss).focusRequester(focus).focusable(),
       actions = {
-        FluidButton(stringResource(R.string.qn_apply), { apply(result) },
+        FluidButton(stringResource(R.string.qn_apply), { apply(result, false) },
           enabled = result != null && bitmap != null, fillWidth = true)
       },
     ) {
+      if (following) {
+        FluidButton(stringResource(R.string.qn_pin_photo), { apply(result, true) },
+          enabled = result != null, style = FluidButtonStyle.Tinted, fillWidth = true)
+      }
       val source = bitmap
       if (source != null) {
         CropArea(source, crop) { crop = it }
@@ -85,7 +127,7 @@ internal fun ImageEditorDialog(
           scale = 1f
           crop = Crop()
         })
-        FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), { apply(null) }, destructive = true)
+        FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), { apply(null, false) }, destructive = true)
       }
       FluidButton(stringResource(R.string.qn_cancel), onDismiss, fillWidth = true)
     }

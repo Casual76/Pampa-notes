@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_pin_photo">Pin to paper</string>
+  <string name="qn_manage_photos">Images on this page</string>
+  <string name="qn_photo_number">Image %1$d</string>
+  <string name="qn_photo_following">Moves with the text</string>
+  <string name="qn_photo_fixed">Fixed position</string>
+  <string name="qn_photo_changed">The image changed. Select it again.</string>
+  <string name="qn_photo_retry">The insertion point changed. Choose where to paste the photo and try again.</string>
+</resources>

@@ -13,6 +13,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -75,6 +81,18 @@ internal fun QuadernoApp(model: QuadernoViewModel) {
           LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
             .semantics { contentDescription = loading })
         }
+        model.addedPdf?.let { id ->
+          LaunchedEffect(id) {
+            kotlinx.coroutines.delay(5000L)
+            model.clearPdfNotice(id)
+          }
+          Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(FluidScreenDefaults.HorizontalPadding),
+            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.inverseSurface) {
+            Text(stringResource(R.string.qn_pdf_in_folder), style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(FluidMetrics.GlassSpacing)
+                .semantics { liveRegion = LiveRegionMode.Polite })
+          }
+        }
         NotebookDialogs(model)
         review?.let {
           NotebookAriaPanel(it, model.aria::select, model.aria::search, model::openAriaResult,
@@ -91,6 +109,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
   val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::addPdf)
+  val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val resources = LocalResources.current
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -149,7 +168,17 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onRecover = model::recoverRecording,
           onKeepLocal = model::keepLocalCopy,
           onBack = model::close,
-          onAddPdf = { if (model.expectPdf()) pdf.launch(arrayOf("application/pdf")) },
+          onEditorInput = model::editorInput,
+          onAddPdf = { scope.launch {
+            if (model.expectPdf()) {
+              try {
+                pdf.launch(arrayOf("application/pdf"))
+              } catch (_: android.content.ActivityNotFoundException) {
+                model.addPdf(null)
+                model.message = resources.getString(R.string.qn_import_failed)
+              }
+            }
+          } },
           onPaper = model::paper,
           onImage = { center ->
             model.expectImage(center)
@@ -198,10 +227,12 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
       title = if (model.retryDelivery == null) message else stringResource(R.string.qn_save_as),
       message = message.takeIf { model.retryDelivery != null },
       actions = buildList {
+        if (model.canRetryPdf) add(FluidAlertAction(stringResource(R.string.qn_retry), model::retryPdf))
         if (model.retryDelivery != null) {
           add(FluidAlertAction(stringResource(R.string.qn_retry_files), model::tryDeliveryAgain))
         }
-        add(FluidAlertAction(if (model.retryDelivery == null) stringResource(R.string.qn_ok) else cancel, model::dismissMessage))
+        add(FluidAlertAction(if (model.retryDelivery == null && !model.canRetryPdf)
+          stringResource(R.string.qn_ok) else cancel, model::dismissMessage))
       },
     )
     progress != null -> FluidAlert(

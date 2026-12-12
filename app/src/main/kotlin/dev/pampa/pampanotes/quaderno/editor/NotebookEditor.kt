@@ -63,6 +63,7 @@ internal fun NotebookEditor(
   onKeepLocal: () -> Unit,
   onBack: () -> Unit,
   onPaper: (Paper) -> Unit,
+  onEditorInput: () -> Unit,
   onAddPdf: () -> Unit,
   onImage: (SheetPoint) -> Unit,
   onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
@@ -127,7 +128,8 @@ internal fun NotebookEditor(
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
-  var image by remember { mutableStateOf<PageImage?>(null) }
+  var image by remember(page.id) { mutableStateOf<PageImage?>(null) }
+  var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf) { mutableStateOf(false) }
   var dockHeight by remember { mutableIntStateOf(0) }
   var returnToText by rememberSaveable { mutableStateOf(false) }
@@ -195,8 +197,15 @@ internal fun NotebookEditor(
   }
 
   fun playAt(anchor: AudioAnchor, startMs: Long) {
+    val latest = session.state.value.document
+    val part = latest.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == anchor.partId } }
+    val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(latest)
+    if (issue != null) {
+      onNotice(issue)
+      return
+    }
     if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
-    player.play(note, anchor.partId, startMs)
+    player.play(latest, anchor.partId, startMs)
   }
 
   fun play(anchor: AudioAnchor) = playAt(anchor, anchor.startMs)
@@ -285,7 +294,7 @@ internal fun NotebookEditor(
       FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back)
       val label = stringResource(R.string.qn_title)
       BasicTextField(
-        value = info.title, onValueChange = { session.rename(it.replace('\n', ' ')) },
+        value = info.title, onValueChange = { onEditorInput(); session.rename(it.replace('\n', ' ')) },
         modifier = Modifier.weight(1f).semantics { contentDescription = label },
         singleLine = true,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -336,7 +345,10 @@ internal fun NotebookEditor(
       }
     }
     overflow?.let { at ->
-      FluidButton(stringResource(R.string.qn_continue_page), {
+      if (at == 0 && page.height >= page.width * 1.4142f) {
+        Text(stringResource(R.string.qn_figure_too_tall), style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
+      } else FluidButton(stringResource(R.string.qn_continue_page), {
         finish()
         session.continueText(at)
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -358,13 +370,13 @@ internal fun NotebookEditor(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
-                sheet.onGestureStart = { selectionWork.cancel() }
+                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel() }
+                sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
                 sheet.onSelection = {
                   selectionWork.cancel()
                   selection = it
                 }
-                sheet.onImage = { image = it }
                 sheet.onIncomingPhoto = onIncomingPhoto
                 sheet.editor.endTypingGroup = session::endTypingGroup
                 sheet.editor.onFormattingChange = { formatting = it }
@@ -380,6 +392,11 @@ internal fun NotebookEditor(
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, state.save == SaveState.SAVED) }
                 val latest = session.state.value
                 if (latest.page.id != page.id) return@AndroidView
+                sheet.onImage = { selected ->
+                  finish()
+                  focus.clearFocus()
+                  image = selected
+                }
                 sheet.lastView = lastView
                 sheet.savedSelection = savedSelection
                 sheet.bind(latest.page, tools, dark, latest.document.paginated)
@@ -481,6 +498,12 @@ internal fun NotebookEditor(
       add(FluidAlertAction(stringResource(R.string.qn_paste_photo), {
         if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
       }))
+      if (page.images.any { !it.locked }) add(FluidAlertAction(stringResource(R.string.qn_manage_photos), {
+        finish()
+        focus.clearFocus()
+        image = page.images.singleOrNull { !it.locked }
+        pictures = image == null
+      }))
       add(FluidAlertAction(stringResource(R.string.qn_save_as), onExport))
       add(FluidAlertAction(stringResource(R.string.qn_print), {
         finish()
@@ -508,11 +531,14 @@ internal fun NotebookEditor(
       }),
       actions = listOf(FluidAlertAction(stringResource(R.string.qn_close), { details = false })))
   }
+  if (pictures) PagePictures(page, { pictures = false }) {
+    pictures = false
+    image = it
+  }
   image?.let { selected ->
-    ImageEditorDialog(selected, info.id, media, onDismiss = { image = null }) { replacement ->
-      val latest = session.state.value.page
-      val updated = latest.images.mapNotNull { if (it.id == selected.id) replacement else it }
-      session.edit(latest.copy(images = updated))
+    val linked = page.text.figures.any { it.imageId == selected.id }
+    ImageEditorDialog(selected, info.id, media, linked, onDismiss = { image = null }) { replacement, pin ->
+      if (!session.reframePicture(page.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
       image = null
     }
   }

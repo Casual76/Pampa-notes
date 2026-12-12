@@ -10,6 +10,7 @@ import android.net.Uri
 import android.view.DragEvent
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
+import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import java.io.Closeable
 
 /** Ownership of the temporary read permission follows the asynchronous copy. */
@@ -17,6 +18,8 @@ internal class IncomingPhoto(
   val uri: Uri,
   private val release: () -> Unit = {},
 ) : Closeable {
+  // Only pasting while typing carries a cursor. Drops and the photo picker retain sheet coordinates.
+  var cursor: PhotoCursor? = null
   private var offered = false
   private var closed = false
 

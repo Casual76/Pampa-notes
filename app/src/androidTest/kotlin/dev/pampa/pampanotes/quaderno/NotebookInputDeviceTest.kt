@@ -7,6 +7,12 @@ import android.view.View.MeasureSpec
 import android.view.inputmethod.EditorInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
+import dev.pampa.pampanotes.core.quaderno.model.PageImage
+import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.quaderno.text.layoutFigures
+import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -75,6 +81,57 @@ class NotebookInputDeviceTest {
     assertTrue(withTimeout(30_000) { session.flush() })
     val saved = store.load(note.info.id)
     assertEquals(listOf(typed + " à", "Altra"), saved.pages.map { it.text.value })
+    assertTrue(session.finishIfSaved(saved.revision))
+  }
+
+  @Test fun inlinePictureSharesThePrintedLineAndCanBePinnedAfterMoreTyping() = runBlocking {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    val store = NotebookStore(folder.newFolder())
+    val imageFile = folder.newFile()
+    val bitmap = android.graphics.Bitmap.createBitmap(20, 10, android.graphics.Bitmap.Config.ARGB_8888)
+    try {
+      bitmap.eraseColor(android.graphics.Color.CYAN)
+      imageFile.outputStream().use { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+    } finally { bitmap.recycle() }
+    val page = NotePage(text = PageText("PrismaLuce"))
+    val note = store.save(NotebookDocument(pages = listOf(page), paginated = true))
+    val media = Asset(NotebookArchive.sha256(imageFile), imageFile.length(), "image/png")
+    val photo = PageImage(asset = media, left = 340f, top = 0f, width = 400f, height = 200f)
+    val session = NotebookSession(note, { content, paginated -> content.layoutFigures(context, paginated) }, store::save)
+    val tools = NotebookTools(selected = EditorTool.TEXT)
+    var finalTop = 0f
+    onMain {
+      val sheet = view(page, tools)
+      sheet.commitPage = { before, edit -> session.editFrom(before, edit) }
+      sheet.editor.setSelection(6)
+      val input = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      input.beginBatchEdit()
+      assertTrue(session.addTextPhoto(page.id, photo, imageFile, PhotoCursor(page.text.value, 6)))
+      sheet.bind(session.state.value.page, tools, false, true)
+      input.endBatchEdit()
+      assertEquals("Prisma\nLuce", sheet.editor.pageText.value)
+      assertEquals(7, sheet.editor.selectionStart)
+      val pasted = sheet.page.images.single()
+      input.setSelection(0, 0)
+      input.commitText("Ottica\n", 1)
+      val current = session.state.value.page
+      val moved = current.images.single()
+      assertTrue(moved.top > pasted.top)
+      val printed = PrintText(context, current)
+      assertEquals(moved.top + moved.height + 12, printed.lines[1].bottom, 1f)
+      finalTop = moved.top
+      assertTrue(session.reframePicture(current.id, moved, moved, pin = true))
+      sheet.bind(session.state.value.page, tools, false, true)
+      input.setSelection(0, 0)
+      input.commitText("Fisica\n", 1)
+      input.closeConnection()
+    }
+    assertTrue(withTimeout(30_000) { session.flush() })
+    val saved = store.load(note.info.id)
+    assertEquals(finalTop, saved.pages.single().images.single().top)
+    assertEquals("Fisica\nOttica\nPrisma\nLuce", saved.pages.single().text.value)
+    assertNull(saved.pages.single().text.figures.single().imageId)
+    store.verifyAsset(note.info.id, media)
     assertTrue(session.finishIfSaved(saved.revision))
   }
 

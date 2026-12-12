@@ -94,6 +94,24 @@ class NotebookPlayerTest {
     assertEquals(0, startups)
   }
 
+  @Test fun anUnavailableListeningPointCannotCloseAnExistingTrack() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    val live = state
+    val voice = note.recordings.first()
+    val second = voice.parts[1]
+    val review = voice.copy(parts = listOf(voice.parts.first(), second.copy(needsReview = true)))
+    for (unavailable in listOf(note.copy(recordings = listOf(review)),
+        note.copy(missingMedia = setOf(second.asset.sha256)))) {
+      player.play(unavailable, "seconda", 750)
+      drain()
+      assertEquals(live, state)
+      assertSame(track, tracks.single())
+    }
+  }
+
   @Test fun changingSpeedKeepsSourceTimesForTextInkBookmarksAndFollowOverAnHour() {
     val text = AudioAnchor("prima", 100)
     val ink = AudioAnchor("prima", 1_800_000)

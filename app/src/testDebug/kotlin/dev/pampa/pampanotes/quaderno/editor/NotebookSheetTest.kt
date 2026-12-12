@@ -415,12 +415,13 @@ class NotebookSheetTest {
     assertTrue(edits.isEmpty())
   }
 
-  @Test fun pastingPhotosUsesTheCurrentPageAndVisibleCentreAndRejectsLateKeyboardContent() {
+  @Test fun keyboardPhotoKeepsTheOriginalPageAndCursorAndRejectsLateContent() {
     val keyboard = NotebookTools(selected = EditorTool.TEXT)
     val page = NotePage(height = 6000f)
     val target = dev.pampa.pampanotes.core.quaderno.input.SheetPoint(610.0, 3300.0)
     val positions = mutableListOf<Pair<String, dev.pampa.pampanotes.core.quaderno.input.SheetPoint>>()
     sheet.onIncomingPhoto = { id, point, image ->
+      assertEquals(0, requireNotNull(image.cursor).resolve(page.text.value))
       positions += id to point
       image.close()
       true
@@ -437,6 +438,54 @@ class NotebookSheetTest {
     assertFalse(connection.commitContent(content, 0, null))
     assertEquals(1, positions.size)
     assertTrue(edits.isEmpty())
+  }
+
+  @Test fun cursorContinuesBelowThePhotoEvenOnAnEmptyLineOrBetweenTwoLineBreaks() {
+    val keyboard = NotebookTools(selected = EditorTool.TEXT)
+    for (before in listOf("", "\n", "a\n\nb", "a\nb")) {
+      val at = before.indexOf('\n').coerceAtLeast(0)
+      val page = NotePage(text = PageText(before))
+      sheet.bind(page, keyboard, false, false)
+      sheet.editor.setSelection(at)
+      sheet.bind(page.copy(text = PageText(before.replaceRange(at, at, "\n"),
+        figures = listOf(TextFigure(at, 164, "photo")))), keyboard, false, false)
+      assertEquals(at + 1, sheet.editor.selectionStart)
+      assertEquals(at + 1, sheet.editor.selectionEnd)
+    }
+  }
+
+  @Test fun aPhotoDeliveredInAnEmptyImeBatchBindsAsSoonAsTheBatchEnds() {
+    val keyboard = NotebookTools(selected = EditorTool.TEXT)
+    val old = NotePage(text = PageText("AB"))
+    val photo = PageImage(asset = Asset("a".repeat(64), 100, "image/png"),
+      left = 40f, top = 120f, width = 300f, height = 140f)
+    val updated = old.copy(text = PageText("A\nB", figures = listOf(TextFigure(1, 164, photo.id))),
+      images = listOf(photo))
+    sheet.bind(old, keyboard, false, false)
+    val input = requireNotNull(sheet.editor.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    assertTrue(input.beginBatchEdit())
+    sheet.bind(updated, keyboard, false, false)
+    input.endBatchEdit()
+    assertEquals(updated.text, sheet.editor.pageText)
+    assertEquals(updated, sheet.page)
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun incomingPhotoPreservesASelectionMadeWhileTheCopyWasRunning() {
+    val keyboard = NotebookTools(selected = EditorTool.TEXT)
+    for (text in listOf("abcd", "שלום")) {
+      for ((start, end) in listOf(0 to 2, 2 to 0, 2 to 4, 4 to 2)) {
+        val old = NotePage(text = PageText(text))
+        val next = old.copy(text = PageText(text.replaceRange(2, 2, "\n"),
+          figures = listOf(TextFigure(2, 164, "photo"))))
+        sheet.bind(old, keyboard, false, false)
+        sheet.editor.setSelection(start, end)
+        sheet.bind(next, keyboard, false, false)
+        val shift = if (minOf(start, end) < 2) 0 else 1
+        assertEquals(start + shift, sheet.editor.selectionStart)
+        assertEquals(end + shift, sheet.editor.selectionEnd)
+      }
+    }
   }
 
   @Test fun previousInputConnectionsCannotReadOrCutWordsOnTheNextPage() {

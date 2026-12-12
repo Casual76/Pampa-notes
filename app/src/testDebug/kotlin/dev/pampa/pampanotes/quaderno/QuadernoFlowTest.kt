@@ -264,7 +264,8 @@ class QuadernoFlowTest {
     rule.runOnIdle {
       source.rename("Ottica")
       source.edit(source.state.value.page.copy(text = PageText("Appunti sopra il PDF")))
-      assertTrue(model.expectPdf())
+      assertTrue(runBlocking { model.expectPdf() })
+      assertEquals("Appunti sopra il PDF", model.store.load(source.noteId).pages.single().text.value)
       model.addPdf(Uri.fromFile(pdf))
     }
     await()
@@ -284,6 +285,140 @@ class QuadernoFlowTest {
     rule.runOnIdle { model.addPdf(Uri.fromFile(pdf)) }
     await()
     assertEquals(2, model.catalog.notes.size)
+  }
+
+  private fun whileAddingPdf(edit: () -> Unit) {
+    val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val pdf = File(application.cacheDir, "Lento.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    rule.runOnUiThread {
+      model = QuadernoViewModel(application, saved, openPdf = { _, _ ->
+        started.complete(Unit)
+        ready.await()
+        object : NotebookPdf {
+          override val count = 1
+          override val locked = false
+          override suspend fun size(index: Int) = androidx.compose.ui.unit.IntSize(620, 800)
+          override suspend fun render(index: Int, target: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.graphics.ImageBitmap(target.width, target.height)
+          override fun close() = Unit
+        }
+      })
+    }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    create()
+    val original = requireNotNull(model.session)
+    rule.runOnIdle {
+      assertTrue(runBlocking { model.expectPdf() })
+      model.addPdf(Uri.fromFile(pdf))
+    }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      started.isCompleted
+    }
+    try { edit() } finally { ready.complete(Unit) }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    assertSame(original, model.session)
+    assertEquals(2, model.catalog.notes.size)
+    assertEquals("Lento", model.catalog.notes.single { it.id != original.noteId }.title)
+    rule.runOnUiThread { model.dismissMessage() }
+  }
+
+  @Test fun anUncommittedWordKeepsTheOriginalOpenDuringASlowPdfImport() {
+    whileAddingPdf {
+      rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
+      rule.runOnIdle {
+        val text = bodyEditor()
+        val input = requireNotNull(text.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        assertTrue(input.setComposingText("Ottica", 1))
+        assertTrue(text.isComposingText)
+      }
+    }
+    rule.runOnIdle { bodyEditor().finishEditing() }
+    await()
+    val note = requireNotNull(model.session)
+    assertEquals("Ottica", model.store.load(note.noteId).pages.single().text.value)
+  }
+
+  @Test fun pendingRecordingPermissionKeepsTheOriginalOpenDuringASlowPdfImport() {
+    whileAddingPdf { rule.runOnIdle { model.requestRecordingPermission() } }
+    assertEquals(model.session?.noteId, saved.get<String>("micNote"))
+    rule.runOnIdle { model.permissionResult(false) }
+    assertEquals(application.getString(R.string.qn_permission_mic), model.message)
+  }
+
+  @Test fun aStrokeStartedWhileOpeningThePdfFinishesOnTheOriginal() {
+    val start = android.os.SystemClock.uptimeMillis()
+    fun stylus(action: Int, x: Float) {
+      val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+      val tool = android.view.MotionEvent.PointerProperties().apply {
+        id = 1
+        toolType = android.view.MotionEvent.TOOL_TYPE_STYLUS
+      }
+      val point = android.view.MotionEvent.PointerCoords().apply {
+        this.x = x
+        y = 110f
+        pressure = .5f
+      }
+      val event = android.view.MotionEvent.obtain(start, android.os.SystemClock.uptimeMillis(), action, 1,
+        arrayOf(tool), arrayOf(point), 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+      try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+    }
+    whileAddingPdf {
+      rule.runOnIdle {
+        stylus(android.view.MotionEvent.ACTION_DOWN, 225f)
+        stylus(android.view.MotionEvent.ACTION_MOVE, 275f)
+      }
+    }
+    rule.runOnIdle { stylus(android.view.MotionEvent.ACTION_UP, 325f) }
+    await()
+    val note = requireNotNull(model.session)
+    assertEquals(3, model.store.load(note.noteId).pages.single().strokes.single().points.size)
+  }
+
+  @Test fun aLateReaderCanRetryTheSelectedFileWithoutCreatingTwoPdfNotes() {
+    val pdf = File(application.cacheDir, "Lenti.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    var attempts = 0
+    rule.runOnUiThread {
+      model = QuadernoViewModel(application, saved, openPdf = { _, _ ->
+        if (++attempts <= 2) throw dev.antigravity.fluidengine.viewer.FluidViewerException(
+          dev.antigravity.fluidengine.viewer.FluidViewerFailure.Unsupported, "service")
+        object : NotebookPdf {
+          override val count = 1
+          override val locked = false
+          override suspend fun size(index: Int) = androidx.compose.ui.unit.IntSize(620, 800)
+          override suspend fun render(index: Int, target: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.graphics.ImageBitmap(target.width, target.height)
+          override fun close() = Unit
+        }
+      })
+    }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    create()
+    val original = requireNotNull(model.session)
+    rule.runOnIdle {
+      assertTrue(runBlocking { model.expectPdf() })
+      model.addPdf(Uri.fromFile(pdf))
+    }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    assertSame(original, model.session)
+    assertEquals(1, model.store.catalog().notes.size)
+    rule.onNodeWithText(application.getString(R.string.qn_pdf_service_wait)).assertExists()
+    rule.onNodeWithText(application.getString(R.string.qn_retry)).performClick()
+    await()
+    assertEquals("Lenti", model.session!!.state.value.document.info.title)
+    assertFalse(model.canRetryPdf)
+    rule.runOnIdle { model.retryPdf() }
+    assertEquals(2, model.store.catalog().notes.size)
+    assertTrue(application.cacheDir.listFiles().orEmpty().none { it.name.startsWith("qn-pdf-import-") })
   }
 
   @Test fun anUnclassifiedNoteCannotBeRestoredOpenedSearchedOrOfferedForExport() {
@@ -451,6 +586,11 @@ class QuadernoFlowTest {
     rule.runOnUiThread { current.rename("Nel foglio") }
     await()
     assertEquals(SaveState.CONFLICT, current.state.value.save)
+    rule.runOnIdle {
+      assertFalse(runBlocking { model.expectPdf() })
+      assertNull(saved.get<String>("pdfNote"))
+      model.dismissMessage()
+    }
     rule.onNodeWithText(application.getString(R.string.qn_keep_local)).performClick()
     await()
     assertNull(model.session)
@@ -666,6 +806,79 @@ class QuadernoFlowTest {
     rule.runOnIdle { model.aria.dismiss() }
     assertEquals(expected, session.state.value.document)
     assertEquals(expected, model.store.load(expected.info.id))
+  }
+
+  @Config(sdk = [34])
+  @Test fun pastingAtTheKeyboardCursorReservesARealLineUntilThePhotoIsPinned() {
+    launch()
+    create()
+    val session = requireNotNull(model.session)
+    val ink = PenStroke(points = InkPoints.Builder().apply { add(130f, 190f, 0) }.build())
+    rule.runOnIdle { session.edit(session.state.value.page.copy(strokes = listOf(ink))) }
+    val uri = Uri.parse("content://example.quaderno/exercise/4321")
+    val bytes = java.io.ByteArrayOutputStream()
+    val bitmap = android.graphics.Bitmap.createBitmap(40, 10, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.BLUE)
+    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes))
+    bitmap.recycle()
+    org.robolectric.Shadows.shadowOf(application.contentResolver).registerInputStreamSupplier(uri) {
+      bytes.toByteArray().inputStream()
+    }
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
+    rule.runOnIdle {
+      val text = bodyEditor()
+      text.text.append("PrimaDopo")
+      text.setSelection(5)
+      val keyboard = requireNotNull(text.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+      val description = android.content.ClipDescription("Foto", arrayOf("image/png"))
+      assertTrue(keyboard.commitContent(android.view.inputmethod.InputContentInfo(uri, description, null), 0, null))
+    }
+    await()
+    val pasted = session.state.value.page
+    assertEquals("Prima\nDopo", pasted.text.value)
+    assertEquals(5, pasted.text.figures.single().offset)
+    val photo = pasted.images.single()
+    assertEquals(photo.id, pasted.text.figures.single().imageId)
+    rule.runOnIdle {
+      val text = bodyEditor()
+      assertEquals(6, text.selectionStart)
+      val lines = requireNotNull(text.layout)
+      assertTrue(text.totalPaddingTop + lines.getLineTop(1) >= photo.top + photo.height)
+      text.text.insert(0, "Inizio\n")
+    }
+    await()
+    val moved = session.state.value.page
+    assertEquals(ink, moved.strokes.single())
+    val newTop = moved.images.single().top
+    assertTrue(newTop > photo.top)
+    assertEquals(moved, model.store.load(session.noteId).pages.single())
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_options)).performClick()
+    rule.onNodeWithText(application.getString(R.string.qn_manage_photos)).assertIsDisplayed().performClick()
+    rule.waitUntil(5_000) {
+      rule.onAllNodesWithText(application.getString(R.string.qn_pin_photo)).fetchSemanticsNodes().isNotEmpty()
+    }
+    rule.onNodeWithText(application.getString(R.string.qn_pin_photo)).performScrollTo().performClick()
+    await()
+    val pinned = session.state.value.page
+    assertNull(pinned.text.figures.single().imageId)
+    assertEquals(newTop, pinned.images.single().top)
+    rule.runOnIdle { bodyEditor().text.insert(0, "Ancora\n") }
+    await()
+    val current = model.store.load(session.noteId).pages.single()
+    assertEquals(ink, current.strokes.single())
+    assertEquals(newTop, current.images.single().top)
+    rule.runOnIdle { session.undo(); session.undo() }
+    await()
+    assertEquals(moved, session.state.value.page)
+    val target = File(application.cacheDir, "photo-current.pn")
+    runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+      model.files.export(ExportRequest(listOf(session.noteId), false, NotebookFormat.PN), Uri.fromFile(target))
+    }
+    val received = NotebookArchive.readCurrent(target).single().pages.single()
+    assertEquals(moved.text, received.text)
+    assertEquals(newTop, received.images.single().top)
+    assertEquals(received.images.single().id, received.text.figures.single().imageId)
+    target.delete()
   }
 
   @Config(sdk = [34]) // The Robolectric ImageDecoder file binding is available in this SDK.

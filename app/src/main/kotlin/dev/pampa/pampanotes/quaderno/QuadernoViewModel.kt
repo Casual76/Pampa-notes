@@ -8,8 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import dev.antigravity.fluidengine.viewer.FluidViewerException
+import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
+import dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
 import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
@@ -34,6 +38,8 @@ import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
+import dev.pampa.pampanotes.quaderno.text.layoutFigures
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -91,18 +97,49 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["imageNote"] = current.document.info.id
   }
 
-  fun expectPdf(): Boolean {
+  private data class PdfRequest(val source: String, val folder: String, val revision: Long, val uri: Uri)
+  private var pdfRetry: PdfRequest? = null
+  val canRetryPdf get() = pdfRetry != null
+  private var inputSequence = 0L
+  var addedPdf by mutableStateOf<String?>(null)
+    private set
+
+  fun editorInput() { inputSequence++ }
+  fun clearPdfNotice(id: String) { if (addedPdf == id) addedPdf = null }
+
+  suspend fun expectPdf(): Boolean {
     val active = session ?: return false
     if (busy || saved.get<String>("pdfNote") != null) return false
+    // The external picker can outlive our process. Do not leave unsaved edits behind.
+    val before = inputSequence
+    if (!active.flush()) {
+      if (session === active && active.state.value.save == SaveState.FAILED) message = context.getString(R.string.qn_failed)
+      return false
+    }
+    if (busy || session !== active || before != inputSequence || saved.get<String>("pdfNote") != null) return false
     saved["pdfNote"] = active.noteId
     saved["pdfFolder"] = active.state.value.document.info.folderId
+    saved["pdfRevision"] = active.state.value.document.revision
     return true
   }
 
   fun addPdf(uri: Uri?) = whenReady {
     val noteId = saved.remove<String>("pdfNote") ?: return@whenReady
     val folder = saved.remove<String>("pdfFolder") ?: return@whenReady
+    val revision = saved.remove<Long>("pdfRevision") ?: return@whenReady
     uri ?: return@whenReady
+    importPdf(PdfRequest(noteId, folder, revision, uri))
+  }
+
+  fun retryPdf() {
+    val request = pdfRetry ?: return
+    dismissMessage()
+    importPdf(request)
+  }
+
+  private fun importPdf(request: PdfRequest) {
+    val (noteId, folder, sourceRevision, uri) = request
+    val input = inputSequence
     operation(R.string.qn_import_failed) {
       val active = requireNotNull(session)
       check(active.noteId == noteId && active.state.value.document.info.folderId == folder)
@@ -111,8 +148,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qn_failed)
         return@operation
       }
-      val sourceRevision = active.state.value.document.revision
-      val imported = withContext(Dispatchers.IO) {
+      val imported = try { withContext(Dispatchers.IO) {
         val source = File.createTempFile("qn-pdf-import-", ".tmp", context.cacheDir)
         try {
           files.receive(uri, source, 512L shl 20)
@@ -121,12 +157,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           ensureActive()
           store.save(fresh, mapOf(fresh.assets().single().sha256 to source))
         } finally { source.delete() }
+      } } catch (failure: FluidViewerException) {
+        if (failure.failure != FluidViewerFailure.Unsupported || failure.cause != null ||
+          failure.notice != null) throw failure
+        // The isolated engine failed to start before publication. Keep the temporary
+        // picker grant in memory only. A retry can never repeat a completed save.
+        pdfRetry = request
+        message = context.getString(R.string.qn_pdf_service_wait)
+        return@operation
       }
       // Saving the new file and leaving the old editor have separate outcomes. A recording
       // or further changes on the original always take precedence over switching the screen.
       refresh()
-      if (session !== active || !active.finishIfSaved(sourceRevision)) {
-        message = context.getString(R.string.qn_pdf_in_folder)
+      if (session !== active || input != inputSequence || saved.get<String>("micNote") == noteId ||
+        !active.finishIfSaved(sourceRevision)) {
+        // Do not steal focus or interrupt a stroke with a modal dialog.
+        addedPdf = imported.info.id
         return@operation
       }
       player.stop()
@@ -174,6 +220,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun requestRecordingPermission() {
+    editorInput()
     saved["micNote"] = session?.state?.value?.document?.info?.id
   }
 
@@ -247,6 +294,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
         }
         val label = when {
+          error is FigureOutsidePage -> R.string.qn_photo_overflow
           error is UnclassifiedFolder -> R.string.qlibrary_unclassified
           error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
           error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
@@ -316,7 +364,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun activate(document: NotebookDocument, restorePage: String? = null) {
     check(document.info.trashedAt == null && session == null)
-    val active = NotebookSession(document, store::save)
+    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, store::save)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
@@ -614,7 +662,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
       }
       val image = media.placeImage(source, page, center)
-      check(active.addImage(page.id, image, source) { source.delete() })
+      val cursor = incoming.cursor
+      if (cursor == null) {
+        check(active.addImage(page.id, image, source) { source.delete() })
+      } else {
+        val offset = requireNotNull(cursor.resolve(page.text.value))
+        val paginated = active.state.value.document.paginated
+        val centered = withContext(Dispatchers.Default) { page.fitTextPhoto(context, image, offset, paginated) }
+        if (!active.addTextPhoto(page.id, centered, source, cursor) { source.delete() }) {
+          message = context.getString(R.string.qn_photo_retry)
+          return
+        }
+      }
       pending = null
       if (!active.flush()) message = context.getString(R.string.qn_failed)
     } finally {
@@ -724,6 +783,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun dismissMessage() {
     message = null
+    pdfRetry = null
     retryDelivery = null
   }
 

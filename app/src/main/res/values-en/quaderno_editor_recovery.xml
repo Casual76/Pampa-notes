@@ -1,0 +1,6 @@
+<resources>
+  <string name="qn_pdf_service_wait">The PDF reader could not start. Your note is still open. You can try the same file again.</string>
+  <string name="qn_photo_overflow">A photo extends beyond the page. Resize it or continue the text on the next page before exporting.</string>
+  <string name="qn_media_waiting">Waiting for audio</string>
+  <string name="qn_figure_too_tall">The first line extends beyond the page. Reduce the image or text size.</string>
+</resources>
