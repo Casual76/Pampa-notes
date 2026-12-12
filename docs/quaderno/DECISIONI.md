@@ -46,6 +46,7 @@
 | D36 | Priorità alla guida visiva. Una sola riga compare sotto la grafia, resta ferma mentre si scrive e segue il ritorno a capo. La correzione della forma delle lettere e il riallineamento automatico sono secondari. | Q4 · T02, T03, T14, T16 |
 | D37 | Integrare il nastro per coprire e scoprire parti della pagina durante il ripasso. Valgono anche i nastri delle note Samsung già scritte. | Q4, Q6, Q8 · T03, T04, T07, T14, T18 |
 | D38 | Lo smartphone come barra strumenti e il risolutore matematico non sono prioritari. | Q4, Q10 |
+| D39 | Le annotazioni a mano dell'editor della release non richiedono altro lavoro: gli originali restano e si possono reimportare, le versioni intermedie non le ha usate nessuno. Basta il percorso sicuro attuale (resa salvata visibile, tratti modificabili solo se identici). Per Samsung Notes resta l'obiettivo dei tratti modificabili dove possibile. | Q6 · T09 |
 
 ## Scelte affidate al progetto
 
