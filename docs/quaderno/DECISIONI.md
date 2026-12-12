@@ -47,6 +47,13 @@
 | D37 | Integrare il nastro per coprire e scoprire parti della pagina durante il ripasso. Valgono anche i nastri delle note Samsung già scritte. | Q4, Q6, Q8 · T03, T04, T07, T14, T18 |
 | D38 | Lo smartphone come barra strumenti e il risolutore matematico non sono prioritari. | Q4, Q10 |
 | D39 | Le annotazioni a mano dell'editor della release non richiedono altro lavoro: gli originali restano e si possono reimportare, le versioni intermedie non le ha usate nessuno. Basta il percorso sicuro attuale (resa salvata visibile, tratti modificabili solo se identici). Per Samsung Notes resta l'obiettivo dei tratti modificabili dove possibile. | Q6 · T09 |
+| D40 | Prova di Alessio sul Tab S9 (12/12). Grafia buona e pressione corretta, ma il tratto in corso deve essere **istantaneo come Samsung Notes**: disegno a bassa latenza sul front buffer con previsione della punta. | Q4 · T02, T03 |
+| D41 | La gomma cancella **mentre passa**, non al sollevamento della penna. Il lazo funziona; il suo aspetto va alla fase grafica. | Q4 · T03, T04 |
+| D42 | Il laser resta visibile finché la penna non si stacca per più di 5 secondi; poi la scia svanisce. | Q4 · T03 |
+| D43 | Lo zoom scende fino al 75%, oltre i bordi laterali dell'app; fuori dal foglio un grigio chiaro. | Q4, Q5 · T01, T16 |
+| D44 | La guida sotto la grafia entra con un'animazione. | Q4 |
+| D45 | Il nastro si rifà sul modello di Samsung Notes: forma morbida con bordi arrotondati, colori pastello e schemi decorati, spessore regolabile, «Raddrizza le righe», «Adatta spessore al testo» (sopra, a metà, tutto), «Rimuovi tutto il nastro»; scoperto resta solo un contorno leggero sopra il contenuto visibile, senza bordi duri. | Q4, Q6 · T03, T07, T14 |
+| D46 | Ordine: prima l'app **completamente funzionante** nella pratica, poi una fase **importante** dedicata alla grafica: colori, animazioni uniche curate quanto quelle di Samsung Notes, penne con comportamenti da app di disegno, menu riconoscibili invece dei componenti Fluid di serie. Per la fase grafica si potrà usare un gruppo di agenti dedicati. | Q4–Q11 |
 
 ## Scelte affidate al progetto
 
