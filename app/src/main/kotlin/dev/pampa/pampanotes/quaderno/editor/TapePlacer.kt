@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.graphics.Paint
 import android.text.Layout
 import dev.pampa.pampanotes.core.quaderno.ink.TapeFitting
 import dev.pampa.pampanotes.core.quaderno.ink.TapePlacement
@@ -7,6 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.ink.TextBox
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
+import dev.pampa.pampanotes.quaderno.text.glyphBox
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 
 /**
@@ -43,13 +45,16 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
       val left = sheet.editor.totalPaddingLeft.toFloat()
       val top = sheet.editor.totalPaddingTop.toFloat()
       val text = layout.text
+      val font = Paint.FontMetricsInt()
       for (line in 0 until layout.lineCount) {
         val start = layout.getLineStart(line)
         val end = layout.getLineEnd(line)
         if ((start until end).all { text[it].isWhitespace() }) continue
+        // The glyphs' own box: line spacing and a photo below would make the band taller and lower.
+        layout.glyphBox(line, font)
         val baseline = layout.getLineBaseline(line).toFloat()
-        typed.add(TextBox(left + layout.getLineLeft(line), top + baseline + layout.getLineAscent(line),
-          left + layout.getLineRight(line), top + baseline + layout.getLineDescent(line)))
+        typed.add(TextBox(left + layout.getLineLeft(line), top + baseline + font.ascent,
+          left + layout.getLineRight(line), top + baseline + font.descent))
       }
     }
     boxes = typed + TapeFitting.inkBoxes(page.strokes)

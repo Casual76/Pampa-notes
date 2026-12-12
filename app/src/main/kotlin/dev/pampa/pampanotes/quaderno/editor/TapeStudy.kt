@@ -45,8 +45,17 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     return motion.from + (target - motion.from) * progress
   }
 
-  /** True while a strip is still changing state: the sheet must draw another frame. */
-  val animating get() = motions.isNotEmpty()
+  /**
+   * True while a strip is still changing state: the sheet must draw another frame. Finished
+   * motions go by time, because a strip out of view never reaches [reveal].
+   */
+  val animating: Boolean
+    get() {
+      if (motions.isEmpty()) return false
+      val now = SystemClock.uptimeMillis()
+      motions.values.removeAll { !curve.running(now - it.start) }
+      return motions.isNotEmpty()
+    }
 
   private fun show(next: Set<String>) {
     val now = SystemClock.uptimeMillis()

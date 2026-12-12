@@ -49,12 +49,15 @@ class TapeLookTest {
     val bitmap = render(listOf(glyph, strip()))
     assertEquals(lavender, bitmap.getPixel(200, 100))
     assertEquals(lavender, bitmap.getPixel(120, 92))
-    // The square corner of the old tape is now paper.
-    assertEquals(Color.WHITE, bitmap.getPixel(32, 72))
-    assertEquals(Color.WHITE, bitmap.getPixel(367, 128))
-    // The middle of each end is still covered.
-    assertEquals(lavender, bitmap.getPixel(38, 100))
-    assertEquals(lavender, bitmap.getPixel(362, 100))
+    // The geometry is 30..370 by 70..130. The drawn strip reaches a little beyond its sides, but
+    // its corners are round: 3 units out along an edge is tape, 6 out past a corner is paper.
+    assertNotEquals(Color.WHITE, bitmap.getPixel(200, 67))
+    assertNotEquals(Color.WHITE, bitmap.getPixel(27, 100))
+    assertEquals(Color.WHITE, bitmap.getPixel(24, 64))
+    assertEquals(Color.WHITE, bitmap.getPixel(375, 135))
+    // The middle of each end is solid tape.
+    assertEquals(lavender, bitmap.getPixel(34, 100))
+    assertEquals(lavender, bitmap.getPixel(366, 100))
     // The edge has intermediate shades, and a faint line slightly darker than the fill.
     val column = (55..90).map { bitmap.getPixel(200, it) }.distinct()
     assertTrue("Edge $column", column.size >= 4)
@@ -109,7 +112,78 @@ class TapeLookTest {
     val blue = 0xff2040c0.toInt()
     val stack = List(20) { i -> strip("t$i", blue, TapePattern.PLAIN, 2f, 60f, 100f + i, 340f, 100f + i) }
     val bitmap = render(stack)
-    for (y in 104..114) assertEquals("Row $y", blue, bitmap.getPixel(200, y))
+    // Antialiased edges of one colour over the same colour may round by one level, no more.
+    for (y in 104..114) {
+      val pixel = bitmap.getPixel(200, y)
+      assertTrue("Row $y: ${Integer.toHexString(pixel)}", listOf(Color::red, Color::green, Color::blue).all {
+        kotlin.math.abs(it(pixel) - it(blue)) <= 2
+      })
+    }
+  }
+
+  // L2: the strip under the pen is shaped once per change of its points, not at every frame.
+  @Test fun theTapeBeingDrawnIsShapedOncePerChange() {
+    val renderer = NotebookInkRenderer()
+    val canvas = Canvas(createBitmap(400, 200))
+    val live = strip(pattern = TapePattern.DOTS)
+    renderer.drawLive(canvas, live, Matrix(), false)
+    renderer.drawLive(canvas, live, Matrix(), false)
+    assertEquals(1, renderer.tapeBuilds)
+    renderer.drawLive(canvas, live.copy(points = live.points.translated(1f, 0f)), Matrix(), false)
+    assertEquals(2, renderer.tapeBuilds)
+  }
+
+  // L4: covered means covered: the drawn strip contains the square-ended geometry used to hit
+  // and fit it, corners included.
+  @Test fun theDrawnStripCoversItsWholeSquareEndedGeometry() {
+    for (width in listOf(12f, 40f, 60f, 144f)) {
+      val bitmap = render(listOf(strip(width = width, xy = *floatArrayOf(160f, 300f, 400f, 300f))), width = 600, height = 600)
+      val r = width / 2
+      for (x in listOf(160 - r, 400 + r)) for (y in listOf(300 - r, 300 + r)) {
+        val px = (x + if (x < 280) .5f else -.5f).toInt()
+        val py = (y + if (y < 300) .5f else -.5f).toInt()
+        assertNotEquals("Corner ($px, $py) of a $width strip", Color.WHITE, bitmap.getPixel(px, py))
+      }
+    }
+  }
+
+  // M3: the PDF budget counts what a strip really draws: curve segments and pattern primitives.
+  @Test fun theCostOfAStripIsWhatItDraws() {
+    // Every use of the strip's outline costs its curve segments, every pattern call one primitive,
+    // and a wave or zigzag row one segment per half period (well over ten across this strip).
+    class Counting(private val outline: android.graphics.Path) : Canvas(createBitmap(600, 200)) {
+      var outlineUses = 0
+      var primitives = 0
+      var rows = 0
+      override fun drawPath(path: android.graphics.Path, paint: android.graphics.Paint) {
+        if (path === outline) outlineUses++ else rows++
+      }
+      override fun clipPath(path: android.graphics.Path): Boolean {
+        if (path === outline) outlineUses++
+        return true
+      }
+      override fun drawCircle(cx: Float, cy: Float, radius: Float, paint: android.graphics.Paint) { primitives++ }
+      override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: android.graphics.Paint) {
+        primitives++
+      }
+      override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: android.graphics.Paint) {
+        primitives++
+      }
+    }
+    for (pattern in TapePattern.entries) {
+      val tape = strip(pattern = pattern, width = 40f, xy = *floatArrayOf(40f, 100f, 560f, 100f))
+      val shape = TapeShape()
+      val path = android.graphics.Path().also { shape.build(tape, it) }
+      assertTrue(shape.segments > 50)
+      val counting = Counting(path)
+      TapeLook().draw(counting, tape, path, tape.color)
+      val drawn = counting.outlineUses.toLong() * shape.segments + counting.primitives
+      val estimate = TapeCost().operations(tape)
+      assertEquals(if (pattern == TapePattern.PLAIN) 2 else 3, counting.outlineUses)
+      if (counting.rows == 0) assertEquals("$pattern", drawn, estimate)
+      else assertTrue("$pattern: $drawn + ${counting.rows} rows, $estimate estimated", estimate >= drawn + counting.rows * 10)
+      assertTrue("$pattern costs far more than its two points", estimate > 100)
+    }
   }
 
   @Test fun gallery() {

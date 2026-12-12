@@ -6,7 +6,10 @@ import dev.pampa.pampanotes.core.quaderno.aria.intersects
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.ink.TapeCost
+import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -54,6 +57,9 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
 
   suspend fun plan(page: NotePage, slices: List<PrintSlice>, text: PrintText? = null): List<PrintLayer> {
     val index = InkIndex()
+    // A tape is a curved outline and maybe a pattern: its points say nothing about its size.
+    val tapes = TapeCost()
+    val tapeBytes = IdentityHashMap<PenStroke, Long>()
     val containsText = page.text.value.isNotEmpty() || page.text.paragraphs.isNotEmpty()
     return slices.map { slice ->
       currentCoroutineContext().ensureActive()
@@ -64,7 +70,8 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
       var tape = 0L
       var largest = 0
       index.visit(page.strokes, clip) { stroke, window ->
-        val bytes = 256L + window.pointCount * 208L
+        val bytes = if (stroke.brush == Brush.TAPE) tapeBytes.getOrPut(stroke) { tapes.bytes(stroke) }
+          else 256L + window.pointCount * 208L
         if (separateTape && stroke.brush == Brush.TAPE) tape += bytes else ink += bytes
         largest = maxOf(largest, window.pointCount)
       }

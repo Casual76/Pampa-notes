@@ -162,7 +162,8 @@ internal class TapeLook {
 
   // The pattern runs along the strip: rows follow the direction from the first to the last
   // sample and are centered on the first sample, so a straight strip always shows whole rows.
-  private fun drawPattern(canvas: Canvas, stroke: PenStroke, shape: Path, base: Int, pattern: TapePattern, alpha: Float) {
+  /** Returns how many primitives it drew, path segments included: what a vector PDF keeps. */
+  private fun drawPattern(canvas: Canvas, stroke: PenStroke, shape: Path, base: Int, pattern: TapePattern, alpha: Float): Int {
     val p = stroke.points
     val last = p.size - 1
     val x0 = p.x(0)
@@ -190,6 +191,7 @@ internal class TapeLook {
     var u = (stroke.width / UNITS_ACROSS).coerceIn(MIN_UNIT, MAX_UNIT)
     val cells = (right - left) / u * ((bottom - top) / u)
     if (cells > MAX_CELLS) u *= sqrt(cells / MAX_CELLS)
+    var drawn = 0
     val saved = canvas.save()
     try {
       canvas.clipPath(shape)
@@ -208,6 +210,7 @@ internal class TapeLook {
           ink.style = Paint.Style.FILL
           for (j in rows) for (i in columns) {
             canvas.drawCircle((i + if (j % 2 != 0) .5f else 0f) * u, j * u, u * .16f, ink)
+            drawn++
           }
         }
         TapePattern.CROSSES -> {
@@ -219,6 +222,7 @@ internal class TapeLook {
             val y = j * u
             canvas.drawLine(x - arm, y, x + arm, y, ink)
             canvas.drawLine(x, y - arm, x, y + arm, ink)
+            drawn += 2
           }
         }
         TapePattern.STRIPES -> {
@@ -230,6 +234,7 @@ internal class TapeLook {
           var x = floor((left - height) / step) * step
           while (x <= right + step) {
             canvas.drawLine(x, bottom + u, x + height + 2 * u, top - u, ink)
+            drawn++
             x += step
           }
         }
@@ -238,6 +243,7 @@ internal class TapeLook {
           ink.alpha = (ink.alpha * .42f).roundToInt()
           for (j in rows) canvas.drawRect(left - u, (j - .25f) * u, right + u, (j + .25f) * u, ink)
           for (i in columns) canvas.drawRect((i - .25f) * u, top - u, (i + .25f) * u, bottom + u, ink)
+          drawn += rows.count() + columns.count()
         }
         TapePattern.WAVES -> {
           ink.style = Paint.Style.STROKE
@@ -252,6 +258,7 @@ internal class TapeLook {
             var up = true
             while (x <= right + 2 * half) {
               motif.quadTo(x + half / 2, y + if (up) -2 * lift else 2 * lift, x + half, y)
+              drawn++
               x += half
               up = !up
             }
@@ -265,11 +272,13 @@ internal class TapeLook {
           var y = floor(top / step) * step
           while (y <= bottom + step) {
             canvas.drawLine(left - u, y + step / 2, right + u, y + step / 2, ink)
+            drawn++
             y += step
           }
           var x = floor(left / step) * step
           while (x <= right + step) {
             canvas.drawLine(x, top - u, x, bottom + u, ink)
+            drawn++
             x += step
           }
         }
@@ -287,6 +296,7 @@ internal class TapeLook {
             while (x <= right + 2 * half) {
               x += half
               motif.lineTo(x, y + if (up) -lift else lift)
+              drawn++
               up = !up
             }
             canvas.drawPath(motif, ink)
@@ -307,12 +317,23 @@ internal class TapeLook {
             ink.alpha = (ACCENT_ALPHA * alpha).roundToInt()
             canvas.drawLine(x - cos(turn) * length, y - sin(turn) * length,
               x + cos(turn) * length, y + sin(turn) * length, ink)
+            drawn++
           }
         }
       }
     } finally {
       canvas.restoreToCount(saved)
     }
+    return drawn
+  }
+
+  private val counter = Canvas()
+
+  /** The primitives of the pattern, counted without drawing them, with the very code that draws it. */
+  fun patternOperations(stroke: PenStroke, shape: Path): Int {
+    val pattern = stroke.tape?.pattern ?: TapePattern.PLAIN
+    if (pattern == TapePattern.PLAIN) return 0
+    return drawPattern(counter, stroke, shape, opaque(stroke.color), pattern, 1f)
   }
 
   private fun mix(seed: Int, i: Int, j: Int): Int {

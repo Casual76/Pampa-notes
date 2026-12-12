@@ -63,13 +63,13 @@ class TapeOutputTest {
 
   private fun Bitmap.sample(x: Int, y: Int) = getPixel(x * width / 512, y * height / 512)
 
-  // The strip spans 32..352 by 48..128. Its ends have rounded corners and its edge a faint
-  // outline, so the solid band is checked inside them: it still covers all the glyphs.
+  // The strip's square-ended geometry spans 32..352 by 48..128; the band is that geometry
+  // 6 units in, corners included: rounded ends must not uncover it.
   private fun Bitmap.assertBand(color: Int) {
-    val left = 56 * width / 512
-    val top = 56 * height / 512
-    val columns = 272 * width / 512
-    val rows = 64 * height / 512
+    val left = 38 * width / 512
+    val top = 54 * height / 512
+    val columns = 308 * width / 512
+    val rows = 68 * height / 512
     assertTrue(columns > 0 && rows > 0)
     val pixels = IntArray(columns * rows)
     getPixels(pixels, 0, columns, left, top, columns, rows)
@@ -271,5 +271,67 @@ class TapeOutputTest {
     budget.allocate(layers)
     assertFalse(layers.single().rasterInk)
     assertTrue(requireNotNull(layers.single().foreground).rasterInk)
+  }
+
+  // L4: handwriting right at the corners of a strip fitted to it stays hidden on the sheet, in
+  // the thumbnail and under Word's tape layer.
+  @Test fun handwritingAtTheCornersOfAFittedStripStaysCovered() = runBlocking(Dispatchers.IO) {
+    val letters = listOf(26f, 120f, 210f, 300f, 386f).map { x ->
+      PenStroke(brush = Brush.MONOLINE, color = Color.RED, width = 3f, points = InkPoints.Builder().apply {
+        add(x, 60f, 0)
+        add(x + 2f, 100f, 10)
+      }.build())
+    }
+    val boxes = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.inkBoxes(letters)
+    val drawn = PenStroke(brush = Brush.TAPE, color = Color.GREEN, width = 30f, points = InkPoints.Builder().apply {
+      add(52f, 80f, 0)
+      add(362f, 80f, 10)
+    }.build())
+    val line = requireNotNull(dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.line(boxes, 30f, 386f, 80f))
+    val strip = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.fit(drawn, line, TapeFit.FULL)
+    // The letters at both ends reach into the square ends of the strip.
+    assertTrue(26f > 52f - strip.width / 2 && 388f < 362f + strip.width / 2)
+    val page = NotePage(width = 512f, height = 512f, text = PageText("Titolo"), strokes = letters + strip)
+    val probes = letters.flatMap { stroke -> listOf(0f, .5f, 1f).map { t ->
+      stroke.points.x(0) + (stroke.points.x(1) - stroke.points.x(0)) * t to
+        stroke.points.y(0) + (stroke.points.y(1) - stroke.points.y(0)) * t
+    } }
+    fun Bitmap.assertHidden(where: String) = probes.forEach { (x, y) ->
+      val pixel = sample(x.toInt(), y.toInt())
+      assertFalse("$where shows ink at ($x, $y)", Color.red(pixel) > Color.green(pixel) + 60)
+    }
+    NotebookSheet(app).checkFrame(page, false) { assertHidden("Sheet") }
+    val note = store.save(NotebookDocument(paginated = true, pages = listOf(page)))
+    thumbnail(note) { assertHidden("Thumbnail") }
+    val target = folder.newFile("corners.docx")
+    assertEquals(1, NotebookFiles(app, store, media)
+      .export(ExportRequest(listOf(note.info.id), false, NotebookFormat.WORD), Uri.fromFile(target)).completed)
+    ZipFile(target).use { zip ->
+      val images = zip.entries().asSequence().filter { it.name.startsWith("word/media/") }.toList()
+      val tape = images.map { entry -> zip.getInputStream(entry).use { requireNotNull(BitmapFactory.decodeStream(it)) } }
+        .single { bitmap -> Color.alpha(bitmap.sample(8, 8)) == 0 }
+      try {
+        probes.forEach { (x, y) ->
+          assertEquals("Word tape layer at ($x, $y)", 255, Color.alpha(tape.sample(x.toInt(), y.toInt())))
+        }
+      } finally { tape.recycle() }
+    }
+  }
+
+  // M3: a decorated strip costs its outline and its pattern in the PDF, not just two points.
+  @Test fun decoratedTapesOnTextAreRasterizedWhenTheyExceedTheBudget() = runBlocking {
+    val tapes = List(80) { i ->
+      PenStroke(brush = Brush.TAPE, color = 0xffffd6c2.toInt(), width = 40f, tape = TapeStyle(TapePattern.DOTS),
+        points = InkPoints.Builder().apply {
+          add(40f, 60f + i * 9f, 0)
+          add(560f, 60f + i * 9f, 10)
+        }.build())
+    }
+    val page = NotePage(width = 595f, height = 842f, text = PageText("Titolo"), strokes = tapes)
+    val budget = PrintBudget(2_000_000L)
+    val words = PrintText(app, page)
+    val layers = budget.plan(page, printSlices(page, true, words.lines), words)
+    budget.allocate(layers)
+    assertTrue(layers.any { it.foreground?.rasterInk == true || it.rasterInk })
   }
 }

@@ -311,10 +311,12 @@ class TapeStudyTest {
   }
 
   @Test fun fittingToTheTextCoversTheTypedLineOrTheHandwritingUnderTheStrip() {
+    // The band of a typed line is its font's box, measured from the baseline.
     val layout = requireNotNull(sheet.editor.layout)
     val baseline = sheet.editor.totalPaddingTop + layout.getLineBaseline(0).toFloat()
-    val top = baseline + layout.getLineAscent(0)
-    val bottom = baseline + layout.getLineDescent(0)
+    val font = sheet.editor.paint.fontMetricsInt
+    val top = baseline + font.ascent
+    val bottom = baseline + font.descent
     val fit = settings.copy(tapeFitText = true, tapePattern = TapePattern.DOTS)
     bind(original.copy(strokes = emptyList()), fit)
     val middle = (top + bottom) / 2
@@ -346,5 +348,41 @@ class TapeStudyTest {
     assertEquals(settings.tape.width, free.width, 0f)
     assertEquals(650f, free.points.y(0), 0f)
     assertNull(free.tape)
+  }
+
+  // H1: a strip out of view never reaches reveal(): its fade must still end, and the sheet stop redrawing.
+  @Test fun revealingStripsOutsideTheViewSettlesAndStopsRedrawing() {
+    val far = second.copy(id = "far", points = first.points.translated(0f, 1300f))
+    bind(original.copy(strokes = listOf(first, far)))
+    sheet.study.revealAll()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    sheet.draw(canvas)
+    sheet.draw(canvas)
+    assertFalse(sheet.study.animating)
+    sheet.study.coverAll()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    sheet.draw(canvas)
+    assertFalse(sheet.study.animating)
+    assertEquals(0, changes)
+  }
+
+  // M2: the band is the font's, not the line box with its extra spacing or the photo under it.
+  @Test fun fittingMeasuresTheGlyphsNotTheLineSpacingOrAPhotoBelow() {
+    val value = "Prima riga\nSeconda riga\nTerza"
+    val photoAt = value.indexOf('\n', 11)
+    val page = NotePage(text = PageText(value, paragraphs = listOf(ParagraphSpan(0, ParagraphStyle(lineSpacing = 150))),
+      figures = listOf(TextFigure(photoAt, 300))))
+    bind(page, settings.copy(tapeFitText = true))
+    val layout = requireNotNull(sheet.editor.layout)
+    val font = sheet.editor.paint.fontMetricsInt
+    for (line in 0..1) {
+      val baseline = sheet.editor.totalPaddingTop + layout.getLineBaseline(line).toFloat()
+      val middle = baseline + (font.ascent + font.descent) / 2f
+      send(MotionEvent.ACTION_DOWN, 30f, middle + 2f, true)
+      send(MotionEvent.ACTION_UP, 160f, middle + 2f, true)
+      val strip = sheet.page.strokes.last()
+      assertEquals("Line $line", middle, strip.points.y(0), 1f)
+      assertEquals("Line $line", (font.descent - font.ascent) * 1.24f, strip.width, 1f)
+    }
   }
 }

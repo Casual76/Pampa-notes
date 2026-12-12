@@ -25,6 +25,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   private var paths = InkPaths()
   private var tapeShape = TapeShape()
+  internal val tapeBuilds get() = tapeShape.builds
   private val tapeLook = TapeLook()
   private var scratch = Path()
   private val cache = HashMap<InkWindow, Geometry>()
@@ -101,9 +102,21 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     }
   }
 
+  // The strip under the pen keeps its shape and pattern until its points change: the sheet
+  // draws it at every frame, and SheetTouch hands over the same stroke until a new sample.
+  private var liveTape: PenStroke? = null
+  private var liveGeometry = Geometry()
+
   fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
     onSheet(canvas, toScreen) {
-      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, null)
+      val geometry = if (stroke.brush != Brush.TAPE) null else {
+        if (liveTape !== stroke) {
+          liveTape = stroke
+          liveGeometry = Geometry()
+        }
+        liveGeometry
+      }
+      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry)
     }
   }
 
@@ -114,6 +127,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     nativeRenderer = null
     paths = InkPaths()
     tapeShape = TapeShape()
+    liveTape = null
+    liveGeometry = Geometry()
     scratch = Path()
   }
 

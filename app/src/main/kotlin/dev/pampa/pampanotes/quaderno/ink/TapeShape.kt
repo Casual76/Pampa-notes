@@ -31,10 +31,23 @@ internal class TapeShape {
   private val measure = PathMeasure()
   private val pos = FloatArray(2)
   private val tan = FloatArray(2)
-  private var xs = FloatArray(256)
-  private var ys = FloatArray(256)
+  private var xs = FloatArray(512)
+  private var ys = FloatArray(512)
+  private var nx = FloatArray(512)
+  private var ny = FloatArray(512)
+  private var waves = FloatArray(512)
+
+  /** Shapes built so far, for the tests that keep the pen's frames cheap. */
+  internal var builds = 0
+    private set
+
+  /** Curve segments of the last outline: what a vector PDF has to keep for it. */
+  internal var segments = 0
+    private set
 
   fun build(stroke: PenStroke, out: Path) {
+    builds++
+    segments = 0
     out.rewind()
     val w = stroke.width
     if (!w.isFinite() || w <= 0f) return
@@ -48,9 +61,12 @@ internal class TapeShape {
       center.lineTo(p.x(i), p.y(i))
       moved = true
     }
-    val r = w / 2
+    // Covered means covered: the base is wide enough that its rounded corners still contain the
+    // square ends that hit-testing, the eraser and «Adatta spessore al testo» use.
+    val wide = w * (1 + 2 * EXPAND)
+    val r = wide / 2
     if (moved) {
-      stroker.strokeWidth = w
+      stroker.strokeWidth = wide
       stroker.getFillPath(center, body)
     } else {
       body.addRect(p.x(0) - r, p.y(0) - r, p.x(0) + r, p.y(0) + r, Path.Direction.CW)
@@ -63,45 +79,93 @@ internal class TapeShape {
     out.fillType = source.fillType
   }
 
-  /** Resample every contour and push it gently in and out along its normal. */
+  /**
+   * Resample every contour and push it gently outwards, never inwards: first the samples and the
+   * orientation of each contour, then the push away from the fill, so holes widen as well.
+   */
   private fun roughen(source: Path, out: Path, w: Float, seed: Int) {
     val amplitude = (w * ROUGHNESS).coerceIn(MIN_ROUGHNESS, MAX_ROUGHNESS)
     val step = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
     measure.setPath(source, true)
+    val starts = ArrayList<Int>()
+    var total = 0
+    var largest = 0.0
+    var outerSign = 1.0
     var contour = 0
     do {
       val length = measure.length
       if (length <= 0f) continue
       val n = ceil(length / step).toInt().coerceIn(8, MAX_SAMPLES)
-      if (xs.size < n) {
-        xs = FloatArray(n)
-        ys = FloatArray(n)
-      }
+      if (total + n > MAX_TOTAL) break
+      grow(total + n)
       // Whole periods around each contour, so the edge closes without a step.
       val cycles = IntArray(WAVES.size) { maxOf(1, (length * WAVES[it] / w).roundToInt()) }
       val phases = FloatArray(WAVES.size) { (((seed ushr (it * 9)) and 0x1ff) / 512f + contour * .37f) * TWO_PI }
+      var area = 0.0
       for (k in 0 until n) {
         val t = k.toFloat() / n
         measure.getPosTan(t * length, pos, tan)
-        var offset = 0f
-        for (i in WAVES.indices) offset += WEIGHTS[i] * sin(TWO_PI * cycles[i] * t + phases[i])
-        xs[k] = pos[0] - tan[1] * offset * amplitude
-        ys[k] = pos[1] + tan[0] * offset * amplitude
+        val i = total + k
+        xs[i] = pos[0]
+        ys[i] = pos[1]
+        nx[i] = -tan[1]
+        ny[i] = tan[0]
+        var wave = 0f
+        for (j in WAVES.indices) wave += WEIGHTS[j] * sin(TWO_PI * cycles[j] * t + phases[j])
+        waves[i] = (wave + 1f) / 2f
+        if (k > 0) area += xs[i - 1].toDouble() * ys[i] - xs[i].toDouble() * ys[i - 1]
       }
-      // A smooth closed curve through the midpoints, with the samples as control points.
-      out.moveTo((xs[n - 1] + xs[0]) / 2, (ys[n - 1] + ys[0]) / 2)
-      for (k in 0 until n) {
-        val next = (k + 1) % n
-        out.quadTo(xs[k], ys[k], (xs[k] + xs[next]) / 2, (ys[k] + ys[next]) / 2)
+      area += xs[total + n - 1].toDouble() * ys[total] - xs[total].toDouble() * ys[total + n - 1]
+      if (kotlin.math.abs(area) > largest) {
+        largest = kotlin.math.abs(area)
+        outerSign = if (area > 0) 1.0 else -1.0
       }
-      out.close()
+      starts.add(total)
+      total += n
       contour++
     } while (measure.nextContour())
+    // With a positive outer area the left normal (-ty, tx) points into the fill, for holes too.
+    val away = if (outerSign > 0) -1f else 1f
+    starts.add(total)
+    for (c in 0 until starts.size - 1) {
+      val from = starts[c]
+      val n = starts[c + 1] - from
+      for (k in 0 until n) {
+        val i = from + k
+        val push = away * waves[i] * amplitude
+        xs[i] += nx[i] * push
+        ys[i] += ny[i] * push
+      }
+      // A smooth closed curve through the midpoints, with the samples as control points.
+      out.moveTo((xs[from + n - 1] + xs[from]) / 2, (ys[from + n - 1] + ys[from]) / 2)
+      for (k in 0 until n) {
+        val i = from + k
+        val next = from + (k + 1) % n
+        out.quadTo(xs[i], ys[i], (xs[i] + xs[next]) / 2, (ys[i] + ys[next]) / 2)
+      }
+      out.close()
+      segments += n
+    }
+  }
+
+  private fun grow(size: Int) {
+    if (xs.size >= size) return
+    val next = maxOf(size, xs.size * 2)
+    xs = xs.copyOf(next)
+    ys = ys.copyOf(next)
+    nx = nx.copyOf(next)
+    ny = ny.copyOf(next)
+    waves = waves.copyOf(next)
   }
 
   internal companion object {
     /** Corner radius of the squared ends, as a fraction of the width. */
-    const val CORNER = .24f
+    const val CORNER = .22f
+    /**
+     * How far the base reaches past the strip on each side, as a fraction of the width: enough
+     * for the rounded corner (CORNER × (1 − 1/√2)) and the smoothing of the curve to stay outside.
+     */
+    const val EXPAND = .08f
     /** Largest push of the edge, as a fraction of the width. */
     const val ROUGHNESS = .022f
     const val MIN_ROUGHNESS = .2f
@@ -110,6 +174,7 @@ internal class TapeShape {
     private const val MIN_STEP = 1.2f
     private const val MAX_STEP = 10f
     private const val MAX_SAMPLES = 4096
+    private const val MAX_TOTAL = 16_384
     private const val TWO_PI = (2 * PI).toFloat()
     // Cycles per width of the three ripples, and their weights (they add up to one).
     private val WAVES = floatArrayOf(.35f, .85f, 1.9f)
