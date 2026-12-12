@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.graphics.Canvas
+import androidx.core.graphics.withMatrix
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -142,10 +143,7 @@ internal class SheetListening(private val sheet: NotebookSheet) {
     val original = paint.alpha
     paint.alpha = 54
     if (!textHighlight.isEmpty) {
-      val saved = canvas.save()
-      canvas.concat(matrix)
-      canvas.drawPath(textHighlight, paint)
-      canvas.restoreToCount(saved)
+      canvas.withMatrix(matrix) { drawPath(textHighlight, paint) }
     } else {
       val frame = RectF()
       matrix.mapRect(frame, highlight)

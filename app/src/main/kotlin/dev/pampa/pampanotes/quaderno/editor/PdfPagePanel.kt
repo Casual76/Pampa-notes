@@ -136,7 +136,7 @@ internal fun PdfPagePanel(
 
 @Composable
 private fun PdfPageContent(
-  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, placement: Modifier,
+  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
 ) {
   val options = buildList {
     add(PdfTab.Text)
@@ -146,7 +146,7 @@ private fun PdfPageContent(
   val labels = options.map { stringResource(it.label) }
   var selected by rememberSaveable(ready.page.id) { mutableStateOf(PdfTab.Text) }
   val tab = selected.takeIf { it in options } ?: PdfTab.Text
-  FluidSheetScaffold(title = title, modifier = placement, scrollable = false) {
+  FluidSheetScaffold(title = title, modifier = modifier, scrollable = false) {
     if (options.size > 1) FluidSegmentedControl(options, tab, { selected = it }, modifier = Modifier.fillMaxWidth()) {
       labels[options.indexOf(it)]
     }

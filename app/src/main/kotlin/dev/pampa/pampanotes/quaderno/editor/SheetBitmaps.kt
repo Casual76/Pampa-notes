@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -249,7 +250,7 @@ internal suspend fun renderThumbnail(
       }
       task.ensureActive()
       val matrix = Matrix().apply { setScale(scale, scale); postTranslate(0f, -contentTop * scale) }
-      val rendered = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+      val rendered = createBitmap(size, size, Bitmap.Config.ARGB_8888)
       result = rendered
       val canvas = Canvas(rendered)
       canvas.drawColor(Color.WHITE)

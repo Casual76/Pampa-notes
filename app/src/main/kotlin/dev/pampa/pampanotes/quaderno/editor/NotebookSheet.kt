@@ -11,6 +11,8 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
+import androidx.core.graphics.withClip
+import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -271,25 +273,24 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
     paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
-    val clip = canvas.save()
-    canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
-      (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat())
-    val live = touch.live()
-    val darkInk = dark && page.pdf == null
-    if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-    ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk)
-    if (live != null && live.brush != Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-    canvas.restoreToCount(clip)
+    canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
+      (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
+      val live = touch.live()
+      val darkInk = dark && page.pdf == null
+      if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
+      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk)
+      if (live != null && live.brush != Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
+    }
   }
 
   override fun dispatchDraw(canvas: Canvas) {
-    val saved = canvas.save()
-    transform?.let { view ->
-      canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
-        (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + view.sheetHeight * view.scale).toFloat())
+    canvas.withSave {
+      transform?.let { view ->
+        canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
+          (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + view.sheetHeight * view.scale).toFloat())
+      }
+      super.dispatchDraw(canvas)
     }
-    super.dispatchDraw(canvas)
-    canvas.restoreToCount(saved)
     listening.draw(canvas, toScreen)
     touch.drawOverlay(canvas, toScreen)
   }

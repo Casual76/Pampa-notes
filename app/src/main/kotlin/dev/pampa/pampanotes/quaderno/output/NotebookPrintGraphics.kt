@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withRotation
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.aria.intersects
 import dev.pampa.pampanotes.core.quaderno.model.Crop
@@ -87,7 +89,7 @@ internal class PrintGraphics(
     val w = (width * scale).toInt().coerceIn(1, PRINT_EDGE)
     val h = (height * scale).toInt().coerceIn(1, PRINT_EDGE)
     budget.reserve(w.toLong() * h * 4)
-    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     try {
       bitmap.eraseColor(Color.WHITE)
       val canvas = Canvas(bitmap)
@@ -123,10 +125,9 @@ internal class PrintGraphics(
         try {
           mask?.apply(source)
           val area = RectF(image.left, image.top, image.left + image.width, image.top + image.height)
-          val saved = canvas.save()
-          canvas.rotate(image.rotation % 360f, area.centerX(), area.centerY())
-          canvas.drawBitmap(source, null, area, paint)
-          canvas.restoreToCount(saved)
+          canvas.withRotation(image.rotation % 360f, area.centerX(), area.centerY()) {
+            drawBitmap(source, null, area, paint)
+          }
         } finally {
           source.recycle()
         }

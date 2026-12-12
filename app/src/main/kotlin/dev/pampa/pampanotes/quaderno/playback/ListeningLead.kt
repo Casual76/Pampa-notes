@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.playback
 
 import android.content.Context
+import androidx.core.content.edit
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 
 internal class ListeningLead(context: Context) {
@@ -14,7 +15,7 @@ internal class ListeningLead(context: Context) {
       DEFAULT_SECONDS
     }
     set(value) {
-      preferences.edit().putInt(KEY, value.coerceIn(0, MAX_SECONDS)).apply()
+      preferences.edit { putInt(KEY, value.coerceIn(0, MAX_SECONDS)) }
     }
 
   fun startMs(anchor: AudioAnchor): Long = (anchor.startMs - seconds * 1_000L).coerceAtLeast(0L)

@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
 import androidx.exifinterface.media.ExifInterface
+import androidx.core.graphics.createBitmap
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.unit.IntSize
@@ -77,7 +78,7 @@ internal object NotebookImages {
     val original = decode(source, image.asset.mime, edge = null).bitmap
     try {
       val area = image.crop.inside(original.width, original.height)
-      val clean = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
+      val clean = createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
       try {
         val row = IntArray(area.width())
         for (y in 0 until area.height()) {

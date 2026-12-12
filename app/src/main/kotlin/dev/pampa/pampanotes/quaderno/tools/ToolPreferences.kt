@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import android.content.Context
+import androidx.core.content.edit
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -17,7 +18,7 @@ internal class ToolPreferences(context: Context) {
   }.getOrDefault(NotebookTools())
 
   fun save(tools: NotebookTools) {
-    preferences.edit().putString("tools", Json.encodeToString(tools.forNewNote())).apply()
+    preferences.edit { putString("tools", Json.encodeToString(tools.forNewNote())) }
   }
 
   fun favorites(defaults: List<PenPreset>): List<PenPreset> = runCatching {
@@ -27,7 +28,7 @@ internal class ToolPreferences(context: Context) {
 
   fun saveFavorites(pens: List<PenPreset>) {
     require(pens.size <= 6 && pens.all { it.valid() })
-    preferences.edit().putString("favorites", Json.encodeToString(pens)).apply()
+    preferences.edit { putString("favorites", Json.encodeToString(pens)) }
   }
 
   private fun PenPreset.valid() = width in .01f..1024f && brush != Brush.TAPE

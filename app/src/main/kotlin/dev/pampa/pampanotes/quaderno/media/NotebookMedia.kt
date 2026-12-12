@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.annotation.WorkerThread
+import androidx.core.graphics.scale
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLinks
@@ -240,7 +241,7 @@ class NotebookMedia internal constructor(
         val size = IntSize(crop.width, crop.height).fit(minOf(MAX_EDGE, maxOf(crop.width, crop.height)))
         if (size.width == crop.width && size.height == crop.height) crop else {
           try {
-            Bitmap.createScaledBitmap(crop, size.width, size.height, true)
+            crop.scale(size.width, size.height, true)
           } finally {
             crop.recycle()
           }

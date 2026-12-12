@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import org.json.JSONArray
 
@@ -54,7 +55,7 @@ internal class ReadingPositions(
       entries.put(JSONArray().put(key.first).put(key.second)
         .put(position[0]).put(position[1]).put(position[2]))
     }
-    preferences.edit().putString(KEY, entries.toString()).apply()
+    preferences.edit { putString(KEY, entries.toString()) }
   }
 
   private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= 1.0) &&

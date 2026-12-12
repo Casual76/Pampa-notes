@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import androidx.core.graphics.withRotation
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
@@ -57,17 +58,16 @@ internal class PaperRenderer {
         val radius = hypot(image.width, image.height) / 2f
         if (centerX + radius < clip.left || centerY + radius < clip.top ||
           centerX - radius > clip.right || centerY - radius > clip.bottom) continue
-        val before = canvas.save()
-        canvas.rotate(image.rotation, centerX, centerY)
-        area.set(image.left, image.top, image.left + image.width, image.top + image.height)
-        if (!canvas.quickRejectCompat(area)) {
-          if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, dark && pdf == null)
-          else {
-            val original = bitmap(image.asset, null)
-            if (original != null) drawImage(canvas, image, original) else missing(canvas, dark)
+        canvas.withRotation(image.rotation, centerX, centerY) {
+          area.set(image.left, image.top, image.left + image.width, image.top + image.height)
+          if (!canvas.quickRejectCompat(area)) {
+            if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, dark && pdf == null)
+            else {
+              val original = bitmap(image.asset, null)
+              if (original != null) drawImage(canvas, image, original) else missing(canvas, dark)
+            }
           }
         }
-        canvas.restoreToCount(before)
       }
     } finally {
       canvas.restoreToCount(saved)

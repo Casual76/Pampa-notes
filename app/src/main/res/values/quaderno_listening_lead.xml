@@ -3,6 +3,7 @@
   <string name="qn_listening_exact">Punto esatto (0 s)</string>
   <plurals name="qn_listening_earlier">
     <item quantity="one">%1$d secondo prima</item>
+    <item quantity="many">%1$d secondi prima</item>
     <item quantity="other">%1$d secondi prima</item>
   </plurals>
   <string name="qn_listening_less">Riduci l’anticipo di un secondo</string>
