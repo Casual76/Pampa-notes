@@ -60,6 +60,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onOverflow: (Int?) -> Unit = {}
   val writing = WritingLine(this)
   val study = TapeStudy(this)
+  val placer = TapePlacer(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
   val readingMark = ReadingMatch(this)
@@ -330,7 +331,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       val live = touch.live()
       val darkInk = dark && page.paperFollowsTheme
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true)
+      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true,
+        uncovered = if (study.count > 0) study::reveal else null)
       study.frame = inkIndex
       if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE) {
         ink.drawLive(canvas, live, toScreen, darkInk)
@@ -353,9 +355,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
           (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
           val darkInk = dark && page.paperFollowsTheme
-          ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat())
+          ink.foreground(canvas, toScreen, darkInk, study::reveal, resources.displayMetrics.density / view.scale.toFloat())
           if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
         }
+        if (study.animating) postInvalidateOnAnimation()
       }
     }
     touch.drawOverlay(canvas, toScreen)

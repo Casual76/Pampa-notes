@@ -63,11 +63,13 @@ class TapeOutputTest {
 
   private fun Bitmap.sample(x: Int, y: Int) = getPixel(x * width / 512, y * height / 512)
 
+  // The strip spans 32..352 by 48..128. Its ends have rounded corners and its edge a faint
+  // outline, so the solid band is checked inside them: it still covers all the glyphs.
   private fun Bitmap.assertBand(color: Int) {
-    val left = 38 * width / 512
-    val top = 54 * height / 512
-    val columns = 308 * width / 512
-    val rows = 68 * height / 512
+    val left = 56 * width / 512
+    val top = 56 * height / 512
+    val columns = 272 * width / 512
+    val rows = 64 * height / 512
     assertTrue(columns > 0 && rows > 0)
     val pixels = IntArray(columns * rows)
     getPixels(pixels, 0, columns, left, top, columns, rows)

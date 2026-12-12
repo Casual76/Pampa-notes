@@ -43,7 +43,9 @@ class NotebookToolPanelTest {
   private var touches = 0
   private lateinit var root: android.view.View
 
-  private fun compose(font: Float = 1f, rtl: Boolean = false) {
+  private var tapesRemoved = 0
+
+  private fun compose(font: Float = 1f, rtl: Boolean = false, removable: Boolean = false) {
     rule.setContent {
       PampaTheme(settings = EngineSettings()) {
         root = androidx.compose.ui.platform.LocalView.current
@@ -59,6 +61,7 @@ class NotebookToolPanelTest {
             NotebookToolDock(
               tools, { tools = it }, dark = rtl, canUndo = false, canRedo = false,
               onUndo = {}, onRedo = {}, onWheel = {}, modifier = Modifier.align(Alignment.BottomCenter),
+              clearTapes = if (removable) ({ tapesRemoved++ }) else null,
             )
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
@@ -223,5 +226,41 @@ class NotebookToolPanelTest {
     rule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
     rule.waitForIdle()
     assertEquals(start, tools.marker.color ushr 24)
+  }
+
+  @Test fun theTapePanelPreviewsFitsAndPatternsAndRemovesAllTapeAtOnce() {
+    tools = NotebookTools(EditorTool.TAPE)
+    compose(removable = true)
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    button(R.string.qtools_tape_preview).assertExists()
+    row(R.string.qtools_tape_straight).performScrollTo().assertIsOn()
+    button(R.string.qtools_tape_fit_middle).assertDoesNotExist()
+    row(R.string.qtools_tape_fit).performScrollTo().performClick()
+    button(R.string.qtools_tape_fit_full).performScrollTo().assertIsSelected()
+    button(R.string.qtools_tape_fit_middle).performClick()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_patterns)).performScrollTo().performClick()
+    button(R.string.qtools_tape_waves).performScrollTo().performClick()
+    val waves = dev.pampa.pampanotes.quaderno.ink.TapePalette.presets
+      .first { it.first == dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES }.second
+    rule.runOnIdle {
+      assertEquals(NotebookTools(EditorTool.TAPE, tapeFitText = true,
+        tapeFit = dev.pampa.pampanotes.core.quaderno.model.TapeFit.MIDDLE,
+        tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES,
+        tape = NotebookTools().tape.copy(color = waves)), tools)
+    }
+    button(R.string.qtools_tape_waves).assertIsSelected()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).performScrollTo().performClick()
+    rule.runOnIdle { assertEquals(1, tapesRemoved) }
+    // The panel closes for the confirmation, and nothing else changed.
+    button(R.string.qtools_tape_preview).assertDoesNotExist()
+    rule.runOnIdle { assertEquals(0, touches) }
+  }
+
+  @Test fun withoutTapeOnThePageThereIsNothingToRemove() {
+    tools = NotebookTools(EditorTool.TAPE)
+    compose()
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    button(R.string.qtools_tape_preview).assertExists()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).assertDoesNotExist()
   }
 }

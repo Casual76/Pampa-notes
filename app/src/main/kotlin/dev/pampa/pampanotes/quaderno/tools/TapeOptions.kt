@@ -1,17 +1,62 @@
 package dev.pampa.pampanotes.quaderno.tools
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.core.quaderno.model.InkPoints
+import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.TapeFit
+import dev.pampa.pampanotes.core.quaderno.model.TapePattern
+import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
+import dev.pampa.pampanotes.quaderno.ink.TapeLook
+import dev.pampa.pampanotes.quaderno.ink.TapePalette
+import dev.pampa.pampanotes.quaderno.ink.TapeShape
 
 internal val NotebookTools.clearLabel: Int
   get() = when {
@@ -21,17 +66,65 @@ internal val NotebookTools.clearLabel: Int
     else -> R.string.qtools_clear_ink
   }
 
+private enum class TapeTab { COLOR, PATTERN }
+
+internal val TapePattern.label: Int
+  get() = when (this) {
+    TapePattern.PLAIN -> R.string.qtools_tape_plain
+    TapePattern.DOTS -> R.string.qtools_tape_dots
+    TapePattern.CROSSES -> R.string.qtools_tape_crosses
+    TapePattern.STRIPES -> R.string.qtools_tape_stripes
+    TapePattern.CHECKS -> R.string.qtools_tape_checks
+    TapePattern.WAVES -> R.string.qtools_tape_waves
+    TapePattern.GRID -> R.string.qtools_tape_grid
+    TapePattern.ZIGZAG -> R.string.qtools_tape_zigzag
+    TapePattern.CONFETTI -> R.string.qtools_tape_confetti
+  }
+
+/** The «Nastro» panel: one place for the look of the next strip, its placing and the review. */
 @Composable
 internal fun TapeOptions(
-  tools: NotebookTools, onTools: (NotebookTools) -> Unit, study: TapeStudy?, close: () -> Unit,
+  tools: NotebookTools,
+  onTools: (NotebookTools) -> Unit,
+  recents: FluidRecentColors,
+  study: TapeStudy?,
+  clearTapes: (() -> Unit)?,
+  close: () -> Unit,
 ) {
-  Text(stringResource(R.string.qtools_tape_tip), style = MaterialTheme.typography.bodyMedium)
+  TapePreview(tools)
   FluidListGroup {
+    TipSlider(tools, onTools)
+    FluidListDivider()
     FluidToggleRow(
       title = stringResource(R.string.qtools_tape_straight), checked = tools.tapeStraight,
       onCheckedChange = { onTools(tools.copy(tapeStraight = it)) },
     )
+    FluidListDivider()
+    FluidToggleRow(
+      title = stringResource(R.string.qtools_tape_fit), checked = tools.tapeFitText,
+      subtitle = if (tools.tapeFitText) stringResource(R.string.qtools_tape_fit_note) else "",
+      onCheckedChange = { onTools(tools.copy(tapeFitText = it)) },
+    )
   }
+  if (tools.tapeFitText) TapeFitChoices(tools, onTools)
+  var tab by rememberSaveable { mutableStateOf(if (tools.tapePattern == TapePattern.PLAIN) TapeTab.COLOR else TapeTab.PATTERN) }
+  val colorTab = stringResource(R.string.qtools_color)
+  val patternTab = stringResource(R.string.qtools_tape_patterns)
+  FluidSegmentedControl(
+    options = TapeTab.entries, selected = tab, onSelect = { tab = it }, modifier = Modifier.fillMaxWidth(),
+    label = { if (it == TapeTab.COLOR) colorTab else patternTab },
+  )
+  when (tab) {
+    TapeTab.COLOR -> TapeColors(tools, onTools, recents)
+    TapeTab.PATTERN -> TapePatterns(tools, onTools)
+  }
+  if (clearTapes != null) {
+    FluidButton(stringResource(R.string.qtools_tape_remove_all), {
+      close()
+      clearTapes()
+    }, style = FluidButtonStyle.Destructive, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
+  }
+  Text(stringResource(R.string.qtools_tape_tip), style = MaterialTheme.typography.bodyMedium)
   if (study != null && study.count > 0) {
     val opened = study.revealed.size
     val canReveal = opened < study.count
@@ -46,4 +139,143 @@ internal fun TapeOptions(
   }
   Text(stringResource(R.string.qtools_tape_privacy), style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A strip drawn by the sheet's own renderer, so the preview is exactly what the pen will lay. */
+private class TapeSample {
+  val shape = TapeShape()
+  val look = TapeLook()
+  val path = android.graphics.Path()
+}
+
+private fun sampleStroke(id: String, color: Int, width: Float, pattern: TapePattern, straight: Boolean, length: Float) =
+  PenStroke(id, Brush.TAPE, color or (0xff shl 24), width, InkPoints.Builder().apply {
+    if (straight) {
+      add(0f, 0f, 0)
+      add(length, 0f, 40)
+    } else for (i in 0..24) {
+      val t = i / 24f
+      add(length * t, width * .55f * kotlin.math.sin(t * 2 * Math.PI.toFloat()), i * 8)
+    }
+  }.build(), tape = TapeStyle(pattern).takeUnless { it.isDefault })
+
+private fun DrawScope.drawSample(sample: TapeSample, stroke: PenStroke, unit: Float, mirror: Boolean) {
+  sample.shape.build(stroke, sample.path)
+  drawIntoCanvas { canvas ->
+    val native = canvas.nativeCanvas
+    val saved = native.save()
+    try {
+      native.translate(center.x, center.y)
+      native.scale(if (mirror) -unit else unit, unit)
+      native.translate(-stroke.points.x(stroke.points.size - 1) / 2, 0f)
+      sample.look.draw(native, stroke, sample.path, stroke.color)
+    } finally {
+      native.restoreToCount(saved)
+    }
+  }
+}
+
+@Composable
+private fun TapePreview(tools: NotebookTools) {
+  val sample = remember { TapeSample() }
+  val scheme = MaterialTheme.colorScheme
+  val mirror = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val description = stringResource(R.string.qtools_tape_preview)
+  Canvas(Modifier.fillMaxWidth().height(FluidMetrics.TouchTarget * 2)
+    .background(scheme.surfaceContainerLowest, ContinuousCornerShape(FluidRadius.Card))
+    .semantics { contentDescription = description }) {
+    val width = tools.tape.width
+    // One sheet unit is one dp, unless a wide strip has to shrink to fit the frame.
+    val unit = minOf(density, size.height * .62f / (width * 2.1f), size.width * .7f / 240f)
+    val stroke = sampleStroke("anteprima", tools.tape.color, width, tools.tapePattern, tools.tapeStraight, 240f)
+    drawSample(sample, stroke, unit, mirror)
+  }
+}
+
+@Composable
+private fun TapeFitChoices(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
+  Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    for (fit in listOf(TapeFit.TOP, TapeFit.MIDDLE, TapeFit.FULL)) {
+      val chosen = tools.tapeFit == fit
+      val scheme = MaterialTheme.colorScheme
+      val label = stringResource(when (fit) {
+        TapeFit.TOP -> R.string.qtools_tape_fit_top
+        TapeFit.MIDDLE -> R.string.qtools_tape_fit_middle
+        TapeFit.FULL -> R.string.qtools_tape_fit_full
+      })
+      FluidCapsuleAction(
+        icon = InkSymbols.tapeFit(fit), contentDescription = label,
+        onClick = { onTools(tools.copy(tapeFit = fit)) },
+        // Three exclusive modes: radio semantics, like the tools of the dock.
+        modifier = Modifier.semantics {
+          role = Role.RadioButton
+          selected = chosen
+        }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier),
+        tint = if (chosen) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TapeColors(tools: NotebookTools, onTools: (NotebookTools) -> Unit, recents: FluidRecentColors) {
+  val current = tools.tape.color or (0xff shl 24)
+  val border = MaterialTheme.colorScheme.outline.copy(alpha = .65f)
+  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+    horizontalArrangement = Arrangement.SpaceEvenly) {
+    for (color in TapePalette.colors) {
+      val swatch = Color(color)
+      FluidColorDot(
+        color = swatch, selected = color == current, label = fluidColorName(swatch, fluidLanguage()),
+        onClick = { onTools(tools.copy(tape = tools.tape.copy(color = color))) },
+        // Pastels need a rim on a light panel, like the quick ink colours.
+        modifier = Modifier.drawWithContent {
+          drawContent()
+          drawCircle(border, radius = 15.dp.toPx(), style = Stroke(1.dp.toPx()))
+        },
+      )
+    }
+  }
+  FluidListGroup {
+    FluidColorRow(
+      title = stringResource(R.string.qtools_tape_other_color), color = Color(current),
+      onColorChange = { onTools(tools.copy(tape = tools.tape.copy(color = it.toArgb() or (0xff shl 24)))) },
+      supportsOpacity = false, recents = recents,
+    )
+  }
+}
+
+@Composable
+private fun TapePatterns(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
+  val options = listOf(TapePattern.PLAIN to tools.tape.color) + TapePalette.presets
+  val scheme = MaterialTheme.colorScheme
+  val mirror = LocalLayoutDirection.current == LayoutDirection.Rtl
+  Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+    for (row in options.chunked(3)) {
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+        for ((pattern, color) in row) {
+          val chosen = tools.tapePattern == pattern && (pattern == TapePattern.PLAIN || tools.tape.color == color)
+          val name = stringResource(pattern.label)
+          val shape = ContinuousCornerShape(FluidRadius.Control)
+          val sample = remember { TapeSample() }
+          Box(
+            Modifier.weight(1f).height(FluidMetrics.TouchTarget).clip(shape)
+              .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerLowest)
+              .selectable(chosen, role = Role.RadioButton) {
+                onTools(tools.copy(tapePattern = pattern, tape = tools.tape.copy(color = color or (0xff shl 24))))
+              }
+              .semantics { contentDescription = name },
+            contentAlignment = Alignment.Center,
+          ) {
+            Canvas(Modifier.fillMaxSize().padding(FluidMetrics.GlassSpacing)) {
+              val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 120f)
+              drawSample(sample, stroke, minOf(size.width / 150f, size.height / 34f), mirror)
+            }
+          }
+        }
+        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
+      }
+    }
+  }
 }

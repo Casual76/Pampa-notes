@@ -292,20 +292,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       brush = pen.brush,
       color = pen.color,
       width = pen.width,
-      points = if (current.selected == EditorTool.TAPE && current.tapeStraight) points.build().straightTape() else points.build(),
+      points = points.build(),
       audio = anchor,
-    ).also { live = it }
-  }
-
-  private fun InkPoints.straightTape(): InkPoints {
-    if (size <= 2) return this
-    val strip = InkPoints.Builder(2)
-    fun edge(i: Int) {
-      strip.add(x(i), y(i), timeMs(i), pressure(i), tilt(i), orientation(i))
-    }
-    edge(0)
-    edge(size - 1)
-    return strip.build()
+    ).let { if (current.selected == EditorTool.TAPE) sheet.placer.place(it, current) else it }.also { live = it }
   }
 
   private fun end(event: MotionEvent, index: Int) {

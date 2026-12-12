@@ -86,7 +86,8 @@ class TapeOutputDeviceTest {
             assertTrue((64..116).any { y -> (64..200).any { x -> bitmap.getPixel(x, y) == Color.BLACK } })
           } else {
             val color = if (i == 0) Color.GREEN else Color.MAGENTA
-            for (y in 54..122) for (x in 38..346) {
+            // Inside the rounded corners and the faint outline of the strip.
+            for (y in 56..120) for (x in 56..328) {
               val pixel = bitmap.getPixel(x, y)
               if (pixel != color) assertEquals("Page ${i + 1}, tape at ($x, $y)", color, pixel)
             }

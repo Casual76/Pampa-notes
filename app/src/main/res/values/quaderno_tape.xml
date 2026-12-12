@@ -1,6 +1,6 @@
 <resources>
   <string name="qtools_tape">Nastro</string>
-  <string name="qtools_tape_straight">Nastro diritto</string>
+  <string name="qtools_tape_straight">Raddrizza le righe</string>
   <string name="qtools_tape_only">Solo nastro</string>
   <string name="qtools_tape_items">Nastri</string>
   <string name="qtools_tape_tip">Trascina per coprire. Tocca il nastro per leggere la risposta e toccalo ancora per ricoprirla.</string>
@@ -15,4 +15,22 @@
   <string name="qtools_clear_both">Rimuovi nastri ed evidenziazioni</string>
   <string name="qtools_clear_keep">Il testo, le immagini e le registrazioni restano nella nota. Puoi usare Annulla per ripristinare i tratti.</string>
   <string name="qtools_clear_now">Rimuovi</string>
+  <string name="qtools_tape_fit">Adatta spessore al testo</string>
+  <string name="qtools_tape_fit_note">Dove sotto non c\'è testo il nastro usa lo spessore scelto.</string>
+  <string name="qtools_tape_fit_top">Copri la metà alta della riga</string>
+  <string name="qtools_tape_fit_middle">Copri il centro della riga</string>
+  <string name="qtools_tape_fit_full">Copri tutta la riga</string>
+  <string name="qtools_tape_patterns">Schema</string>
+  <string name="qtools_tape_preview">Anteprima del nastro</string>
+  <string name="qtools_tape_other_color">Altro colore</string>
+  <string name="qtools_tape_remove_all">Rimuovi tutto il nastro</string>
+  <string name="qtools_tape_plain">Tinta unita</string>
+  <string name="qtools_tape_dots">Pois</string>
+  <string name="qtools_tape_crosses">Crocette</string>
+  <string name="qtools_tape_stripes">Righe oblique</string>
+  <string name="qtools_tape_checks">Quadretti</string>
+  <string name="qtools_tape_waves">Onde</string>
+  <string name="qtools_tape_grid">Griglia</string>
+  <string name="qtools_tape_zigzag">Zigzag</string>
+  <string name="qtools_tape_confetti">Coriandoli</string>
 </resources>
