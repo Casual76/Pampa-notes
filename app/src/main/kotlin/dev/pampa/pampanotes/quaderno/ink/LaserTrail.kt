@@ -23,7 +23,8 @@ internal class LaserTrail {
   private val samples = FloatArray(MAX_TRACE_SAMPLES * 2)
   private val centers = FloatArray((MAX_TRACE_STEPS + 1) * 2)
   private val vertices = FloatArray((MAX_TRACE_STEPS + 1) * COLUMNS * 2)
-  private val colors = IntArray((MAX_TRACE_STEPS + 1) * COLUMNS)
+  // One colour per vertex coordinate: Android 8 and 9 check drawVertices' colours against that.
+  private val colors = IntArray((MAX_TRACE_STEPS + 1) * COLUMNS * 2)
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
   private val wheel = SweepGradient(0f, 0f, SPECTRUM, null)
 
@@ -196,7 +197,8 @@ internal class LaserTrail {
       fill(key, toScreen, density, style, rainbow, color)
       this.steps = steps
       this.vertices = vertices.copyOf((steps + 1) * COLUMNS * 2)
-      full = colors.copyOf((steps + 1) * COLUMNS)
+      // Android 8 and 9 read one colour per vertex coordinate, not per vertex: pad to that length.
+      full = colors.copyOf((steps + 1) * COLUMNS).copyOf(this.vertices.size)
       shown = IntArray(full.size)
       shownOpacity = -1f
     }
