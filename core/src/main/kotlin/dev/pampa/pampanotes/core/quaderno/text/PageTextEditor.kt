@@ -172,6 +172,31 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (runs != page.spans) page = page.copy(spans = runs)
   }
 
+  /** A paste is an explicit replacement, even when some characters match the old selection. */
+  fun paste(clip: PageText, recordedAt: AudioAnchor? = null): Boolean {
+    val inserted = clip.value
+    if (inserted.isEmpty() || !inserted.isValidUtf16() || clip.spans.any {
+        it.start !in 0 until it.end || it.end > inserted.length ||
+          !inserted.isBoundary(it.start) || !inserted.isBoundary(it.end) ||
+          it.style.fontSize?.let { size -> size !in 1f..512f } == true
+      }) return false
+    val start = left
+    val end = right
+    val cursor = start + inserted.length
+    val inherited = typingStyle ?: if (start < end) styleAt(start) else insertionStyle(start)
+    val anchors = timedReplacement(start, end, inserted.length, recordedAt)
+    val paragraphs = page.remapParagraphs(start, end, inserted)
+    rewrite(start, end, inserted.length) {
+      if (clip.spans.isEmpty()) addRun(start, cursor, inherited)
+      else for (span in normalized(clip.spans)) addRun(start + span.start, start + span.end, span.style)
+    }
+    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs)
+    selectionStart = cursor
+    selectionEnd = cursor
+    typingStyle = null
+    return true
+  }
+
   fun replace(start: Int, end: Int, inserted: String, recordedAt: AudioAnchor? = null) {
     val old = page.value
     require(start in 0..end && end <= old.length && old.isBoundary(start) && old.isBoundary(end))
@@ -188,12 +213,7 @@ class PageTextEditor(initial: PageText = PageText()) {
       val style = typingStyle?.takeIf { start == selectionStart }
         ?: if (from < to) styleAt(from) else insertionStyle(from)
       rewrite(from, to, count) { addRun(from, from + count, style) }
-      val anchors = remapAnchors(from, to, count)
-      val timed = if (recordedAt == null || count == 0) anchors else {
-        val added = TextAnchor(from, from + count, recordedAt)
-        val index = anchors.indexOfFirst { it.start >= from }
-        if (index == -1) anchors + added else anchors.toMutableList().apply { add(index, added) }
-      }
+      val timed = timedReplacement(from, to, count, recordedAt)
       val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
       page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs)
     }
@@ -239,6 +259,14 @@ class PageTextEditor(initial: PageText = PageText()) {
         if (span.end > end) addRun(maxOf(end, span.start) + delta, span.end + delta, span.style)
       }
     }
+  }
+
+  private fun timedReplacement(start: Int, end: Int, count: Int, recordedAt: AudioAnchor?): List<TextAnchor> {
+    val anchors = remapAnchors(start, end, count)
+    if (recordedAt == null || count == 0) return anchors
+    val added = TextAnchor(start, start + count, recordedAt)
+    val index = anchors.indexOfFirst { it.start >= start }
+    return if (index == -1) anchors + added else anchors.toMutableList().apply { add(index, added) }
   }
 
   private fun remapAnchors(start: Int, end: Int, count: Int): List<TextAnchor> = buildList {

@@ -1,6 +1,5 @@
 package dev.pampa.pampanotes.core.quaderno.storage
 
-import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
 import dev.pampa.pampanotes.core.quaderno.aria.NoteSelection
 import dev.pampa.pampanotes.core.quaderno.aria.TypedContext
 import dev.pampa.pampanotes.core.quaderno.aria.AriaContext
@@ -24,6 +23,8 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class StaleRevision : IOException("The notebook has changed")
+class SamsungAlreadyImported : IOException("This Samsung source is already in the library")
+class SamsungCheckUnavailable : IOException("Some previous imports cannot be checked")
 class IncompleteSearch(val matches: Set<String>) : IOException("Unreadable documents")
 class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOException("Import already published", cause)
 
@@ -374,14 +375,52 @@ class NotebookStore internal constructor(
     }
   }
 
-  fun importCurrent(source: File, folderId: String = NoteInfo.ROOT): List<NotebookDocument> = synchronized(monitor) {
-    ArchiveLimits.check(source)
-    ZipFile(source).use { zip ->
-      val notes = NotebookArchive.read(zip, NotebookArchive.Profile.CURRENT, verifyAssets = true)
-      importCopies(notes, folderId) { asset ->
-        zip.getInputStream(requireNotNull(zip.getEntry(NotebookArchive.blob(asset.sha256))))
+  fun importCurrent(source: File, folderId: String = NoteInfo.ROOT): List<NotebookDocument> =
+    PreparedCurrent.read(source).commit(this, folderId)
+
+  /** Private conversion sources only. A cleaned PN has no source and never suppresses a real import. */
+  fun samsungSources(candidates: Set<String>? = null): Set<String> = synchronized(monitor) {
+    val catalog = catalog()
+    var uncertain = catalog.unreadable > 0
+    val found = buildSet {
+      for (info in catalog.notes) {
+        if (info.conversion == null) continue
+        try {
+          ZipFile(source(info.id)).use { zip ->
+            val original = NotebookArchive.samsungSource(zip, info.id) ?: return@use
+            if (original.sha256 in this || candidates != null && original.sha256 !in candidates) return@use
+            if (candidates != null) NotebookArchive.copyAsset(zip, original, null)
+            add(original.sha256)
+          }
+        } catch (_: IOException) {
+          uncertain = true
+        } catch (_: IllegalArgumentException) {
+          uncertain = true
+        }
+        if (candidates != null && size == candidates.size) break
       }
     }
+    if (uncertain && (candidates == null || found.isEmpty())) throw SamsungCheckUnavailable()
+    found
+  }
+
+  fun importSamsung(
+    note: NotebookDocument,
+    folderId: String,
+    transcribe: Boolean = false,
+    consentPath: TranscriptionPreferences? = null,
+    allowUnverifiedCopy: Boolean = false,
+    open: (Asset) -> InputStream,
+  ): NotebookDocument = synchronized(monitor) {
+    require(note.info.conversion != null)
+    val original = note.originals.single { it.mime == "application/sdocx" }
+    require(original.sha256 !in note.missingMedia)
+    try {
+      if (samsungSources(setOf(original.sha256)).isNotEmpty()) throw SamsungAlreadyImported()
+    } catch (unknown: SamsungCheckUnavailable) {
+      if (!allowUnverifiedCopy) throw unknown
+    }
+    importCopies(listOf(note), folderId, transcribe, consentPath, open).single()
   }
 
   fun beginBatch(): NotebookBatch = synchronized(monitor) {
@@ -420,6 +459,7 @@ class NotebookStore internal constructor(
     }
     // Load only one sheet at a time. The review holds identities and counts, never all the ink.
     val speech = mutableListOf<NotebookDocument>()
+    val samsung = mutableSetOf<String>()
     val rewrite = mutableSetOf<String>()
     val revisions = mutableMapOf<String, Long>()
     for ((id, file) in files) {
@@ -429,6 +469,10 @@ class NotebookStore internal constructor(
         NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = true).single()
       }
       require(note.info.id == id && note.info.trashedAt == null && note.draft == null && note.missingMedia.isEmpty())
+      if (note.info.conversion != null) {
+        val source = note.originals.singleOrNull { it.mime == "application/sdocx" }
+        if (source != null && !samsung.add(source.sha256)) throw SamsungAlreadyImported()
+      }
       revisions[id] = note.revision
       if (transcribe && note.recordings.isNotEmpty()) {
         speech.add(note.orderReferences())
@@ -438,6 +482,7 @@ class NotebookStore internal constructor(
     synchronized(monitor) {
       val ready = resumePublications()
       verify()
+      if (samsung.isNotEmpty() && samsungSources(samsung).isNotEmpty()) throw SamsungAlreadyImported()
       require(files.keys.none { File(directory, "$it.pn").exists() || File(directory, "$it.pn.pending").exists() })
       checkCancelled()
       val marker = if (transcribe) {
@@ -498,7 +543,13 @@ class NotebookStore internal constructor(
     try {
       transcriptions!!.confirm(marker, notes)
     } catch (failure: UnconfirmedPublication) {
-      if (!resumePublications()) throw ImportAwaitingConfirmation(failure)
+      val recovered = try {
+        resumePublications()
+      } catch (second: Exception) {
+        failure.addSuppressed(second)
+        false
+      }
+      if (!recovered) throw ImportAwaitingConfirmation(failure)
     }
   }
 
@@ -508,7 +559,7 @@ class NotebookStore internal constructor(
       afterImportMove()
       syncDirectory()
       resumeImport()
-    } catch (error: IOException) {
+    } catch (error: Exception) {
       // The entire group is already prepared. Reconcile those identities first.
       try {
         syncDirectory()
@@ -558,6 +609,8 @@ class NotebookStore internal constructor(
     } catch (_: IllegalArgumentException) {
       return false
     } catch (_: ConcurrentModificationException) {
+      return false
+    } catch (_: SecurityException) {
       return false
     }
   }

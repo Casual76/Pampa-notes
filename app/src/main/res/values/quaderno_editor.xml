@@ -58,7 +58,7 @@
   <string name="qn_import_samsung">Importa una copia da Samsung Notes?</string>
   <string name="qn_review">Dettagli della conversione</string>
   <string name="qn_uncertain">Aspetto e impaginazione da verificare. L’originale Samsung resta privato nella copia interna.</string>
-  <string name="qn_skipped">Elementi non ricostruiti: %1$d immagini e %2$d altri oggetti.</string>
+  <string name="qn_skipped">Immagini escluse (%1$d) · Altri oggetti esclusi (%2$d)</string>
   <string name="qn_times_unconfirmed">I tempi di scrittura non sono verificati. Non sono stati creati salti audio.</string>
   <string name="qn_copy">Importa copia</string>
   <string name="qn_converted">Importazione da verificare</string>

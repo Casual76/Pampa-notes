@@ -65,7 +65,7 @@ data class TranscriptionOrder(
 
   fun prepare(target: TranscriptionSource): PendingTranscription? {
     val recording = target.recording ?: return null
-    if (!allowed || !target.authorized || recording.parts.isEmpty()) return null
+    if (!allowed || !target.authorized || !recording.canTranscribe) return null
     require(target.document.revision > 0)
     return PendingTranscription(
       copy(options = options.toSortedMap()), target.document.info.id, target.document.revision,
@@ -102,7 +102,7 @@ data class PendingTranscription internal constructor(
 
   internal fun matches(source: TranscriptionSource): Boolean {
     val current = source.recording ?: return false
-    return order.allowed && source.authorized && source.document.info.id == noteId &&
+    return order.allowed && source.authorized && current.canTranscribe && source.document.info.id == noteId &&
       source.document.revision >= generation && current.id == recordingId &&
       current.audioRevision(source.editRevision) == audioRevision &&
       (current.currentVersion != null || initialVersion == null && !source.protectCurrent)

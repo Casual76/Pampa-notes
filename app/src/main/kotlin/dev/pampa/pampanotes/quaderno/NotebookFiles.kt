@@ -11,12 +11,16 @@ import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
+import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.PreparedCurrent
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
@@ -29,15 +33,21 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+internal enum class IncomingKind { PUBLISHED, SAMSUNG, LEGACY, PORTABLE, VOICE }
+
 internal data class ImportPreview(
   val directory: File,
   val folder: String,
   val documents: List<NotebookDocument>,
   val files: Map<String, File>,
-  val samsung: Boolean,
+  val kind: IncomingKind,
   val legacyWarnings: Set<LegacyWarning> = emptySet(),
-  val published: Boolean = false,
-)
+  val portable: PreparedCurrent? = null,
+  val samsungCheckFailed: Boolean = false,
+) {
+  val published get() = kind == IncomingKind.PUBLISHED
+  val unverifiedRecordings get() = documents.sumOf { it.recordings.count { voice -> voice.parts.any { part -> part.needsReview } } }
+}
 
 internal enum class NotebookFormat(val extension: String, val mime: String, val label: Int, val description: Int) {
   PN("pn", PampaNoteFormat.MIME_TYPE, R.string.qn_format_pn, R.string.qn_delivery_pn),
@@ -59,6 +69,7 @@ internal data class Delivery(val completed: Int, val failures: Map<String, Int>)
 
 internal class NoImportSpace : IOException()
 internal class UnavailableAudio(cause: Throwable) : IOException(cause)
+internal class UnsupportedVoice(cause: Throwable) : IOException(cause)
 
 internal class NotebookFiles(
   private val context: Context,
@@ -103,14 +114,19 @@ internal class NotebookFiles(
       .trimEnd { it.isHighSurrogate() }
   }
 
-  suspend fun prepare(uri: Uri, folder: String): ImportPreview {
+  suspend fun prepare(
+    uri: Uri,
+    folder: String,
+    reviewVoice: Boolean = false,
+    knownSamsung: ((String) -> Boolean)? = null,
+  ): ImportPreview {
     val task = currentCoroutineContext()
     val temp = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-import-").toFile()
     try {
       val source = File(temp, "selected")
       receive(uri, source, 256L shl 30)
       val prefix = source.inputStream().use { input ->
-        val head = ByteArray(8)
+        val head = ByteArray(12)
         head.copyOf(input.read(head).coerceAtLeast(0))
       }
       if (MimeSniffer.isZip(prefix)) {
@@ -119,13 +135,39 @@ internal class NotebookFiles(
         val samsung = ZipFile(source).use { it.getEntry("note.note") != null }
         if (samsung) {
           val converted = SamsungImport.prepare(source, scratch) { task.ensureActive() }
-          return ImportPreview(temp, folder, listOf(converted.document), converted.assets, true)
+          val original = converted.document.originals.single { it.mime == "application/sdocx" }
+          val uncertain = try {
+            val known = knownSamsung?.invoke(original.sha256) ?: store.samsungSources(setOf(original.sha256)).isNotEmpty()
+            if (known) throw SamsungAlreadyImported()
+            false
+          } catch (unknown: SamsungCheckUnavailable) {
+            if (knownSamsung != null) throw unknown
+            true
+          }
+          return ImportPreview(temp, folder, listOf(converted.document), converted.assets, IncomingKind.SAMSUNG,
+            samsungCheckFailed = uncertain)
         }
         if (NotebookArchive.isVersionTwo(source)) {
-          return ImportPreview(temp, folder, store.importCurrent(source, folder), emptyMap(), false, published = true)
+          val prepared = PreparedCurrent.read(source).reviewAudio(scratch, { task.ensureActive() }) { asset, file ->
+            VoiceImport.acceptableTimes(asset, file, scratch) { task.ensureActive() }
+          }
+          task.ensureActive()
+          val review = ImportPreview(temp, folder, prepared.documents, emptyMap(), IncomingKind.PORTABLE, portable = prepared)
+          if (review.unverifiedRecordings > 0 ||
+            reviewVoice && prepared.documents.any { it.recordings.any { voice -> voice.canTranscribe } }) return review
+          return ImportPreview(temp, folder, prepared.commit(store, folder), emptyMap(), IncomingKind.PUBLISHED)
         }
         val legacy = LegacyNotebookImport.prepare(source, scratch, folder) { task.ensureActive() }
-        return ImportPreview(temp, folder, legacy.documents, legacy.assets, false, legacy.warnings)
+        return ImportPreview(temp, folder, legacy.documents, legacy.assets, IncomingKind.LEGACY, legacy.warnings)
+      }
+      if (VoiceImport.recognizes(source)) {
+        val scratch = File(temp, "staging").also { check(it.mkdir()) }
+        val voice = try {
+          VoiceImport.prepare(source, scratch, title(uri), folder) { task.ensureActive() }
+        } catch (failure: IllegalArgumentException) {
+          throw UnsupportedVoice(failure)
+        }
+        return ImportPreview(temp, folder, listOf(voice.document), voice.files, IncomingKind.VOICE)
       }
       val page = if (prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) {
         media.pdfNote(source, title(uri), folder)
@@ -134,17 +176,28 @@ internal class NotebookFiles(
       }
       val asset = page.assets().single()
       val imported = store.save(page, mapOf(asset.sha256 to source))
-      return ImportPreview(temp, folder, listOf(imported), emptyMap(), false, published = true)
+      return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
     } catch (failure: Throwable) {
       temp.deleteRecursively()
       throw failure
     }
   }
 
-  fun confirm(preview: ImportPreview, transcribe: Boolean = false, route: TranscriptionPreferences? = null) =
-    store.importCopies(preview.documents, preview.folder, transcribe, route) {
-      preview.files.getValue(it.sha256).inputStream()
+  fun confirm(
+    preview: ImportPreview,
+    transcribe: Boolean = false,
+    route: TranscriptionPreferences? = null,
+    staging: Boolean = false,
+  ): List<NotebookDocument> {
+    check(!preview.published && (!staging || !transcribe))
+    preview.portable?.let { return it.commit(store, preview.folder, transcribe, route) }
+    val open = { asset: Asset -> preview.files.getValue(asset.sha256).inputStream() }
+    if (preview.kind == IncomingKind.SAMSUNG && !staging) {
+      return listOf(store.importSamsung(preview.documents.single(), preview.folder, transcribe, route,
+        preview.samsungCheckFailed, open))
     }
+    return store.importCopies(preview.documents, preview.folder, transcribe, route, open)
+  }
 
   fun fileName(info: NoteInfo?, format: NotebookFormat): String {
     val base = info?.title?.takeIf { it.isNotBlank() } ?: context.getString(

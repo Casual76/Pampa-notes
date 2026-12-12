@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.os.Build
+import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -13,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -26,6 +28,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onWheel: (WheelPlacement?) -> Unit = {}
   var onSelection: (Set<String>) -> Unit = {}
   var onImage: (PageImage) -> Unit = {}
+  var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
   var onOverflow: (Int?) -> Unit = {}
   val listening = SheetListening(this)
   var recordingTime: () -> AudioAnchor? = { null }
@@ -47,6 +50,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private var lastWidth = 0
   private var lastHeight = 0
   private var textTouch = false
+  private var dragTarget: String? = null
   private var originalTouch: MotionEvent? = null
   private var selectionStart = 0
   private var selectionEnd = 0
@@ -68,6 +72,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.pivotX = 0f
     editor.pivotY = 0f
     editor.recordingTime = { recordingTime() }
+    editor.onIncomingPhoto = { photo -> onIncomingPhoto(page.id, visibleCenter(), photo) }
     editor.onChange = { text ->
       if (text != page.text) change(page.copy(text = text))
     }
@@ -92,6 +97,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       transform = null
       ink.clear()
       editor.finishEditing()
+      editor.invalidatePageInput()
     }
     if (this.page !== page || dark != this.dark) {
       if (editor.bind(page.text, dark && page.pdf == null)) this.page = page
@@ -114,6 +120,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     if (switched || replaced) {
       if (tools.selected == EditorTool.TEXT) {
+        if (replaced && editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
         editor.focusForTyping()
       } else if (editor.hasFocus()) {
         editor.finishEditing()
@@ -306,9 +313,31 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V &&
+      !event.isAltPressed && (event.isCtrlPressed || event.isMetaPressed)) {
+      if (event.repeatCount == 0 && !editor.pastePhoto()) editor.clipboardError()
+      return true
+    }
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.isPrintingKey &&
       !event.isAltPressed && !event.isCtrlPressed && !event.isMetaPressed) editor.focusForTyping(false)
     return super.dispatchKeyEvent(event)
+  }
+
+  override fun dispatchDragEvent(event: DragEvent): Boolean {
+    if (event.action == DragEvent.ACTION_DRAG_STARTED) {
+      dragTarget = page.id.takeIf { event.clipDescription?.hasMimeType(IncomingPhoto.MIME) == true }
+    }
+    val target = dragTarget ?: return super.dispatchDragEvent(event)
+    if (event.action == DragEvent.ACTION_DRAG_ENDED) dragTarget = null
+    if (event.action != DragEvent.ACTION_DROP) return true
+    if (target != page.id || !event.x.isFinite() || !event.y.isFinite()) return false
+    val point = transform?.toSheet(ScreenPoint(event.x.toDouble(), event.y.toDouble())) ?: return false
+    if (point.x !in 0.0..page.width.toDouble() || point.y !in 0.0..page.height.toDouble()) return false
+    val photo = IncomingPhoto.fromDrop(context, event) ?: return false
+    return photo.offer {
+      editor.finishEditing()
+      onIncomingPhoto(target, point, it)
+    }
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -318,6 +347,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onDetachedFromWindow() {
     touch.reset()
+    dragTarget = null
     originalTouch?.recycle()
     originalTouch = null
     removeCallbacks(grow)

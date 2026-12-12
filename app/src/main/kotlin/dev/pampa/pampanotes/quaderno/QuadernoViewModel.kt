@@ -18,6 +18,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
 import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionRoute
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.ImportAwaitingConfirmation
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
@@ -27,6 +29,7 @@ import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -174,7 +177,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Exception) {
-        if (error is ImportAwaitingConfirmation) {
+        val group = batch != null
+        if (error is SamsungCheckUnavailable && !group) preview = preview?.copy(samsungCheckFailed = true)
+        if (error is ImportAwaitingConfirmation || error is SamsungAlreadyImported) {
           cancelBatch()
           cancelImport()
           try {
@@ -182,11 +187,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           } catch (cancelled: CancellationException) {
             throw cancelled
           } catch (_: Exception) {
-            // The group is already on disk. A later catalog read will finish recovery.
+            // A later catalog read can finish recovery.
           }
         }
         val label = when {
           error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
+          error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
+          error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
+          error is UnsupportedVoice -> R.string.qn_voice_unsupported
           error is ChangedTranscriptionRoute -> R.string.qn_import_route_changed
           error is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
@@ -418,7 +426,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun cancelBatch() {
     val pending = batch ?: return
     batch = null
-    viewModelScope.launch(Dispatchers.IO) { pending.pending.close() }
+    CoroutineScope(Dispatchers.IO).launch { pending.pending.close() }
   }
 
   fun confirmBatch(transcribe: Boolean, route: TranscriptionPreferences? = transcriptionRoute) = operation(R.string.qn_import_failed) {
@@ -435,15 +443,23 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun choose(uri: Uri?) = whenReady {
-    uri ?: return@whenReady
+    if (uri == null || session != null || preview != null || batch != null) return@whenReady
     operation(R.string.qn_import_failed) {
-      val incoming = withContext(Dispatchers.IO) { files.prepare(uri, importFolder) }
-      if (incoming.published) {
-        withContext(Dispatchers.IO) { incoming.directory.deleteRecursively() }
-        refresh()
-        incoming.documents.singleOrNull()?.let(::activate)
-      } else {
-        preview = incoming
+      val folder = importFolder
+      val reviewVoice = canTranscribe
+      var prepared: ImportPreview? = null
+      try {
+        withContext(Dispatchers.IO) { prepared = files.prepare(uri, folder, reviewVoice) }
+        val incoming = requireNotNull(prepared)
+        if (incoming.published) {
+          refresh()
+          incoming.documents.singleOrNull()?.let(::activate)
+        } else {
+          preview = incoming
+          prepared = null
+        }
+      } finally {
+        prepared?.let { withContext(NonCancellable + Dispatchers.IO) { it.directory.deleteRecursively() } }
       }
     }
   }
@@ -451,13 +467,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun cancelImport() {
     val pending = preview ?: return
     preview = null
-    viewModelScope.launch(Dispatchers.IO) { pending.directory.deleteRecursively() }
+    CoroutineScope(Dispatchers.IO).launch { pending.directory.deleteRecursively() }
   }
 
   fun confirmImport(transcribe: Boolean = false, route: TranscriptionPreferences? = transcriptionRoute) =
     operation(R.string.qn_import_failed) {
     val pending = preview ?: return@operation
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
+    check(!transcribe || pending.documents.any { it.recordings.any { voice -> voice.canTranscribe } })
     val created = withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
     cancelImport()
     refresh()
@@ -489,19 +506,40 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val page = state.document.pages[index]
       val center = if (point?.size == 2) SheetPoint(point[0], point[1])
         else SheetPoint(page.width / 2.0, page.height / 2.0)
-      val source = File.createTempFile("qn-image-", ".tmp", context.cacheDir)
-      var accepted = false
-      try {
-        val image = withContext(Dispatchers.IO) {
-          files.receive(uri, source, 96L shl 20)
-          media.placeImage(source, page, center)
+      placePhoto(active, page, center, IncomingPhoto(uri))
+    }
+  }
+
+  fun receivePhoto(pageId: String, center: SheetPoint, incoming: IncomingPhoto): Boolean {
+    val active = session ?: return false
+    val page = active.state.value.page
+    if (busy || !viewModelScope.isActive || page.id != pageId || aria.state.value != null) return false
+    operation(R.string.qn_photo_failed) { placePhoto(active, page, center, incoming) }
+    return true
+  }
+
+  private suspend fun placePhoto(
+    active: NotebookSession,
+    page: NotePage,
+    center: SheetPoint,
+    incoming: IncomingPhoto,
+  ) {
+    var pending: File? = null
+    try {
+      val source = incoming.use {
+        withContext(Dispatchers.IO) {
+          val copy = File.createTempFile("qn-image-", ".tmp", context.cacheDir)
+          pending = copy
+          files.receive(incoming.uri, copy, 96L shl 20)
+          copy
         }
-        accepted = active.addImage(page.id, image, source)
-        check(accepted)
-        if (!active.flush()) message = context.getString(R.string.qn_failed)
-      } finally {
-        if (!accepted || active.flush()) source.delete()
       }
+      val image = media.placeImage(source, page, center)
+      check(active.addImage(page.id, image, source) { source.delete() })
+      pending = null
+      if (!active.flush()) message = context.getString(R.string.qn_failed)
+    } finally {
+      pending?.let { withContext(NonCancellable + Dispatchers.IO) { it.delete() } }
     }
   }
 

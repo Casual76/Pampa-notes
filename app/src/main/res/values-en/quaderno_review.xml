@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_source_unknown">Some previous imports could not be checked. Continuing may create a duplicate. Existing notes will be kept.</string>
+  <string name="qn_copy_anyway">Create a copy anyway</string>
+  <string name="qn_samsung_check_skipped">I couldn’t rule out a duplicate. Select this file on its own to decide whether to create another copy.</string>
+  <string name="qn_samsung_conflict">One Samsung file in this group was already imported. No notes from this group were added. Select the files again to refresh the list.</string>
+  <string name="qn_samsung_retry">Previous Samsung imports could not be checked. No notes from this group were added. Try again.</string>
+  <string name="qn_audio_check">Some recordings have an unverified format or duration. You can keep the note and files privately. These recordings are excluded from transcription and prevent saving a PN copy.</string>
+  <string name="qn_part_check">Audio needs verification. Recover a valid copy from the original device.</string>
+</resources>

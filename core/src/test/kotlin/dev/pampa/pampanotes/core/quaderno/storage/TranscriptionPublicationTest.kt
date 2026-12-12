@@ -261,4 +261,79 @@ class TranscriptionPublicationTest {
     assertEquals(2, open().list().size)
     assertEquals(2, ledger.read().jobs.size)
   }
+
+  @Test fun onePortablePnWithAudioAlsoWaitsForExplicitConsent() {
+    val start = NotebookStore(folder.newFolder())
+    val note = start.save(ready(), mapOf(asset.sha256 to audio))
+    val output = folder.newFile()
+    start.export(listOf(note.info.id), output, audio = { _, file, target ->
+      file.copyTo(target, overwrite = true)
+      "audio/wav"
+    })
+    val target = open()
+    val preview = PreparedCurrent.read(output)
+    assertTrue(target.list().isEmpty())
+    assertEquals(1, preview.documents.single().recordings.size)
+    val declined = preview.commit(target, "root").single()
+    assertTrue(ledger.read().jobs.isEmpty())
+    assertNull(marker(declined.info.id))
+    assertThrows(IllegalArgumentException::class.java) {
+      preview.commit(target, "root", true, TranscriptionPreferences(paired = true))
+    }
+    val approved = PreparedCurrent.read(output).reviewAudio(folder.newFolder()) { _, _ -> 1000L..1000L }
+      .commit(target, "root", true, TranscriptionPreferences(paired = true)).single()
+    assertNotNull(marker(approved.info.id))
+    val task = ledger.read().jobs.values.single()
+    assertEquals(Origin.IMPORT, task.pending.order.origin)
+    assertEquals(approved.recordings.single().id, task.pending.recordingId)
+  }
+
+  @Test fun revokingAccessAfterTheMoveCannotOfferAnAlreadyPublishedImportAgain() {
+    var revoked = false
+    val policy = NotebookTranscriptions(ledger, { TranscriptionPreferences(paired = true) },
+      { if (revoked) throw SecurityException("revoked") else true }, { revoked = true })
+    val target = NotebookStore(directory, policy)
+    assertThrows(ImportAwaitingConfirmation::class.java) {
+      target.importCopies(listOf(ready()), "root", transcribe = true) { audio.inputStream() }
+    }
+    val failed = target.catalog()
+    assertEquals(1, failed.notes.size)
+    assertTrue(failed.transcriptionUnavailable)
+    revoked = false
+    val reopened = open()
+    assertEquals(failed.notes, reopened.list())
+    assertEquals(1, ledger.read().jobs.size)
+    assertEquals(failed.notes.single().id, ledger.read().jobs.values.single().pending.noteId)
+    assertEquals(failed.notes, reopened.list())
+    assertEquals(1, ledger.read().jobs.size)
+  }
+
+  @Test fun reviewingAudioFromAPortableCollectionExcludesOnlyTheUnusableRecording() {
+    val start = NotebookStore(folder.newFolder())
+    val healthy = ready().recordings.single()
+    val unconfirmed = ready().recordings.single().copy(parts = listOf(RecordingPart(asset = asset, durationMs = 60_000)))
+    val note = start.save(NotebookDocument(recordings = listOf(healthy, unconfirmed)), mapOf(asset.sha256 to audio))
+    val output = folder.newFile()
+    start.export(listOf(note.info.id), output, audio = { _, file, target ->
+      file.copyTo(target, overwrite = true)
+      "audio/wav"
+    })
+    val scratch = folder.newFolder()
+    val preview = PreparedCurrent.read(output).reviewAudio(scratch) { _, file ->
+      assertEquals(audio.readText(), file.readText())
+      999L..1001L
+    }
+    assertTrue(scratch.list()!!.isEmpty())
+    val target = open()
+    val approved = preview.commit(target, "root", true, TranscriptionPreferences(paired = true)).single()
+    val imported = target.load(approved.info.id)
+    assertEquals(listOf(false, true), imported.recordings.map { it.parts.single().needsReview })
+    assertEquals(imported.recordings.first().id, ledger.read().jobs.values.single().pending.recordingId)
+    target.requestTranscription(listOf(imported.info.id))
+    assertEquals(1, ledger.read().jobs.size)
+    target.verifyAsset(imported.info.id, asset)
+    assertThrows(IllegalArgumentException::class.java) {
+      target.export(listOf(imported.info.id), folder.newFile(), audio = { _, _, _ -> error("Unverified audio") })
+    }
+  }
 }

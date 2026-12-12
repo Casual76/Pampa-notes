@@ -164,6 +164,11 @@ internal class NotebookPlayer internal constructor(
   }
 
   private fun open(source: Source, positionMs: Long, play: Boolean) {
+    if (source.part.needsReview) {
+      clear()
+      status.value = Playback(source.part.id, failed = true, speed = preferredSpeed)
+      return
+    }
     active?.release()
     selected = source
     val part = source.part

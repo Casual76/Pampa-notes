@@ -11,7 +11,9 @@ import dev.pampa.pampanotes.core.audio.ChunkSpec
 import dev.pampa.pampanotes.core.audio.PcmDecoder
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -25,9 +27,42 @@ class CurrentAudioDeviceTest {
   @get:Rule val files = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
   private val marker = "FOTO-E-POSIZIONE-PRIVATE"
   private val rate = 48_000
+  private enum class ExtraTrack { AUDIO, METADATA }
+
+  @Test fun importaSoloAacSingoloSenzaGpsEConservaDurataESegnaleAncheInUscita() {
+    val scratch = files.newFolder()
+    for (extra in ExtraTrack.entries) {
+      val multiple = recording(extra)
+      assertThrows(IllegalArgumentException::class.java) {
+        VoiceImport.prepare(multiple, scratch, "Audio", "root")
+      }
+      assertTrue(scratch.listFiles()!!.isEmpty())
+    }
+
+    val source = recording()
+    assertNotNull(location(source))
+    val prepared = VoiceImport.prepare(source, scratch, "Audio", "root")
+    val part = prepared.document.recordings.single().parts.single()
+    val clean = prepared.files.values.single()
+    val timeline = RandomAccessFile(clean, "r").use { inspectM4a(it) }
+    assertEquals("audio/mp4", part.asset.mime)
+    assertEquals(NotebookArchive.sha256(clean), part.asset.sha256)
+    assertEquals(timeline.durationUs / 1000, part.durationMs)
+    assertTrue(abs(part.durationMs - 1500) < 50)
+    assertNull(location(clean))
+    val target = files.newFile()
+    assertEquals("audio/mp4", CurrentAudio.project(part, clean, target))
+    val before = PcmDecoder.decodeToPcm(source, files.newFile())
+    assertTrue(before.frameEnergies.count { it > .1f } >= 9)
+    for (audio in listOf(clean, target)) {
+      val decoded = PcmDecoder.decodeToPcm(audio, files.newFile())
+      assertEquals(before.durationMs, decoded.durationMs)
+      assertArrayEquals(before.frameEnergies, decoded.frameEnergies, .001f)
+    }
+  }
 
   @Test fun conservaPacchettiTempiEPosizioniSonoreMaNonLaPosizioneGpsONotePrivate() {
-    val source = recording(secondAudio = false)
+    val source = recording(ExtraTrack.METADATA)
     val original = source.readBytes()
     val target = files.newFile()
     assertTrue(original.toString(Charsets.ISO_8859_1).contains(marker))
@@ -65,8 +100,8 @@ class CurrentAudioDeviceTest {
   }
 
   @Test fun rifiutaDueTracceAudioEUnaDurataCheImplicherebbeUnTaglio() {
-    val dual = recording(secondAudio = true)
-    val single = recording(secondAudio = false)
+    val dual = recording(ExtraTrack.AUDIO)
+    val single = recording(ExtraTrack.METADATA)
     val target = files.newFile()
     assertThrows(IllegalArgumentException::class.java) { CurrentAudio.project(part(dual), dual, target) }
     assertThrows(IllegalArgumentException::class.java) {
@@ -78,7 +113,7 @@ class CurrentAudioDeviceTest {
   private fun part(source: File) =
     RecordingPart(asset = Asset("a".repeat(64), source.length(), "audio/mp4"), durationMs = 1500)
 
-  private fun recording(secondAudio: Boolean): File {
+  private fun recording(extra: ExtraTrack? = null): File {
     val pcm = files.newFile()
     val signal = ByteBuffer.allocate(rate * 3).order(ByteOrder.LITTLE_ENDIAN)
     repeat(rate * 3 / 2) { sample ->
@@ -95,9 +130,13 @@ class CurrentAudioDeviceTest {
         muxer.setLocation(44.5f, 11.25f)
         val format = input.getTrackFormat(0)
         val audio = muxer.addTrack(format)
-        val other = if (secondAudio) muxer.addTrack(format) else muxer.addTrack(MediaFormat().apply {
-          setString(MediaFormat.KEY_MIME, "application/private")
-        })
+        val other = when (extra) {
+          ExtraTrack.AUDIO -> muxer.addTrack(format)
+          ExtraTrack.METADATA -> muxer.addTrack(MediaFormat().apply {
+            setString(MediaFormat.KEY_MIME, "application/private")
+          })
+          null -> null
+        }
         muxer.start()
         val info = MediaCodec.BufferInfo()
         val data = ByteBuffer.allocate(4096)
@@ -108,9 +147,9 @@ class CurrentAudioDeviceTest {
           require(size > 0)
           info.set(0, size, input.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
           muxer.writeSampleData(audio, data, info)
-          if (secondAudio) {
+          if (other != null && extra == ExtraTrack.AUDIO) {
             muxer.writeSampleData(other, data, info)
-          } else {
+          } else if (other != null) {
             info.set(0, metadata.capacity(), input.sampleTime, 0)
             muxer.writeSampleData(other, metadata, info)
           }

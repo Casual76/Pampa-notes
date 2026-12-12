@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.voiceexport
 
 import java.io.File
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,7 +20,16 @@ private class Pcm(val channels: Int, val rate: Int, val bits: Int) {
     .put("data".toByteArray()).putInt(bytes.toInt()).array()
 }
 
-internal fun projectWave(input: RandomAccessFile, target: File, durationMs: Long) = with(input) {
+internal fun projectWave(input: RandomAccessFile, target: File, durationMs: Long) {
+  val wave = inspectWave(input, durationMs)
+  target.outputStream().use { wave.write(input, it) }
+}
+
+internal fun inspectWave(
+  input: RandomAccessFile,
+  durationMs: Long = 0,
+  checkCancelled: () -> Unit = {},
+): PcmWave = with(input) {
   fun size() = Integer.reverseBytes(readInt()).toUInt().toLong()
   fun field() = java.lang.Short.reverseBytes(readShort()).toInt()
 
@@ -30,6 +40,7 @@ internal fun projectWave(input: RandomAccessFile, target: File, durationMs: Long
   var bytes = 0L
   var chunks = 0
   while (filePointer < end) {
+    checkCancelled()
     require(end - filePointer >= 8 && ++chunks <= 4096)
     val type = fourCC()
     val length = size()
@@ -63,15 +74,33 @@ internal fun projectWave(input: RandomAccessFile, target: File, durationMs: Long
   val floorMs = frames * 1000 / format.rate
   val ceilMs = (frames * 1000 + format.rate - 1) / format.rate
   require(durationMs == 0L || durationMs in floorMs..ceilMs)
+  PcmWave(format.header(bytes), start, bytes, floorMs.coerceAtLeast(1), ceilMs)
+}
 
-  seek(start)
-  target.outputStream().use { output ->
-    output.write(format.header(bytes))
+internal class PcmWave(
+  private val header: ByteArray,
+  private val start: Long,
+  private val bytes: Long,
+  val durationMs: Long,
+  val maxDurationMs: Long,
+) {
+  fun isClean(input: RandomAccessFile): Boolean {
+    // At offset 44 only the validated 16-byte fmt chunk can precede data.
+    if (start != header.size.toLong() || input.length() != start + bytes + bytes % 2) return false
+    if (bytes % 2 == 0L) return true
+    input.seek(start + bytes)
+    return input.read() == 0
+  }
+
+  fun write(input: RandomAccessFile, output: OutputStream, checkCancelled: () -> Unit = {}) {
+    input.seek(start)
+    output.write(header)
     val buffer = ByteArray(65536)
     var remaining = bytes
     while (remaining > 0) {
+      checkCancelled()
       val count = minOf(remaining, buffer.size.toLong()).toInt()
-      readFully(buffer, 0, count)
+      input.readFully(buffer, 0, count)
       output.write(buffer, 0, count)
       remaining -= count
     }

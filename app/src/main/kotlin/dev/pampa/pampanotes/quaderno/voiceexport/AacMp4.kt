@@ -11,7 +11,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
-internal class AacClock(private val timeline: M4aTimeline, rate: Int, durationMs: Long) {
+internal class AacClock(
+  private val timeline: M4aTimeline,
+  private val rate: Int,
+  durationMs: Long,
+  private val forImport: Boolean = false,
+) {
   private val frameUs = 1024_000_000L / rate
   private var lastUs = -1L
   private var count = 0
@@ -19,11 +24,17 @@ internal class AacClock(private val timeline: M4aTimeline, rate: Int, durationMs
   init {
     val paddingMs = 2 * frameUs / 1000 + 1
     require(durationMs == 0L || abs(timeline.durationUs / 1000 - durationMs) <= paddingMs)
+    if (forImport) checkTime(timeline.samples, timeline.durationUs)
   }
+
+  // AAC-LC has 1024 samples per packet. Round the total, never each packet.
+  private fun checkTime(index: Int, timeUs: Long) =
+    require(abs(timeUs - index * 1024_000_000L / rate) <= 1000) { "Unexpected AAC timing" }
 
   fun packet(timeUs: Long) {
     require(count < timeline.samples && timeUs > lastUs && timeUs < timeline.durationUs)
     require(count > 0 || timeUs == 0L)
+    if (forImport) checkTime(count, timeUs)
     lastUs = timeUs
     count++
   }
@@ -46,11 +57,19 @@ internal fun aacLcConfig(rate: Int, channels: Int, csd: ByteBuffer): ByteArray {
   return byteArrayOf((config shr 8).toByte(), config.toByte())
 }
 
-internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTimeline, durationMs: Long) {
+internal fun projectAac(
+  input: RandomAccessFile,
+  target: File,
+  timeline: M4aTimeline,
+  durationMs: Long,
+  forImport: Boolean = false,
+  checkCancelled: () -> Unit = {},
+): M4aTimeline {
   val extractor = MediaExtractor()
   try {
     input.seek(0)
     extractor.setDataSource(input.fd)
+    if (forImport) require(extractor.trackCount == 1) { "Expected a single audio track" }
     val track = requireNotNull((0 until extractor.trackCount).singleOrNull {
       extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
     })
@@ -64,13 +83,14 @@ internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTime
     val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
     val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
     val config = aacLcConfig(rate, channels, requireNotNull(format.getByteBuffer("csd-0")))
-    val clock = AacClock(timeline, rate, durationMs)
+    val clock = AacClock(timeline, rate, durationMs, forImport)
     val roundingUs = 1_000_000L / rate + 1
     require(abs(format.getLong(MediaFormat.KEY_DURATION) - timeline.durationUs) <= 1000)
 
     val clean = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
     clean.setByteBuffer("csd-0", ByteBuffer.wrap(config))
     extractor.selectTrack(track)
+    checkCancelled()
     RandomAccessFile(target, "rw").use { output ->
       output.setLength(0)
       val muxer = MediaMuxer(output.fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -79,6 +99,7 @@ internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTime
         muxer.start()
         val data = ByteBuffer.allocateDirect(65536)
         val info = MediaCodec.BufferInfo()
+        var remaining = if (forImport) input.length() else Long.MAX_VALUE
         do {
           require(extractor.sampleTrackIndex == track)
           val timeUs = extractor.sampleTime
@@ -87,9 +108,11 @@ internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTime
           require(flags == 0 || flags == MediaExtractor.SAMPLE_FLAG_SYNC)
           data.clear()
           val size = extractor.readSampleData(data, 0)
-          require(size in 1..data.capacity())
+          require(size in 1..data.capacity() && size <= remaining)
+          remaining -= size
           info.set(0, size, timeUs, if (flags == MediaExtractor.SAMPLE_FLAG_SYNC) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
           muxer.writeSampleData(audio, data, info)
+          checkCancelled()
         } while (extractor.advance())
         clock.finish()
         info.set(0, 0, timeline.durationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -98,8 +121,9 @@ internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTime
       } finally {
         muxer.release()
       }
-      val written = inspectM4a(output)
+      val written = inspectM4a(output, checkCancelled = checkCancelled)
       require(written.samples == timeline.samples && abs(written.durationUs - timeline.durationUs) <= roundingUs)
+      return written
     }
   } finally {
     extractor.release()

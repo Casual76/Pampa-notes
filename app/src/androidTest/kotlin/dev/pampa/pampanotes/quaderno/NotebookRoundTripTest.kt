@@ -83,4 +83,48 @@ class NotebookRoundTripTest {
       } finally { bitmap.recycle() }
     }
   }
+
+  @Test fun rotatedSelectionKeepsOnlyTheInsideOfTheCropInItsEditablePn() = runBlocking(Dispatchers.IO) {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    val store = NotebookStore(folder.newFolder())
+    val media = NotebookMedia(context, store)
+    val input = folder.newFile()
+    val image = android.graphics.Bitmap.createBitmap(20, 20, android.graphics.Bitmap.Config.ARGB_8888)
+    image.eraseColor(Color.BLUE)
+    for (x in 1 until 19) for (y in 1 until 19) image.setPixel(x, y, Color.RED)
+    try {
+      input.outputStream().use { assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+    } finally { image.recycle() }
+    val raw = media.imageNote(input, "Figure", NoteInfo.ROOT)
+    val picture = raw.pages.single().images.single().copy(crop = Crop(.05f, .05f, .95f, .95f))
+    val stroke = PenStroke(points = InkPoints.Builder().apply {
+      add(490f, 600f, 0)
+      add(590f, 610f, 80)
+    }.build())
+    val typed = PageText("Esercizio", listOf(TextSpan(1, 4, TextStyle(italic = true))))
+    val page = raw.pages.single().copy(images = listOf(picture), strokes = listOf(stroke), text = typed)
+    val result = requireNotNull(dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits.adjust(
+      page, setOf(picture.id, stroke.id), .75f, 90f, Color.GREEN))
+    val note = store.save(raw.copy(pages = listOf(result)), mapOf(picture.asset.sha256 to input))
+    assertTrue(input.delete())
+    val output = folder.newFile("exercise.pn")
+    val files = NotebookFiles(context, store, media)
+    val request = ExportRequest(listOf(note.info.id), false, NotebookFormat.PN)
+    assertEquals(1, files.export(request, Uri.fromFile(output)).completed)
+    val imported = store.importCurrent(output).single()
+    val restored = imported.pages.single()
+    assertEquals(typed, restored.text)
+    assertEquals(result.strokes, restored.strokes)
+    val clean = restored.images.single()
+    assertEquals(Crop(), clean.crop)
+    assertEquals(90f, clean.rotation, 0f)
+    assertNotEquals(picture.asset.sha256, clean.asset.sha256)
+    val interior = media.bitmap(imported.info.id, clean.asset, 18)
+    try {
+      assertEquals(18, interior.width)
+      assertEquals(18, interior.height)
+      for (x in 0 until 18) for (y in 0 until 18) assertEquals(Color.RED, interior.getPixel(x, y))
+    } finally { interior.recycle() }
+    assertEquals(picture.asset, store.load(note.info.id).pages.single().images.single().asset)
+  }
 }

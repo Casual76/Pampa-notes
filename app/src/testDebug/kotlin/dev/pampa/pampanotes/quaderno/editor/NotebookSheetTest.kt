@@ -368,4 +368,56 @@ class NotebookSheetTest {
     assertEquals(setOf(chosen.id), sheet.selectedObjects()!!.first)
     assertTrue(edits.isEmpty())
   }
+
+  @Test fun pastingPhotosUsesTheCurrentPageAndVisibleCentreAndRejectsLateKeyboardContent() {
+    val keyboard = NotebookTools(selected = EditorTool.TEXT)
+    val page = NotePage(height = 6000f)
+    val target = dev.pampa.pampanotes.core.quaderno.input.SheetPoint(610.0, 3300.0)
+    val positions = mutableListOf<Pair<String, dev.pampa.pampanotes.core.quaderno.input.SheetPoint>>()
+    sheet.onIncomingPhoto = { id, point, image ->
+      positions += id to point
+      image.close()
+      true
+    }
+    sheet.bind(page, keyboard, false, false)
+    sheet.restore(target, 3.0)
+    val info = android.view.inputmethod.EditorInfo()
+    val connection = requireNotNull(sheet.editor.onCreateInputConnection(info))
+    val content = android.view.inputmethod.InputContentInfo(android.net.Uri.parse("content://demo/image/1"),
+      android.content.ClipDescription("Image", arrayOf("image/png")), null)
+    assertTrue(connection.commitContent(content, 0, null))
+    assertEquals(page.id to target, positions.single())
+    sheet.bind(NotePage(), keyboard, false, false)
+    assertFalse(connection.commitContent(content, 0, null))
+    assertEquals(1, positions.size)
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun previousInputConnectionsCannotReadOrCutWordsOnTheNextPage() {
+    val keyboard = NotebookTools(selected = EditorTool.TEXT)
+    sheet.bind(NotePage(text = PageText("luce")), keyboard, false, true)
+    fun connect() = requireNotNull(sheet.editor.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    val early = connect()
+    val late = connect()
+    val next = NotePage(text = PageText("onda lunga"))
+    sheet.bind(next, keyboard, false, true)
+    sheet.editor.setSelection(0, 4)
+    for (old in listOf(early, late)) {
+      assertTrue(old.getSelectedText(0).isNullOrEmpty())
+      old.performContextMenuAction(android.R.id.cut)
+      old.commitText("X", 1)
+      old.deleteSurroundingText(0, 2)
+      old.setSelection(4, 7)
+      old.setComposingText("ritardo", 1)
+      old.finishComposingText()
+      old.closeConnection()
+    }
+    assertEquals(next, sheet.page)
+    assertEquals("onda lunga", sheet.editor.text.toString())
+    assertEquals(0, sheet.editor.selectionStart)
+    assertEquals(4, sheet.editor.selectionEnd)
+    assertTrue(edits.isEmpty())
+    connect().commitText("onda!", 1)
+    assertEquals("onda! lunga", sheet.page.text.value)
+  }
 }

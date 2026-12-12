@@ -5,7 +5,25 @@ import kotlin.math.abs
 
 internal data class M4aTimeline(val durationUs: Long, val samples: Int)
 
-internal fun inspectM4a(input: RandomAccessFile): M4aTimeline {
+private val audioBrands = setOf("M4A ", "isom", "mp41", "mp42", "iso2", "iso3", "iso4", "iso5", "iso6")
+private val imageBrands = setOf("avif", "avis", "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs",
+  "mif1", "msf1", "miaf")
+
+internal fun RandomAccessFile.hasAudioBrand(start: Long, end: Long): Boolean {
+  val size = end - start
+  if (size !in 8..4096 || size % 4 != 0L || end > length()) return false
+  seek(start)
+  val major = fourCC()
+  if (major in imageBrands) return false
+  readInt() // minor_version is not a brand.
+  return major in audioBrands || (2 until size / 4).any { fourCC() in audioBrands }
+}
+
+internal fun inspectM4a(
+  input: RandomAccessFile,
+  forImport: Boolean = false,
+  checkCancelled: () -> Unit = {},
+): M4aTimeline {
   data class Box(val type: String, val start: Long, val end: Long)
   var budget = 4096
   fun unsigned() = input.readInt().toUInt().toLong()
@@ -14,6 +32,7 @@ internal fun inspectM4a(input: RandomAccessFile): M4aTimeline {
     val result = mutableListOf<Box>()
     var offset = start
     while (offset < end) {
+      checkCancelled()
       require(--budget >= 0 && end - offset >= 8)
       input.seek(offset)
       val size = unsigned()
@@ -53,8 +72,13 @@ internal fun inspectM4a(input: RandomAccessFile): M4aTimeline {
   val boxes = Box("", 0, input.length()).children()
   require(boxes.firstOrNull()?.type == "ftyp" && boxes.any { it.type == "mdat" })
   require(boxes.none { it.type == "moof" })
+  if (forImport) {
+    val type = boxes.one("ftyp")
+    require(input.hasAudioBrand(type.start, type.end)) { "Unsupported audio container" }
+  }
   val movie = boxes.one("moov").children()
   require(movie.none { it.type == "mvex" })
+  if (forImport) require(movie.count { it.type == "trak" } == 1) { "Expected a single audio track" }
   val header = movie.one("mvhd")
   val wideMovie = header.version() == 1
   header.at(if (wideMovie) 20 else 12, if (wideMovie) 12 else 8)
@@ -74,6 +98,7 @@ internal fun inspectM4a(input: RandomAccessFile): M4aTimeline {
     clock.at(if (wide) 20 else 12, if (wide) 12 else 8)
     val durationUs = duration(unsigned(), wide)
     require(durationUs <= movieDurationUs + roundingUs)
+    if (forImport) require(abs(movieDurationUs - durationUs) <= roundingUs)
     val tkhd = children.one("tkhd")
     tkhd.at(0, 4)
     require(input.readInt() and 1 != 0)
@@ -89,12 +114,17 @@ internal fun inspectM4a(input: RandomAccessFile): M4aTimeline {
       require(abs(duration(movieScale, wideEdit) - durationUs) <= roundingUs)
       val start = if (wideEdit) input.readLong() else input.readInt().toLong()
       require(start == 0L && input.readInt() == 65536) { "Edited audio timeline" }
+      if (forImport) require(input.filePointer == edits.end) { "Ambiguous audio edits" }
     }
     val table = media.one("minf").children().one("stbl").children()
     val sizes = requireNotNull(table.singleOrNull { it.type == "stsz" || it.type == "stz2" })
     sizes.at(8, 4)
     val samples = input.readInt()
     require(samples > 0 && durationUs > 0)
+    if (forImport) {
+      require(samples <= boxes.filter { it.type == "mdat" }.sumOf { it.end - it.start })
+      require(durationUs / 1000 <= Int.MAX_VALUE)
+    }
     audio = M4aTimeline(durationUs, samples)
   }
   return requireNotNull(audio)

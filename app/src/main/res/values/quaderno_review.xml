@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_source_unknown">Non è stato possibile verificare tutte le importazioni precedenti. Se procedi, potresti ritrovarti con due copie. Le note esistenti restano invariate.</string>
+  <string name="qn_copy_anyway">Crea comunque una copia</string>
+  <string name="qn_samsung_check_skipped">Non ho potuto escludere un duplicato. Seleziona questo file da solo per decidere se crearne una copia.</string>
+  <string name="qn_samsung_conflict">Un file Samsung del gruppo è già presente. Nessuna nota del gruppo è stata aggiunta. Ripeti la selezione per aggiornare l’elenco.</string>
+  <string name="qn_samsung_retry">Non è stato possibile verificare le importazioni Samsung precedenti. Nessuna nota del gruppo è stata aggiunta. Riprova.</string>
+  <string name="qn_audio_check">Alcune registrazioni hanno un formato o una durata da verificare. Puoi conservare la nota e i file in privato. Queste registrazioni restano escluse dalla trascrizione e impediscono il salvataggio in PN.</string>
+  <string name="qn_part_check">Audio da verificare. Recupera una copia valida dal dispositivo di origine.</string>
+</resources>

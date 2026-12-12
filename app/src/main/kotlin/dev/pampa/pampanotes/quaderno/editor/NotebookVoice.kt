@@ -193,7 +193,7 @@ internal fun VoicePanel(
     } else FluidSheetScaffold(title = title, message = stringResource(
       if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint)) {
       FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
-      if (onTranscribe != null && note.recordings.any { it.parts.isNotEmpty() }) {
+      if (onTranscribe != null && note.recordings.any { it.canTranscribe }) {
         FluidButton(stringResource(R.string.qn_transcribe_all), { onDismiss(); onTranscribe() },
           style = FluidButtonStyle.Plain, fillWidth = true)
       }
@@ -211,10 +211,11 @@ internal fun VoicePanel(
               val duration = elapsedLabel(part.durationMs)
               FluidListRow(
                 title = name,
-                subtitle = if (recording.parts.size == 1) duration else
+                subtitle = if (part.needsReview) stringResource(R.string.qn_part_check) else if (recording.parts.size == 1) duration else
                   stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · " + duration,
-                leading = { Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen)) },
-                onClick = { onDismiss(); play(AudioAnchor(part.id, 0)) },
+                leading = { Icon(if (part.needsReview) FluidIcons.Info else FluidIcons.PlayArrow,
+                  if (part.needsReview) null else stringResource(R.string.qn_listen)) },
+                onClick = if (part.needsReview) null else ({ onDismiss(); play(AudioAnchor(part.id, 0)) }),
               )
             }
             recording.bookmarks.forEachIndexed { index, mark ->

@@ -130,4 +130,57 @@ class NotebookInputDeviceTest {
       }
     }
   }
+
+  @Test fun nativeRichTextSelectionAndStalePhotoOfferStayOnTheOriginalSheet() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val typed = NotebookTools(selected = EditorTool.TEXT)
+      val first = NotePage(text = PageText("x = "))
+      val sheet = view(first, typed)
+      val offered = mutableListOf<String>()
+      sheet.onIncomingPhoto = { id, _, source ->
+        offered.add(id)
+        source.close()
+        true
+      }
+      val info = EditorInfo()
+      val connection = requireNotNull(sheet.editor.onCreateInputConnection(info))
+      val text = PageText("mc2", listOf(dev.pampa.pampanotes.core.quaderno.model.TextSpan(2, 3,
+        dev.pampa.pampanotes.core.quaderno.model.TextStyle(script = dev.pampa.pampanotes.core.quaderno.model.TextScript.SUPERSCRIPT))))
+      val clip = dev.pampa.pampanotes.quaderno.text.TextClipboard.encode(text)
+      sheet.editor.setSelection(4)
+      assertTrue(sheet.editor.replaceSelection(dev.pampa.pampanotes.quaderno.text.TextClipboard.decode(clip)))
+      assertEquals("x = mc2", sheet.page.text.value)
+      assertEquals(6, sheet.page.text.spans.single().start)
+      assertEquals(7, sheet.editor.selectionStart)
+      val content = android.view.inputmethod.InputContentInfo(android.net.Uri.parse("content://demo/exercise"),
+        android.content.ClipDescription("Exercise", arrayOf("image/png")), null)
+      assertTrue(connection.commitContent(content, 0, null))
+      val second = NotePage(text = PageText("2"))
+      sheet.bind(second, typed, false, true)
+      assertFalse(connection.commitContent(content, 0, null))
+      assertEquals(listOf(first.id), offered)
+      assertEquals(second, sheet.page)
+      connection.closeConnection()
+    }
+  }
+
+  @Test fun oldKeyboardCannotReadCutOrOverwriteTheNextPage() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val keyboard = NotebookTools(selected = EditorTool.TEXT)
+      val sheet = view(NotePage(text = PageText("A")), keyboard)
+      val old = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      val next = NotePage(text = PageText("Seconda"))
+      sheet.bind(next, keyboard, false, true)
+      sheet.editor.setSelection(0, 3)
+      assertTrue(old.getSelectedText(0).isNullOrEmpty())
+      old.performContextMenuAction(android.R.id.cut)
+      old.deleteSurroundingText(0, 1)
+      old.commitText("tardi", 1)
+      old.closeConnection()
+      assertEquals(next, sheet.page)
+      assertEquals(3, sheet.editor.selectionEnd)
+    }
+  }
 }

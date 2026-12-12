@@ -1,0 +1,13 @@
+<resources>
+  <string name="qn_selected_objects">Selected strokes %1$d · Selected images %2$d</string>
+  <string name="qn_paste_photo">Paste image</string>
+  <string name="qn_paste_photo_hint">Copy one image and choose Paste image again.</string>
+  <string name="qn_clipboard_failed">Couldn’t use the selection. Try one item or a shorter passage.</string>
+  <string name="qn_transform_selection">Rotate and resize</string>
+  <string name="qn_selection_size">Selection size</string>
+  <string name="qn_selection_angle">Rotation</string>
+  <string name="qn_selection_ink">Stroke colour</string>
+  <string name="qn_selection_original">Original size and rotation</string>
+  <string name="qn_selection_limit">This change exceeds the sheet limits. Try a smaller selection.</string>
+  <string name="qn_selection_changed">The selection has changed. Select the objects again on the sheet.</string>
+</resources>

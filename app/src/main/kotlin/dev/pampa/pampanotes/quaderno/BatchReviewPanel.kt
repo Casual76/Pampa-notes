@@ -88,6 +88,9 @@ internal fun BatchReviewPanel(
             tone = FluidTone.Warning,
           )
         }
+        if (review.unverifiedVoice.isNotEmpty()) item {
+          FluidInlineMessage(message = stringResource(R.string.qn_audio_check), tone = FluidTone.Warning)
+        }
         if (offerTranscription) item {
           if (route != null) TranscriptionDestination(review.recordingCount, route)
           FluidListGroup {
@@ -112,7 +115,8 @@ internal fun BatchReviewPanel(
             animateItems = false) { note ->
             FluidListRow(
               title = note.title.ifBlank { stringResource(R.string.qn_untitled) },
-              subtitle = note.conversion?.let { conversionDetails(it) }.orEmpty(),
+              subtitle = listOfNotNull(note.conversion?.let { conversionDetails(it) },
+                if (note.id in review.unverifiedVoice) stringResource(R.string.qn_part_check) else null).joinToString("\n"),
             )
           }
         }

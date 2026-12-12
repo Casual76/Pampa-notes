@@ -416,7 +416,7 @@ class QuadernoFlowTest {
     rule.setContent { QuadernoApp(model) }
     await()
     val staged = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "originals"))
-    val audio = File(application.cacheDir, "audio").also { it.writeText("audio placeholder") }
+    val audio = File(application.cacheDir, "audio").also { it.writeBytes(voiceSecond()) }
     val asset = Asset(NotebookArchive.sha256(audio), audio.length(), "audio/wav")
     val uris = List(2) { index ->
       val recording = Recording(parts = listOf(RecordingPart(asset = asset, durationMs = 1000)))
@@ -511,5 +511,222 @@ class QuadernoFlowTest {
     rule.runOnIdle { model.aria.dismiss() }
     assertEquals(expected, session.state.value.document)
     assertEquals(expected, model.store.load(expected.info.id))
+  }
+
+  @Config(sdk = [34]) // The Robolectric ImageDecoder file binding is available in this SDK.
+  @Test fun pastedImageHasALocalCopyEvenWhenItsGrantExpiresAndUndoCanRestoreIt() {
+    launch()
+    create()
+    val uri = Uri.parse("content://example.quaderno/exercise/91")
+    val png = java.io.ByteArrayOutputStream()
+    val bitmap = android.graphics.Bitmap.createBitmap(20, 10, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.CYAN)
+    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png))
+    bitmap.recycle()
+    var released = 0
+    val resolver = org.robolectric.Shadows.shadowOf(application.contentResolver)
+    resolver.registerInputStreamSupplier(uri) {
+      check(released == 0)
+      png.toByteArray().inputStream()
+    }
+    val session = requireNotNull(model.session)
+    val before = session.state.value.page
+    val entry = dev.pampa.pampanotes.quaderno.media.IncomingPhoto(uri) { released++ }
+    val at = dev.pampa.pampanotes.core.quaderno.input.SheetPoint(540.0, 580.0)
+    rule.runOnIdle {
+      assertTrue(entry.offer { model.receivePhoto(before.id, at, it) })
+    }
+    await()
+    assertEquals(1, released)
+    val inserted = session.state.value.page.images.single()
+    assertEquals(540f, inserted.left + inserted.width / 2, 0.1f)
+    assertEquals(580f, inserted.top + inserted.height / 2, 0.1f)
+    model.store.verifyAsset(session.noteId, inserted.asset)
+    assertTrue(application.cacheDir.listFiles()!!.none { it.name.startsWith("qn-image-") })
+    rule.runOnIdle { session.undo() }
+    await()
+    assertEquals(before, session.state.value.page)
+    rule.runOnIdle { session.redo() }
+    await()
+    assertEquals(inserted, session.state.value.page.images.single())
+    rule.runOnIdle { model.close() }
+    await()
+    assertEquals(inserted, model.store.load(session.noteId).pages.single().images.single())
+    assertEquals(1, released)
+  }
+
+  @Config(sdk = [34])
+  @Test fun pastingDuringAPageChangeKeepsTheNewPageVisibleAndReleasesTheGrantOnce() {
+    launch()
+    rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.PLAIN) }
+    await()
+    val session = requireNotNull(model.session)
+    val first = session.state.value.page
+    rule.runOnIdle { session.insertPage(); session.showPage(0) }
+    await()
+    val second = session.state.value.document.pages[1]
+    val uri = Uri.parse("content://example.quaderno/exercise/96")
+    val png = java.io.ByteArrayOutputStream()
+    val bitmap = android.graphics.Bitmap.createBitmap(21, 21, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.RED)
+    try { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png)) } finally { bitmap.recycle() }
+    val start = java.util.concurrent.CountDownLatch(1)
+    val finish = java.util.concurrent.CountDownLatch(1)
+    var released = 0
+    org.robolectric.Shadows.shadowOf(application.contentResolver).registerInputStreamSupplier(uri) {
+      start.countDown()
+      check(finish.await(10, java.util.concurrent.TimeUnit.SECONDS))
+      png.toByteArray().inputStream()
+    }
+    val entry = dev.pampa.pampanotes.quaderno.media.IncomingPhoto(uri) { released++ }
+    val position = dev.pampa.pampanotes.core.quaderno.input.SheetPoint(500.0, 550.0)
+    try {
+      rule.runOnIdle { assertTrue(entry.offer { model.receivePhoto(first.id, position, it) }) }
+      assertTrue(start.await(5, java.util.concurrent.TimeUnit.SECONDS))
+      rule.runOnUiThread { session.showPage(1) }
+      assertEquals(0, released)
+    } finally { finish.countDown() }
+    await()
+    assertEquals(1, released)
+    assertEquals(second, session.state.value.page)
+    assertEquals(1, model.store.load(session.noteId).pages[0].images.size)
+    assertTrue(session.state.value.page.images.isEmpty())
+  }
+
+  @Test fun anIndividualPnWithVoiceWaitsForItsOwnConsentAndCanBeCancelled() {
+    val ledger = dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger(
+      File(application.noBackupFilesDir, "single-orders"),
+      dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner("school", "tablet"))
+    val policy = dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions(ledger,
+      { dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences(paired = true) }, { true })
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved, transcriptions = policy) }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    val staged = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "fixture"))
+    val original = File(application.cacheDir, "component").also { it.writeBytes(voiceSecond()) }
+    val wave = Asset(NotebookArchive.sha256(original), original.length(), "audio/wav")
+    val recording = Recording(parts = listOf(RecordingPart(asset = wave, durationMs = 1000)))
+    val source = staged.save(NotebookDocument(recordings = listOf(recording)), mapOf(wave.sha256 to original))
+    val target = File(application.cacheDir, "lezione.pn")
+    staged.export(listOf(source.info.id), target, audio = { _, file, out ->
+      file.copyTo(out, overwrite = true)
+      "audio/wav"
+    })
+    fun prepare() {
+      rule.runOnIdle { model.choose(Uri.fromFile(target)) }
+      await()
+      assertNull(model.session)
+      assertNotNull(model.preview)
+      assertTrue(ledger.read().jobs.isEmpty())
+      rule.onNodeWithText(application.getString(R.string.qn_batch_transcribe)).assertExists()
+    }
+    prepare()
+    assertTrue(model.store.list().isEmpty())
+    rule.runOnIdle { model.cancelImport() }
+    await()
+    assertTrue(model.store.list().isEmpty())
+    prepare()
+    rule.runOnIdle { model.confirmImport(false) }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    rule.runOnIdle { model.close() }
+    await()
+    prepare()
+    rule.runOnIdle { model.confirmImport(true) }
+    await()
+    val order = ledger.read().jobs.values.single()
+    assertEquals(dev.pampa.pampanotes.core.quaderno.transcription.Origin.IMPORT, order.pending.order.origin)
+    assertEquals(model.session!!.state.value.document.recordings.single().id, order.pending.recordingId)
+    assertEquals(2, model.store.list().size)
+  }
+
+  @Test fun aStandaloneWaveAndAnOrdinaryDocumentUseTheSameBatchDecision() {
+    val ledger = dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger(
+      File(application.noBackupFilesDir, "external-orders"),
+      dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner("school", "tablet"))
+    val policy = dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions(ledger,
+      { dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences(paired = true) }, { true })
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved, transcriptions = policy) }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    val wave = File(application.cacheDir, "Lezione.wav").also { it.writeBytes(voiceSecond()) }
+    rule.runOnIdle { model.choose(Uri.fromFile(wave)) }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    assertNotNull(model.preview)
+    rule.runOnIdle { model.confirmImport(false) }
+    await()
+    assertEquals("Lezione", model.session!!.state.value.document.info.title)
+    assertEquals(1000L, model.session!!.state.value.document.recordings.single().parts.single().durationMs)
+    rule.runOnIdle { model.close() }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    val staged = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "templates"))
+    val note = staged.save(NotebookDocument())
+    val pn = File(application.cacheDir, "theory.pn")
+    staged.export(listOf(note.info.id), pn)
+    rule.runOnIdle { model.chooseMany(listOf(Uri.fromFile(wave), Uri.fromFile(pn))) }
+    await()
+    assertEquals(1, model.batch!!.recordingCount)
+    assertTrue(model.batch!!.failures.isEmpty())
+    assertEquals(2, model.batch!!.notes.size)
+    rule.runOnIdle { model.confirmBatch(true) }
+    await()
+    val order = ledger.read().jobs.values.single()
+    assertEquals(dev.pampa.pampanotes.core.quaderno.transcription.Origin.IMPORT, order.pending.order.origin)
+    assertEquals(3, model.store.list().size)
+  }
+
+  @Test fun aSecondChoiceCannotDisplaceAPendingImportOrKeepAnExtraFile() {
+    launch()
+    val source = File(application.cacheDir, "Initial.wav").also { it.writeBytes(voiceSecond()) }
+    val other = File(application.cacheDir, "Other.wav").also { it.writeBytes(voiceSecond()) }
+    rule.runOnIdle {
+      model.choose(Uri.fromFile(source))
+      model.choose(Uri.fromFile(other))
+    }
+    await()
+    val pending = requireNotNull(model.preview)
+    assertEquals("Initial", pending.documents.single().info.title)
+    assertTrue(model.store.list().isEmpty())
+    assertEquals(1, application.cacheDir.listFiles()!!.count { it.name.startsWith("quaderno-import-") })
+    rule.runOnIdle { model.cancelImport() }
+    rule.waitUntil(5_000) { !pending.directory.exists() }
+    assertTrue(application.cacheDir.listFiles()!!.none { it.name.startsWith("quaderno-import-") })
+  }
+
+  private fun voiceSecond(): ByteArray {
+    val bytes = java.nio.ByteBuffer.allocate(32044).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    bytes.put("RIFF".encodeToByteArray()).putInt(32036).put("WAVEfmt ".encodeToByteArray())
+      .putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16)
+      .put("data".encodeToByteArray()).putInt(32000)
+    return bytes.array()
+  }
+
+  @Test fun aMismatchBetweenTheVoiceAndDeclaredDurationIsVisibleBeforeImportAndAfterReopening() {
+    launch()
+    val staged = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "mixed"))
+    val audio = File(application.cacheDir, "wav").also { it.writeBytes(voiceSecond()) }
+    val wave = Asset(NotebookArchive.sha256(audio), audio.length(), "audio/wav")
+    val time = RecordingPart(asset = wave, durationMs = 60_000)
+    val recording = Recording(parts = listOf(time))
+    val note = staged.save(NotebookDocument(pages = listOf(NotePage(text = PageText("Appunti utili"))),
+      recordings = listOf(recording)), mapOf(wave.sha256 to audio))
+    val pn = File(application.cacheDir, "mismatch.pn")
+    staged.export(listOf(note.info.id), pn, audio = { _, file, target ->
+      file.copyTo(target, overwrite = true)
+      "audio/wav"
+    })
+    rule.runOnIdle { model.choose(Uri.fromFile(pn)) }
+    await()
+    val unverified = requireNotNull(model.preview)
+    assertTrue(unverified.documents.single().recordings.single().parts.single().needsReview)
+    assertTrue(model.store.list().isEmpty())
+    rule.runOnIdle { model.confirmImport() }
+    await()
+    val savedNote = model.store.load(model.session!!.noteId)
+    assertTrue(savedNote.recordings.single().parts.single().needsReview)
+    assertEquals("Appunti utili", savedNote.pages.single().text.value)
+    model.store.verifyAsset(savedNote.info.id, wave)
   }
 }

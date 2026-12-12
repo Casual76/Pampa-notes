@@ -40,6 +40,7 @@ import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
@@ -58,6 +59,8 @@ internal fun NotebookEditor(
   onBack: () -> Unit,
   onPaper: (Paper) -> Unit,
   onImage: (SheetPoint) -> Unit,
+  onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
+  onNotice: (Int) -> Unit,
   onExport: () -> Unit,
   onPrint: () -> Unit,
   onAria: (AriaFocus) -> Unit,
@@ -103,6 +106,7 @@ internal fun NotebookEditor(
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
   var selection by remember { mutableStateOf(emptySet<String>()) }
+  val selectionWork = remember(session) { SelectionWork() }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   var options by remember { mutableStateOf(false) }
   var papers by remember { mutableStateOf(false) }
@@ -176,8 +180,18 @@ internal fun NotebookEditor(
     }
   }
 
-  val undo = { finish(); session.undo() }
-  val redo = { finish(); session.redo() }
+  val undo: () -> Unit = {
+    if (!selectionWork.cancel()) {
+      finish()
+      session.undo()
+    }
+  }
+  val redo: () -> Unit = {
+    if (!selectionWork.cancel()) {
+      finish()
+      session.redo()
+    }
+  }
   val back = {
     if (wheel != null) wheel = null
     else if (find) find = false
@@ -290,8 +304,14 @@ internal fun NotebookEditor(
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
                 sheet.onWheel = { wheel = it }
-                sheet.onSelection = { selection = it }
+                sheet.onSelection = {
+                  selectionWork.cancel()
+                  selection = it
+                }
                 sheet.onImage = { image = it }
+                sheet.onIncomingPhoto = onIncomingPhoto
+                sheet.editor.endTypingGroup = session::endTypingGroup
+                sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
@@ -327,10 +347,18 @@ internal fun NotebookEditor(
         }
         val dock = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
         when {
-          selection.isNotEmpty() -> SelectionDock(page, selection, {
-            canvas?.clearSelection()
-            session.editFrom(page, it)
-          }, { canvas?.clearSelection() }, dock)
+          selection.isNotEmpty() -> SelectionDock(note, page, selection, canvas?.selectedObjects()?.second,
+            { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.pdf == null,
+            onChange = { requested, next ->
+              val current = session.state.value
+              if (current.page !== page || current.document.pages !== note.pages ||
+                canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
+              else {
+                canvas?.clearSelection()
+                session.editFrom(page, next)
+              }
+            },
+            onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork)
           tools.selected == EditorTool.TEXT -> FormattingDock(
             canvas?.editor, formatting, dark && page.pdf == null,
             { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, dock)
@@ -361,6 +389,9 @@ internal fun NotebookEditor(
     actions = buildList {
       add(FluidAlertAction(stringResource(R.string.qn_find), ::openSearch))
       if (narrow) add(FluidAlertAction(stringResource(R.string.qn_photo), ::addPhoto))
+      add(FluidAlertAction(stringResource(R.string.qn_paste_photo), {
+        if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
+      }))
       add(FluidAlertAction(stringResource(R.string.qn_save_as), onExport))
       add(FluidAlertAction(stringResource(R.string.qn_print), {
         finish()

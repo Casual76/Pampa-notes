@@ -146,6 +146,8 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
             model.expectImage(center)
             image.launch(arrayOf("image/*"))
           },
+          onIncomingPhoto = model::receivePhoto,
+          onNotice = { model.message = context.getString(it) },
           onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
           onPrint = model::preparePrint,
           onAria = model::ariaFromPage,
@@ -203,20 +205,40 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
       BatchReviewPanel(group, route != null, model::cancelBatch, { model.confirmBatch(it, route) }, route)
     importing != null && !model.busy -> {
       val warnings = importing.legacyWarnings
-      val details = if (importing.samsung) conversionMessage(requireNotNull(importing.documents.single().info.conversion),
-        hasSource = importing.documents.single().originals.any { it.mime == "application/sdocx" }) else {
-        val lines = mutableListOf(stringResource(R.string.qn_legacy_count, importing.documents.size),
-          stringResource(R.string.qn_legacy_warning))
-        if (LegacyWarning.SECTION_UNKNOWN in warnings) lines += stringResource(R.string.qn_legacy_unknown)
-        if (LegacyWarning.SOURCES_MISSING in warnings) lines += stringResource(R.string.qn_legacy_sources)
-        if (LegacyWarning.AUDIO_DURATION_UNKNOWN in warnings || LegacyWarning.TIMINGS_PRIVATE_ONLY in warnings) {
-          lines += stringResource(R.string.qn_legacy_audio)
+      val summary = when (importing.kind) {
+        IncomingKind.SAMSUNG -> conversionMessage(requireNotNull(importing.documents.single().info.conversion),
+          hasSource = importing.documents.single().originals.any { it.mime == "application/sdocx" })
+        IncomingKind.VOICE -> stringResource(R.string.qn_voice_intro, importing.documents.single().info.title)
+        IncomingKind.PORTABLE -> {
+          val count = stringResource(R.string.qn_legacy_count, importing.documents.size)
+          if (importing.documents.none { it.info.conversion != null }) count
+          else count + "\n\n" + stringResource(R.string.qn_conversion_without_source)
         }
-        lines.joinToString("\n\n")
+        IncomingKind.LEGACY -> {
+          val lines = mutableListOf(stringResource(R.string.qn_legacy_count, importing.documents.size),
+            stringResource(R.string.qn_legacy_warning))
+          if (LegacyWarning.SECTION_UNKNOWN in warnings) lines += stringResource(R.string.qn_legacy_unknown)
+          if (LegacyWarning.SOURCES_MISSING in warnings) lines += stringResource(R.string.qn_legacy_sources)
+          if (LegacyWarning.AUDIO_DURATION_UNKNOWN in warnings || LegacyWarning.TIMINGS_PRIVATE_ONLY in warnings) {
+            lines += stringResource(R.string.qn_legacy_audio)
+          }
+          lines.joinToString("\n\n")
+        }
+        IncomingKind.PUBLISHED -> return
       }
-      val title = stringResource(if (importing.samsung) R.string.qn_import_samsung else R.string.qn_import_legacy)
+      val details = listOfNotNull(summary,
+        if (importing.samsungCheckFailed) stringResource(R.string.qn_source_unknown) else null,
+        if (importing.unverifiedRecordings > 0) stringResource(R.string.qn_audio_check) else null,
+      ).joinToString("\n\n")
+      val confirm = stringResource(if (importing.samsungCheckFailed) R.string.qn_copy_anyway else R.string.qn_copy)
+      val title = stringResource(when (importing.kind) {
+        IncomingKind.SAMSUNG -> R.string.qn_import_samsung
+        IncomingKind.VOICE -> R.string.qn_import_voice
+        IncomingKind.PORTABLE -> R.string.qn_import_portable
+        else -> R.string.qn_import_legacy
+      })
       val count = importing.documents.sumOf { note ->
-        note.recordings.count { it.parts.isNotEmpty() }
+        note.recordings.count { it.canTranscribe }
       }
       if (route != null && count > 0) FluidGlassSheet(visible = true, onDismissRequest = model::cancelImport, paneTitle = title) {
         var consent by remember(importing, route) { mutableStateOf(false) }
@@ -224,7 +246,7 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
           TranscriptionDestination(count, route)
           FluidToggleRow(title = stringResource(R.string.qn_batch_transcribe), checked = consent,
             onCheckedChange = { consent = it })
-          FluidButton(stringResource(R.string.qn_copy), { model.confirmImport(consent, route) }, fillWidth = true)
+          FluidButton(confirm, { model.confirmImport(consent, route) }, fillWidth = true)
           FluidButton(cancel, model::cancelImport, style = FluidButtonStyle.Plain, fillWidth = true)
         }
       } else FluidAlert(
@@ -233,7 +255,7 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
         message = details,
         actions = listOf(
           FluidAlertAction(cancel, model::cancelImport),
-          FluidAlertAction(stringResource(R.string.qn_copy), { model.confirmImport() }, FluidAlertAction.Emphasis.Preferred),
+          FluidAlertAction(confirm, { model.confirmImport() }, FluidAlertAction.Emphasis.Preferred),
         ),
       )
     }

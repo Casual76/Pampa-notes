@@ -27,6 +27,7 @@ internal class CurrentCopy(
   fun prepare(note: NotebookDocument): NotebookDocument {
     require(note.info.trashedAt == null)
     require(note.draft == null) { "Finish the recording before exporting this note" }
+    require(note.recordings.none { it.parts.any { part -> part.needsReview } }) { "Unverified recording" }
     require(note.copy(originals = emptyList()).assets().none { it.sha256 in note.missingMedia }) { "Current media unavailable" }
     val id = note.info.id
     val backgrounds = note.pages.mapNotNull { it.pdf }.distinct().groupBy { it.asset }

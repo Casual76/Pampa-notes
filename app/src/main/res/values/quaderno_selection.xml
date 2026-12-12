@@ -1,0 +1,13 @@
+<resources>
+  <string name="qn_selected_objects">Tratti selezionati %1$d · Immagini selezionate %2$d</string>
+  <string name="qn_paste_photo">Incolla immagine</string>
+  <string name="qn_paste_photo_hint">Copia una sola immagine, poi scegli di nuovo «Incolla immagine».</string>
+  <string name="qn_clipboard_failed">Non riesco a usare la selezione. Prova con un solo elemento o meno testo.</string>
+  <string name="qn_transform_selection">Ruota e ridimensiona</string>
+  <string name="qn_selection_size">Dimensione della selezione</string>
+  <string name="qn_selection_angle">Rotazione</string>
+  <string name="qn_selection_ink">Colore dei tratti</string>
+  <string name="qn_selection_original">Dimensione e rotazione iniziali</string>
+  <string name="qn_selection_limit">Questa modifica supera i limiti del foglio. Prova con una selezione più piccola.</string>
+  <string name="qn_selection_changed">La selezione è cambiata. Seleziona di nuovo gli elementi sul foglio.</string>
+</resources>

@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import dev.antigravity.fluidengine.ui.R as EngineR
@@ -27,6 +28,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.text.TextPreset
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
+import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import kotlin.math.roundToInt
 
 @SuppressLint("AppCompatCustomView")
@@ -37,6 +39,10 @@ class NotebookTextView(context: Context) : EditText(context) {
   var onCursorChange: (Int, Int) -> Unit = { _, _ -> }
   var onUndo: () -> Unit = {}
   var onRedo: () -> Unit = {}
+  internal var onIncomingPhoto: ((IncomingPhoto) -> Boolean)? = null
+  internal var endTypingGroup: () -> Unit = {}
+  internal var clipboardError: () -> Unit = {}
+  private val clipboard = NotebookClipboard(this)
 
   private var editor = PageTextEditor()
   private val edits = PendingTextEdits()
@@ -184,7 +190,37 @@ class NotebookTextView(context: Context) : EditText(context) {
 
   override fun onDetachedFromWindow() {
     finishEditing()
+    invalidatePageInput()
     super.onDetachedFromWindow()
+  }
+
+  internal fun invalidatePageInput() = clipboard.invalidatePageInput()
+
+  override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+    val input = super.onCreateInputConnection(outAttrs) ?: return null
+    return clipboard.connection(outAttrs, input)
+  }
+
+  internal fun pastePhoto(): Boolean = clipboard.paste(imageOnly = true)
+
+  internal fun replaceSelection(fragment: PageText?): Boolean {
+    finishEditing()
+    val previous = editor.page
+    if (fragment != null) {
+      if (!editor.paste(fragment, recordingTime())) return false
+    } else {
+      val start = minOf(editor.selectionStart, editor.selectionEnd)
+      val end = maxOf(editor.selectionStart, editor.selectionEnd)
+      if (start == end) return false
+      editor.replace(start, end, "")
+    }
+    render(true, editor.selectionEnd)
+    if (editor.page != previous) {
+      endTypingGroup()
+      try { onChange(editor.page) } finally { endTypingGroup() }
+    }
+    notifySelection()
+    return true
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -229,6 +265,10 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
     if ((!event.isCtrlPressed && !event.isMetaPressed) || event.isAltPressed) return false
     when (keyCode) {
+      KeyEvent.KEYCODE_C -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.copy)
+      KeyEvent.KEYCODE_X -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.cut)
+      KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(
+        if (event.isShiftPressed) android.R.id.pasteAsPlainText else android.R.id.paste)
       KeyEvent.KEYCODE_B -> toggleBold()
       KeyEvent.KEYCODE_I -> toggleItalic()
       KeyEvent.KEYCODE_U -> toggleUnderline()
@@ -243,7 +283,12 @@ class NotebookTextView(context: Context) : EditText(context) {
     when {
       id == android.R.id.undo -> history(false)
       id == android.R.id.redo -> history(true)
-      id == android.R.id.paste -> return super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+      id == android.R.id.cut || id == android.R.id.copy -> {
+        if (!clipboard.copy(cut = id == android.R.id.cut)) clipboardError()
+      }
+      id == android.R.id.paste || id == android.R.id.pasteAsPlainText -> {
+        if (!clipboard.paste(plain = id == android.R.id.pasteAsPlainText)) clipboardError()
+      }
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.bold -> toggleBold()
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.italic -> toggleItalic()
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.underline -> toggleUnderline()
@@ -315,7 +360,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
   }
 
-  private fun render(replaceText: Boolean) {
+  private fun render(replaceText: Boolean, caret: Int? = null) {
     updating = true
     try {
       if (replaceText) {
@@ -328,8 +373,8 @@ class NotebookTextView(context: Context) : EditText(context) {
           offset >= old.length - suffix -> value.length - (old.length - offset)
           else -> minOf(offset, prefix)
         }.coerceIn(0, value.length)
-        val start = position(selectionStart)
-        val end = position(selectionEnd)
+        val start = caret ?: position(selectionStart)
+        val end = caret ?: position(selectionEnd)
         setText(editor.page.value)
         editor.select(start, end)
         setSelection(editor.selectionStart, editor.selectionEnd)

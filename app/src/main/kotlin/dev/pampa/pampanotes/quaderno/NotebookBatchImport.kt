@@ -9,6 +9,8 @@ import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookBatch
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,6 +27,7 @@ internal class BatchReview(
   val hasAudio: Boolean,
   val sourceCount: Int,
   val recordingCount: Int = if (hasAudio) 1 else 0,
+  val unverifiedVoice: Set<String> = emptySet(),
 )
 
 internal suspend fun prepareBatch(
@@ -42,13 +45,18 @@ internal suspend fun prepareBatch(
     val warnings = mutableSetOf<LegacyWarning>()
     val notes = mutableListOf<NoteInfo>()
     val revisions = linkedMapOf<String, Long>()
+    val previous by lazy { store.samsungSources() }
+    val staged = mutableSetOf<String>()
+    val unverified = mutableSetOf<String>()
     var recordingCount = 0
     val job = currentCoroutineContext()
     for ((index, uri) in uris.withIndex()) {
       job.ensureActive()
       progress(index + 1)
       val item = try {
-        files.prepare(uri, folder)
+        files.prepare(uri, folder, knownSamsung = { hash ->
+          !staged.add(hash) || hash in previous && store.samsungSources(setOf(hash)).isNotEmpty()
+        })
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (space: NoImportSpace) {
@@ -57,6 +65,9 @@ internal suspend fun prepareBatch(
         val name = runCatching { files.title(uri) }.getOrNull()?.ifBlank { null }
           ?: context.getString(R.string.qn_batch_file, index + 1)
         val reason = when (error) {
+          is SamsungAlreadyImported -> R.string.qn_samsung_known
+          is SamsungCheckUnavailable -> R.string.qn_samsung_check_skipped
+          is UnsupportedVoice -> R.string.qn_voice_unsupported
           is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           is SecurityException -> R.string.qn_import_secure
@@ -67,18 +78,19 @@ internal suspend fun prepareBatch(
       }
       try {
         require(notes.size + item.documents.size <= 1000)
-        val published = if (item.published) item.documents else files.confirm(item)
+        val published = if (item.published) item.documents else files.confirm(item, staging = true)
         warnings.addAll(item.legacyWarnings)
         for (note in published) {
           notes.add(note.info)
           check(revisions.put(note.info.id, note.revision) == null)
-          recordingCount += note.recordings.count { it.parts.isNotEmpty() }
+          recordingCount += note.recordings.count { it.canTranscribe }
+          if (note.recordings.any { it.parts.any { part -> part.needsReview } }) unverified.add(note.info.id)
         }
       } finally {
         item.directory.deleteRecursively()
       }
     }
-    return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size, recordingCount)
+    return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size, recordingCount, unverified)
   } catch (error: Throwable) {
     batch.close()
     throw error

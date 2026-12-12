@@ -215,11 +215,7 @@ object NotebookArchive {
     require(note.recordings.all { it.versions.size <= 1 && it.deferred.isEmpty() })
   }
 
-  private fun inkBudget(): InkBlocks.Budget {
-    val memory = Runtime.getRuntime().maxMemory()
-    val maxPoints = minOf(NotebookDocument.MAX_POINTS.toLong(), memory / 128)
-    return InkBlocks.Budget(minOf(NotebookDocument.MAX_STROKES, (memory / 2048).toInt()), maxPoints.toInt())
-  }
+  private fun inkBudget() = InkBlocks.Budget(NotebookDocument.editableStrokes, NotebookDocument.editablePoints)
 
   internal fun readReplica(readRecord: (Int) -> ByteArray): NotebookDocument {
     val indexBytes = readRecord(PampaNoteContainer.CHUNK_BYTES)
@@ -280,6 +276,7 @@ object NotebookArchive {
   }
 
   @Serializable private class WrittenBody(val paginated: Boolean, val pages: List<WrittenPage>)
+  @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
   @Serializable private class WrittenText(val value: String)
   @Serializable private class VisibleBody(
@@ -337,10 +334,27 @@ object NotebookArchive {
   }
 
   private fun writtenBody(zip: ZipFile, index: Index): WrittenBody {
+    return textReader.decodeFromString<WrittenBody>(metadataBody(zip, index))
+  }
+
+  internal fun samsungSource(zip: ZipFile, id: String): Asset? {
+    header(zip, Profile.PRIVATE)
+    val index = index(zip, 0)
+    if (index.info.id != id || index.info.conversion == null) return null
+    val body = textReader.decodeFromString<OriginalSources>(metadataBody(zip, index))
+    val sources = body.originals.filter { it.mime == "application/sdocx" }
+    if (sources.isEmpty()) return null
+    val source = sources.single()
+    require(source.sha256.matches(PampaNoteContainer.hashPattern) && source.sha256 !in body.missingMedia &&
+      source.bytes in 1..NotebookDocument.MAX_ASSET && zip.getEntry(blob(source.sha256))?.size == source.bytes)
+    return source
+  }
+
+  private fun metadataBody(zip: ZipFile, index: Index): String {
     require(index.content.matches(PampaNoteContainer.hashPattern))
     val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), {})
     require(hash(raw) == index.content)
-    return textReader.decodeFromString<WrittenBody>(PampaNoteContainer.utf8(raw))
+    return PampaNoteContainer.utf8(raw)
   }
 
   internal fun writtenContext(

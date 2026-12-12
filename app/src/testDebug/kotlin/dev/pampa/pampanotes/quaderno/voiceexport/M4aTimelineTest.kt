@@ -18,6 +18,51 @@ class M4aTimelineTest {
     assertEquals(timeline, read(movie(track())))
   }
 
+  @Test fun perImportareServeUnBrandCompatibilePrincipaleODichiaratoFraICompatibili() {
+    val body = movie(track()).let { it.copyOfRange(16, it.size) }
+    fun inspect(vararg fields: ByteArray) = read(box("ftyp", *fields) + body, forImport = true)
+    val major = "mp42".toByteArray()
+    val other = "xxxx".toByteArray()
+    val expected = M4aTimeline(1_024_000L, 48)
+    assertEquals(expected, inspect(major, ints(0)))
+    assertEquals(expected, inspect(other, ints(0), other, "M4A ".toByteArray()))
+    assertEquals(expected, inspect("isom".toByteArray(), ints(1)))
+    assertThrows(IllegalArgumentException::class.java) { inspect(other, major) }
+    assertThrows(IllegalArgumentException::class.java) { inspect(major) }
+    assertThrows(IllegalArgumentException::class.java) { inspect(major, ints(0), byteArrayOf(1)) }
+    assertThrows(IllegalArgumentException::class.java) { inspect(major, ints(0), ByteArray(4096)) }
+  }
+
+  @Test fun importRifiutaTracceEstraneeMontaggiEContenitoriAmbiguiPrimaDelCodec() {
+    val file = files.newFile("audio.m4a")
+    val scratch = files.newFolder()
+    for (bytes in listOf(
+      movie(track(handler = "vide")), movie(track(), track(handler = "vide")),
+      movie(track(handler = "meta"), track()), movie(track(), track()),
+      movie(track(edit = edit(start = 1024))), movie(track(), duration = 2048),
+      movie(track(edit = box("edts", box("elst", ints(0, 1, 1024, 0, 65536, 200, 1024, 65536))))),
+      movie(track(samples = Int.MAX_VALUE)), movie(track()) + box("ftyp", "isom".toByteArray(), ints(0)),
+    )) {
+      file.writeBytes(bytes)
+      assertThrows(IllegalArgumentException::class.java) {
+        VoiceImport.prepare(file, scratch, "Audio", "root")
+      }
+      assertTrue(scratch.listFiles()!!.isEmpty())
+    }
+  }
+
+  @Test fun inImportLaDurataELaCadenzaDevonoCorrispondereAiCampioniAacLc() {
+    val timeline = M4aTimeline(64_000, 3)
+    val clock = AacClock(timeline, 48_000, 0, forImport = true)
+    clock.packet(0)
+    assertThrows(IllegalArgumentException::class.java) { clock.packet(2_000) }
+    assertThrows(IllegalArgumentException::class.java) { AacClock(timeline, 44_100, 0, forImport = true) }
+    val count = 44_100 * 3600 / 1024
+    val hour = AacClock(M4aTimeline(count * 1024_000_000L / 44_100, count), 44_100, 0, forImport = true)
+    repeat(count) { hour.packet(it * 1024_000_000L / 44_100) }
+    hour.finish()
+  }
+
   @Test fun leggeDurateA64BitEDimensioniEstese() {
     val wide = ints(0x01000000, 0, 0, 0, 0)
     val file = box("ftyp", "isom".toByteArray(), ints(1)) +
@@ -91,9 +136,9 @@ class M4aTimelineTest {
     }
   }
 
-  private fun read(bytes: ByteArray): M4aTimeline {
+  private fun read(bytes: ByteArray, forImport: Boolean = false): M4aTimeline {
     val file = files.newFile().apply { writeBytes(bytes) }
-    return RandomAccessFile(file, "r").use { inspectM4a(it) }
+    return RandomAccessFile(file, "r").use { inspectM4a(it, forImport) }
   }
 
   private fun movie(vararg tracks: ByteArray, duration: Int = 1024) =

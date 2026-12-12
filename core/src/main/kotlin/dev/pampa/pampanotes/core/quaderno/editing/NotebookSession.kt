@@ -40,7 +40,7 @@ class NotebookSession(
   private val undo = ArrayDeque<Snapshot>()
   private val redo = ArrayDeque<Snapshot>()
   private val pendingFiles = mutableMapOf<String, File>()
-  private val pendingCaptureCleanup = mutableMapOf<String, () -> Unit>()
+  private val pendingCleanup = mutableMapOf<String, () -> Unit>()
   private val retained = initial.assets().associateByTo(linkedMapOf()) { it.sha256 }
   private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var lastGroup: String? = null
@@ -89,12 +89,22 @@ class NotebookSession(
     return page
   }
 
-  @Synchronized fun addImage(pageId: String, image: PageImage, source: File): Boolean {
-    val page = current.value.page
-    if (finished || page.id != pageId) return false
+  @Synchronized fun endTypingGroup() {
+    lastGroup = null
+  }
+
+  @Synchronized fun addImage(
+    pageId: String,
+    image: PageImage,
+    source: File,
+    onSaved: () -> Unit = {},
+  ): Boolean {
+    if (finished) return false
+    val page = current.value.document.pages.firstOrNull { it.id == pageId } ?: return false
     pendingFiles[image.asset.sha256] = source
+    pendingCleanup[image.id] = onSaved
     retained[image.asset.sha256] = image.asset
-    edit(page.copy(images = page.images + image))
+    editFrom(page, page.copy(images = page.images + image))
     return true
   }
 
@@ -132,7 +142,7 @@ class NotebookSession(
       pendingFiles[part.asset.sha256] = requireNotNull(file)
       retained[part.asset.sha256] = part.asset
     }
-    pendingCaptureCleanup[partId] = onSaved
+    pendingCleanup[partId] = onSaved
     lastGroup = null
     apply(Snapshot(completed, current.index))
     return true
@@ -323,8 +333,8 @@ class NotebookSession(
     }
     finished = true
     writer.cancel()
-    pendingCaptureCleanup.values.forEach { runCatching { it() } }
-    pendingCaptureCleanup.clear()
+    pendingCleanup.values.forEach { runCatching { it() } }
+    pendingCleanup.clear()
     return true
   }
 
@@ -343,7 +353,7 @@ class NotebookSession(
     writer.launch {
       while (true) {
         val attempt = synchronized(this@NotebookSession) {
-          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCaptureCleanup.toMap())
+          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCleanup.toMap())
         }
         val (number, document, files, committed) = attempt
         try {
@@ -351,7 +361,7 @@ class NotebookSession(
           for (cleanup in committed.values) runCatching { cleanup() }
           synchronized(this@NotebookSession) {
             unconfirmed = null
-            committed.forEach { (id, cleanup) -> pendingCaptureCleanup.remove(id, cleanup) }
+            committed.forEach { (id, cleanup) -> pendingCleanup.remove(id, cleanup) }
             files.forEach { (digest, source) -> pendingFiles.remove(digest, source) }
             val latest = current.value
             val caughtUp = number == changes

@@ -55,18 +55,22 @@
   <string name="qlibrary_retry">Riprova</string>
   <plurals name="qlibrary_trash_question">
     <item quantity="one">Spostare %1$d nota nel cestino? Potrai ripristinarla.</item>
+    <item quantity="many">Spostare %1$d note nel cestino? Potrai ripristinarle.</item>
     <item quantity="other">Spostare %1$d note nel cestino? Potrai ripristinarle.</item>
   </plurals>
   <plurals name="qlibrary_items">
     <item quantity="one">%1$d elemento</item>
+    <item quantity="many">%1$d elementi</item>
     <item quantity="other">%1$d elementi</item>
   </plurals>
   <plurals name="qlibrary_selected">
     <item quantity="one">%1$d nota selezionata</item>
+    <item quantity="many">%1$d note selezionate</item>
     <item quantity="other">%1$d note selezionate</item>
   </plurals>
   <plurals name="qlibrary_unreadable">
     <item quantity="one">Non è stato possibile leggere %1$d nota.</item>
+    <item quantity="many">Non è stato possibile leggere %1$d note.</item>
     <item quantity="other">Non è stato possibile leggere %1$d note.</item>
   </plurals>
 </resources>

@@ -18,8 +18,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.core.quaderno.model.NotePage
-import dev.pampa.pampanotes.core.quaderno.model.newId
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
@@ -81,35 +79,5 @@ internal fun FormattingDock(
       FluidCapsuleAction(FluidIcons.Undo, stringResource(R.string.qtools_undo), undo, enabled = canUndo, grip = grip)
       FluidCapsuleAction(FluidIcons.Redo, stringResource(R.string.qtools_redo), redo, enabled = canRedo, grip = grip)
     }
-  }
-}
-
-@Composable
-internal fun SelectionDock(
-  page: NotePage,
-  selected: Set<String>,
-  onChange: (NotePage) -> Unit,
-  dismiss: () -> Unit,
-  modifier: Modifier,
-) {
-  FluidFloatingCapsule(
-    modifier = modifier, label = stringResource(R.string.qn_selection),
-    placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
-  ) {
-    FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_duplicate), {
-      val shift = page.width / 60
-      val strokes = page.strokes.filter { it.id in selected }.map {
-        it.copy(id = newId(), points = it.points.translated(shift, shift), audio = null)
-      }
-      val images = page.images.filter { it.id in selected && !it.locked }.map {
-        it.copy(id = newId(), left = it.left + shift, top = it.top + shift)
-      }
-      onChange(page.copy(strokes = page.strokes + strokes, images = page.images + images))
-    })
-    FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
-      onChange(page.copy(strokes = page.strokes.filterNot { it.id in selected },
-        images = page.images.filterNot { it.id in selected && !it.locked }))
-    }, destructive = true)
-    FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
   }
 }

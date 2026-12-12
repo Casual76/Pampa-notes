@@ -158,7 +158,12 @@ data class NotePage(
 )
 
 @Serializable
-data class RecordingPart(val id: String = newId(), val asset: Asset, val durationMs: Long)
+data class RecordingPart(
+  val id: String = newId(),
+  val asset: Asset,
+  val durationMs: Long,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val needsReview: Boolean = false,
+)
 
 @Serializable
 data class VoiceSpan(val start: Int, val end: Int, val partId: String, val label: String)
@@ -189,7 +194,9 @@ data class Recording(
   @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: Long? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val manuallySelected: Boolean = false,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val deferred: List<DeferredVersion> = emptyList(),
-)
+) {
+  val canTranscribe get() = parts.isNotEmpty() && parts.none { it.needsReview }
+}
 
 data class NotebookDocument(
   val info: NoteInfo = NoteInfo(),
@@ -311,6 +318,8 @@ data class NotebookDocument(
     const val MAX_PAGES = 10_000
     const val MAX_STROKES = 500_000
     const val MAX_POINTS = 8_000_000
+    internal val editablePoints get() = minOf(MAX_POINTS.toLong(), Runtime.getRuntime().maxMemory() / 128).toInt()
+    internal val editableStrokes get() = minOf(MAX_STROKES.toLong(), Runtime.getRuntime().maxMemory() / 2048).toInt()
     const val MAX_ASSET = 64L * 1024 * 1024 * 1024
     private val ID = Regex("[a-zA-Z0-9_-]{1,128}")
     private val DIGEST = Regex("[0-9a-f]{64}")

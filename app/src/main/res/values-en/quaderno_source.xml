@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_samsung_known">You already imported this Samsung file. Check your library or trash. Use Duplicate to create another copy.</string>
+  <string name="qn_import_portable">Import from Pampa Notes</string>
+  <string name="qn_import_voice">Import recording</string>
+  <string name="qn_voice_intro">Add “%1$s” to a new note. The source file stays where it is.</string>
+  <string name="qn_voice_unsupported">For recordings, use a PCM WAV or AAC-LC M4A with one audio track.</string>
+</resources>

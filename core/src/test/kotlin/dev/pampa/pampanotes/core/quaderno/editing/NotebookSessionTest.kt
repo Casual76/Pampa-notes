@@ -285,4 +285,79 @@ class NotebookSessionTest {
     assertEquals("last", store.load(original.info.id).info.title)
     assertEquals(1, store.list().size)
   }
+
+  @Test fun pastingAndCuttingAreNeverGroupedWithThePreviousOrNextWord() = runBlocking {
+    val store = NotebookStore(folder.newFolder())
+    val initial = store.save(NotebookDocument())
+    val session = NotebookSession(initial, store::save)
+    fun update(value: String) {
+      val page = session.state.value.page
+      session.edit(page.copy(text = PageText(value)), 100)
+    }
+    update("abc")
+    session.endTypingGroup()
+    update("abcde")
+    session.endTypingGroup()
+    update("abcdef")
+    session.undo()
+    assertEquals("abcde", session.state.value.page.text.value)
+    session.undo()
+    assertEquals("abc", session.state.value.page.text.value)
+    session.redo()
+    session.redo()
+    assertTrue(session.flush())
+    assertEquals("abcdef", store.load(initial.info.id).pages.single().text.value)
+  }
+
+  @Test fun retryAfterDiskFailureReleasesOnlyTheImageAlreadySaved() = runBlocking {
+    val store = NotebookStore(folder.newFolder())
+    val initial = store.save(NotebookDocument())
+    var write = false
+    val session = NotebookSession(initial) { doc, assets ->
+      if (!write) throw IOException("Storage unavailable")
+      store.save(doc, assets)
+    }
+    val raw = folder.newFile().also { it.writeText("synthetic image payload") }
+    val image = PageImage(asset = Asset(dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive.sha256(raw),
+      raw.length(), "image/png"), left = 1f, top = 2f, width = 8f, height = 9f)
+    var calls = 0
+    assertTrue(session.addImage(initial.pages.single().id, image, raw) {
+      calls++
+      raw.delete()
+    })
+    assertFalse(session.flush())
+    assertTrue(raw.isFile)
+    write = true
+    session.retry()
+    assertTrue(session.flush())
+    assertEquals(1, calls)
+    assertFalse(raw.exists())
+    session.undo()
+    session.redo()
+    assertTrue(session.flush())
+    assertEquals(1, calls)
+    store.verifyAsset(initial.info.id, image.asset)
+  }
+
+  @Test fun acceptingAnImageSurvivesNavigationWhileTheProviderIsStillReading() = runBlocking {
+    val store = NotebookStore(folder.newFolder())
+    val note = store.save(NotebookDocument(pages = listOf(NotePage(), NotePage()), paginated = true))
+    val session = NotebookSession(note, store::save)
+    val first = note.pages.first()
+    val second = note.pages.last()
+    val raw = folder.newFile().also { it.writeText("a") }
+    val asset = Asset(dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive.sha256(raw), raw.length(), "image/png")
+    val image = PageImage(asset = asset, left = 0f, top = 1f, width = 32f, height = 28f)
+    session.showPage(1)
+    session.edit(second.copy(text = PageText("word")))
+    assertTrue(session.addImage(first.id, image, raw))
+    assertTrue(session.flush())
+    assertEquals(1, session.state.value.index)
+    assertEquals(PageText("word"), session.state.value.page.text)
+    assertEquals(listOf(image), store.load(note.info.id).pages.first().images)
+    session.undo()
+    assertEquals(1, session.state.value.index)
+    assertTrue(session.state.value.document.pages.first().images.isEmpty())
+    assertTrue(session.flush())
+  }
 }
