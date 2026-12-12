@@ -1,0 +1,82 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <!-- D55 · Cassetto e biblioteca -->
+  <string name="qnav_drawer">Biblioteca</string>
+  <string name="qnav_open_drawer">Apri cartelle e viste</string>
+  <string name="qnav_all">Tutte le note</string>
+  <string name="qnav_all_empty_detail">Qui trovi le note di tutte le cartelle, dall’ultima aperta.</string>
+  <string name="qnav_recordings">Registrazioni</string>
+  <string name="qnav_recordings_empty">Nessuna registrazione senza appunti</string>
+  <string name="qnav_recordings_empty_detail">Qui compaiono le registrazioni importate o fatte senza scrivere niente. Quelle con appunti restano nelle loro note.</string>
+  <string name="qnav_settings">Impostazioni</string>
+  <string name="qnav_import">Importa</string>
+  <string name="qnav_delete_folder">Elimina cartella</string>
+  <!-- D55 · Tipi di documento -->
+  <string name="qnav_type_documents">Documenti</string>
+  <string name="qnav_type_sheets">Fogli</string>
+  <string name="qnav_type_slides">Presentazioni</string>
+  <string name="qnav_type_soon">Non ancora disponibili</string>
+  <string name="qnav_type_soon_detail">Questo tipo di documento arriverà più avanti. Le cartelle sono le stesse dei documenti.</string>
+  <!-- N3 · Cestino -->
+  <string name="qnav_trash_rule">Le note restano nel cestino 30 giorni, poi si eliminano da sole.</string>
+  <string name="qnav_empty_trash">Svuota cestino</string>
+  <string name="qnav_empty_trash_title">Svuotare il cestino?</string>
+  <string name="qnav_purge">Elimina definitivamente</string>
+  <string name="qnav_deleted_folders">Cartelle eliminate</string>
+  <string name="qnav_restore_folder_title">Ripristinare «%1$s»?</string>
+  <string name="qnav_restore_folder_detail">Tornano anche le sottocartelle e le note eliminate insieme a lei.</string>
+  <string name="qnav_delete_folder_title">Eliminare «%1$s»?</string>
+  <string name="qnav_folder_deleted">Cartella «%1$s» nel cestino</string>
+  <string name="qnav_notes_trashed">Spostate nel cestino</string>
+  <string name="qnav_trash_left_today">Si elimina oggi</string>
+  <plurals name="qnav_trash_left">
+    <item quantity="one">Ancora %1$d giorno</item>
+    <item quantity="many">Ancora %1$d giorni</item>
+    <item quantity="other">Ancora %1$d giorni</item>
+  </plurals>
+  <plurals name="qnav_delete_folder_notes">
+    <item quantity="one">%1$d nota va nel cestino.</item>
+    <item quantity="many">%1$d note vanno nel cestino.</item>
+    <item quantity="other">%1$d note vanno nel cestino.</item>
+  </plurals>
+  <plurals name="qnav_delete_folder_subfolders">
+    <item quantity="one">Con lei %1$d sottocartella.</item>
+    <item quantity="many">Con lei %1$d sottocartelle.</item>
+    <item quantity="other">Con lei %1$d sottocartelle.</item>
+  </plurals>
+  <string name="qnav_delete_folder_rule">Restano 30 giorni e si possono ripristinare.</string>
+  <plurals name="qnav_purge_detail">
+    <item quantity="one">%1$d nota si elimina per sempre. Non si può annullare.</item>
+    <item quantity="many">%1$d note si eliminano per sempre. Non si può annullare.</item>
+    <item quantity="other">%1$d note si eliminano per sempre. Non si può annullare.</item>
+  </plurals>
+  <plurals name="qnav_purge_failed">
+    <item quantity="one">Non ho potuto eliminare %1$d nota.</item>
+    <item quantity="many">Non ho potuto eliminare %1$d note.</item>
+    <item quantity="other">Non ho potuto eliminare %1$d note.</item>
+  </plurals>
+  <!-- Le note recenti dalla nota -->
+  <string name="qnav_switch">Altre note recenti</string>
+  <string name="qnav_switch_empty">Nessun’altra nota aperta di recente.</string>
+  <!-- Impostazioni -->
+  <string name="qnav_settings_library">Biblioteca</string>
+  <string name="qnav_settings_trash">Cestino</string>
+  <string name="qnav_settings_trash_detail">Le note eliminate restano 30 giorni, poi si eliminano da sole.</string>
+  <string name="qnav_settings_preview">Anteprima</string>
+  <string name="qnav_settings_types">Fogli e presentazioni</string>
+  <string name="qnav_settings_types_detail">Mostra in basso la scelta del tipo di documento. Per ora fogli e presentazioni sono vuoti.</string>
+  <string name="qnav_settings_about">Informazioni</string>
+  <string name="qnav_settings_version">Versione</string>
+  <plurals name="qnav_purge_notes">
+    <item quantity="one">%1$d nota si elimina per sempre.</item>
+    <item quantity="many">%1$d note si eliminano per sempre.</item>
+    <item quantity="other">%1$d note si eliminano per sempre.</item>
+  </plurals>
+  <plurals name="qnav_purge_folders">
+    <item quantity="one">Se ne va anche %1$d cartella eliminata.</item>
+    <item quantity="many">Se ne vanno anche %1$d cartelle eliminate.</item>
+    <item quantity="other">Se ne vanno anche %1$d cartelle eliminate.</item>
+  </plurals>
+  <string name="qnav_purge_final">Non si può annullare.</string>
+  <string name="qnav_unreadable_folder">Alcune note non si leggono adesso: la cartella resta dov’è finché non tornano leggibili.</string>
+  <string name="qnav_unreadable_trash">Alcune note non si leggono adesso: le cartelle eliminate restano nel cestino finché non tornano leggibili.</string>
+</resources>

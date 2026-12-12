@@ -72,6 +72,7 @@ internal fun NotebookEditor(
   onAria: (AriaFocus) -> Unit,
   ariaVisible: Boolean,
   onTranscribe: (() -> Unit)?,
+  onSwitch: (() -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -354,7 +355,8 @@ internal fun NotebookEditor(
         }
       },
       voice = voiceAction, toggleReading = ::toggleReading, fullScreen = ::toggleFullScreen,
-      menu = { finish(); menu = it })
+      menu = { finish(); menu = it },
+      switch = onSwitch?.let { open -> { finish(); open() } })
     if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
       Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
         verticalAlignment = Alignment.CenterVertically) {

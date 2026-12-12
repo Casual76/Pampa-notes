@@ -63,8 +63,8 @@
 | D53 | La scrittura a mano non si cerca: nessun indice della grafia, come per la conversione in testo (D06). | N5 |
 | D54 | Ogni nota si può bloccare con l'impronta (o il PIN): anteprima nascosta in biblioteca, ricerca, miniature e Aria. Va definito prima della ricerca di N5 e tenuto conto in sincronizzazione. | N3, N5, Q9, Q10 |
 | D55 | **Navigazione: proposta A** ([le tre proposte](NAVIGAZIONE.md)). Cassetto ☰ e biblioteca come Samsung Notes; sul tablet in orizzontale il cassetto diventa una barra laterale fissa; la nota sempre a tutto schermo (D50). La **pillola in basso serve solo a passare fra Documenti, Fogli e Presentazioni**. Dentro una cartella le note sono **in ordine di creazione**; una sezione **«Tutte le note»** le ordina per **ultima apertura**. Le recenti (⇄ dalla nota) sono una piccola aggiunta, non una parte portante. | N3, N4 |
-| D56 | Le note fatte solo di una registrazione stanno in «Registrazioni» e anche nella cartella dove sono state importate, ma **non** in «Tutte le note». | N3, N4 |
-| D57 | Nella biblioteca il tasto di Aria resta accanto al ☰, nello stesso gruppo. | N4 |
+| D56 | Una nota che è solo una registrazione (nessun appunto) compare in **«Registrazioni»** e nella cartella in cui è stata importata, ma **non** in «Tutte le note». | N3, N4 |
+| D57 | Nella biblioteca **Aria resta accanto al ☰**, nello stesso vetro; con la barra laterale del tablet in orizzontale torna a destra. | N4 |
 
 ## Scelte affidate al progetto
 

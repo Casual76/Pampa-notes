@@ -61,6 +61,20 @@ internal fun librarySelectionToolbar(
   val pin = chosen.any { !it.pinned }
   val favorite = stringResource(if (pin) R.string.qlibrary_pin else R.string.qlibrary_unpin)
   var confirming by rememberSaveable { mutableStateOf(false) }
+  val purge = stringResource(R.string.qnav_purge)
+  if (onManage != null && inTrash) {
+    FluidConfirmationDialog(
+      visible = confirming && count > 0,
+      onDismissRequest = { confirming = false },
+      title = pluralStringResource(R.plurals.qnav_purge_detail, count, count),
+      cancelLabel = labels.done,
+      actions = listOf(FluidAlertAction(
+        label = purge,
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = { onManage(LibraryAction.Purge) },
+      )),
+    )
+  }
   if (onManage != null && !inTrash) {
     FluidConfirmationDialog(
       visible = confirming && count > 0,
@@ -85,6 +99,8 @@ internal fun librarySelectionToolbar(
       if (inTrash && onManage != null) {
         button("restore", FluidIcons.RestoreFromTrash, restore, caption = restore,
           enabled = count > 0, onClick = { onManage(LibraryAction.Restore) })
+        button("purge", FluidIcons.DeleteForever, purge, caption = purge, role = FluidButtonRole.Destructive,
+          placement = FluidToolbarPlacement.BottomBar, enabled = count > 0, onClick = { confirming = true })
       } else if (!inTrash) {
         if (onAria != null) {
           button("aria", FluidIcons.AutoAwesome, aria, caption = aria, enabled = count > 0, onClick = onAria)

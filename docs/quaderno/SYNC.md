@@ -94,6 +94,15 @@ Oggi [PersonalScope](../../core/src/main/kotlin/dev/pampa/pampanotes/core/repo/P
 
 L'unità è l'operazione su un oggetto con base nota. Una scelta di conflitto crea una revisione verificabile; «tieni entrambe» conserva tutte le dipendenze e rimappa le identità dove occorre. Una decisione remota non entra come ultimo gesto di annulla sul tablet. Non serve imporre subito un algoritmo di collaborazione simultanea fra persone diverse.
 
+### Cestino, eliminazione definitiva e lapidi
+
+La variante di oggi è senza rete: il cestino delle cartelle e le eliminazioni definitive sono solo di questo dispositivo, e la replica non li trasporta ancora. Quello che serve per collegarli senza resurrezioni è già scritto:
+
+- **Lapidi.** `NotebookStore.purge` scrive prima una riga durevole in `purged.jsonl`, accanto agli archivi (`PurgedNote`: identificativo, revisione, momento), e solo dopo toglie il file. `NotebookStore.purged()` le rilegge; una riga rovinata si salta. Quando la replica arriverà, una lapide va propagata come eliminazione confermata di **quella** revisione: una revisione più nuova arrivata da un altro dispositivo (la nota ripristinata e cambiata là) non si cancella, si mostra come conflitto. Il file oggi cresce senza compattazione (tetto 8 MiB).
+- **Cartelle nel cestino.** `LibraryFolder.trashedAt` vive in `quaderno_library.json`, che non è sincronizzato. Va portato nel contratto delle cartelle insieme alla classificazione, con la stessa regola: la protezione più restrittiva vince finché il conflitto non è risolto.
+- **Trenta giorni.** Si contano sul tempo del cestino di ogni dispositivo (`TrashClock`): avanza al massimo di tre giorni fra due letture del catalogo, non torna mai indietro, e un elemento comincia a contare quando quel dispositivo lo vede nel cestino. Una nota arrivata già nel cestino con un momento vecchio non scade al primo avvio; un orologio spostato avanti di un mese non svuota il cestino.
+- **Compatibilità dell'albero.** Da questa versione `LibrarySerializer` ignora i campi che non conosce. Le versioni precedenti leggono in modo rigido: un albero con una cartella nel cestino le fa ripartire con le cartelle non classificate (note nascoste, nessuna perdita). Tornare a una versione precedente dopo aver eliminato una cartella non è supportato.
+
 ## 6. Il computer di casa, opzionale
 
 L'archivio [di oggi](../../companion/archive.py#L113) è un punto di partenza per i byte, **non una copia completa del quaderno**. Il nuovo backup facoltativo conserva generazioni recuperabili di note, struttura della raccolta, tratti, testo, stili, fonti, audio e cronologie private. Non usa la copia ripulita di «Salva come». Deduplicare i byte fra generazioni. Un'app senza companion deve superare da sola le prove ordinarie di sync.
