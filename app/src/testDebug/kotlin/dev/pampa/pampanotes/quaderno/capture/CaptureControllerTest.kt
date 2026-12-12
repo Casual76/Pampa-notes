@@ -2,6 +2,12 @@ package dev.pampa.pampanotes.quaderno.capture
 
 import dev.antigravity.fluidengine.audio.FluidMicrophoneFailure
 import dev.antigravity.fluidengine.audio.FluidPcmSource
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.WaveDrafts
+import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -216,5 +222,57 @@ class CaptureControllerTest {
     assertEquals(684L, target.length())
     assertEquals(640, ByteBuffer.wrap(target.readBytes()).order(ByteOrder.LITTLE_ENDIAN).getInt(40))
     assertEquals(listOf(target), drafts.listFiles()!!.toList())
+  }
+
+  @Test fun sampleClockMatchesWordsAndInkOnBothSidesOfAPauseAfterReopening() = runBlocking {
+    val full = System.getenv("PAMPA_QUADERNO_STRESS") == "1"
+    val count = if (full) 180_000 else 100
+    val markers = listOf(1, count / 2, count - 1)
+    val quiet = ShortArray(320)
+    val points = mutableListOf<Long>()
+    val sample = ShortArray(320) { if (it == 0) 12_345 else 0 }
+    free = 2L shl 30
+    assertTrue(start())
+    var sent = 0
+    for (marker in markers + count) {
+      repeat(marker - sent) { mic.send(if (sent in markers) sample else quiet); sent++ }
+      withTimeout(60_000L) { while (controller.elapsedMs() != marker * 20L) delay(2) }
+      if (marker in markers) points.add(controller.elapsedMs())
+      if (marker == count / 2) {
+        session.pause()
+        assertEquals(marker * 20L, await(MicPhase.PAUSED).durationMs)
+        delay(100)
+        assertEquals(marker * 20L, controller.elapsedMs())
+        session.resume()
+        await(MicPhase.RECORDING)
+      }
+    }
+    session.finish()
+    assertEquals(count * 20L, await(MicPhase.STOPPED).durationMs)
+    val restored = requireNotNull(WaveDrafts(drafts).inspect(part))
+    assertEquals(count * 20L, restored.durationMs)
+    assertEquals(44L + count * 640L, target.length())
+    val times = points.map { AudioAnchor(part, it) }
+    val page = NotePage(text = PageText("abc", anchors = times.mapIndexed { i, at -> TextAnchor(i, i + 1, at) }),
+      strokes = times.mapIndexed { i, at ->
+        PenStroke(points = InkPoints.Builder().apply { add(100f + i * 30f, 450f, 0) }.build(), audio = at)
+      })
+    val document = NotebookDocument(pages = listOf(page),
+      draft = CaptureDraft(partId = part, bookmarks = times.map { Bookmark(label = "Cue", audio = it) })).attachCapture(restored)
+    val library = folder.newFolder()
+    val note = NotebookStore(library).save(document, mapOf(restored.asset.sha256 to target))
+    val reopened = NotebookStore(library).load(note.info.id)
+    assertEquals(times, reopened.recordings.single().bookmarks.map { it.audio })
+    val index = ListeningIndex(reopened)
+    java.io.RandomAccessFile(target, "r").use { wav ->
+      times.forEachIndexed { i, at ->
+        assertEquals(at, index.hit(page.id, 100f + i * 30f, 450f, 1f).single())
+        assertEquals(at, index.hit(page.id, 50f, 50f, 1f, i).single())
+        assertEquals(at, index.at(part, at.startMs)?.anchor)
+        wav.seek(44L + 32L * at.startMs)
+        assertEquals(12_345, java.lang.Short.reverseBytes(wav.readShort()).toInt())
+      }
+    }
+    if (full) println("PCM blocks=$count bytes=" + target.length() + " anchors=" + points)
   }
 }

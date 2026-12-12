@@ -148,6 +148,10 @@ android {
       includeAndroidResources = true
       all { test ->
         test.maxHeapSize = '1024m'
+        def stress = providers.environmentVariable("PAMPA_QUADERNO_STRESS").getOrElse("0") == "1"
+        test.inputs.property("quadernoStress", stress)
+        test.outputs.upToDateWhen { !stress }
+        test.outputs.doNotCacheIf("Exercise a full recording") { stress }
       }
     }
   }

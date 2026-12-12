@@ -27,7 +27,6 @@
   <string name="qn_delete">Delete selection</string>
   <string name="qn_duplicate">Duplicate selection</string>
   <string name="qn_clear_selection">Deselect</string>
-  <string name="qn_selection">Selection</string>
   <string name="qn_crop">Crop</string>
   <string name="qn_restore">Restore original</string>
   <string name="qn_rotate">Rotate</string>

@@ -311,7 +311,6 @@ internal fun NotebookEditor(
                 sheet.onImage = { image = it }
                 sheet.onIncomingPhoto = onIncomingPhoto
                 sheet.editor.endTypingGroup = session::endTypingGroup
-                sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
@@ -319,6 +318,7 @@ internal fun NotebookEditor(
                 sheet.recordingTime = { session.recordingTime() }
               } },
               update = { sheet ->
+                sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, state.save == SaveState.SAVED) }

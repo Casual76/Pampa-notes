@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.booleanResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -90,6 +91,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
   val context = LocalContext.current
+  val resources = LocalResources.current
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
   var allowed by rememberSaveable { mutableStateOf(false) }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -147,7 +149,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
             image.launch(arrayOf("image/*"))
           },
           onIncomingPhoto = model::receivePhoto,
-          onNotice = { model.message = context.getString(it) },
+          onNotice = { model.message = resources.getString(it) },
           onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
           onPrint = model::preparePrint,
           onAria = model::ariaFromPage,
