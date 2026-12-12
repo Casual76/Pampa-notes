@@ -10,6 +10,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.ConfirmedBatch
 import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.core.quaderno.transcription.Media
 import dev.pampa.pampanotes.core.quaderno.transcription.Origin
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionQueue
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOrder
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionSource
@@ -40,7 +41,7 @@ internal fun NotebookDocument.orderReferences() = copy(
 
 /** One instance per active library. All operations run under its publication lock. */
 class NotebookTranscriptions internal constructor(
-  private val ledger: TranscriptionLedger,
+  internal val ledger: TranscriptionLedger,
   private val preferences: () -> TranscriptionPreferences,
   private val authorized: (NoteInfo) -> Boolean,
   private val beforeConfirm: () -> Unit,
@@ -53,6 +54,7 @@ class NotebookTranscriptions internal constructor(
 
   private var startup = true
   private var outstanding = false
+  private var resultNote: String? = null
 
   internal fun library(root: File) = File(root, "profile-" + ledger.scope)
 
@@ -67,14 +69,16 @@ class NotebookTranscriptions internal constructor(
     return TranscriptionOrder(ledger.owner, newId(), origin, policy.paired, policy.pc, policy.local, consent)
   }
 
-  private fun source(note: NotebookDocument, recording: Recording): TranscriptionSource {
+  internal fun permits(info: NoteInfo) = info.trashedAt == null && authorized(info)
+
+  internal fun source(note: NotebookDocument, recording: Recording): TranscriptionSource {
     val waiting = recording.parts.any { it.asset.sha256 in note.missingMedia }
-    return TranscriptionSource(note, recording.id, note.info.trashedAt == null && authorized(note.info),
+    return TranscriptionSource(note, recording.id, permits(note.info),
       media = if (waiting) Media.MISSING else Media.READY)
   }
 
   internal fun recover(load: (String) -> Pair<NotebookDocument, String?>?) {
-    if (!startup && !outstanding) return
+    if (!startup && !outstanding && resultNote == null) return
     var last: Pair<NotebookDocument, String?>? = null
     fun lookup(id: String, recordingId: String): TranscriptionSource? {
       if (last?.first?.info?.id != id) last = load(id)
@@ -83,7 +87,8 @@ class NotebookTranscriptions internal constructor(
       return source(current, recording)
     }
     fun proof(note: NotebookDocument): String? = last?.takeIf { it.first === note }?.second
-    if (startup) ledger.recover(::proof, ::lookup) else ledger.recoverPending(::proof, ::lookup)
+    ledger.recoverStore(::proof, ::lookup, startup, resultNote)
+    resultNote = null
     outstanding = false
     startup = false
   }
@@ -140,6 +145,24 @@ class NotebookTranscriptions internal constructor(
       beforeConfirm()
       ledger.confirmPublished(marker, sources(notes))
       outstanding = false
+    } catch (failure: Exception) {
+      throw UnconfirmedPublication(failure)
+    }
+  }
+
+  internal fun rememberResult(noteId: String) {
+    resultNote = noteId
+  }
+
+  internal fun confirmResult(id: String, old: TranscriptionQueue, next: TranscriptionQueue) {
+    rememberResult(id)
+    try {
+      beforeConfirm()
+      ledger.update { current ->
+        if (current != old) throw ConcurrentModificationException()
+        next
+      }
+      resultNote = null
     } catch (failure: Exception) {
       throw UnconfirmedPublication(failure)
     }

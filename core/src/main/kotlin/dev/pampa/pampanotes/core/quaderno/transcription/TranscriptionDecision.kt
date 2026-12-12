@@ -37,6 +37,9 @@ fun TranscriptionQueue.next(
 ): Decision {
   val current = jobs[requestKey] ?: return Decision(this, Action.CANCELLED)
   if (conditions.owner != owner || conditions.migrating) return Decision(this, Action.DEFER)
+  if (conditions.pc == PcAvailability.REVOKED && current.pc == Phase.QUEUED) {
+    return revokeUnsentPc(requestKey).next(requestKey, source, conditions)
+  }
   if (current.finished) return Decision(this, if (current.cancelled) Action.CANCELLED else Action.DONE)
   if (current.pending.order.owner != owner || !current.matches(source)) {
     return Decision(cancel(setOf(requestKey)), Action.CANCELLED)
@@ -57,7 +60,7 @@ private fun TranscriptionQueue.decide(job: TranscriptionJob, media: Media, condi
       return Decision(this, Action.DEFER)
     }
     val phase = if (action == Action.RECONCILE) Phase.CHECKING else Phase.RUNNING
-    val started = job.withPhase(pass, phase).copy(attempt = job.attempt + 1)
+    val started = job.withPhase(pass, phase).copy(attempt = job.attempt + 1, readInput = action != Action.RECONCILE)
     return Decision(replace(started).copy(openRequested = false), action, started.ticket(pass))
   }
 
@@ -107,6 +110,9 @@ fun TranscriptionQueue.complete(
 ): TranscriptionResult {
   val active = active(ticket) ?: return TranscriptionResult(this)
   if (conditions.owner != owner || conditions.migrating) return TranscriptionResult(this)
+  if (conditions.pc == PcAvailability.REVOKED && active.pc == Phase.QUEUED) {
+    return revokeUnsentPc(ticket.requestKey).complete(ticket, source, conditions, version)
+  }
   if (!active.matches(source) || ticket.pass == Pass.PC && conditions.pc == PcAvailability.REVOKED) {
     return TranscriptionResult(cancel(setOf(ticket.requestKey)))
   }

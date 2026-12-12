@@ -138,6 +138,31 @@ internal fun RecordingVersion.fingerprint() = fingerprint("quaderno.version.v1")
   }
 }
 
+// A PN publishes either an order (a random batch id) or one result. These
+// markers are private. Copied and replicated notes cannot acknowledge work.
+internal const val RESULT_PREFIX = "tr_"
+
+internal fun Ticket.publication(noteId: String, revision: Long, version: RecordingVersion) =
+  RESULT_PREFIX + fingerprint("quaderno.transcription.publication.v1") {
+    field(owner.accountId)
+    field(owner.deviceId)
+    field(noteId)
+    field(revision.toString())
+    field(key)
+    field(attempt.toString())
+    field(version.fingerprint())
+  }
+
+internal fun TranscriptionJob.reconcilePublication(source: TranscriptionSource, marker: String?): TranscriptionJob {
+  if (marker == null || !marker.startsWith(RESULT_PREFIX)) return withReceipts(source)
+  // A result is always appended, even when a manual version remains current.
+  val last = source.recording?.versions?.lastOrNull() ?: return this
+  val pass = Pass.entries.singleOrNull { phase(it).active || phase(it) == Phase.UNCERTAIN } ?: return this
+  val ticket = ticket(pass)
+  if (marker != ticket.publication(source.document.info.id, source.document.revision, last)) return this
+  return withReceipts(source.copy(validResults = mapOf(ticket.key to last.id)))
+}
+
 private fun fingerprint(domain: String, write: MessageDigest.() -> Unit): String {
   val digest = MessageDigest.getInstance("SHA-256")
   digest.field(domain)

@@ -60,6 +60,8 @@ class TranscriptionLedger internal constructor(directory: File, internal val own
 
   fun read(): TranscriptionQueue = file.read().queue
 
+  internal fun running(ticket: Ticket, expected: TranscriptionJob) = file.running(ticket, expected)
+
   internal fun requestExisting(
     order: TranscriptionOrder,
     sources: List<TranscriptionSource>,
@@ -119,28 +121,35 @@ class TranscriptionLedger internal constructor(directory: File, internal val own
     lookup: (noteId: String, recordingId: String) -> TranscriptionSource?,
   ): TranscriptionQueue = reconcile(publication, lookup)
 
-  internal fun recoverPending(
+  internal fun recoverStore(
     publication: (NotebookDocument) -> String?,
     lookup: (String, String) -> TranscriptionSource?,
-  ): TranscriptionQueue = reconcile(publication, lookup, interrupted = false)
+    startup: Boolean,
+    resultNote: String?,
+  ): TranscriptionQueue = reconcile(publication, lookup, startup, resultNote, results = true)
 
   private fun reconcile(
     publication: ((NotebookDocument) -> String?)?,
     lookup: (String, String) -> TranscriptionSource?,
     interrupted: Boolean = true,
+    resultNote: String? = null,
+    results: Boolean = false,
   ): TranscriptionQueue {
     // Store callbacks may take document locks. Never call them under the ledger lock.
     val snapshot = file.read()
-    val jobs = if (!interrupted) snapshot.queue.jobs else snapshot.queue.jobs.mapValues { (_, job) ->
-      if (job.finished) return@mapValues job
+    val jobs = snapshot.queue.jobs.mapValues { (_, job) ->
+      if (job.finished || !interrupted && job.pending.noteId != resultNote) return@mapValues job
       val source = lookup(job.pending.noteId, job.pending.recordingId)
       if (source == null || source.document.info.trashedAt != null || !job.matches(source)) {
         job.mapPhases { if (it.terminal) it else Phase.CANCELLED }
       } else {
-        job.withReceipts(source)
+        if (results && (job.local.active || job.pc.active)) {
+          job.reconcilePublication(source, publication?.invoke(source.document))
+        } else job.withReceipts(source)
       }
     }
-    var queue = if (interrupted) snapshot.queue.copy(jobs = jobs).recoverInterrupted() else snapshot.queue
+    var queue = snapshot.queue.copy(jobs = jobs, openRequested = snapshot.queue.openRequested && jobs.values.any { !it.finished })
+    if (interrupted) queue = queue.recoverInterrupted()
     if (publication != null) {
       for (batch in snapshot.batches) queue = queue.confirmBatch(batch, publication, lookup) ?: queue
     }

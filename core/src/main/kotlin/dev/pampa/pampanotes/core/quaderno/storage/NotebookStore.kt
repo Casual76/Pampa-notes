@@ -8,7 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.aria.ContextBudget
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
 import dev.pampa.pampanotes.core.quaderno.aria.onlyObjects
 import dev.pampa.pampanotes.core.quaderno.model.*
-import dev.pampa.pampanotes.core.quaderno.transcription.ConfirmedBatch
+import dev.pampa.pampanotes.core.quaderno.transcription.*
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -269,6 +269,63 @@ class NotebookStore internal constructor(
     }
   }
 
+  /** The document lock precedes the publication lock just as for editor writes.
+   * A decoder is never called from inside either lock. */
+  internal fun <T> onTranscription(
+    key: String, owner: TranscriptionOwner, deferred: T, cancelled: T, full: Boolean,
+    scheduling: Boolean = false, pcRevoked: Boolean = false,
+    block: (TranscriptionWork) -> T,
+  ): T {
+    val work = transcriptions ?: return deferred
+    if (owner != work.ledger.owner) return deferred
+    val id = synchronized(monitor) {
+      if (!resumePublications()) return deferred
+      work.ledger.read().jobs[key]?.pending?.noteId ?: return cancelled
+    }
+    return DocumentLocks.hold(directory, listOf(id)) {
+      synchronized(monitor) {
+        if (!resumePublications()) return@synchronized deferred
+        val queue = if (pcRevoked) work.ledger.update { it.revokeUnsentPc(key) } else work.ledger.read()
+        val job = queue.jobs[key] ?: return@synchronized cancelled
+        if (job.pending.noteId != id) return@synchronized deferred
+        fun revoke(): T {
+          work.ledger.update { it.cancel(setOf(key)) }
+          return cancelled
+        }
+        val file = source(id)
+        if (Files.notExists(file.toPath())) return@synchronized revoke()
+        var capturing = false
+        val note = ZipFile(file).use { zip ->
+          val (info, _) = NotebookArchive.privateIndex(zip) { capturing = true }
+          if (info.id != id || !work.permits(info)) return@synchronized revoke()
+          if (capturing && !scheduling) return@synchronized deferred
+          if (full) NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+          else NotebookArchive.orderSummary(zip, id, scheduling, work::permits)
+        }
+        val recording = note.recordings.singleOrNull { it.id == job.pending.recordingId }
+          ?: return@synchronized revoke()
+        val input = work.source(note, recording)
+        if (!job.finished && !job.matches(input)) return@synchronized revoke()
+        block(TranscriptionWork(job, input, work, queue, capturing) { candidate, marker, check ->
+          try {
+            saveLocked(candidate, emptyMap(), allowed = check, result = marker)
+          } catch (uncertain: UnconfirmedPublication) {
+            work.rememberResult(id)
+            throw uncertain
+          }
+        })
+      }
+    }
+  }
+
+  fun reportTranscription(ticket: Ticket, outcome: Outcome) = synchronized(monitor) {
+    val work = transcriptions ?: return@synchronized
+    if (ticket.owner != work.ledger.owner) return@synchronized
+    check(resumePublications()) { "Transcription queue could not be recovered" }
+    work.ledger.update { it.report(ticket, outcome) }
+    Unit
+  }
+
   fun requestTranscription(ids: List<String>): ConfirmedBatch = synchronized(monitor) {
     val work = checkNotNull(transcriptions) { "No authorized transcription service" }
     check(resumePublications()) { "Transcription queue could not be recovered" }
@@ -307,7 +364,7 @@ class NotebookStore internal constructor(
     return ids.map { id ->
       checkCancelled()
       val snapshot = synchronized(monitor) { ZipFile(source(id)) }
-      val note = snapshot.use { NotebookArchive.orderSummary(it, id, allowed) }
+      val note = snapshot.use { NotebookArchive.orderSummary(it, id, allowed = allowed) }
       recordings += note.recordings.size
       parts += note.recordings.sumOf { it.parts.size.toLong() }
       versions += note.recordings.sumOf { it.versions.size.toLong() }
@@ -334,6 +391,23 @@ class NotebookStore internal constructor(
   fun copyAsset(id: String, asset: Asset, output: OutputStream) = readAsset(id, asset, output)
 
   fun verifyAsset(id: String, asset: Asset) = readAsset(id, asset, null)
+
+  internal fun <T> readTranscriptionPart(input: TranscriptionPart, consume: (InputStream) -> T): T =
+    pinRevision(input.id, input.revision).use { pin ->
+      fun check() = pin.deliver { input.check() }
+      check()
+      val snapshot = synchronized(monitor) { ZipFile(source(input.id)) }
+      snapshot.use { zip ->
+        // Verify before the first byte can leave the private note. The second pass
+        // uses the same open ZIP. No second large audio file is staged on disk.
+        NotebookArchive.copyAsset(zip, input.asset, null, ::check)
+        check()
+        val entry = requireNotNull(zip.getEntry(NotebookArchive.blob(input.asset.sha256)))
+        zip.getInputStream(entry).use { stream ->
+          GuardedAudio(stream, ::check).use(consume)
+        }
+      }
+    }
 
   /** One open ZIP pins the old bytes through both append and atomic replacement. */
   internal fun copyLinkedAsset(
@@ -431,7 +505,7 @@ class NotebookStore internal constructor(
 
   private fun saveLocked(
     document: NotebookDocument, assets: Map<String, File>, arrival: String? = null,
-    allowed: (NoteInfo) -> Boolean = { true },
+    allowed: (NoteInfo) -> Boolean = { true }, result: String? = null,
   ): NotebookDocument =
     synchronized(monitor) {
       val transcriptionReady = resumePublications()
@@ -446,6 +520,7 @@ class NotebookStore internal constructor(
       } else null
       if (current != null && current.first.id != document.info.id) throw StaleRevision()
       if (arrival != null && hadDraft) throw StaleRevision()
+      if (result != null) require(transcriptionReady && !hadDraft && document.draft == null && current != null)
       fun checkAccess() {
         if (!allowed(document.info) || current != null && !allowed(current.first))
           throw SecurityException("Replica unavailable")
@@ -459,18 +534,27 @@ class NotebookStore internal constructor(
         }
         throw StaleRevision()
       }
-      val marker = if (transcriptions != null && hadDraft && next.draft == null) {
+      val marker = result ?: if (transcriptions != null && hadDraft && next.draft == null) {
         check(transcriptionReady) { "Transcription queue unavailable" }
         load(document.info.id).draft?.let { transcriptions.completedRecording(next, it) }
       } else null
-      val plan = NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, lastBlocks, marker,
-        received = arrival ?: lastReceipt)
+      fun planWith(boundaries: Map<String, NotebookArchive.Block>) =
+        NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, boundaries, marker,
+          received = arrival ?: lastReceipt)
+      val plan = try {
+        planWith(lastBlocks)
+      } catch (limit: NotebookArchive.MetadataCapacity) {
+        // Old ink boundaries can require more digests than a fresh plan, for
+        // instance after retaining only one stroke per block. Repack once.
+        if (lastBlocks.isEmpty()) throw limit
+        planWith(emptyMap())
+      }
       val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
       checkAccess()
       DocumentLocks.changing(directory, next.info.id)
       publish(target, next, plan, keep, ::checkAccess) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
       lastBlocks = plan.blocks
-      if (marker != null) transcriptions!!.confirm(marker, listOf(next))
+      if (marker != null && result == null) transcriptions!!.confirm(marker, listOf(next))
       next
     }
 
@@ -751,9 +835,16 @@ class NotebookStore internal constructor(
         val snapshot = source(id)
         if (!snapshot.exists()) return@recover null
         ZipFile(snapshot).use { zip ->
-          val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
-          require(note.info.id == id)
-          note.orderReferences() to NotebookArchive.publicationMarker(zip)
+          val info = NotebookArchive.privateIndex(zip).first
+          require(info.id == id)
+          if (!work.permits(info)) return@recover null
+          val marker = NotebookArchive.publicationMarker(zip)
+          // Only a result marker needs the actual text for the one-way comparison.
+          val checked = if (marker?.startsWith(RESULT_PREFIX) == true) {
+            val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            note.copy(pages = listOf(NotePage()), originals = emptyList())
+          } else NotebookArchive.orderSummary(zip, id, includeWhileRecording = true, work::permits)
+          checked to marker
         }
       }
       return true

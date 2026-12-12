@@ -33,6 +33,20 @@ internal class TranscriptionLedgerFile(
   fun read(): TranscriptionLedgerState =
     if (Files.notExists(target, NOFOLLOW_LINKS)) TranscriptionLedgerState(TranscriptionQueue(owner)) else load(target)
 
+  /** One worker process owns a library. A read of the next audio buffer must
+   * see a completed cancellation, without decoding the ledger on each read. */
+  fun running(ticket: Ticket, expected: TranscriptionJob): () -> Boolean {
+    var checked: Any? = null
+    return {
+      if (checked === generation) true else synchronized(monitor) {
+        val running = expected.readInput && expected.phase(ticket.pass) == Phase.RUNNING &&
+          read().queue.active(ticket) == expected
+        if (running) checked = generation
+        running
+      }
+    }
+  }
+
   fun change(transform: (TranscriptionLedgerState) -> TranscriptionLedgerState): TranscriptionLedgerState =
     synchronized(monitor) {
       Files.createDirectories(root)
@@ -47,7 +61,12 @@ internal class TranscriptionLedgerFile(
               previous == null || previous.pending != job.pending || previous.finished && !job.finished
             }
             if (newRequests || changed.batches.isNotEmpty()) verifyCapacity(changed)
-            save(changed)
+            try {
+              save(changed)
+            } finally {
+              // Directory synchronization can fail after the new file is installed.
+              generation = Any()
+            }
           }
           changed
         }
@@ -61,7 +80,8 @@ internal class TranscriptionLedgerFile(
     }
     val maximum = projected.mapValues { (_, job) ->
       if (job.finished) job else job.copy(
-        pc = Phase.UNCERTAIN, local = Phase.UNCERTAIN, attempt = Long.MAX_VALUE,
+        pc = Phase.UNCERTAIN, local = Phase.UNCERTAIN, attempt = Long.MAX_VALUE, readInput = true,
+        localAttempt = Long.MAX_VALUE, pcAttempt = Long.MAX_VALUE,
         automaticLocal = "a".repeat(64), localVersion = "v".repeat(128), pcVersion = "v".repeat(128),
       )
     }
@@ -139,6 +159,7 @@ internal class TranscriptionLedgerFile(
 
   companion object {
     val monitor = Any()
+    @Volatile private var generation = Any()
     val json = Json { encodeDefaults = true }
     const val MAX_BYTES = 8 * 1024 * 1024
     const val DIGEST_BYTES = 32

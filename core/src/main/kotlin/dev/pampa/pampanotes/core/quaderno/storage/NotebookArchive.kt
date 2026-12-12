@@ -76,12 +76,13 @@ object NotebookArchive {
   )
 
   internal data class Block(val digest: String, val size: Int, val strokes: List<PenStroke>)
-  internal class ReplicaCapacity : IllegalArgumentException("Replica index too large")
+  internal open class MetadataCapacity : IllegalArgumentException("Notebook metadata limit")
+  internal class ReplicaCapacity : MetadataCapacity()
 
   /** Count UTF-8 bytes before ever materializing a large string of repeated
    * speaker names. Leave room for an existing private receipt and the next
    * revision even though neither is part of the editable document. */
-  internal fun checkCorrection(note: NotebookDocument) {
+  internal fun checkCorrection(note: NotebookDocument, publication: String? = null) {
     val budget = object : OutputStream() {
       var left = MAX_METADATA
       override fun write(b: Int) { require(--left >= 0) }
@@ -92,7 +93,7 @@ object NotebookArchive {
     }
     json.encodeToStream(note.recordings, budget)
     val next = note.copy(revision = Math.addExact(note.revision, 1L), info = note.info.copy(updatedAt = Long.MAX_VALUE))
-    Plan(listOf(next), Profile.PRIVATE, received = "0".repeat(64))
+    Plan(listOf(next), Profile.PRIVATE, publication = publication, received = "0".repeat(64))
   }
 
   internal class Plan(
@@ -190,7 +191,7 @@ object NotebookArchive {
         metadata += content.size + record.size
         if (replica && metadata > maxMetadata) throw ReplicaCapacity()
         if (received != null && metadata > MAX_METADATA) throw ReplicaCapacity()
-        require(metadata <= MAX_METADATA) { "Notebook metadata limit" }
+        if (metadata > MAX_METADATA) throw MetadataCapacity()
       }
       require(payloads.keys.none { it in media || it in absent })
       if ((replica || received != null) && records.size + payloads.size + media.size + 1 > PampaNoteContainer.MAX_ENTRIES)
@@ -451,11 +452,13 @@ object NotebookArchive {
 
   /** One note at a time. Never load ink blocks, audio bytes, or the text of earlier
    * transcripts into the review. The JSON blob containing them must still be verified. */
-  internal fun orderSummary(zip: ZipFile, id: String, allowed: (NoteInfo) -> Boolean): NotebookDocument {
+  internal fun orderSummary(
+    zip: ZipFile, id: String, includeWhileRecording: Boolean = false, allowed: (NoteInfo) -> Boolean,
+  ): NotebookDocument {
     header(zip, Profile.PRIVATE)
     val record = index(zip, 0)
     if (record.info.id != id || record.info.trashedAt != null || !allowed(record.info)) throw SecurityException()
-    if (record.activePart != null) throw ChangedTranscriptionReview()
+    if (record.activePart != null && !includeWhileRecording) throw ChangedTranscriptionReview()
     val payload = verified(zip, record.content, MAX_METADATA.toLong()) {}
     val refs = textReader.decodeFromString<VoiceRefs>(PampaNoteContainer.utf8(payload))
     val entries = refs.voiceBlock?.let { digest ->
@@ -651,10 +654,10 @@ object NotebookArchive {
     return documents
   }
 
-  internal fun copyAsset(zip: ZipFile, asset: Asset, output: OutputStream?) {
+  internal fun copyAsset(zip: ZipFile, asset: Asset, output: OutputStream?, check: () -> Unit = {}) {
     val entry = requireNotNull(zip.getEntry(blob(asset.sha256)))
     zip.getInputStream(entry).use { stream ->
-      PampaBundleArchive.verify(stream, asset.bytes, asset.sha256, {}, output, entry.crc)
+      PampaBundleArchive.verify(stream, asset.bytes, asset.sha256, check, output, entry.crc)
     }
   }
 

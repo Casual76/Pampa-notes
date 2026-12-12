@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package dev.pampa.pampanotes.core.quaderno.transcription
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 
 enum class Phase {
@@ -31,9 +34,12 @@ data class TranscriptionJob internal constructor(
   val localMode: LocalMode = if (pending.order.wantsLocal) pending.order.local else LocalMode.OFF,
   val localVersion: String? = null,
   val pcVersion: String? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val localAttempt: Long? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val pcAttempt: Long? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val readInput: Boolean = false,
 ) {
   val finished get() = pc.terminal && local.terminal
-  val cancelled get() = pc == Phase.CANCELLED || local == Phase.CANCELLED
+  val cancelled get() = finished && (pc == Phase.CANCELLED || pc == Phase.SKIPPED && local == Phase.CANCELLED)
   val failed get() = pc == Phase.FAILED || local == Phase.FAILED
 
   internal fun phase(pass: Pass) = if (pass == Pass.PC) pc else local
@@ -42,6 +48,11 @@ data class TranscriptionJob internal constructor(
     if (pass == Pass.PC) copy(pc = phase) else copy(local = phase)
 
   internal fun ticket(pass: Pass) = Ticket(pending.order.owner, pending.requestKey, pass, pending.key(pass), attempt)
+
+  internal fun acknowledged(ticket: Ticket): Boolean {
+    val number = if (ticket.pass == Pass.PC) pcAttempt else localAttempt
+    return number != null && ticket == ticket(ticket.pass).copy(attempt = number)
+  }
 
   internal fun matches(source: TranscriptionSource) =
     pending.matches(source) && (local != Phase.DONE || source.recording?.currentVersion != null)
@@ -61,9 +72,9 @@ data class TranscriptionJob internal constructor(
   }
 
   internal fun completed(pass: Pass, version: String) = when (pass) {
-    Pass.PC -> copy(pc = Phase.DONE, pcVersion = version,
-      local = if (local == Phase.DONE) local else Phase.SKIPPED)
-    Pass.LOCAL -> copy(local = Phase.DONE, localVersion = version)
+    Pass.PC -> copy(pc = Phase.DONE, pcVersion = version, pcAttempt = attempt, readInput = false,
+      local = if (local.terminal) local else Phase.SKIPPED)
+    Pass.LOCAL -> copy(local = Phase.DONE, localVersion = version, localAttempt = attempt, readInput = false)
   }
 
   internal fun stillPresent(source: TranscriptionSource, pass: Pass): Boolean {
@@ -165,6 +176,11 @@ data class TranscriptionQueue(
   fun cancelPc(requestKeys: Set<String>) = change(requestKeys) { job ->
     if (job.pc.terminal) job else job.copy(pc = Phase.CANCELLED)
   }
+
+  // An unstarted improvement must not survive unpairing while the local
+  // pass runs. Already dispatched work still needs reconciliation.
+  internal fun revokeUnsentPc(key: String) = if (jobs[key]?.pc == Phase.QUEUED)
+    cancelPc(setOf(key)) else this
 
   fun retryErrors(requestKeys: Set<String>) = change(requestKeys) { job ->
     job.mapPhases { if (it == Phase.FAILED) Phase.QUEUED else it }
