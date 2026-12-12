@@ -420,4 +420,45 @@ class NotebookSheetTest {
     connect().commitText("onda!", 1)
     assertEquals("onda! lunga", sheet.page.text.value)
   }
+
+  @Test fun returningToThePenDismissesTheKeyboardEvenWhenComposeHasAlreadyClearedFocus() {
+    val typing = NotebookTools(selected = EditorTool.TEXT)
+    sheet.bind(sheet.page, typing, false, false)
+    val ime = requireNotNull(sheet.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java))
+    val visibility = org.robolectric.Shadows.shadowOf(ime)
+    ime.showSoftInput(sheet.editor, 0)
+    assertTrue(visibility.isSoftInputVisible)
+    sheet.editor.finishEditing()
+    sheet.editor.clearFocus()
+    assertFalse(sheet.editor.hasFocus())
+    sheet.bind(sheet.page, NotebookTools(), false, false)
+    assertFalse(visibility.isSoftInputVisible)
+    // An ordinary pen redraw must not dismiss the keyboard opened by another field.
+    ime.showSoftInput(sheet.editor, 0)
+    sheet.bind(sheet.page, NotebookTools(), true, false)
+    assertTrue(visibility.isSoftInputVisible)
+    ime.hideSoftInputFromWindow(sheet.windowToken, 0)
+  }
+
+  @Test fun leavingTypingCommitsTheComposingWordAndRejectsLateEditsUntilTypingResumes() {
+    val typing = NotebookTools(selected = EditorTool.TEXT)
+    sheet.bind(sheet.page, typing, false, false)
+    fun connection() = requireNotNull(sheet.editor.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    val old = connection()
+    old.setComposingText("onde", 1)
+    sheet.editor.finishEditing()
+    sheet.editor.clearFocus()
+    sheet.bind(sheet.page, NotebookTools(), false, false)
+    assertEquals("onde", sheet.page.text.value)
+    old.commitText("ritardo", 1)
+    old.deleteSurroundingText(1, 0)
+    assertEquals("onde", sheet.editor.text.toString())
+    assertEquals("onde", sheet.page.text.value)
+    sheet.bind(sheet.page, typing, false, false)
+    val fresh = connection()
+    old.commitText("X", 1)
+    fresh.commitText(" e lenti", 1)
+    assertEquals("onde e lenti", sheet.page.text.value)
+    fresh.closeConnection()
+  }
 }

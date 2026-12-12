@@ -256,13 +256,7 @@ class QuadernoFlowTest {
     assertEquals(ordered, saved.get<ArrayList<String>>("export"))
   }
 
-  @Test fun rapidHardwareInputKeepsTheEntireBodyAcrossAutosaves() {
-    launch()
-    create()
-    val note = requireNotNull(model.session)
-    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
-    rule.waitForIdle()
-    val expected = "Energia e lavoro\nE=mc2\nabcdefghijklmnopqrstuvwxyz0123456789"
+  private fun bodyEditor(): dev.pampa.pampanotes.quaderno.text.NotebookTextView {
     fun find(view: android.view.View): dev.pampa.pampanotes.quaderno.text.NotebookTextView? {
       if (view is dev.pampa.pampanotes.quaderno.text.NotebookTextView) return view
       if (view is android.view.ViewGroup) {
@@ -270,10 +264,49 @@ class QuadernoFlowTest {
       }
       return null
     }
+    val current = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+      .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single()
+    return requireNotNull(find(current.window.decorView))
+  }
+
+  @Test fun returnToPenEndsTypingBeforeTheToolChangeIsRendered() {
+    launch()
+    create()
+    val session = requireNotNull(model.session)
+    val keyboard = application.getString(R.string.qtools_keyboard)
+    rule.onNodeWithContentDescription(keyboard).performClick()
+    val pen = rule.onNodeWithContentDescription(application.getString(R.string.qn_use_pen))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick]
+    rule.runOnIdle {
+      val editor = bodyEditor()
+      val old = requireNotNull(editor.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+      assertTrue(old.setComposingText("Ottica", 1))
+      assertTrue(requireNotNull(pen.action).invoke())
+      // The old IME sends one last command before AndroidView receives the new tool.
+      old.commitText("X", 1)
+      assertEquals("Ottica", editor.text.toString())
+      old.closeConnection()
+    }
+    await()
+    rule.onNodeWithContentDescription(keyboard).performClick()
+    rule.runOnIdle {
+      val fresh = requireNotNull(bodyEditor().onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+      assertTrue(fresh.commitText(" geometrica", 1))
+      fresh.closeConnection()
+    }
+    await()
+    assertEquals("Ottica geometrica", model.store.load(session.noteId).pages.single().text.value)
+  }
+
+  @Test fun rapidHardwareInputKeepsTheEntireBodyAcrossAutosaves() {
+    launch()
+    create()
+    val note = requireNotNull(model.session)
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
+    rule.waitForIdle()
+    val expected = "Energia e lavoro\nE=mc2\nabcdefghijklmnopqrstuvwxyz0123456789"
     rule.runOnUiThread {
-      val current = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
-        .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single()
-      val text = requireNotNull(find(current.window.decorView))
+      val text = bodyEditor()
       expected.forEach { text.text.append(it) }
       text.finishEditing()
     }

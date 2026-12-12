@@ -184,6 +184,31 @@ class NotebookInputDeviceTest {
     }
   }
 
+  @Test fun returningToThePenKeepsTheLastWordAndRetiresOnlyTheOldKeyboard() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val keyboard = NotebookTools(selected = EditorTool.TEXT)
+      val sheet = view(NotePage(), keyboard)
+      fun connect() = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      val stale = connect()
+      assertTrue(stale.setComposingText("onde", 1))
+      sheet.editor.finishEditing()
+      sheet.editor.clearFocus()
+      sheet.bind(sheet.page, NotebookTools(), false, true)
+      stale.commitText("ritardo", 1)
+      stale.deleteSurroundingText(1, 0)
+      assertEquals("onde", sheet.page.text.value)
+      assertEquals("onde", sheet.editor.text.toString())
+      sheet.bind(sheet.page, keyboard, false, true)
+      val fresh = connect()
+      stale.commitText("X", 1)
+      stale.closeConnection()
+      assertTrue(fresh.commitText(" e lenti", 1))
+      fresh.closeConnection()
+      assertEquals("onde e lenti", sheet.page.text.value)
+    }
+  }
+
   @Test fun checklistUsesTheNativeParagraphDirectionOnEachLine() {
     assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
     onMain {

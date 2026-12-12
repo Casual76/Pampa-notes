@@ -92,6 +92,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val replaced = page.id != this.page.id || page.width != this.page.width
     val cursor = if (replaced) savedSelection?.copyOf() else null
     val switched = this.tools.selected != tools.selected
+    val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched) touch.reset()
     if (replaced) {
       transform = null
@@ -122,8 +123,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (tools.selected == EditorTool.TEXT) {
         if (replaced && editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
         editor.focusForTyping()
-      } else if (editor.hasFocus()) {
+      } else if (leavingText || editor.hasFocus()) {
+        // Compose may have cleared focus already, while Android still serves the old connection.
         editor.finishEditing()
+        editor.invalidatePageInput()
         editor.clearFocus()
         requestFocus()
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)

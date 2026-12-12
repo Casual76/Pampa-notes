@@ -130,6 +130,8 @@ internal fun NotebookEditor(
     if (tools.selected != next.selected) {
       finish()
       focus.clearFocus()
+      // AndroidView receives the tool on the next frame. Stop delayed edits at the tap itself.
+      if (tools.selected == EditorTool.TEXT) canvas?.editor?.invalidatePageInput()
     }
     tools = next
   }
