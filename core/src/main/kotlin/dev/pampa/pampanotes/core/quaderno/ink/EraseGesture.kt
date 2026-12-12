@@ -20,9 +20,9 @@ class EraseGesture(
 ) {
   private val pieces = IdentityHashMap<PenStroke, List<PenStroke>>()
   private val parents = HashMap<String, String>()
-  private val used by lazy {
-    base.strokes.mapTo(hashSetOf(base.id)) { it.id }.also { ids -> base.images.mapTo(ids) { it.id } }
-  }
+  /** Gli id già presi: quelli della pagina e dei frammenti nati in questo gesto (anche prima di un [rebase]). */
+  private var takenIds: HashSet<String>? = null
+  private val inherited = HashSet<String>()
   private var strokeCount = base.strokes.size
   private var pointCount = -1L
   private var last: SheetPoint? = null
@@ -72,10 +72,40 @@ class EraseGesture(
         } else touched = true
       }
       if (!touched || !admit(current, scratch)) continue
+      // Come in un colpo solo, l'id del tratto resta al primo pezzo rimasto anche se quello che lo portava è sparito.
+      if (scratch.isNotEmpty() && scratch.none { it.id == root.id }) {
+        parents.remove(scratch[0].id)
+        scratch[0] = scratch[0].copy(id = root.id)
+      }
       pieces[root] = scratch.toList()
       changed = true
     }
     return changed
+  }
+
+  /**
+   * La pagina è cambiata a metà gesto (una sincronizzazione): si riparte da [page] portando i pezzi dei tratti rimasti
+   * uguali (lo stesso oggetto, o lo stesso id con lo stesso contenuto), senza ripassare il percorso. Un tratto cambiato
+   * altrove resta intero: la gomma lo tocca solo dove passa da qui in poi.
+   */
+  fun rebase(page: NotePage): EraseGesture {
+    val next = EraseGesture(page, radius, highlighterOnly, wholeStroke, tapeOnly)
+    next.last = last
+    if (pieces.isEmpty()) return next
+    val byId = HashMap<String, PenStroke>(pieces.size * 2)
+    for (root in pieces.keys) byId[root.id] = root
+    var count = page.strokes.size
+    for (stroke in page.strokes) {
+      val old = if (pieces.containsKey(stroke)) stroke else byId[stroke.id]?.takeIf { it == stroke } ?: continue
+      val carried = pieces.getValue(old)
+      next.pieces[stroke] = carried
+      count += carried.size - 1
+      for (piece in carried) parents[piece.id]?.let { next.parents[piece.id] = it }
+    }
+    next.strokeCount = count
+    next.inherited.addAll(takenIds ?: emptySet())
+    next.inherited.addAll(parents.keys)
+    return next
   }
 
   /** I pezzi che adesso stanno al posto di un tratto di [base] (riconosciuto per identità): `null` se è intatto. */
@@ -93,7 +123,9 @@ class EraseGesture(
 
   /** I limiti del documento valgono come per la gomma applicata in un colpo solo: oltre, il passaggio non conta. */
   private fun admit(before: List<PenStroke>, after: List<PenStroke>): Boolean {
-    if (pointCount < 0) pointCount = base.strokes.sumOf { it.points.size.toLong() }
+    if (pointCount < 0) pointCount = base.strokes.sumOf { stroke ->
+      (pieces[stroke] ?: listOf(stroke)).sumOf { it.points.size.toLong() }
+    }
     val strokes = strokeCount - before.size + after.size
     val points = pointCount - before.sumOf { it.points.size.toLong() } + after.sumOf { it.points.size.toLong() }
     if (strokes > NotebookDocument.MAX_STROKES || points > NotebookDocument.MAX_POINTS) return false
@@ -102,8 +134,16 @@ class EraseGesture(
     return true
   }
 
+  private fun used(): HashSet<String> = takenIds ?: base.strokes.mapTo(hashSetOf(base.id)) { it.id }.also { ids ->
+    base.images.mapTo(ids) { it.id }
+    ids.addAll(inherited)
+    for (list in pieces.values) list.mapTo(ids) { it.id }
+    takenIds = ids
+  }
+
   /** Lo stesso nome deterministico di [InkEdits.erase], ricondotto al tratto di [base]. */
   private fun fragmentId(stroke: PenStroke, fingerprint: Int, start: Double): String {
+    val used = used()
     var index = 0
     while (true) {
       val key = "${base.id}/${stroke.id}/$fingerprint/$start/${index++}"

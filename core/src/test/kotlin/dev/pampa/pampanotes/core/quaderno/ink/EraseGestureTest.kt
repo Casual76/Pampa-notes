@@ -86,4 +86,40 @@ class EraseGestureTest {
     assertEquals(page.strokes, session.state.value.page.strokes)
     assertFalse(session.state.value.canUndo)
   }
+
+  // Revisione 9: se un passaggio dopo toglie tutto il pezzo che portava l'id, l'id passa al primo pezzo rimasto.
+  @Test fun theOriginalIdMovesToTheFirstRemainingPieceAsInASingleErase() {
+    val root = line("R", 0, audio = AudioAnchor("part", 4000, 5000))
+    val one = NotePage(strokes = listOf(root))
+    val gesture = EraseGesture(one, 3f, highlighterOnly = false, wholeStroke = false)
+    gesture.extend(listOf(SheetPoint(50.0, -20.0), SheetPoint(50.0, 20.0)))
+    gesture.extend(listOf(SheetPoint(-10.0, 20.0), SheetPoint(-10.0, 0.0), SheetPoint(44.0, 0.0)))
+    val live = gesture.result()
+    val once = InkEdits.erase(one, listOf(SheetPoint(50.0, -20.0), SheetPoint(50.0, 20.0), SheetPoint(-10.0, 20.0),
+      SheetPoint(-10.0, 0.0), SheetPoint(44.0, 0.0)), 3f, false, false)
+    assertEquals(once.strokes.map { it.points }, live.strokes.map { it.points })
+    assertEquals("R", live.strokes.first().id)
+    assertEquals(once.strokes.map { it.id }, live.strokes.map { it.id })
+    assertEquals(once.strokes.map { it.audio }, live.strokes.map { it.audio })
+  }
+
+  // Revisione 10: una pagina cambiata a metà gesto tiene quello che è già sparito, senza ripassare il percorso.
+  @Test fun rebasingOnAChangedPageCarriesWhatAlreadyDisappeared() {
+    val gesture = EraseGesture(page, 3f, highlighterOnly = false, wholeStroke = false)
+    gesture.extend(down(30))
+    val moved = bottom.copy(points = InkPoints.Builder().apply { for (i in 0..10) add(i * 10f, 60f, i * 100, 0.5f) }.build())
+    val arrived = line("arrived", 200)
+    val synced = page.copy(strokes = listOf(top, moved, marker, tape, arrived))
+    val rebased = gesture.rebase(synced)
+    assertSame(synced, rebased.base)
+    // Il tratto rimasto uguale resta tagliato; quello cambiato altrove e quello arrivato restano interi.
+    assertEquals(gesture.piecesOf(top), rebased.piecesOf(top))
+    assertNull(rebased.piecesOf(moved))
+    assertNull(rebased.piecesOf(arrived))
+    rebased.extend(listOf(SheetPoint(30.0, 140.0), SheetPoint(30.0, 250.0)))
+    val result = rebased.result()
+    assertTrue(result.strokes.any { it.id == "arrived" && it.points.size < arrived.points.size + 3 && it !== arrived })
+    assertEquals(moved, result.strokes.single { it.id == "bottom" })
+    assertTrue(result.strokes.count { it.id == "top" || (result.strokes as ErasedStrokes).parents[it.id] == "top" } == 2)
+  }
 }
