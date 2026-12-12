@@ -10,7 +10,7 @@ La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di svilup
 2. Scrivi un titolo. Dalla barra inferiore scegli la tastiera per scrivere dal margine. Inserisci un elenco, seleziona alcune parole e cambia stile. Usa Ctrl/Cmd+C, X e V per copiare, tagliare e incollare. Con Maiusc+V insieme a Ctrl o Cmd il testo adotta lo stile di destinazione. Prova **Trova nel testo** e le scorciatoie Ctrl/Cmd+F, Z, Maiusc+Z e Y. Tocca **Torna alla penna** mentre la tastiera suggerisce ancora l'ultima parola. Controlla che il foglio recuperi lo spazio occupato dalla tastiera e che, riaprendola, si possa continuare a scrivere nello stesso punto.
 3. Scegli la stilografica. Su uno schermo privo di stilo attiva **Disegna col dito** nelle impostazioni dello strumento. Con le impostazioni iniziali il dito sposta il foglio e il pizzico cambia lo zoom. La barra consente di aprire la ruota anche senza tasto laterale.
 4. Su un dispositivo compatibile, premi il tasto della penna e rilascialo sopra la carta per aprire o spostare la ruota. Se la punta tocca il foglio prima del rilascio, il gesto usa la gomma. Prova il filtro per il solo evidenziatore e il lazo. Tieni ferma la punta alla fine di una figura semplice.
-5. Seleziona **Opzioni della nota → Incolla immagine**. La foto resta fissa al centro della zona visibile. Trascinando un'immagine compatibile puoi indicare un'altra posizione. Tieni premuta la foto, ritagliala e disegna una freccia accanto. Seleziona entrambe col lazo, scegli **Ruota e ridimensiona** e conferma. Un solo Annulla riporta entrambi gli elementi alla posizione precedente. Aggiungi testo sopra la figura e controlla che la grafia rimanga ferma.
+5. Con la tastiera attiva metti il cursore fra due parole e incolla una foto. Scrivi una didascalia e traccia una freccia accanto. Aggiungi righe sopra la foto. La foto e la didascalia scendono, la freccia resta al suo posto. Tieni premuta la foto oppure apri **Opzioni della nota → Immagini sulla pagina** e scegli **Fissa sul foglio**. Aggiungi un'altra riga e verifica che la foto resti dov'è. Prova anche Annulla, il salvataggio e la riapertura di una copia PN.
 6. Passa alla vista scura e torna alla chiara. Controlla che il testo e l'inchiostro neri e bianchi cambino solo sullo schermo. Le foto e i PDF di fondo conservano la resa normale. Apri **Stampa** e verifica l'anteprima in chiaro.
 7. Torna nella biblioteca. Cambia la copertina, cerca una parola del corpo, chiudi l'app e riapri la stessa nota. La copertina non deve diventare una pagina.
 8. Seleziona più note e usa **Altro → Salva come**. Di serie si crea un file per nota. Per PDF e PN prova anche **Unisci** e modifica l'ordine. In un PN unito i documenti rimangono distinti. Riapri la copia. In Word verifica che una parola si possa ancora correggere.
@@ -23,9 +23,10 @@ La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto
 
 - In Home seleziona un mese per gestire le note in gruppo. **Altro → Recenti** attraversa le cartelle. Alla riapertura di una nota si ritrovano pagina, posizione e zoom. La memoria di lettura locale conserva fino a 48 posizioni.
 - Dall'elenco pagine scegli **Duplica questa pagina**. Seleziona un gruppo di tratti o foto col lazo per copiarlo o spostarlo su un'altra pagina. La destinazione si sceglie esplicitamente. La copia non riceve i tempi del gesto originale. Il comando Annulla comprende entrambi i fogli.
-- Da **Opzioni della nota → Nuova nota da PDF** scegli il file. La nuova nota nasce nella stessa cartella. Se intanto registri o hai continuato a scrivere, rimani sul foglio corrente.
+- Con la penna attiva, **Opzioni della nota → Incolla immagine** colloca la foto al centro della zona visibile. Una foto trascinata sul foglio resta nel punto di rilascio. Per spostare foto e freccia insieme usa il lazo. Una trasformazione manuale del gruppo fissa la foto. Il comando Annulla riporta entrambi gli elementi alla posizione precedente.
+- Da **Opzioni della nota → Nuova nota da PDF** scegli il file. L'app attende il salvataggio del foglio prima di aprire il selettore. La nuova nota nasce nella stessa cartella. Se intanto registri o hai continuato a scrivere, rimani sul foglio corrente. Se il lettore PDF non riesce ad avviarsi, **Riprova** riusa il file selezionato finché la richiesta è aperta.
 - Apri **Trova nel testo** e scegli **PDF**. Con **Mostra sul foglio** puoi raggiungere una corrispondenza. Il testo del PDF è consultabile, senza sostituzione. Usa **Consulta questa pagina PDF** per selezionarlo, copiarlo, sfogliare l'indice e seguire i rimandi interni disponibili. Un PDF composto solo da scansioni può non avere testo selezionabile. Un PN ripulito conserva lo sfondo rasterizzato e le annotazioni, senza il testo nascosto del PDF originale.
-- Toccando un tratto o una parola collegati alla voce ascolti anche i due secondi precedenti, entro i limiti della stessa parte. Nel pannello **Registrazioni** regola l'anticipo tra zero e dieci secondi. I segnalibri espliciti mantengono il proprio punto di partenza.
+- Toccando un tratto o una parola collegati alla voce ascolti anche i due secondi precedenti, entro i limiti della stessa parte. Nel pannello **Registrazioni** regola l'anticipo tra zero e dieci secondi. I segnalibri espliciti mantengono il proprio punto di partenza. Quando più passaggi sovrapposti ricadono nello stesso secondo della stessa parte, il menu mostra anche i millisecondi.
 
 ## Importazione
 
@@ -82,9 +83,9 @@ python3 -I engine/tools/allineamento-16kb.py app/build/outputs/apk/quaderno/app-
 
 Per una cartella diversa da quella definita da `ANDROID_HOME` si può passare `--build-tools` seguito dal percorso della versione installata. Il controllo si riferisce alla variante offline attuale. Se verrà aggiunto un canale di rete, le aspettative sui permessi andranno riviste insieme al protocollo.
 
-Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `0b29259`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
+Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `13a7f12`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
 
 | File | SHA-256 |
 |---|---|
-| `app-quaderno.apk` | `4e5dd17ea62195777397962192272b802c712f77af5baf70fbf524d6bbb9169e` |
-| `app-quaderno-androidTest.apk` | `4678c9bb4783d343d878e2922a3d54110d964867174018cb74a6a54f77cfc492` |
+| `app-quaderno.apk` | `17cf1265f9c6c4fb9023dfc66bd420ce2d80828a0836fb65c37474a38a391931` |
+| `app-quaderno-androidTest.apk` | `1274e98ed433f90f44bd41564db1fd579bc5ab1a712516b91fff55530a355812` |
