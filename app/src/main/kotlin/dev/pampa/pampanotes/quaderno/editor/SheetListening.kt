@@ -35,7 +35,7 @@ internal class SheetListening(private val sheet: NotebookSheet) {
     val lookup = index ?: return
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
-        if (event.isStylus(0) || sheet.tools.selected == EditorTool.TEXT || sheet.tools.drawWithFinger) {
+        if (!sheet.readingOnly && (event.isStylus(0) || sheet.tools.selected == EditorTool.TEXT || sheet.tools.drawWithFinger)) {
           tap = null
           onPan()
         } else tap = ScreenPoint(event.x.toDouble(), event.y.toDouble())

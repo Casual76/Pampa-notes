@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.graphics.Bitmap
+import android.view.inputmethod.EditorInfo
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import android.graphics.Canvas
 import android.graphics.Color
 import android.view.InputDevice
@@ -94,6 +96,36 @@ class NotebookWritingDeviceTest {
       draw(canvas)
       assertTrue((0 until pixels.height).all { pixels.getPixel(844, it) == Color.WHITE })
       assertSame(written, page)
+    }
+  }
+
+  @Test fun readingTurnsPenAndFingerIntoNavigationAndRejectsLateKeyboardCommands() {
+    onSheet(NotebookTools(selected = EditorTool.TEXT, drawWithFinger = true)) {
+      val input = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+      assertTrue(input.commitText("Risonanza", 1))
+      editor.finishEditing()
+      val original = page
+      readingOnly = true
+      bind(page, tools.copy(selected = EditorTool.PEN), false, false)
+      input.commitText("Sostituzione tardiva", 1)
+      input.closeConnection()
+      assertFalse(editor.focusForTyping())
+      assertNull(editor.onCreateInputConnection(EditorInfo()))
+      val oldZoom = transform!!.zoom
+      val y = visibleCenter().y
+      send(MotionEvent.ACTION_DOWN, 300, 540)
+      send(MotionEvent.ACTION_MOVE, 306, 340)
+      send(MotionEvent.ACTION_UP, 310, 340)
+      assertTrue(visibleCenter().y > y)
+      send(MotionEvent.ACTION_DOWN, 300, 540, finger = true)
+      send(MotionEvent.ACTION_UP, 300, 540, finger = true)
+      assertEquals(oldZoom, transform!!.zoom, 0.0)
+      assertSame(original, page)
+      assertTrue(page.strokes.isEmpty())
+      assertEquals("Risonanza", editor.text.toString())
+      readingOnly = false
+      bind(page, tools.copy(selected = EditorTool.TEXT), false, false)
+      assertNotNull(editor.onCreateInputConnection(EditorInfo()))
     }
   }
 }

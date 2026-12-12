@@ -153,7 +153,11 @@ internal fun ToolChoice(
   }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier)
   FluidCapsuleAction(
     icon = if (tool == EditorTool.PEN && (favorite ?: tools.pen).brush == Brush.FOUNTAIN) InkSymbols.fountain else tool.icon,
-    contentDescription = if (favorite != null && description != null) description else stringResource(tool.label),
+    contentDescription = when {
+      favorite != null && description != null -> description
+      tool == EditorTool.PEN && tools.selected == EditorTool.TEXT -> stringResource(R.string.qn_use_pen)
+      else -> stringResource(tool.label)
+    },
     modifier = if (preset != null) modifier.inkSample(preset, dark) else modifier,
     onClick = onClick,
     tint = if (chosen) scheme.onPrimaryContainer else LocalContentColor.current,

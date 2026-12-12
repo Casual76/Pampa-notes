@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_fullscreen">Schermo intero</string>
+  <string name="qn_fullscreen_leave">Esci da schermo intero</string>
+  <string name="qn_reading">Lettura</string>
+  <string name="qn_reading_leave">Torna a scrivere</string>
+  <string name="qn_insert">Inserisci</string>
+  <string name="qn_finger_off">Smetti di disegnare col dito</string>
+  <string name="qn_finger_on">Disegna col dito</string>
+</resources>

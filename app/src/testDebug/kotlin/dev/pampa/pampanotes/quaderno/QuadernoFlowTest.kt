@@ -812,7 +812,7 @@ class QuadernoFlowTest {
     await()
     rule.onNodeWithContentDescription(application.getString(R.string.qn_options)).performClick()
     rule.waitForIdle()
-    rule.onNodeWithText(application.getString(R.string.qn_print)).performClick()
+    rule.onNodeWithText(application.getString(R.string.qn_print)).performScrollTo().assertIsDisplayed().performClick()
     await()
     val preview = requireNotNull(model.printPreview)
     assertEquals(session.state.value.document, staged)

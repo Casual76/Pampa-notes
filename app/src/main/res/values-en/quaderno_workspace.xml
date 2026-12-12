@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_fullscreen">Full screen</string>
+  <string name="qn_fullscreen_leave">Exit full screen</string>
+  <string name="qn_reading">Reading mode</string>
+  <string name="qn_reading_leave">Resume editing</string>
+  <string name="qn_insert">Insert</string>
+  <string name="qn_finger_off">Stop drawing with a finger</string>
+  <string name="qn_finger_on">Draw with a finger</string>
+</resources>

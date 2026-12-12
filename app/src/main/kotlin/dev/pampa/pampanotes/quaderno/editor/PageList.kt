@@ -28,6 +28,7 @@ internal fun PageList(
   session: NotebookSession,
   visible: Boolean,
   onDuplicate: (() -> Unit)? = null,
+  readingOnly: Boolean = false,
   close: () -> Unit,
 ) {
   val pages = state.document.pages
@@ -38,7 +39,7 @@ internal fun PageList(
     val list = rememberLazyListState(initialFirstVisibleItemIndex = state.index)
     LaunchedEffect(state.index, pages.size) { list.scrollToItem(state.index) }
     FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+      if (!readingOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), {
           session.insertPage()
           close()

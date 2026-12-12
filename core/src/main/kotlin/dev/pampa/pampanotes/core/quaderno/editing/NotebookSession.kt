@@ -101,6 +101,12 @@ class NotebookSession private constructor(
     replace(note.copy(info = note.info.copy(title = title)), "title")
   }
 
+  @Synchronized fun favorite(pinned: Boolean) {
+    val note = current.value.document
+    if (finished || note.info.pinned == pinned) return
+    replace(note.copy(info = note.info.copy(pinned = pinned)), sameAssets = true)
+  }
+
   @Synchronized fun addTag(value: String): Boolean {
     if (finished || value.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return false
     val tag = value.trim()

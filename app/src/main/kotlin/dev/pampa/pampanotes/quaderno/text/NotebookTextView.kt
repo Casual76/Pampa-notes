@@ -156,7 +156,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   fun toggleChecked() = command(PageTextEditor::toggleChecked)
 
   fun focusForTyping(showKeyboard: Boolean = true): Boolean {
-    if (!requestFocus()) return false
+    if (!isEnabled || !requestFocus()) return false
     if (showKeyboard) post {
       if (isFocused) context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
     }
@@ -216,6 +216,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal fun invalidatePageInput() = clipboard.invalidatePageInput()
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+    if (!isEnabled) return null
     val input = super.onCreateInputConnection(outAttrs) ?: return null
     return clipboard.connection(outAttrs, input)
   }
@@ -326,6 +327,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   override fun onTextContextMenuItem(id: Int): Boolean {
+    if (!isEnabled) return false
     when {
       id == android.R.id.undo -> history(false)
       id == android.R.id.redo -> history(true)

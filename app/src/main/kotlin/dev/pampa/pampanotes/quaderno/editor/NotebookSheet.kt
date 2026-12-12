@@ -27,6 +27,29 @@ import kotlin.math.roundToInt
 
 internal class NotebookSheet(context: Context) : ViewGroup(context) {
   val editor = NotebookTextView(context)
+  var readingOnly = false
+    set(value) {
+      if (field == value) return
+      touch.reset()
+      readingMark.clear()
+      dragTarget = null
+      textTouch = false
+      originalTouch?.recycle()
+      originalTouch = null
+      if (value) {
+        editor.finishEditing()
+        editor.invalidatePageInput()
+        editor.clearFocus()
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+      }
+      field = value
+      editor.isEnabled = !value
+      editor.isFocusableInTouchMode = !value
+      editor.isFocusable = !value
+      editor.isCursorVisible = !value
+      if (value) requestFocus()
+      invalidate()
+    }
   var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
   var commitPage: ((NotePage, NotePage) -> NotePage?)? = null
@@ -39,6 +62,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   val study = TapeStudy(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
+  val readingMark = ReadingMatch(this)
   var recordingTime: () -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
   var missingMedia: Set<String> = emptySet()
@@ -86,6 +110,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.pivotY = 0f
     editor.recordingTime = { recordingTime() }
     editor.onIncomingPhoto = receive@{ photo ->
+      if (readingOnly) return@receive false
       if (tools.selected == EditorTool.TEXT || editor.isFocused) {
         val text = editor.pageText.value
         val offset = editor.selectionEnd
@@ -116,6 +141,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
+    if (replaced || switched || page.text != this.page.text) readingMark.clear()
     if (replaced || switched) {
       touch.reset()
       study.cancel()
@@ -172,7 +198,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   internal fun change(next: NotePage) {
-    if (next === page || next == page) return
+    if (readingOnly || next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
     editor.onSettled = null
@@ -189,6 +215,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   fun selectedObjects() = touch.selectionForReview()
 
   fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
+    if (readingOnly) return
     val placement = transform?.placeWheel(at, resources.displayMetrics.density * 116.0)
     if (placement != null) onWheel(placement)
   }
@@ -261,6 +288,13 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     if (editor.hasFocus() && (revealCursor || resized)) {
       editor.cursorRect()?.let { cursor ->
+        val old = transform
+        // Resizing for the dock or immersive mode must not drag a manually scrolled
+        // page back to a distant caret. New typing still always reveals the caret.
+        if (!revealCursor && old != null && (old.origin.y + cursor.bottom * old.scale < 0 ||
+            old.origin.y + cursor.top * old.scale > old.viewport.heightPx ||
+            old.origin.x + cursor.right * old.scale < 0 ||
+            old.origin.x + cursor.left * old.scale > old.viewport.widthPx)) return@let
         val padding = minOf(height / 6.0, width / 12.0)
         fun distance(start: Double, end: Double, size: Int) = when {
           end + padding > size -> size - padding - end
@@ -279,6 +313,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     display(next)
     listening.laidOut()
     pdfNavigation.laidOut()
+    readingMark.laidOut()
     removeCallbacks(grow)
     if (!paginated && editor.height > page.height && page.height < 10_000_000f) post(grow)
   }
@@ -288,6 +323,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
     paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
+    readingMark.draw(canvas, toScreen)
     canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
       (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
       writing.draw(canvas, view)
@@ -326,16 +362,17 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-    touch.generic(event) || super.dispatchGenericMotionEvent(event)
+    (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) onGestureStart()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) listening.cancelTap()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       pdfNavigation.clear()
+      readingMark.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
-      textTouch = tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
+      textTouch = !readingOnly && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
       originalTouch?.recycle()
       originalTouch = if (textTouch) MotionEvent.obtain(event) else null
       selectionStart = editor.selectionStart
@@ -380,6 +417,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (readingOnly) return super.dispatchKeyEvent(event)
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V &&
       !event.isAltPressed && (event.isCtrlPressed || event.isMetaPressed)) {
       if (event.repeatCount == 0 && !editor.pastePhoto()) editor.clipboardError()
@@ -391,6 +429,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   override fun dispatchDragEvent(event: DragEvent): Boolean {
+    if (readingOnly) return false
     if (event.action == DragEvent.ACTION_DRAG_STARTED) {
       dragTarget = page.id.takeIf { event.clipDescription?.hasMimeType(IncomingPhoto.MIME) == true }
     }

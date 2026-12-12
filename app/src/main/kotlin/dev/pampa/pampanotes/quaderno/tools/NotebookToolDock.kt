@@ -58,6 +58,8 @@ internal fun NotebookToolDock(
   modifier: Modifier = Modifier,
   study: TapeStudy? = null,
   clearPage: (() -> Unit)? = null,
+  stacked: Boolean = false,
+  onKeyboard: (() -> Unit)? = null,
 ) {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
@@ -66,8 +68,8 @@ internal fun NotebookToolDock(
   val recents = rememberFluidRecentColors()
   FluidFloatingCapsule(
     modifier = modifier,
-    placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
-    avoidKeyboard = true,
+    placement = if (stacked) FluidFloatingCapsulePlacement.Free else FluidFloatingCapsulePlacement.ReplacingTabBar,
+    avoidKeyboard = !stacked,
     label = stringResource(R.string.qtools_tools),
     trailing = {
       FluidCapsuleAction(
@@ -90,8 +92,9 @@ internal fun NotebookToolDock(
         for (tool in dockOrder) {
           ToolAnchor(tool, namespace) {
             ToolChoice(tool, tools, dark) {
-              if (tools.selected == tool) origin = tool
-              else onTools(tools.copy(selected = tool))
+              if (tools.selected != tool) onTools(tools.copy(selected = tool))
+              else if (tool == EditorTool.TEXT && onKeyboard != null) onKeyboard()
+              else origin = tool
             }
           }
         }

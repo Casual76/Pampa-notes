@@ -137,19 +137,20 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     latest = first
     downTime = event.eventTime
     current = sheet.tools
-    if (stylus) {
+    if (stylus && !sheet.readingOnly) {
       val effect = button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
       if (effect == StylusButton.Effect.TEMPORARY_ERASER || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
         current = current.copy(selected = EditorTool.ERASER)
       } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
       sheet.requestUnbufferedDispatch(event)
     }
-    panning = !stylus && (current.selected == EditorTool.TEXT ||
+    panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
       fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
     if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
       sheet.study.start(last!!, first, stylus)
     }
-    if (!sheet.study.pending && (panning || current.selected == EditorTool.PEN) && sheet.page.images.any { it.contains(first) }) {
+    if (!sheet.readingOnly && !sheet.study.pending && (panning || current.selected == EditorTool.PEN) &&
+      sheet.page.images.any { it.contains(first) }) {
       sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
     }
     if (panning) return
@@ -195,13 +196,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val target = event.screen(index)
     sheet.study.update(event, index)
     val previous = last ?: return
-    if (stylus) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
+    if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
     last = target
     if (panning) {
       if (target != previous && !sheet.study.pending) {
         sheet.removeCallbacks(inspect)
         val moved = view.panBy(target.x - previous.x, target.y - previous.y)
-        if (moved.origin == view.origin && target.y < previous.y && !sheet.paginated &&
+        if (!sheet.readingOnly && moved.origin == view.origin && target.y < previous.y && !sheet.paginated &&
           view.origin.y + view.sheetHeight * view.scale <= view.viewport.heightPx + 1) {
           val next = sheet.extendAt(view.sheetHeight)
           if (next != sheet.page) sheet.change(next)
@@ -297,7 +298,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun end(event: MotionEvent, index: Int) {
     val previous = sheet.page
-    if (stylus) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+    if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
     if (!suppressed && sheet.study.finish(event, index)) {
       stopGesture()
       return

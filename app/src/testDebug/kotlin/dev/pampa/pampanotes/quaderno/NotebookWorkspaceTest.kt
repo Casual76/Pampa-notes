@@ -1,0 +1,304 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Application
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class, qualifiers = "it-w1220dp-h780dp-land-mdpi")
+class NotebookWorkspaceTest {
+  @get:Rule val rule = createComposeRule()
+  private val context = ApplicationProvider.getApplicationContext<Application>()
+  private lateinit var model: QuadernoViewModel
+  private val session get() = checkNotNull(model.session)
+
+  private fun ready() {
+    rule.waitUntil(20_000L) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    rule.waitForIdle()
+    assertNull(model.message)
+  }
+
+  private fun open(big: Boolean = false, transcript: Boolean = false) {
+    rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
+    rule.setContent {
+      CompositionLocalProvider(
+        LocalDensity provides Density(1f, if (big) 2f else 1f),
+        LocalLayoutDirection provides if (big) LayoutDirection.Rtl else LayoutDirection.Ltr,
+      ) { QuadernoApp(model) }
+    }
+    ready()
+    if (transcript) {
+      val v = RecordingVersion(text = "Luce verde", model = "Locale")
+      val rec = Recording(title = "Esempio", parts = emptyList(), versions = listOf(v), currentVersion = v.id)
+      val source = model.store.save(NotebookDocument(recordings = listOf(rec)))
+      rule.runOnIdle { model.open(source.info.id) }
+    } else rule.runOnIdle { model.create(NoteInfo.ROOT, Paper.PLAIN) }
+    ready()
+  }
+
+  private fun sheet(): NotebookSheet {
+    fun find(view: View): NotebookSheet? {
+      if (view is NotebookSheet) return view
+      if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+      return null
+    }
+    return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance()
+      .getActivitiesInStage(Stage.RESUMED).single().window.decorView))
+  }
+
+  private fun button(label: Int) = rule.onNodeWithContentDescription(context.getString(label))
+  private fun row(label: Int) = rule.onNodeWithText(context.getString(label))
+  private fun action(label: Int) = button(label).performScrollTo().assertIsDisplayed().performClick()
+
+  @Test fun formattingSitsBelowTheSameToolsAndSupportsDirectListsAndIndentation() {
+    open()
+    val pen = button(R.string.qtools_pen).assertIsDisplayed().getUnclippedBoundsInRoot()
+    action(R.string.qtools_keyboard)
+    val tool = button(R.string.qn_use_pen).assertIsDisplayed().getUnclippedBoundsInRoot()
+    val format = button(R.string.qn_bold).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("$tool / $format", tool.bottom <= format.top)
+    assertEquals(pen.left.value, tool.left.value, 1f)
+    button(R.string.qtools_highlighter).assertIsDisplayed()
+    rule.onAllNodesWithContentDescription(context.getString(R.string.qtools_undo)).assertCountEquals(1)
+    rule.runOnIdle { sheet().editor.text.append("Laboratorio") }
+    action(R.string.qtype_checklist)
+    action(R.string.qtype_increase)
+    rule.runOnIdle {
+      val paragraph = session.state.value.page.text.paragraphs.single().style
+      assertEquals(ParagraphList.CHECKLIST, paragraph.list)
+      assertEquals(1, paragraph.indent)
+    }
+    action(R.string.qtype_numbers)
+    action(R.string.qtype_decrease)
+    action(R.string.qtype_bullets)
+    action(R.string.qtools_highlighter)
+    button(R.string.qn_bold).assertDoesNotExist()
+    rule.runOnIdle {
+      val text = session.state.value.page.text
+      assertEquals("Laboratorio", text.value)
+      assertEquals(ParagraphList.BULLET, text.paragraphs.single().style.list)
+      assertEquals(0, text.paragraphs.single().style.indent)
+      assertEquals(EditorTool.HIGHLIGHTER, sheet().tools.selected)
+    }
+  }
+
+  @Test fun fullScreenKeepsKeyboardSelectionToolsAndTheVoiceAction() {
+    open()
+    action(R.string.qtools_keyboard)
+    rule.runOnIdle {
+      val editor = sheet().editor
+      editor.text.append("Colori complementari")
+      editor.setSelection(0, 6)
+      sheet().restore(SheetPoint(420.0, 190.0), 2.0)
+    }
+    button(R.string.qn_fullscreen).performClick()
+    button(R.string.qn_title).assertDoesNotExist()
+    button(R.string.qn_options).assertDoesNotExist()
+    button(R.string.qn_voice).assertIsDisplayed()
+    button(R.string.qn_fullscreen_leave).assertIsDisplayed()
+    button(R.string.qn_bold).assertIsDisplayed()
+    button(R.string.qtools_lasso).assertIsDisplayed()
+    rule.runOnIdle {
+      val editor = sheet().editor
+      assertEquals(0, editor.selectionStart)
+      assertEquals(6, editor.selectionEnd)
+      assertEquals(2.0, sheet().transform!!.zoom, 0.001)
+    }
+    action(R.string.qn_bold)
+    button(R.string.qn_fullscreen_leave).performClick()
+    button(R.string.qn_title).assertIsDisplayed()
+    button(R.string.qn_insert).assertIsDisplayed()
+    rule.runOnIdle {
+      assertEquals(6, session.state.value.page.text.spans.single().end)
+      assertTrue(session.state.value.page.text.spans.single().style.bold)
+      assertEquals(EditorTool.TEXT, sheet().tools.selected)
+    }
+  }
+
+  @Test fun aReadOnlySheetDoesNotAllowDelayedInputAndRestoresTheWritingTool() {
+    open()
+    action(R.string.qtools_keyboard)
+    val input = rule.runOnIdle {
+      val editor = sheet().editor
+      editor.text.append("Elementi")
+      editor.setSelection(3)
+      requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+    }
+    button(R.string.qn_reading).performClick()
+    button(R.string.qn_reading_leave).assertIsDisplayed()
+    button(R.string.qtools_keyboard).assertDoesNotExist()
+    button(R.string.qn_insert).assertDoesNotExist()
+    rule.runOnIdle {
+      val sheet = sheet()
+      input.commitText("Errato", 1)
+      input.closeConnection()
+      assertFalse(sheet.editor.focusForTyping())
+      assertNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      assertEquals("Elementi", sheet.editor.text.toString())
+      assertEquals("Elementi", session.state.value.page.text.value)
+    }
+    button(R.string.qn_reading_leave).performClick()
+    button(R.string.qn_bold).assertIsDisplayed()
+    rule.runOnIdle {
+      val editor = sheet().editor
+      assertTrue(editor.isEnabled)
+      assertEquals(3, editor.selectionStart)
+      assertNotNull(editor.onCreateInputConnection(EditorInfo()))
+    }
+  }
+
+  @Test fun fullScreenKeepsTheSameViewAndBackReturnsToTheTitleBeforeClosing() {
+    open()
+    val initial = rule.runOnIdle {
+      session.edit(session.state.value.page.copy(height = 6_000f))
+      sheet()
+    }
+    rule.runOnIdle { initial.restore(SheetPoint(540.0, 2220.0), 2.5) }
+    button(R.string.qn_fullscreen).performClick()
+    rule.runOnIdle {
+      assertSame(initial, sheet())
+      assertEquals(2220.0, sheet().visibleCenter().y, .01)
+      assertEquals(2.5, sheet().transform!!.zoom, .001)
+      val current = ActivityLifecycleMonitorRegistry.getInstance()
+        .getActivitiesInStage(Stage.RESUMED).single() as androidx.activity.ComponentActivity
+      current.onBackPressedDispatcher.onBackPressed()
+    }
+    button(R.string.qn_fullscreen).assertIsDisplayed()
+    rule.runOnIdle { assertSame(initial, sheet()) }
+  }
+
+  @Test fun insertMenuHasOnlyInsertionCommandsAndStaysByItsButton() {
+    open()
+    val origin = button(R.string.qn_insert).assertIsDisplayed().getUnclippedBoundsInRoot()
+    button(R.string.qn_insert).performClick()
+    val option = row(R.string.qn_photo).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue(option.top > origin.bottom && option.left < origin.right && option.right > origin.left)
+    row(R.string.qn_paste_photo).assertIsDisplayed()
+    row(R.string.qn_add_pdf_note).assertIsDisplayed()
+    row(R.string.qn_add_page).assertDoesNotExist()
+    row(R.string.qn_print).assertDoesNotExist()
+    rule.onRoot().performKeyInput { pressKey(Key.Escape) }
+    row(R.string.qn_add_pdf_note).assertDoesNotExist()
+    rule.runOnIdle { assertFalse(session.state.value.document.paginated) }
+  }
+
+  @Test fun favoriteFromTheNoteAndUndoRoundTripWithTheCurrentDocument() {
+    open()
+    button(R.string.qn_options).performClick()
+    row(R.string.qlibrary_pin).performScrollTo().performClick()
+    rule.runOnIdle { assertTrue(session.state.value.document.info.pinned) }
+    button(R.string.qn_options).performClick()
+    row(R.string.qlibrary_unpin).assertExists()
+    button(R.string.qtools_panel_close).performScrollTo().performClick()
+    action(R.string.qtools_undo)
+    rule.runOnIdle { assertFalse(session.state.value.document.info.pinned) }
+  }
+
+  @Config(qualifiers = "en-w360dp-h610dp-mdpi")
+  @Test fun smallScreenAtDoubleSizeCanEnterAndLeaveFocusModeThroughMore() {
+    open(big = true)
+    assertTrue(button(R.string.qn_title).getUnclippedBoundsInRoot().right > 64.dp)
+    button(R.string.qn_options).performClick()
+    row(R.string.qn_fullscreen).performScrollTo().performClick()
+    button(R.string.qn_voice).assertIsDisplayed()
+    button(R.string.qn_fullscreen_leave).assertIsDisplayed().performClick()
+    button(R.string.qn_options).assertIsDisplayed()
+    action(R.string.qtools_keyboard)
+    button(R.string.qn_bold).performScrollTo().assertIsDisplayed()
+    action(R.string.qn_use_pen)
+    button(R.string.qtools_keyboard).assertIsDisplayed()
+  }
+
+  @Test fun readingSearchJumpsOnTheSameSheetWithoutReplacingTextOrRestoringTheKeyboard() {
+    open()
+    val content = PageText("Risonanza\n" + "Scala\n".repeat(90) + "Risonanza")
+    rule.runOnIdle { session.edit(session.state.value.page.copy(text = content, height = 5600f)) }
+    ready()
+    action(R.string.qtools_keyboard)
+    rule.runOnIdle { sheet().editor.setSelection(4) }
+    button(R.string.qn_reading).performClick()
+    button(R.string.qn_options).performClick()
+    row(R.string.qn_find).performScrollTo().performClick()
+    rule.onNode(hasSetTextAction()).performTextInput("Risonanza")
+    rule.waitUntil(20_000) {
+      rule.onAllNodesWithContentDescription(context.getString(R.string.qn_find_next)).fetchSemanticsNodes().isNotEmpty()
+    }
+    row(R.string.qn_find_replace).assertDoesNotExist()
+    rule.onNodeWithText(context.getString(R.string.qn_find_replace_all, 2)).assertDoesNotExist()
+    button(R.string.qn_find_next).performScrollTo().performClick()
+    row(R.string.qn_find_show).performScrollTo().performClick()
+    button(R.string.qn_reading_leave).assertIsDisplayed()
+    button(R.string.qtools_keyboard).assertDoesNotExist()
+    rule.runOnIdle {
+      val shown = sheet()
+      assertFalse(shown.editor.isFocused)
+      assertTrue(shown.visibleCenter().y > 1400)
+      assertEquals(content, shown.page.text)
+      assertEquals(4, shown.editor.selectionStart)
+    }
+    button(R.string.qn_reading_leave).performClick()
+    button(R.string.qn_bold).assertIsDisplayed()
+  }
+
+  @Test fun readingKeepsPlaybackButCannotStartOrDeleteARecording() {
+    open(transcript = true)
+    button(R.string.qn_reading).performClick()
+    button(R.string.qn_voice).performClick()
+    row(R.string.qn_record).assertDoesNotExist()
+    row(R.string.qn_transcribe_all).assertDoesNotExist()
+    row(R.string.qn_voice_options).assertDoesNotExist()
+    row(R.string.qn_listening_lead).assertExists()
+    rule.onNodeWithText("Esempio").performScrollTo().performClick()
+    rule.waitUntil(20_000) { rule.onAllNodesWithText("Luce verde", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    row(R.string.qn_transcript_edit).assertDoesNotExist()
+    row(R.string.qn_voice_remove).assertDoesNotExist()
+  }
+
+  @Test fun fullScreenDoesNotScrollBackToACaretThatTheWriterLeftOffscreen() {
+    open()
+    val body = PageText("Riga\n".repeat(160))
+    rule.runOnIdle { session.edit(session.state.value.page.copy(text = body, height = 9_000f)) }
+    ready()
+    action(R.string.qtools_keyboard)
+    rule.runOnIdle { sheet().editor.setSelection(0) }
+    rule.waitForIdle()
+    rule.runOnIdle { sheet().restore(SheetPoint(540.0, 4141.0), 2.5) }
+    button(R.string.qn_fullscreen).performClick()
+    rule.runOnIdle {
+      assertEquals(4141.0, sheet().visibleCenter().y, .01)
+      assertEquals(0, sheet().editor.selectionStart)
+    }
+    button(R.string.qn_fullscreen_leave).performClick()
+    rule.runOnIdle { assertEquals(4141.0, sheet().visibleCenter().y, .01) }
+  }
+}

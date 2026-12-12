@@ -29,6 +29,7 @@ internal fun NotebookFindPanel(
   close: () -> Unit,
   pdfReader: NotebookPdfReader,
   visitPdf: (PdfJump) -> Unit,
+  readingOnly: Boolean = false,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
@@ -87,20 +88,22 @@ internal fun NotebookFindPanel(
         }
         Text(hit.snippet, style = MaterialTheme.typography.bodyMedium)
         FluidButton(stringResource(R.string.qn_find_show), { jump(hit) }, fillWidth = true)
-        FluidTextField(
-          value = replacement, onValueChange = { if (it.length <= 512) replacement = it },
-          label = stringResource(R.string.qn_find_replacement), modifier = Modifier.fillMaxWidth(),
-        )
-        FluidButton(stringResource(R.string.qn_find_replace), {
-          changed = !session.replaceTyped(listOf(hit), replacement)
-        }, style = FluidButtonStyle.Tinted, fillWidth = true)
-        if (result?.truncated == true) {
-          Text(stringResource(R.string.qn_find_more), style = MaterialTheme.typography.bodySmall)
-        } else if (found.size > 1) {
-          FluidButton(stringResource(R.string.qn_find_replace_all, found.size), {
-            changed = !session.replaceTyped(found, replacement)
-            if (!changed) close()
+        if (!readingOnly) {
+          FluidTextField(
+            value = replacement, onValueChange = { if (it.length <= 512) replacement = it },
+            label = stringResource(R.string.qn_find_replacement), modifier = Modifier.fillMaxWidth(),
+          )
+          FluidButton(stringResource(R.string.qn_find_replace), {
+            changed = !session.replaceTyped(listOf(hit), replacement)
           }, style = FluidButtonStyle.Tinted, fillWidth = true)
+          if (result?.truncated == true) {
+            Text(stringResource(R.string.qn_find_more), style = MaterialTheme.typography.bodySmall)
+          } else if (found.size > 1) {
+            FluidButton(stringResource(R.string.qn_find_replace_all, found.size), {
+              changed = !session.replaceTyped(found, replacement)
+              if (!changed) close()
+            }, style = FluidButtonStyle.Tinted, fillWidth = true)
+          }
         }
       }
       FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)

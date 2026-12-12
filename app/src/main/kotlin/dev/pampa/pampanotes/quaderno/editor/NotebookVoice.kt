@@ -56,6 +56,7 @@ internal fun RecordingBar(
   draft: CaptureDraft,
   finishText: () -> Unit,
   recover: () -> Unit,
+  readingOnly: Boolean = false,
 ) {
   val live by NotebookCapture.state.collectAsStateWithLifecycle()
   val part = draft.partId
@@ -87,7 +88,7 @@ internal fun RecordingBar(
       }
     }
     if (recording || paused) {
-      FluidBarAction(FluidIcons.Star, stringResource(R.string.qn_record_mark), {
+      if (!readingOnly) FluidBarAction(FluidIcons.Star, stringResource(R.string.qn_record_mark), {
         session.mark(part, NotebookCapture.elapsedMs())
       })
       FluidBarAction(if (recording) FluidIcons.Pause else FluidIcons.PlayArrow,
@@ -191,6 +192,7 @@ internal fun VoicePanel(
   onTranscribe: (() -> Unit)?,
   playLinked: (AudioAnchor) -> Unit = play,
   correction: VoiceEditing = remember(note.info.id) { VoiceEditing() },
+  readingOnly: Boolean = false,
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
@@ -203,14 +205,14 @@ internal fun VoicePanel(
   },
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val picked = note.recordings.firstOrNull { it.id == editing }
-    if (picked != null) {
+    if (!readingOnly && picked != null) {
       VoiceDetails(note, picked, { editing = null }, session, player, correction) { onDismiss(); playLinked(it) }
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
       if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint)) {
-      FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
-      if (onTranscribe != null && note.recordings.any { it.canTranscribe }) {
+      if (!readingOnly) FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
+      if (!readingOnly && onTranscribe != null && note.recordings.any { it.canTranscribe }) {
         FluidButton(stringResource(R.string.qn_transcribe_all), { onDismiss(); onTranscribe() },
           style = FluidButtonStyle.Plain, fillWidth = true)
       }
@@ -258,7 +260,7 @@ internal fun VoicePanel(
           if (showTranscript && version != null) {
             TranscriptText(note, recording, version, session) { onDismiss(); playLinked(it) }
           }
-          FluidButton(stringResource(R.string.qn_voice_options), { editing = recording.id }, style = FluidButtonStyle.Plain)
+          if (!readingOnly) FluidButton(stringResource(R.string.qn_voice_options), { editing = recording.id }, style = FluidButtonStyle.Plain)
         }
       }
     }

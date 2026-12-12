@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -12,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
@@ -24,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -104,7 +101,9 @@ internal fun NotebookEditor(
   val backdrop = rememberGlassBackdrop()
   val density = LocalDensity.current
   val focus = LocalFocusManager.current
-  val narrow = with(density) { LocalWindowInfo.current.containerSize.width.toDp() < 400.dp }
+  val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+  val wide = windowWidth >= 600.dp
+  val gutter = if (wide) minOf(56.dp, windowWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
   var dark by rememberSaveable { mutableStateOf(systemDark) }
   val context = LocalContext.current
@@ -121,7 +120,12 @@ internal fun NotebookEditor(
   var selection by remember { mutableStateOf(emptySet<String>()) }
   val selectionWork = remember(session) { SelectionWork() }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
-  var options by remember { mutableStateOf(false) }
+  val namespace = rememberFluidGlassNamespace()
+  var menu by remember(page.id) { mutableStateOf<WorkspacePanel?>(null) }
+  var fullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
+  var readingOnly by rememberSaveable(info.id) { mutableStateOf(false) }
+  var availableHeight by remember { mutableIntStateOf(0) }
+  FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
@@ -164,6 +168,21 @@ internal fun NotebookEditor(
     tools = next
   }
 
+  fun toggleReading() {
+    onEditorInput()
+    selectionWork.cancel()
+    finish()
+    focus.clearFocus()
+    readingOnly = !readingOnly
+    canvas?.readingOnly = readingOnly
+  }
+
+  fun toggleFullScreen() {
+    onEditorInput()
+    wheel = null
+    fullScreen = !fullScreen
+  }
+
   fun openSearch() {
     finish()
     focus.clearFocus()
@@ -182,7 +201,7 @@ internal fun NotebookEditor(
       onNotice(R.string.qn_pdf_changed)
       return
     }
-    if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
     session.showPage(target.page.index)
     pdfDestination = target
   }
@@ -208,7 +227,7 @@ internal fun NotebookEditor(
       onNotice(issue)
       return
     }
-    if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
     player.play(latest, anchor.partId, startMs)
   }
 
@@ -229,8 +248,11 @@ internal fun NotebookEditor(
     if (target.pageId == page.id && target.source == page.text) {
       withFrameNanos { }
       if (current.page.id == target.pageId && current.editor.pageText == target.source) {
-        current.editor.focusForTyping(false)
-        current.editor.setSelection(target.start, target.end)
+        if (readingOnly) current.readingMark.visit(target, accent)
+        else {
+          current.editor.focusForTyping(false)
+          current.editor.setSelection(target.start, target.end)
+        }
       }
       destination = null
     }
@@ -258,17 +280,26 @@ internal fun NotebookEditor(
     }
   }
   val back = {
-    if (wheel != null) wheel = null
+    if (menu != null) menu = null
+    else if (wheel != null) wheel = null
     else if (find) find = false
     else if (readPdf) readPdf = false
     else if (selectionWork.cancel()) Unit
     else if (voices) voiceEdits.close()
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (selection.isNotEmpty()) canvas?.clearSelection()
+    else if (fullScreen) toggleFullScreen()
+    else if (readingOnly) toggleReading()
     else if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
     else { finish(); onBack() }
     Unit
   }
+  val voiceAction: (() -> Unit)? = if (note.draft != null) null else ({
+    finish()
+    focus.clearFocus()
+    voices = true
+  })
+  val reserveControls = fullScreen && (windowWidth < 1024.dp || page.pdf != null)
   FluidBackHandler(enabled = !ariaVisible, onBack = back)
   DisposableEffect(cache) { onDispose { cache.dispose() } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -281,51 +312,49 @@ internal fun NotebookEditor(
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
-      if (ariaVisible) return@onPreviewKeyEvent false
+      if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
+        pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint) {
+        return@onPreviewKeyEvent false
+      }
+      if (event.action == android.view.KeyEvent.ACTION_DOWN && !event.isAltPressed &&
+        !event.isCtrlPressed && !event.isMetaPressed) {
+        when (event.keyCode) {
+          android.view.KeyEvent.KEYCODE_F11 -> {
+            if (event.repeatCount == 0) toggleFullScreen()
+            return@onPreviewKeyEvent true
+          }
+          android.view.KeyEvent.KEYCODE_ESCAPE -> if (fullScreen || readingOnly || wheel != null || selection.isNotEmpty()) {
+            if (event.repeatCount == 0) back()
+            return@onPreviewKeyEvent true
+          }
+        }
+      }
       if (event.action == android.view.KeyEvent.ACTION_DOWN && !event.isAltPressed &&
         (event.isCtrlPressed || event.isMetaPressed)) {
         when (event.keyCode) {
           android.view.KeyEvent.KEYCODE_F -> if (event.repeatCount == 0) openSearch()
-          android.view.KeyEvent.KEYCODE_Z -> if (event.isShiftPressed) redo() else undo()
-          android.view.KeyEvent.KEYCODE_Y -> redo()
+          android.view.KeyEvent.KEYCODE_Z -> if (!readingOnly) { if (event.isShiftPressed) redo() else undo() }
+          android.view.KeyEvent.KEYCODE_Y -> if (!readingOnly) redo()
           else -> return@onPreviewKeyEvent false
         }
         true
       } else false
     }
-    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back)
-      val label = stringResource(R.string.qn_title)
-      BasicTextField(
-        value = info.title, onValueChange = { onEditorInput(); session.rename(it.replace('\n', ' ')) },
-        modifier = Modifier.weight(1f).semantics { contentDescription = label },
-        singleLine = true,
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-        decorationBox = { field ->
-          if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),
-            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-          field()
-        },
-      )
-      if (info.conversion != null) FluidBarAction(FluidIcons.Info, stringResource(R.string.qn_converted), { details = true })
-      FluidBarAction(FluidIcons.AutoAwesome, stringResource(R.string.qn_aria_open), {
-        val at = canvas?.ariaFocus() ?: return@FluidBarAction
-        returnToText = canvas?.editor?.hasFocus() == true
-        wheel = null
-        focus.clearFocus()
-        onAria(at)
-      })
-      if (note.draft == null) FluidBarAction(FluidIcons.Mic, stringResource(R.string.qn_voice), {
-        finish()
-        focus.clearFocus()
-        voices = true
-      })
-      if (!narrow) FluidBarAction(FluidIcons.Image, stringResource(R.string.qn_photo), ::addPhoto)
-      FluidBarAction(FluidIcons.MoreHoriz, stringResource(R.string.qn_options), { finish(); options = true })
-    }
+    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+    .then(if (readingOnly) Modifier.navigationBarsPadding() else Modifier)) {
+    if (!fullScreen) NoteHeader(info, namespace, wide, readingOnly, back,
+      rename = { onEditorInput(); session.rename(it) },
+      review = { details = true },
+      aria = {
+        canvas?.ariaFocus()?.let { at ->
+          returnToText = canvas?.editor?.hasFocus() == true
+          wheel = null
+          focus.clearFocus()
+          onAria(at)
+        }
+      },
+      voice = voiceAction, toggleReading = ::toggleReading, fullScreen = ::toggleFullScreen,
+      menu = { finish(); menu = it })
     if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
       Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
         verticalAlignment = Alignment.CenterVertically) {
@@ -339,7 +368,7 @@ internal fun NotebookEditor(
         })
       }
     }
-    note.draft?.let { RecordingBar(session, it, ::finish, onRecover) }
+    note.draft?.let { RecordingBar(session, it, ::finish, onRecover, readingOnly) }
     if (playback.partId != null) PlaybackBar(player, playback, follow, { follow = !follow })
     if (note.paginated) {
       PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
@@ -348,7 +377,7 @@ internal fun NotebookEditor(
         session.showPage(it)
       }
     }
-    overflow?.let { at ->
+    if (!readingOnly) overflow?.let { at ->
       if (at == 0 && page.height >= page.width * 1.4142f) {
         Text(stringResource(R.string.qn_figure_too_tall), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
@@ -366,11 +395,13 @@ internal fun NotebookEditor(
           canvas?.invalidate()
         }.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
     }
+    if (reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.End))
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-      Box(Modifier.fillMaxWidth().weight(1f).imePadding()) {
+      Box(Modifier.fillMaxWidth().weight(1f).imePadding().onSizeChanged { availableHeight = it.height }) {
         val content = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).glassBackdropSource(backdrop)) {
-          Box(Modifier.fillMaxSize().padding(bottom = with(density) { dockHeight.toDp() })) {
+          val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
+          Box(Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)) {
             AndroidView(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
@@ -404,7 +435,9 @@ internal fun NotebookEditor(
                 }
                 sheet.lastView = lastView
                 sheet.savedSelection = savedSelection
-                sheet.bind(latest.page, tools, dark, latest.document.paginated)
+                sheet.readingOnly = readingOnly
+                val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
+                sheet.bind(latest.page, activeTools, dark, latest.document.paginated)
                 sheet.missingMedia = latest.document.missingMedia
                 cache.bind(latest.page, latest.document.missingMedia)
                 sheet.listening.index = timeline.takeIf { listening }
@@ -420,6 +453,7 @@ internal fun NotebookEditor(
             )
           }
         }
+        if (fullScreen && !reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.TopEnd))
         if (selectionWork.busy || slowSave && state.save == SaveState.SAVING) {
           val saving = stringResource(if (selectionWork.busy) R.string.qn_working else R.string.qn_saving)
           LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter)
@@ -427,6 +461,7 @@ internal fun NotebookEditor(
         }
         val dock = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
         when {
+          readingOnly -> Unit
           selection.isNotEmpty() -> SelectionDock(note, page, selection, canvas?.selectedObjects()?.second,
             { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.pdf == null,
             onChange = { requested, next ->
@@ -452,26 +487,41 @@ internal fun NotebookEditor(
                 }
               }
             })
-          tools.selected == EditorTool.TEXT -> FormattingDock(
-            canvas?.editor, formatting, dark && page.pdf == null,
-            { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, dock)
-          else -> NotebookToolDock(
-            tools, ::setTools, dark && page.pdf == null, state.canUndo, state.canRedo, undo, redo,
-            onWheel = { canvas?.showWheel() }, modifier = dock, study = canvas?.study,
-            clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
-              StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
-              { clearInk = page to tools }
-            } else null)
+          else -> {
+            val typing = tools.selected == EditorTool.TEXT
+            val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
+            val placement = FluidFloatingCapsulePlacement.ReplacingTabBar
+            Column(
+              modifier = if (!typing || stack) dock.fluidCapsuleInsets(placement, avoidKeyboard = true) else dock,
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+            ) {
+              if (!typing || stack) NotebookToolDock(
+                tools, ::setTools, dark && page.pdf == null, state.canUndo, state.canRedo, undo, redo,
+                onWheel = { canvas?.showWheel() }, study = canvas?.study,
+                stacked = true, onKeyboard = { canvas?.editor?.focusForTyping() },
+                clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
+                  StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
+                  { clearInk = page to tools }
+                } else null)
+              if (typing) FormattingDock(
+                canvas?.editor, formatting, dark && page.pdf == null,
+                { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo,
+                state.canUndo, state.canRedo, Modifier, stacked = stack)
+            }
+          }
         }
         wheel?.let { placement ->
-          NotebookWheel(placement, tools, ::setTools, dark && page.pdf == null,
-            state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null })
+          Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
+            NotebookWheel(placement, tools, ::setTools, dark && page.pdf == null,
+              state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null })
+          }
         }
       }
     }
   }
 
-  NotebookFindPanel(note, session, find && foreground, { find = false }, cache.pdf, ::visitPdf) { hit ->
+  NotebookFindPanel(note, session, find && foreground, { find = false }, cache.pdf, ::visitPdf, readingOnly) { hit ->
     if (!find) return@NotebookFindPanel
     find = false
     finish()
@@ -481,10 +531,10 @@ internal fun NotebookEditor(
       return@NotebookFindPanel
     }
     session.showPage(hit.index)
-    setTools(tools.copy(selected = EditorTool.TEXT))
+    if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
-  if (note.paginated) PageList(state, session, pageList, onDuplicate = {
+  if (note.paginated) PageList(state, session, pageList, readingOnly = readingOnly, onDuplicate = {
     if (pageList && !selectionWork.busy) {
       selectionWork.transfer(scope, emptySet(), { session.duplicatePageAsync(page) }) { success ->
         if (!success) onNotice(R.string.qn_page_duplicate_refused)
@@ -492,43 +542,72 @@ internal fun NotebookEditor(
     }
   }) { pageList = false }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
-  VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked, voiceEdits)
+  VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked,
+    voiceEdits, readingOnly)
   JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
-  FluidConfirmationDialog(
-    visible = options, onDismissRequest = { options = false }, title = stringResource(R.string.qn_options),
-    actions = buildList {
-      add(FluidAlertAction(stringResource(R.string.qn_find), ::openSearch))
-      add(FluidAlertAction(stringResource(R.string.qn_tags), {
-        onEditorInput()
-        focus.clearFocus()
-        tagsOpen = true
-      }))
-      if (page.pdf != null) add(FluidAlertAction(stringResource(R.string.qn_pdf_page_action), {
-        focus.clearFocus()
-        follow = false
-        readPdf = true
-      }))
-      if (narrow) add(FluidAlertAction(stringResource(R.string.qn_photo), ::addPhoto))
-      add(FluidAlertAction(stringResource(R.string.qn_add_pdf_note), onAddPdf))
-      add(FluidAlertAction(stringResource(R.string.qn_paste_photo), {
-        if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
-      }))
-      if (page.images.any { !it.locked }) add(FluidAlertAction(stringResource(R.string.qn_manage_photos), {
-        finish()
-        focus.clearFocus()
-        image = page.images.singleOrNull { !it.locked }
-        pictures = image == null
-      }))
-      add(FluidAlertAction(stringResource(R.string.qn_save_as), onExport))
-      add(FluidAlertAction(stringResource(R.string.qn_print), {
-        finish()
-        if (info.conversion == null) onPrint() else confirmPrint = true
-      }))
-      if (page.pdf == null) add(FluidAlertAction(stringResource(R.string.qn_paper), { papers = true }))
-      if (note.paginated) add(FluidAlertAction(stringResource(R.string.qn_add_page), session::insertPage))
-      add(FluidAlertAction(stringResource(if (dark) R.string.qn_light else R.string.qn_dark), { dark = !dark }))
-    },
-  )
+  WorkspaceMenu(menu, namespace, { menu = null }) {
+    val add = buildList {
+      if (!readingOnly) {
+        add(NoteCommand(R.string.qn_photo, FluidIcons.Image, ::addPhoto))
+        add(NoteCommand(R.string.qn_paste_photo, FluidIcons.ContentCopy) {
+          if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
+        })
+        add(NoteCommand(R.string.qn_add_pdf_note, FluidIcons.PictureAsPdf, onAddPdf))
+        if (note.paginated) add(NoteCommand(R.string.qn_add_page, FluidIcons.Add) { session.insertPage() })
+      }
+    }
+    if (menu == WorkspacePanel.Insert) listOf(add)
+    else listOf(
+      buildList {
+        add(NoteCommand(R.string.qn_find, FluidIcons.Search, ::openSearch))
+        if (!wide) {
+          add(NoteCommand(R.string.qn_fullscreen, InkSymbols.expand, ::toggleFullScreen))
+          if (!readingOnly) add(NoteCommand(R.string.qn_reading, FluidIcons.MenuBook, ::toggleReading))
+          if (info.conversion != null) add(NoteCommand(R.string.qn_converted, FluidIcons.Info) { details = true })
+        }
+        if (page.pdf != null) add(NoteCommand(R.string.qn_pdf_page_action, FluidIcons.PictureAsPdf) {
+          focus.clearFocus()
+          follow = false
+          readPdf = true
+        })
+        if (!readingOnly && page.images.any { !it.locked }) {
+          add(NoteCommand(R.string.qn_manage_photos, FluidIcons.PhotoLibrary) {
+            finish()
+            focus.clearFocus()
+            image = page.images.singleOrNull { !it.locked }
+            pictures = image == null
+          })
+        }
+        if (!readingOnly) {
+          add(NoteCommand(R.string.qn_tags, FluidIcons.Label) {
+            onEditorInput()
+            focus.clearFocus()
+            tagsOpen = true
+          })
+          add(NoteCommand(if (info.pinned) R.string.qlibrary_unpin else R.string.qlibrary_pin,
+            if (info.pinned) FluidIcons.Filled.Star else FluidIcons.Star) {
+            session.favorite(!info.pinned)
+          })
+        }
+      },
+      buildList {
+        if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn_paper, FluidIcons.GridView) { papers = true })
+        add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { dark = !dark })
+        if (!readingOnly) add(NoteCommand(
+          if (tools.drawWithFinger) R.string.qn_finger_off else R.string.qn_finger_on, FluidIcons.Fingerprint) {
+          setTools(tools.copy(drawWithFinger = !tools.drawWithFinger))
+        })
+      },
+      listOf(
+        NoteCommand(R.string.qn_save_as, FluidIcons.Save, onExport),
+        NoteCommand(R.string.qn_print, FluidIcons.Print) {
+          finish()
+          if (info.conversion == null) onPrint() else confirmPrint = true
+        },
+      ),
+      add,
+    )
+  }
   FluidConfirmationDialog(
     visible = papers, onDismissRequest = { papers = false }, title = stringResource(R.string.qn_paper),
     actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
