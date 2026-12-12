@@ -146,10 +146,14 @@ class NotebookWritingDeviceTest {
         draw(canvas)
         assertSame(source, page)
         assertTrue(page.strokes.isEmpty())
+        // Losing focus (the notification shade) keeps the trail; another page does not (D42).
         onWindowFocusChanged(false)
         draw(canvas)
-        assertEquals(Color.WHITE, image.getPixel(407, 254))
+        assertEquals(Color.RED, image.getPixel(407, 254))
         onWindowFocusChanged(true)
+        bind(dev.pampa.pampanotes.core.quaderno.model.NotePage(), tools.copy(laserStyle = style), false, false)
+        draw(canvas)
+        assertEquals(Color.WHITE, image.getPixel(407, 254))
       }
     }
   }

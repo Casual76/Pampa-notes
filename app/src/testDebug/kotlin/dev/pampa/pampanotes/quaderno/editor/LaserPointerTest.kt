@@ -160,11 +160,12 @@ class LaserPointerTest {
     assertSame(original, sheet.page)
   }
 
-  @Test fun pointerNeverDrawsIntoTheNextPageOrStaysAfterLosingFocus() {
+  // M4: pulling down the notification shade must not wipe what the presenter showed (D42).
+  @Test fun pointerSurvivesLosingFocusButNeverDrawsIntoTheNextPage() {
     pen(MotionEvent.ACTION_DOWN, 111f, 400f, 0)
     sheet.onWindowFocusChanged(false)
     sheet.draw(canvas)
-    assertEquals(Color.WHITE, image.getPixel(111, 400))
+    assertNotEquals(Color.WHITE, image.getPixel(111, 400))
     sheet.onWindowFocusChanged(true)
     pen(MotionEvent.ACTION_DOWN, 111f, 400f, 100)
     pen(MotionEvent.ACTION_UP, 111f, 400f, 110)
@@ -221,5 +222,62 @@ class LaserPointerTest {
     sheet.draw(canvas)
     assertEquals(Color.WHITE, image.getPixel(300, 384))
     assertSame(original, sheet.page)
+  }
+
+  // M4: a palm that the system cancels is not a reason to lose the trail.
+  @Test fun aCancelledTouchKeepsTheTrail() {
+    sheet.bind(original, tools.copy(laserStyle = LaserStyle.SOLID), false, false)
+    pen(MotionEvent.ACTION_DOWN, 420f, 300f, 0)
+    pen(MotionEvent.ACTION_MOVE, 620f, 300f, 40)
+    pen(MotionEvent.ACTION_UP, 640f, 300f, 50)
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
+      val palm = MotionEvent.obtain(100L, 110L, action, 700f, 600f, 0)
+      try { sheet.dispatchTouchEvent(palm) } finally { palm.recycle() }
+    }
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    sheet.draw(canvas)
+    assertNotEquals(Color.WHITE, image.getPixel(520, 300))
+    assertSame(original, sheet.page)
+  }
+
+  private fun trace(pointer: LaserPointer, y: Float, start: Long) {
+    pointer.begin(tools.copy(laserStyle = LaserStyle.SOLID))
+    for (i in 0..20) pointer.point(420f + i * 10f, y, start + i * 5L)
+    pointer.finish()
+  }
+
+  // L3: a kept trace is computed once, not at every frame while nothing moves.
+  @Test fun keptTracesAreNotRebuiltAtEveryFrame() {
+    val pointer = LaserPointer(sheet)
+    trace(pointer, 300f, 0)
+    trace(pointer, 400f, 200)
+    val matrix = android.graphics.Matrix()
+    repeat(3) { pointer.draw(canvas, matrix) }
+    assertEquals(2, pointer.tessellations)
+    assertNotEquals(Color.WHITE, image.getPixel(520, 300))
+  }
+
+  // L3: pointing again while the trail fades lets the old marks finish fading.
+  @Test fun aNewStrokeDuringTheFadeDoesNotCutTheOldTrailShort() {
+    val pointer = LaserPointer(sheet)
+    val matrix = android.graphics.Matrix()
+    trace(pointer, 300f, 0)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(5150))
+    image.eraseColor(Color.WHITE)
+    pointer.draw(canvas, matrix)
+    val fading = image.getPixel(520, 300)
+    assertNotEquals(Color.WHITE, fading)
+    pointer.begin(tools.copy(laserStyle = LaserStyle.SOLID))
+    pointer.point(420f, 500f, 9000)
+    pointer.point(620f, 500f, 9040)
+    image.eraseColor(Color.WHITE)
+    pointer.draw(canvas, matrix)
+    assertNotEquals("The old trail vanished at once", Color.WHITE, image.getPixel(520, 300))
+    assertNotEquals(Color.WHITE, image.getPixel(520, 500))
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+    image.eraseColor(Color.WHITE)
+    pointer.draw(canvas, matrix)
+    assertEquals(Color.WHITE, image.getPixel(520, 300))
+    assertNotEquals(Color.WHITE, image.getPixel(520, 500))
   }
 }

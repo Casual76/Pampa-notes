@@ -442,7 +442,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun stopGesture() {
-    if (pointerLight?.drawing == true) pointerLight?.cancel()
+    // An interrupted mark goes; what the presenter already showed stays (D42).
+    if (pointerLight?.drawing == true) pointerLight?.abandon()
     sheet.study.cancel()
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(align)
@@ -463,7 +464,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun cancel() {
     sheet.writing.cancel()
-    pointerLight?.cancel()
+    // A cancelled touch or a lost focus (a palm, the notification shade) keeps the laser's trail.
+    pointerLight?.takeIf { it.drawing }?.finish()
     stopGesture()
     button.cancel()
     sheet.invalidate()
@@ -471,6 +473,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun reset() {
     cancel()
+    pointerLight?.cancel()
     sheet.writing.reset()
     clearSelection()
   }

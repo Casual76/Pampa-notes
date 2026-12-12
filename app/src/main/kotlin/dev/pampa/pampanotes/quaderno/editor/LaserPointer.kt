@@ -14,7 +14,8 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 /**
  * What the presenter has pointed at, independent of the page, its undo stack and any audio
  * clock. Every trace stays while the pen keeps coming back; [HOLD_MS] after the last lift the
- * whole trail fades out together (D42).
+ * whole trail fades out together (D42). A cancelled touch or a lost focus keeps it; another page
+ * or another tool clears it.
  */
 internal class LaserPointer(private val sheet: NotebookSheet) {
   private val renderer = LaserTrail()
@@ -26,6 +27,7 @@ internal class LaserPointer(private val sheet: NotebookSheet) {
   var drawing = false
     private set
   val retained get() = traces.sumOf { it.size }
+  internal val tessellations get() = renderer.tessellations
 
   /** One pen contact, in sheet coordinates, oldest sample first. */
   private class Trace {
@@ -34,6 +36,10 @@ internal class LaserPointer(private val sheet: NotebookSheet) {
     var time = LongArray(32)
     var size = 0
     var sample: PenStroke? = null
+    /** Set when a new stroke arrives during this trace's fade: it finishes fading on its own clock. */
+    var retiredAt = -1L
+    var opacity = 1f
+    val beam = LaserTrail.Beam()
 
     fun add(left: Float, top: Float, milliseconds: Long) {
       if (size > 0 && x[size - 1] == left && y[size - 1] == top) return
@@ -71,8 +77,11 @@ internal class LaserPointer(private val sheet: NotebookSheet) {
   }
 
   fun begin(settings: NotebookTools) {
-    // A trail that has already faded starts over; one still on screen keeps growing.
-    if (!drawing && traces.isNotEmpty() && SystemClock.uptimeMillis() - liftedAt >= HOLD_MS) traces.clear()
+    // A trail already fading is not cut short: it finishes fading on its own clock while the new
+    // mark starts a fresh trail. One still waiting keeps growing.
+    if (!drawing && SystemClock.uptimeMillis() - liftedAt >= HOLD_MS) {
+      for (trace in traces) if (trace.retiredAt < 0) trace.retiredAt = liftedAt
+    }
     sheet.removeCallbacks(refresh)
     if (traces.lastOrNull()?.size == 0) traces.removeAt(traces.lastIndex)
     traces.add(Trace())
@@ -101,24 +110,46 @@ internal class LaserPointer(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(refresh)
   }
 
+  /** Drop only the mark being drawn, as when a second finger turns it into a pinch. */
+  fun abandon() {
+    if (!drawing) return
+    traces.removeAt(traces.lastIndex)
+    sheet.invalidate()
+    finish()
+  }
+
   fun draw(canvas: Canvas, matrix: Matrix) {
     if (retained == 0) return
-    val elapsed = if (drawing) -1L else SystemClock.uptimeMillis() - liftedAt - HOLD_MS
-    val opacity = if (elapsed < 0) 1f else {
-      val progress = fade.at(elapsed)
-      if (progress >= 1f) {
-        cancel()
-        return
+    val now = SystemClock.uptimeMillis()
+    var fading = false
+    val iterator = traces.iterator()
+    while (iterator.hasNext()) {
+      val trace = iterator.next()
+      val lift = if (trace.retiredAt >= 0) trace.retiredAt else if (drawing) -1L else liftedAt
+      val elapsed = if (lift < 0) -1L else now - lift - HOLD_MS
+      if (elapsed < 0) {
+        trace.opacity = 1f
+        continue
       }
-      sheet.postInvalidateOnAnimation()
-      1f - progress
+      val progress = fade.at(elapsed)
+      if (progress >= 1f) iterator.remove() else {
+        trace.opacity = 1f - progress
+        fading = true
+      }
     }
+    if (traces.isEmpty()) {
+      cancel()
+      return
+    }
+    if (fading) sheet.postInvalidateOnAnimation()
     val density = sheet.resources.displayMetrics.density
-    val last = traces.indexOfLast { it.size > 0 }
+    val last = traces.indexOfLast { it.size > 0 && it.retiredAt < 0 }
     for ((i, trace) in traces.withIndex()) {
       if (trace.size == 0) continue
+      // A finished trace keeps its beam; the one under the pen changes at every sample.
+      val kept = !(drawing && i == traces.lastIndex)
       renderer.draw(canvas, trace.stroke(), matrix, density, tools.laserStyle, tools.laserRainbow, tools.laserColor,
-        opacity, whole = true, tip = i == last)
+        trace.opacity, whole = true, tip = i == last, beam = if (kept) trace.beam else null)
     }
   }
 

@@ -38,23 +38,45 @@ internal class LaserTrail {
     alpha: Float = 1f,
     whole: Boolean = false,
     tip: Boolean = true,
+    beam: Beam? = null,
   ) {
     if (!alpha.isFinite() || alpha <= 0f || !density.isFinite() || density <= 0f) return
     val opacity = alpha.coerceAtMost(1f) * if (rainbow) 1f else Color.alpha(color) / 255f
     if (opacity <= 0f) return
     val dot = style == LaserStyle.DOT
     if (dot && !tip) return
-    val count = if (whole && !dot) allSamples(stroke.points) else recentSamples(stroke.points, dot)
-    toScreen.mapPoints(samples, 0, samples, 0, count)
-    val steps = if (whole) resample(count, wholeStep(count, density), MAX_TRACE_STEPS)
-      else resample(count, STEP_DP * density, MAX_STEPS)
-    if (steps > 0) {
-      beam(canvas, steps, density, style == LaserStyle.OUTLINE, rainbow, color, opacity, whole)
+    val outline = style == LaserStyle.OUTLINE
+    val tipX: Float
+    val tipY: Float
+    if (beam != null && whole && beam.matches(stroke, toScreen, density, style, rainbow, color)) {
+      // A kept trace: only the opacity changes from frame to frame.
+      if (beam.steps > 0) paintBeam(canvas, beam.steps, density, outline, beam.vertices, faded(beam, opacity))
+      tipX = beam.tipX
+      tipY = beam.tipY
+    } else {
+      val count = if (whole && !dot) allSamples(stroke.points) else recentSamples(stroke.points, dot)
+      toScreen.mapPoints(samples, 0, samples, 0, count)
+      val steps = if (whole) resample(count, wholeStep(count, density), MAX_TRACE_STEPS)
+        else resample(count, STEP_DP * density, MAX_STEPS)
+      val kept = beam != null && whole
+      if (steps > 0) {
+        tessellate(steps, density, outline, rainbow, color, if (kept) 1f else opacity, whole)
+        if (kept) {
+          beam!!.store(stroke, toScreen, density, style, rainbow, color, steps, vertices, colors)
+          paintBeam(canvas, steps, density, outline, beam.vertices, faded(beam, opacity))
+        } else paintBeam(canvas, steps, density, outline, vertices, colors)
+      } else if (kept) beam!!.store(stroke, toScreen, density, style, rainbow, color, 0, vertices, colors)
+      tipX = samples[0]
+      tipY = samples[1]
+      if (kept) {
+        beam!!.tipX = tipX
+        beam.tipY = tipY
+      }
     }
     if (!tip) return
     val saved = canvas.save()
     try {
-      canvas.translate(samples[0], samples[1])
+      canvas.translate(tipX, tipY)
       canvas.scale(density, density)
       tip(canvas, rainbow, if (rainbow) SPECTRUM[0] else color, opacity)
     } finally {
@@ -130,10 +152,83 @@ internal class LaserTrail {
     return steps
   }
 
-  private fun beam(
-    canvas: Canvas, steps: Int, density: Float, outline: Boolean, rainbow: Boolean, color: Int, opacity: Float,
-    whole: Boolean,
+  /** Beams computed so far, for the tests that keep a kept trail from being rebuilt every frame. */
+  internal var tessellations = 0
+    private set
+
+  /**
+   * The beam of a kept trace for one view and one style, at full opacity. A trace that stays on
+   * screen for seconds is not rebuilt at every frame of its fade or of the presenter's next mark.
+   */
+  internal class Beam {
+    private var stroke: PenStroke? = null
+    private val key = FloatArray(13)
+    private val probe = FloatArray(13)
+    var steps = 0
+      private set
+    var vertices = FloatArray(0)
+      private set
+    private var full = IntArray(0)
+    private var shown = IntArray(0)
+    private var shownOpacity = -1f
+    var tipX = 0f
+    var tipY = 0f
+
+    private fun fill(target: FloatArray, toScreen: Matrix, density: Float, style: LaserStyle, rainbow: Boolean, color: Int) {
+      toScreen.getValues(target)
+      target[9] = density
+      target[10] = style.ordinal.toFloat()
+      target[11] = if (rainbow) 1f else 0f
+      target[12] = Float.fromBits(color)
+    }
+
+    fun matches(stroke: PenStroke, toScreen: Matrix, density: Float, style: LaserStyle, rainbow: Boolean, color: Int): Boolean {
+      if (this.stroke !== stroke) return false
+      fill(probe, toScreen, density, style, rainbow, color)
+      return (0 until 13).all { probe[it].toRawBits() == key[it].toRawBits() }
+    }
+
+    fun store(
+      stroke: PenStroke, toScreen: Matrix, density: Float, style: LaserStyle, rainbow: Boolean, color: Int,
+      steps: Int, vertices: FloatArray, colors: IntArray,
+    ) {
+      this.stroke = stroke
+      fill(key, toScreen, density, style, rainbow, color)
+      this.steps = steps
+      this.vertices = vertices.copyOf((steps + 1) * COLUMNS * 2)
+      full = colors.copyOf((steps + 1) * COLUMNS)
+      shown = IntArray(full.size)
+      shownOpacity = -1f
+    }
+
+    fun colors(opacity: Float): IntArray {
+      if (opacity >= 1f) return full
+      if (opacity != shownOpacity) {
+        for (i in full.indices) {
+          shown[i] = ColorUtils.setAlphaComponent(full[i], (Color.alpha(full[i]) * opacity).roundToInt())
+        }
+        shownOpacity = opacity
+      }
+      return shown
+    }
+  }
+
+  private fun faded(beam: Beam, opacity: Float) = beam.colors(opacity)
+
+  private fun paintBeam(canvas: Canvas, steps: Int, density: Float, outline: Boolean, vertices: FloatArray, colors: IntArray) {
+    paint.color = Color.WHITE
+    if (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated) {
+      drawLines(canvas, steps, density, outline, vertices, colors)
+    } else {
+      canvas.drawVertices(Canvas.VertexMode.TRIANGLES, (steps + 1) * COLUMNS * 2, vertices, 0,
+        null, 0, colors, 0, INDICES, 0, steps * INDICES_PER_STEP, paint)
+    }
+  }
+
+  private fun tessellate(
+    steps: Int, density: Float, outline: Boolean, rainbow: Boolean, color: Int, opacity: Float, whole: Boolean,
   ) {
+    tessellations++
     // Each row spans the beam, from one transparent edge to the other. The hollow version
     // has two transparent inner vertices so the paper is never erased or painted over.
     var previousX = 0f
@@ -184,17 +279,12 @@ internal class LaserTrail {
       pair(4, if (outline) 3.0f else 1.5f, tint, 1f)
       pair(5, if (outline) 2.2f else .5f, tint, if (outline) 0f else 1f)
     }
-    paint.color = Color.WHITE
-    if (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated) {
-      drawLines(canvas, steps, density, outline)
-    } else {
-      canvas.drawVertices(Canvas.VertexMode.TRIANGLES, (steps + 1) * COLUMNS * 2, vertices, 0,
-        null, 0, colors, 0, INDICES, 0, steps * INDICES_PER_STEP, paint)
-    }
   }
 
   // Hardware Canvas on Android 8 and 9 ignores drawVertices.
-  private fun drawLines(canvas: Canvas, steps: Int, density: Float, outline: Boolean) {
+  private fun drawLines(
+    canvas: Canvas, steps: Int, density: Float, outline: Boolean, vertices: FloatArray, colors: IntArray,
+  ) {
     fun rail(row: Int, column: Int, border: Boolean) {
       val end = (row * COLUMNS + column) * 2
       val start = end - COLUMNS * 2
