@@ -4,13 +4,19 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Paragrafi, citazioni e tag
+
+- **Q5 e Q8, `e8efeb1`.** [Interlinea, citazioni ed elenchi](VERIFICA-LOCALE.md#paragrafi-e-tag) condividono la geometria tra editor e stampa. La revisione ha portato a conservare lo stile durante correzioni adiacenti della tastiera, a dimensionare le foto anche quando la prima riga è vuota, a mantenere le spunte dopo l'ultimo a capo e a rispettare le citazioni bidirezionali. Nei DOCX di prova, LibreOffice Writer 24.2.7.2 ha conservato dopo il risalvataggio otto paragrafi, le quattro interlinee, tre bordi, una figura e il testo modificato. Microsoft Word resta da provare.
+- Il 12 dicembre sono passate 194 prove core e 266 dell'app. L'APK installato con questa versione della tipografia ha superato otto test di scrittura su ciascuno dei due emulatori Android 8 e 11. Il [confronto delle righe](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/NotebookInputDeviceTest.kt) comprende la spaziatura intorno a una foto con cambi di interlinea, testo italiano ed ebraico.
+- **Q3, `923779e`.** I tag si modificano dalla nota. La ricerca della biblioteca li considera nel percorso che controlla le cartelle accessibili. Dopo revisione sono state corrette la corrispondenza delle maiuscole Unicode, la risoluzione di un conflitto fra nomi con modifiche indipendenti e la disposizione del pannello con 144 dp disponibili in altezza. Verifiche mirate con Gradle, 220 prove core e 93 dell'app superate. Le due serie di prove si sovrappongono.
+
 ## Due esportazioni Samsung della stessa nota
 
 **Q6, `16f510d` e `bb97023`.** Il 12 dicembre è stato collegato il [confronto della nuova esportazione](CAMPIONI.md#confrontare-una-nuova-esportazione) all'importazione singola. La [prova guidata](VERIFICA-LOCALE.md#confrontare-due-esportazioni-samsung) usa una copia nuova e conserva le versioni di partenza. Si può rinunciare al confronto e tornare alla normale importazione. Non ci sono aggiornamenti automatici delle note esistenti.
 
 La revisione ha individuato due rischi di perdita di fedeltà. Uno stesso oggetto spostato su due pagine diverse poteva comparire due volte. Un'immagine trasferita nel testo poteva sparire senza bloccare la combinazione. La nuova verifica segnala entrambi i conflitti. Le prove controllano anche la rimappatura dei collegamenti fra parole, tratti, immagini e voce, i limiti di memoria, il cambio di cartella o di permessi e lo scorrimento nel pannello iniziale.
 
-Gradle ha superato 661 test del nucleo di Quaderno e 59 dell'app senza esclusioni. Sui 21 archivi si è verificata la distinzione di tutti i 71 identificativi. I confronti fra revisioni sono stati effettuati solo su esportazioni sintetiche. Restano aperti il confronto fra versioni reali, i cinque ritagli S18 e la calibrazione S01.
+Gradle ha superato 661 test del nucleo di Quaderno e 59 dell'app senza esclusioni. Sui 21 archivi si è verificata la distinzione di tutti i 71 identificativi. I confronti fra revisioni sono stati effettuati solo su esportazioni sintetiche. Sull'emulatore Android 8, il primo SDOCX è stato importato dal selettore di sistema. Dopo la rinomina del titolo nell'editor, il secondo SDOCX ha cambiato il corpo del testo. Il pannello ha distinto correttamente le due modifiche e ha indicato la prima pagina. Verificati titolo, due testi, identificativi distinti e integrità dei rispettivi originali nei due PN privati dopo la conferma. Restano aperti il confronto fra versioni reali, i cinque ritagli S18 e la calibrazione S01.
 
 ## Risultati delle trascrizioni e ripresa
 

@@ -15,6 +15,12 @@ La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di svilup
 7. Torna nella biblioteca. Cambia la copertina, cerca una parola del corpo, chiudi l'app e riapri la stessa nota. La copertina non deve diventare una pagina.
 8. Seleziona più note e usa **Altro → Salva come**. Di serie si crea un file per nota. Per PDF e PN prova anche **Unisci** e modifica l'ordine. In un PN unito i documenti rimangono distinti. Riapri la copia. In Word verifica che una parola si possa ancora correggere.
 
+## Paragrafi e tag
+
+Con la tastiera attiva seleziona una frase e apri **¶ Paragrafo**. Prova **Citazione** e un'interlinea singola, 1,15, 1,5 o doppia. Puoi usare gli stessi comandi anche con gli elenchi. Aggiungendo una foto fra due righe, lo spazio dell'immagine rimane distinto dall'interlinea del testo. Riprova in PDF e in Word.
+
+In **Opzioni della nota → Tag** inserisci un nome e premi **Aggiungi** o Invio. Ripeti per gli altri tag. Puoi rimuoverli singolarmente e usare **Annulla** e **Ripristina** sul foglio. Chiudendo il pannello si perde solo il tag ancora da confermare. In biblioteca cerca anche una parte del nome, per esempio «elettricita» per «Elettricità».
+
 ## Impostazioni provvisorie
 
 La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto intero. Il lazo libero include anche gli elementi che attraversano il bordo. Queste opzioni si possono cambiare.

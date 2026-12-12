@@ -52,6 +52,8 @@ La registrazione usa il [servizio microfono Android](https://developer.android.c
 
 La [correzione delle parole](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/voice/TranscriptCorrections.kt) crea una versione indipendente. Sul testo circostante si spostano gli intervalli in unità UTF-16. La parte sostituita conserva un riferimento solo se l'attribuzione è univoca. Tempi e parlanti sono valutati separatamente. Una rinomina riguarda la coppia formata da identificatore della parte ed etichetta originale. La sessione controlla il peso della cronologia e la capienza del PN prima di accettare la correzione. Una modifica accettata si può annullare in un solo passo.
 
+Lo stile di paragrafo può indicare una citazione e l'interlinea in percentuale (100, 115, 150 o 200). I valori di serie non aggiungono campi alle note precedenti. Il bordo di citazione è una decorazione del paragrafo. Non si aggiungono caratteri al testo per disegnarlo. Nella variante di sviluppo bisogna usare un lettore aggiornato per i paragrafi con questi nuovi attributi.
+
 ## Come si consegna
 
 La [proiezione corrente](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/CurrentCopy.kt) ricostruisce le immagini in PNG con i soli pixel interni, genera un PDF di sole pagine visibili rasterizzate e rimappa le pagine ripetute. Nel PN le annotazioni restano vettoriali e distinte dallo sfondo. Il ritaglio viene applicato prima del ridimensionamento. Il WAV viene ricostruito e l'AAC supportato viene rimontato nel contenitore corrente. L'esportatore si ferma se manca una parte o se il formato non permette una copia pulita. Le versioni superate, le fonti originali Samsung, gli allegati rimossi e le code di lavoro restano fuori dalla consegna.
