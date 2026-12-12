@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.animation.ValueAnimator
+import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
@@ -30,8 +31,10 @@ internal class FluidCurve(spec: FiniteAnimationSpec<Float>) {
   }
 
   private fun scaled(elapsedMs: Long): Long? {
-    val scale = ValueAnimator.getDurationScale()
-    if (scale <= 0f || !ValueAnimator.areAnimatorsEnabled()) return null
+    if (!ValueAnimator.areAnimatorsEnabled()) return null
+    // The scale itself is public from Android 13; before, only «off» is known.
+    val scale = if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale() else 1f
+    if (scale <= 0f) return null
     return (maxOf(0L, elapsedMs) * 1_000_000.0 / scale).toLong()
   }
 }
