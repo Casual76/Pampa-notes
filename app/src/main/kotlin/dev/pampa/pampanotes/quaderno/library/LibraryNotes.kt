@@ -80,7 +80,8 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
     }
     return when (view) {
       LibraryView.Folder -> readable.filter { it.folderId == available.currentId }
-      LibraryView.All -> readable
+      // D56 · Una registrazione senza appunti sta in Registrazioni e nella sua cartella, non in «Tutte le note».
+      LibraryView.All -> readable.filter { it.id !in recordings }
       LibraryView.Favorites -> readable.filter { it.pinned }
       LibraryView.Recordings -> readable.filter { it.id in recordings }
       LibraryView.Trash -> all.filter {

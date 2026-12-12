@@ -100,7 +100,7 @@ class NotebookLibraryTest {
   private var opened: String? = null
   private var deletedFolder: String? = null
   private var restoredFolder: String? = null
-  private var emptied = 0
+  private val emptied = mutableListOf<List<String>>()
   private var settings = 0
   private lateinit var backLabel: String
   private fun extras(types: List<DocumentType> = DocumentTypes.available(), recordings: Set<String> = emptySet()) =
@@ -110,7 +110,7 @@ class NotebookLibraryTest {
       onSettings = { settings++ },
       onDeleteFolder = { deletedFolder = it },
       onRestoreFolder = { restoredFolder = it },
-      onEmptyTrash = { emptied++ },
+      onEmptyTrash = { emptied.add(it) },
     )
 
   private fun show(
@@ -691,9 +691,12 @@ class NotebookLibraryTest {
     rule.runOnIdle { assertEquals("lab", restoredFolder) }
     click(R.string.qnav_empty_trash)
     awaitText(context.getString(R.string.qnav_empty_trash_title))
-    rule.runOnIdle { assertEquals(0, emptied) }
+    rule.onNodeWithText("2 note si eliminano per sempre. Se ne va anche 1 cartella eliminata. Non si può annullare.")
+      .assertExists()
+    rule.runOnIdle { assertTrue(emptied.isEmpty()) }
     rule.onAllNodes(hasText(context.getString(R.string.qnav_empty_trash)) and hasClickAction()).onLast().performClick()
-    rule.runOnIdle { assertEquals(1, emptied) }
+    // L2 · Si eliminano proprio le note che il cestino mostra.
+    rule.runOnIdle { assertEquals(listOf(listOf("a", "b")), emptied) }
   }
 
   @Test fun deletingForeverFromTheTrashAsksFirst() {
@@ -726,11 +729,23 @@ class NotebookLibraryTest {
     awaitText("Spettri")
   }
 
-  @Test fun recordingsShowOnlyTheNotesWithoutWriting() {
+  @Test fun recordingsShowOnlyTheNotesWithoutWritingAndLeaveAllNotes() {
     show(extras = extras(recordings = setOf("c")))
     place(R.string.qnav_recordings)
     awaitText("Fuori")
     rule.onNodeWithText("Spettri").assertDoesNotExist()
+    // D56 · Non in «Tutte le note», ma sì nella cartella in cui è stata importata.
+    val all = context.getString(R.string.qnav_all)
+    place(R.string.qnav_all)
+    rule.waitUntil(5_000) {
+      rule.onAllNodes(hasText(all) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        .fetchSemanticsNodes().isEmpty() && rule.onAllNodesWithText(all).fetchSemanticsNodes().isNotEmpty()
+    }
+    awaitText("Spettri")
+    rule.onNodeWithText("Fuori").assertDoesNotExist()
+    click(R.string.qnav_open_drawer)
+    row(context.getString(R.string.qlibrary_root)).performClick()
+    awaitText("Fuori")
   }
 
   @Test
@@ -746,5 +761,21 @@ class NotebookLibraryTest {
     row(context.getString(R.string.qnav_all)).performClick()
     awaitText("Fuori")
     row(context.getString(R.string.qnav_all)).assertIsDisplayed()
+  }
+
+  /** L2 · Con le sole cartelle eliminate il conto lo dice, e con un tipo in anteprima non si tocca nessun documento. */
+  @Test fun emptyingTheTrashSaysAndDeletesExactlyWhatItShows() {
+    val moment = System.currentTimeMillis()
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "c") it.copy(trashedAt = moment) else it })
+    show(tree = { it.put("old", LibraryFolder("Vecchia")).trashFolder("old", moment) },
+      extras = extras(types = DocumentTypes.available(preview = true)))
+    place(R.string.qlibrary_trash)
+    awaitText("Fuori")
+    rule.onAllNodesWithText(context.getString(R.string.qnav_type_sheets)).onFirst().performClick()
+    rule.waitUntil(5_000) { rule.onAllNodesWithText("Fuori").fetchSemanticsNodes().isEmpty() }
+    click(R.string.qnav_empty_trash)
+    rule.onNodeWithText("Se ne va anche 1 cartella eliminata. Non si può annullare.").assertExists()
+    rule.onAllNodes(hasText(context.getString(R.string.qnav_empty_trash)) and hasClickAction()).onLast().performClick()
+    rule.runOnIdle { assertEquals(listOf(emptyList<String>()), emptied) }
   }
 }

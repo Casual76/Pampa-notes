@@ -56,4 +56,15 @@
   <string name="qnav_settings_types_detail">Shows the document type picker at the bottom. Sheets and slides are empty for now.</string>
   <string name="qnav_settings_about">About</string>
   <string name="qnav_settings_version">Version</string>
+  <plurals name="qnav_purge_notes">
+    <item quantity="one">%1$d note will be deleted forever.</item>
+    <item quantity="other">%1$d notes will be deleted forever.</item>
+  </plurals>
+  <plurals name="qnav_purge_folders">
+    <item quantity="one">%1$d deleted folder goes too.</item>
+    <item quantity="other">%1$d deleted folders go too.</item>
+  </plurals>
+  <string name="qnav_purge_final">This cannot be undone.</string>
+  <string name="qnav_unreadable_folder">Some notes cannot be read right now: the folder stays until they can.</string>
+  <string name="qnav_unreadable_trash">Some notes cannot be read right now: deleted folders stay in the trash until they can.</string>
 </resources>

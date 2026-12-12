@@ -192,6 +192,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onDeleteFolder = model::deleteFolder,
           onRestoreFolder = model::restoreFolder,
           onEmptyTrash = model::emptyTrash,
+          trashDaysLeft = model.trashDaysLeft,
         ),
       )
     } else {

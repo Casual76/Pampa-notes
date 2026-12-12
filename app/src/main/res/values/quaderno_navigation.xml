@@ -66,4 +66,17 @@
   <string name="qnav_settings_types_detail">Mostra in basso la scelta del tipo di documento. Per ora fogli e presentazioni sono vuoti.</string>
   <string name="qnav_settings_about">Informazioni</string>
   <string name="qnav_settings_version">Versione</string>
+  <plurals name="qnav_purge_notes">
+    <item quantity="one">%1$d nota si elimina per sempre.</item>
+    <item quantity="many">%1$d note si eliminano per sempre.</item>
+    <item quantity="other">%1$d note si eliminano per sempre.</item>
+  </plurals>
+  <plurals name="qnav_purge_folders">
+    <item quantity="one">Se ne va anche %1$d cartella eliminata.</item>
+    <item quantity="many">Se ne vanno anche %1$d cartelle eliminate.</item>
+    <item quantity="other">Se ne vanno anche %1$d cartelle eliminate.</item>
+  </plurals>
+  <string name="qnav_purge_final">Non si può annullare.</string>
+  <string name="qnav_unreadable_folder">Alcune note non si leggono adesso: la cartella resta dov’è finché non tornano leggibili.</string>
+  <string name="qnav_unreadable_trash">Alcune note non si leggono adesso: le cartelle eliminate restano nel cestino finché non tornano leggibili.</string>
 </resources>

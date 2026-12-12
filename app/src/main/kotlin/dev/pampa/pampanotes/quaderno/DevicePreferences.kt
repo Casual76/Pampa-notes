@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
+import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 
 /**
  * Quello che questo dispositivo ricorda della biblioteca e non entra nelle note: quando è stata aperta ogni nota
@@ -14,6 +15,16 @@ import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 internal class DevicePreferences(private val preferences: SharedPreferences) {
   var opened by mutableStateOf(OpenedNotes.decode(preferences.getString(OPENED, null)))
     private set
+
+  /** M1 · Il tempo del cestino su questo dispositivo: da qui si contano i trenta giorni, non dall'orologio della nota. */
+  var trashClock by mutableStateOf(TrashClock.decode(preferences.getString(TRASH_CLOCK, null)))
+    private set
+
+  fun updateTrash(clock: TrashClock) {
+    if (clock == trashClock) return
+    trashClock = clock
+    preferences.edit { putString(TRASH_CLOCK, clock.encode()) }
+  }
 
   /** Mostra la pillola dei tipi con fogli e presentazioni vuoti (Impostazioni → Anteprima). */
   var previewTypes by mutableStateOf(preferences.getBoolean(PREVIEW_TYPES, false))
@@ -40,5 +51,6 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
+    const val TRASH_CLOCK = "trash_clock"
   }
 }

@@ -24,7 +24,8 @@ internal fun LibraryHousekeepingDialogs(
   restoring: String?,
   onDismissRestore: () -> Unit,
   onRestore: (String) -> Unit,
-  emptying: Int?,
+  /** Quante note e quante cartelle eliminate se ne andrebbero: le stesse che il cestino mostra. */
+  emptying: Pair<Int, Int>?,
   onDismissEmpty: () -> Unit,
   onEmpty: () -> Unit,
 ) {
@@ -64,7 +65,12 @@ internal fun LibraryHousekeepingDialogs(
     emptying != null -> FluidAlert(
       onDismissRequest = onDismissEmpty,
       title = stringResource(R.string.qnav_empty_trash_title),
-      message = pluralStringResource(R.plurals.qnav_purge_detail, emptying, emptying),
+      message = buildList {
+        val (notes, folders) = emptying
+        if (notes > 0 || folders == 0) add(pluralStringResource(R.plurals.qnav_purge_notes, notes, notes))
+        if (folders > 0) add(pluralStringResource(R.plurals.qnav_purge_folders, folders, folders))
+        add(stringResource(R.string.qnav_purge_final))
+      }.joinToString(" "),
       actions = listOf(
         FluidAlertAction(cancel, onDismissEmpty),
         FluidAlertAction(stringResource(R.string.qnav_empty_trash), onEmpty, FluidAlertAction.Emphasis.Destructive),

@@ -58,6 +58,9 @@ class LibraryNotesTest {
     assertEquals(listOf(null), librarySections(LibraryView.All, collection.active, opened, ZoneOffset.UTC, false).map { it.first })
     assertEquals(listOf(elsewhere), shown(LibraryView.Favorites, opened))
     assertEquals(listOf(third), shown(LibraryView.Recordings, recordings = setOf("third", "gone")))
+    // D56 · Una registrazione senza appunti sta in Registrazioni e nella sua cartella, non in «Tutte le note».
+    assertEquals(listOf(second, first, elsewhere), shown(LibraryView.All, opened, recordings = setOf("third")))
+    assertEquals(listOf(third, second, first), shown(LibraryView.Folder, recordings = setOf("third")))
     // Un tipo senza note (fogli, presentazioni in anteprima) svuota ogni vista ma non tocca le cartelle.
     val sheets = DocumentTypes.available(preview = true).last()
     assertEquals(emptyList<NoteInfo>(), collection.visible(library, LibraryView.All, type = sheets))
@@ -96,7 +99,8 @@ class LibraryNotesTest {
     val collection = LibraryNotes(listOf(older, deleted, middle, newer, tied))
     val groups = libraryMonths(listOf(older, middle, newer, tied), ZoneOffset.UTC)
     assertEquals(listOf(YearMonth.of(2025, 12), YearMonth.of(2024, 12)), groups.keys.toList())
-    assertEquals(listOf(newer, tied, middle, older), groups.values.flatten())
+    // A parità di creazione decide l'identità: «aa» prima di «b».
+    assertEquals(listOf(tied, newer, middle, older), groups.values.flatten())
     assertEquals(listOf(older, middle, newer, tied), collection.visible(library, LibraryView.All, "Roma", setOf("a", "c")))
     assertEquals(listOf(deleted), collection.visible(library, LibraryView.Trash))
     assertEquals(emptyMap<YearMonth, List<NoteInfo>>(), libraryMonths(emptyList(), ZoneOffset.UTC))

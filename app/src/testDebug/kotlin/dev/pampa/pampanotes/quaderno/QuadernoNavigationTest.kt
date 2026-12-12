@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.File
@@ -41,8 +42,8 @@ class QuadernoNavigationTest {
   private lateinit var back: OnBackPressedDispatcher
   private val seed by lazy { NotebookStore(File(application.filesDir, "quaderno")) }
 
-  private fun launch() {
-    rule.runOnUiThread { model = QuadernoViewModel(application, saved) }
+  private fun launch(now: () -> Long = System::currentTimeMillis, upkeep: (suspend () -> Unit)? = null) {
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved, null, null, null, now, upkeep) }
     rule.setContent {
       back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
       QuadernoApp(model)
@@ -50,13 +51,31 @@ class QuadernoNavigationTest {
     await()
   }
 
-  private fun await() {
+  private fun await(vm: QuadernoViewModel = model) {
     rule.waitUntil(10_000L) {
       org.robolectric.shadows.ShadowLooper.idleMainLooper()
-      !model.busy && model.session?.state?.value?.save != SaveState.SAVING
+      !vm.busy && vm.session?.state?.value?.save != SaveState.SAVING
     }
     rule.waitForIdle()
   }
+
+  /** Un altro avvio dello stesso processo o dopo la sua morte: un modello nuovo sugli stessi dati, senza schermo. */
+  private fun relaunch(handle: SavedStateHandle = SavedStateHandle(), now: () -> Long = System::currentTimeMillis): QuadernoViewModel {
+    lateinit var next: QuadernoViewModel
+    rule.runOnUiThread { next = QuadernoViewModel(application, handle, null, null, null, now, null) }
+    await(next)
+    return next
+  }
+
+  /** Il tempo del cestino di questo dispositivo, scritto come lo scrive l'app. */
+  private fun trashClock(elapsed: Long, wall: Long, seen: Map<String, Long>) {
+    val entries = seen.entries.joinToString(",") { (key, at) -> "\"$key\":$at" }
+    application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE).edit()
+      .putString("trash_clock", "{\"elapsed\":$elapsed,\"wall\":$wall,\"seen\":{$entries}}").commit()
+  }
+
+  private fun broken() = File(File(application.filesDir, "quaderno").apply { mkdirs() }, "rotta.pn")
+    .writeBytes(ByteArray(64) { 7 })
 
   private fun folders(build: (LibraryPreferences) -> LibraryPreferences) = runBlocking {
     application.libraryPreferences.updateData(build)
@@ -116,12 +135,19 @@ class QuadernoNavigationTest {
   }
 
   @Test fun theTrashEmptiesItselfAfterThirtyDaysAndByHandFreeingSpace() {
-    val old = note("Vecchia", trashedAt = System.currentTimeMillis() - 31 * day).info.id
-    val recent = note("Recente", trashedAt = System.currentTimeMillis() - day).info.id
+    val start = System.currentTimeMillis()
+    val oldAt = start - 31 * day
+    val recentAt = start - day
+    val goneAt = start - 40 * day
+    val old = note("Vecchia", trashedAt = oldAt).info.id
+    val recent = note("Recente", trashedAt = recentAt).info.id
     val alive = note("Viva").info.id
-    folders { LibraryPreferences().put("gone", LibraryFolder("Vuota")).trashFolder("gone", System.currentTimeMillis() - 40 * day) }
+    folders { LibraryPreferences().put("gone", LibraryFolder("Vuota")).trashFolder("gone", goneAt) }
     application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE).edit()
       .putString("opened", OpenedNotes().record(old, 1L).record(alive, 2L).encode()).commit()
+    // M1 · Questo dispositivo le ha viste nel cestino 31 giorni fa (la vecchia e la cartella) e ieri (la recente).
+    trashClock(elapsed = 31 * day, wall = start, seen = mapOf(
+      "n:$old:$oldAt" to 0L, "n:$recent:$recentAt" to 30 * day, "f:gone:$goneAt" to 0L))
     launch()
     assertEquals(setOf(recent, alive), model.catalog.notes.map { it.id }.toSet())
     assertFalse("gone" in library().folders)
@@ -223,5 +249,145 @@ class QuadernoNavigationTest {
     rule.runOnIdle { back.onBackPressed() }
     await()
     assertNull(model.session)
+  }
+
+  /** M1 · Un momento di eliminazione vecchio (un altro orologio, una copia) non fa scadere niente al primo avvio. */
+  @Test fun aTrashedNoteThisDeviceHasNeverSeenStartsItsThirtyDaysNow() {
+    val old = note("Da un altro telefono", trashedAt = System.currentTimeMillis() - 40 * day).info.id
+    launch()
+    assertTrue(model.catalog.notes.any { it.id == old })
+  }
+
+  /** M1 · Un orologio avanti di un mese, senza avvii nel mezzo, non svuota il cestino. */
+  @Test fun aClockThatJumpsAMonthAheadDoesNotEmptyTheTrash() {
+    val start = System.currentTimeMillis()
+    val yesterday = note("Ieri", trashedAt = start - day).info.id
+    launch(now = { start })
+    val later = relaunch(now = { start + 31 * day })
+    assertTrue(later.catalog.notes.any { it.id == yesterday })
+  }
+
+  /** M2 · Una nota illeggibile può stare nella cartella eliminata: svuotare non toglie la cartella dall'albero. */
+  @Test fun anUnreadableNoteKeepsItsDeletedFolderWhenTheTrashEmpties() {
+    val moment = System.currentTimeMillis()
+    folders { LibraryPreferences().put("gone", LibraryFolder("Vecchia")).trashFolder("gone", moment) }
+    note("Leggibile", "gone", trashedAt = moment)
+    broken()
+    launch()
+    assertEquals(1, model.catalog.unreadable)
+    rule.runOnIdle { model.emptyTrash() }
+    await()
+    assertTrue("gone" in library().folders)
+  }
+
+  /** M2 · Con una nota illeggibile la cartella non va nel cestino: potrebbe restarci dentro senza esserlo. */
+  @Test fun aFolderIsNotDeletedWhileANoteCannotBeRead() {
+    folders { LibraryPreferences().put("subject", LibraryFolder("Storia")) }
+    val kept = note("Kant", "subject").info.id
+    broken()
+    launch()
+    rule.runOnIdle { model.deleteFolder("subject") }
+    await()
+    assertNotNull(model.message)
+    assertFalse(library().inTrash("subject"))
+    assertNull(model.catalog.notes.single { it.id == kept }.trashedAt)
+  }
+
+  /** M3 · Un guasto della manutenzione del cestino non ferma il recupero di una registrazione né la ripresa. */
+  @Test fun aFailingTrashUpkeepNeverBlocksVoiceRecoveryOrResume() {
+    val draft = seed.save(NotebookDocument(info = NoteInfo(title = "Registrata"), draft = CaptureDraft())).info.id
+    val resumed = note("Aperta").info.id
+    saved["note"] = resumed
+    launch(upkeep = { throw java.io.IOException("biblioteca illeggibile") })
+    assertNull(model.store.load(draft).draft)
+    assertEquals(resumed, model.session?.noteId)
+  }
+
+  /** M4 · Un risultato di Aria aperto da una nota passata con ⇄ si apre, e Indietro torna a quella nota. */
+  @Test fun anAriaResultOpensFromANoteReachedWithTheSwitcher() {
+    val first = note("Alfa").info.id
+    val second = note("Beta").info.id
+    val result = note("Risultato").info.id
+    launch()
+    rule.runOnIdle { model.open(first) }
+    await()
+    rule.runOnIdle { model.switchTo(second) }
+    await()
+    rule.runOnIdle {
+      model.aria.show(emptyList())
+      model.aria.search("Risultato")
+    }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      model.aria.state.value?.results?.any { it.id == result } == true
+    }
+    rule.runOnIdle { model.openAriaResult(result) }
+    await()
+    assertEquals(result, model.session?.noteId)
+    rule.runOnIdle { model.close() }
+    await()
+    assertEquals(second, model.session?.noteId)
+  }
+
+  /** L1 · Una nota di prima che non si apre più svuota il percorso: una nota nuova torna alla biblioteca. */
+  @Test fun aBrokenReturnClearsThePathAndANewNoteGoesBackToTheLibrary() {
+    val first = note("Alfa").info.id
+    val second = note("Beta").info.id
+    val third = note("Gamma").info.id
+    launch()
+    rule.runOnIdle { model.open(first) }
+    await()
+    rule.runOnIdle { model.switchTo(second) }
+    await()
+    rule.runOnIdle { model.switchTo(third) }
+    await()
+    val gone = model.store.load(second)
+    model.store.save(gone.copy(info = gone.info.copy(trashedAt = System.currentTimeMillis())))
+    rule.runOnIdle { model.close() }
+    await()
+    assertNull(model.session)
+    rule.runOnIdle { model.create(NoteInfo.ROOT, Paper.PLAIN) }
+    await()
+    assertNotNull(model.session)
+    rule.runOnIdle { model.close() }
+    await()
+    assertNull(model.session)
+  }
+
+  /** L4 · «Annulla» funziona anche se nel frattempo si è aperta una nota. */
+  @Test fun undoStillWorksAfterOpeningANote() {
+    val trashed = note("Da ripristinare").info.id
+    val other = note("Aperta").info.id
+    launch()
+    rule.runOnIdle { model.manage(listOf(trashed), LibraryAction.Trash) }
+    await()
+    val offer = checkNotNull(model.undo)
+    rule.runOnIdle { model.open(other) }
+    await()
+    rule.runOnIdle { model.settleUndo(offer, perform = true) }
+    await()
+    assertNull(model.message)
+    assertNull(model.catalog.notes.single { it.id == trashed }.trashedAt)
+    assertEquals(other, model.session?.noteId)
+  }
+
+  /** La pila delle note di prima sopravvive alla morte del processo: Indietro torna dove si era. */
+  @Test fun thePathBackSurvivesProcessDeath() {
+    val first = note("Alfa").info.id
+    val second = note("Beta").info.id
+    launch()
+    rule.runOnIdle { model.open(first) }
+    await()
+    rule.runOnIdle { model.switchTo(second) }
+    await()
+    val snapshot = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) })
+    val revived = relaunch(snapshot)
+    assertEquals(second, revived.session?.noteId)
+    rule.runOnIdle { revived.close() }
+    await(revived)
+    assertEquals(first, revived.session?.noteId)
+    rule.runOnIdle { revived.close() }
+    await(revived)
+    assertNull(revived.session)
   }
 }

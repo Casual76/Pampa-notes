@@ -93,7 +93,10 @@ internal class LibraryExtras(
   val onSettings: (() -> Unit)? = null,
   val onDeleteFolder: ((String) -> Unit)? = null,
   val onRestoreFolder: ((String) -> Unit)? = null,
-  val onEmptyTrash: (() -> Unit)? = null,
+  /** «Svuota cestino» elimina esattamente le note che il cestino mostra (L2), con le cartelle eliminate rimaste vuote. */
+  val onEmptyTrash: ((List<String>) -> Unit)? = null,
+  /** I giorni che restano a ogni nota nel cestino, contati su questo dispositivo (M1). Senza, dal momento nella nota. */
+  val trashDaysLeft: Map<String, Int> = emptyMap(),
   val now: () -> Long = System::currentTimeMillis,
 )
 
@@ -572,7 +575,8 @@ private fun LibraryBrowser(
               note = note,
               durationMs = catalog.durations[note.id],
               location = when {
-                inTrash -> trashLocation(allNames[note.folderId] ?: rootTitle, note.trashedAt, extras.now)
+                inTrash -> trashLocation(allNames[note.folderId] ?: rootTitle,
+                  extras.trashDaysLeft[note.id] ?: note.trashedAt?.let { TrashPolicy.daysLeft(it, extras.now()) })
                 inFolder -> null
                 else -> names[note.folderId] ?: rootTitle
               },
@@ -714,19 +718,19 @@ private fun LibraryBrowser(
       restoring = null
       extras.onRestoreFolder?.invoke(id)
     },
-    emptying = if (emptying && extras.onEmptyTrash != null) notes.size else null,
+    emptying = if (emptying && extras.onEmptyTrash != null) notes.size to trashedFolders.size else null,
     onDismissEmpty = { emptying = false },
     onEmpty = {
       emptying = false
-      extras.onEmptyTrash?.invoke()
+      extras.onEmptyTrash?.invoke(notes.map { it.id })
     },
   )
 }
 
 /** Nel cestino la riga sotto il titolo dice da dove viene la nota e quanto resta (D52). */
 @Composable
-private fun trashLocation(folder: String, trashedAt: Long?, now: () -> Long): String {
-  val left = TrashPolicy.daysLeft(trashedAt ?: return folder, now())
+private fun trashLocation(folder: String, daysLeft: Int?): String {
+  val left = daysLeft ?: return folder
   val time = if (left == 0) stringResource(R.string.qnav_trash_left_today)
   else pluralStringResource(R.plurals.qnav_trash_left, left, left)
   return "$folder · $time"
