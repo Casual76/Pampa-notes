@@ -56,6 +56,12 @@
 | D46 | Ordine: prima l'app **completamente funzionante** nella pratica, poi una fase **importante** dedicata alla grafica: colori, animazioni uniche curate quanto quelle di Samsung Notes, penne con comportamenti da app di disegno, menu riconoscibili invece dei componenti Fluid di serie. Per la fase grafica si potrà usare un gruppo di agenti dedicati. | Q4–Q11 |
 | D47 | **Priorità massima: un'app di note eccellente.** Quaderno deve essere prima di tutto un'app di note da usare ogni giorno, senza difetti e piacevole, al livello di Samsung Notes, OneNote e delle migliori app di note: scrittura a mano, testo, pagine, organizzazione, ricerca, velocità, affidabilità. Conversione da Samsung, voce e trascrizioni, esportazioni, più dispositivi e Aria si integrano, ma vengono dopo e non tolgono priorità al nucleo. | tutto il piano |
 | D48 | Il nucleo comprende anche la **navigazione di tutta l'app** (apertura, biblioteca, cartelle, passaggio fra note, indietro, ricerca, recenti, telefono e tablet), non solo il foglio. **Visione a lungo termine:** Pampa Notes avrà una faccia nuova e, dopo le note (testo tipo DOCX e scrittura a mano), gestirà anche **presentazioni e fogli di calcolo**, con priorità molto più bassa. Non si comincia ora, ma le scelte su documento, biblioteca e navigazione non devono precluderle. | tutto il piano |
+| D49 | Note a pagine e PDF scorrono in verticale continuo; lo sfoglio orizzontale «a libro» arriverà più avanti come opzione. | N2 |
+| D50 | Sul tablet una nota aperta occupa tutto lo schermo. Niente elenco affiancato al foglio. | N4 |
+| D51 | **L'app vecchia viene rivista completamente.** Quaderno non è un'app separata né una sezione: diventa la normalità di Pampa Notes. Le note sono prima di tutto note, che possono contenere registrazioni (arrivano quasi tutte dagli `.sdocx`); le registrazioni senza note stanno in una sezione poco invasiva. La struttura di navigazione si rifà da zero. | N3, N4, Q11 |
+| D52 | Il cestino si svuota da solo dopo 30 giorni, come in Samsung Notes, e si può svuotare a mano. | N3 |
+| D53 | La scrittura a mano non si cerca: nessun indice della grafia, come per la conversione in testo (D06). | N5 |
+| D54 | Ogni nota si può bloccare con l'impronta (o il PIN): anteprima nascosta in biblioteca, ricerca, miniature e Aria. Va definito prima della ricerca di N5 e tenuto conto in sincronizzazione. | N3, N5, Q9, Q10 |
 
 ## Scelte affidate al progetto
 
