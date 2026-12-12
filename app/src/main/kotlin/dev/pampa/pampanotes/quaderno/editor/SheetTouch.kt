@@ -128,7 +128,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun begin(event: MotionEvent, index: Int) {
     stopGesture()
     val view = sheet.transform ?: return
-    pointerLight?.cancel()
+    // A presenter's earlier marks stay while the laser keeps pointing (D42).
+    if (sheet.tools.selected != EditorTool.LASER) pointerLight?.cancel()
     live = null
     pointer = event.getPointerId(index)
     stylus = event.isStylus(index)

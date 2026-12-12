@@ -59,20 +59,74 @@ class LaserPointerTest {
     try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
   }
 
-  @Test fun staysOverTapeUntilLiftAndThenDisappearsWithoutUndoOrAudio() {
+  // D42: the pointer stays for five seconds after the pen leaves the screen, then fades.
+  @Test fun staysOverTapeForFiveSecondsAfterLiftAndThenDisappearsWithoutUndoOrAudio() {
     pen(MotionEvent.ACTION_DOWN, 110f, 85f, 100)
     pen(MotionEvent.ACTION_MOVE, 220f, 85f, 130)
     sheet.draw(canvas)
     assertEquals(Color.RED, image.getPixel(220, 85))
-    assertEquals(Color.BLUE, image.getPixel(120, 85))
     pen(MotionEvent.ACTION_UP, 234f, 85f, 140)
     sheet.draw(canvas)
     assertEquals(Color.RED, image.getPixel(234, 85))
     ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
     sheet.draw(canvas)
+    assertEquals(Color.RED, image.getPixel(234, 85))
+    // The default beam is hollow: its rails run either side of the path.
+    assertTrue((78..92).any { image.getPixel(160, it) != Color.BLUE })
+    ShadowSystemClock.advanceBy(Duration.ofMillis(2900))
+    sheet.draw(canvas)
+    assertEquals(Color.RED, image.getPixel(234, 85))
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
+    sheet.draw(canvas)
     assertEquals(Color.BLUE, image.getPixel(234, 85))
+    assertTrue((78..92).all { image.getPixel(160, it) == Color.BLUE })
     assertSame(original, sheet.page)
     assertTrue(sheet.study.revealed.isEmpty())
+  }
+
+  @Test fun everyStrokeStaysWhileThePresenterKeepsPointingAndAllFadeTogether() {
+    sheet.bind(original, tools.copy(laserStyle = LaserStyle.SOLID), false, false)
+    fun line(y: Float, start: Long) {
+      pen(MotionEvent.ACTION_DOWN, 420f, y, start)
+      pen(MotionEvent.ACTION_MOVE, 620f, y, start + 40)
+      pen(MotionEvent.ACTION_UP, 640f, y, start + 50)
+    }
+    line(300f, 0)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    line(400f, 4000)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    // Eight seconds after the first stroke, four after the second: both are still there.
+    sheet.draw(canvas)
+    assertNotEquals(Color.WHITE, image.getPixel(520, 300))
+    assertNotEquals(Color.WHITE, image.getPixel(520, 400))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(1150))
+    sheet.draw(canvas)
+    val fading = image.getPixel(520, 400)
+    assertNotEquals(Color.WHITE, fading)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(520, 300))
+    assertEquals(Color.WHITE, image.getPixel(520, 400))
+    assertSame(original, sheet.page)
+  }
+
+  @Test fun withReducedMotionTheTrailLeavesAtOnceAfterFiveSeconds() {
+    android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType)
+      .invoke(null, 0f)
+    try {
+      pen(MotionEvent.ACTION_DOWN, 420f, 300f, 0)
+      pen(MotionEvent.ACTION_MOVE, 620f, 300f, 40)
+      pen(MotionEvent.ACTION_UP, 640f, 300f, 50)
+      ShadowSystemClock.advanceBy(Duration.ofMillis(4900))
+      sheet.draw(canvas)
+      assertTrue((292..308).any { image.getPixel(520, it) != Color.WHITE })
+      ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+      sheet.draw(canvas)
+      assertTrue((292..308).all { image.getPixel(520, it) == Color.WHITE })
+    } finally {
+      android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType)
+        .invoke(null, 1f)
+    }
   }
 
   @Test fun neverStallsAfterTheMaximumSavedStrokeAndClearsOnCancellation() {
@@ -84,20 +138,20 @@ class LaserPointerTest {
     val matrix = android.graphics.Matrix()
     pointer.draw(canvas, matrix)
     assertEquals(Color.RED, image.getPixel(801, 303))
-    assertTrue(pointer.retained in 1..128)
+    assertTrue(pointer.retained in 1..LaserPointer.CAPACITY)
     pointer.cancel()
     assertEquals(0, pointer.retained)
   }
 
-  @Test fun aLongHoldLosesItsTrailAndSwitchingToolsClearsThePoint() {
+  @Test fun aLongHoldKeepsItsTrailAndSwitchingToolsClearsThePoint() {
     sheet.bind(original, tools.copy(laserStyle = LaserStyle.SOLID), false, false)
     pen(MotionEvent.ACTION_DOWN, 104f, 319f, 50)
     pen(MotionEvent.ACTION_MOVE, 224f, 319f, 111)
     sheet.draw(canvas)
     assertFalse(image.getPixel(192, 319) == Color.WHITE)
-    ShadowSystemClock.advanceBy(Duration.ofMillis(810))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(8100))
     sheet.draw(canvas)
-    assertEquals(Color.WHITE, image.getPixel(192, 319))
+    assertNotEquals(Color.WHITE, image.getPixel(192, 319))
     assertEquals(Color.RED, image.getPixel(224, 319))
     pen(MotionEvent.ACTION_UP, 224f, 319f, 921)
     sheet.bind(original, tools.copy(selected = EditorTool.PEN), false, false)

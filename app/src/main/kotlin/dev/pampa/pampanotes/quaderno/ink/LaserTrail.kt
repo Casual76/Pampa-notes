@@ -14,12 +14,16 @@ import kotlin.math.roundToInt
 
 enum class LaserStyle { SOLID, OUTLINE, DOT }
 
-/** Screen-space overlay. Only scratch buffers survive the frame, never the gesture. */
+/**
+ * Screen-space overlay. Only scratch buffers survive the frame, never the gesture. A live tip
+ * draws as a comet of the last [WINDOW_MS]; a kept trace ([whole]) draws along its full length
+ * with soft ends, so a presenter's earlier marks stay readable.
+ */
 internal class LaserTrail {
-  private val samples = FloatArray(MAX_SAMPLES * 2)
-  private val centers = FloatArray((MAX_STEPS + 1) * 2)
-  private val vertices = FloatArray((MAX_STEPS + 1) * COLUMNS * 2)
-  private val colors = IntArray((MAX_STEPS + 1) * COLUMNS)
+  private val samples = FloatArray(MAX_TRACE_SAMPLES * 2)
+  private val centers = FloatArray((MAX_TRACE_STEPS + 1) * 2)
+  private val vertices = FloatArray((MAX_TRACE_STEPS + 1) * COLUMNS * 2)
+  private val colors = IntArray((MAX_TRACE_STEPS + 1) * COLUMNS)
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
   private val wheel = SweepGradient(0f, 0f, SPECTRUM, null)
 
@@ -32,16 +36,22 @@ internal class LaserTrail {
     rainbow: Boolean,
     color: Int,
     alpha: Float = 1f,
+    whole: Boolean = false,
+    tip: Boolean = true,
   ) {
     if (!alpha.isFinite() || alpha <= 0f || !density.isFinite() || density <= 0f) return
     val opacity = alpha.coerceAtMost(1f) * if (rainbow) 1f else Color.alpha(color) / 255f
     if (opacity <= 0f) return
-    val count = recentSamples(stroke.points, style == LaserStyle.DOT)
+    val dot = style == LaserStyle.DOT
+    if (dot && !tip) return
+    val count = if (whole && !dot) allSamples(stroke.points) else recentSamples(stroke.points, dot)
     toScreen.mapPoints(samples, 0, samples, 0, count)
-    val steps = resample(count, STEP_DP * density)
+    val steps = if (whole) resample(count, wholeStep(count, density), MAX_TRACE_STEPS)
+      else resample(count, STEP_DP * density, MAX_STEPS)
     if (steps > 0) {
-      beam(canvas, steps, density, style == LaserStyle.OUTLINE, rainbow, color, opacity)
+      beam(canvas, steps, density, style == LaserStyle.OUTLINE, rainbow, color, opacity, whole)
     }
+    if (!tip) return
     val saved = canvas.save()
     try {
       canvas.translate(samples[0], samples[1])
@@ -75,9 +85,29 @@ internal class LaserTrail {
     return limit
   }
 
+  /** The newest samples first, like [recentSamples], without the time window. */
+  private fun allSamples(points: InkPoints): Int {
+    val count = minOf(MAX_TRACE_SAMPLES, points.size)
+    val last = points.size - 1
+    for (offset in 0 until count) {
+      samples[offset * 2] = points.x(last - offset)
+      samples[offset * 2 + 1] = points.y(last - offset)
+    }
+    return count
+  }
+
+  // A long trace takes longer steps rather than losing its oldest part.
+  private fun wholeStep(count: Int, density: Float): Float {
+    var length = 0f
+    for (i in 1 until count) {
+      length += hypot(samples[i * 2] - samples[i * 2 - 2], samples[i * 2 + 1] - samples[i * 2 - 1])
+    }
+    return maxOf(STEP_DP * density, length / MAX_TRACE_STEPS * 1.01f)
+  }
+
   // Walk backwards from the exact tip. Equal spacing keeps the taper and hue independent of
   // event batching and bounds work even for a single segment crossing the entire page.
-  private fun resample(count: Int, step: Float): Int {
+  private fun resample(count: Int, step: Float, maxSteps: Int): Int {
     centers[0] = samples[0]
     centers[1] = samples[1]
     var steps = 0
@@ -92,7 +122,7 @@ internal class LaserTrail {
         steps++
         centers[steps * 2] = x + dx * (needed / length)
         centers[steps * 2 + 1] = y + dy * (needed / length)
-        if (steps == MAX_STEPS) return steps
+        if (steps == maxSteps) return steps
         needed += step
       }
       needed -= length
@@ -102,6 +132,7 @@ internal class LaserTrail {
 
   private fun beam(
     canvas: Canvas, steps: Int, density: Float, outline: Boolean, rainbow: Boolean, color: Int, opacity: Float,
+    whole: Boolean,
   ) {
     // Each row spans the beam, from one transparent edge to the other. The hollow version
     // has two transparent inner vertices so the paper is never erased or painted over.
@@ -124,7 +155,11 @@ internal class LaserTrail {
       previousX = dx
       previousY = dy
       val t = row.toFloat() / steps
-      val fade = t * (2f - t)
+      // A comet thins out towards its tail; a kept trace only softens its two ends.
+      val fade = if (whole) {
+        val end = (minOf(row, steps - row) / END_ROWS).coerceAtMost(1f)
+        end * (2f - end)
+      } else t * (2f - t)
       val size = density * (.5f + .5f * fade) / hypot(dx, dy).coerceAtLeast(.001f)
       val normalX = -dy * size
       val normalY = dx * size
@@ -213,13 +248,16 @@ internal class LaserTrail {
     const val MAX_SAMPLES = 128
     const val STEP_DP = 3f
     const val MAX_STEPS = 80
+    const val MAX_TRACE_SAMPLES = 1024
+    const val MAX_TRACE_STEPS = 640
+    private const val END_ROWS = 4f
     const val COLUMNS = 12
     const val INDICES_PER_STEP = (COLUMNS - 1) * 6
     private val SPECTRUM = intArrayOf(0xffff3158.toInt(), 0xffff791e.toInt(), 0xffffc526.toInt(),
       0xff23cd82.toInt(), 0xff00bce4.toInt(), 0xff4162fa.toInt(), 0xffa646ec.toInt(), 0xffff3158.toInt())
-    private val INDICES = ShortArray(MAX_STEPS * INDICES_PER_STEP).apply {
+    private val INDICES = ShortArray(MAX_TRACE_STEPS * INDICES_PER_STEP).apply {
       var index = 0
-      for (row in 0 until MAX_STEPS) {
+      for (row in 0 until MAX_TRACE_STEPS) {
         for (column in 0 until COLUMNS - 1) {
           val a = row * COLUMNS + column
           val b = a + COLUMNS
