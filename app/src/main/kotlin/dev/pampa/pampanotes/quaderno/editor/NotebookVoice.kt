@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,10 +33,8 @@ import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.terminal
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal fun elapsedLabel(milliseconds: Long): String {
   val total = milliseconds.coerceAtLeast(0L) / 1000
@@ -207,7 +204,7 @@ internal fun VoicePanel(
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val picked = note.recordings.firstOrNull { it.id == editing }
     if (picked != null) {
-      VoiceDetails(picked, { editing = null }, session, player, correction)
+      VoiceDetails(note, picked, { editing = null }, session, player, correction) { onDismiss(); playLinked(it) }
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
@@ -259,7 +256,7 @@ internal fun VoicePanel(
             }
           }
           if (showTranscript && version != null) {
-            TranscriptText(version)
+            TranscriptText(note, recording, version, session) { onDismiss(); playLinked(it) }
           }
           FluidButton(stringResource(R.string.qn_voice_options), { editing = recording.id }, style = FluidButtonStyle.Plain)
         }
@@ -335,34 +332,10 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   }
 }
 
-/** Put a bound on native text layout even with a long recording at a large font scale. */
-@Composable
-private fun TranscriptText(version: RecordingVersion) = key(version.id) {
-  val parts by produceState<List<String>?>(null, version) {
-    value = withContext(Dispatchers.Default) { pdfTextChunks(version.text) }
-  }
-  val sections = parts
-  if (sections == null) {
-    Text(stringResource(R.string.qn_working))
-  } else if (sections.isNotEmpty()) {
-    var section by rememberSaveable { mutableIntStateOf(0) }
-    val index = section.coerceIn(sections.indices)
-    if (sections.size > 1) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.qn_transcript_section, index + 1, sections.size), Modifier.weight(1f))
-        FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_transcript_previous),
-          { section = index - 1 }, enabled = index > 0)
-        FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_transcript_next),
-          { section = index + 1 }, enabled = index < sections.lastIndex)
-      }
-    }
-    key(index) { SelectionContainer { Text(sections[index], style = MaterialTheme.typography.bodyLarge) } }
-  }
-}
-
 @Composable
 private fun VoiceDetails(
-  recording: Recording, close: () -> Unit, session: NotebookSession, player: NotebookPlayer, correction: VoiceEditing,
+  note: NotebookDocument, recording: Recording, close: () -> Unit, session: NotebookSession,
+  player: NotebookPlayer, correction: VoiceEditing, playLinked: (AudioAnchor) -> Unit,
 ) {
   var name by rememberSaveable(recording.id) { mutableStateOf(recording.title) }
   var remove by rememberSaveable(recording.id) { mutableStateOf(false) }
@@ -438,7 +411,7 @@ private fun VoiceDetails(
             close()
           }, fillWidth = true)
         }
-        TranscriptText(version)
+        TranscriptText(note, recording, version, session, playLinked)
       }
     }
     FluidButton(stringResource(R.string.qn_voice_remove), { remove = true },
@@ -496,16 +469,22 @@ internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close:
   val title = stringResource(R.string.qn_listen_multiple)
   val choices = remember(hits) { hits.distinctBy { it.partId to it.startMs } }
   val coincident = remember(choices) { choices.groupingBy { it.partId to it.startMs / 1000 }.eachCount() }
+  val destinations = remember(note.recordings) {
+    buildMap {
+      note.recordings.forEachIndexed { index, recording ->
+        recording.parts.forEachIndexed { part, item -> put(item.id, index to part) }
+      }
+    }
+  }
   val locale = LocalResources.current.configuration.locales[0]
   val separator = remember(locale) { java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator }
   FluidGlassModalPortal(visible = true, onDismissRequest = close, presentation = FluidGlassModalPresentation.Sheet,
     paneTitle = title) {
-    FluidSheetScaffold(title = title) {
-      FluidListGroup {
-        for (anchor in choices) {
-          val index = note.recordings.indexOfFirst { item -> item.parts.any { it.id == anchor.partId } }
-          val recording = note.recordings.getOrNull(index) ?: continue
-          val part = recording.parts.indexOfFirst { it.id == anchor.partId }
+    FluidSheetScaffold(title = title, scrollable = false) {
+      LazyColumn(Modifier.fillMaxWidth()) {
+        fluidGroupedItems(choices, animateItems = false) { anchor ->
+          val (index, part) = destinations[anchor.partId] ?: return@fluidGroupedItems
+          val recording = note.recordings[index]
           val issue = recording.parts[part].playbackIssue(note)
           val label = recording.title.ifBlank { stringResource(R.string.qn_record_name, index + 1) }
           val time = if (coincident.getValue(anchor.partId to anchor.startMs / 1000) > 1)

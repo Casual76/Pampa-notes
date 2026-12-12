@@ -1,0 +1,10 @@
+<resources>
+  <string name="qn_transcript_hear">Tocca le parole sottolineate per riascoltarle.</string>
+  <string name="qn_transcript_points">Punti di ascolto del brano</string>
+  <string name="qn_transcript_words">Torna al testo</string>
+  <string name="qn_transcript_point">Punto %1$d</string>
+  <string name="qn_transcript_select">Seleziona testo</string>
+  <string name="qn_transcript_copy">Copia brano</string>
+  <string name="qn_transcript_copied">Brano copiato</string>
+  <string name="qn_transcript_return">Torna al riascolto</string>
+</resources>

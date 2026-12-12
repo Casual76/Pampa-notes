@@ -1,0 +1,10 @@
+<resources>
+  <string name="qn_transcript_hear">Tap the underlined words to listen again.</string>
+  <string name="qn_transcript_points">Listening points in this passage</string>
+  <string name="qn_transcript_words">Back to text</string>
+  <string name="qn_transcript_point">Point %1$d</string>
+  <string name="qn_transcript_select">Select text</string>
+  <string name="qn_transcript_copy">Copy passage</string>
+  <string name="qn_transcript_copied">Passage copied</string>
+  <string name="qn_transcript_return">Back to listening</string>
+</resources>

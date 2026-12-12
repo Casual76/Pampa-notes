@@ -53,7 +53,7 @@ internal class TranscriptPassage(
 
 internal data class TranscriptChange(val start: Int, val end: Int, val replacement: String)
 
-private class Characters(private val text: String) {
+internal class Characters(private val text: String) {
   private val iterator by lazy(LazyThreadSafetyMode.NONE) {
     BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(this@Characters.text) }
   }
