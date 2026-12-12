@@ -463,7 +463,7 @@ internal fun NotebookEditor(
         when {
           readingOnly -> Unit
           selection.isNotEmpty() -> SelectionDock(note, page, selection, canvas?.selectedObjects()?.second,
-            { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.pdf == null,
+            { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
             onChange = { requested, next ->
               val current = session.state.value
               if (current.page !== page || current.document.pages !== note.pages ||
@@ -497,7 +497,7 @@ internal fun NotebookEditor(
               verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
             ) {
               if (!typing || stack) NotebookToolDock(
-                tools, ::setTools, dark && page.pdf == null, state.canUndo, state.canRedo, undo, redo,
+                tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
                 onWheel = { canvas?.showWheel() }, study = canvas?.study,
                 stacked = true, onKeyboard = { canvas?.editor?.focusForTyping() },
                 clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
@@ -505,7 +505,7 @@ internal fun NotebookEditor(
                   { clearInk = page to tools }
                 } else null)
               if (typing) FormattingDock(
-                canvas?.editor, formatting, dark && page.pdf == null,
+                canvas?.editor, formatting, dark && page.paperFollowsTheme,
                 { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo,
                 state.canUndo, state.canRedo, Modifier, stacked = stack)
             }
@@ -513,7 +513,7 @@ internal fun NotebookEditor(
         }
         wheel?.let { placement ->
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
-            NotebookWheel(placement, tools, ::setTools, dark && page.pdf == null,
+            NotebookWheel(placement, tools, ::setTools, dark && page.paperFollowsTheme,
               state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null })
           }
         }

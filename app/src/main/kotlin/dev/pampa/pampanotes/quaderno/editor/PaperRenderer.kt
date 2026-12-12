@@ -19,6 +19,17 @@ import kotlin.math.hypot
 
 internal typealias AssetBitmap = (Asset, Int?) -> Bitmap?
 
+/**
+ * Plain paper follows the app's theme in dark mode, and so do black and white ink and text on it. A PDF page keeps its
+ * own colours, and so does a page whose paper is a photo: a locked image filling the page from its corner, as a
+ * converted annotation has. A photo the writer placed (never locked) stays a photo on themed paper.
+ */
+internal val NotePage.paperFollowsTheme: Boolean
+  get() = pdf == null && images.firstOrNull()?.let { paper ->
+    paper.locked && paper.left == 0f && paper.top == 0f && paper.width == width && paper.height == height &&
+      paper.rotation == 0f
+  } != true
+
 internal class PaperRenderer {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val clock = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -39,10 +50,11 @@ internal class PaperRenderer {
     try {
       canvas.concat(matrix)
       if (!canvas.clipRect(0f, 0f, page.width, page.height) || !canvas.getClipBounds(clip)) return
-      canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
+      val themed = dark && page.paperFollowsTheme
+      canvas.drawColor(if (themed) Color.BLACK else Color.WHITE)
       val pdf = page.pdf
       if (pdf == null) {
-        ruling(canvas, page, dark)
+        ruling(canvas, page, themed)
       } else {
         area.set(0f, 0f, page.width, page.height)
         if (pdf.asset.sha256 in missingMedia) waiting(canvas, page.width, dark = false)
@@ -61,10 +73,10 @@ internal class PaperRenderer {
         canvas.withRotation(image.rotation, centerX, centerY) {
           area.set(image.left, image.top, image.left + image.width, image.top + image.height)
           if (!canvas.quickRejectCompat(area)) {
-            if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, dark && pdf == null)
+            if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, themed)
             else {
               val original = bitmap(image.asset, null)
-              if (original != null) drawImage(canvas, image, original) else missing(canvas, dark)
+              if (original != null) drawImage(canvas, image, original) else missing(canvas, themed)
             }
           }
         }

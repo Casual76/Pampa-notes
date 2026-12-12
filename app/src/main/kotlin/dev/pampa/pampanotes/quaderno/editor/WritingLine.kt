@@ -92,7 +92,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       }
     }
     val density = sheet.resources.displayMetrics.density
-    val color = if (sheet.dark && sheet.page.pdf == null) DARK_PAPER else LIGHT_PAPER
+    val color = if (sheet.dark && sheet.page.paperFollowsTheme) DARK_PAPER else LIGHT_PAPER
     if (lastWidth != sheet.width || lastColor != color) {
       lastWidth = sheet.width
       lastColor = color

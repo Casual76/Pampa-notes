@@ -156,7 +156,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       editor.invalidatePageInput()
     }
     if (this.page !== page || dark != this.dark) {
-      if (editor.bind(page.text, dark && page.pdf == null)) {
+      if (editor.bind(page.text, dark && page.paperFollowsTheme)) {
         study.bind(this.page, page)
         this.page = page
       } else if (!replaced) {
@@ -204,7 +204,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.onSettled = null
     study.bind(page, accepted)
     page = accepted
-    if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.pdf == null)
+    if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     requestLayout()
     invalidate()
     onChange(accepted)
@@ -320,7 +320,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onDraw(canvas: Canvas) {
     val view = transform ?: return
-    canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
+    canvas.drawColor(if (dark && page.paperFollowsTheme) Color.BLACK else Color.WHITE)
     paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
     readingMark.draw(canvas, toScreen)
@@ -328,7 +328,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
       writing.draw(canvas, view)
       val live = touch.live()
-      val darkInk = dark && page.pdf == null
+      val darkInk = dark && page.paperFollowsTheme
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
       ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true)
       study.frame = inkIndex
@@ -352,7 +352,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (study.count > 0 || live?.brush == Brush.TAPE) {
         canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
           (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
-          val darkInk = dark && page.pdf == null
+          val darkInk = dark && page.paperFollowsTheme
           ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat())
           if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
         }

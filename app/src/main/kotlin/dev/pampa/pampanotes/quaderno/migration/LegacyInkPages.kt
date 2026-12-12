@@ -36,13 +36,7 @@ internal fun legacyInkPages(
   for (stroke in strokes) {
     checkCancelled()
     if (stroke.size !in 0.01f..1024f || !stroke.color.colorSpace.isSrgb) return null
-    val brush = when (stroke.tool) {
-      FluidInkTool.Pen -> Brush.FOUNTAIN
-      FluidInkTool.Highlighter -> Brush.HIGHLIGHTER
-      FluidInkTool.Pencil -> Brush.PENCIL
-      FluidInkTool.Monoline -> Brush.MONOLINE
-      else -> return null
-    }
+    val brush = stroke.tool.quadernoBrush() ?: return null
 
     // The first sample identifies the only candidate. Every sample must fit that same page.
     val hit = layout.binarySearchBy(stroke.points.y(0)) { it.top }
@@ -54,6 +48,15 @@ internal fun legacyInkPages(
     checkCancelled()
     if (it.ink.isEmpty()) it.page else it.page.copy(strokes = it.ink)
   }
+}
+
+/** The Quaderno brush for an R36 inking tool. Any other tool has no editable counterpart. */
+internal fun FluidInkTool.quadernoBrush(): Brush? = when (this) {
+  FluidInkTool.Pen -> Brush.FOUNTAIN
+  FluidInkTool.Highlighter -> Brush.HIGHLIGHTER
+  FluidInkTool.Pencil -> Brush.PENCIL
+  FluidInkTool.Monoline -> Brush.MONOLINE
+  else -> null
 }
 
 private class InkPage(val page: NotePage, val left: Float, val top: Float) {

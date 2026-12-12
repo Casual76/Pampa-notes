@@ -96,14 +96,27 @@ class NotebookMedia internal constructor(
     )
   }
 
-  suspend fun pdfNote(source: File, title: String, folderId: String): NotebookDocument = withContext(Dispatchers.IO) {
+  suspend fun pdfNote(source: File, title: String, folderId: String): NotebookDocument =
+    pdfNote(source, title, folderId, known = null, checkpoint = {})
+
+  /**
+   * [known] is the digest the caller already computed while making [source] its own private copy, so a large PDF is
+   * not hashed twice. [checkpoint] runs before opening and before every page, so revoked access stops the visit.
+   */
+  internal suspend fun pdfNote(
+    source: File, title: String, folderId: String, known: Asset?, checkpoint: () -> Unit,
+  ): NotebookDocument = withContext(Dispatchers.IO) {
+    checkpoint()
     withPdf(source) { pdf ->
-      val asset = source.asset(PDF)
+      checkpoint()
+      val asset = known?.also { require(it.mime == PDF && it.bytes == source.length()) } ?: source.asset(PDF)
       val pages = List(pdf.count) { index ->
         currentCoroutineContext().ensureActive()
+        checkpoint()
         val size = pdf.checkedSize(index)
         NotePage(width = size.width.toFloat(), height = size.height.toFloat(), pdf = PdfBackground(asset, index))
       }
+      checkpoint()
       NotebookDocument(
         info = NoteInfo(title = title, folderId = folderId),
         pages = pages,
