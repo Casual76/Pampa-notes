@@ -84,4 +84,47 @@ class WetInkTest {
     assertTrue(guard.stroke(600_000_000L))
     assertFalse(guard.stroke(700_000_000L))
   }
+
+  // Revisione 2: una forma (stessi punti, posizioni diverse) seguita dal tratto vero va ridisegnata tutta.
+  @Test fun aShapeFollowedByTheRawStrokeRedrawsTheirWholeUnionEvenInTheSameGeneration() {
+    val raw = PenStroke("s", Brush.MONOLINE, width = 3f, points = InkPoints.Builder().apply {
+      for (i in 0..30) add(100f + i * 20f, if (i % 2 == 0) 304f else 296f, i * 8, .5f)
+    }.build())
+    val shape = raw.copy(points = InkPoints.Builder().apply { for (i in 0..30) add(100f + i * 20f, 304f, i * 8, .5f) }.build())
+    val longer = raw.copy(points = InkPoints.Builder().apply {
+      for (i in 0..30) add(100f + i * 20f, if (i % 2 == 0) 304f else 296f, i * 8, .5f)
+      add(701f, 304f, 250, .5f)
+    }.build())
+    val damage = RectF()
+    WetStroke.damage(WetStroke.of(shape, 3, emptyList()), WetStroke.of(longer, 3, emptyList()), damage)
+    assertTrue("$damage", damage.left <= 100f && damage.right >= 701f)
+  }
+
+  // Revisione 6: dove la resa passa da nativa a Path (oltre 512 punti) si ridisegna tutto, e la coda non la fa cambiare.
+  @Test fun theRenderingModeNeverChangesUnderTheWetStrokeWithoutAFullRedraw() {
+    fun monoline(count: Int) = PenStroke("m", Brush.MONOLINE, width = 3f, points = InkPoints.Builder().apply {
+      for (i in 0 until count) add(10f + i, 100f + (i % 7), i * 2, .5f)
+    }.build())
+    val damage = RectF()
+    WetStroke.damage(WetStroke.of(monoline(512), 1, emptyList()), WetStroke.of(monoline(513), 1, emptyList()), damage)
+    assertTrue("$damage", damage.left <= 10f)
+    val tail = List(4) { WetStroke.Tip(530f + it, 100f, 2 * it + 2, .5f) }
+    val nearLimit = WetStroke.of(monoline(510), 1, tail)
+    assertTrue(nearLimit.stroke.points.size <= 512)
+    assertEquals(510, nearLimit.real)
+  }
+
+  // Revisione 3: il ripiego si riarma da solo dopo un po' di tratti sul foglio, e alla ripresa.
+  @Test fun theFallbackTriesTheLayerAgainLaterAndOnResume() {
+    val guard = WetGuard()
+    assertTrue(guard.stroke(600_000_000L))
+    assertFalse(guard.stroke(600_000_000L))
+    repeat(WetGuard.RETRY_AFTER - 1) { assertFalse(guard.sheetStroke()) }
+    assertTrue(guard.sheetStroke())
+    // Riprovato, un tratto lento lo rispegne subito; uno veloce lo tiene acceso.
+    assertFalse(guard.stroke(700_000_000L))
+    guard.resume()
+    assertTrue(guard.stroke(2_000_000L))
+    assertEquals(0, guard.strikes)
+  }
 }

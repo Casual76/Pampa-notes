@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,8 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Tune
 import dev.antigravity.fluidengine.ui.fluid.icons.Undo
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
+import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Brush
@@ -153,6 +156,10 @@ internal fun NotebookToolDock(
           checked = tools.drawWithFinger,
           onCheckedChange = { onTools(tools.copy(drawWithFinger = it)) },
         )
+        if (tools.selected == EditorTool.PEN) {
+          FluidListDivider()
+          InstantInkRow()
+        }
       }
       if (tools.selected == EditorTool.ERASER && clearPage != null) {
         FluidButton(stringResource(tools.clearLabel), {
@@ -174,6 +181,19 @@ internal fun ToolAnchor(id: Any, namespace: FluidGlassNamespace, content: @Compo
 }
 
 private enum class Options { Guide, Settings }
+
+/** D40 · Se il tratto istantaneo è attivo e quanto era indietro l'ultimo tratto: per giudicarlo sul tablet. */
+@Composable
+private fun InstantInkRow() {
+  val status by WetInkStatus.state.collectAsState()
+  val subtitle = when (status.mode) {
+    WetInkStatus.Mode.ACTIVE -> stringResource(R.string.qtools_instant_active, status.lastMs)
+    WetInkStatus.Mode.WAITING -> stringResource(R.string.qtools_instant_waiting)
+    WetInkStatus.Mode.FELL_BACK -> stringResource(R.string.qtools_instant_fell_back, status.lastMs)
+    WetInkStatus.Mode.UNAVAILABLE -> stringResource(R.string.qtools_instant_unavailable)
+  }
+  FluidListRow(title = stringResource(R.string.qtools_instant_ink), subtitle = subtitle)
+}
 
 private val dockOrder = listOf(
   EditorTool.TEXT, EditorTool.PEN, EditorTool.HIGHLIGHTER,

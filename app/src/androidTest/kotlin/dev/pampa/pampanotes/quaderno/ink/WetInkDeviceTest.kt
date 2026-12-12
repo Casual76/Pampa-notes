@@ -91,6 +91,9 @@ class WetInkDeviceTest {
 
       val y = 300f
       send(MotionEvent.ACTION_DOWN, 120f, y)
+      send(MotionEvent.ACTION_MOVE, 121f, y)
+      var firstWet: java.lang.ref.WeakReference<Any>? = null
+      runner.runOnMainSync { firstWet = java.lang.ref.WeakReference(requireNotNull(sheet.wet.currentWet)) }
       for (i in 1..40) {
         SystemClock.sleep(16)
         send(MotionEvent.ACTION_MOVE, 120f + i * 12f, y + (i % 4) * 3f)
@@ -102,6 +105,12 @@ class WetInkDeviceTest {
         seen = wet.size
         SystemClock.sleep(1000)
       }
+      // graphics-core tiene ogni gettone finché lo strato non si svuota: il primo tratto bagnato non deve restarci.
+      repeat(10) {
+        Runtime.getRuntime().gc()
+        if (firstWet?.get() != null) SystemClock.sleep(100)
+      }
+      assertNull("Il primo tratto bagnato è ancora trattenuto", firstWet?.get())
       var drawing = false
       runner.runOnMainSync { drawing = sheet.wet.drawing }
       assertTrue("Il tratto in corso non è sullo strato", drawing)

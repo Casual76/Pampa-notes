@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.ink
 
 import android.graphics.RectF
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.max
@@ -31,13 +32,16 @@ internal class WetStroke private constructor(
     const val REACH = 1.25f
 
     fun of(stroke: PenStroke, generation: Int, tail: List<Tip>): WetStroke {
-      if (tail.isEmpty()) return WetStroke(stroke, stroke, stroke.points.size, generation)
       val p = stroke.points
+      // La coda non deve cambiare la resa del tratto (nativa fino a 512 punti, Path oltre): quella la decide il vero.
+      val room = if (stroke.nativeShape()) NATIVE_POINTS - p.size else tail.size
+      val tips = if (room < tail.size) tail.take(room.coerceAtLeast(0)) else tail
+      if (tips.isEmpty()) return WetStroke(stroke, stroke, p.size, generation)
       val last = p.size - 1
-      val builder = InkPoints.Builder(p.size + tail.size)
+      val builder = InkPoints.Builder(p.size + tips.size)
       for (i in 0 until p.size) builder.add(p.x(i), p.y(i), p.timeMs(i), p.pressure(i), p.tilt(i), p.orientation(i))
       var time = p.timeMs(last)
-      for (tip in tail) {
+      for (tip in tips) {
         time = (p.timeMs(last) + tip.afterMs.coerceAtLeast(0)).coerceAtLeast(time).coerceAtMost(MAX_TIME)
         builder.add(tip.x, tip.y, time, tip.pressure?.coerceIn(0f, 1f) ?: p.pressure(last), p.tilt(last), p.orientation(last))
       }
@@ -54,10 +58,22 @@ internal class WetStroke private constructor(
         bounds(next.stroke, 0, out)
         return
       }
-      val from = if (previous.generation != next.generation || previous.source.id != next.source.id) 0
-        else max(0, min(previous.real, next.real) - 1 - REDRAW_BACK)
+      val start = max(0, min(previous.real, next.real) - 1 - REDRAW_BACK)
+      val from = if (previous.generation != next.generation || previous.source.id != next.source.id ||
+        !samePrefix(previous.source.points, next.source.points, start) ||
+        previous.stroke.nativeShape() != next.stroke.nativeShape()) 0 else start
       bounds(previous.stroke, from, out)
       bounds(next.stroke, from, out)
+    }
+
+    /**
+     * Un tratto che si allunga ha gli stessi punti di prima; una forma riconosciuta (o lasciata) ne ha altrettanti in
+     * posizioni diverse. Bastano l'inizio, il mezzo e il punto da cui si ridisegnerebbe.
+     */
+    private fun samePrefix(a: InkPoints, b: InkPoints, until: Int): Boolean {
+      if (until >= a.size || until >= b.size) return a.size == b.size || until == 0
+      for (i in intArrayOf(0, until / 2, until)) if (a.x(i) != b.x(i) || a.y(i) != b.y(i)) return false
+      return true
     }
 
     /** Unisce a [out] l'ingombro dei punti da [from] in poi, con la punta più larga possibile. */
@@ -80,6 +96,25 @@ internal class WetStroke private constructor(
 
     private const val MAX_TIME = 16_777_215
   }
+}
+
+/** Il limite oltre cui [NotebookInkRenderer] passa dalla resa nativa di androidx.ink al Path. */
+internal const val NATIVE_POINTS = 512
+
+/**
+ * La resa nativa vale per penna e pennello tra 2 e [NATIVE_POINTS] punti, senza pause oltre il secondo e con un
+ * movimento; tutto il resto passa da Path. Una regola sola per il foglio e per lo strato bagnato.
+ */
+internal fun PenStroke.nativeShape(): Boolean {
+  if (brush != Brush.MONOLINE && brush != Brush.BRUSH) return false
+  val p = points
+  if (p.size !in 2..NATIVE_POINTS) return false
+  var moved = false
+  for (i in 1 until p.size) {
+    if (p.timeMs(i) - p.timeMs(i - 1) > 1000) return false
+    if (p.x(i) != p.x(i - 1) || p.y(i) != p.y(i - 1)) moved = true
+  }
+  return moved
 }
 
 /**
@@ -161,20 +196,53 @@ internal class WetHandoff {
  * D40 · Lo strato bagnato deve arrivare prima del foglio. Dove non c'è un front buffer vero (l'emulatore software, un
  * dispositivo senza `USAGE_FRONT_BUFFER`) graphics-core copia il buffer a ogni disegno e può restare indietro di
  * secondi: allora il tratto torna al foglio, com'era prima. Un tratto lento si perdona (il primo, con il JIT); due di
- * fila oltre [LIMIT_NANOS] spengono lo strato finché il foglio resta aperto.
+ * fila oltre [LIMIT_NANOS] spengono lo strato. Dopo [RETRY_AFTER] tratti disegnati dal foglio, o alla ripresa
+ * dell'app, lo si riprova: un tratto lento lo rispegne subito, uno veloce lo tiene acceso.
  */
 internal class WetGuard(private val limitNanos: Long = LIMIT_NANOS) {
   private var slow = 0
+  private var resting = 0
+  val strikes: Int get() = slow
+  var active = true
+    private set
 
   /** Quanto era indietro lo schermo al sollevamento della penna. `false` quando lo strato va spento. */
   fun stroke(behindNanos: Long): Boolean {
     slow = if (behindNanos > limitNanos) slow + 1 else 0
-    return slow < STRIKES
+    if (slow >= STRIKES) active = false
+    return active
+  }
+
+  /** Un tratto disegnato dal foglio mentre lo strato è spento. `true` quando è ora di riprovarlo. */
+  fun sheetStroke(): Boolean {
+    if (active || ++resting < RETRY_AFTER) return false
+    resting = 0
+    slow = STRIKES - 1
+    active = true
+    return true
+  }
+
+  /** L'app torna in primo piano: lo strato si riprova da capo. */
+  fun resume() {
+    slow = 0
+    resting = 0
+    active = true
   }
 
   companion object {
     /** Tre fotogrammi a 60 Hz: oltre, il foglio da solo farebbe meglio. */
     const val LIMIT_NANOS = 50_000_000L
     const val STRIKES = 2
+    const val RETRY_AFTER = 30
   }
+}
+
+/**
+ * D40 · Lo stato dello strato bagnato per la riga di diagnosi nelle impostazioni della penna: sul tablet si vede se il
+ * tratto istantaneo è attivo e quanto era indietro l'ultimo tratto (al sollevamento, fino alla consegna del buffer).
+ */
+internal object WetInkStatus {
+  enum class Mode { UNAVAILABLE, WAITING, ACTIVE, FELL_BACK }
+  data class State(val mode: Mode = Mode.UNAVAILABLE, val lastMs: Long = -1L)
+  val state = kotlinx.coroutines.flow.MutableStateFlow(State())
 }

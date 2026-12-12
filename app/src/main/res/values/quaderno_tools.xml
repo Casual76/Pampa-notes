@@ -37,4 +37,9 @@
   <string name="qtools_add_favorite">Aggiungi la punta ai preferiti</string>
   <string name="qtools_remove_favorite">Rimuovi la punta dai preferiti</string>
   <string name="qtools_favorites_full">Sei preferiti salvati. Scegline uno per rimuoverlo.</string>
+  <string name="qtools_instant_ink">Tratto istantaneo</string>
+  <string name="qtools_instant_active">Attivo · al sollevamento indietro di %1$d ms</string>
+  <string name="qtools_instant_waiting">Pronto per il prossimo tratto</string>
+  <string name="qtools_instant_fell_back">Torna al foglio: indietro di %1$d ms. Si riprova dopo qualche tratto.</string>
+  <string name="qtools_instant_unavailable">Non disponibile su questo dispositivo</string>
 </resources>

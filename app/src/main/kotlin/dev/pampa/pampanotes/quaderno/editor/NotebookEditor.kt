@@ -155,6 +155,8 @@ internal fun NotebookEditor(
   }
 
   fun finish() {
+    // D40: un pannello, un menu o una pagina stanno per comparire sopra il foglio.
+    canvas?.settleInk()
     canvas?.editor?.finishEditing()
     wheel = null
     canvas?.clearSelection()
@@ -181,6 +183,7 @@ internal fun NotebookEditor(
 
   fun toggleFullScreen() {
     onEditorInput()
+    canvas?.settleInk()
     wheel = null
     fullScreen = !fullScreen
   }
@@ -457,7 +460,10 @@ internal fun NotebookEditor(
           }
         }
         if (fullScreen && !reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.TopEnd))
-        if (selectionWork.busy || slowSave && state.save == SaveState.SAVING) {
+        val busy = selectionWork.busy || slowSave && state.save == SaveState.SAVING
+        // D40: la barra di avanzamento sta sopra il foglio, e lo strato bagnato sopra a tutto.
+        LaunchedEffect(busy) { if (busy) canvas?.settleInk() }
+        if (busy) {
           val saving = stringResource(if (selectionWork.busy) R.string.qn_working else R.string.qn_saving)
           LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter)
             .semantics { contentDescription = saving })

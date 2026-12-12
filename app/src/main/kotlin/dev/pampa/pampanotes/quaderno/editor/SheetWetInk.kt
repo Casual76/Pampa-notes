@@ -1,29 +1,31 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
-import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.util.Log
 import android.view.MotionEvent
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
+import androidx.graphics.surface.SurfaceControlCompat
 import androidx.input.motionprediction.MotionEventPredictor
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.ink.WetGuard
+import dev.pampa.pampanotes.quaderno.ink.WetFrame
 import dev.pampa.pampanotes.quaderno.ink.WetHandoff
+import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
+import dev.pampa.pampanotes.quaderno.ink.WetLatency
+import dev.pampa.pampanotes.quaderno.ink.WetScene
 import dev.pampa.pampanotes.quaderno.ink.WetStroke
-import kotlin.math.ceil
-import kotlin.math.floor
+import dev.pampa.pampanotes.quaderno.ink.WetToken
 
 /**
  * D40 · Il tratto in corso disegnato subito, come in Samsung Notes. Da Android 10 una SurfaceView sopra il foglio
@@ -36,11 +38,17 @@ import kotlin.math.floor
  * Solo la penna usa lo strato. Evidenziatore e nastro restano sul foglio: stanno sotto (o sopra) altri strati della
  * pagina, e sopra a tutto cambierebbero aspetto al sollevamento.
  */
-// WetLayer esiste solo da Android 10: lo crea attach() dopo il controllo della versione.
-@SuppressLint("NewApi")
 internal class SheetWetInk(private val sheet: NotebookSheet) {
   private val handoff = WetHandoff()
-  private var layer: WetLayer? = null
+  private var layer: WetSurface? = null
+  private var scene: WetScene? = null
+  private var epoch = 0
+  private var seq = 0L
+  /** Gettoni mandati da quando lo strato si è svuotato l'ultima volta: graphics-core li tiene tutti. */
+  private var tokens = 0
+
+  /** Chi crea lo strato: il front buffer, o un finto nelle prove. */
+  var surfaceFactory: (NotebookSheet, WetScene) -> WetSurface? = { sheet, scene -> frontBufferSurface(sheet, scene) }
   private var predictor: MotionEventPredictor? = null
   private var predictionUnavailable = false
   private var frame: WetFrame? = null
@@ -53,12 +61,17 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   /** Consegna del primo e dell'ultimo punto mandati allo strato in questo tratto. */
   private var firstPosted = 0L
   private var lastPosted = 0L
+  private var allowed = true
 
-  /** Spento, il foglio disegna sempre da sé il tratto in corso (prove e confronti). */
-  var enabled = true
+  /**
+   * Lo strato si usa: non spento a mano (prove e confronti) e non spento dal ripiego perché restava indietro.
+   * Spegnerlo passa subito i tratti al foglio.
+   */
+  var enabled: Boolean
+    get() = allowed && guard.active
     set(value) {
       if (!value) handoff()
-      field = value
+      allowed = value
     }
 
   /** Misure della latenza, per le prove e per `adb shell setprop log.tag.QuadernoInk DEBUG`. */
@@ -73,6 +86,12 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   /** C'è uno strato pronto (Android 10 e finestra accelerata). */
   val available: Boolean get() = layer?.valid == true
 
+  /** Il tratto bagnato in corso, per le prove. */
+  internal val currentWet: WetStroke? get() = wet
+
+  /** I tratti lenti di fila contati dal ripiego, per le prove. */
+  internal val guardStrikes: Int get() = guard.strikes
+
   private val settle = Runnable { handoff() }
   private val tick = object : Runnable {
     override fun run() {
@@ -81,16 +100,18 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   }
 
   fun attach() {
-    if (Build.VERSION.SDK_INT < 29 || layer != null || !sheet.isAttachedToWindow || !sheet.isHardwareAccelerated) return
-    val created = try {
-      WetLayer(sheet.context, latency)
-    } catch (_: LinkageError) {
-      null
-    } catch (_: RuntimeException) {
-      null
-    } ?: return
-    layer = created
-    sheet.addWetView(created.view)
+    if (layer != null || !guard.active) return
+    val created = WetScene(latency)
+    val surface = surfaceFactory(sheet, created)
+    if (surface == null) {
+      publish(WetInkStatus.Mode.UNAVAILABLE)
+      return
+    }
+    scene = created
+    layer = surface
+    surface.onReset = ::surfaceReset
+    sheet.addWetView(surface.view)
+    if (WetInkStatus.state.value.mode != WetInkStatus.Mode.ACTIVE) publish(WetInkStatus.Mode.WAITING)
   }
 
   fun detach() {
@@ -98,20 +119,54 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(tick)
     frame = null
     wet = null
+    scene?.latest = null
     handoff.reset()
     hiding = false
     predictor = null
+    firstPosted = 0L
+    lastPosted = 0L
+    tokens = 0
     val old = layer ?: return
     layer = null
+    scene = null
+    old.onReset = null
     sheet.removeWetView(old.view)
     old.release()
   }
 
+  /** L'app torna in primo piano: uno strato spento dal ripiego si riprova. */
+  fun resume() {
+    if (guard.active) return
+    guard.resume()
+    if (sheet.isAttachedToWindow) attach()
+  }
+
+  /** Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova. */
+  fun sheetStroke() {
+    if (guard.sheetStroke() && sheet.isAttachedToWindow) attach()
+  }
+
+  private fun post(token: WetToken) {
+    val layer = layer ?: return
+    token.epoch = epoch
+    token.seq = ++seq
+    if (token.kind == WetToken.DRAW) scene?.newest = token.seq
+    tokens++
+    layer.render(token)
+  }
+
   /** Un tratto di penna comincia con [event]. `true` se lo disegna lo strato. */
   fun begin(event: MotionEvent, pointer: Int, darkInk: Boolean): Boolean {
+    sheet.removeCallbacks(settle)
+    val started = start(event, pointer, darkInk)
+    // Se questo tratto passa dal foglio, anche quelli finiti che lo strato tiene ancora devono tornarci, subito.
+    if (!started && handoff.pending.isNotEmpty()) handoff()
+    return started
+  }
+
+  private fun start(event: MotionEvent, pointer: Int, darkInk: Boolean): Boolean {
     val layer = layer ?: return false
     val view = sheet.transform ?: return false
-    sheet.removeCallbacks(settle)
     if (!enabled || !layer.valid) return false
     when (handoff.begin()) {
       WetHandoff.Start.SHEET -> return false
@@ -131,6 +186,8 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     frame = WetFrame(matrix, clip, darkInk, sheet.coveringTapes())
     generation++
     wet = null
+    firstPosted = 0L
+    lastPosted = 0L
     pointerId = pointer
     lastEventTime = event.eventTime
     predictor()?.record(event)
@@ -152,7 +209,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   /** Il tratto è cresciuto con [event]: si disegna con la punta prevista. */
   fun update(stroke: PenStroke, event: MotionEvent?) {
     val frame = frame ?: return
-    val layer = layer ?: return
+    val scene = scene ?: return
     var tail = emptyList<WetStroke.Tip>()
     if (event != null) {
       predictor?.record(event)
@@ -164,10 +221,12 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     val now = System.nanoTime()
     if (firstPosted == 0L) firstPosted = now
     lastPosted = now
-    layer.post(WetLayer.Work(WetLayer.DRAW, next, frame, event?.nanos() ?: 0L, now))
+    // Il gettone resta piccolo: il tratto lo legge la scena, e il precedente può andarsene.
+    scene.latest = next
+    post(WetToken(WetToken.DRAW, null, frame, event?.nanos() ?: 0L, now))
   }
 
-  /** Una forma riconosciuta prende il posto del tratto. */
+  /** Una forma riconosciuta (o lasciata) prende il posto del tratto: si ridisegna tutto. */
   fun replace(stroke: PenStroke) {
     if (frame == null) return
     generation++
@@ -177,27 +236,33 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   /** Il tratto è nel documento: lo strato lo tiene finché non passa al foglio. */
   fun finish(stroke: PenStroke) {
     val frame = frame ?: return
-    val layer = layer ?: return
+    val scene = scene ?: return
     this.frame = null
     wet = null
-    // Quanto era indietro lo schermo al sollevamento: l'ultimo punto disegnato contro l'ultimo mandato.
+    scene.latest = null
+    // Quanto era indietro lo schermo al sollevamento: l'ultimo punto consegnato contro l'ultimo mandato.
     val now = System.nanoTime()
-    val drawn = layer.drawnReceived
+    val drawn = scene.drawnReceived
     val behind = when {
       lastPosted == 0L -> 0L
-      drawn == lastPosted -> layer.drawnAt - drawn
+      drawn == lastPosted -> scene.drawnAt - drawn
       else -> now - maxOf(drawn, firstPosted)
     }
     firstPosted = 0L
     lastPosted = 0L
-    layer.post(WetLayer.Work(WetLayer.FINISH, WetStroke.of(stroke, generation, emptyList()), frame, 0L, now))
+    post(WetToken(WetToken.FINISH, WetStroke.of(stroke, generation, emptyList()), frame, 0L, now))
     handoff.finished(stroke.id)
     latency.strokeEnded()
+    val ms = behind / 1_000_000
     if (guard.stroke(behind)) {
-      sheet.postDelayed(settle, SETTLE_MS)
+      publish(WetInkStatus.Mode.ACTIVE, ms)
+      // graphics-core tiene ogni gettone finché lo strato non si svuota: anche scrivendo senza pause, ogni tanto si passa.
+      if (handoff.pending.size >= MAX_HELD || tokens >= MAX_TOKENS) handoff()
+      else sheet.postDelayed(settle, SETTLE_MS)
     } else {
-      Log.w(WetLatency.TAG, "Lo strato bagnato resta indietro di ${behind / 1_000_000} ms: il tratto torna al foglio")
-      enabled = false
+      Log.w(WetLatency.TAG, "Lo strato bagnato resta indietro di $ms ms: il tratto torna al foglio")
+      publish(WetInkStatus.Mode.FELL_BACK, ms)
+      handoff()
     }
   }
 
@@ -206,27 +271,34 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     val frame = frame ?: return
     this.frame = null
     wet = null
+    scene?.latest = null
     firstPosted = 0L
     lastPosted = 0L
-    layer?.post(WetLayer.Work(WetLayer.DROP, null, frame, 0L, System.nanoTime()))
+    post(WetToken(WetToken.DROP, null, frame, 0L, System.nanoTime()))
     handoff.dropped()
     if (handoff.pending.isNotEmpty()) sheet.postDelayed(settle, SETTLE_MS)
   }
 
   /**
    * Tutto passa al foglio, nello stesso fotogramma in cui lo strato esce dallo schermo: prima di un altro gesto, di
-   * uno zoom, di un cambio di pagina o di strumento, e dopo una pausa nella scrittura.
+   * uno zoom, di un cambio di pagina o di strumento, quando qualcosa compare sopra il foglio, e dopo una pausa.
    */
   fun handoff() {
     sheet.removeCallbacks(settle)
     val layer = layer
     frame = null
     wet = null
+    scene?.latest = null
+    firstPosted = 0L
+    lastPosted = 0L
     if (layer == null) {
       handoff.hide()
       return
     }
-    if (!handoff.hide()) return
+    if (!handoff.hide()) {
+      if (!guard.active && !hiding) detach()
+      return
+    }
     val metrics = sheet.resources.displayMetrics
     layer.view.translationX = metrics.widthPixels * 2f
     layer.view.translationY = metrics.heightPixels * 2f
@@ -235,14 +307,28 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     sheet.postOnAnimation(tick)
   }
 
+  /** La superficie è stata rifatta (o la sta ridisegnando il sistema): i tratti tornano al foglio, lo strato riparte. */
+  private fun surfaceReset() {
+    handoff()
+    epoch++
+  }
+
   private fun restore() {
     val layer = layer ?: return
+    epoch++
+    tokens = 0
     layer.clear()
     if (hiding) {
       layer.view.translationX = 0f
       layer.view.translationY = 0f
       hiding = false
     }
+    // Spento dal ripiego: superficie e thread se ne vanno finché non lo si riprova.
+    if (!guard.active) detach()
+  }
+
+  private fun publish(mode: WetInkStatus.Mode, ms: Long = WetInkStatus.state.value.lastMs) {
+    WetInkStatus.state.value = WetInkStatus.State(mode, ms)
   }
 
   private fun predict(): List<WetStroke.Tip> {
@@ -278,173 +364,100 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   private companion object {
     /** Una pausa nella scrittura: i tratti finiti passano al foglio. */
     const val SETTLE_MS = 500L
+    /** Oltre questi tratti finiti o gettoni, anche senza pause, si passa al foglio e lo strato si svuota. */
+    const val MAX_HELD = 64
+    const val MAX_TOKENS = 16_384
   }
 }
 
-/** Trasformazione, area del foglio sullo schermo, tema e nastri coprenti di un tratto: fissi finché dura. */
-internal class WetFrame(val matrix: Matrix, val clip: RectF, val dark: Boolean, val masks: List<PenStroke>)
+/**
+ * D40 · Lo strato a bassa latenza visto dal foglio. In produzione è il front buffer di graphics-core
+ * ([frontBufferSurface]); nelle prove un finto che trattiene i gettoni come fa `ParamQueue`.
+ */
+internal interface WetSurface {
+  val view: View
+  val valid: Boolean
+  /** Chiede un disegno: [WetScene.draw] lo farà sul thread dello strato. */
+  fun render(token: WetToken)
+  /** Svuota lo strato (già fuori schermo) e lascia andare i gettoni che graphics-core teneva. */
+  fun clear()
+  fun release()
+  /** La superficie è stata rifatta o ridisegnata dal sistema. */
+  var onReset: (() -> Unit)?
+}
 
-/** Lo strato vero. Il disegno avviene sul thread di graphics-core; tutto il resto sul thread principale. */
-@RequiresApi(29)
-internal class WetLayer(context: Context, private val latency: WetLatency) :
-  CanvasFrontBufferedRenderer.Callback<WetLayer.Work> {
-
-  class Work(val kind: Int, val wet: WetStroke?, val frame: WetFrame, val eventNanos: Long, val receivedNanos: Long) {
-    var epoch = 0
-    var seq = 0L
+/** Il front buffer di graphics-core, da Android 10 e solo in una finestra accelerata. */
+internal fun frontBufferSurface(sheet: View, scene: WetScene): WetSurface? {
+  if (Build.VERSION.SDK_INT < 29 || !sheet.isHardwareAccelerated) return null
+  return try {
+    FrontBufferSurface(sheet.context, scene)
+  } catch (_: LinkageError) {
+    null
+  } catch (_: RuntimeException) {
+    null
   }
+}
 
-  private class Held(val stroke: PenStroke, val bounds: RectF)
+@RequiresApi(29)
+private class FrontBufferSurface(context: Context, private val scene: WetScene) :
+  WetSurface, CanvasFrontBufferedRenderer.Callback<WetToken> {
 
-  val view = SurfaceView(context).apply {
+  override val view = SurfaceView(context).apply {
     setZOrderOnTop(true)
     holder.setFormat(PixelFormat.TRANSLUCENT)
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     isFocusable = false
     isClickable = false
   }
-  private var renderer: CanvasFrontBufferedRenderer<Work>? = CanvasFrontBufferedRenderer(view, this)
-  @Volatile private var epoch = 0
-  private var seq = 0L
-  /** L'ultimo disegno chiesto: se il thread del renderer è indietro, quelli prima si saltano. */
-  @Volatile private var newest = 0L
-  /** Consegna e fine del disegno dell'ultimo punto arrivato sullo schermo. */
-  @Volatile var drawnReceived = 0L
-    private set
-  @Volatile var drawnAt = 0L
-    private set
-
-  // Solo sul thread del renderer.
-  private val ink = NotebookInkRenderer()
-  private val held = ArrayList<Held>()
-  private var drawn: WetStroke? = null
-  private var drawnEpoch = 0
-  private val area = RectF()
-  private val screen = RectF()
-  private val box = Rect()
-  private val clip = Rect()
-
-  val valid: Boolean get() = renderer?.isValid() == true && view.holder.surface?.isValid == true
-
-  fun post(work: Work) {
-    work.epoch = epoch
-    work.seq = ++seq
-    if (work.kind == DRAW) newest = work.seq
-    renderer?.renderFrontBufferedLayer(work)
+  private var renderer: CanvasFrontBufferedRenderer<WetToken>? = CanvasFrontBufferedRenderer(view, this)
+  private val lifecycle = object : SurfaceHolder.Callback2 {
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+      onReset?.invoke()
+    }
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+      onReset?.invoke()
+    }
+    override fun surfaceRedrawNeeded(holder: SurfaceHolder) {
+      onReset?.invoke()
+    }
   }
 
-  /** Svuota lo strato (già fuori schermo). Il lavoro successivo riparte da un foglio trasparente. */
-  fun clear() {
-    epoch++
+  init {
+    view.holder.addCallback(lifecycle)
+  }
+
+  override val valid: Boolean get() = renderer?.isValid() == true && view.holder.surface?.isValid == true
+
+  override fun render(token: WetToken) {
+    renderer?.renderFrontBufferedLayer(token)
+  }
+
+  override fun clear() {
     renderer?.cancel()
   }
 
-  fun release() {
+  override fun release() {
+    view.holder.removeCallback(lifecycle)
     renderer?.release(true)
     renderer = null
   }
 
-  override fun onDrawFrontBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, param: Work) {
-    // Un disegno superato da uno più nuovo non serve: il prossimo copre anche la sua area.
-    if (param.kind == DRAW && param.seq != newest && param.epoch == drawnEpoch) return
-    if (param.epoch != drawnEpoch) {
-      drawnEpoch = param.epoch
-      held.clear()
-      drawn = null
-      canvas.drawColor(0, PorterDuff.Mode.CLEAR)
-    }
-    val frame = param.frame
-    val next = param.wet
-    area.setEmpty()
-    if (next != null) WetStroke.damage(drawn, next, area)
-    else drawn?.let { WetStroke.bounds(it.stroke, 0, area) }
-    if (!area.isEmpty) {
-      frame.matrix.mapRect(screen, area)
-      box.set(floor(screen.left).toInt() - EDGE, floor(screen.top).toInt() - EDGE,
-        ceil(screen.right).toInt() + EDGE, ceil(screen.bottom).toInt() + EDGE)
-      clip.set(floor(frame.clip.left).toInt(), floor(frame.clip.top).toInt(),
-        ceil(frame.clip.right).toInt(), ceil(frame.clip.bottom).toInt())
-      if (box.intersect(clip)) {
-        val saved = canvas.save()
-        try {
-          canvas.clipRect(box)
-          canvas.drawColor(0, PorterDuff.Mode.CLEAR)
-          canvas.clipRect(frame.clip)
-          for (stroke in held) if (RectF.intersects(stroke.bounds, area)) ink.drawLive(canvas, stroke.stroke, frame.matrix, frame.dark)
-          if (next != null) ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark)
-          for (tape in frame.masks) ink.cover(canvas, tape, frame.matrix)
-        } finally {
-          canvas.restoreToCount(saved)
-        }
-      }
-    }
-    when (param.kind) {
-      DRAW -> drawn = next
-      FINISH -> {
-        drawn = null
-        if (next != null) held += Held(next.stroke, RectF().also { WetStroke.bounds(next.stroke, 0, it) })
-      }
-      else -> drawn = null
-    }
-    if (param.kind == DRAW) {
-      val done = System.nanoTime()
-      drawnReceived = param.receivedNanos
-      drawnAt = done
-      if (param.eventNanos > 0L) latency.drawn(param.eventNanos, param.receivedNanos, done)
-    }
+  override var onReset: (() -> Unit)? = null
+
+  override fun onDrawFrontBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, param: WetToken) {
+    scene.draw(canvas, param)
   }
 
-  override fun onDrawMultiBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, params: Collection<Work>) {
-    // Lo strato non consegna mai il tratto qui: lo disegna il foglio (vedi WetHandoff).
+  override fun onFrontBufferedLayerRenderComplete(
+    frontBufferedLayerSurfaceControl: SurfaceControlCompat, transaction: SurfaceControlCompat.Transaction,
+  ) {
+    scene.presented()
   }
 
-  companion object {
-    const val DRAW = 0
-    const val FINISH = 1
-    const val DROP = 2
-    /** I pixel di sfumatura oltre l'ingombro calcolato. */
-    private const val EDGE = 2
-  }
-}
-
-/**
- * La latenza dello strato bagnato, in nanosecondi: dal tempo dell'evento (il sensore) e dalla sua consegna al foglio
- * fino alla fine del disegno sul front buffer. Sul front buffer i pixel vanno sullo schermo al passaggio successivo
- * della scansione (entro un refresh). A tratto finito, con `log.tag.QuadernoInk` a DEBUG, una riga nel registro.
- */
-internal class WetLatency {
-  private val total = LongArray(CAPACITY)
-  private val render = LongArray(CAPACITY)
-  private var count = 0
-
-  /** Per le prove strumentali: ogni punto disegnato (evento, consegna, fine del disegno). */
-  @Volatile var listener: ((Long, Long, Long) -> Unit)? = null
-
-  @Synchronized fun drawn(eventNanos: Long, receivedNanos: Long, drawnNanos: Long) {
-    listener?.invoke(eventNanos, receivedNanos, drawnNanos)
-    if (count >= CAPACITY) return
-    total[count] = (drawnNanos - eventNanos).coerceAtLeast(0L)
-    render[count] = (drawnNanos - receivedNanos).coerceAtLeast(0L)
-    count++
-  }
-
-  @Synchronized fun summary(): String = "evento→disegno ${stats(total)} | consegna→disegno ${stats(render)}"
-
-  fun strokeEnded() {
-    if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, summary())
-    synchronized(this) { count = 0 }
-  }
-
-  private fun stats(values: LongArray): String {
-    if (count == 0) return "n=0"
-    val sorted = values.copyOf(count).also { it.sort() }
-    fun ms(v: Long) = "%.1f".format(java.util.Locale.ROOT, v / 1_000_000.0)
-    return "n=$count p50=${ms(sorted[count / 2])} p95=${ms(sorted[(count * 95 / 100).coerceAtMost(count - 1)])} " +
-      "max=${ms(sorted[count - 1])} ms"
-  }
-
-  companion object {
-    const val TAG = "QuadernoInk"
-    private const val CAPACITY = 4096
+  override fun onDrawMultiBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, params: Collection<WetToken>) {
+    // Ci si arriva solo quando il sistema chiede di ridisegnare la superficie: si mostra lo stesso, finché il foglio
+    // non riprende i tratti.
+    scene.drawAll(canvas)
   }
 }

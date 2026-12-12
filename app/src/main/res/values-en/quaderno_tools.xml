@@ -37,4 +37,9 @@
   <string name="qtools_add_favorite">Add current tip to favorites</string>
   <string name="qtools_remove_favorite">Remove current tip from favorites</string>
   <string name="qtools_favorites_full">Six favorites saved. Select one to remove it.</string>
+  <string name="qtools_instant_ink">Instant stroke</string>
+  <string name="qtools_instant_active">On · %1$d ms behind at lift</string>
+  <string name="qtools_instant_waiting">Ready for the next stroke</string>
+  <string name="qtools_instant_fell_back">Back on the page: %1$d ms behind. It will retry after a few strokes.</string>
+  <string name="qtools_instant_unavailable">Not available on this device</string>
 </resources>

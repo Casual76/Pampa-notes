@@ -17,6 +17,7 @@ import androidx.ink.strokes.StrokeInput
 import dev.antigravity.fluidengine.ink.FluidInk
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import java.util.IdentityHashMap
 import kotlin.math.PI
 
 internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
@@ -30,10 +31,15 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private var paths = InkPaths()
   private var scratch = Path()
   private val cache = HashMap<InkWindow, Geometry>()
+  /** Geometrie tenute per identità del tratto: pezzi della gomma (D41), tratti finiti e nastri dello strato (D40). */
+  private val kept = IdentityHashMap<PenStroke, Geometry>()
   private var cachedPoints = 0
   private var frame = 0L
   private var nativeRenderer: CanvasStrokeRenderer? = null
   private var nativeUnavailable = false
+  /** Quante geometrie (Path o tratti nativi) sono state costruite: per le prove della cache. */
+  internal var geometryBuilds = 0
+    private set
   private val marker by lazy { StockBrushes.marker() }
   private val pressurePen by lazy { StockBrushes.pressurePen() }
 
@@ -60,6 +66,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
     onSheet(canvas, toScreen) {
+      // I pezzi della gomma che l'ultimo fotogramma non ha usato non servono più.
+      if (kept.isNotEmpty()) kept.entries.removeAll { it.value.lastFrame != frame }
       frame++
       val drawStroke = { stroke: PenStroke, window: InkWindow ->
         val tape = stroke.brush == Brush.TAPE
@@ -68,7 +76,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
           geometry?.lastFrame = frame
           val replaced = pieces?.invoke(stroke)
           when {
-            replaced != null -> replaced.forEach { render(canvas, it, listOf(0 until it.points.size), toScreen, dark, null) }
+            replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, 0f) }
             stroke.id in skip -> Unit
             else -> render(canvas, stroke, window.runs, toScreen, dark, geometry)
           }
@@ -96,9 +104,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         val geometry = if (cachePaths) cache[window] ?: admit(window) else null
         geometry?.lastFrame = frame
         val replaced = pieces?.invoke(stroke)
-        if (replaced != null) replaced.forEach {
-          render(canvas, it, listOf(0 until it.points.size), toScreen, dark, null, if (stroke.id in revealed) outline else 0f)
-        } else render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
+        if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, if (stroke.id in revealed) outline else 0f) }
+        else render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
       }
     }
   }
@@ -106,8 +113,14 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   /** D40 · Toglie dallo strato bagnato la sagoma di un nastro coprente: sotto si vede il nastro del foglio. */
   internal fun cover(canvas: Canvas, stroke: PenStroke, toScreen: Matrix) {
     onSheet(canvas, toScreen) {
-      paths.build(stroke, listOf(0 until stroke.points.size), scratch)
-      canvas.drawPath(scratch, hole)
+      val geometry = kept.getOrPut(stroke) { Geometry() }
+      geometry.lastFrame = frame
+      val path = geometry.path ?: Path().also {
+        geometryBuilds++
+        paths.build(stroke, listOf(0 until stroke.points.size), it)
+        geometry.path = it
+      }
+      canvas.drawPath(path, hole)
     }
   }
 
@@ -117,9 +130,31 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     }
   }
 
+  /** D40 · Solo i tratti [runs] di un tratto in corso: quelli che toccano l'area da ridisegnare. */
+  internal fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, runs: List<IntRange>) {
+    if (runs.isEmpty()) return
+    onSheet(canvas, toScreen) { render(canvas, stroke, runs, toScreen, dark, null) }
+  }
+
+  /** Un tratto ridisegnato spesso, con la geometria tenuta per identità finché [forgetKept] non la lascia andare. */
+  internal fun drawKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
+    onSheet(canvas, toScreen) { renderKept(canvas, stroke, toScreen, dark, 0f) }
+  }
+
+  internal fun forgetKept(stroke: PenStroke? = null) {
+    if (stroke == null) kept.clear() else kept.remove(stroke)
+  }
+
+  private fun renderKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, outline: Float) {
+    val geometry = kept.getOrPut(stroke) { Geometry() }
+    geometry.lastFrame = frame
+    render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry, outline)
+  }
+
   fun clear() {
     index.clear()
     cache.clear()
+    kept.clear()
     cachedPoints = 0
     nativeRenderer = null
     paths = InkPaths()
@@ -162,9 +197,10 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     val color = displayColor(stroke, dark)
     if (color ushr 24 == 0) return
     if (canvas.isHardwareAccelerated && !nativeUnavailable && geometry?.rejected != true &&
-      stroke.points.size in 2..512 && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+      stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
       drawNative(canvas, stroke, toScreen, color, geometry)) return
     val path = geometry?.path ?: (if (geometry == null) scratch else Path()).also {
+      geometryBuilds++
       paths.build(stroke, runs, it)
       geometry?.path = it
     }
@@ -205,7 +241,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         return false
       }
       val renderer = nativeRenderer ?: CanvasStrokeRenderer.create().also { nativeRenderer = it }
-      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: nativeStroke(stroke, color)
+      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: nativeStroke(stroke, color).also { geometryBuilds++ }
       if (native == null) {
         geometry?.rejected = true
         return false

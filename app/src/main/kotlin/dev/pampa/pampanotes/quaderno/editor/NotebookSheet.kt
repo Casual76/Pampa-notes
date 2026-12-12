@@ -9,7 +9,6 @@ import android.os.Build
 import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
@@ -86,7 +85,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private val touch = SheetTouch(this)
   /** D40 · Lo strato a bassa latenza del tratto in corso. */
   val wet = SheetWetInk(this)
-  private var wetView: SurfaceView? = null
+  private var wetView: android.view.View? = null
   /**
    * D43 · Il colore fuori dal foglio (un grigio chiaro del tema, scuro in tema scuro). `null` è il colore della carta,
    * come quando il foglio non scendeva sotto la larghezza dello schermo.
@@ -487,13 +486,25 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       study.cancel()
       touch.cancel()
       wet.handoff()
-    }
+    } else wet.resume()
   }
+
+  /** D40 · Una pagina sopra, una transizione, il foglio nascosto: i tratti dello strato tornano al foglio. */
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    if (!isVisible) wet.handoff()
+  }
+
+  /**
+   * D40 · Qualcosa sta per comparire sopra il foglio (un pannello, un menu, i comandi a schermo intero, una barra di
+   * avanzamento, la pagina dopo): lo strato bagnato, che sta sopra a tutta la finestra, passa i tratti al foglio.
+   */
+  fun settleInk() = wet.handoff()
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     // Un figlio si aggiunge dopo, non mentre la finestra si sta attaccando.
-    post { wet.attach() }
+    post { if (isAttachedToWindow) wet.attach() }
   }
 
   override fun onDetachedFromWindow() {
@@ -528,15 +539,18 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal fun screenMatrix(): Matrix = toScreen
 
+  /** Per le prove: quante geometrie d'inchiostro il foglio ha costruito finora. */
+  internal val inkGeometryBuilds: Int get() = ink.geometryBuilds
+
   /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
   internal fun coveringTapes(): List<PenStroke> = inkIndex.visibleTapes().filter { it.id !in study.revealed }
 
-  internal fun addWetView(view: SurfaceView) {
+  internal fun addWetView(view: android.view.View) {
     wetView = view
     addView(view)
   }
 
-  internal fun removeWetView(view: SurfaceView) {
+  internal fun removeWetView(view: android.view.View) {
     if (wetView === view) wetView = null
     removeView(view)
   }
