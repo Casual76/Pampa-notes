@@ -32,8 +32,9 @@ class SamsungText internal constructor(
 )
 
 /**
- * Indici in unità UTF-16. Il paragrafo può comprendere un terminatore oltre il testo.
+ * Intervalli semiaperti. Gli stili di carattere usano unità UTF-16, quelli di paragrafo indici di paragrafo.
  * Si conservano tipo, flag e bit originali anche per gli stili non interpretati.
+ * [extra] conserva gli eventuali byte del font successivi a [value], senza decodificarli.
  */
 class SamsungRange internal constructor(
   val kind: Int,
@@ -42,13 +43,27 @@ class SamsungRange internal constructor(
   val flags: Int,
   val value: Long,
   val paragraph: Boolean,
+  val extra: ByteArray? = null,
 ) {
   private fun style(type: Int) = !paragraph && kind == type
+  // Solo il primo byte è booleano. Gli altri bit, incluso il colore della linea, restano in value.
+  private fun booleanByte(type: Int): Boolean? {
+    if (!style(type)) return null
+    return when (value.toInt() and 0xff) {
+      0 -> false
+      1 -> true
+      else -> null
+    }
+  }
+
   val candidateTime: Long? get() = value.takeIf { style(19) }
   val candidateSize: Float? get() = Float.fromBits(value.toInt()).takeIf { style(3) && it.isFinite() }
   val candidateArgb: Int? get() = value.toInt().takeIf { style(1) }
   val candidateBold: Boolean? get() = (value != 0L).takeIf { style(5) }
   val candidateItalic: Boolean? get() = (value != 0L).takeIf { style(6) }
+  val candidateUnderline: Boolean? get() = booleanByte(7)
+  val candidateHighlight: Int? get() = value.toInt().takeIf { style(17) }
+  val candidateStrike: Boolean? get() = booleanByte(20)
 }
 
 data class SamsungSection(val start: Int, val length: Int)

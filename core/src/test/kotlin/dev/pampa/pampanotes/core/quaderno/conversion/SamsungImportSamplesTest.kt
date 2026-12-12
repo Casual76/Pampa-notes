@@ -59,6 +59,10 @@ class SamsungImportSamplesTest {
               count("styled")
             }
             if (page.text.spans.any { it.style.italic }) count("italic")
+            for (paragraph in page.text.paragraphs) if (paragraph.style.indent > 0) {
+              check(paragraph.style.indent == 1 && paragraph.start == page.text.value.indexOf('\n') + 1)
+              count("indent")
+            }
             count("placeholders", page.text.value.count { it == '\uFFFC' })
             page.pdf?.let { pdf ->
               check(pdf.index == index)
@@ -103,7 +107,7 @@ class SamsungImportSamplesTest {
     assertEquals(
       mapOf(
         "notes" to 21, "reopened" to 21, "paginated" to 2, "pages" to 71, "pdf" to 50, "images" to 70, "crops" to 2,
-        "styled" to 1, "italic" to 1, "placeholders" to 3, "recordings" to 1,
+        "styled" to 1, "italic" to 1, "indent" to 1, "placeholders" to 3, "recordings" to 1,
         "strokes" to 33645, "points" to 4307218, "dots" to 10, "long" to 1,
         Brush.FOUNTAIN.name to 33279, Brush.HIGHLIGHTER.name to 208, Brush.BRUSH.name to 149,
         Brush.TAPE.name to 9,
@@ -113,6 +117,7 @@ class SamsungImportSamplesTest {
     assertEquals(423, warnings[SamsungWarning.AUDIO_LINK_SKIPPED])
     assertEquals(3, warnings[SamsungWarning.INLINE_SKIPPED])
     assertEquals(5, warnings[SamsungWarning.CROP_SKIPPED])
+    assertEquals(1, warnings[SamsungWarning.INDENT_DIRECTION_UNVERIFIED])
     assertEquals(null, warnings[SamsungWarning.BRUSH_FALLBACK])
   }
 

@@ -56,6 +56,11 @@ internal fun convertStroke(
   return PenStroke(brush = brush, color = source.argb ?: 0xff000000.toInt(), width = width, points = points.build())
 }
 
+private fun SamsungRange.hasTextStyle() =
+  candidateArgb != null || candidateBold != null || candidateItalic != null ||
+    candidateUnderline != null || candidateStrike != null || candidateHighlight != null ||
+    candidateSize?.let { it in 1f..512f } == true
+
 internal fun convertText(
   note: SamsungNote,
   pageCount: Int,
@@ -91,8 +96,7 @@ internal fun convertText(
     if (range.candidateTime != null) {
       report.warn(SamsungWarning.AUDIO_LINK_SKIPPED)
     } else if (start >= end || value[start].isLowSurrogate() || value.getOrNull(end)?.isLowSurrogate() == true ||
-      (range.candidateArgb == null && range.candidateBold == null && range.candidateItalic == null &&
-        range.candidateSize?.let { it in 1f..512f } != true)) {
+      !range.hasTextStyle()) {
       report.warn(SamsungWarning.TEXT_STYLE_SKIPPED)
     } else {
       events[count++] = (start.toLong() shl 32) or index.toLong()
@@ -109,8 +113,16 @@ internal fun convertText(
     if (i % 256 == 0) checkCancelled()
     val at = (events[i] ushr 32).toInt()
     if (at != cursor) {
-      val style = TextStyle(bold = current(5)?.candidateBold == true, italic = current(6)?.candidateItalic == true,
-        fontSize = current(3)?.candidateSize, color = current(1)?.candidateArgb)
+      val style = TextStyle(
+        bold = current(5)?.candidateBold == true,
+        italic = current(6)?.candidateItalic == true,
+        underline = current(7)?.candidateUnderline == true,
+        strike = current(20)?.candidateStrike == true,
+        fontSize = current(3)?.candidateSize,
+        color = current(1)?.candidateArgb,
+        // Il trasparente annulla lo sfondo sottostante solo finché questo intervallo è attivo.
+        highlight = current(17)?.candidateHighlight?.takeUnless { it ushr 24 == 0 },
+      )
       val previous = spans.lastOrNull()
       if (previous != null && previous.end == cursor && previous.style == style) {
         spans[spans.lastIndex] = previous.copy(end = at)
@@ -125,5 +137,5 @@ internal fun convertText(
     val attribute = active.getOrPut(range.kind) { TreeMap() }
     if (range.start == at) attribute[index] = range else attribute.remove(index)
   }
-  return PageText(value, spans)
+  return PageText(value, spans, paragraphs = samsungParagraphs(value, body.paragraphs, report, budget, checkCancelled))
 }

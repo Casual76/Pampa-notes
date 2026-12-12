@@ -108,13 +108,18 @@ internal class SamsungNoteDecoder(
     List(allowed(data.count())) {
       tick(it)
       val range = data.block(data.short())
-      supported(range.size == if (paragraph) 20 else 24)
+      supported(if (paragraph) range.size == 20 else range.size >= 20)
       val kind = range.int()
+      if (!paragraph && range.size != 24) {
+        supported((kind == 20 && range.size == 20) || (kind == 4 && range.size > 24))
+      }
       val start = range.count()
       val end = range.count()
       expect(start <= end && end <= length + (if (paragraph) 1 else 0))
       val flags = range.int()
-      val value = if (paragraph) range.uint() else range.long()
-      SamsungRange(kind, start, end, flags, value, paragraph)
+      val value = if (range.size == 20) range.uint() else range.long()
+      // Solo il font può avere una coda, limitata dal prefisso u16 e dai metadati della nota.
+      val extra = if (range.remaining > 0) range.bytes() else null
+      SamsungRange(kind, start, end, flags, value, paragraph, extra)
     }
 }
