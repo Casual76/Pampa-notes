@@ -12,9 +12,10 @@ object InkEdits {
     radius: Float,
     highlighterOnly: Boolean,
     wholeStroke: Boolean,
+    tapeOnly: Boolean = false,
   ): NotePage {
     if (path.isEmpty() || page.strokes.isEmpty() || !radius.isFinite() || radius < 0f) return page
-    return Eraser(path, radius, wholeStroke).erase(page, highlighterOnly)
+    return Eraser(path, radius, wholeStroke).erase(page, highlighterOnly, tapeOnly)
   }
 
   fun select(
@@ -24,15 +25,21 @@ object InkEdits {
     highlighters: Boolean,
     images: Boolean,
     partial: Boolean,
+    tapes: Boolean = pens,
   ): Set<String> {
-    if ((!pens && !highlighters && !images) || polygon.size < 3) return emptySet()
+    val ink = pens || highlighters || tapes
+    if ((!ink && !images) || polygon.size < 3) return emptySet()
     val a = polygon.first()
     val b = polygon.firstOrNull { it.x != a.x || it.y != a.y } ?: return emptySet()
     if (polygon.none { (it.x - a.x) * (b.y - a.y) != (it.y - a.y) * (b.x - a.x) }) return emptySet()
     val lasso = EdgeIndex(polygon, closed = true)
     return buildSet {
-      if (pens || highlighters) for (stroke in page.strokes) {
-        val enabled = if (stroke.brush == Brush.HIGHLIGHTER) highlighters else pens
+      if (ink) for (stroke in page.strokes) {
+        val enabled = when (stroke.brush) {
+          Brush.HIGHLIGHTER -> highlighters
+          Brush.TAPE -> tapes
+          else -> pens
+        }
         if (enabled && lasso.matches(stroke, partial)) add(stroke.id)
       }
       if (images) for (image in page.images) {
@@ -83,6 +90,11 @@ private fun EdgeIndex.matches(stroke: PenStroke, partial: Boolean): Boolean {
   val points = stroke.points
   val inside = contains(points.x(0).toDouble(), points.y(0).toDouble())
   if (inside == partial) return partial
+  if (stroke.brush == Brush.TAPE) {
+    val first = TapeCap(stroke, atStart = true)
+    if (first.contact(this, 0.0, !partial) > 0.0 ||
+      !first.dot && TapeCap(stroke, atStart = false).contact(this, 0.0, !partial) > 0.0) return partial
+  }
   val radius = stroke.width * 0.5 - if (partial) 0.0 else 1e-8
   points.forEachSegment { _, x0, y0, x1, y1 ->
     if (contacts(x0, y0, x1, y1, radius) { _, _ -> true }) return partial

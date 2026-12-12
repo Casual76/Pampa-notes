@@ -15,7 +15,7 @@ class WordRhythmTest {
   private fun paragraphs(page: NotePage): List<Element> {
     val note = NotebookDocument(pages = listOf(page))
     note.validate()
-    val xml = StringWriter().apply { document(note, NotebookWord.regions(note)) }
+    val xml = StringWriter().apply { document(note, pageRegions(note)) }
     return DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
       .newDocumentBuilder().parse(xml.toString().byteInputStream()).documentElement.tags("p")
   }

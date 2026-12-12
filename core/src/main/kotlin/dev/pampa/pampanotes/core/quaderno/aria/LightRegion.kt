@@ -1,7 +1,9 @@
 package dev.pampa.pampanotes.core.quaderno.aria
 
 import dev.pampa.pampanotes.core.quaderno.ink.clipBox
+import dev.pampa.pampanotes.core.quaderno.ink.TapeCap
 import dev.pampa.pampanotes.core.quaderno.ink.forEachSegment
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import java.util.BitSet
@@ -79,7 +81,11 @@ private fun NotePage.graphics(area: SheetArea, step: Double): BitSet {
   }
   for (image in images) image.visibleHeight(area, ::mark)
   for (stroke in strokes) {
-    if (stroke.color ushr 24 == 0) continue
+    if (stroke.brush != Brush.TAPE && stroke.color ushr 24 == 0) continue
+    if (stroke.brush == Brush.TAPE) {
+      val ends = listOf(TapeCap(stroke, true), TapeCap(stroke, false))
+      for (cap in ends) if (cap.right > area.left && cap.left < area.right) mark(cap.top, cap.bottom)
+    }
     val radius = stroke.width * 0.5
     stroke.points.forEachSegment { _, x, y, nextX, nextY ->
       val dy = nextY - y

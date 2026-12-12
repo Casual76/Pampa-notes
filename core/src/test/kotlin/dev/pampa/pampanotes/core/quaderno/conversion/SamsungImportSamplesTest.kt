@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.conversion
 
+import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReader
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -96,7 +98,27 @@ class SamsungImportSamplesTest {
           val saved = NotebookStore(library).save(doc, result.assets)
           check(staging.deleteRecursively())
           val reopened = NotebookStore(library)
-          check(saved == reopened.load(saved.info.id))
+          val loaded = reopened.load(saved.info.id)
+          check(saved == loaded)
+          // Verify usable, independent targets after the PN round trip. Report counts only.
+          for (page in loaded.pages) {
+            val covers = page.strokes.filter { it.brush == Brush.TAPE }
+            if (covers.isEmpty()) continue
+            count("tapePages")
+            val peeled = hashSetOf<String>()
+            for (strip in covers.asReversed()) {
+              val p = strip.points
+              val mid = p.size / 2
+              val target = SheetPoint(p.x(mid).toDouble(), p.y(mid).toDouble())
+              check(target.x in 0.0..page.width.toDouble() && target.y in 0.0..page.height.toDouble())
+              check(StudyTape.hit(covers, target, skip = peeled) == strip.id)
+              check(peeled.add(strip.id))
+              count("tapeTargets")
+            }
+            val clean = StudyTape.clear(page, highlighterOnly = false, tapeOnly = true)
+            check(clean.strokes == page.strokes.filterNot { it.brush == Brush.TAPE })
+            check(clean.images === page.images && clean.text === page.text)
+          }
           for (asset in saved.assets()) reopened.copyAsset(saved.info.id, asset, OutputStream.nullOutputStream())
           count("reopened")
         } finally {
@@ -116,7 +138,7 @@ class SamsungImportSamplesTest {
         "styled" to 1, "italic" to 1, "indent" to 1, "placeholders" to 3, "recordings" to 1,
         "strokes" to 33645, "points" to 4307218, "dots" to 10, "long" to 1,
         Brush.FOUNTAIN.name to 33279, Brush.HIGHLIGHTER.name to 208, Brush.BRUSH.name to 149,
-        Brush.TAPE.name to 9,
+        Brush.TAPE.name to 9, "tapePages" to 1, "tapeTargets" to 9,
       ), counts,
     )
     assertEquals(71, warnings[SamsungWarning.RENDERING_UNVERIFIED])

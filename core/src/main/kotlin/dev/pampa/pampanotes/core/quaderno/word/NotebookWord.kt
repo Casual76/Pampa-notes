@@ -15,14 +15,37 @@ internal const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/
 object NotebookWord {
   data class Region(val pageIndex: Int, val top: Float, val height: Float, val hasGraphics: Boolean)
 
-  fun regions(note: NotebookDocument): List<Region> = pageRegions(note)
+  /** One region per sheet. [Region.hasGraphics] includes both background and tape. */
+  fun regions(note: NotebookDocument): List<Region> = pageRegions(note).map {
+    Region(it.pageIndex, it.top, it.height, it.hasGraphics)
+  }
 
   fun write(
     note: NotebookDocument,
     output: OutputStream,
     render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+  ) = writePackage(note, output, render, null)
+
+  /**
+   * [render] draws only the background, pictures and non-tape ink. [renderTape] draws only
+   * opaque tape (even for zero-alpha ink) on a transparent surface. Both PNGs must cover
+   * the full page width and the specified vertical slice in page coordinates, without text.
+   * Each layer is requested at most once per slice, background first, directly into the ZIP.
+   */
+  fun writeLayers(
+    note: NotebookDocument,
+    output: OutputStream,
+    render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+    renderTape: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+  ) = writePackage(note, output, render, renderTape)
+
+  private fun writePackage(
+    note: NotebookDocument,
+    output: OutputStream,
+    render: (Int, Float, Float, OutputStream) -> Unit,
+    renderTape: ((Int, Float, Float, OutputStream) -> Unit)?,
   ) {
-    val regions = regions(note)
+    val regions = pageRegions(note, separateTape = renderTape != null)
     ZipOutputStream(BorrowedStream(output).buffered(32 * 1024)).use { zip ->
       zip.setLevel(Deflater.BEST_SPEED)
       zip.xml("[Content_Types].xml") {
@@ -50,9 +73,9 @@ object NotebookWord {
       zip.xml("word/_rels/document.xml.rels") {
         write("""<Relationships xmlns="$PACKAGE/relationships">""")
         write("""<Relationship Id="styles" Type="$REL/styles" Target="styles.xml"/>""")
-        regions.forEachIndexed { index, region ->
-          if (region.hasGraphics) {
-            val id = index + 1
+        for (region in regions) {
+          region.forEachImage { id, _ ->
+            checkpoint()
             write("""<Relationship Id="image$id" Type="$REL/image" Target="media/image$id.png"/>""")
           }
         }
@@ -61,12 +84,13 @@ object NotebookWord {
       zip.xml("word/styles.xml") { styles() }
       zip.xml("word/document.xml") { document(note, regions) }
       zip.setLevel(Deflater.NO_COMPRESSION)
-      regions.forEachIndexed { index, region ->
-        if (region.hasGraphics) {
+      for (region in regions) {
+        region.forEachImage { id, tape ->
           checkpoint()
-          zip.putNextEntry(ZipEntry("word/media/image${index + 1}.png"))
+          zip.putNextEntry(ZipEntry("word/media/image$id.png"))
           val png = PngStream(zip)
-          render(region.pageIndex, region.top, region.height, png)
+          val draw = if (tape) checkNotNull(renderTape) else render
+          draw(region.pageIndex, region.top, region.height, png)
           checkpoint()
           png.checkComplete()
           zip.closeEntry()

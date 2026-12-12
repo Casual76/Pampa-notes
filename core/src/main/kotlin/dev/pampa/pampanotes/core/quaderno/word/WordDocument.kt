@@ -41,7 +41,7 @@ internal fun Writer.styles() {
   write("</w:style></w:styles>")
 }
 
-internal fun Writer.document(note: NotebookDocument, regions: List<NotebookWord.Region>) {
+internal fun Writer.document(note: NotebookDocument, regions: List<WordSheet>) {
   write("""<w:document xmlns:w="$W" xmlns:r="$REL" xmlns:wp="$WP" xmlns:a="$DRAWING" xmlns:pic="$PICTURE">""")
   write("""<w:background w:color="FFFFFF"/><w:body>""")
   note.pages.forEachIndexed { index, page ->
@@ -50,18 +50,18 @@ internal fun Writer.document(note: NotebookDocument, regions: List<NotebookWord.
     val paper = WordPaper(page, fixed)
     val slices = if (fixed) regions.subList(index, index + 1) else regions
     val last = index == note.pages.lastIndex
-    pageText(page, paper, slices, index + 1, last)
+    pageText(page, paper, slices, last)
     if (last) paper.section(this)
   }
   write("</w:body></w:document>")
 }
 
-internal fun Writer.background(paper: WordPaper, region: NotebookWord.Region, id: Int) {
-  if (!region.hasGraphics) return
+internal fun Writer.picture(paper: WordPaper, region: WordSheet, id: Int, tape: Boolean) {
   val cx = paper.width * EMU_PER_TWIP
   val cy = (region.height * paper.scale * EMU_PER_TWIP).roundToInt().coerceIn(1, paper.height * EMU_PER_TWIP)
   write("""<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" """)
-  write("""relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">""")
+  write(if (tape) """relativeHeight="1" behindDoc="0" """ else """relativeHeight="0" behindDoc="1" """)
+  write("""locked="0" layoutInCell="1" allowOverlap="1">""")
   write("""<wp:simplePos x="0" y="0"/>""")
   write("""<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
   write("""<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>""")

@@ -5,6 +5,11 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import java.util.UUID
 import kotlin.math.*
 
+/** With neither filter selected the eraser applies to all ink. Selected filters form a union. */
+internal fun Brush.matchesEraser(highlighterOnly: Boolean, tapeOnly: Boolean): Boolean =
+  (!highlighterOnly && !tapeOnly) || (highlighterOnly && this == Brush.HIGHLIGHTER) ||
+    (tapeOnly && this == Brush.TAPE)
+
 /** A completed cut can arrive after a page change. This transient mapping applies to
  * the edit only. Committed fragments are ordinary, independently editable strokes. */
 internal class ErasedStrokes(
@@ -20,7 +25,7 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
   private val cuts = ArrayList<Cut>()
   private data class Cut(val start: Double, val end: Double)
 
-  fun erase(page: NotePage, highlighterOnly: Boolean): NotePage {
+  fun erase(page: NotePage, highlighterOnly: Boolean, tapeOnly: Boolean): NotePage {
     var changed = false
     val strokes = ArrayList<PenStroke>(page.strokes.size)
     val ids by lazy {
@@ -43,7 +48,7 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     for (stroke in page.strokes) {
       val first = strokes.size
       var fingerprint = 0
-      val enabled = !highlighterOnly || stroke.brush == Brush.HIGHLIGHTER
+      val enabled = stroke.brush.matchesEraser(highlighterOnly, tapeOnly)
       val touched = enabled && cut(stroke) { from, to ->
         if (strokes.size >= NotebookDocument.MAX_STROKES) return page
         if (strokes.size == first + 1) fingerprint = stroke.points.hashCode()
@@ -63,6 +68,28 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
   }
 
   private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
+    if (stroke.brush != Brush.TAPE) return cutRound(stroke, keep)
+    val first = TapeCap(stroke, atStart = true)
+    val start = first.contact(gesture, radius.toDouble())
+    if (first.dot) return start > 0
+    val last = TapeCap(stroke, atStart = false)
+    val end = last.contact(gesture, radius.toDouble())
+    if (start == 0.0 && end == 0.0) return cutRound(stroke, keep)
+    if (whole) return true
+    val from = first.inset(start)
+    val to = last.inset(end)
+    if (from < to) {
+      val trimmed = cutRound(stroke) { a, b ->
+        val left = max(a, from)
+        val right = min(b, to)
+        if (left < right) keep(left, right)
+      }
+      if (!trimmed) keep(from, to)
+    }
+    return true
+  }
+
+  private inline fun cutRound(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
     val contactRadius = radius + stroke.width * 0.5
     val last = stroke.points.size - 1
     var visibleFrom = 0.0

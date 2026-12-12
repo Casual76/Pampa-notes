@@ -24,8 +24,7 @@ private data class SliceStart(val offset: Int, val before: Float = 0f)
 internal fun Writer.pageText(
   page: NotePage,
   paper: WordPaper,
-  slices: List<NotebookWord.Region>,
-  firstId: Int,
+  slices: List<WordSheet>,
   lastSection: Boolean,
 ) {
   val text = page.text.value
@@ -50,8 +49,9 @@ internal fun Writer.pageText(
   var paragraphStart = 0
 
   fun draw() {
-    background(paper, slices[slice], firstId + slice)
-    slice++
+    checkpoint()
+    val sheet = slices[slice++]
+    sheet.forEachImage { id, tape -> picture(paper, sheet, id, tape) }
   }
 
   fun beginParagraph(
@@ -223,7 +223,7 @@ private fun estimateStarts(
   paragraphs: Map<Int, RenderedParagraph>,
   gaps: Map<Int, Int>,
   width: Float,
-  slices: List<NotebookWord.Region>,
+  slices: List<WordSheet>,
   lastPicture: Int,
 ): List<SliceStart> {
   val text = page.text.value

@@ -305,4 +305,21 @@ class AriaContextTest {
       AriaContext.chat(mapOf(address.id to source), listOf(selection.copy(objects = setOf("missing"))), budget) { true }
     }
   }
+
+  @Test fun tapeIsVisibleEvenIfTheImportedAlphaWasZero() {
+    val page = mixed.copy(images = emptyList(),
+      strokes = listOf(ink(5f, 5f).copy(brush = dev.pampa.pampanotes.core.quaderno.model.Brush.TAPE, color = 0)))
+    val area = SheetArea(0.0, 0.0, 10.0, 10.0)
+    val context = chat(NoteSelection(ref, "sheet", area = area), source = note.copy(pages = listOf(page)))
+    assertEquals(area, context.images.single().area)
+  }
+
+  @Test fun anAreaContainingOnlyASquareCornerStillShowsTheAnswerCover() {
+    val tape = ink(100f, 100f, 200f, 200f).copy(width = 80f,
+      brush = dev.pampa.pampanotes.core.quaderno.model.Brush.TAPE)
+    val page = mixed.copy(strokes = listOf(tape), images = emptyList())
+    val area = SheetArea(44.0, 92.0, 58.0, 108.0)
+    val context = chat(NoteSelection(ref, "sheet", area = area), source = note.copy(pages = listOf(page)))
+    assertEquals(area, context.images.single().area)
+  }
 }

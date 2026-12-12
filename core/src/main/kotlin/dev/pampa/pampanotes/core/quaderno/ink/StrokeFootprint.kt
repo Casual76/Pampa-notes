@@ -30,7 +30,7 @@ fun PenStroke.tipRadius(i: Int): Float {
 }
 
 /** Square caps extend beyond the nominal radius on a diagonal. */
-internal fun PenStroke.transferRadius(i: Int): Double {
+fun PenStroke.transferRadius(i: Int): Double {
   val p = points
   val r = width * .5
   return when (brush) {
