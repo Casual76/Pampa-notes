@@ -186,3 +186,28 @@ Per ripetere la prova servono installazioni di test isolate. Senza argomenti lo 
 | Entrambi | `clean` | Elimina la sola cartella della prova |
 
 Il banco di prova ha copiato i file fra le directory private dell'APK di test `no_backup/qn-test-<UUID>` verificandone le impronte. I parametri descrivono dati sintetici e una chiave pubblicamente riproducibile, adatta esclusivamente alla prova. Restano da verificare la consegna di rete effettiva, l'autorizzazione Account, la revoca sul servizio, la gestione delle chiavi e la sospensione Android. L'APK utente di Quaderno continua a funzionare offline.
+
+## 11. Riapertura del collegamento fra Android 8 e 11
+
+Il 12 dicembre il [test tra due installazioni Android](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/transfer/PeerMediaDeviceTest.kt) di `873f0f3` ha completato una trasmissione per verso. Durante la prima connessione il destinatario ha ottenuto la nota modificabile con un riferimento all'audio in attesa. Il mittente ha interrotto la consegna durante il secondo blocco del WAV sintetico di 66 secondi. Il destinatario ha aggiunto testo alla nota e ha riaperto il lavoro in un processo nuovo.
+
+| Controllo sulla registrazione | Risultato in entrambe le direzioni |
+|---|---|
+| Dimensione della sorgente | 2.112.044 byte, con intestazione WAV |
+| Intervalli richiesti alla prima connessione | Inizi a 0 e 1.048.576 byte |
+| Stato alla chiusura | Un solo file parziale di 1.048.576 byte. Nessuna copia completa disponibile |
+| Intervalli richiesti alla seconda connessione | Inizi a 1.048.576 e 2.097.152 byte |
+| Riapertura finale | Impronta SHA-256 corretta, testo aggiunto conservato, collegamento di parola e tratto alla stessa parte a 3.650 ms |
+
+La variante di prova del modulo core usa due [identità AndroidKeyStore](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/transfer/PeerTestIdentity.kt) generate per l'esecuzione e due connessioni TLS 1.2 con verifica reciproca. Il banco consegna i certificati pubblici e collega i due indirizzi di loopback degli emulatori tramite ADB. Il nuovo [flusso a blocchi](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/transfer/MediaBlockStream.kt) riceve un canale già autorizzato dal chiamante. Il protocollo della nota sintetica usa materiale di prova riproducibile, separato dalle identità TLS. I byte della registrazione vengono letti sul canale privato. La prova non avvia il companion o il servizio Pampa.
+
+### Ripetizione in laboratorio
+
+Usare due emulatori isolati con l'APK di test `dev.pampa.pampanotes.core.test`. L'app Quaderno installabile conserva il proprio manifesto senza permesso Internet. In assenza di parametri il metodo `PeerMediaDeviceTest#resumeAfterAnInterruptedConnection` esegue un controllo sullo stesso Android. Per l'esperimento tra due emulatori si usano `notebookRun` con un UUID nuovo, `notebookSide` con il lato `a` o `b`, e `notebookStep` con la fase.
+
+1. Eseguire `create` su entrambi i lati. Passare all'altra installazione il solo certificato pubblico `local.der` come `peer.der`, verificando i byte. Ogni lato usa la propria sottocartella privata `no_backup/qn-peer-<UUID>-<lato>`.
+2. Avviare `serve` su `a`. Leggere la porta temporanea da `listening` e predisporre un unico collegamento ADB locale con porte riservate alla prova. Non pubblicare un servizio sulla rete.
+3. Sul lato `b` eseguire `fetchCut`, poi `fetchRest` in una seconda invocazione, con `notebookPort` impostato alla porta locale di destinazione. Attendere anche il completamento di `serve`. Verificare che ogni esito `notebookVerified` riporti fase, UUID e lato corretti.
+4. Anche dopo errori, rimuovere soltanto il collegamento predisposto per il test e invocare `clean` sui due lati prima di reinstallare l'APK. Verificare entrambe le conferme. Per invertire le parti usare un altro UUID.
+
+Nella prima prova il riavvio del collegamento ADB fra le due fasi ha interrotto il servizio ADB privato. Dopo aver ripristinato il banco, la pulizia è stata verificata su entrambi i lati. Tenendo attivo il collegamento di laboratorio per la durata del test sono riuscite le due connessioni separate in ciascuna direzione. La disponibilità su LAN senza computer, la scoperta locale, Tailscale, la gestione delle chiavi Account e il comportamento con schermo spento vanno ancora verificati.

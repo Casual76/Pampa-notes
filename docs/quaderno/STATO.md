@@ -4,6 +4,12 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Ripresa della voce fra due installazioni Android
+
+**Q9b, `873f0f3`.** Il 12 dicembre è riuscita la [prova nelle due direzioni](SYNC.md#11-riapertura-del-collegamento-fra-android-8-e-11) fra Android 8 e 11. Un nuovo processo ha ripreso l'audio dal secondo blocco e conservato le modifiche locali. Il collegamento passa per ADB nel banco isolato. Restano da verificare reti reali, associazione Account e gestione in background.
+
+La revisione ha portato a riconoscere l'annullamento durante la lettura del manifesto e a conservare il progresso locale su rete a consumo disabilitata quando il manifesto è già noto. La prova comprende un limite anche per le scritture bloccate, la verifica che al primo arresto esista solo il parziale e il controllo della pulizia delle identità indipendente dai file. Superati 89 test JVM con Gradle e i controlli locali su entrambi gli emulatori, compreso il caso del ricevente fermo. Nessun permesso aggiunto a Quaderno.
+
 ## Riascolto dalle parole temporizzate
 
 **Q7, `57aaeb3`.** Il 12 dicembre sono state eseguite 45 prove core e 173 dell'app con Gradle, tutte superate. Dalla [trascrizione corrente](VERIFICA-LOCALE.md#riascoltare-una-parola-della-trascrizione) il tocco e le azioni da tastiera usano l'anticipo configurato. Una versione superata non autorizza il salto. Un passaggio con tempi sovrapposti distingue anche i punti indisponibili.
