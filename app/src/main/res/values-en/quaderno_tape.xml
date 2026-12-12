@@ -1,0 +1,18 @@
+<resources>
+  <string name="qtools_tape">Tape</string>
+  <string name="qtools_tape_straight">Straight tape</string>
+  <string name="qtools_tape_only">Tape only</string>
+  <string name="qtools_tape_items">Tapes</string>
+  <string name="qtools_tape_tip">Drag to cover an answer. Tap the tape to read it and tap again to cover it.</string>
+  <string name="qtools_tape_progress">Tapes revealed %1$d of %2$d</string>
+  <string name="qtools_tape_show">Reveal next</string>
+  <string name="qtools_tape_show_all">Reveal all</string>
+  <string name="qtools_tape_cover_all">Cover all</string>
+  <string name="qtools_tape_privacy">Tape covers an answer for review. The underlying text is still accessible in exported copies.</string>
+  <string name="qtools_clear_ink">Clear ink on this page</string>
+  <string name="qtools_clear_marks">Clear highlights on this page</string>
+  <string name="qtools_clear_tape">Remove tape on this page</string>
+  <string name="qtools_clear_both">Remove tape and highlights</string>
+  <string name="qtools_clear_keep">Text, images and recordings stay in the note. Use Undo to restore the strokes.</string>
+  <string name="qtools_clear_now">Remove</string>
+</resources>

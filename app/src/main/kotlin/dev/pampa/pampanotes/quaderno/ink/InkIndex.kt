@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno.ink
 
 import android.graphics.Rect
+import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
@@ -85,7 +87,27 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   private fun drawLayers(draw: (PenStroke, InkWindow) -> Unit) {
     markers.forEach { draw(it.stroke, it.window) }
     pens.forEach { draw(it.stroke, it.window) }
+    visitTapes(draw)
+  }
+
+  /** Replay the foreground of the last visit without rescanning the sheet. */
+  fun visitTapes(draw: (PenStroke, InkWindow) -> Unit) {
     tapes.forEach { draw(it.stroke, it.window) }
+  }
+
+  /** Reuse the visible strips and their block bounds, without disturbing the current frame. */
+  fun tapeAt(at: SheetPoint, tolerance: Double, revealed: Set<String>): String? {
+    var opened: String? = null
+    var nearby: String? = null
+    for (i in tapes.indices.reversed()) {
+      val entry = tapes[i]
+      val id = entry.stroke.id
+      if (entry.hits(at, 0.0)) {
+        if (id !in revealed) return id
+        if (opened == null) opened = id
+      } else if (opened == null && nearby == null && entry.hits(at, tolerance)) nearby = id
+    }
+    return opened ?: nearby
   }
 
   fun clear() {
@@ -140,6 +162,16 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       }
       top = minY
       bottom = maxY
+    }
+
+    fun hits(at: SheetPoint, tolerance: Double): Boolean {
+      for (run in window.runs) for (block in run.first / STEP..maxOf(0, run.last - 1) / STEP) {
+        val i = block * 4
+        if (at.x + tolerance < bounds[i] || at.y + tolerance < bounds[i + 1] ||
+          at.x - tolerance > bounds[i + 2] || at.y - tolerance > bounds[i + 3]) continue
+        if (StudyTape.intersects(stroke, at, tolerance, block * STEP, minOf(last, (block + 1) * STEP))) return true
+      }
+      return false
     }
 
     private fun intersects(block: Int, clip: Rect): Boolean {

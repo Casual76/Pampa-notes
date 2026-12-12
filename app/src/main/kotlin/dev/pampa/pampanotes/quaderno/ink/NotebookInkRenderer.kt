@@ -17,10 +17,13 @@ import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.PI
 
+internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
+
 class NotebookInkRenderer internal constructor(private val index: InkIndex, private val cachePaths: Boolean) {
   constructor() : this(InkIndex(), true)
   private val clip = Rect()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private var paths = InkPaths()
   private var scratch = Path()
   private val cache = HashMap<InkWindow, Geometry>()
@@ -32,21 +35,31 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private val pressurePen by lazy { StockBrushes.pressurePen() }
 
   fun draw(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean) {
-    draw(canvas, strokes, toScreen, dark, snapshot = false)
+    drawLayer(canvas, strokes, toScreen, dark, InkLayer.ALL)
   }
 
   /** Editor pages must provide a new list for any addition, removal, replacement or reorder. */
-  internal fun drawSnapshot(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean) {
-    draw(canvas, strokes, toScreen, dark, snapshot = true)
+  internal fun drawSnapshot(
+    canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
+  ) {
+    drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL, snapshot = true)
   }
 
-  private fun draw(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, snapshot: Boolean) {
+  internal fun drawLayer(
+    canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
+    layer: InkLayer, snapshot: Boolean = false,
+  ) {
     onSheet(canvas, toScreen) {
       frame++
       val drawStroke = { stroke: PenStroke, window: InkWindow ->
-        val geometry = if (cachePaths) cache[window] ?: admit(window) else null
-        geometry?.lastFrame = frame
-        render(canvas, stroke, window.runs, toScreen, dark, geometry)
+        val tape = stroke.brush == Brush.TAPE
+        if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
+          val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+          geometry?.lastFrame = frame
+          render(canvas, stroke, window.runs, toScreen, dark, geometry)
+        } else if (cachePaths && tape) {
+          cache[window]?.lastFrame = frame
+        }
       }
       if (snapshot) index.visitSnapshot(strokes, clip, drawStroke)
       else index.visit(strokes, clip, drawStroke)
@@ -54,6 +67,19 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         val expired = it.value.lastFrame != frame
         if (expired) cachedPoints -= it.key.pointCount
         expired
+      }
+    }
+  }
+
+  /** Complete the screen pass after Android has drawn the editable text child. */
+  internal fun foreground(
+    canvas: Canvas, toScreen: Matrix, dark: Boolean, revealed: Set<String> = emptySet(), outline: Float = 0f,
+  ) {
+    onSheet(canvas, toScreen) {
+      index.visitTapes { stroke, window ->
+        val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+        geometry?.lastFrame = frame
+        render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
       }
     }
   }
@@ -104,6 +130,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     toScreen: Matrix,
     dark: Boolean,
     geometry: Geometry?,
+    outline: Float = 0f,
   ) {
     val color = displayColor(stroke, dark)
     if (color ushr 24 == 0) return
@@ -114,19 +141,27 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       paths.build(stroke, runs, it)
       geometry?.path = it
     }
-    paint.color = color
-    canvas.drawPath(path, paint)
+    if (outline > 0) {
+      edge.color = color
+      edge.alpha = 128
+      edge.strokeWidth = minOf(outline, stroke.width * .2f)
+      canvas.drawPath(path, edge)
+    } else {
+      paint.color = color
+      canvas.drawPath(path, paint)
+    }
   }
 
   private fun displayColor(stroke: PenStroke, dark: Boolean): Int {
     val rgb = stroke.color and 0xffffff
     val original = stroke.color ushr 24
     val alpha = when (stroke.brush) {
+      Brush.TAPE -> 255
       Brush.HIGHLIGHTER -> if (original == 255) 96 else original
       Brush.PENCIL -> (original * 0.76f).toInt()
       else -> original
     }
-    val swap = dark && (rgb == 0 || rgb == 0xffffff)
+    val swap = dark && stroke.brush != Brush.TAPE && (rgb == 0 || rgb == 0xffffff)
     return (alpha shl 24) or (if (swap) rgb xor 0xffffff else rgb)
   }
 

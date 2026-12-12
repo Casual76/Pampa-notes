@@ -33,6 +33,9 @@ internal class PrintText(context: Context, page: NotePage) {
     lines = List(last + 1) { PrintBand(layout.getLineTop(it) + margin, layout.getLineBottom(it) + margin) }
   }
 
+  fun intersects(slice: PrintSlice): Boolean =
+    slice.top < lines.last().bottom && slice.bottom > lines.first().top
+
   fun forPrint(page: NotePage, paginated: Boolean): NotePage {
     val bottom = lines.last().bottom + margin
     if (bottom <= page.height) return page

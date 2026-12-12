@@ -1,0 +1,18 @@
+<resources>
+  <string name="qtools_tape">Nastro</string>
+  <string name="qtools_tape_straight">Nastro diritto</string>
+  <string name="qtools_tape_only">Solo nastro</string>
+  <string name="qtools_tape_items">Nastri</string>
+  <string name="qtools_tape_tip">Trascina per coprire. Tocca il nastro per leggere la risposta e toccalo ancora per ricoprirla.</string>
+  <string name="qtools_tape_progress">Nastri scoperti %1$d su %2$d</string>
+  <string name="qtools_tape_show">Scopri il prossimo</string>
+  <string name="qtools_tape_show_all">Scopri tutti</string>
+  <string name="qtools_tape_cover_all">Ricopri tutti</string>
+  <string name="qtools_tape_privacy">Il nastro copre la risposta per il ripasso. Il testo sottostante resta accessibile anche nelle copie esportate.</string>
+  <string name="qtools_clear_ink">Cancella la grafia dalla pagina</string>
+  <string name="qtools_clear_marks">Cancella le evidenziazioni dalla pagina</string>
+  <string name="qtools_clear_tape">Rimuovi i nastri dalla pagina</string>
+  <string name="qtools_clear_both">Rimuovi nastri ed evidenziazioni</string>
+  <string name="qtools_clear_keep">Il testo, le immagini e le registrazioni restano nella nota. Puoi usare Annulla per ripristinare i tratti.</string>
+  <string name="qtools_clear_now">Rimuovi</string>
+</resources>

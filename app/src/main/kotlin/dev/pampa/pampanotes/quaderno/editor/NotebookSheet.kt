@@ -16,6 +16,7 @@ import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
@@ -35,6 +36,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
   var onOverflow: (Int?) -> Unit = {}
   val writing = WritingLine(this)
+  val study = TapeStudy(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
   var recordingTime: () -> AudioAnchor? = { null }
@@ -51,7 +53,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var transform: SheetTransform? = null
     private set
   private val toScreen = Matrix()
-  private val ink = NotebookInkRenderer()
+  private val inkIndex = InkIndex()
+  private val ink = NotebookInkRenderer(inkIndex, cachePaths = true)
   private val paper = PaperRenderer()
   private val touch = SheetTouch(this)
   private var lastWidth = 0
@@ -113,7 +116,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
-    if (replaced || switched) touch.reset()
+    if (replaced || switched) {
+      touch.reset()
+      study.cancel()
+    }
     if (replaced || switched || !tools.writingGuide || page.strokes !== this.page.strokes) writing.reset()
     if (tools != this.tools) invalidate()
     if (replaced) {
@@ -124,8 +130,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       editor.invalidatePageInput()
     }
     if (this.page !== page || dark != this.dark) {
-      if (editor.bind(page.text, dark && page.pdf == null)) this.page = page
-      else if (!replaced) {
+      if (editor.bind(page.text, dark && page.pdf == null)) {
+        study.bind(this.page, page)
+        this.page = page
+      } else if (!replaced) {
         // The current IME batch might be empty. In that case onChange will never
         // fire, so install the deferred model once it is safe to replace the text.
         editor.onSettled = { bind(page, tools, dark, paginated) }
@@ -168,6 +176,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
     editor.onSettled = null
+    study.bind(page, accepted)
     page = accepted
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.pdf == null)
     requestLayout()
@@ -195,6 +204,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private fun viewport() = Viewport(width.toDouble(), height.toDouble())
 
   internal fun display(view: SheetTransform) {
+    if (view !== transform) study.frame = null
     transform = view
     val scale = view.scale.toFloat()
     toScreen.setScale(scale, scale)
@@ -284,8 +294,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       val live = touch.live()
       val darkInk = dark && page.pdf == null
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk)
-      if (live != null && live.brush != Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
+      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true)
+      study.frame = inkIndex
+      if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE) {
+        ink.drawLive(canvas, live, toScreen, darkInk)
+      }
     }
   }
 
@@ -298,6 +311,17 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       super.dispatchDraw(canvas)
     }
     listening.draw(canvas, toScreen)
+    transform?.let { view ->
+      val live = touch.live()
+      if (study.count > 0 || live?.brush == Brush.TAPE) {
+        canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
+          (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
+          val darkInk = dark && page.pdf == null
+          ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat())
+          if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
+        }
+      }
+    }
     touch.drawOverlay(canvas, toScreen)
   }
 
@@ -306,7 +330,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) onGestureStart()
-    listening.input(event)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) listening.cancelTap()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       pdfNavigation.clear()
       onWheel(null)
@@ -319,6 +343,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     val start = originalTouch
     if (textTouch && start != null) {
+      listening.input(event)
       val scroll = event.actionMasked == MotionEvent.ACTION_MOVE &&
         event.eventTime - start.downTime < ViewConfiguration.getLongPressTimeout() &&
         kotlin.math.hypot(event.x - start.x, event.y - start.y) > slop
@@ -349,7 +374,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         return true
       }
     }
-    return touch.consume(event)
+    val handled = touch.consume(event)
+    if (study.pending) listening.cancelTap() else listening.input(event)
+    return handled
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -382,11 +409,16 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
-    if (!hasWindowFocus) touch.cancel()
+    if (!hasWindowFocus) {
+      study.cancel()
+      touch.cancel()
+    }
   }
 
   override fun onDetachedFromWindow() {
     touch.reset()
+    study.cancel()
+    study.coverAll()
     dragTarget = null
     originalTouch?.recycle()
     originalTouch = null

@@ -15,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ink.FluidInkDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.fluidTransitionSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
@@ -39,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.editor.TapeStudy
 import kotlin.math.roundToInt
 
 @Composable
@@ -52,11 +56,12 @@ internal fun NotebookToolDock(
   onRedo: () -> Unit,
   onWheel: () -> Unit,
   modifier: Modifier = Modifier,
+  study: TapeStudy? = null,
+  clearPage: (() -> Unit)? = null,
 ) {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
   val source = remember(origin, namespace) { origin?.let { FluidTransitionSource(it, namespace) } }
-  fun Modifier.anchor(id: Any) = fluidTransitionSource(id, namespace, FluidCapsuleShape)
   val settings = stringResource(R.string.qtools_settings)
   val recents = rememberFluidRecentColors()
   FluidFloatingCapsule(
@@ -71,8 +76,9 @@ internal fun NotebookToolDock(
         modifier = Modifier.inkSample(tools.activePen, dark),
         onClick = onWheel,
       )
-      FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { origin = Options.Settings },
-        modifier = Modifier.anchor(Options.Settings))
+      ToolAnchor(Options.Settings, namespace) {
+        FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { origin = Options.Settings })
+      }
     },
   ) {
     Row(
@@ -82,7 +88,7 @@ internal fun NotebookToolDock(
     ) {
       Row(Modifier.selectableGroup()) {
         for (tool in dockOrder) {
-          Box(Modifier.anchor(tool)) {
+          ToolAnchor(tool, namespace) {
             ToolChoice(tool, tools, dark) {
               if (tools.selected == tool) origin = tool
               else onTools(tools.copy(selected = tool))
@@ -90,11 +96,12 @@ internal fun NotebookToolDock(
           }
         }
       }
-      FluidCapsuleAction(
-        InkSymbols.guide, stringResource(R.string.qtools_guide), { origin = Options.Guide },
-        selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
-        modifier = Modifier.anchor(Options.Guide),
-      )
+      ToolAnchor(Options.Guide, namespace) {
+        FluidCapsuleAction(
+          InkSymbols.guide, stringResource(R.string.qtools_guide), { origin = Options.Guide },
+          selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
+        )
+      }
       val pen = tools.activePen
       FluidColorWell(
         color = pen.displayColor(dark),
@@ -121,23 +128,44 @@ internal fun NotebookToolDock(
       when (tools.selected) {
         EditorTool.PEN, EditorTool.HIGHLIGHTER -> InkOptions(tools, onTools, dark, recents)
         EditorTool.ERASER -> EraserOptions(tools, onTools)
+        EditorTool.TAPE -> {
+          InkOptions(tools, onTools, dark, recents)
+          TapeOptions(tools, onTools, study) { origin = null }
+        }
         EditorTool.LASSO -> LassoOptions(tools, onTools)
         EditorTool.LASER, EditorTool.TEXT -> Unit
       }
       FluidListGroup {
-        FluidToggleRow(
-          title = stringResource(R.string.qtools_shapes),
-          checked = tools.shapes,
-          onCheckedChange = { onTools(tools.copy(shapes = it)) },
-        )
-        FluidListDivider()
+        if (tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER) {
+          FluidToggleRow(
+            title = stringResource(R.string.qtools_shapes),
+            checked = tools.shapes,
+            onCheckedChange = { onTools(tools.copy(shapes = it)) },
+          )
+          FluidListDivider()
+        }
         FluidToggleRow(
           title = stringResource(R.string.qtools_draw_with_finger),
           checked = tools.drawWithFinger,
           onCheckedChange = { onTools(tools.copy(drawWithFinger = it)) },
         )
       }
+      if (tools.selected == EditorTool.ERASER && clearPage != null) {
+        FluidButton(stringResource(tools.clearLabel), {
+          origin = null
+          clearPage()
+        }, style = FluidButtonStyle.Destructive, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
+      }
     }
+  }
+}
+
+/** A panel borrows this frame during its transition. The active tool stays visible on the dock. */
+@Composable
+internal fun ToolAnchor(id: Any, namespace: FluidGlassNamespace, content: @Composable () -> Unit) {
+  Box {
+    Box(Modifier.matchParentSize().fluidTransitionSource(id, namespace, FluidCapsuleShape))
+    content()
   }
 }
 
@@ -145,7 +173,7 @@ private enum class Options { Guide, Settings }
 
 private val dockOrder = listOf(
   EditorTool.TEXT, EditorTool.PEN, EditorTool.HIGHLIGHTER,
-  EditorTool.ERASER, EditorTool.LASSO, EditorTool.LASER,
+  EditorTool.ERASER, EditorTool.LASSO, EditorTool.TAPE, EditorTool.LASER,
 )
 
 @Composable
@@ -216,6 +244,12 @@ private fun EraserOptions(tools: NotebookTools, onTools: (NotebookTools) -> Unit
       checked = tools.eraseHighlighterOnly,
       onCheckedChange = { onTools(tools.copy(eraseHighlighterOnly = it)) },
     )
+    FluidListDivider()
+    FluidToggleRow(
+      title = stringResource(R.string.qtools_tape_only),
+      checked = tools.eraseTapeOnly,
+      onCheckedChange = { onTools(tools.copy(eraseTapeOnly = it)) },
+    )
   }
 }
 
@@ -234,22 +268,29 @@ private fun LassoOptions(tools: NotebookTools, onTools: (NotebookTools) -> Unit)
     FluidToggleRow(
       title = stringResource(R.string.qtools_strokes),
       checked = tools.lassoPens,
-      enabled = !tools.lassoPens || tools.lassoHighlighters || tools.lassoImages,
+      enabled = !tools.lassoPens || tools.lassoHighlighters || tools.lassoImages || tools.lassoTapes,
       onCheckedChange = { onTools(tools.copy(lassoPens = it)) },
     )
     FluidListDivider()
     FluidToggleRow(
       title = stringResource(R.string.qtools_marks),
       checked = tools.lassoHighlighters,
-      enabled = !tools.lassoHighlighters || tools.lassoPens || tools.lassoImages,
+      enabled = !tools.lassoHighlighters || tools.lassoPens || tools.lassoImages || tools.lassoTapes,
       onCheckedChange = { onTools(tools.copy(lassoHighlighters = it)) },
     )
     FluidListDivider()
     FluidToggleRow(
       title = stringResource(R.string.qtools_images),
       checked = tools.lassoImages,
-      enabled = !tools.lassoImages || tools.lassoPens || tools.lassoHighlighters,
+      enabled = !tools.lassoImages || tools.lassoPens || tools.lassoHighlighters || tools.lassoTapes,
       onCheckedChange = { onTools(tools.copy(lassoImages = it)) },
+    )
+    FluidListDivider()
+    FluidToggleRow(
+      title = stringResource(R.string.qtools_tape_items),
+      checked = tools.lassoTapes,
+      enabled = !tools.lassoTapes || tools.lassoImages || tools.lassoPens || tools.lassoHighlighters,
+      onCheckedChange = { onTools(tools.copy(lassoTapes = it)) },
     )
   }
 }

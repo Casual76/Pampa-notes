@@ -14,6 +14,7 @@ import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -290,5 +291,31 @@ class InkSpatialIndexTest {
     assertEquals(12_001, erased.strokes.size)
     scroll(erased, 48_000, 8)
     assertEquals(12_003, indexed)
+  }
+
+  @Test fun tapeHitsOnlyUseTheVisibleBlocksAndRespectTheOriginalSquareEnds() {
+    val index = InkIndex()
+    val cover = stroke(41, Brush.TAPE, width = 8f, count = 193_000) {
+      add(96f, it.toFloat(), it)
+    }
+    val blank = List(9) { cover.copy(id = "s$it", points = cover.points.translated(0f, (it + 1) * 200_000f)) }
+    val page = blank + cover
+    val clip = Rect(0, 100000, 320, 100600)
+    index.visitSnapshot(page, clip) { _, _ -> }
+    var visited = 0
+    var segments = 0
+    index.visitTapes { _, window ->
+      visited++
+      segments += window.pointCount
+    }
+    assertEquals(1, visited)
+    assertTrue(segments in 600..1537)
+    assertEquals("s41", index.tapeAt(SheetPoint(96.0, 100243.0),
+      0.0, emptySet()))
+    assertNull(index.tapeAt(SheetPoint(116.0, 100463.0), 2.0, emptySet()))
+    val p = SheetPoint(100.0, 192_002.0)
+    index.visitSnapshot(page, Rect(0, 192000, 320, 192200)) { _, _ -> }
+    assertEquals("s41", index.tapeAt(p, 0.0, emptySet()))
+    assertNull(index.tapeAt(dev.pampa.pampanotes.core.quaderno.input.SheetPoint(96.0, 100243.0), 0.0, emptySet()))
   }
 }

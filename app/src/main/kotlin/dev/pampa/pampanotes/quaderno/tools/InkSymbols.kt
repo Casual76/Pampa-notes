@@ -49,6 +49,24 @@ internal object InkSymbols {
     }
   }
 
+  val tape by lazy {
+    outline("Quaderno.Tape") {
+      moveTo(10f, 3f)
+      curveTo(5.8f, 3f, 2.5f, 6.6f, 2.5f, 11f)
+      curveTo(2.5f, 15.4f, 5.8f, 19f, 10f, 19f)
+      horizontalLineTo(21.5f)
+      lineTo(19.2f, 16.5f)
+      lineTo(21.5f, 14f)
+      horizontalLineTo(16.9f)
+      moveTo(10f, 3f)
+      curveTo(14.2f, 3f, 17.5f, 6.6f, 17.5f, 11f)
+      curveTo(17.5f, 15.4f, 14.2f, 19f, 10f, 19f)
+      moveTo(13f, 11f)
+      curveTo(13f, 6.8f, 7f, 6.8f, 7f, 11f)
+      curveTo(7f, 15.2f, 13f, 15.2f, 13f, 11f)
+    }
+  }
+
   val marker by lazy {
     outline("Quaderno.Marker") {
       moveTo(6.4f, 11.8f)

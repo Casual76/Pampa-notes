@@ -8,6 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.view.drawToBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -38,10 +41,12 @@ class NotebookToolPanelTest {
   private val context = ApplicationProvider.getApplicationContext<Context>()
   private var tools by mutableStateOf(NotebookTools())
   private var touches = 0
+  private lateinit var root: android.view.View
 
   private fun compose(font: Float = 1f, rtl: Boolean = false) {
     rule.setContent {
       PampaTheme(settings = EngineSettings()) {
+        root = androidx.compose.ui.platform.LocalView.current
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
         CompositionLocalProvider(
@@ -65,14 +70,30 @@ class NotebookToolPanelTest {
   private fun button(label: Int) = rule.onNodeWithContentDescription(context.getString(label))
   private fun row(label: Int) = rule.onNodeWithText(context.getString(label))
 
+  // A software bitmap cannot host API 33 RuntimeShaders. Use the same fallback as an Android 11 tablet.
+  @Config(sdk = [30])
   @Test fun guideOpensAboveItsButtonAndAFirstOutsideTapOnlyDismissesIt() {
     compose()
     val key = rule.onNodeWithContentDescription("Guida alla scrittura")
     val origin = key.getUnclippedBoundsInRoot()
+    fun inkPixels(): Int {
+      val shot = rule.runOnIdle { root.drawToBitmap().asImageBitmap().toPixelMap() }
+      var ink = 0
+      for (y in origin.top.value.toInt() until origin.bottom.value.toInt()) {
+        for (x in origin.left.value.toInt() until origin.right.value.toInt()) {
+          val color = shot[x, y]
+          if (color.alpha > .5f && color.green < .65f) ink++
+        }
+      }
+      return ink
+    }
+    val resting = inkPixels()
+    assertTrue(resting > 12)
     key.performTouchInput { click() }
     val control = rule.onNodeWithText("Mostra la riga").assertIsOn().getUnclippedBoundsInRoot()
     assertTrue("$origin / $control", control.right - control.left <= 360.dp && control.bottom < origin.top &&
       (origin.left + origin.right) / 2 in control.left..control.right)
+    assertTrue("The guide icon disappeared while its controls were open", inkPixels() >= resting / 2)
     rule.onNodeWithText("Lasciala visibile nelle pause").performClick()
     rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).onFirst()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(83f) }

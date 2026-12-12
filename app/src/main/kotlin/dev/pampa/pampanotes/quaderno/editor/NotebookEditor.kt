@@ -34,6 +34,7 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
+import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -130,6 +131,7 @@ internal fun NotebookEditor(
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
+  var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
   var image by remember(page.id) { mutableStateOf<PageImage?>(null) }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
@@ -455,7 +457,11 @@ internal fun NotebookEditor(
             { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, dock)
           else -> NotebookToolDock(
             tools, ::setTools, dark && page.pdf == null, state.canUndo, state.canRedo, undo, redo,
-            onWheel = { canvas?.showWheel() }, modifier = dock)
+            onWheel = { canvas?.showWheel() }, modifier = dock, study = canvas?.study,
+            clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
+              StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
+              { clearInk = page to tools }
+            } else null)
         }
         wheel?.let { placement ->
           NotebookWheel(placement, tools, ::setTools, dark && page.pdf == null,
@@ -529,6 +535,23 @@ internal fun NotebookEditor(
   )
   if (tagsOpen) NotebookTags(info.tags,
     add = { session.addTag(it) }, remove = { session.removeTag(it) }, close = { tagsOpen = false })
+  clearInk?.let { (expected, filter) ->
+    FluidAlert(onDismissRequest = { clearInk = null }, title = stringResource(filter.clearLabel),
+      message = stringResource(R.string.qtools_clear_keep),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.qn_cancel), { clearInk = null }),
+        FluidAlertAction(stringResource(R.string.qtools_clear_now), {
+          clearInk = null
+          finish()
+          selectionWork.submit(scope, emptySet(), {
+            StudyTape.clear(expected, filter.eraseHighlighterOnly, filter.eraseTapeOnly)
+          }) { _, next ->
+            if (session.state.value.page !== expected || next == null) onNotice(R.string.qn_selection_changed)
+            else if (next !== expected) session.editFrom(expected, next)
+          }
+        }, FluidAlertAction.Emphasis.Destructive),
+      ))
+  }
   if (confirmPrint) FluidAlert(onDismissRequest = { confirmPrint = false },
     title = stringResource(R.string.qn_print), message = stringResource(R.string.qn_print_incomplete),
     actions = listOf(

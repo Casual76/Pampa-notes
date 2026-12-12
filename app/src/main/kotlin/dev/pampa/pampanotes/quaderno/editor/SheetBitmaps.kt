@@ -30,6 +30,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
@@ -254,13 +255,18 @@ internal suspend fun renderThumbnail(
       result = rendered
       val canvas = Canvas(rendered)
       canvas.drawColor(Color.WHITE)
+      canvas.clipRect(0f, -contentTop * scale, size.toFloat(), (page.height - contentTop) * scale)
       PaperRenderer().draw(canvas, page, matrix, false,
         { asset, index -> bitmaps[BitmapKey(asset, index)] }, preview.missingMedia)
-      NotebookInkRenderer().draw(canvas, page.strokes, matrix, false)
+      val ink = NotebookInkRenderer()
+      ink.drawLayer(canvas, page.strokes, matrix, false, InkLayer.BEHIND_TEXT)
       if (typed != null) {
+        val saved = canvas.save()
         canvas.concat(matrix)
         typed.draw(canvas)
+        canvas.restoreToCount(saved)
       }
+      ink.foreground(canvas, matrix, false)
       if (!allowed()) throw SecurityException()
       store.deliver(expected) {
         task.ensureActive()

@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfDocument
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.PdfPages
 import java.io.IOException
@@ -57,7 +58,7 @@ class NotebookPrint internal constructor(
       val slices = printSlices(page, note.paginated, text?.lines.orEmpty())
       count += slices.size
       require(count <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
-      planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices)))
+      planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices, text)))
     }
     budget.allocate(planned.flatMap { it.layers })
     val document = PdfDocument()
@@ -81,6 +82,7 @@ class NotebookPrint internal constructor(
               check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
               graphics.drawPdf(canvas, layer)
               sheet.text?.draw(canvas)
+              layer.foreground?.let { graphics.drawTape(canvas, it) }
             } finally {
               document.finishPage(target)
             }
@@ -110,7 +112,9 @@ class NotebookPrint internal constructor(
     private var previousPage = -1
     private val index = InkIndex(indexed)
 
-    suspend fun render(pageIndex: Int, top: Float, height: Float, output: OutputStream) = write(output) { destination ->
+    suspend fun render(
+      pageIndex: Int, top: Float, height: Float, output: OutputStream, layer: InkLayer = InkLayer.ALL,
+    ) = write(output) { destination ->
       require(pageIndex in note.pages.indices) { "Pagina non disponibile" }
       val page = note.pages[pageIndex]
       val bottom = top + height
@@ -122,7 +126,7 @@ class NotebookPrint internal constructor(
       previousPage = pageIndex
       val budget = PrintBudget()
       budget.includeRegion(page, Rect(0, top.toInt(), ceil(page.width).toInt(), ceil(bottom).toInt()), index)
-      PrintGraphics(media, note.info.id, page, budget, backgrounds, index).graphic(top, bottom) { bitmap ->
+      PrintGraphics(media, note.info.id, page, budget, backgrounds, index).graphic(top, bottom, layer) { bitmap ->
         if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, destination)) throw IOException("Scrittura PNG non riuscita")
       }
     }

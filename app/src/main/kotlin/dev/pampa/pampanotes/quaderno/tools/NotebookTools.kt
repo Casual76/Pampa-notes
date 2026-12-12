@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-enum class EditorTool { PEN, HIGHLIGHTER, ERASER, LASSO, LASER, TEXT }
+enum class EditorTool { PEN, HIGHLIGHTER, ERASER, LASSO, LASER, TEXT, TAPE }
 
 @Serializable
 data class PenPreset(val brush: Brush, val color: Int, val width: Float)
@@ -29,8 +29,16 @@ data class NotebookTools(
   val writingGuide: Boolean = true,
   val guideStrength: Int = 58,
   val keepGuide: Boolean = false,
+  val tape: PenPreset = PenPreset(Brush.TAPE, 0xff167676.toInt(), 40f),
+  val tapeStraight: Boolean = true,
+  val eraseTapeOnly: Boolean = false,
+  val lassoTapes: Boolean = lassoPens,
 ) {
-  val activePen: PenPreset get() = if (selected == EditorTool.HIGHLIGHTER) marker else pen
+  val activePen: PenPreset get() = when (selected) {
+    EditorTool.HIGHLIGHTER -> marker
+    EditorTool.TAPE -> tape
+    else -> pen
+  }
 }
 
 internal val notebookToolsSaver = Saver<NotebookTools, String>(

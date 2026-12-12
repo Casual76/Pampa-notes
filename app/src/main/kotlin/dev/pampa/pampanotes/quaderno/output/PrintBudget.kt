@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.output
 import android.graphics.Rect
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.aria.intersects
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
@@ -17,6 +18,7 @@ internal class PrintLayer(
   val vectorCost: Long,
   val hasInk: Boolean,
   val workingBytes: Long,
+  val foreground: PrintLayer? = null,
 ) {
   val minPixels = minOf(ceil(desiredPixels).toLong(), MIN_PIXELS)
   val savings = vectorCost - if (background) 0L else minPixels * 4
@@ -50,16 +52,20 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
     reserve(page.strokes.size * 256L + largest * 208L)
   }
 
-  suspend fun plan(page: NotePage, slices: List<PrintSlice>): List<PrintLayer> {
+  suspend fun plan(page: NotePage, slices: List<PrintSlice>, text: PrintText? = null): List<PrintLayer> {
     val index = InkIndex()
+    val containsText = page.text.value.isNotEmpty() || page.text.paragraphs.isNotEmpty()
     return slices.map { slice ->
       currentCoroutineContext().ensureActive()
+      val separateTape = text?.intersects(slice) ?: containsText
       val height = slice.bottom - slice.top
       val clip = Rect(0, slice.top.toInt(), ceil(page.width).toInt(), ceil(slice.bottom).toInt())
       var ink = 0L
+      var tape = 0L
       var largest = 0
-      index.visit(page.strokes, clip) { _, window ->
-        ink += 256L + window.pointCount * 208L
+      index.visit(page.strokes, clip) { stroke, window ->
+        val bytes = 256L + window.pointCount * 208L
+        if (separateTape && stroke.brush == Brush.TAPE) tape += bytes else ink += bytes
         largest = maxOf(largest, window.pointCount)
       }
       val area = SheetArea(0.0, slice.top.toDouble(), page.width.toDouble(), slice.bottom.toDouble())
@@ -70,13 +76,18 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
         marks * 80L
       } else 0L
       val ideal = minOf(2f, PRINT_EDGE / maxOf(page.width, height))
-      PrintLayer(slice, page.width * height * ideal * ideal, background, ink + grid, ink != 0L,
-        workingBytes = page.strokes.size * 256L + largest * 208L)
+      val pixels = page.width * height * ideal * ideal
+      // The text stays selectable even when dense handwriting has to be rasterized.
+      // Account for a transparent foreground only on slices with both text and tape.
+      val foreground = if (tape > 0) PrintLayer(slice, pixels, false, tape, true, 0) else null
+      PrintLayer(slice, pixels, background, ink + grid, ink != 0L,
+        workingBytes = page.strokes.size * 256L + largest * 208L, foreground = foreground)
     }
   }
 
   /** PdfDocument retains vector operations and images up to writeTo. Plan the entire document first. */
-  fun allocate(layers: List<PrintLayer>) {
+  fun allocate(pages: List<PrintLayer>) {
+    val layers = pages.flatMap { listOfNotNull(it, it.foreground) }
     check(!planned)
     planned = true
     reserve(layers.maxOfOrNull { it.workingBytes } ?: 0L)

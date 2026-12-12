@@ -17,6 +17,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.PdfPages
 import kotlin.math.sqrt
@@ -40,18 +41,29 @@ internal class PrintGraphics(
   suspend fun drawPdf(canvas: Canvas, layer: PrintLayer) {
     val slice = layer.slice
     val images = visibleImages(slice.top, slice.bottom)
+    val kind = if (layer.foreground == null) InkLayer.ALL else InkLayer.BEHIND_TEXT
     if (!layer.raster) {
       drawPaper(canvas, slice.bottom - slice.top, null)
     } else {
-      raster(slice.top, slice.bottom, images, includeInk = layer.rasterInk) { bitmap ->
+      raster(slice.top, slice.bottom, images, includeInk = layer.rasterInk, kind = kind) { bitmap ->
         canvas.drawBitmap(bitmap, null, RectF(0f, slice.top, page.width, slice.bottom), paint)
       }
     }
-    if (!layer.rasterInk) ink.draw(canvas, page.strokes, identity, dark = false)
+    if (!layer.rasterInk) ink.drawLayer(canvas, page.strokes, identity, false, kind)
   }
 
-  suspend fun graphic(top: Float, bottom: Float, consume: (Bitmap) -> Unit) {
-    raster(top, bottom, visibleImages(top, bottom), includeInk = true, consume = consume)
+  suspend fun drawTape(canvas: Canvas, layer: PrintLayer) {
+    if (layer.rasterInk) {
+      val slice = layer.slice
+      graphic(slice.top, slice.bottom, InkLayer.TAPE) { bitmap ->
+        canvas.drawBitmap(bitmap, null, RectF(0f, slice.top, page.width, slice.bottom), paint)
+      }
+    } else ink.drawLayer(canvas, page.strokes, identity, false, InkLayer.TAPE)
+  }
+
+  suspend fun graphic(top: Float, bottom: Float, kind: InkLayer, consume: (Bitmap) -> Unit) {
+    val images = if (kind == InkLayer.TAPE) emptyList() else visibleImages(top, bottom)
+    raster(top, bottom, images, includeInk = true, kind = kind, consume = consume)
   }
 
   suspend fun selection(area: SheetArea, consume: (Bitmap) -> Unit) {
@@ -79,6 +91,7 @@ internal class PrintGraphics(
     right: Float = page.width,
     maxScale: Float = 2f,
     selection: SheetArea? = null,
+    kind: InkLayer = InkLayer.ALL,
     consume: (Bitmap) -> Unit,
   ) {
     val height = bottom - top
@@ -91,10 +104,15 @@ internal class PrintGraphics(
     budget.reserve(w.toLong() * h * 4)
     val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     try {
-      bitmap.eraseColor(Color.WHITE)
+      bitmap.eraseColor(if (kind == InkLayer.TAPE) Color.TRANSPARENT else Color.WHITE)
       val canvas = Canvas(bitmap)
       canvas.scale(w / width, h / height)
       canvas.translate(-left, -top)
+      if (kind == InkLayer.TAPE) {
+        ink.drawLayer(canvas, page.strokes, identity, false, kind)
+        consume(bitmap)
+        return
+      }
       val pdf = page.pdf
       val background = when {
         pdf == null -> null
@@ -133,7 +151,7 @@ internal class PrintGraphics(
         }
       }
       currentCoroutineContext().ensureActive()
-      if (includeInk) ink.draw(canvas, page.strokes, identity, dark = false)
+      if (includeInk) ink.drawLayer(canvas, page.strokes, identity, false, kind)
       consume(bitmap)
     } finally {
       bitmap.recycle()

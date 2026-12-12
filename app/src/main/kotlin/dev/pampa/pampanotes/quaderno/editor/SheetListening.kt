@@ -29,6 +29,8 @@ internal class SheetListening(private val sheet: NotebookSheet) {
   private val textHighlight = Path()
   private var active: WritingMoment? = null
 
+  fun cancelTap() { tap = null }
+
   fun input(event: MotionEvent) {
     val lookup = index ?: return
     when (event.actionMasked) {

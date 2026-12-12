@@ -9,6 +9,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
+import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
@@ -242,9 +243,14 @@ internal class NotebookFiles(
         media.pdfPages().use { backgrounds ->
           val graphics = printer.WordGraphics(note, backgrounds)
           prepared.outputStream().use { stream ->
-            NotebookWord.write(note, stream) { page, top, height, output ->
-              runBlocking(job) { graphics.render(page, top, height, output) }
-            }
+            NotebookWord.writeLayers(note, stream,
+              render = { page, top, height, output ->
+                runBlocking(job) { graphics.render(page, top, height, output, InkLayer.BEHIND_TEXT) }
+              },
+              renderTape = { page, top, height, output ->
+                runBlocking(job) { graphics.render(page, top, height, output, InkLayer.TAPE) }
+              },
+            )
           }
         }
       }

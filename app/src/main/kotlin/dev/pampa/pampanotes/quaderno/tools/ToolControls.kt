@@ -45,6 +45,7 @@ internal val EditorTool.label: Int
     EditorTool.ERASER -> R.string.qtools_eraser
     EditorTool.LASSO -> R.string.qtools_lasso
     EditorTool.LASER -> R.string.qtools_laser
+    EditorTool.TAPE -> R.string.qtools_tape
   }
 
 internal val EditorTool.icon: ImageVector
@@ -55,6 +56,7 @@ internal val EditorTool.icon: ImageVector
     EditorTool.ERASER -> InkSymbols.eraser
     EditorTool.LASSO -> InkSymbols.lasso
     EditorTool.LASER -> FluidIcons.MyLocation
+    EditorTool.TAPE -> InkSymbols.tape
   }
 
 internal val penStyles = mapOf(
@@ -65,13 +67,16 @@ internal val penStyles = mapOf(
 )
 
 internal fun NotebookTools.withPreset(preset: PenPreset): NotebookTools =
-  if (preset.brush == Brush.HIGHLIGHTER) copy(selected = EditorTool.HIGHLIGHTER, marker = preset)
-  else copy(selected = EditorTool.PEN, pen = preset)
+  when (preset.brush) {
+    Brush.HIGHLIGHTER -> copy(selected = EditorTool.HIGHLIGHTER, marker = preset)
+    Brush.TAPE -> copy(selected = EditorTool.TAPE, tape = preset.copy(color = preset.color or 0xff000000.toInt()))
+    else -> copy(selected = EditorTool.PEN, pen = preset)
+  }
 
-internal fun PenPreset.displayColor(dark: Boolean) = Color(visibleTextColor(color, dark))
+internal fun PenPreset.displayColor(dark: Boolean) = Color(visibleTextColor(color, dark && brush != Brush.TAPE))
 
 internal fun PenPreset.withDisplayColor(value: Color, dark: Boolean) =
-  copy(color = visibleTextColor(value.toArgb(), dark))
+  copy(color = visibleTextColor(value.toArgb(), dark && brush != Brush.TAPE))
 
 internal val NotebookTools.tipSize: Float
   get() = if (selected == EditorTool.ERASER) eraserRadius else activePen.width
@@ -79,6 +84,7 @@ internal val NotebookTools.tipSize: Float
 internal val NotebookTools.tipSizes: List<Float>
   get() = when {
     selected == EditorTool.ERASER -> FluidInkDefaults.EraserWidths.map { it.value / 2 }
+    selected == EditorTool.TAPE -> listOf(8f, 16f, 24f, 32f, 40f, 64f, 96f, 144f)
     selected == EditorTool.HIGHLIGHTER -> FluidInkDefaults.HighlighterWidths.map { it.value }
     pen.brush == Brush.PENCIL -> FluidInkDefaults.PencilWidths.map { it.value }
     else -> FluidInkDefaults.PenWidths.map { it.value }
@@ -98,7 +104,7 @@ internal fun sizeText(value: Float): String {
 @Composable
 internal fun PenPreset.description(dark: Boolean): String = stringResource(
   R.string.qtools_preset,
-  stringResource(penStyles[brush] ?: R.string.qtools_highlighter),
+  stringResource(if (brush == Brush.TAPE) R.string.qtools_tape else penStyles[brush] ?: R.string.qtools_highlighter),
   fluidColorName(displayColor(dark), fluidLanguage()),
   sizeText(width),
 )
@@ -107,7 +113,7 @@ internal fun PenPreset.description(dark: Boolean): String = stringResource(
 internal fun Modifier.inkSample(preset: PenPreset, dark: Boolean): Modifier {
   val color = preset.displayColor(dark)
   val outline = MaterialTheme.colorScheme.outline
-  val marker = preset.brush == Brush.HIGHLIGHTER
+  val marker = preset.brush == Brush.HIGHLIGHTER || preset.brush == Brush.TAPE
   val cap = if (marker) StrokeCap.Butt else StrokeCap.Round
   val widths = if (marker) FluidInkDefaults.HighlighterWidths else FluidInkDefaults.PenWidths
   val weight = sqrt((preset.width / widths.last().value).coerceIn(0f, 1f))
@@ -133,6 +139,7 @@ internal fun ToolChoice(
   val active = when (tool) {
     EditorTool.PEN -> tools.pen
     EditorTool.HIGHLIGHTER -> tools.marker
+    EditorTool.TAPE -> tools.tape
     else -> null
   }
   val preset = favorite ?: active

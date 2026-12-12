@@ -1285,4 +1285,62 @@ class QuadernoFlowTest {
     await()
     assertTrue(model.store.load(note.noteId).info.tags.isEmpty())
   }
+
+  @Test fun uncoveringAnswersDoesNotDirtyTheNoteAndClearingTapeIsOneConfirmedUndo() {
+    launch()
+    create()
+    val current = requireNotNull(model.session)
+    val pen = PenStroke(points = InkPoints.Builder().apply { add(72f, 82f, 0) }.build())
+    val strip = pen.copy(id = "strip", brush = Brush.TAPE, width = 64f, color = 0x003366cc)
+    val page = current.state.value.page.copy(text = PageText("Risposta"),
+      strokes = listOf(pen, strip, strip.copy(id = "two", points = pen.points.translated(0f, 111f))))
+    rule.runOnIdle { current.edit(page) }
+    await()
+    val written = current.state.value.document
+    fun action(label: Int) = rule.onNodeWithContentDescription(application.getString(label))
+      .performScrollTo().performClick()
+    fun row(label: Int) = rule.onNodeWithText(application.getString(label)).performScrollTo().performClick()
+    action(R.string.qtools_tape)
+    action(R.string.qtools_tape)
+    row(R.string.qtools_tape_show_all)
+    rule.runOnIdle {
+      val view = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+      assertEquals(setOf("strip", "two"), view.study.revealed)
+      assertEquals(written, current.state.value.document)
+    }
+    action(R.string.qtools_tape)
+    row(R.string.qtools_tape_cover_all)
+    action(R.string.qtools_eraser)
+    action(R.string.qtools_eraser)
+    row(R.string.qtools_tape_only)
+    row(R.string.qtools_clear_tape)
+    rule.onNodeWithText(application.getString(R.string.qn_cancel)).performClick()
+    rule.runOnIdle { assertEquals(written, current.state.value.document) }
+    action(R.string.qtools_eraser)
+    row(R.string.qtools_clear_tape)
+    rule.onNodeWithText(application.getString(R.string.qtools_clear_now)).performClick()
+    rule.waitUntil(10_000) { current.state.value.page.strokes.size == 1 }
+    await()
+    assertEquals(page.copy(strokes = listOf(pen)), current.state.value.page)
+    action(R.string.qtools_undo)
+    await()
+    assertEquals(page, current.state.value.page)
+    assertEquals(page, model.store.load(written.info.id).pages.single())
+  }
+
+  @Test fun eraserDoesNotOfferANoOpClearThatWouldUndoThePreviousLine() {
+    launch()
+    create()
+    val current = requireNotNull(model.session)
+    val pen = PenStroke(points = InkPoints.Builder().apply { add(72f, 92f, 0) }.build())
+    rule.runOnIdle { current.edit(current.state.value.page.copy(strokes = listOf(pen))) }
+    await()
+    repeat(2) {
+      rule.onNodeWithContentDescription(application.getString(R.string.qtools_eraser)).performScrollTo().performClick()
+    }
+    rule.onNodeWithText(application.getString(R.string.qtools_clear_ink)).assertExists()
+    rule.onNodeWithText(application.getString(R.string.qtools_tape_only)).performScrollTo().performClick()
+    rule.onNodeWithText(application.getString(R.string.qtools_clear_tape)).assertDoesNotExist()
+    rule.runOnIdle { assertEquals(listOf(pen), current.state.value.page.strokes) }
+  }
 }

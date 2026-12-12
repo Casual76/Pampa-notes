@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -145,7 +146,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     panning = !stylus && (current.selected == EditorTool.TEXT ||
       fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
-    if ((panning || current.selected == EditorTool.PEN) && sheet.page.images.any { it.contains(first) }) {
+    if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
+      sheet.study.start(last!!, first, stylus)
+    }
+    if (!sheet.study.pending && (panning || current.selected == EditorTool.PEN) && sheet.page.images.any { it.contains(first) }) {
       sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
     }
     if (panning) return
@@ -189,11 +193,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (suppressed) return
     val view = sheet.transform ?: return
     val target = event.screen(index)
+    sheet.study.update(event, index)
     val previous = last ?: return
     if (stylus) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
     last = target
     if (panning) {
-      if (target != previous) {
+      if (target != previous && !sheet.study.pending) {
         sheet.removeCallbacks(inspect)
         val moved = view.panBy(target.x - previous.x, target.y - previous.y)
         if (moved.origin == view.origin && target.y < previous.y && !sheet.paginated &&
@@ -242,7 +247,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * view.scale >= 1f) {
         shape = null
         sheet.removeCallbacks(align)
-        if (current.shapes && current.selected != EditorTool.LASER) sheet.postDelayed(align, 500L)
+        if (current.shapes && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)) {
+          sheet.postDelayed(align, 500L)
+        }
       }
       val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       lastSampleTime = maxOf(lastSampleTime, (time - downTime).coerceIn(0L, 16_777_215L).toInt())
@@ -272,14 +279,29 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       brush = if (laser) Brush.MONOLINE else pen.brush,
       color = if (laser) Color.RED else pen.color,
       width = if (laser) 6f else pen.width,
-      points = points.build(),
+      points = if (current.selected == EditorTool.TAPE && current.tapeStraight) points.build().straightTape() else points.build(),
       audio = if (laser) null else anchor,
     ).also { live = it }
+  }
+
+  private fun InkPoints.straightTape(): InkPoints {
+    if (size <= 2) return this
+    val strip = InkPoints.Builder(2)
+    fun edge(i: Int) {
+      strip.add(x(i), y(i), timeMs(i), pressure(i), tilt(i), orientation(i))
+    }
+    edge(0)
+    edge(size - 1)
+    return strip.build()
   }
 
   private fun end(event: MotionEvent, index: Int) {
     val previous = sheet.page
     if (stylus) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+    if (!suppressed && sheet.study.finish(event, index)) {
+      stopGesture()
+      return
+    }
     if (!suppressed && !panning) {
       latest = sheet.transform!!.toSheet(event.screen(index))
       if (!moving && drawing == null) sampleTrace(event, index, sheet.transform!!)
@@ -292,13 +314,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           selectionArea.offset(dx, dy)
         }
         current.selected == EditorTool.ERASER -> {
-          sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke))
+          sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly,
+            current.wholeStroke, current.eraseTapeOnly))
           if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
         }
         current.selected == EditorTool.LASSO -> {
           val polygon = if (current.rectangle) corners() else trace
           val ids = InkEdits.select(previous, polygon, current.lassoPens, current.lassoHighlighters,
-            current.lassoImages, current.lassoPartial)
+            current.lassoImages, current.lassoPartial, current.lassoTapes)
           if (ids.isNotEmpty()) select(ids)
         }
         else -> {
@@ -342,8 +365,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     for (stroke in page.strokes) if (stroke.id in ids) {
       val points = stroke.points
-      val half = stroke.width / 2
+      val flat = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
       for (index in 0 until points.size) {
+        val half = if (flat && (index == 0 || index == points.size - 1)) stroke.transferRadius(index).toFloat()
+          else stroke.width / 2
         val posX = points.x(index)
         val posY = points.y(index)
         selectionArea.union(posX - half, posY - half, posX + half, posY + half)
@@ -405,6 +430,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun stopGesture() {
+    sheet.study.cancel()
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(align)
     if (drawing != null) sheet.writing.interrupt()

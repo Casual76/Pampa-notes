@@ -161,7 +161,8 @@ private fun WheelAction(icon: ImageVector, label: Int, enabled: Boolean = true, 
 
 @Composable
 private fun ActiveTip(tools: NotebookTools, dark: Boolean, compact: Boolean, onDismiss: () -> Unit) {
-  val isInk = tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER
+  val isInk = tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER ||
+    tools.selected == EditorTool.TAPE
   val size = if (isInk || tools.selected == EditorTool.ERASER) sizeText(tools.tipSize) else null
   val close = stringResource(R.string.qtools_close)
   val state = when {
