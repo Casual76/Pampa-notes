@@ -14,7 +14,9 @@ PACKAGE = "dev.pampa.pampanotes.quaderno"
 LAUNCHER = PACKAGE + ".QuadernoActivity"
 RECORDER = PACKAGE + ".capture.NotebookCaptureService"
 PDF = "dev.antigravity.fluidengine.viewer.pdf.FluidPdfService"
+RECEIVER_PERMISSION = PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 PERMISSIONS = {
+    RECEIVER_PERMISSION,
     "android.permission.RECORD_AUDIO",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
@@ -58,6 +60,9 @@ def validate(node):
     permissions = {item.get("name") for item in node if item.tag.startswith("uses-permission")}
     if permissions != PERMISSIONS:
         raise ValueError("Permessi diversi da quelli della variante offline")
+    declarations = [item for item in node.findall("permission") if item.get("name") == RECEIVER_PERMISSION]
+    if len(declarations) != 1 or declarations[0].get("protectionLevel") not in {"0x00000002", "signature"}:
+        raise ValueError("Il permesso privato dei ricevitori deve richiedere la firma dell’app")
     app = node.find("application")
     if (app is None or app.get("name") != "android.app.Application"
             or app.get("debuggable") != "true" or app.get("allowBackup") != "false"):
