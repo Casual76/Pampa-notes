@@ -4,6 +4,12 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Riascolto dalle parole temporizzate
+
+**Q7, `57aaeb3`.** Il 12 dicembre sono state eseguite 45 prove core e 173 dell'app con Gradle, tutte superate. Dalla [trascrizione corrente](VERIFICA-LOCALE.md#riascoltare-una-parola-della-trascrizione) il tocco e le azioni da tastiera usano l'anticipo configurato. Una versione superata non autorizza il salto. Un passaggio con tempi sovrapposti distingue anche i punti indisponibili.
+
+Dopo la revisione indipendente sono state aggiunte prove per 2.000 parole, 12.000 alternative nello stesso intervallo, lettere dopo un carattere di giunzione e copia di un brano intero senza riprodurlo. La visualizzazione offre al massimo 64 collegamenti per schermata. La prova della scelta e del salto ha usato eventi e tempi sintetici. L'accuratezza dei riferimenti dipende dalla fonte. Non sono stati attribuiti tempi ai 423 intervalli Samsung in attesa di conferma.
+
 ## Paragrafi, citazioni e tag
 
 - **Q5 e Q8, `e8efeb1`.** [Interlinea, citazioni ed elenchi](VERIFICA-LOCALE.md#paragrafi-e-tag) condividono la geometria tra editor e stampa. La revisione ha portato a conservare lo stile durante correzioni adiacenti della tastiera, a dimensionare le foto anche quando la prima riga è vuota, a mantenere le spunte dopo l'ultimo a capo e a rispettare le citazioni bidirezionali. Nei DOCX di prova, LibreOffice Writer 24.2.7.2 ha conservato dopo il risalvataggio otto paragrafi, le quattro interlinee, tre bordi, una figura e il testo modificato. Microsoft Word resta da provare.

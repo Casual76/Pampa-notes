@@ -71,6 +71,12 @@ Nella configurazione di prova autorizzata, **Trascrivi tutto** è nel pannello d
 
 Quando una replica dichiara che una foto o uno sfondo PDF è ancora in attesa, il foglio e la miniatura possono comunque mostrare il testo e l'inchiostro. La voce in attesa non interrompe la riproduzione di una parte valida. Le prove tra emulatori sono descritte nel [registro dello scambio](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta).
 
+### Riascoltare una parola della trascrizione
+
+Tocca il microfono, poi **Trascrizione**. Se la versione corrente contiene tempi utilizzabili, le parole sottolineate portano al passaggio corrispondente. Vale lo stesso anticipo dei tocchi sul foglio, due secondi di serie. Puoi regolarlo da zero a dieci secondi nel pannello delle registrazioni. Se ci sono più punti possibili, scegli quello da ascoltare. Le parti in attesa o da verificare non avviano il lettore.
+
+**Punti di ascolto del brano** offre gli stessi salti con pulsanti navigabili da tastiera. Con **Seleziona testo** puoi leggere senza attivare i collegamenti e usare **Copia brano** per il testo visualizzato. Se i punti sono molto fitti, questo brano da copiare può riunire più schermate di riascolto.
+
 ### Correggere una trascrizione esistente
 
 1. Apri una copia di prova con una trascrizione e tocca il microfono. In **Gestisci registrazione** scegli la versione corrente e **Correggi trascrizione**.
