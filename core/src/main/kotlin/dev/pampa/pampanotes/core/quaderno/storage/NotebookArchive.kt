@@ -171,6 +171,22 @@ object NotebookArchive {
       }
     }
 
+    private fun headerBytes(): ByteArray {
+      val header = Header(PampaNoteContainer.MAGIC, VERSION, profile, records.size, media.size + payloads.size)
+      return PampaNoteContainer.utf8(json.encodeToString(header))
+    }
+
+    internal fun backupPayloads(send: (String, ByteArray) -> Unit) {
+      require(!replica && profile == Profile.PRIVATE && publication == null && absent.isEmpty())
+      send(PampaNoteContainer.chunk(0), records.single())
+      for ((key, payload) in payloads) {
+        val raw = payload.second().use { it.readBytes() }
+        require(raw.size.toLong() == payload.first && hash(raw) == key)
+        send(blob(key), raw)
+      }
+      send(headerName, headerBytes())
+    }
+
     fun write(zip: ZipOutputStream, keep: Set<String>, open: (Asset) -> InputStream) {
       records.forEachIndexed { index, encoded -> zip.entry(PampaNoteContainer.chunk(index)) { write(encoded) } }
       fun writeBlob(digest: String, size: Long, source: () -> InputStream) {
@@ -181,8 +197,7 @@ object NotebookArchive {
       }
       payloads.forEach { (digest, content) -> writeBlob(digest, content.first, content.second) }
       media.forEach { (digest, asset) -> writeBlob(digest, asset.bytes) { open(asset) } }
-      val header = Header(PampaNoteContainer.MAGIC, VERSION, profile, records.size, media.size + payloads.size)
-      zip.entry(headerName) { write(PampaNoteContainer.utf8(json.encodeToString(header))) }
+      zip.entry(headerName) { write(headerBytes()) }
     }
 
     private fun ZipOutputStream.entry(name: String, writeContents: ZipOutputStream.() -> Unit) {
@@ -413,6 +428,64 @@ object NotebookArchive {
     return json.decodeFromString<List<Recording>>(PampaNoteContainer.utf8(read(key))).also { require(it.isNotEmpty()) }
   }
 
+  private fun decodeDocument(
+    record: Index,
+    profile: Profile,
+    budget: ReadBudget,
+    bytes: (String, Int) -> ByteArray,
+  ): NotebookDocument {
+    val payload = bytes(record.content, MAX_METADATA - budget.metadata.toInt())
+    budget.metadata += payload.size
+    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(payload))
+    require(profile == Profile.PRIVATE || body.voiceBlock == null)
+    val voices = recordings(body) { key ->
+      bytes(key, MAX_METADATA - budget.metadata.toInt()).also { budget.metadata += it.size }
+    }
+    require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
+    val pages = body.pages.map { page ->
+      val strokes = page.ink.flatMap { digest -> InkBlocks.decode(bytes(digest, InkBlocks.MAX_BYTES), budget.ink) }
+      NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf)
+    }
+    require(record.activePart == body.draft?.partId)
+    val document = NotebookDocument(record.info, record.revision, pages, body.paginated, voices,
+      body.originals, body.draft, body.missingMedia)
+    document.validate()
+    if (profile == Profile.CURRENT) checkCurrent(document)
+    return document
+  }
+
+  /** Verify the logical private document without producing a plaintext copy on the backup host. */
+  internal fun readBackup(entries: Map<String, Long>, read: (String) -> ByteArray): NotebookDocument {
+    fun small(name: String, limit: Int): ByteArray {
+      val size = entries.getValue(name)
+      require(size in 1..limit.toLong())
+      return read(name).also { require(it.size.toLong() == size) }
+    }
+    val row = PampaNoteContainer.chunk(0)
+    val expected = mutableSetOf(headerName, row)
+    val header = small(headerName, PampaNoteContainer.CHUNK_BYTES)
+    decodeHeader(header, Profile.PRIVATE, entries.size)
+    val raw = small(row, PampaNoteContainer.CHUNK_BYTES)
+    val record = decodeIndex(raw)
+    require(record.publication == null && record.activePart == null)
+    val budget = ReadBudget().apply { metadata = raw.size.toLong() }
+    val document = decodeDocument(record, Profile.PRIVATE, budget) { digest, limit ->
+      require(digest.matches(PampaNoteContainer.hashPattern))
+      val name = blob(digest)
+      expected += name
+      small(name, limit).also { require(hash(it) == digest) }
+    }
+    for (asset in document.assets()) {
+      val name = blob(asset.sha256)
+      require(entries[name] == asset.bytes)
+      expected += name
+    }
+    require(expected == entries.keys)
+    var total = 0L
+    entries.values.forEach { require(it in 1..(PampaNoteContainer.MAX_TOTAL_BYTES - total)); total += it }
+    return document
+  }
+
   internal fun read(
     zip: ZipFile,
     profile: Profile,
@@ -441,23 +514,7 @@ object NotebookArchive {
       require(ids.add(record.info.id))
       budget.metadata += zip.getEntry(name).size
       require(budget.metadata <= MAX_METADATA)
-      val payload = bytes(record.content, MAX_METADATA - budget.metadata.toInt())
-      budget.metadata += payload.size
-      val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(payload))
-      require(profile == Profile.PRIVATE || body.voiceBlock == null)
-      val voices = recordings(body) { key ->
-        bytes(key, MAX_METADATA - budget.metadata.toInt()).also { budget.metadata += it.size }
-      }
-      require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
-      val pages = body.pages.map { page ->
-        val strokes = page.ink.flatMap { digest -> InkBlocks.decode(bytes(digest, InkBlocks.MAX_BYTES), budget.ink) }
-        NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf)
-      }
-      require(record.activePart == body.draft?.partId)
-      val document = NotebookDocument(record.info, record.revision, pages, body.paginated, voices,
-        body.originals, body.draft, body.missingMedia)
-      document.validate()
-      if (profile == Profile.CURRENT) checkCurrent(document)
+      val document = decodeDocument(record, profile, budget, ::bytes)
       for (asset in document.assets()) {
         if (asset.sha256 in document.missingMedia) continue
         val path = blob(asset.sha256)
@@ -481,6 +538,10 @@ object NotebookArchive {
 
   private fun index(zip: ZipFile, position: Int): Index {
     val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(position), PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+    return decodeIndex(raw)
+  }
+
+  private fun decodeIndex(raw: ByteArray): Index {
     require(raw.isNotEmpty() && raw.last() == '\n'.code.toByte())
     val record = json.decodeFromString<Index>(PampaNoteContainer.utf8(raw))
     require(NotebookDocument.validId(record.info.id) && record.revision >= 0)
@@ -488,14 +549,19 @@ object NotebookArchive {
     return record
   }
 
-  private fun header(zip: ZipFile, profile: Profile): Header {
-    require(zip.size() in 1..PampaNoteContainer.MAX_ENTRIES)
-    val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+  private fun decodeHeader(raw: ByteArray, profile: Profile, count: Int): Header {
     val header = json.decodeFromString<Header>(PampaNoteContainer.utf8(raw))
     require(header.format == PampaNoteContainer.MAGIC && header.version == VERSION && header.profile == profile)
     require(header.notes in 1..MAX_NOTES && header.blobs in 1..PampaNoteContainer.MAX_ENTRIES)
     require(profile == Profile.CURRENT || header.notes == 1)
-    require(zip.size() == header.notes + header.blobs + 1)
+    require(count == header.notes + header.blobs + 1)
+    return header
+  }
+
+  private fun header(zip: ZipFile, profile: Profile): Header {
+    require(zip.size() in 1..PampaNoteContainer.MAX_ENTRIES)
+    val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+    val header = decodeHeader(raw, profile, zip.size())
     var total = 0L
     val paths = hashSetOf<String>()
     for (entry in zip.entries()) {

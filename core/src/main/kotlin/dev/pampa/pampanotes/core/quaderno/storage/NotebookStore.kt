@@ -64,6 +64,26 @@ class NotebookStore internal constructor(
 
   fun list(): List<NoteInfo> = catalog().notes
 
+  /** Includes trash. An incomplete inventory must never be published as a full generation. */
+  internal fun backupRevisions(): Map<String, Long> = synchronized(monitor) {
+    val inventory = catalog()
+    require(inventory.unreadable == 0 && inventory.recordingDrafts.isEmpty())
+    require(inventory.notes.size <= NotebookArchive.MAX_NOTES)
+    val files = requireNotNull(directory.listFiles()).filter { it.extension == "pn" }
+    require(files.size == inventory.notes.size && files.all { it.isFile && !Files.isSymbolicLink(it.toPath()) })
+    inventory.notes.associate { note ->
+      val (info, revision) = ZipFile(source(note.id)).use { NotebookArchive.privateIndex(it) }
+      require(note == info)
+      note.id to revision
+    }.also { require(it.size == files.size) }
+  }
+
+  internal fun confirmBackup(expected: Map<String, Long>, guard: () -> Unit, publish: () -> Unit) = synchronized(monitor) {
+    guard()
+    if (backupRevisions() != expected) throw StaleRevision()
+    publish()
+  }
+
   fun catalog(): NotebookCatalog = synchronized(monitor) {
     val transcriptionReady = resumePublications()
     val recordings = mutableSetOf<String>()
