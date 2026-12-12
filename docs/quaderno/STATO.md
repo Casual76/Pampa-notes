@@ -4,6 +4,10 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Prova di Alessio sul Tab S9
+
+Il 12 dicembre alle 19:44 CET, con l'autorizzazione di Alessio e il via dell'engine, è stata installata sul Tab S9 (`R52X50DKRBW`) la variante `dev.pampa.pampanotes.quaderno` 1.4.2-quaderno (25), solo per l'utente 0. APK del commit `499a1d4`, SHA-256 `d43d651a…b7b1ed`, firma di debug, nessun permesso Internet. Parte sulla Home «Note» senza crash. Impostazioni del tablet identiche alla baseline, `dev.pampa.pampanotes` della release intatto, nessun file lasciato sul tablet. Il pacchetto **resta installato** finché Alessio non chiede di toglierlo: serve alla prova con la S Pen vera (pressione, tasto, latenza, palmo, guida, nastro, laser). Gli esiti vanno registrati qui.
+
 ## Banco degli emulatori
 
 Il 12 dicembre un riavvio della macchina ha cancellato `/tmp`, e con lui i due emulatori e il codice delle vecchie annotazioni ancora non salvato (poi recuperato). Il banco ora sta in `/home/builder/quaderno-lab/`, fuori da `/tmp`: SDK privato con le immagini AOSP x86_64 API 26 e 30, AVD, librerie native per l'emulatore, `start.sh`, `stop.sh`, `run-tests.sh` e un README per rifarlo da zero. adb usa solo la porta privata 58471. Nessun file di lavoro va più in `/tmp`.
