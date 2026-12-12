@@ -1,0 +1,24 @@
+<resources>
+  <string name="qn_transcript_edit">Edit transcript</string>
+  <string name="qn_transcript_search">Search transcript</string>
+  <string name="qn_transcript_passage">Passage %1$d</string>
+  <string name="qn_transcript_empty">No editable passages.</string>
+  <string name="qn_transcript_no_match">No matching passages.</string>
+  <string name="qn_transcript_rename">Rename speaker</string>
+  <string name="qn_speaker_part">Part %1$d</string>
+  <string name="qn_transcript_name">New name</string>
+  <plurals name="qn_transcript_occurrences">
+    <item quantity="one">%1$d turn</item>
+    <item quantity="other">%1$d turns</item>
+  </plurals>
+  <string name="qn_transcript_exact">Only turns labeled “%1$s” in this part (%2$d) will be renamed. The spoken words will stay the same.</string>
+  <string name="qn_transcript_history">The previous version stays in your private history.</string>
+  <string name="qn_transcript_save">Create version</string>
+  <string name="qn_transcript_back">Back</string>
+  <string name="qn_transcript_discard_title">Discard draft?</string>
+  <string name="qn_transcript_keep">Keep editing</string>
+  <string name="qn_transcript_discard">Discard draft</string>
+  <string name="qn_transcript_invalid">Enter valid text without splitting a character.</string>
+  <string name="qn_transcript_invalid_name">Enter a valid name on one line.</string>
+  <string name="qn_transcript_limit">Use up to %1$d characters.</string>
+</resources>

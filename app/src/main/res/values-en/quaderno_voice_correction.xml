@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_transcript_refused">The version changed or the note has no room for this correction. Your edit is still here.</string>
+  <string name="qn_transcript_corrected">Correction saved as a new version.</string>
+  <string name="qn_transcript_section">Part %1$d of %2$d</string>
+  <string name="qn_transcript_previous">Previous passage</string>
+  <string name="qn_transcript_next">Next passage</string>
+</resources>

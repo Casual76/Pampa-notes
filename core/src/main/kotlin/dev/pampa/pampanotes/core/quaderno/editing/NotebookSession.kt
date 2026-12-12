@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.slice
@@ -8,6 +9,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
 import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import java.io.File
 import kotlinx.coroutines.*
@@ -236,6 +238,47 @@ class NotebookSession private constructor(
 
   @Synchronized fun removeRecording(id: String) {
     changeVoice(id) { null }
+  }
+
+  suspend fun correctWords(id: String, expected: RecordingVersion, start: Int, end: Int, replacement: String) =
+    correctVersion(id, expected) { TranscriptCorrections.replace(it, start, end, replacement) }
+
+  suspend fun correctSpeaker(id: String, expected: RecordingVersion, from: String, to: String) =
+    correctVersion(id, expected) { TranscriptCorrections.renameSpeaker(it, from, to) }
+
+  suspend fun correctSpeaker(id: String, expected: RecordingVersion, partId: String, from: String, to: String) =
+    correctVersion(id, expected) { TranscriptCorrections.renameSpeaker(it, partId, from, to) }
+
+  private suspend fun correctVersion(
+    id: String, expected: RecordingVersion, edit: (RecordingVersion) -> RecordingVersion?,
+  ): Boolean {
+    val (note, number) = synchronized(this) {
+      val state = current.value
+      if (finished || state.document.draft != null || state.save == SaveState.CONFLICT) return false
+      state.document to changes
+    }
+    val corrected = withContext(Dispatchers.Default) {
+      val original = note.recordings.firstOrNull { it.id == id } ?: return@withContext null
+      if (original.currentVersion != expected.id || original.versions.singleOrNull { it.id == expected.id } != expected)
+        return@withContext null
+      val version = edit(expected) ?: return@withContext null
+      val voice = original.copy(versions = original.versions + version, currentVersion = version.id, manuallySelected = true)
+      val candidate = note.copy(recordings = note.recordings.map { if (it.id == id) voice else it })
+      // Check the whole retained history before touching the note or undo stack.
+      val units = candidate.recordings.sumOf { entry -> entry.versions.sumOf { it.text.length.toLong() } }
+      if (units >= NotebookArchive.MAX_METADATA) return@withContext null
+      try {
+        NotebookArchive.checkCorrection(candidate)
+        candidate
+      } catch (_: IllegalArgumentException) {
+        null
+      }
+    } ?: return false
+    return synchronized(this) {
+      if (finished || number != changes || current.value.save == SaveState.CONFLICT) return false
+      replace(corrected, voice = id)
+      true
+    }
   }
 
   private fun changeVoice(id: String, change: (Recording) -> Recording?) {

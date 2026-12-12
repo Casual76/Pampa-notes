@@ -32,6 +32,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
@@ -61,6 +62,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
   val player = NotebookPlayer(application, store)
+  var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
+    private set
   val aria = NotebookAria(viewModelScope, store) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
 
@@ -174,7 +177,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Saving the new file and leaving the old editor have separate outcomes. A recording
       // or further changes on the original always take precedence over switching the screen.
       refresh()
-      if (session !== active || input != inputSequence || saved.get<String>("micNote") == noteId ||
+      if (session !== active || input != inputSequence || voiceEdits.source != null || saved.get<String>("micNote") == noteId ||
         !active.finishIfSaved(sourceRevision)) {
         // Do not steal focus or interrupt a stroke with a modal dialog.
         addedPdf = imported.info.id
@@ -484,6 +487,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun leaveEditor(active: NotebookSession) {
+    voiceEdits = VoiceEditing(::editorInput)
     reading.save(active.noteId, active.state.value.page.id)
     pageObserver?.cancel()
     pageObserver = null

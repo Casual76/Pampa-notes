@@ -202,6 +202,69 @@ class QuadernoFlowTest {
     assertEquals(1, incoming.load(note.info.id).recordings.size)
   }
 
+  @Test fun theUserCanCorrectWordsThenRenameOneSpeakerAndUndoTheTwoSteps() {
+    val store = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.filesDir, "quaderno"))
+    val wave = File(application.cacheDir, "lesson.wav").apply { writeBytes(voiceSecond()) }
+    val asset = Asset(NotebookArchive.sha256(wave), wave.length(), "audio/wav")
+    val part = RecordingPart(asset = asset, durationMs = 1000)
+    val moment = AudioAnchor(part.id, 100, 800)
+    val initial = RecordingVersion(text = "Luce verde", model = "Locale",
+      anchors = listOf(TextAnchor(0, 10, moment)), voices = listOf(VoiceSpan(0, 10, part.id, "Voce 1")))
+    val voice = Recording(parts = listOf(part), versions = listOf(initial), currentVersion = initial.id)
+    val loaded = store.save(NotebookDocument(recordings = listOf(voice)), mapOf(asset.sha256 to wave))
+    saved["note"] = loaded.info.id
+    launch()
+    val session = requireNotNull(model.session)
+    fun displayed(text: String) {
+      rule.waitUntil(10_000) {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+      }
+    }
+    fun press(id: Int) {
+      val label = application.getString(id)
+      displayed(label)
+      rule.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+      rule.waitForIdle()
+    }
+    fun save(count: Int): Recording {
+      press(R.string.qn_transcript_save)
+      rule.waitUntil(10_000) {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        session.state.value.document.recordings.single().versions.size == count
+      }
+      await()
+      return store.load(session.noteId).recordings.single()
+    }
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
+    press(R.string.qn_voice_options)
+    press(R.string.qn_transcript_edit)
+    displayed(initial.text)
+    rule.onNodeWithText(initial.text).performClick()
+    rule.onNode(hasSetTextAction() and hasText(initial.text)).performTextReplacement("Luce gialla")
+    val corrected = save(2)
+    val version = corrected.versions.last()
+    assertEquals("Luce gialla", version.text)
+    assertEquals(moment, version.anchors.single().audio)
+    assertTrue(corrected.manuallySelected)
+    press(R.string.qn_transcript_edit)
+    displayed(application.getString(R.string.qn_transcript_rename))
+    rule.onNodeWithText(application.getString(R.string.qn_transcript_rename)).performClick()
+    displayed("Voce 1")
+    rule.onNodeWithText("Voce 1").performClick()
+    rule.onNode(hasSetTextAction() and hasText("Voce 1")).performTextReplacement("Docente")
+    val named = save(3)
+    assertEquals("Docente", named.versions.last().voices.single().label)
+    assertEquals(initial, named.versions.first())
+    assertEquals(voice.parts, named.parts)
+    rule.runOnIdle { session.undo() }
+    await()
+    assertEquals(corrected, store.load(session.noteId).recordings.single())
+    rule.runOnIdle { session.undo() }
+    await()
+    assertEquals(voice, store.load(session.noteId).recordings.single())
+  }
+
   @Test fun paginatedNotesCanBeMovedDuplicatedAndRestoredWithoutMixingTheirContents() {
     launch()
     rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.RULED) }
@@ -307,7 +370,7 @@ class QuadernoFlowTest {
     assertEquals(2, model.catalog.notes.size)
   }
 
-  private fun whileAddingPdf(edit: () -> Unit) {
+  private fun whileAddingPdf(withSpeech: Boolean = false, edit: () -> Unit) {
     val started = kotlinx.coroutines.CompletableDeferred<Unit>()
     val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
     val pdf = File(application.cacheDir, "Lento.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
@@ -327,7 +390,11 @@ class QuadernoFlowTest {
     }
     rule.setContent { QuadernoApp(model) }
     await()
-    create()
+    if (withSpeech) {
+      val note = storeTranscript()
+      rule.runOnIdle { model.open(note.info.id) }
+      await()
+    } else create()
     val original = requireNotNull(model.session)
     rule.runOnIdle {
       assertTrue(runBlocking { model.expectPdf() })
@@ -362,6 +429,75 @@ class QuadernoFlowTest {
     await()
     val note = requireNotNull(model.session)
     assertEquals("Ottica", model.store.load(note.noteId).pages.single().text.value)
+  }
+
+  private fun storeTranscript(): NotebookDocument {
+    val version = RecordingVersion(text = "Luce verde", model = "Locale")
+    val voice = Recording(parts = emptyList(), versions = listOf(version), currentVersion = version.id)
+    return model.store.save(NotebookDocument(recordings = listOf(voice)))
+  }
+
+  private fun typeCorrection() {
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
+    rule.onNodeWithText(application.getString(R.string.qn_voice_options)).performScrollTo().performClick()
+    rule.onNodeWithText(application.getString(R.string.qn_transcript_edit)).performScrollTo().performClick()
+    rule.waitUntil(5000) { rule.onAllNodesWithText("Luce verde").fetchSemanticsNodes().isNotEmpty() }
+    rule.onNodeWithText("Luce verde").performClick()
+    val field = rule.onNode(hasSetTextAction() and hasText("Luce verde"))
+    field.performTextReplacement("Luce gialla")
+    rule.onNode(hasSetTextAction() and hasText("Luce gialla")).performTextInputSelection(
+      androidx.compose.ui.text.TextRange(1, 3))
+  }
+
+  @Test fun aSlowPdfImportKeepsTheDraftCorrectionAndTheOriginalInView() {
+    whileAddingPdf(withSpeech = true) { typeCorrection() }
+    rule.onNode(hasSetTextAction() and hasText("Luce gialla")).assertExists()
+  }
+
+  @Test fun recreatingTheWholeViewKeepsTheCorrectionAndDoesNotSaveItToTheDocument() {
+    val epoch = androidx.compose.runtime.mutableIntStateOf(0)
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved) }
+    rule.setContent { androidx.compose.runtime.key(epoch.intValue) { QuadernoApp(model) } }
+    await()
+    val note = storeTranscript()
+    rule.runOnIdle { model.open(note.info.id) }
+    await()
+    typeCorrection()
+    rule.runOnUiThread { epoch.intValue++ }
+    rule.waitForIdle()
+    val field = rule.onNode(hasSetTextAction() and hasText("Luce gialla"))
+    field.assertExists().assert(SemanticsMatcher.expectValue(
+      androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange, androidx.compose.ui.text.TextRange(1, 3)))
+    assertEquals(note, model.store.load(note.info.id))
+    rule.onNodeWithText(application.getString(R.string.qn_transcript_back)).performScrollTo().performClick()
+    rule.onNodeWithText(application.getString(R.string.qn_transcript_discard)).assertExists()
+  }
+
+  @Test fun aDraftUnderCompositionCannotBecomeATranscriptVersion() {
+    launch()
+    val note = storeTranscript()
+    rule.runOnIdle { model.open(note.info.id) }
+    await()
+    typeCorrection()
+    fun type(text: String, composing: Boolean) = rule.runOnIdle {
+      val draft = requireNotNull(model.voiceEdits.memory.editing)
+      draft.value = androidx.compose.ui.text.input.TextFieldValue(text,
+        selection = androidx.compose.ui.text.TextRange(text.length),
+        composition = if (composing) androidx.compose.ui.text.TextRange(0, text.length) else null)
+    }
+    type("とうきょう", true)
+    val save = rule.onNodeWithText(application.getString(R.string.qn_transcript_save))
+    save.performScrollTo().assertIsNotEnabled()
+    assertEquals(note, model.store.load(note.info.id))
+    type("東京", false)
+    save.performScrollTo().assertIsEnabled().performClick()
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      model.session!!.state.value.document.recordings.single().versions.size == 2
+    }
+    await()
+    val result = model.store.load(note.info.id).recordings.single()
+    assertEquals(listOf("Luce verde", "東京"), result.versions.map { it.text })
   }
 
   @Test fun pendingRecordingPermissionKeepsTheOriginalOpenDuringASlowPdfImport() {

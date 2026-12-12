@@ -1,0 +1,24 @@
+<resources>
+  <string name="qn_transcript_edit">Correggi trascrizione</string>
+  <string name="qn_transcript_search">Cerca nel parlato</string>
+  <string name="qn_transcript_passage">Brano %1$d</string>
+  <string name="qn_transcript_empty">Nessun brano modificabile.</string>
+  <string name="qn_transcript_no_match">Nessun brano trovato.</string>
+  <string name="qn_transcript_rename">Rinomina voce</string>
+  <string name="qn_speaker_part">Parte %1$d</string>
+  <string name="qn_transcript_name">Nuovo nome</string>
+  <plurals name="qn_transcript_occurrences">
+    <item quantity="one">%1$d intervento</item>
+    <item quantity="other">%1$d interventi</item>
+  </plurals>
+  <string name="qn_transcript_exact">Il nuovo nome si applica agli interventi di «%1$s» in questa parte (%2$d). Le parole restano uguali.</string>
+  <string name="qn_transcript_history">La versione precedente resta nella cronologia privata.</string>
+  <string name="qn_transcript_save">Crea versione</string>
+  <string name="qn_transcript_back">Indietro</string>
+  <string name="qn_transcript_discard_title">Scartare la bozza?</string>
+  <string name="qn_transcript_keep">Continua a modificare</string>
+  <string name="qn_transcript_discard">Scarta bozza</string>
+  <string name="qn_transcript_invalid">Inserisci del testo valido senza dividere un carattere.</string>
+  <string name="qn_transcript_invalid_name">Inserisci un nome valido su una sola riga.</string>
+  <string name="qn_transcript_limit">Usa al massimo %1$d caratteri.</string>
+</resources>

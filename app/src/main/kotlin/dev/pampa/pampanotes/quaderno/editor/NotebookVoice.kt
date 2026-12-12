@@ -34,7 +34,10 @@ import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.terminal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun elapsedLabel(milliseconds: Long): String {
   val total = milliseconds.coerceAtLeast(0L) / 1000
@@ -190,15 +193,21 @@ internal fun VoicePanel(
   play: (AudioAnchor) -> Unit,
   onTranscribe: (() -> Unit)?,
   playLinked: (AudioAnchor) -> Unit = play,
+  correction: VoiceEditing = remember(note.info.id) { VoiceEditing() },
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
-  var editing by remember(visible) { mutableStateOf<String?>(null) }
-  FluidGlassModalPortal(visible = visible, onDismissRequest = onDismiss,
+  var editing by correction::recordingId
+  FluidGlassModalPortal(visible = visible, onDismissRequest = {
+    if (correction.source == null) {
+      correction.close()
+      onDismiss()
+    } else if (!correction.saving) correction.closeRequest++
+  },
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val picked = note.recordings.firstOrNull { it.id == editing }
     if (picked != null) {
-      VoiceDetails(picked, { editing = null }, session, player)
+      VoiceDetails(picked, { editing = null }, session, player, correction)
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
@@ -250,7 +259,7 @@ internal fun VoicePanel(
             }
           }
           if (showTranscript && version != null) {
-            SelectionContainer { Text(version.text, style = MaterialTheme.typography.bodyLarge) }
+            TranscriptText(version)
           }
           FluidButton(stringResource(R.string.qn_voice_options), { editing = recording.id }, style = FluidButtonStyle.Plain)
         }
@@ -290,11 +299,99 @@ private fun ListeningLeadSetting() {
   }
 }
 
+/** Its owner is the ViewModel for this one open note. No text goes into a Bundle. */
+internal class VoiceEditing(private val editing: () -> Unit = {}) {
+  var visible by mutableStateOf(false)
+  var recordingId by mutableStateOf<String?>(null)
+  var source by mutableStateOf<RecordingVersion?>(null)
+  var closeRequest by mutableIntStateOf(0)
+  var saving by mutableStateOf(false)
+  var error by mutableStateOf(false)
+  var saved by mutableStateOf<String?>(null)
+  var memory = TranscriptDraftState()
+    private set
+
+  fun start(value: RecordingVersion) {
+    editing()
+    memory = TranscriptDraftState()
+    source = value
+    error = false
+    saved = null
+  }
+
+  fun leave() {
+    source = null
+    memory = TranscriptDraftState()
+  }
+
+  fun close() {
+    if (source != null) {
+      if (!saving) closeRequest++
+      return
+    }
+    visible = false
+    recordingId = null
+    saved = null
+  }
+}
+
+/** Put a bound on native text layout even with a long recording at a large font scale. */
 @Composable
-private fun VoiceDetails(recording: Recording, close: () -> Unit, session: NotebookSession, player: NotebookPlayer) {
+private fun TranscriptText(version: RecordingVersion) = key(version.id) {
+  val parts by produceState<List<String>?>(null, version) {
+    value = withContext(Dispatchers.Default) { pdfTextChunks(version.text) }
+  }
+  val sections = parts
+  if (sections == null) {
+    Text(stringResource(R.string.qn_working))
+  } else if (sections.isNotEmpty()) {
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    val index = section.coerceIn(sections.indices)
+    if (sections.size > 1) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.qn_transcript_section, index + 1, sections.size), Modifier.weight(1f))
+        FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_transcript_previous),
+          { section = index - 1 }, enabled = index > 0)
+        FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_transcript_next),
+          { section = index + 1 }, enabled = index < sections.lastIndex)
+      }
+    }
+    key(index) { SelectionContainer { Text(sections[index], style = MaterialTheme.typography.bodyLarge) } }
+  }
+}
+
+@Composable
+private fun VoiceDetails(
+  recording: Recording, close: () -> Unit, session: NotebookSession, player: NotebookPlayer, correction: VoiceEditing,
+) {
   var name by rememberSaveable(recording.id) { mutableStateOf(recording.title) }
   var remove by rememberSaveable(recording.id) { mutableStateOf(false) }
   var choice by rememberSaveable(recording.id) { mutableStateOf(recording.currentVersion) }
+  val work = rememberCoroutineScope()
+  val original = correction.source
+  if (original != null) {
+    fun applyEdit(edit: suspend () -> Boolean) {
+      if (correction.saving || correction.source !== original) return
+      correction.saving = true
+      correction.error = false
+      work.launch {
+        try {
+          if (edit()) {
+            val fresh = session.state.value.document.recordings.singleOrNull { it.id == recording.id }
+            choice = fresh?.currentVersion
+            correction.leave()
+            correction.saved = if (session.flush()) choice else null
+          } else correction.error = true
+        } finally { correction.saving = false }
+      }
+    }
+    TranscriptEditPanel(original, correction.saving, correction::leave,
+      replace = { start, end, text -> applyEdit { session.correctWords(recording.id, original, start, end, text) } },
+      rename = { part, from, to -> applyEdit { session.correctSpeaker(recording.id, original, part, from, to) } },
+      closeRequest = correction.closeRequest, refused = correction.error, memory = correction.memory,
+      partIds = remember(recording.parts) { recording.parts.map { it.id } })
+    return
+  }
   if (remove) {
     FluidSheetScaffold(title = stringResource(R.string.qn_voice_confirm),
       message = stringResource(R.string.qn_voice_detail)) {
@@ -328,13 +425,20 @@ private fun VoiceDetails(recording: Recording, close: () -> Unit, session: Noteb
         }
       }
       recording.versions.firstOrNull { it.id == choice }?.let { version ->
-        SelectionContainer { Text(version.text, style = MaterialTheme.typography.bodyLarge) }
-        if (version.id != recording.currentVersion) {
+        if (version.id == recording.currentVersion) {
+          if (correction.saved == version.id) Text(stringResource(R.string.qn_transcript_corrected),
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics {
+              this[androidx.compose.ui.semantics.SemanticsProperties.LiveRegion] = androidx.compose.ui.semantics.LiveRegionMode.Polite
+            })
+          FluidButton(stringResource(R.string.qn_transcript_edit), { correction.start(version) },
+            enabled = !correction.saving, style = FluidButtonStyle.Tinted, fillWidth = true)
+        } else {
           FluidButton(stringResource(R.string.qn_voice_use), {
             session.selectTranscript(recording.id, version.id)
             close()
           }, fillWidth = true)
         }
+        TranscriptText(version)
       }
     }
     FluidButton(stringResource(R.string.qn_voice_remove), { remove = true },

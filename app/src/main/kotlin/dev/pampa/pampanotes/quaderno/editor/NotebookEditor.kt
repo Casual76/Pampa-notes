@@ -58,6 +58,7 @@ internal fun NotebookEditor(
   reading: ReadingPositions,
   media: NotebookMedia,
   player: NotebookPlayer,
+  voiceEdits: VoiceEditing,
   onRecord: () -> Unit,
   onRecover: () -> Unit,
   onKeepLocal: () -> Unit,
@@ -85,7 +86,7 @@ internal fun NotebookEditor(
   val info = note.info
   val playback by player.state.collectAsStateWithLifecycle()
   val listening = playback.partId != null && !playback.failed
-  var voices by rememberSaveable { mutableStateOf(false) }
+  var voices by voiceEdits::visible
   var follow by rememberSaveable { mutableStateOf(false) }
   var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
   val timeline by produceState<ListeningIndex?>(null, note.pages, note.recordings, listening) {
@@ -258,7 +259,7 @@ internal fun NotebookEditor(
     else if (find) find = false
     else if (readPdf) readPdf = false
     else if (selectionWork.cancel()) Unit
-    else if (voices) voices = false
+    else if (voices) voiceEdits.close()
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (selection.isNotEmpty()) canvas?.clearSelection()
     else if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
@@ -484,7 +485,7 @@ internal fun NotebookEditor(
     }
   }) { pageList = false }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
-  VoicePanel(note, session, player, voices, { voices = false }, onRecord, ::play, onTranscribe, ::playLinked)
+  VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked, voiceEdits)
   JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
   FluidConfirmationDialog(
     visible = options, onDismissRequest = { options = false }, title = stringResource(R.string.qn_options),

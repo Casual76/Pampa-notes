@@ -155,6 +155,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           reading = model.reading,
           media = model.media,
           player = model.player,
+          voiceEdits = model.voiceEdits,
           onRecord = {
             model.requestRecordingPermission()
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {

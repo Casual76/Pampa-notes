@@ -23,6 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToStream
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -76,6 +77,23 @@ object NotebookArchive {
 
   internal data class Block(val digest: String, val size: Int, val strokes: List<PenStroke>)
   internal class ReplicaCapacity : IllegalArgumentException("Replica index too large")
+
+  /** Count UTF-8 bytes before ever materializing a large string of repeated
+   * speaker names. Leave room for an existing private receipt and the next
+   * revision even though neither is part of the editable document. */
+  internal fun checkCorrection(note: NotebookDocument) {
+    val budget = object : OutputStream() {
+      var left = MAX_METADATA
+      override fun write(b: Int) { require(--left >= 0) }
+      override fun write(b: ByteArray, off: Int, len: Int) {
+        require(len <= left)
+        left -= len
+      }
+    }
+    json.encodeToStream(note.recordings, budget)
+    val next = note.copy(revision = Math.addExact(note.revision, 1L), info = note.info.copy(updatedAt = Long.MAX_VALUE))
+    Plan(listOf(next), Profile.PRIVATE, received = "0".repeat(64))
+  }
 
   internal class Plan(
     notes: List<NotebookDocument>,
