@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -25,6 +26,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -92,16 +98,35 @@ class NotebookLibraryTest {
   private var paged: Pair<String, Paper>? = null
   private var exported: List<String>? = null
   private var opened: String? = null
+  private var deletedFolder: String? = null
+  private var restoredFolder: String? = null
+  private var emptied = 0
+  private var settings = 0
   private lateinit var backLabel: String
+  private fun extras(types: List<DocumentType> = DocumentTypes.available(), recordings: Set<String> = emptySet()) =
+    LibraryExtras(
+      recordings = recordings,
+      types = types,
+      onSettings = { settings++ },
+      onDeleteFolder = { deletedFolder = it },
+      onRestoreFolder = { restoredFolder = it },
+      onEmptyTrash = { emptied++ },
+    )
 
-  private fun show(largeRtl: Boolean = false, search: suspend (String) -> Set<String> = { emptySet() }) {
+  private fun show(
+    largeRtl: Boolean = false,
+    extras: LibraryExtras = extras(),
+    tree: (LibraryPreferences) -> LibraryPreferences = { it },
+    ready: String = "Spettri",
+    search: suspend (String) -> Set<String> = { emptySet() },
+  ) {
     runBlocking {
       context.libraryPreferences.updateData {
-        LibraryPreferences()
+        tree(LibraryPreferences()
           .put("physics", LibraryFolder("Fisica"))
           .put("lab", LibraryFolder("Laboratorio", "physics"))
           .put("chemistry", LibraryFolder("Chimica"))
-          .visit("lab")
+          .visit("lab"))
       }
       assertTrue(rememberNotebookPaper(context, "lab", Paper.DOTS))
     }
@@ -135,13 +160,14 @@ class NotebookLibraryTest {
               onManage = { ids, action -> actions.add(ids to action) },
               search = search,
               onTranscribe = { transcriptions.add(it) },
+              extras = extras,
             )
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
         }
       }
     }
-    awaitText("Spettri")
+    awaitText(ready)
   }
 
   private fun awaitText(text: String) {
@@ -157,6 +183,15 @@ class NotebookLibraryTest {
     click(R.string.qlibrary_more)
     click(label)
   }
+
+  /** D55 · Le viste e le cartelle stanno nel cassetto ☰. */
+  private fun place(label: Int) {
+    click(R.string.qnav_open_drawer)
+    row(context.getString(label)).performClick()
+  }
+
+  private fun row(text: String) =
+    rule.onNode(hasText(text) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
 
   private fun selectSpectra() {
     rule.onNodeWithText("Spettri").performSemanticsAction(SemanticsActions.OnLongClick)
@@ -220,7 +255,7 @@ class NotebookLibraryTest {
   @Test
   @Config(qualifiers = "it-w360dp-h720dp-mdpi")
   fun transcribeFromKeyboardUsesOnlyTheSelectedMonthAtDoubleScaleInRtl() {
-    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", updatedAt = 1L)
+    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", createdAt = 1L)
     catalog = catalog.copy(notes = listOf(old) + catalog.notes)
     show(largeRtl = true)
     rule.onNodeWithText("Questo mese").requestFocus().performKeyInput { pressKey(Key.Enter) }
@@ -238,7 +273,7 @@ class NotebookLibraryTest {
     show()
     selectSpectra()
     more(R.string.qn_transcribe_all)
-    more(R.string.qlibrary_recent)
+    place(R.string.qnav_all)
     awaitText("Fuori")
     rule.onNodeWithText("Privata").assertDoesNotExist()
     click(R.string.qlibrary_more)
@@ -259,9 +294,8 @@ class NotebookLibraryTest {
     awaitText("Laboratorio")
     click(R.string.qlibrary_more)
     rule.onNodeWithText("Trascrivi tutto").assertDoesNotExist()
-    click(R.string.qlibrary_recent)
-    awaitText("Fuori")
-    rule.onNode(hasContentDescription(backLabel)).performClick()
+    // «Importa» chiude il menu senza fare niente: qui l'import non è collegato.
+    click(R.string.qlibrary_import)
     rule.onNodeWithText("Laboratorio").performClick()
     awaitText("Spettri")
     rule.runOnIdle { catalog = catalog.copy(unreadable = 1) }
@@ -306,7 +340,7 @@ class NotebookLibraryTest {
     try {
       TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
       val edge = Instant.parse("2020-09-30T23:30:00Z").toEpochMilli()
-      catalog = catalog.copy(notes = catalog.notes.map { it.copy(updatedAt = if (it.id == "a") edge else edge - 86_400_000) })
+      catalog = catalog.copy(notes = catalog.notes.map { it.copy(createdAt = if (it.id == "a") edge else edge - 86_400_000) })
       show()
       selectSpectra()
       rule.onNodeWithText("September 2020")
@@ -328,7 +362,7 @@ class NotebookLibraryTest {
 
   @Test fun monthChangesKeepOnlyChosenIdsAndExportInCatalogOrder() {
     val past = YearMonth.of(2020, 9).atDay(10).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", updatedAt = past, pinned = true)
+    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", createdAt = past, pinned = true)
     catalog = catalog.copy(notes = listOf(old) + catalog.notes)
     show()
     val month = rule.onNodeWithText("Questo mese")
@@ -343,7 +377,7 @@ class NotebookLibraryTest {
     reveal("Settembre 2020")
     september.assertIsOn()
     rule.runOnIdle {
-      val changed = catalog.notes.map { if (it.id == "b") it.copy(updatedAt = past) else it }
+      val changed = catalog.notes.map { if (it.id == "b") it.copy(createdAt = past) else it }
       catalog = catalog.copy(notes = changed + old.copy(id = "new", title = "Prismi"))
     }
     reveal("Settembre 2020")
@@ -354,13 +388,17 @@ class NotebookLibraryTest {
     rule.runOnIdle { assertEquals(listOf("old", "a"), exported) }
   }
 
-  @Test fun recentIncludesActiveNotesAcrossFoldersAndBackPreservesThePath() {
+  @Test fun allNotesIncludeActiveNotesAcrossFoldersAndBackPreservesThePath() {
     catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "b") it.copy(trashedAt = 0L) else it })
     show()
-    more(R.string.qlibrary_recent)
+    place(R.string.qnav_all)
     awaitText("Fuori")
     rule.onNodeWithText("Ottica").assertDoesNotExist()
-    rule.onNodeWithText("Questo mese").performClick()
+    // Fra le cartelle non ci sono i mesi: è una fila sola, per ultima apertura.
+    rule.onNodeWithText("Questo mese").assertDoesNotExist()
+    more(R.string.action_select)
+    rule.onNodeWithText("Fuori").performClick()
+    rule.onNodeWithText("Spettri").performClick()
     more(R.string.qlibrary_save_as)
     rule.runOnIdle { assertEquals(listOf("a", "c"), exported) }
     rule.onNode(hasContentDescription(backLabel)).performClick()
@@ -370,14 +408,15 @@ class NotebookLibraryTest {
     rule.runOnIdle { assertEquals("lab" to Paper.DOTS, created) }
   }
 
-  @Test fun recentSearchAndMonthlyActionsNeverRevealAnUnclassifiedFolder() {
+  @Test fun allNotesSearchAndSelectAllNeverRevealAnUnclassifiedFolder() {
     val hidden = NoteInfo(id = "protected", title = "Privata", folderId = "absent", updatedAt = edited)
     catalog = catalog.copy(notes = catalog.notes + hidden)
     show(search = { setOf(hidden.id) })
-    more(R.string.qlibrary_recent)
+    place(R.string.qnav_all)
     awaitText("Fuori")
     rule.onNodeWithText("Privata").assertDoesNotExist()
-    rule.onNodeWithText("Questo mese").performClick()
+    more(R.string.action_select)
+    rule.onNode(hasContentDescription("Seleziona tutto") or hasText("Seleziona tutto")).performClick()
     more(R.string.qlibrary_save_as)
     rule.runOnIdle { assertEquals(listOf("a", "b", "c"), exported) }
     rule.onNodeWithText("Privata").assertDoesNotExist()
@@ -385,7 +424,7 @@ class NotebookLibraryTest {
 
   @Test fun toppingUpAMonthWithAnIndividualNoteOrLosingTheLastExcludedNoteOffersClearAll() {
     val past = Instant.parse("2020-09-11T09:00:00Z").toEpochMilli()
-    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "b") it.copy(updatedAt = past) else it })
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "b") it.copy(createdAt = past) else it })
     show()
     rule.onNodeWithText("Questo mese").performClick()
     reveal("Ottica")
@@ -434,7 +473,7 @@ class NotebookLibraryTest {
       }
     })
     show()
-    more(R.string.qlibrary_favorites)
+    place(R.string.qlibrary_favorites)
     awaitText("Fuori")
     rule.onNodeWithText("Ottica").assertDoesNotExist()
     rule.onNodeWithText("Spettri").assertDoesNotExist()
@@ -463,7 +502,7 @@ class NotebookLibraryTest {
     rule.runOnIdle { assertEquals(listOf("a") to LibraryAction.Trash, actions.single()) }
     trash("a")
     rule.onNodeWithText("Spettri").assertDoesNotExist()
-    more(R.string.qlibrary_trash)
+    place(R.string.qlibrary_trash)
     awaitText("Spettri")
     rule.onNodeWithText("This month").assertDoesNotExist()
     rule.onNodeWithText("Ottica").assertDoesNotExist()
@@ -578,5 +617,134 @@ class NotebookLibraryTest {
       assertNull(opened)
       assertNull(exported)
     }
+  }
+
+  @Test fun theDrawerHoldsTheViewsTheFolderTreeAndTheDiscreetSections() {
+    show()
+    click(R.string.qnav_open_drawer)
+    for (label in listOf(R.string.qnav_all, R.string.qlibrary_favorites, R.string.qnav_recordings,
+      R.string.qlibrary_trash, R.string.qnav_import, R.string.qnav_settings)) {
+      row(context.getString(label)).assertExists()
+    }
+    row("Fisica").assertExists()
+    row("Laboratorio").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    row("Chimica").performClick()
+    rule.waitUntil(5_000) { rule.onAllNodes(hasText("Laboratorio")).fetchSemanticsNodes().isEmpty() }
+    rule.onNodeWithText("Spettri").assertDoesNotExist()
+    awaitText("Chimica")
+    click(R.string.qnav_open_drawer)
+    row("Chimica").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    row(context.getString(R.string.qnav_settings)).performClick()
+    rule.runOnIdle { assertEquals(1, settings) }
+  }
+
+  @Test fun theDrawerWorksAtDoubleFontScaleInRtl() {
+    show(largeRtl = true)
+    click(R.string.qnav_open_drawer)
+    val all = context.getString(R.string.qnav_all)
+    row(all).performScrollTo().assertIsDisplayed().performClick()
+    // Al 200% la griglia ha una colonna: si guarda il titolo, non le tessere fuori schermo.
+    rule.waitUntil(5_000) {
+      rule.onAllNodes(hasText(all) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        .fetchSemanticsNodes().isEmpty() && rule.onAllNodesWithText(all).fetchSemanticsNodes().isNotEmpty()
+    }
+    rule.onNode(hasContentDescription(backLabel)).performClick()
+    rule.waitUntil(5_000) { rule.onAllNodesWithText(all).fetchSemanticsNodes().isEmpty() }
+    awaitText("Spettri")
+  }
+
+  @Test fun deletingAFolderSaysWhatGoesToTheTrashAndWaitsForConfirmation() {
+    show()
+    rule.onNodeWithText("Fisica").performClick()
+    awaitText("Laboratorio")
+    more(R.string.qnav_delete_folder)
+    awaitText(context.getString(R.string.qnav_delete_folder_title, "Fisica"))
+    rule.onNodeWithText("2 note vanno nel cestino. Con lei 1 sottocartella.", substring = true).assertExists()
+    rule.runOnIdle { assertNull(deletedFolder) }
+    rule.onNode(hasText(context.getString(R.string.qnav_delete_folder)) and hasClickAction()).performClick()
+    rule.runOnIdle { assertEquals("physics", deletedFolder) }
+  }
+
+  @Test fun aFolderCanBeDeletedFromTheDrawerByHoldingIt() {
+    show()
+    click(R.string.qnav_open_drawer)
+    row("Chimica").performSemanticsAction(SemanticsActions.OnLongClick)
+    click(R.string.qnav_delete_folder)
+    awaitText(context.getString(R.string.qnav_delete_folder_title, "Chimica"))
+    rule.onNodeWithText("0 note vanno nel cestino.", substring = true).assertExists()
+    rule.onNode(hasText(context.getString(R.string.qnav_delete_folder)) and hasClickAction()).performClick()
+    rule.runOnIdle { assertEquals("chemistry", deletedFolder) }
+  }
+
+  @Test fun theTrashCountsDownRestoresDeletedFoldersAndEmptiesAfterConfirmation() {
+    val moment = System.currentTimeMillis() - 3 * 86_400_000L
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.folderId == "lab") it.copy(trashedAt = moment) else it })
+    show(tree = { it.trashFolder("lab", moment) }, ready = "Fisica")
+    place(R.string.qlibrary_trash)
+    awaitText("Spettri")
+    rule.onAllNodesWithText("Laboratorio · Ancora 27 giorni").assertCountEquals(2)
+    rule.onNodeWithText(context.getString(R.string.qnav_trash_rule)).assertExists()
+    rule.onNode(hasText(context.getString(R.string.qnav_deleted_folders), ignoreCase = true)).assertExists()
+    rule.onNodeWithText("Laboratorio").performClick()
+    awaitText(context.getString(R.string.qnav_restore_folder_title, "Laboratorio"))
+    rule.onNode(hasText(context.getString(R.string.qlibrary_restore)) and hasClickAction()).performClick()
+    rule.runOnIdle { assertEquals("lab", restoredFolder) }
+    click(R.string.qnav_empty_trash)
+    awaitText(context.getString(R.string.qnav_empty_trash_title))
+    rule.runOnIdle { assertEquals(0, emptied) }
+    rule.onAllNodes(hasText(context.getString(R.string.qnav_empty_trash)) and hasClickAction()).onLast().performClick()
+    rule.runOnIdle { assertEquals(1, emptied) }
+  }
+
+  @Test fun deletingForeverFromTheTrashAsksFirst() {
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "a") it.copy(trashedAt = edited) else it })
+    show(ready = "Ottica")
+    place(R.string.qlibrary_trash)
+    awaitText("Spettri")
+    rule.onNodeWithText("Spettri").performClick()
+    rule.onAllNodes(hasContentDescription(context.getString(R.string.qnav_purge)) or
+      hasText(context.getString(R.string.qnav_purge))).onFirst().performClick()
+    awaitText(context.resources.getQuantityString(R.plurals.qnav_purge_detail, 1, 1))
+    rule.runOnIdle { assertTrue(actions.isEmpty()) }
+    rule.onAllNodes(hasText(context.getString(R.string.qnav_purge)) and hasClickAction()).onLast().performClick()
+    rule.runOnIdle { assertEquals(listOf("a") to LibraryAction.Purge, actions.single()) }
+  }
+
+  @Test fun withOneDocumentTypeThereIsNoPill() {
+    show()
+    rule.onAllNodesWithText(context.getString(R.string.qnav_type_documents)).assertCountEquals(0)
+    rule.onAllNodesWithText(context.getString(R.string.qnav_type_sheets)).assertCountEquals(0)
+  }
+
+  @Test fun thePreviewTypesShowThePillAndFilterTheLibrary() {
+    show(extras = extras(types = DocumentTypes.available(preview = true)))
+    rule.onAllNodesWithText(context.getString(R.string.qnav_type_sheets)).onFirst().performClick()
+    awaitText(context.getString(R.string.qnav_type_soon))
+    rule.onNodeWithText("Spettri").assertDoesNotExist()
+    rule.onNode(hasContentDescription(context.getString(R.string.qlibrary_new_note))).assertDoesNotExist()
+    rule.onAllNodesWithText(context.getString(R.string.qnav_type_documents)).onFirst().performClick()
+    awaitText("Spettri")
+  }
+
+  @Test fun recordingsShowOnlyTheNotesWithoutWriting() {
+    show(extras = extras(recordings = setOf("c")))
+    place(R.string.qnav_recordings)
+    awaitText("Fuori")
+    rule.onNodeWithText("Spettri").assertDoesNotExist()
+  }
+
+  @Test
+  @Config(qualifiers = "it-w1280dp-h800dp-mdpi")
+  fun onAWideWindowTheDrawerIsAFixedSidebar() {
+    show()
+    rule.onNode(hasContentDescription(context.getString(R.string.qnav_open_drawer))).assertDoesNotExist()
+    row(context.getString(R.string.qnav_all)).assertIsDisplayed()
+    row("Laboratorio").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    row("Chimica").performClick()
+    rule.waitUntil(5_000) { rule.onAllNodesWithText("Spettri").fetchSemanticsNodes().isEmpty() }
+    row("Chimica").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    row(context.getString(R.string.qnav_all)).performClick()
+    awaitText("Fuori")
+    row(context.getString(R.string.qnav_all)).assertIsDisplayed()
   }
 }

@@ -152,11 +152,13 @@ internal fun LibraryNoteTile(
   onSelect: () -> Unit,
   onCover: (() -> Unit)?,
   preview: @Composable (String) -> Unit,
+  /** La data sotto il titolo: nella cartella quella di creazione, che decide l'ordine (D55). */
+  dateMillis: Long = note.updatedAt,
 ) {
   val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
   val locale = fluidFormatLocale()
-  val date = remember(locale, note.updatedAt) {
-    DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(note.updatedAt))
+  val date = remember(locale, dateMillis) {
+    DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(dateMillis))
   }
   val selectLabel = stringResource(R.string.qlibrary_select)
   val shape = ContinuousCornerShape(FluidRadius.Card)

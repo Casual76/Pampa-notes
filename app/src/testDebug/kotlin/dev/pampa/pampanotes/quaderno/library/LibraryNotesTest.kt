@@ -32,12 +32,53 @@ class LibraryNotesTest {
     val hidden = lab.copy(id = "s", folderId = "missing")
     val collection = LibraryNotes(listOf(lab, hidden, home))
     val recovered = library.recover(collection.active)
-    assertEquals(listOf(lab, home), collection.visible(recovered, LibraryView.Recent))
+    assertEquals(setOf(lab, home), collection.visible(recovered, LibraryView.All).toSet())
     assertEquals(listOf(lab), collection.visible(recovered, LibraryView.Favorites))
-    assertEquals(emptyList<NoteInfo>(), collection.visible(recovered.visit("missing"), LibraryView.Folder))
+    // Una cartella aperta che non si può mostrare torna alla radice, come il titolo della schermata.
+    assertEquals(listOf(home), collection.visible(recovered.visit("missing"), LibraryView.Folder))
     assertEquals(listOf(lab), collection.visible(recovered, LibraryView.Folder, "citta", setOf("s")))
     val identified = recovered.copy(folders = recovered.folders + ("missing" to LibraryFolder("Fisica")))
-    assertEquals(listOf(lab, hidden, home), collection.visible(identified, LibraryView.Recent))
+    assertEquals(setOf(lab, hidden, home), collection.visible(identified, LibraryView.All).toSet())
+  }
+
+  @Test fun foldersFollowCreationAndAllNotesFollowTheLastOpening() {
+    val first = home.copy(id = "first", createdAt = 10L, updatedAt = 500L)
+    val second = home.copy(id = "second", createdAt = 20L, updatedAt = 20L)
+    val third = home.copy(id = "third", createdAt = 30L, updatedAt = 30L)
+    val elsewhere = lab.copy(id = "elsewhere", createdAt = 40L, updatedAt = 40L, pinned = true)
+    val collection = LibraryNotes(listOf(first, second, third, elsewhere))
+    fun shown(view: LibraryView, opened: Map<String, Long> = emptyMap(), recordings: Set<String> = emptySet()) =
+      librarySections(view, collection.visible(library, view, recordings = recordings), opened, ZoneOffset.UTC, false)
+        .flatMap { it.second }
+    // Le azioni restano nell'ordine del catalogo; la griglia va per creazione.
+    assertEquals(listOf(first, second, third), collection.visible(library, LibraryView.Folder))
+    assertEquals(listOf(third, second, first), shown(LibraryView.Folder))
+    val opened = mapOf("second" to 900L, "elsewhere" to 100L)
+    assertEquals(listOf(second, first, elsewhere, third), shown(LibraryView.All, opened))
+    assertEquals(listOf(null), librarySections(LibraryView.All, collection.active, opened, ZoneOffset.UTC, false).map { it.first })
+    assertEquals(listOf(elsewhere), shown(LibraryView.Favorites, opened))
+    assertEquals(listOf(third), shown(LibraryView.Recordings, recordings = setOf("third", "gone")))
+    // Un tipo senza note (fogli, presentazioni in anteprima) svuota ogni vista ma non tocca le cartelle.
+    val sheets = DocumentTypes.available(preview = true).last()
+    assertEquals(emptyList<NoteInfo>(), collection.visible(library, LibraryView.All, type = sheets))
+    assertEquals(mapOf(NoteInfo.ROOT to 4, "lab" to 1), collection.counts(library))
+  }
+
+  @Test fun theTrashShowsTheNotesOfDeletedFoldersNewestFirstButNeverAnUnclassifiedOne() {
+    val tree = library.put("sub", LibraryFolder("Sotto", "lab"))
+    val early = lab.copy(id = "early", folderId = "sub", trashedAt = 5L)
+    val late = home.copy(id = "late", trashedAt = 9L)
+    val withFolder = lab.copy(id = "with", folderId = "sub", trashedAt = 7L)
+    val collection = LibraryNotes(listOf(lab, early, late, withFolder, orphan))
+    val trashed = tree.trashFolder("sub", 7L)
+    val trash = collection.visible(trashed, LibraryView.Trash)
+    assertEquals(listOf(late, withFolder, early), librarySections(LibraryView.Trash, trash, emptyMap(), ZoneOffset.UTC, false)
+      .single().second)
+    assertEquals(listOf("sub" to 1), collection.trashedFolders(trashed))
+    assertEquals(emptyList<Pair<String, Int>>(), collection.trashedFolders(tree))
+    // La cartella eliminata non si mostra, e le sue note non sono fra «Tutte le note».
+    assertEquals(setOf("lab"), trashed.forDisplay().folders.keys)
+    assertEquals(listOf(lab), collection.visible(trashed, LibraryView.All))
   }
 
   @Test fun titleSearchRemainsAccentInsensitiveAndCombinesIdsOnceInCatalogOrder() {
@@ -47,18 +88,16 @@ class LibraryNotesTest {
     assertEquals(listOf(home), notes.visible(library, LibraryView.Folder, " ", hits))
   }
 
-  @Test fun monthGridOrdersEditsStablyWithoutReorderingCatalogSelectionOrSearch() {
-    val older = lab.copy(updatedAt = Instant.parse("2024-12-30T00:00:00Z").toEpochMilli())
-    val newer = home.copy(updatedAt = Instant.parse("2025-12-31T14:00:00Z").toEpochMilli())
+  @Test fun monthGridGroupsByCreationStablyWithoutReorderingSearch() {
+    val older = lab.copy(createdAt = Instant.parse("2024-12-30T00:00:00Z").toEpochMilli())
+    val newer = home.copy(createdAt = Instant.parse("2025-12-31T14:00:00Z").toEpochMilli(), updatedAt = 0L)
     val tied = newer.copy(id = "aa")
-    val middle = newer.copy(id = "m", updatedAt = newer.updatedAt - 1000)
+    val middle = newer.copy(id = "m", createdAt = newer.createdAt - 1000)
     val collection = LibraryNotes(listOf(older, deleted, middle, newer, tied))
-    val recent = collection.visible(library.visit("lab"), LibraryView.Recent)
-    val groups = libraryMonths(recent, ZoneOffset.UTC)
+    val groups = libraryMonths(listOf(older, middle, newer, tied), ZoneOffset.UTC)
     assertEquals(listOf(YearMonth.of(2025, 12), YearMonth.of(2024, 12)), groups.keys.toList())
     assertEquals(listOf(newer, tied, middle, older), groups.values.flatten())
-    assertEquals(listOf(older, middle, newer, tied), recent)
-    assertEquals(recent, collection.visible(library, LibraryView.Recent, "Roma", setOf("a", "c")))
+    assertEquals(listOf(older, middle, newer, tied), collection.visible(library, LibraryView.All, "Roma", setOf("a", "c")))
     assertEquals(listOf(deleted), collection.visible(library, LibraryView.Trash))
     assertEquals(emptyMap<YearMonth, List<NoteInfo>>(), libraryMonths(emptyList(), ZoneOffset.UTC))
   }
@@ -66,7 +105,7 @@ class LibraryNotesTest {
   @Test fun monthBoundaryUsesLocalTimeAndTitlesFollowLanguageAndRollover() {
     val december = YearMonth.of(2025, 12)
     val january = december.plusMonths(1)
-    val edge = lab.copy(updatedAt = Instant.parse("2025-12-31T23:30:00Z").toEpochMilli())
+    val edge = lab.copy(createdAt = Instant.parse("2025-12-31T23:30:00Z").toEpochMilli())
     assertEquals(december, libraryMonths(listOf(edge), ZoneOffset.UTC).keys.single())
     assertEquals(january, libraryMonths(listOf(edge), ZoneId.of("Europe/Rome")).keys.single())
     assertEquals("Questo mese", libraryMonthTitle(december, december, Locale.ITALY, "Questo mese"))

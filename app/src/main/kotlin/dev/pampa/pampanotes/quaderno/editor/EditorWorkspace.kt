@@ -72,6 +72,8 @@ internal fun NoteHeader(
   toggleReading: () -> Unit,
   fullScreen: () -> Unit,
   menu: (WorkspacePanel) -> Unit,
+  /** D55 · ⇄: le altre note aperte di recente, senza passare dalla biblioteca. */
+  switch: (() -> Unit)? = null,
 ) {
   Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 12.dp else 2.dp),
     verticalAlignment = Alignment.CenterVertically) {
@@ -110,6 +112,7 @@ internal fun NoteHeader(
       FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_insert), { menu(WorkspacePanel.Insert) })
     }
     if (wide) FluidBarAction(InkSymbols.expand, stringResource(R.string.qn_fullscreen), fullScreen)
+    if (switch != null) FluidBarAction(FluidIcons.SwapHoriz, stringResource(R.string.qnav_switch), switch)
     ToolAnchor(WorkspacePanel.Options, namespace) {
       FluidBarAction(FluidIcons.MoreVert, stringResource(R.string.qn_options), { menu(WorkspacePanel.Options) })
     }

@@ -12,6 +12,8 @@ import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.library.TrashPolicy
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -63,6 +65,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
+  /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi. */
+  val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
   val player = NotebookPlayer(application, store)
   var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
@@ -71,6 +75,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private val recording = NotebookRecording(application, store)
 
   var catalog by mutableStateOf(NotebookCatalog(emptyList(), 0))
+    private set
+  /** D51 · Le note con registrazioni e niente di scritto: la sezione Registrazioni del cassetto. */
+  var recordingsOnly by mutableStateOf(emptySet<String>())
+    private set
+  private val recordingChecks = mutableMapOf<String, Pair<Long, Boolean>>()
+  private var recordingScan: Job? = null
+  /** Impostazioni (D55): una pagina sopra la biblioteca, come la nota. */
+  var settingsOpen by mutableStateOf(saved.get<Boolean>("settings") == true)
+    private set
+  /** «Annulla» subito dopo un'eliminazione (N3): lo mostra la shell, l'azione la fa questo modello. */
+  var undo by mutableStateOf<UndoOffer?>(null)
     private set
   var session by mutableStateOf<NotebookSession?>(null)
     private set
@@ -208,6 +223,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_open_failed) {
       media.cleanAbandonedCopies()
       refresh()
+      // D52 · Le note nel cestino da trenta giorni se ne vanno all'apertura dell'app.
+      expireTrash()
       val folders = context.notebookFolders()
       val known = catalog.notes.filter { folders.classified(it.folderId) }.mapTo(hashSetOf()) { it.id }
       val recovery = recording.recover(catalog.copy(
@@ -339,6 +356,27 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun refresh() {
     catalog = withContext(Dispatchers.IO) { store.catalog() }
+    scanRecordings()
+  }
+
+  /** D51 · Si guarda solo il corpo delle note con audio cambiate dall'ultima volta: le altre restano in memoria. */
+  private fun scanRecordings() {
+    val current = catalog
+    recordingScan?.cancel()
+    recordingScan = viewModelScope.launch {
+      val candidates = current.durations.keys
+      recordingChecks.keys.retainAll(candidates)
+      val stale = candidates.filter { recordingChecks[it]?.first != current.revisions[it] }
+      if (stale.isNotEmpty()) {
+        val found = withContext(Dispatchers.IO) {
+          val folders = context.notebookFolders()
+          val task = currentCoroutineContext()
+          store.recordingsOnly(stale, { folders.classified(it.folderId) }) { task.ensureActive() }
+        }
+        for (id in stale) recordingChecks[id] = (current.revisions[id] ?: -1L) to (id in found)
+      }
+      recordingsOnly = recordingChecks.filterValues { it.second }.keys.toSet()
+    }
   }
 
   private suspend fun loadVisible(id: String): NotebookDocument {
@@ -389,6 +427,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
     saved["note"] = document.info.id
+    device.open(document.info.id)
     pageObserver?.cancel()
     pageObserver = viewModelScope.launch {
       active.state.collect { state ->
@@ -413,9 +452,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     store.searchAccessible(query, { folders.classified(it.folderId) }) { task.ensureActive() }
   }
 
-  fun manage(ids: List<String>, action: LibraryAction) = whenReady { applyManagement(ids, action) }
+  fun manage(ids: List<String>, action: LibraryAction): Unit = whenReady { applyManagement(ids, action) }
 
-  private fun applyManagement(ids: List<String>, action: LibraryAction) = operation(R.string.qn_write_failed) {
+  private fun applyManagement(ids: List<String>, action: LibraryAction): Unit = operation(R.string.qn_write_failed) {
     check(session == null)
     val selected = ids.distinct()
     val folders = context.notebookFolders()
@@ -428,7 +467,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           val document = store.load(id)
           val info = document.info
           folders.requireFolder(info.folderId)
-          check(document.draft == null && (info.trashedAt != null) == (action == LibraryAction.Restore))
+          val fromTrash = action == LibraryAction.Restore || action == LibraryAction.Purge
+          check(document.draft == null && (info.trashedAt != null) == fromTrash)
+          if (action == LibraryAction.Purge) {
+            store.purge(id, document.revision) { folders.classified(it.folderId) }
+            continue
+          }
           if (action == LibraryAction.Duplicate) {
             val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
             store.duplicate(id, context.getString(R.string.qn_duplicate_title, label))
@@ -439,7 +483,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             is LibraryAction.Move -> info.copy(folderId = action.folderId)
             LibraryAction.Trash -> info.copy(trashedAt = System.currentTimeMillis())
             LibraryAction.Restore -> info.copy(trashedAt = null)
-            LibraryAction.Duplicate -> error("Duplicate already handled")
+            LibraryAction.Duplicate, LibraryAction.Purge -> error("Already handled")
           }
           if (info != changed) store.save(document.copy(info = changed))
         } catch (cancelled: CancellationException) {
@@ -451,14 +495,197 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       failures
     }
     refresh()
+    when (action) {
+      // Una nota ripristinata torna nella sua cartella, anche se la cartella era nel cestino.
+      LibraryAction.Restore -> reviveFolders(selected)
+      LibraryAction.Trash -> {
+        val trashed = catalog.notes.filter { it.id in selected && it.trashedAt != null }.map { it.id }
+        if (trashed.isNotEmpty()) offerUndo(context.getString(R.string.qnav_notes_trashed)) {
+          manage(trashed, LibraryAction.Restore)
+        }
+      }
+      LibraryAction.Purge -> forgetMissing()
+      else -> Unit
+    }
     if (failed > 0) message = context.getString(R.string.qn_manage_failed, failed, selected.size)
   }
 
+  private suspend fun reviveFolders(ids: List<String>) {
+    val restored = catalog.notes.filter { it.id in ids && it.trashedAt == null }.map { it.folderId }
+    if (restored.isEmpty()) return
+    updateFolders { library -> restored.fold(library) { tree, folder -> tree.reviveAncestors(folder) } }
+  }
+
+  /** Sull'albero salvato, senza la ricostruzione di lettura: un cambiamento che non cambia niente non scrive. */
+  private suspend fun updateFolders(change: (LibraryPreferences) -> LibraryPreferences) {
+    context.libraryPreferences.updateData(change)
+  }
+
+  private fun forgetMissing() {
+    device.keepOnly(catalog.notes.mapTo(hashSetOf()) { it.id })
+  }
+
+  private fun offerUndo(title: String, action: () -> Unit) {
+    undo = UndoOffer(title, action)
+  }
+
+  /** Chiamata dalla shell quando la notifica se ne va, scaduta o toccata. */
+  fun settleUndo(offer: UndoOffer, perform: Boolean) {
+    if (undo !== offer) return
+    undo = null
+    if (perform) offer.action()
+  }
+
+  /**
+   * N3 · Una cartella va nel cestino con le sottocartelle e tutte le note che contengono, nello stesso momento. Prima
+   * le note: se una non si sposta (una registrazione aperta), la cartella resta dov'è e lo si dice.
+   */
+  fun deleteFolder(id: String): Unit = whenReady {
+    operation(R.string.qn_write_failed) {
+      check(session == null)
+      val folders = context.notebookFolders()
+      folders.requireFolder(id)
+      require(id != NoteInfo.ROOT && !folders.inTrash(id))
+      val scope = folders.subtree(id)
+      val now = System.currentTimeMillis()
+      val (failed, total) = withContext(Dispatchers.IO) {
+        val targets = store.catalog().notes.filter { it.folderId in scope && it.trashedAt == null }
+        targets.count { info ->
+          ensureActive()
+          try {
+            val document = store.load(info.id)
+            check(document.draft == null && document.info.trashedAt == null && document.info.folderId in scope)
+            store.save(document.copy(info = document.info.copy(trashedAt = now)))
+            false
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            true
+          }
+        } to targets.size
+      }
+      refresh()
+      if (failed > 0) {
+        message = context.getString(R.string.qn_manage_failed, failed, total)
+        return@operation
+      }
+      updateFolders { it.trashFolder(id, now) }
+      val name = folders.folders.getValue(id).name
+      offerUndo(context.getString(R.string.qnav_folder_deleted, name)) { restoreFolder(id) }
+    }
+  }
+
+  /** N3 · Dal cestino: la cartella, le sottocartelle e le note eliminate insieme a lei tornano dov'erano. */
+  fun restoreFolder(id: String): Unit = whenReady {
+    operation(R.string.qn_write_failed) {
+      check(session == null)
+      val folders = context.notebookFolders()
+      folders.requireFolder(id)
+      val moment = folders.folders.getValue(id).trashedAt ?: return@operation
+      val scope = folders.subtree(id)
+      updateFolders { it.restoreFolder(id) }
+      val (failed, total) = withContext(Dispatchers.IO) {
+        val targets = store.catalog().notes.filter { it.folderId in scope && it.trashedAt == moment }
+        targets.count { info ->
+          ensureActive()
+          try {
+            val document = store.load(info.id)
+            check(document.info.trashedAt == moment)
+            store.save(document.copy(info = document.info.copy(trashedAt = null)))
+            false
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            true
+          }
+        } to targets.size
+      }
+      refresh()
+      if (failed > 0) message = context.getString(R.string.qn_manage_failed, failed, total)
+    }
+  }
+
+  /** D52 · «Svuota cestino»: tutto quello che il cestino mostra se ne va per sempre. */
+  fun emptyTrash(): Unit = whenReady {
+    operation(R.string.qn_write_failed) {
+      check(session == null)
+      purgeTrash { true }
+    }
+  }
+
+  private suspend fun expireTrash() {
+    val now = System.currentTimeMillis()
+    purgeTrash { TrashPolicy.expired(it, now) }
+  }
+
+  /** Solo le note di cartelle classificate: quello che il cestino non mostra non si elimina (D54, SYNC). */
+  private suspend fun purgeTrash(expired: (Long) -> Boolean) {
+    val folders = context.notebookFolders()
+    val failed = withContext(Dispatchers.IO) {
+      val listed = store.catalog()
+      listed.notes.count { info ->
+        val trashedAt = info.trashedAt ?: return@count false
+        if (!expired(trashedAt) || !folders.classified(info.folderId)) return@count false
+        ensureActive()
+        try {
+          store.purge(info.id, listed.revisions.getValue(info.id)) { folders.classified(it.folderId) }
+          false
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          true
+        }
+      }
+    }
+    refresh()
+    updateFolders { it.purgeFolders(catalog.notes, expired) }
+    forgetMissing()
+    if (failed > 0) message = context.resources.getQuantityString(R.plurals.qnav_purge_failed, failed, failed)
+  }
+
+  fun openSettings() {
+    if (session != null) return
+    settingsOpen = true
+    saved["settings"] = true
+  }
+
+  fun closeSettings() {
+    settingsOpen = false
+    saved.remove<Boolean>("settings")
+  }
+
+  /** Dalla biblioteca: la nota aperta così non ha una nota di prima a cui tornare. */
   fun open(id: String) = operation(R.string.qn_open_failed) {
+    previousNotes = emptyList()
     activate(loadVisible(id))
   }
 
-  fun close() = operation(R.string.qn_write_failed) {
+  /** D55 · Le note lasciate con ⇄, dalla più vecchia: Indietro ci torna prima che alla biblioteca. */
+  private var previousNotes: List<String>
+    get() = saved.get<ArrayList<String>>("previous").orEmpty()
+    set(value) {
+      if (value.isEmpty()) saved.remove<ArrayList<String>>("previous")
+      else saved["previous"] = ArrayList(value.takeLast(MAX_PREVIOUS))
+    }
+
+  /** ⇄ · Le note aperte di recente qui, senza quella aperta, il cestino e le cartelle che non si mostrano. */
+  suspend fun recentNotes(): List<NoteInfo> {
+    val folders = context.notebookFolders()
+    val index = catalog.notes.associateBy { it.id }
+    return device.opened.recent(except = session?.noteId).mapNotNull { index[it] }
+      .filter { it.trashedAt == null && folders.classified(it.folderId) && !folders.inTrash(it.folderId) }
+      .take(MAX_RECENT)
+  }
+
+  /** ⇄ · Passa a un'altra nota: questa si chiude come con Indietro, e Indietro dall'altra la riapre. */
+  fun switchTo(id: String) {
+    if (session?.noteId == id) return
+    closeNote(next = id)
+  }
+
+  fun close(): Unit = closeNote(next = null)
+
+  private fun closeNote(next: String?): Unit = operation(R.string.qn_write_failed) {
     val active = session ?: return@operation
     val draft = active.state.value.document.draft
     val mic = NotebookCapture.state.value
@@ -476,6 +703,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       refresh()
     } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
     leaveEditor(active)
+    val left = active.noteId
+    val target = if (next != null) {
+      previousNotes = previousNotes.filter { it != left && it != next } + left
+      next
+    } else previousNotes.lastOrNull()?.also { previousNotes = previousNotes.dropLast(1) }
+    // Una nota di prima che nel frattempo è andata nel cestino lascia in biblioteca, senza un errore.
+    if (target != null) {
+      try {
+        activate(loadVisible(target))
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        refresh()
+      }
+    }
   }
 
   fun keepLocalCopy() = operation(R.string.qn_write_failed) {
@@ -946,3 +1188,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     startExport(retry)
   }
 }
+
+/** Un'eliminazione appena fatta e il modo di disfarla, finché la notifica è in scena. */
+internal class UndoOffer(val title: String, val action: () -> Unit)
+
+private const val MAX_PREVIOUS = 16
+private const val MAX_RECENT = 12

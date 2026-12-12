@@ -45,6 +45,8 @@ import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
+import dev.pampa.pampanotes.quaderno.library.DocumentTypes
+import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 
@@ -67,11 +69,13 @@ internal fun QuadernoApp(model: QuadernoViewModel) {
   val english = booleanResource(R.bool.fluid_labels_english)
   PampaTheme(EngineSettings()) {
     val host = rememberFluidGlassModalHostState()
+    val notices = rememberFluidNotificationHostState()
     val backdrop = rememberGlassBackdrop()
     CompositionLocalProvider(
       LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
       LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
       LocalFluidGlassModalHostState provides host,
+      LocalFluidNotificationHostState provides notices,
     ) {
       Box(Modifier.fillMaxSize()) {
         val review by model.aria.state.collectAsStateWithLifecycle()
@@ -99,10 +103,26 @@ internal fun QuadernoApp(model: QuadernoViewModel) {
             model.aria::toggleImage, model.aria::dismiss)
         }
         FluidGlassModalHost(state = host, backdrop = backdrop)
+        FluidNotificationHost(state = notices, backdrop = backdrop)
+        UndoNotice(model, notices)
       }
     }
   }
 }
+
+/** N3 · «Annulla» subito dopo un'eliminazione: la card della notifica, l'azione del modello. */
+@Composable
+private fun UndoNotice(model: QuadernoViewModel, notices: FluidNotificationHostState) {
+  val offer = model.undo ?: return
+  LaunchedEffect(offer) {
+    var undone = false
+    val notice = FluidNotification.undo(title = offer.title, seconds = UNDO_SECONDS, onUndo = { undone = true })
+    notices.showForResult(notice)
+    model.settleUndo(offer, undone)
+  }
+}
+
+private const val UNDO_SECONDS = 8
 
 @Composable
 private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
@@ -126,10 +146,27 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   }
   val active = model.session
   val id = active?.noteId
-  val stack = if (id == null) listOf("library") else listOf("library", "editor:$id")
-  FluidPageHost(stack = stack, onBack = model::close, modifier = Modifier.fillMaxSize(),
-    backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled) { key ->
-    if (key == "library") {
+  val stack = quadernoStack(id, model.settingsOpen)
+  var switching by rememberSaveable { mutableStateOf(false) }
+  RecentNotesSheet(
+    visible = switching && id != null,
+    load = model::recentNotes,
+    onPick = { picked ->
+      switching = false
+      model.switchTo(picked)
+    },
+    onDismiss = { switching = false },
+  )
+  // Indietro (D55): la nota torna a chi l'ha aperta, le Impostazioni alla biblioteca; la biblioteca risale da sé.
+  FluidPageHost(stack = stack, onBack = { if (model.session != null) model.close() else model.closeSettings() },
+    modifier = Modifier.fillMaxSize(), backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled) { key ->
+    if (key == SETTINGS_PAGE) {
+      QuadernoSettingsPage(
+        previewTypes = model.device.previewTypes,
+        onPreviewTypes = model.device::showPreviewTypes,
+        onClose = model::closeSettings,
+      )
+    } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
       val index = remember(catalog) { catalog.notes.associateBy { it.id } }
       NotebookLibrary(
@@ -147,6 +184,15 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           val revision = catalog.revisions[noteId]
           if (info != null && revision != null) NoteThumbnail(info, revision, model.store, model.media)
         },
+        extras = LibraryExtras(
+          opened = model.device.opened.at,
+          recordings = model.recordingsOnly,
+          types = DocumentTypes.available(model.device.previewTypes),
+          onSettings = model::openSettings,
+          onDeleteFolder = model::deleteFolder,
+          onRestoreFolder = model::restoreFolder,
+          onEmptyTrash = model::emptyTrash,
+        ),
       )
     } else {
       (active?.takeIf { key == "editor:${it.noteId}" } ?: model.closing?.takeIf { key == "editor:${it.noteId}" })?.let { session ->
@@ -193,6 +239,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onAria = model::ariaFromPage,
           ariaVisible = ariaVisible,
           onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
+          onSwitch = { switching = true },
         )
       }
     }
