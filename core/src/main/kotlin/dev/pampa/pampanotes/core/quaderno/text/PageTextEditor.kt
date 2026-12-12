@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
 import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
+import dev.pampa.pampanotes.core.quaderno.model.TextFigure
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
@@ -96,6 +97,10 @@ class PageTextEditor(initial: PageText = PageText()) {
 
   fun updateAnchors(anchors: List<TextAnchor>) {
     page = page.copy(anchors = anchors)
+  }
+
+  internal fun updateFigures(figures: List<TextFigure>) {
+    if (figures != page.figures) page = page.copy(figures = figures)
   }
 
   fun toggleBold() = toggle(TextAttribute.BOLD) { copy(bold = it) }
@@ -190,7 +195,8 @@ class PageTextEditor(initial: PageText = PageText()) {
       if (clip.spans.isEmpty()) addRun(start, cursor, inherited)
       else for (span in normalized(clip.spans)) addRun(start + span.start, start + span.end, span.style)
     }
-    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs)
+    val figures = page.remapFigures(start, end, inserted.length)
+    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs, figures)
     selectionStart = cursor
     selectionEnd = cursor
     typingStyle = null
@@ -215,7 +221,8 @@ class PageTextEditor(initial: PageText = PageText()) {
       rewrite(from, to, count) { addRun(from, from + count, style) }
       val timed = timedReplacement(from, to, count, recordedAt)
       val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
-      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs)
+      val figures = page.remapFigures(from, to, count)
+      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs, figures)
     }
     selectionStart = cursor
     selectionEnd = cursor

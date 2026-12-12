@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.ink
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.editing.pinPhotos
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -90,7 +91,8 @@ object SelectionEdits {
       }
       stroke.copy(width = stroke.width * scale, points = result.build())
     }
-    return page.copy(strokes = strokes, images = images)
+    return page.copy(strokes = strokes, images = images,
+      text = if (images === page.images) page.text else page.text.pinPhotos(selected))
   }
 
   fun duplicate(page: NotePage, selected: Set<String>): NotePage? {

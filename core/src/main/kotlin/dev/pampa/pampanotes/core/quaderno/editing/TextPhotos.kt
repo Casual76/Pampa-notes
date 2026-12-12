@@ -1,0 +1,90 @@
+package dev.pampa.pampanotes.core.quaderno.editing
+
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** A photo is copied asynchronously. Never use the cursor of a different page on completion. */
+class PhotoCursor(private val original: String, private val offset: Int) {
+  init {
+    require(offset in 0..original.length && original.getOrNull(offset)?.isLowSurrogate() != true)
+  }
+
+  fun resolve(current: String): Int? {
+    if (original == current) return offset
+    val left = original.commonPrefixWith(current).length
+    // A duplicated paragraph can match on both sides. Prefer the original line's
+    // full suffix in that case, but keep typing at the insertion point after the photo.
+    val right = original.commonSuffixWith(current).length
+    val shifted = current.length - (original.length - offset)
+    if (offset <= left) {
+      if (shifted > offset && right > left && offset > original.length - right &&
+        current.indexOf('\n', offset) in offset until shifted) return shifted
+      return offset
+    }
+    return shifted.takeIf { offset >= original.length - right }
+  }
+}
+
+private fun PageImage.spaceOnPaper(): Int {
+  val angle = Math.toRadians(rotation.toDouble() % 360.0)
+  return ceil(abs(cos(angle)) * height + abs(sin(angle)) * width).toInt() + 24
+}
+
+internal fun NotePage.insertPhoto(cursor: PhotoCursor, image: PageImage): NotePage? {
+  val index = cursor.resolve(text.value) ?: return null
+  if (text.figures.size >= 10_000 || images.any { it.id == image.id }) return null
+  val height = image.spaceOnPaper()
+  if (height !in 1..150_000 || text.figures.sumOf { it.height.toLong() } + height > 10_000_000L) return null
+  val editor = PageTextEditor(text)
+  editor.replace(index, index, "\n")
+  val figure = TextFigure(index, height, image.id)
+  val figures = editor.page.figures.toMutableList()
+  val next = figures.indexOfFirst { it.offset > index }
+  figures.add(if (next < 0) figures.size else next, figure)
+  return copy(text = editor.page.copy(figures = figures), images = images + image)
+}
+
+/** A pinned or moved photo keeps its old paragraph spacing so the caption doesn't jump over it. */
+internal fun PageText.pinPhotos(ids: Set<String>): PageText {
+  if (ids.isEmpty() || figures.none { it.imageId in ids }) return this
+  return copy(figures = figures.map { if (it.imageId in ids) it.copy(imageId = null) else it })
+}
+
+internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePage? {
+  val index = images.indexOfFirst { it.id == expected.id }
+  if (index < 0 || images[index] != expected || expected.locked) return null
+  if (next != null && (next.id != expected.id || next.asset != expected.asset)) return null
+  val pictures = images.toMutableList()
+  if (next == null) pictures.removeAt(index) else pictures[index] = next
+  val entries = text.figures.mapNotNull { figure ->
+    when {
+      figure.imageId != expected.id -> figure
+      next == null -> null
+      else -> figure.copy(height = next.spaceOnPaper())
+    }
+  }
+  if (entries.sumOf { it.height.toLong() } > 10_000_000L) return null
+  return copy(text = text.copy(figures = entries), images = pictures)
+}
+
+/** Reject links from a stale IME when the corresponding figure has been fixed or removed. */
+internal fun NotePage.reconcilePhotos(previous: NotePage, before: NotePage): NotePage {
+  if (text.figures.isEmpty() || previous.images === images && text === previous.text) return this
+  val valid = images.mapTo(hashSetOf()) { it.id }
+  val prior = if (before === previous || before.text.figures == previous.text.figures) emptySet()
+  else before.text.figures.mapNotNullTo(hashSetOf()) { it.imageId } -
+    previous.text.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+  val figures = text.figures.mapNotNull { block ->
+    when {
+      block.imageId == null -> block
+      block.imageId !in valid -> null
+      block.imageId in prior -> block.copy(imageId = null)
+      else -> block
+    }
+  }
+  return if (figures == text.figures) this else copy(text = text.copy(figures = figures))
+}

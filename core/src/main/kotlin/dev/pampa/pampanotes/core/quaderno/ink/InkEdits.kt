@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.ink
 
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.editing.pinPhotos
 import dev.pampa.pampanotes.core.quaderno.model.*
 import kotlin.math.*
 
@@ -59,7 +60,8 @@ object InkEdits {
       stroke.copy(points = points)
     }
     if (images === page.images && strokes === page.strokes) return page
-    return page.copy(strokes = strokes, images = images)
+    return page.copy(strokes = strokes, images = images,
+      text = if (images === page.images) page.text else page.text.pinPhotos(selected))
   }
 
   fun straighten(stroke: PenStroke): PenStroke = regularize(stroke)

@@ -14,11 +14,13 @@ internal class PageTransfer(val document: NotebookDocument, val index: Int)
 internal fun EditingState.prepareDuplicate(expected: NotePage): PageTransfer? {
   if (!document.paginated || page !== expected || document.pages.size >= NotebookDocument.MAX_PAGES ||
     !document.hasRoomFor(expected.strokes)) return null
+  val photos = expected.images.associate { it.id to newId() }
   val duplicate = expected.copy(
     id = newId(),
-    text = if (expected.text.anchors.isEmpty()) expected.text else expected.text.copy(anchors = emptyList()),
+    text = expected.text.copy(anchors = emptyList(),
+      figures = expected.text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
     strokes = expected.strokes.map { it.copy(id = newId(), audio = null) },
-    images = expected.images.map { it.copy(id = newId()) },
+    images = expected.images.map { it.copy(id = photos.getValue(it.id)) },
   )
   val pages = document.pages.toMutableList()
   pages.add(index + 1, duplicate)
@@ -72,6 +74,7 @@ internal fun EditingState.prepareSelection(
   val pages = document.pages.toMutableList()
   if (!copy) {
     pages[index] = expected.copy(
+      text = expected.text.pinPhotos(selected),
       strokes = if (strokes.isEmpty()) expected.strokes else expected.strokes.filterNot { it.id in selected },
       images = if (images.isEmpty()) expected.images else expected.images.filterNot { it.id in selected },
     )
@@ -129,7 +132,8 @@ private fun NotebookDocument.smallMetadata(): Boolean {
   var chars = 0L
   var ink = 0L
   for (page in pages) {
-    records += page.images.size.toLong() + page.text.spans.size + page.text.anchors.size + page.text.paragraphs.size
+    records += page.images.size.toLong() + page.text.spans.size + page.text.anchors.size + page.text.paragraphs.size +
+      page.text.figures.size
     chars += page.text.value.length
     ink += page.strokes.size
   }

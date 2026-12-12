@@ -30,7 +30,14 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
         val audio = range.audio.active() ?: return@mapNotNull null
         if (audio === range.audio) range else range.copy(audio = audio)
       }
-      edited.text.copy(anchors = links)
+      val result = edited.text.copy(anchors = links)
+      if (current.text.figures == before.text.figures || before.images != edited.images) result
+      else {
+        // The layout can have been pinned, resized, or restored without changing a
+        // single character. Rebase typing on that layout in both directions.
+        val figures = current.text.afterHistory(before.text, edited.text) { it.active() }.figures
+        if (result.figures == figures) result else result.copy(figures = figures)
+      }
     }
     else -> current.text.afterHistory(before.text, edited.text) { it.active() }
   }
@@ -109,7 +116,7 @@ private fun PageText.afterHistory(before: PageText, edited: PageText, normalize:
   val suffix = original.substring(start).commonSuffixWith(edited.value.substring(start)).length
   val end = original.length - suffix
   val inserted = edited.value.substring(start, edited.value.length - suffix)
-  val left = original.commonPrefixWith(value).length
+  val left = insertedPhotoOffset(before) ?: original.commonPrefixWith(value).length
   val right = original.length - original.substring(left).commonSuffixWith(value.substring(left)).length
   val delta = value.length - original.length
   // At the same insertion point keep the restored text first. An overlapping deletion
@@ -136,4 +143,16 @@ private fun PageText.afterHistory(before: PageText, edited: PageText, normalize:
     }
   }
   return editor.page
+}
+
+/** When the inserted LF is next to other LFs the text alone cannot tell which was new. */
+private fun PageText.insertedPhotoOffset(before: PageText): Int? {
+  if (value.length != before.value.length + 1 || figures.size != before.figures.size + 1) return null
+  val known = before.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+  val added = figures.singleOrNull { it.imageId != null && it.imageId !in known } ?: return null
+  val at = added.offset
+  return at.takeIf {
+    value.regionMatches(0, before.value, 0, at) &&
+      value.regionMatches(at + 1, before.value, at, before.value.length - at)
+  }
 }

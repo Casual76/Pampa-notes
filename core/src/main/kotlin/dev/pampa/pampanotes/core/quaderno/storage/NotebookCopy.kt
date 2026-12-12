@@ -28,11 +28,13 @@ internal fun NotebookDocument.duplicateContent(title: String): NotebookDocument 
     )
   }
   val sheets = pages.map { page ->
+    val photos = page.images.associate { it.id to newId() }
     page.copy(
       id = newId(),
-      text = page.text.copy(anchors = page.text.anchors.map(::range)),
+      text = page.text.copy(anchors = page.text.anchors.map(::range),
+        figures = page.text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
       strokes = page.strokes.map { it.copy(id = newId(), audio = it.audio?.let(::audio)) },
-      images = page.images.map { it.copy(id = newId()) },
+      images = page.images.map { it.copy(id = photos.getValue(it.id)) },
     )
   }
   return copy(info = newInfo, revision = 0, pages = sheets, recordings = sessions)

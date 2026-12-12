@@ -101,12 +101,18 @@ data class ParagraphSpan(
 @Serializable
 data class TextAnchor(val start: Int, val end: Int, val audio: AudioAnchor)
 
+/** A block after the line ending at [offset] (UTF-16, the LF itself). [height] is extra
+ * space in paper units, including padding. Pinning the image keeps just the spacing. */
+@Serializable
+data class TextFigure(val offset: Int, val height: Int, val imageId: String? = null)
+
 @Serializable
 data class PageText(
   val value: String = "",
   val spans: List<TextSpan> = emptyList(),
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val paragraphs: List<ParagraphSpan> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val figures: List<TextFigure> = emptyList(),
 ) {
   init {
     var previous = -1
@@ -114,6 +120,20 @@ data class PageText(
       val start = paragraph.start
       require(start > previous && start <= value.length && (start == 0 || value[start - 1] == '\n'))
       previous = start
+    }
+    if (figures.isNotEmpty()) {
+      require(figures.size <= 10_000)
+      var last = -1
+      var total = 0L
+      val assigned = hashSetOf<String>()
+      for (figure in figures) {
+        require(figure.offset > last && value.getOrNull(figure.offset) == '\n')
+        require(figure.height in 1..150_000)
+        if (figure.imageId != null) require(NotebookDocument.validId(figure.imageId) && assigned.add(figure.imageId))
+        total += figure.height
+        last = figure.offset
+      }
+      require(total <= 10_000_000L)
     }
   }
 }
@@ -291,6 +311,10 @@ data class NotebookDocument(
         stroke.audio?.check(partIds)
       }
       val text = page.text
+      if (text.figures.isNotEmpty()) {
+        val images = page.images.mapTo(hashSetOf()) { it.id }
+        require(text.figures.all { it.imageId == null || it.imageId in images })
+      }
       text.spans.forEach { span ->
         checkRange(text.value, span.start, span.end)
         span.style.fontSize?.let { require(it in 1f..512f) }

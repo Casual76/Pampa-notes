@@ -30,13 +30,25 @@ data class EditingState(
   val page: NotePage get() = document.pages[index]
 }
 
-class NotebookSession internal constructor(
+class NotebookSession private constructor(
   initial: NotebookDocument,
   private val historyInkBytes: Long,
+  private val layout: (NotePage, Boolean) -> NotePage,
   private val save: (NotebookDocument, Map<String, File>) -> NotebookDocument,
 ) {
   constructor(initial: NotebookDocument, save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
-    this(initial, minOf(256L shl 20, Runtime.getRuntime().maxMemory() / 5), save)
+    this(initial, defaultHistoryBudget, { page, _ -> page }, save)
+
+  internal constructor(initial: NotebookDocument, historyInkBytes: Long,
+    save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
+    this(initial, historyInkBytes, { page, _ -> page }, save)
+
+  constructor(initial: NotebookDocument, layout: (NotePage, Boolean) -> NotePage,
+    save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
+    this(initial, defaultHistoryBudget, layout, save)
+
+  private fun position(page: NotePage, paginated: Boolean): NotePage =
+    if (page.text.figures.none { it.imageId != null }) page else layout(page, paginated)
 
   val noteId = initial.info.id
   private val current = MutableStateFlow(EditingState(initial))
@@ -96,15 +108,18 @@ class NotebookSession internal constructor(
     val old = current.value
     val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
     val previous = old.document.pages.getOrNull(index) ?: return null
-    val page = old.document.applyPageChange(previous, before, edited)
+    val updatedPage = old.document.applyPageChange(previous, before, edited).reconcilePhotos(previous, before)
+    val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
+      else position(updatedPage, old.document.paginated)
     if (page == previous) return previous
     val updated = old.document.copy(pages = old.document.pages.toMutableList().apply { set(index, page) })
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
       return page
     }
+    // Reflowing existing photos is part of typing; adding a new one is its own undo step.
     val textOnly = page.text.value != previous.text.value && page.strokes === previous.strokes &&
-      page.images === previous.images && page.paper == previous.paper
+      page.images.size == previous.images.size && page.paper == previous.paper
     replace(updated, if (textOnly) page.id else null, now)
     return page
   }
@@ -126,6 +141,45 @@ class NotebookSession internal constructor(
     retained[image.asset.sha256] = image.asset
     editFrom(page, page.copy(images = page.images + image))
     return true
+  }
+
+  @Synchronized fun addTextPhoto(
+    pageId: String,
+    image: PageImage,
+    source: File,
+    cursor: PhotoCursor,
+    onSaved: () -> Unit = {},
+  ): Boolean {
+    if (finished) return false
+    val state = current.value
+    val page = state.document.pages.firstOrNull { it.id == pageId } ?: return false
+    val next = page.insertPhoto(cursor, image) ?: return false
+    val positioned = position(next, state.document.paginated)
+    val pages = state.document.pages.toMutableList()
+    pages[pages.indexOfFirst { it.id == pageId }] = positioned
+    val updated = state.document.copy(pages = pages)
+    updated.validate()
+    pendingFiles[image.asset.sha256] = source
+    pendingCleanup[image.id] = onSaved
+    retained[image.asset.sha256] = image.asset
+    replace(updated)
+    return true
+  }
+
+  @Synchronized fun reframePicture(
+    pageId: String, expected: PageImage, replacement: PageImage?, pin: Boolean,
+  ): Boolean {
+    if (finished) return false
+    val page = current.value.page
+    if (page.id != pageId) return false
+    val edited = page.changePhoto(expected, replacement) ?: return false
+    // Applying a crop/rotation and pinning in the same gesture should produce
+    // exactly the same geometry as doing the two commands individually.
+    val next = if (pin && edited.text.figures.any { it.imageId == expected.id }) {
+      val placed = if (expected == replacement) edited else position(edited, current.value.document.paginated)
+      placed.copy(text = placed.text.pinPhotos(setOf(expected.id)))
+    } else edited
+    return editFrom(page, next) != null
   }
 
   @Synchronized fun reserveRecording(draft: CaptureDraft): Boolean {
@@ -216,7 +270,7 @@ class NotebookSession internal constructor(
         editor.replace(found.start, found.end, text)
         right = found.start
       }
-      pages[index] = page.copy(text = editor.page)
+      pages[index] = position(page.copy(text = editor.page), previous.document.paginated)
     }
     if (previous.document.pages == pages) return true
     replace(previous.document.copy(pages = pages), index = matches.first().index)
@@ -300,12 +354,21 @@ class NotebookSession internal constructor(
       val item = last.span.copy(start = 0, numberStart = last.number.coerceAtLeast(1))
       PageText(paragraphs = listOf(item))
     } else body.slice(offset, length)
-    val cut = if (offset > 0 && body.value[offset - 1] == '\n') offset - 1 else offset
+    val cut = if (offset > 0 && body.value[offset - 1] == '\n' &&
+      body.figures.none { it.offset == offset - 1 }) offset - 1 else offset
     val pages = previous.document.pages.toMutableList()
-    pages[previous.index] = original.copy(text = body.slice(0, cut))
+    val moved = tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+    val (following, fixed) = original.images.partition { it.id in moved }
+    val head = body.slice(0, cut).let { part ->
+      // The final LF may belong to a photo, but the list marker after it belongs to the new page.
+      if (cut == length && part.paragraphs.lastOrNull()?.start == cut)
+        part.copy(paragraphs = part.paragraphs.dropLast(1)) else part
+    }
+    pages[previous.index] = position(original.copy(text = head, images = fixed), true)
     val next = NotePage(width = original.width, height = maxOf(original.height, original.width * 1.4142f),
-      paper = original.paper, text = tail)
-    pages.add(previous.index + 1, next)
+      paper = original.paper, text = tail, images = following)
+    if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
+    pages.add(previous.index + 1, position(next, true))
     replace(previous.document.copy(pages = pages), index = previous.index + 1)
   }
 
@@ -355,7 +418,11 @@ class NotebookSession internal constructor(
   private fun apply(snapshot: Snapshot, sameAssets: Boolean = false) {
     val old = current.value
     val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
-    val document = snapshot.document.copy(info = info, revision = old.document.revision)
+    // Local availability is not part of undo. A paste can supply a blob the replica was waiting for.
+    // Keep it pending in every save attempt until the writer confirms the actual bytes.
+    val missing = old.document.missingMedia
+    val document = snapshot.document.copy(info = info, revision = old.document.revision,
+      missingMedia = if (missing.isEmpty() || pendingFiles.isEmpty()) missing else missing - pendingFiles.keys)
     // Moving or reusing existing objects never changes the set of media retained for history.
     val originals = if (sameAssets) document.originals else {
       val used = document.assets().mapTo(hashSetOf()) { it.sha256 }
@@ -444,6 +511,7 @@ class NotebookSession internal constructor(
   }
 
   private companion object {
+    val defaultHistoryBudget get() = minOf(256L shl 20, Runtime.getRuntime().maxMemory() / 5)
     const val MAX_HISTORY = 64
   }
 }

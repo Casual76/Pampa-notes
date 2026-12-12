@@ -16,6 +16,11 @@ import kotlin.math.roundToInt
 
 private fun Char.endsParagraph() = this == '\n' || this == '\r' || this == '\u2029'
 
+private fun String.afterBreak(index: Int) =
+  index + if (this[index] == '\r' && getOrNull(index + 1) == '\n') 2 else 1
+
+private data class SliceStart(val offset: Int, val before: Float = 0f)
+
 internal fun Writer.pageText(
   page: NotePage,
   paper: WordPaper,
@@ -32,11 +37,13 @@ internal fun Writer.pageText(
   }
   val spans = PageTextEditor(page.text).runs
   val paragraphs = page.text.paragraphsForLayout().associateBy { it.start }
+  // Both LF and CRLF end just after the figure's LF. Pinning only removes the image link.
+  val gaps = page.text.figures.associate { it.offset + 1 to it.height }
   val width = (page.width - 2 * MARGIN).coerceAtLeast(page.width / 2)
   val lastPicture = slices.indexOfLast { it.hasGraphics }
-  val starts = if (lastPicture > 0) {
-    estimateStarts(page, spans, paragraphs, width, slices.first().height, lastPicture)
-  } else intArrayOf(0)
+  val starts = if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
+    estimateStarts(page, spans, paragraphs, gaps, width, slices, lastPicture)
+  } else listOf(SliceStart(0))
   var slice = 0
   var span = 0
   var cursor = 0
@@ -46,10 +53,23 @@ internal fun Writer.pageText(
     slice++
   }
 
-  fun beginParagraph(newPage: Boolean, sectionEnd: Boolean, line: RenderedParagraph? = null, rtl: Boolean = false) {
+  fun beginParagraph(
+    newPage: Boolean,
+    sectionEnd: Boolean,
+    line: RenderedParagraph? = null,
+    rtl: Boolean = false,
+    before: Float = 0f,
+    after: Int = 0,
+  ) {
     write("<w:p><w:pPr>")
     if (newPage) write("<w:pageBreakBefore/>")
     if (rtl) write("<w:bidi/>")
+    if (before > 0f || after > 0) {
+      write("<w:spacing")
+      if (before > 0f) write(""" w:before="${(before * paper.scale).roundToInt()}"""")
+      if (after > 0) write(""" w:after="${(after * paper.scale).roundToInt()}"""")
+      write("/>")
+    }
     if (line != null) {
       val margin = line.leadingMargin(width.roundToInt())
       val edge = if (rtl) "right" else "left"
@@ -76,6 +96,12 @@ internal fun Writer.pageText(
     write("</w:pPr>")
   }
 
+  fun graphicsOnly() {
+    beginParagraph(newPage = true, sectionEnd = false)
+    draw()
+    write("</w:p>")
+  }
+
   while (true) {
     checkpoint()
     var end = cursor
@@ -83,17 +109,27 @@ internal fun Writer.pageText(
       if (end % 4096 == 0) checkpoint()
       end++
     }
-    val startSlice = slice < starts.size && cursor == starts[slice]
+    // A tall figure can fill entire intermediate sheets without any editable text.
+    while (starts.getOrNull(slice + 1)?.offset == cursor) graphicsOnly()
+    val start = starts.getOrNull(slice)?.takeIf { it.offset == cursor }
+    val nextParagraph = if (end < text.length) text.afterBreak(end) else null
     val line = paragraphs[cursor]
-    beginParagraph(startSlice && slice != 0, !lastSection && end == text.length, line, line?.span?.rtl ?: text.isRtlParagraph(cursor, end))
-    if (startSlice) draw()
+    beginParagraph(
+      newPage = start != null && slice != 0,
+      sectionEnd = !lastSection && nextParagraph == null,
+      line = line,
+      rtl = line?.span?.rtl ?: text.isRtlParagraph(cursor, end),
+      before = start?.before ?: 0f,
+      after = nextParagraph?.let { gaps[it] } ?: 0,
+    )
+    if (start != null) draw()
     val marker = line?.marker.orEmpty()
     if (marker.isNotEmpty()) {
       val prefix = "$marker\t"
       run(prefix, 0, prefix.length, null, paper)
     }
     while (cursor < end) {
-      if (slice < starts.size && cursor == starts[slice]) {
+      if (cursor == starts.getOrNull(slice)?.offset) {
         if (text[cursor - 1] != '\u000C') write("""<w:r><w:br w:type="page"/></w:r>""")
         draw()
       }
@@ -101,20 +137,15 @@ internal fun Writer.pageText(
       val next = spans.getOrNull(span)
       val style = next?.takeIf { it.start <= cursor }?.style
       val boundary = if (style != null) next.end else next?.start ?: end
-      val limit = minOf(end, boundary, starts.getOrNull(slice) ?: end)
+      val limit = minOf(end, boundary, starts.getOrNull(slice)?.offset ?: end)
       run(text, cursor, limit, style, paper)
       cursor = limit
     }
-    if (slice < starts.size && cursor == starts[slice] && text.getOrNull(cursor - 1) == '\u000C') draw()
+    if (cursor == starts.getOrNull(slice)?.offset && text.getOrNull(cursor - 1) == '\u000C') draw()
     write("</w:p>")
-    if (end == text.length) break
-    cursor = end + if (text[end] == '\r' && text.getOrNull(end + 1) == '\n') 2 else 1
+    cursor = nextParagraph ?: break
   }
-  while (slice < starts.size) {
-    beginParagraph(true, false)
-    draw()
-    write("</w:p>")
-  }
+  while (slice <= lastPicture) graphicsOnly()
 }
 
 private fun Writer.run(text: String, start: Int, end: Int, style: TextStyle?, paper: WordPaper) {
@@ -177,18 +208,19 @@ private fun estimateStarts(
   page: NotePage,
   spans: List<TextSpan>,
   paragraphs: Map<Int, RenderedParagraph>,
+  gaps: Map<Int, Int>,
   width: Float,
-  height: Float,
-  last: Int,
-): IntArray {
+  slices: List<NotebookWord.Region>,
+  lastPicture: Int,
+): List<SliceStart> {
   val text = page.text.value
   val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) } }
-  val starts = IntArray(last + 1) { text.length + 1 }
-  starts[0] = 0
+  val starts = mutableListOf(SliceStart(0))
+  val lastGap = gaps.keys.maxOrNull() ?: -1
   fun availableAt(index: Int) = width - (paragraphs[index]?.leadingMargin(width.roundToInt()) ?: 0)
   var available = availableAt(0)
+  val height = slices.first().height
   val depth = (height - 2 * MARGIN).coerceAtLeast(height / 2)
-  var slice = 0
   var span = 0
   var used = 0f
   var advance = 0f
@@ -197,13 +229,23 @@ private fun estimateStarts(
   var wordStart = 0
   var wordWidth = 0f
 
+  // Leave the remaining text free to flow once the last graphic and gap are placed.
+  fun needsMoreStarts() = starts.size < slices.size && (starts.lastIndex < lastPicture || lineStart <= lastGap)
+
   fun finishLine(next: Int) {
     val lineHeight = (if (lineSize == 0f) FONT_SIZE else lineSize) * 1.25f
-    if (used > 0f && used + lineHeight > depth && slice < last) {
+    if (used > 0f && used + lineHeight > depth) {
       val safe = if (boundaries.isBoundary(lineStart)) lineStart else boundaries.preceding(lineStart)
-      val point = if (safe > starts[slice]) safe else boundaries.following(lineStart)
-      if (point in (starts[slice] + 1)..text.length) starts[++slice] = point
-      used = 0f
+      val previous = starts.last().offset
+      val point = if (safe > previous) safe else boundaries.following(lineStart)
+      if (point in (previous + 1)..text.length) {
+        // The PNG spans the full sheet, including both margins. Only the part
+        // beyond the next sheet's top margin still precedes the caption.
+        do {
+          used = if (point in gaps) (used - height).coerceAtLeast(0f) else 0f
+          starts.add(SliceStart(point, used))
+        } while (used > 0f && used + lineHeight > depth && starts.size < slices.size)
+      } else used = 0f
     }
     used += lineHeight
     advance = 0f
@@ -212,12 +254,12 @@ private fun estimateStarts(
   }
 
   var i = 0
-  while (i < text.length && slice < last) {
+  while (i < text.length && needsMoreStarts()) {
     if (i % 4096 == 0) checkpoint()
     val char = text[i]
     if (char == '\u000C') {
       i++
-      starts[++slice] = i
+      starts.add(SliceStart(i))
       used = 0f
       advance = 0f
       lineSize = 0f
@@ -227,9 +269,12 @@ private fun estimateStarts(
       continue
     }
     if (char.endsParagraph() || char == '\u000B' || char == '\u2028') {
-      i += if (char == '\r' && text.getOrNull(i + 1) == '\n') 2 else 1
+      i = text.afterBreak(i)
       finishLine(i)
-      if (char.endsParagraph()) available = availableAt(i)
+      if (char.endsParagraph()) {
+        used += gaps[i] ?: 0
+        available = availableAt(i)
+      }
       wordStart = i
       wordWidth = 0f
       continue
@@ -262,6 +307,6 @@ private fun estimateStarts(
       wordWidth += width
     }
   }
-  if (slice < last) finishLine(i)
+  if (needsMoreStarts()) finishLine(i)
   return starts
 }

@@ -173,5 +173,6 @@ fun PageText.slice(start: Int, end: Int): PageText {
       it.copy(start = maxOf(0, it.start - start), end = minOf(end, it.end) - start)
     },
     lines,
+    figures.filter { it.offset in start until end }.map { it.copy(offset = it.offset - start) },
   )
 }

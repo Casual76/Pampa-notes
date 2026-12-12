@@ -12,6 +12,8 @@ internal fun checkpoint() {
   if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Notebook export interrupted")
 }
 
+class FigureOutsidePage : IllegalArgumentException("A linked image exceeds the page bounds")
+
 internal fun pageRegions(note: NotebookDocument): List<NotebookWord.Region> = buildList {
   checkpoint()
   require(note.pages.size in 1..NotebookDocument.MAX_PAGES && (note.paginated || note.pages.size == 1))
@@ -41,10 +43,9 @@ private fun NotePage.graphicRanges(step: Float, count: Int): IntArray {
     changes[end]--
   }
 
-  if (pdf != null) {
-    changes[0] = 1
-    return changes
-  }
+  if (pdf != null) changes[0] = 1
+  val linked = text.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+  if (pdf != null && linked.isEmpty()) return changes
   for (image in images) {
     checkpoint()
     val angle = Math.toRadians(image.rotation.toDouble())
@@ -54,8 +55,11 @@ private fun NotePage.graphicRanges(step: Float, count: Int): IntArray {
     val s = abs(sin(angle)).toFloat()
     val dx = (image.width * c + image.height * s) / 2f
     val dy = (image.width * s + image.height * c) / 2f
+    if (image.id in linked && (x - dx < -.01f || x + dx > width + .01f ||
+      y - dy < -.01f || y + dy > height + .01f)) throw FigureOutsidePage()
     mark(x - dx, y - dy, x + dx, y + dy)
   }
+  if (pdf != null) return changes
   for (stroke in strokes) {
     checkpoint()
     if (stroke.color ushr 24 == 0) continue
