@@ -330,6 +330,15 @@ object NotebookArchive {
   @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
   @Serializable private class WrittenText(val value: String)
+  @Serializable private class VersionRef(val id: String)
+  @Serializable private class VoiceRef(
+    val id: String, val parts: List<RecordingPart>, val versions: List<VersionRef> = emptyList(),
+    val currentVersion: String? = null, val manuallySelected: Boolean = false,
+  )
+  @Serializable private class VoiceRefs(
+    val recordings: List<VoiceRef> = emptyList(), val voiceBlock: String? = null,
+    val missingMedia: Set<String> = emptySet(),
+  )
   @Serializable internal class VisibleBody(
     val paginated: Boolean,
     val pages: List<PageRecord>,
@@ -420,6 +429,34 @@ object NotebookArchive {
 
   private fun writtenBody(zip: ZipFile, index: Index): WrittenBody {
     return textReader.decodeFromString<WrittenBody>(metadataBody(zip, index))
+  }
+
+  /** One note at a time. Never load ink blocks, audio bytes, or the text of earlier
+   * transcripts into the review. The JSON blob containing them must still be verified. */
+  internal fun orderSummary(zip: ZipFile, id: String, allowed: (NoteInfo) -> Boolean): NotebookDocument {
+    header(zip, Profile.PRIVATE)
+    val record = index(zip, 0)
+    if (record.info.id != id || record.info.trashedAt != null || !allowed(record.info)) throw SecurityException()
+    if (record.activePart != null) throw ChangedTranscriptionReview()
+    val payload = verified(zip, record.content, MAX_METADATA.toLong()) {}
+    val refs = textReader.decodeFromString<VoiceRefs>(PampaNoteContainer.utf8(payload))
+    val entries = refs.voiceBlock?.let { digest ->
+      require(refs.recordings.isEmpty())
+      val bytes = verified(zip, digest, MAX_METADATA.toLong() - payload.size) {}
+      textReader.decodeFromString<List<VoiceRef>>(PampaNoteContainer.utf8(bytes))
+    } ?: refs.recordings
+    val waiting = hashSetOf<String>()
+    val voices = entries.map { voice ->
+      for (part in voice.parts) {
+        val asset = part.asset
+        if (asset.sha256 in refs.missingMedia) waiting.add(asset.sha256)
+        else require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
+      }
+      Recording(id = voice.id, parts = voice.parts, currentVersion = voice.currentVersion,
+        versions = voice.versions.map { RecordingVersion(it.id, "", "") }, manuallySelected = voice.manuallySelected)
+    }
+    return NotebookDocument(info = record.info, revision = record.revision, recordings = voices, missingMedia = waiting)
+      .also { it.validate() }
   }
 
   internal fun samsungSource(zip: ZipFile, id: String): Asset? {

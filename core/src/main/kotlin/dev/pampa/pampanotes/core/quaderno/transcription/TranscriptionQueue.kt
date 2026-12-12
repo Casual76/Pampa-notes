@@ -140,7 +140,19 @@ data class TranscriptionQueue(
         }
         continue
       }
-      updated[key] = previous?.copy(pending = intent, pc = Phase.QUEUED) ?: requested
+      updated[key] = if (previous == null) requested else {
+        // A PC-only upgrade does not renegotiate the local pass. A reviewed
+        // batch can narrow the existing local permission but cannot broaden it.
+        val mode = when {
+          order.origin == Origin.IMPROVE_ON_PC -> previous.localMode
+          previous.localMode == LocalMode.OFF || order.local == LocalMode.OFF -> LocalMode.OFF
+          previous.localMode == LocalMode.CHARGING || order.local == LocalMode.CHARGING -> LocalMode.CHARGING
+          else -> LocalMode.ALWAYS
+        }
+        val skip = mode == LocalMode.OFF && (previous.local == Phase.QUEUED || previous.local == Phase.PAUSED)
+        previous.copy(pending = intent, pc = Phase.QUEUED, localMode = mode,
+          local = if (skip) Phase.SKIPPED else previous.local)
+      }
       requests[key] = if (source.media == Media.MISSING) BatchStatus.WAITING_MEDIA else BatchStatus.ADDED
     }
     return ConfirmedBatch(withJobs(updated), requests)

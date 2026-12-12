@@ -41,7 +41,14 @@ internal class TranscriptionLedgerFile(
         channel.lock().use {
           val current = read()
           val changed = transform(current)
-          if (changed != current) save(changed)
+          if (changed != current) {
+            val newRequests = changed.queue.jobs.any { (key, job) ->
+              val previous = current.queue.jobs[key]
+              previous == null || previous.pending != job.pending || previous.finished && !job.finished
+            }
+            if (newRequests || changed.batches.isNotEmpty()) verifyCapacity(changed)
+            save(changed)
+          }
           changed
         }
       }
@@ -68,7 +75,6 @@ internal class TranscriptionLedgerFile(
     val masked = state.replaceOwner(owner, storedOwner)
     val payload = json.encodeToString(masked).encodeToByteArray(throwOnInvalidSequence = true)
     require(payload.size in 1..maxBytes)
-    if (state.batches.isNotEmpty()) verifyCapacity(state)
     Files.deleteIfExists(next)
     try {
       FileChannel.open(next, CREATE_NEW, WRITE).use { channel ->

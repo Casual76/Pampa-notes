@@ -106,6 +106,25 @@ class NotebookTranscriptions internal constructor(
   internal fun requestAll(notes: List<NotebookDocument>): ConfirmedBatch =
     ledger.requestExisting(order(Origin.TRANSCRIBE_ALL), sources(notes))
 
+  internal fun review(notes: List<NotebookDocument>, allowed: (NoteInfo) -> Boolean): TranscriptionReview {
+    val selected = order(Origin.TRANSCRIBE_ALL)
+    if (notes.any { !allowed(it.info) || !authorized(it.info) }) throw SecurityException()
+    val destination = TranscriptionPreferences(selected.paired, selected.pc, selected.local)
+    checkRoute(destination)
+    return reviewOrders(ledger.scope, notes, sources(notes), destination, selected, ledger.read())
+  }
+
+  internal fun applyReview(
+    review: TranscriptionReview, action: BatchAction, notes: List<NotebookDocument>, allowed: (NoteInfo) -> Boolean,
+  ): TranscriptionReview {
+    val selected = sources(notes)
+    val updated = review.perform(action, selected, ledger) {
+      checkRoute(review.route)
+      if (notes.any { !allowed(it.info) || !authorized(it.info) }) throw SecurityException()
+    }
+    return reviewOrders(ledger.scope, notes, selected, review.route, review.order, updated)
+  }
+
   private fun stage(sources: List<TranscriptionSource>, order: TranscriptionOrder): String? {
     val pending = sources.mapNotNull(order::prepare)
     if (pending.isEmpty()) return null

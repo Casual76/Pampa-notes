@@ -60,12 +60,17 @@ class TranscriptionLedger internal constructor(directory: File, internal val own
 
   fun read(): TranscriptionQueue = file.read().queue
 
-  internal fun requestExisting(order: TranscriptionOrder, sources: List<TranscriptionSource>): ConfirmedBatch {
+  internal fun requestExisting(
+    order: TranscriptionOrder,
+    sources: List<TranscriptionSource>,
+    beforeWrite: (TranscriptionQueue, ConfirmedBatch) -> Unit = { _, _ -> },
+  ): ConfirmedBatch {
     require(order.owner == owner && order.origin == Origin.TRANSCRIBE_ALL)
     val pending = sources.mapNotNull(order::prepare)
     lateinit var result: ConfirmedBatch
     file.change { state ->
       result = state.queue.confirm(order.operationId, pending, sources)
+      beforeWrite(state.queue, result)
       state.copy(queue = result.queue)
     }
     return result

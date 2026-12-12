@@ -275,6 +275,47 @@ class NotebookStore internal constructor(
     work.requestAll(loadSelection(ids))
   }
 
+  fun reviewTranscription(
+    ids: List<String>, checkCancelled: () -> Unit = {}, allowed: (NoteInfo) -> Boolean,
+  ): TranscriptionReview {
+    val work = checkNotNull(transcriptions)
+    val summaries = orderSummaries(ids, checkCancelled, allowed)
+    checkCancelled()
+    return work.review(summaries, allowed)
+  }
+
+  fun applyTranscription(
+    review: TranscriptionReview, action: BatchAction, allowed: (NoteInfo) -> Boolean,
+  ): TranscriptionReview {
+    val work = checkNotNull(transcriptions)
+    val ids = review.revisions.keys.toList()
+    val summaries = orderSummaries(ids, {}, allowed)
+    return DocumentLocks.hold(directory, ids) {
+      if (revisions(ids, allowed) != review.revisions) throw ChangedTranscriptionReview()
+      work.applyReview(review, action, summaries, allowed)
+    }
+  }
+
+  private fun orderSummaries(
+    ids: List<String>, checkCancelled: () -> Unit, allowed: (NoteInfo) -> Boolean,
+  ): List<NotebookDocument> {
+    require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
+    synchronized(monitor) { check(resumePublications()) }
+    var recordings = 0L
+    var parts = 0L
+    var versions = 0L
+    return ids.map { id ->
+      checkCancelled()
+      val snapshot = synchronized(monitor) { ZipFile(source(id)) }
+      val note = snapshot.use { NotebookArchive.orderSummary(it, id, allowed) }
+      recordings += note.recordings.size
+      parts += note.recordings.sumOf { it.parts.size.toLong() }
+      versions += note.recordings.sumOf { it.versions.size.toLong() }
+      require(recordings <= 10_000 && parts <= 65_536 && versions <= 65_536)
+      note
+    }
+  }
+
   fun loadSelection(ids: List<String>): List<NotebookDocument> {
     require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
     val budget = NotebookArchive.ReadBudget()

@@ -31,6 +31,19 @@ class TranscriptionLedgerTest {
     return ledger().confirmPublished(marker, listOf(first))
   }
 
+  @Test fun anExplicitBatchMustReserveRoomForLaterUpdatesAndCancellation() {
+    val batch = order.copy(origin = Origin.TRANSCRIBE_ALL)
+    val baseline = folder.newFolder()
+    TranscriptionLedger(baseline, owner).requestExisting(batch, listOf(first))
+    val size = baseline.listFiles()!!.single { it.extension == "ledger" }.length().toInt() - 32
+    val limited = TranscriptionLedger(folder.newFolder(), owner, size)
+    assertThrows(IllegalArgumentException::class.java) { limited.requestExisting(batch, listOf(first)) }
+    assertTrue(limited.read().jobs.isEmpty())
+    val roomy = TranscriptionLedger(folder.newFolder(), owner, size + 500)
+    roomy.requestExisting(batch, listOf(first))
+    assertTrue(roomy.update { it.cancel(it.jobs.keys) }.jobs.values.single().cancelled)
+  }
+
   @Test fun stageByItselfCannotAuthorizeEvenTheSameNoteGenerationAndAudio() {
     assertEquals(TranscriptionQueue(owner), ledger().read())
     val marker = ledger().stage(listOf(request))!!
