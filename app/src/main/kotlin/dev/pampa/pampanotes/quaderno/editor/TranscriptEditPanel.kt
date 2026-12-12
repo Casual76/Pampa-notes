@@ -389,7 +389,7 @@ private fun DraftEditor(
     passage?.change(text, value)
   }
   val problem = when {
-    draft.tooLong -> stringResource(R.string.qn_transcript_limit, limit)
+    draft.tooLong -> pluralStringResource(R.plurals.qn_transcript_limit, limit, limit)
     !draft.dirty -> null
     passage != null && change == null -> stringResource(R.string.qn_transcript_invalid)
     passage == null && name == null && value.trim() != draft.original ->

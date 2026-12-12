@@ -14,6 +14,7 @@ class TextFigureTest {
   private val picture = PageImage(id = "fig", asset = Asset("a".repeat(64), 100, "image/png"),
     left = 20f, top = 60f, width = 270f, height = 180f)
   private val body = "Prisma\nOnda\n"
+  private val compatibilityJson = Json { encodeDefaults = true }
   private val note = NotebookDocument()
   private fun example(vararg entries: TextFigure) = note.copy(pages = listOf(
     NotePage(images = listOf(picture), text = PageText(body, figures = entries.toList()))
@@ -37,7 +38,7 @@ class TextFigureTest {
   }
 
   @Test fun olderDocumentsKeepTheirSchemaAndLinkedAndFixedCopiesRoundTripInThePrivateStore() {
-    val encoded = Json { encodeDefaults = true }.encodeToString(PageText("Anteprima"))
+    val encoded = compatibilityJson.encodeToString(PageText("Anteprima"))
     assertFalse(encoded.contains("figures"))
     val file = folder.newFile().apply { writeText("synthetic image payload") }
     val asset = Asset(NotebookArchive.sha256(file), file.length(), "image/png")

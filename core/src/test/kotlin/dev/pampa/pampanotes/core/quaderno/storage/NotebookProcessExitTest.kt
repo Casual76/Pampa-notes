@@ -107,7 +107,10 @@ class NotebookProcessExitTest {
     // A Gradle test worker may expose only its bootstrap jar in java.class.path.
     val classpath = listOf(
       Writer::class.java, PrivateZip::class.java, Unit::class.java, KSerializer::class.java, Json::class.java,
-    ).map { File(it.protectionDomain.codeSource.location.toURI()).absolutePath }
+    ).map { type ->
+      val location = checkNotNull(type.protectionDomain?.codeSource?.location) { "Test class location unavailable" }
+      File(location.toURI()).absolutePath
+    }
       .distinct().joinToString(File.pathSeparator)
     val executable = if (File.separatorChar == '\\') "java.exe" else "java"
     val java = File(System.getProperty("java.home"), "bin/$executable")

@@ -20,5 +20,8 @@
   <string name="qn_transcript_discard">Discard draft</string>
   <string name="qn_transcript_invalid">Enter valid text without splitting a character.</string>
   <string name="qn_transcript_invalid_name">Enter a valid name on one line.</string>
-  <string name="qn_transcript_limit">Use up to %1$d characters.</string>
+  <plurals name="qn_transcript_limit">
+    <item quantity="one">Use up to %1$d character.</item>
+    <item quantity="other">Use up to %1$d characters.</item>
+  </plurals>
 </resources>

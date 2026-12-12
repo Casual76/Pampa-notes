@@ -20,5 +20,9 @@
   <string name="qn_transcript_discard">Scarta bozza</string>
   <string name="qn_transcript_invalid">Inserisci del testo valido senza dividere un carattere.</string>
   <string name="qn_transcript_invalid_name">Inserisci un nome valido su una sola riga.</string>
-  <string name="qn_transcript_limit">Usa al massimo %1$d caratteri.</string>
+  <plurals name="qn_transcript_limit">
+    <item quantity="one">Usa al massimo %1$d carattere.</item>
+    <item quantity="many">Usa al massimo %1$d caratteri.</item>
+    <item quantity="other">Usa al massimo %1$d caratteri.</item>
+  </plurals>
 </resources>
