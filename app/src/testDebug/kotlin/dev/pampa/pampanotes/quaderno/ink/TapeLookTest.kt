@@ -104,6 +104,14 @@ class TapeLookTest {
     assertEquals(0xffc15e1a.toInt(), render(listOf(translucent)).getPixel(200, 100))
   }
 
+  // A hair-thin covered strip has no body for an outline: dense thin tapes stay their own colour.
+  @Test fun thinStripsStackedTogetherKeepAPlainColour() {
+    val blue = 0xff2040c0.toInt()
+    val stack = List(20) { i -> strip("t$i", blue, TapePattern.PLAIN, 2f, 60f, 100f + i, 340f, 100f + i) }
+    val bitmap = render(stack)
+    for (y in 104..114) assertEquals("Row $y", blue, bitmap.getPixel(200, y))
+  }
+
   @Test fun gallery() {
     val out = generateSequence(File(System.getProperty("user.dir")!!).absoluteFile) { it.parentFile }
       .firstOrNull { File(it, "settings.gradle").exists() }?.let { File(it, "build/tape-work/renders") } ?: return

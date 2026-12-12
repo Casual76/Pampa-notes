@@ -100,7 +100,12 @@ internal class TapeLook {
       edge.strokeWidth = open * HALO
       canvas.drawPath(shape, edge)
     }
-    edge.color = ColorUtils.blendARGB(outline(base, uncovered = false), outline(base, uncovered = true), r)
+    // A covered strip shows its outline only once it has a body: a hair-thin tape is one colour.
+    val presence = ((stroke.width - THIN) / (FULL_BODY - THIN)).coerceIn(0f, 1f)
+    val covered = outline(base, uncovered = false)
+    val closedEdge = ColorUtils.setAlphaComponent(covered, ((covered ushr 24) * presence).roundToInt())
+    edge.color = ColorUtils.blendARGB(closedEdge, outline(base, uncovered = true), r)
+    if (edge.alpha == 0) return
     edge.strokeWidth = closed + (open - closed) * r
     canvas.drawPath(shape, edge)
   }
@@ -326,6 +331,8 @@ internal class TapeLook {
     const val COVERED_EDGE = .03f
     const val MIN_EDGE = .7f
     const val MAX_EDGE = 2.4f
+    private const val THIN = 6f
+    private const val FULL_BODY = 16f
     private const val UNITS_ACROSS = 3.2f
     private const val MIN_UNIT = 2.5f
     private const val MAX_UNIT = 48f
