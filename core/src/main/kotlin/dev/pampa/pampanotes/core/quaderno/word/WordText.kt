@@ -47,6 +47,7 @@ internal fun Writer.pageText(
   var slice = 0
   var span = 0
   var cursor = 0
+  var paragraphStart = 0
 
   fun draw() {
     background(paper, slices[slice], firstId + slice)
@@ -61,18 +62,24 @@ internal fun Writer.pageText(
     before: Float = 0f,
     after: Int = 0,
   ) {
+    val edge = if (rtl) "right" else "left"
+    val lineSpacing = line?.style?.lineSpacing ?: 100
     write("<w:p><w:pPr>")
     if (newPage) write("<w:pageBreakBefore/>")
+    if (line?.style?.quote == true) {
+      write("""<w:pBdr><w:$edge w:val="single" w:sz="12" w:space="6" w:color="auto"/></w:pBdr>""")
+    }
     if (rtl) write("<w:bidi/>")
-    if (before > 0f || after > 0) {
+    if (before > 0f || after > 0 || lineSpacing != 100) {
       write("<w:spacing")
       if (before > 0f) write(""" w:before="${(before * paper.scale).roundToInt()}"""")
       if (after > 0) write(""" w:after="${(after * paper.scale).roundToInt()}"""")
+      // Auto spacing is measured in 240ths of a line. Single spacing comes from Normal.
+      if (lineSpacing != 100) write(""" w:line="${240 * lineSpacing / 100}" w:lineRule="auto"""")
       write("/>")
     }
     if (line != null) {
       val margin = line.leadingMargin(width.roundToInt())
-      val edge = if (rtl) "right" else "left"
       if (margin > 0) {
         val indent = (margin * paper.scale).roundToInt()
         write("""<w:ind w:$edge="$indent"""")
@@ -113,7 +120,13 @@ internal fun Writer.pageText(
     while (starts.getOrNull(slice + 1)?.offset == cursor) graphicsOnly()
     val start = starts.getOrNull(slice)?.takeIf { it.offset == cursor }
     val nextParagraph = if (end < text.length) text.afterBreak(end) else null
-    val line = paragraphs[cursor]
+    // Only LF starts a new notebook paragraph. Word also starts a paragraph
+    // at a bare CR or U+2029. Inherit styling there without numbering it twice.
+    if (cursor > 0 && text[cursor - 1] == '\n') paragraphStart = cursor
+    val line = paragraphs[paragraphStart]?.let {
+      if (paragraphStart == cursor || it.marker.isEmpty()) it
+      else it.copy(span = it.span.copy(continuation = true))
+    }
     beginParagraph(
       newPage = start != null && slice != 0,
       sectionEnd = !lastSection && nextParagraph == null,
@@ -217,8 +230,9 @@ private fun estimateStarts(
   val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) } }
   val starts = mutableListOf(SliceStart(0))
   val lastGap = gaps.keys.maxOrNull() ?: -1
-  fun availableAt(index: Int) = width - (paragraphs[index]?.leadingMargin(width.roundToInt()) ?: 0)
-  var available = availableAt(0)
+  var paragraph = paragraphs[0]
+  fun availableWidth() = width - (paragraph?.leadingMargin(width.roundToInt()) ?: 0)
+  var available = availableWidth()
   val height = slices.first().height
   val depth = (height - 2 * MARGIN).coerceAtLeast(height / 2)
   var span = 0
@@ -228,12 +242,22 @@ private fun estimateStarts(
   var lineSize = 0f
   var wordStart = 0
   var wordWidth = 0f
+  var wordSize = 0f
 
   // Leave the remaining text free to flow once the last graphic and gap are placed.
   fun needsMoreStarts() = starts.size < slices.size && (starts.lastIndex < lastPicture || lineStart <= lastGap)
 
-  fun finishLine(next: Int) {
-    val lineHeight = (if (lineSize == 0f) FONT_SIZE else lineSize) * 1.25f
+  fun resetWord(next: Int) {
+    wordStart = next
+    wordWidth = 0f
+    wordSize = 0f
+  }
+
+  fun finishLine(next: Int, moveWord: Boolean = false) {
+    // A word carried to the next line takes its tallest run with it.
+    val size = if (moveWord) lineSize else maxOf(lineSize, wordSize)
+    val spacing = (paragraph?.style?.lineSpacing ?: 100) / 100f
+    val lineHeight = (if (size == 0f) FONT_SIZE else size) * 1.25f * spacing
     if (used > 0f && used + lineHeight > depth) {
       val safe = if (boundaries.isBoundary(lineStart)) lineStart else boundaries.preceding(lineStart)
       val previous = starts.last().offset
@@ -248,7 +272,8 @@ private fun estimateStarts(
       } else used = 0f
     }
     used += lineHeight
-    advance = 0f
+    advance = if (moveWord) wordWidth else 0f
+    if (!moveWord) resetWord(next)
     lineSize = 0f
     lineStart = next
   }
@@ -264,8 +289,7 @@ private fun estimateStarts(
       advance = 0f
       lineSize = 0f
       lineStart = i
-      wordStart = i
-      wordWidth = 0f
+      resetWord(i)
       continue
     }
     if (char.endsParagraph() || char == '\u000B' || char == '\u2028') {
@@ -273,10 +297,9 @@ private fun estimateStarts(
       finishLine(i)
       if (char.endsParagraph()) {
         used += gaps[i] ?: 0
-        available = availableAt(i)
+        if (text[i - 1] == '\n') paragraph = paragraphs[i]
+        available = availableWidth()
       }
-      wordStart = i
-      wordWidth = 0f
       continue
     }
     while (span < spans.size && spans[span].end <= i) span++
@@ -291,20 +314,19 @@ private fun estimateStarts(
     }
     if (advance > 0f && advance + width > available && !char.isWhitespace()) {
       if (wordStart > lineStart && wordWidth + width <= available) {
-        finishLine(wordStart)
-        advance = wordWidth
+        finishLine(wordStart, moveWord = true)
       } else {
         finishLine(i)
       }
     }
     advance += width
-    lineSize = maxOf(lineSize, font)
     i += if (char.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() == true) 2 else 1
     if (char.isWhitespace()) {
-      wordStart = i
-      wordWidth = 0f
+      lineSize = maxOf(lineSize, wordSize, font)
+      resetWord(i)
     } else {
       wordWidth += width
+      wordSize = maxOf(wordSize, font)
     }
   }
   if (needsMoreStarts()) finishLine(i)

@@ -1,0 +1,7 @@
+<resources>
+  <string name="qtype_quote">Block quote</string>
+  <string name="qtype_single">Single spacing</string>
+  <string name="qtype_compact">1.15 line spacing</string>
+  <string name="qtype_wide">1.5 line spacing</string>
+  <string name="qtype_double">Double spacing</string>
+</resources>

@@ -126,6 +126,14 @@ private fun ParagraphControls(editor: NotebookTextView, formatting: TextFormatti
         subtitle = if (varied) stringResource(R.string.qtype_mixed) else "")
     }
   }
+  val varied = ParagraphAttribute.QUOTE in mixed
+  FluidListGroup {
+    FluidToggleRow(stringResource(R.string.qtype_quote), style.quote && !varied, { editor.toggleQuote() },
+      subtitle = if (varied) stringResource(R.string.qtype_mixed) else "")
+  }
+  val spacing = style.lineSpacing.takeUnless { ParagraphAttribute.SPACING in mixed }
+  Choices(mapOf(100 to R.string.qtype_single, 115 to R.string.qtype_compact, 150 to R.string.qtype_wide,
+    200 to R.string.qtype_double), spacing, editor::setLineSpacing)
 }
 
 internal fun parseFontSize(value: String): Float? {

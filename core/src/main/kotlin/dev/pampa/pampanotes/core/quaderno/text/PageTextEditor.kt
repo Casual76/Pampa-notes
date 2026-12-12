@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
 import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
@@ -103,6 +104,10 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (figures != page.figures) page = page.copy(figures = figures)
   }
 
+  internal fun updateParagraphs(paragraphs: List<ParagraphSpan>) {
+    if (paragraphs != page.paragraphs) page = page.copy(paragraphs = paragraphs)
+  }
+
   fun toggleBold() = toggle(TextAttribute.BOLD) { copy(bold = it) }
   fun toggleItalic() = toggle(TextAttribute.ITALIC) { copy(italic = it) }
   fun toggleUnderline() = toggle(TextAttribute.UNDERLINE) { copy(underline = it) }
@@ -120,6 +125,16 @@ class PageTextEditor(initial: PageText = PageText()) {
 
   fun setAlignment(alignment: ParagraphAlignment) {
     page = page.formatParagraphs(left, right) { it.copy(alignment = alignment) }
+  }
+
+  fun setLineSpacing(percent: Int) {
+    page = page.formatParagraphs(left, right) { it.copy(lineSpacing = percent) }
+  }
+
+  fun toggleQuote() {
+    val selected = formatting
+    val enabled = ParagraphAttribute.QUOTE in selected.mixedParagraph || !selected.paragraph.quote
+    page = page.formatParagraphs(left, right) { it.copy(quote = enabled) }
   }
 
   fun changeIndent(delta: Int) {

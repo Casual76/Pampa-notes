@@ -18,6 +18,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import androidx.core.graphics.withClip
+import androidx.core.graphics.withSave
+import androidx.core.graphics.withTranslation
 import dev.antigravity.fluidengine.ui.R as EngineR
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
@@ -146,6 +149,8 @@ class NotebookTextView(context: Context) : EditText(context) {
   fun applyPreset(preset: TextPreset) = command { applyPreset(preset) }
   fun toggleScript(script: TextScript) = command { toggleScript(script) }
   fun setAlignment(alignment: ParagraphAlignment) = command { setAlignment(alignment) }
+  fun setLineSpacing(percent: Int) = command { setLineSpacing(percent) }
+  fun toggleQuote() = command(PageTextEditor::toggleQuote)
   fun changeIndent(delta: Int) = command { changeIndent(delta) }
   fun toggleList(list: ParagraphList) = command { toggleList(list) }
   fun toggleChecked() = command(PageTextEditor::toggleChecked)
@@ -163,7 +168,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val offset = selectionEnd
     if (offset !in 0..lines.text.length) return null
     val line = lines.getLineForOffset(offset)
-    val x = totalPaddingLeft + lines.getPrimaryHorizontal(offset).roundToInt() - scrollX
+    val x = totalPaddingLeft + lines.caretHorizontal(offset).roundToInt() - scrollX
     val y = totalPaddingTop - scrollY
     return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.textBottom(line))
   }
@@ -247,13 +252,29 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   override fun onDraw(canvas: Canvas) {
-    if (editor.page.figures.isEmpty()) return super.onDraw(canvas)
-    val saved = canvas.save()
-    try {
-      layout?.clipPhotoSpaces(canvas, totalPaddingTop)
-      super.onDraw(canvas)
-    } finally {
-      canvas.restoreToCount(saved)
+    val lines = layout ?: return super.onDraw(canvas)
+    val styled = editor.page.paragraphs.isNotEmpty()
+    if (!styled && editor.page.figures.isEmpty()) return super.onDraw(canvas)
+    canvas.withSave {
+      if (editor.page.figures.isNotEmpty()) lines.clipPhotoSpaces(canvas, totalPaddingTop)
+      val atEnd = isFocused && isCursorVisible && selectionStart == lines.text.length && selectionEnd == selectionStart
+      val shift = if (styled && atEnd) lines.caretHorizontal(selectionEnd) - lines.getPrimaryHorizontal(selectionEnd) else 0f
+      val clip = canvas.clipBounds
+      val y = totalPaddingTop + lines.getLineTop(lines.lineCount - 1)
+      if (shift == 0f || y >= clip.bottom) {
+        super.onDraw(canvas)
+      } else {
+        // Keep the native blinking caret on the empty list row. No sentinel
+        // character is inserted into the text or exposed to the IME.
+        canvas.withClip(clip.left, clip.top, clip.right, y) { super.onDraw(canvas) }
+        canvas.withClip(clip.left, y, clip.right, clip.bottom) {
+          translate(shift, 0f)
+          super.onDraw(canvas)
+        }
+      }
+      if (styled) canvas.withTranslation(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat()) {
+        lines.drawExtraMargins(canvas)
+      }
     }
   }
 

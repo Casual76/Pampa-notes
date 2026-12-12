@@ -1,0 +1,7 @@
+<resources>
+  <string name="qtype_quote">Citazione</string>
+  <string name="qtype_single">Interlinea singola</string>
+  <string name="qtype_compact">Interlinea 1,15</string>
+  <string name="qtype_wide">Interlinea 1,5</string>
+  <string name="qtype_double">Interlinea doppia</string>
+</resources>

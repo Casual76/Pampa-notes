@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
 
 class PendingTextEdits {
@@ -58,11 +59,21 @@ class PendingTextEdits {
   }
 
   fun commit(editor: PageTextEditor, text: CharSequence, recordedAt: AudioAnchor? = null): Boolean {
-    // Keep the original grouping for validation, styles, timestamps and the cursor.
+    // Keep a batch as one edit for audio and Unicode. Remember the internal
+    // paragraph boundaries it would otherwise replace with the first style.
+    val original = editor.page
+    val retained = linkedMapOf<Int, ParagraphSpan?>()
     val groups = if (edits.size < 2) edits else buildList<Edit> {
+      var delta = 0
       for (edit in edits) {
         val previous = lastOrNull()
+        val before = edit.start - delta
+        delta += edit.delta
         if (previous != null && previous.end == edit.start) {
+          if (original.paragraphs.isNotEmpty() && previous.count > 0 && previous.before > 0 &&
+            text.getOrNull(edit.start - 1) == '\n' && original.value.getOrNull(before - 1) == '\n') {
+            retained[edit.start] = original.paragraphAt(before)?.copy(start = edit.start)
+          }
           this[lastIndex] = Edit(previous.start, previous.before + edit.before, previous.count + edit.count)
         } else add(edit)
       }
@@ -71,13 +82,16 @@ class PendingTextEdits {
       edits.clear()
       return false
     }
-    val original = editor.page
     for (edit in groups) {
       val old = editor.page.value
       val start = if (old.getOrNull(edit.start)?.isLowSurrogate() == true) edit.start - 1 else edit.start
       val end = edit.start + edit.before
       val extra = if (old.getOrNull(end)?.isLowSurrogate() == true) 1 else 0
       editor.replace(start, end + extra, text.substring(start, edit.end + extra), recordedAt)
+    }
+    if (retained.isNotEmpty()) {
+      val paragraphs = editor.page.paragraphs.filterNot { it.start in retained } + retained.values.filterNotNull()
+      editor.updateParagraphs(paragraphs.sortedBy { it.start })
     }
     if (original.figures.isNotEmpty() && groups.size < edits.size) {
       editor.updateFigures(remapFigures(original, text))

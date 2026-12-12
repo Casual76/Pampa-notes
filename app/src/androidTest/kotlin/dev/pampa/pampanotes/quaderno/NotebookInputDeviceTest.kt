@@ -12,6 +12,12 @@ import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.quaderno.text.layoutFigures
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.text.paperLayout
+import dev.pampa.pampanotes.quaderno.text.textBottom
+import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextSpan
+import dev.pampa.pampanotes.core.quaderno.model.TextStyle
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
@@ -296,6 +302,45 @@ class NotebookInputDeviceTest {
       assertEquals(source.anchors, field.pageText.anchors)
       assertEquals(7, field.selectionStart)
       assertEquals(0, field.selectionEnd)
+    }
+  }
+
+  @Test fun changingTheSpacingAroundAFigureKeepsTheSamePrintedAndEditableLines() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val first = "Luce sulle onde del lago ".repeat(5)
+      val source = PageText(first + "\nאור על המים\nFine", spans = listOf(TextSpan(1, 8, TextStyle(fontSize = 44f))),
+        figures = listOf(TextFigure(first.length, 177)))
+      val view = NotebookTextView(context)
+      view.layoutParams = android.view.ViewGroup.LayoutParams(600, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+      assertTrue(view.bind(source, false))
+      view.setSelection(source.value.length, 0)
+      view.toggleQuote()
+      var compactHeight = Int.MAX_VALUE
+      for (spacing in listOf(100, 150, 200, 115, 100)) {
+        view.setLineSpacing(spacing)
+        view.measure(MeasureSpec.makeMeasureSpec(600, MeasureSpec.EXACTLY), 0)
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        val live = requireNotNull(view.layout)
+        val print = view.pageText.paperLayout(context, 600f)
+        if (spacing == 100) {
+          if (compactHeight == Int.MAX_VALUE) compactHeight = live.height
+          assertEquals(compactHeight, live.height)
+        } else assertTrue(live.height > compactHeight)
+        val pictureLine = live.getLineForOffset(first.length)
+        assertTrue(pictureLine >= 2)
+        assertEquals(-1, live.getParagraphDirection(pictureLine + 1))
+        assertEquals(live.lineCount, print.lineCount)
+        for (line in 0 until live.lineCount) {
+          val label = "$spacing% line $line"
+          assertEquals(label, print.getLineStart(line), live.getLineStart(line))
+          assertEquals(label, print.getLineBaseline(line), live.getLineBaseline(line))
+          assertEquals(label, print.getLineBottom(line), live.getLineBottom(line))
+          assertEquals(label, if (line == pictureLine) 177 else 0, live.getLineBottom(line) - live.textBottom(line))
+        }
+      }
+      assertEquals(source.value.length, view.selectionStart)
+      assertEquals(0, view.selectionEnd)
     }
   }
 }

@@ -12,6 +12,7 @@ import dev.antigravity.fluidengine.ui.R as EngineR
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView.Companion.MARGIN
@@ -45,9 +46,16 @@ internal fun NotePage.fitTextPhoto(context: Context, image: PageImage, offset: I
   require(room >= 1f && offset in 0..text.value.length)
   var factor = minOf(1f, room / image.width)
   if (paginated) {
-    val layout = text.paperLayout(context, width)
+    // Measure the real line break to be inserted. Before the LF, an empty
+    // paragraph has only the platform's single-spaced caret line.
+    val next = PageTextEditor(text).apply { replace(offset, offset, "\n") }.page
+    val layout = next.paperLayout(context, width)
     val line = layout.getLineForOffset(offset)
-    val lineHeight = layout.textBottom(line) - layout.getLineTop(line)
+    val last = next.paragraphs.lastOrNull()?.takeIf { it.start == next.value.length }?.style
+    val includeMarker = offset == text.value.length && last != null &&
+      (last.quote || last.list != ParagraphList.NONE)
+    val bottom = if (includeMarker) layout.height else layout.textBottom(line)
+    val lineHeight = bottom - layout.getLineTop(line)
     // Include the line, the photo padding, and room for the first line's font padding.
     val available = height.toInt() - 2 * MARGIN - 24 - lineHeight - 8
     require(available > 0) { "Spazio insufficiente per la foto" }

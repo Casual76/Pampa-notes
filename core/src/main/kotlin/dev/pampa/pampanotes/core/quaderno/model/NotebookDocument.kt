@@ -73,10 +73,13 @@ data class ParagraphStyle(
   @EncodeDefault(EncodeDefault.Mode.NEVER) val indent: Int = 0,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val list: ParagraphList = ParagraphList.NONE,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val checked: Boolean = false,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val lineSpacing: Int = 100,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val quote: Boolean = false,
 ) {
   init {
     require(indent in 0..MAX_INDENT)
     require(!checked || list == ParagraphList.CHECKLIST)
+    require(lineSpacing == 100 || lineSpacing == 115 || lineSpacing == 150 || lineSpacing == 200)
   }
 
   companion object {

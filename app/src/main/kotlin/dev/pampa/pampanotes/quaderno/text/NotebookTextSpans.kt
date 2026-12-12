@@ -3,10 +3,12 @@ package dev.pampa.pampanotes.quaderno.text
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.text.Layout
 import android.text.NoCopySpan
 import android.text.Spannable
 import android.text.Spanned
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.AlignmentSpan
 import android.text.style.LeadingMarginSpan
@@ -50,15 +52,17 @@ internal class RunSpan(val style: TextStyle, private val boldFace: Typeface, var
   }
 }
 
-private class ParagraphDecoration(line: RenderedParagraph, private val margin: Int, private val reversed: Boolean) :
+private open class ParagraphDecoration(line: RenderedParagraph, private val margin: Int, private val reversed: Boolean) :
   LeadingMarginSpan, AlignmentSpan, UpdateLayout, NoCopySpan {
   private val style = line.style
   private val marker = line.marker
-  private val slot = minOf(margin, line.markerWidth())
-  private var markerPaint: Paint? = null
+  private val markerWidth = line.markerWidth()
+  // Under the 40% cap leave a strip for the quote outside the marker hit area.
+  private val slot = line.markerSlot(margin)
+  private var marginPaint: Paint? = null
 
   fun matches(line: RenderedParagraph, indent: Int, opposite: Boolean) =
-    reversed == opposite && margin == indent && style == line.style && marker == line.marker && slot == minOf(indent, line.markerWidth())
+    reversed == opposite && margin == indent && style == line.style && marker == line.marker && markerWidth == line.markerWidth()
 
   override fun getAlignment() = when (style.alignment) {
     ParagraphAlignment.START -> if (reversed) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
@@ -72,12 +76,25 @@ private class ParagraphDecoration(line: RenderedParagraph, private val margin: I
     canvas: Canvas, paint: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int,
     text: CharSequence, start: Int, end: Int, first: Boolean, layout: Layout,
   ) {
-    if (!first || marker.isEmpty() || slot <= 0 || start != (text as? Spanned)?.getSpanStart(this)) return
+    val from = (text as? Spanned)?.getSpanStart(this) ?: return
+    if (start < from) return
+    val drawMarker = first && start == from && marker.isNotEmpty() && slot > 0
+    if ((!style.quote || reversed) && !drawMarker) return
+    val ink = marginPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).also { marginPaint = it }
+    val textBottom = layout.textBottom(layout.getLineForOffset(start))
+    if (style.quote && !reversed) {
+      val space = margin - slot
+      val center = x + dir * (space - minOf(32, space) / 2f)
+      val half = minOf(1.5f, space / 2f)
+      ink.color = paint.color
+      ink.alpha = ink.alpha * 2 / 5
+      canvas.drawRect(center - half, top.toFloat(), center + half, textBottom.toFloat(), ink)
+    }
+    if (!drawMarker) return
     val center = layout.getPrimaryHorizontal(start) - dir * slot / 2f
-    val ink = markerPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).also { markerPaint = it }
     ink.color = paint.color
     ink.typeface = paint.typeface
-    ink.textSize = minOf(BODY_SIZE, (layout.textBottom(layout.getLineForOffset(start)) - top).toFloat())
+    ink.textSize = minOf(BODY_SIZE, (textBottom - top).toFloat())
     ink.textAlign = Paint.Align.CENTER
     val width = ink.measureText(marker)
     if (width > slot * .9f) ink.textSize *= slot * .9f / width
@@ -91,11 +108,86 @@ private class ParagraphDecoration(line: RenderedParagraph, private val margin: I
   }
 }
 
+private class SpacedParagraph(line: RenderedParagraph, margin: Int, reversed: Boolean) :
+  ParagraphDecoration(line, margin, reversed), LineHeightSpan.WithDensity by LineSpacing(line.style.lineSpacing)
+
+private open class LineSpacing(private val percent: Int) : LineHeightSpan.WithDensity {
+  private var previousStart = 0
+  private var previousEnd = -1
+  private var previousExtra = 0
+  private var previousDescent = 0
+
+  override fun chooseHeight(
+    text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt, paint: TextPaint,
+  ) {
+    // When a run wraps, StaticLayout can seed the next line with the entire
+    // preceding line's modified metrics, including bigger runs that ended there.
+    if (start == previousEnd && text is Spanned &&
+      (percent != 100 || text.getSpans(start, end, SpacedParagraph::class.java).isEmpty())) {
+      if (Build.VERSION.SDK_INT >= 33 || text.nextSpanTransition(previousStart, end, RunSpan::class.java) < end) {
+        text.restoreMetrics(start, end, paint, fm)
+      } else if (fm.descent == previousDescent) {
+        // Older Paint has no range metrics. Keep Android's fallback for a single run.
+        fm.descent -= previousExtra
+        fm.bottom -= previousExtra
+      }
+    }
+    val descent = fm.descent
+    chooseHeight(text, start, end, spanstartv, v, fm)
+    previousExtra = fm.descent - descent
+    previousStart = start
+    previousEnd = end
+    previousDescent = fm.descent
+  }
+
+  override fun chooseHeight(
+    text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt,
+  ) {
+    val extra = ((fm.descent - fm.ascent) * (percent - 100) + 50) / 100
+    fm.descent += extra
+    fm.bottom += extra
+  }
+}
+
+private fun Spanned.restoreMetrics(start: Int, end: Int, paint: TextPaint, fm: Paint.FontMetricsInt) {
+  val raw = Paint.FontMetricsInt()
+  val ink = TextPaint()
+  fm.top = 0
+  fm.ascent = 0
+  fm.descent = 0
+  fm.bottom = 0
+  var offset = start
+  while (offset < end) {
+    val limit = nextSpanTransition(offset, end, RunSpan::class.java)
+    ink.set(paint)
+    getSpans(offset, limit, RunSpan::class.java).firstOrNull()?.updateMeasureState(ink)
+    ink.getFontMetricsInt(raw)
+    val above = minOf(0, ink.baselineShift)
+    val below = maxOf(0, ink.baselineShift)
+    fm.top = minOf(fm.top, raw.top + above)
+    fm.ascent = minOf(fm.ascent, raw.ascent + above)
+    fm.descent = maxOf(fm.descent, raw.descent + below)
+    fm.bottom = maxOf(fm.bottom, raw.bottom + below)
+    if (Build.VERSION.SDK_INT >= 33) {
+      // StaticLayout expands the shifted font box if fallback glyphs need more room.
+      val length = limit - offset
+      val rtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(this, offset, length)
+      ink.getFontMetricsInt(this, offset, length, offset, length, rtl, raw)
+      fm.ascent = minOf(fm.ascent, raw.ascent)
+      fm.descent = maxOf(fm.descent, raw.descent)
+      fm.top = minOf(fm.top, fm.ascent)
+      fm.bottom = maxOf(fm.bottom, fm.descent)
+    }
+    offset = limit
+  }
+}
+
 internal fun Spanned.checkboxAt(layout: Layout, x: Float, y: Int): Int? {
   if (y !in 0 until layout.height) return null
   val line = layout.getLineForVertical(y)
   if (y >= layout.textBottom(line)) return null
   val start = layout.getLineStart(line)
+  if (start == length && layout.lastMargin()?.checkbox(layout, line, x) == true) return start
   return start.takeIf {
     getSpans(start, start, ParagraphDecoration::class.java).any { span ->
       getSpanStart(span) == start && span.isCheckboxAt(layout, start, x)
@@ -103,7 +195,9 @@ internal fun Spanned.checkboxAt(layout: Layout, x: Float, y: Int): Int? {
   }
 }
 
-private class PhotoSpace(val height: Int) : LineHeightSpan, UpdateLayout, NoCopySpan {
+// Even at 100%, the presence of a LineHeightSpan can carry metrics over a wrap.
+// If a SpacedParagraph already handled the text, this span only adds the photo.
+private class PhotoSpace(val height: Int) : LineSpacing(100), UpdateLayout, NoCopySpan {
   override fun chooseHeight(
     text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt,
   ) {
@@ -160,14 +254,19 @@ internal fun Spannable.applyPageSpans(editor: PageTextEditor, width: Int, bold: 
 
 private fun Spannable.applyFigures(figures: List<TextFigure>) {
   val existing = indexSpans<PhotoSpace>()
-  for (figure in figures) {
-    val start = figure.offset
+  fun reserve(start: Int, height: Int) {
     val old = existing.remove(start)
     if (old != null) {
-      if (getSpanEnd(old) == start + 1 && old.height == figure.height) continue
+      if (getSpanEnd(old) == start + 1 && old.height == height) return
       removeSpan(old)
     }
-    setSpan(PhotoSpace(figure.height), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    setSpan(PhotoSpace(height), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+  }
+  for (figure in figures) reserve(figure.offset, figure.height)
+  // API 26–27 also need the LF padding correction without a photo, including
+  // when spacing is reset to single and there is no longer a paragraph span.
+  if (Build.VERSION.SDK_INT < 28 && lastOrNull() == '\n' && figures.lastOrNull()?.offset != lastIndex) {
+    reserve(lastIndex, 0)
   }
   existing.values.forEach { removeSpan(it) }
 }
@@ -187,16 +286,29 @@ private fun Spannable.applyRuns(runs: List<TextSpan>, bold: Typeface, dark: Bool
 
 internal fun Spannable.applyParagraphs(page: PageText, width: Int) {
   val existing = indexSpans<ParagraphDecoration>()
+  getSpans(0, length, ExtraMargin::class.java).forEach { removeSpan(it) }
   for (line in page.paragraphsForLayout()) {
+    if (line.start == line.end && line.start > 0) {
+      setExtraMargin(line, width, empty = true)
+      continue
+    }
     val old = existing.remove(line.start)
     val margin = line.leadingMargin(width)
     val opposite = line.span.rtl?.let { it != page.value.isRtlParagraph(line.start, line.end) } == true
-    val flags = if (line.start == line.end) Spanned.SPAN_INCLUSIVE_INCLUSIVE else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+    if (opposite && line.style.quote) setExtraMargin(line, width, empty = false)
+    val spaced = line.style.lineSpacing != 100 && line.start < line.end
+    // Spacing must run before PhotoSpace, even if an existing photo outlives a style change.
+    val flags = when {
+      line.start == line.end -> Spanned.SPAN_INCLUSIVE_INCLUSIVE
+      spaced -> Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or (1 shl Spanned.SPAN_PRIORITY_SHIFT)
+      else -> Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+    }
     if (old != null) {
       if (getSpanEnd(old) == line.end && getSpanFlags(old) == flags && old.matches(line, margin, opposite)) continue
       removeSpan(old)
     }
-    setSpan(ParagraphDecoration(line, margin, opposite), line.start, line.end, flags)
+    val span = if (spaced) SpacedParagraph(line, margin, opposite) else ParagraphDecoration(line, margin, opposite)
+    setSpan(span, line.start, line.end, flags)
   }
   existing.values.forEach { removeSpan(it) }
 }

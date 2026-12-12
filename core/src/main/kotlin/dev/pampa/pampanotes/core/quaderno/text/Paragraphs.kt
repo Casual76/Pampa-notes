@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
 enum class ParagraphAttribute(val read: (ParagraphStyle) -> Any) {
   ALIGNMENT(ParagraphStyle::alignment), INDENT(ParagraphStyle::indent),
   LIST(ParagraphStyle::list), CHECKED(ParagraphStyle::checked),
+  SPACING(ParagraphStyle::lineSpacing), QUOTE(ParagraphStyle::quote),
 }
 
 private val plain = ParagraphStyle()
@@ -104,7 +105,8 @@ data class RenderedParagraph(val span: ParagraphSpan, val end: Int, val number: 
     else -> INDENT
   }
 
-  fun leadingMargin(width: Int): Int = minOf((width * .4f).roundToInt(), INDENT * style.indent + markerWidth())
+  fun leadingMargin(width: Int): Int =
+    minOf((width * .4f).roundToInt(), INDENT * style.indent + markerWidth() + if (style.quote) 32 else 0)
 }
 
 fun PageText.paragraphsForLayout(): List<RenderedParagraph> {
