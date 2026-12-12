@@ -17,7 +17,15 @@ La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di svilup
 
 ## Impostazioni provvisorie
 
-La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto intero. Il lazo libero include anche gli elementi che attraversano il bordo. Queste opzioni si possono cambiare. Il PDF importato diventa una nota a pagine e la foto incollata resta al centro della zona visibile, indipendente dal testo. Il riascolto parte dall'inizio del passaggio collegato, senza anticipo. Le [scelte ancora aperte](DECISIONI.md#scelte-di-prodotto-ancora-aperte) restano modificabili dopo la prova.
+La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto intero. Il lazo libero include anche gli elementi che attraversano il bordo. Queste opzioni si possono cambiare.
+
+## Novità nelle pagine e nella biblioteca
+
+- In Home seleziona un mese per gestire le note in gruppo. **Altro → Recenti** attraversa le cartelle. Alla riapertura di una nota si ritrovano pagina, posizione e zoom. La memoria di lettura locale conserva fino a 48 posizioni.
+- Dall'elenco pagine scegli **Duplica questa pagina**. Seleziona un gruppo di tratti o foto col lazo per copiarlo o spostarlo su un'altra pagina. La destinazione si sceglie esplicitamente. La copia non riceve i tempi del gesto originale. Il comando Annulla comprende entrambi i fogli.
+- Da **Opzioni della nota → Nuova nota da PDF** scegli il file. La nuova nota nasce nella stessa cartella. Se intanto registri o hai continuato a scrivere, rimani sul foglio corrente.
+- Apri **Trova nel testo** e scegli **PDF**. Con **Mostra sul foglio** puoi raggiungere una corrispondenza. Il testo del PDF è consultabile, senza sostituzione. Usa **Consulta questa pagina PDF** per selezionarlo, copiarlo, sfogliare l'indice e seguire i rimandi interni disponibili. Un PDF composto solo da scansioni può non avere testo selezionabile. Un PN ripulito conserva lo sfondo rasterizzato e le annotazioni, senza il testo nascosto del PDF originale.
+- Toccando un tratto o una parola collegati alla voce ascolti anche i due secondi precedenti, entro i limiti della stessa parte. Nel pannello **Registrazioni** regola l'anticipo tra zero e dieci secondi. I segnalibri espliciti mantengono il proprio punto di partenza.
 
 ## Importazione
 
@@ -74,9 +82,9 @@ python3 -I engine/tools/allineamento-16kb.py app/build/outputs/apk/quaderno/app-
 
 Per una cartella diversa da quella definita da `ANDROID_HOME` si può passare `--build-tools` seguito dal percorso della versione installata. Il controllo si riferisce alla variante offline attuale. Se verrà aggiunto un canale di rete, le aspettative sui permessi andranno riviste insieme al protocollo.
 
-Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `a39de1e`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
+Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `0b29259`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
 
 | File | SHA-256 |
 |---|---|
-| `app-quaderno.apk` | `e79881137fa527546fc07f73a7a9efa5e30f7a0dc77e46f686c1e25f77815c05` |
-| `app-quaderno-androidTest.apk` | `9b3f8abf92c29485a8cdebcbab412dd21c6975411a33020d88a747a50ec583ad` |
+| `app-quaderno.apk` | `4e5dd17ea62195777397962192272b802c712f77af5baf70fbf524d6bbb9169e` |
+| `app-quaderno-androidTest.apk` | `4678c9bb4783d343d878e2922a3d54110d964867174018cb74a6a54f77cfc492` |

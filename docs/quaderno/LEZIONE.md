@@ -19,7 +19,7 @@
 | Scrittura | Quando è stato creato un tratto o confermato un intervallo di testo durante quella parte | «Riascolta da qui» e «Segui sul foglio» |
 | Trascrizione | Quando il parlato è stato riconosciuto, con attendibilità e fonte proprie | Evidenziazione della parola, ricerca, riferimenti di Aria |
 
-**Esempio:** alle 12:04 della traccia scrivo una formula detta alle 11:58. Il segno sa che è stato scritto a 12:04; la trascrizione può portare a 11:58. Un breve anticipo di ascolto configurabile è una comodità del lettore, non un'alterazione dei dati.
+**Anticipo deciso il 12 dicembre.** Se scrivo una formula al minuto 12:04, il tocco sul tratto avvia la riproduzione a 12:02. Se ho scritto al primo secondo, la voce parte da zero. L'anticipo si regola nel pannello Registrazioni. Il segnalibro esplicito, il tempo originale e l'eventuale collegamento con una frase pronunciata a 11:58 rimangono indipendenti.
 
 ### Contratto di riproduzione
 

@@ -2,7 +2,7 @@
 
 [Piano](../../PIANO-QUADERNO.md) · [Stato](STATO.md)
 
-**Registro delle scelte dell'11 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno. Il [registro di lavoro](STATO.md) documenta anche le scelte provvisorie della variante di prova.
+**Registro delle scelte dell'11 e 12 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno. Il [registro di lavoro](STATO.md) documenta anche le scelte provvisorie della variante di prova.
 
 ## Decisioni di Alessio
 
@@ -40,6 +40,9 @@
 | D30 | Con PC e locale abilitati il PC ha precedenza. Se manca, eseguire in locale quando consentito. Dopo la prima trascrizione locale rifarla comunque una volta col modello migliore al ritorno del PC. | Q7 · T23, T25 |
 | D31 | Automatismo di serie per le nuove registrazioni fatte in Notes, non per i file importati. All'import interruttore «Trascrivi tutto in automatico»; «Trascrivi tutto» facile anche in seguito. | Q6–Q7 · T19, T23, T25 |
 | D32 | Q1a, direzione provvisoria **1 + 3**: foglio con barra inferiore e ruota, pannello richiamabile quando serve. Accantonata la 2 con i preferiti fissi di lato. Per ora niente altre prove grafiche. | Q1a · T02, T16, T17 |
+| D33 | Dal foglio continuo un PDF crea sempre una nuova nota a pagine nella stessa cartella. Il foglio di partenza rimane continuo. | Q5 · T01, T06, T17 |
+| D34 | Una foto incollata mentre si scrive a tastiera segue il testo. Un comando consente di fissarla al foglio. La grafia resta alle sue coordinate. | Q5, Q8 · T01, T04, T05, T06, T14 |
+| D35 | Al tocco di una parola o di un tratto il riascolto parte due secondi prima. L'anticipo è regolabile. I riferimenti memorizzati non cambiano. | Q7 · T08 |
 
 ## Scelte affidate al progetto
 
@@ -48,16 +51,15 @@
 
 ## Scelte di prodotto ancora aperte
 
-Non serve rispondere a tutto insieme. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24. Per U02 la direzione è fissata in D32; resta da valutare l'uso mancino, non da ripetere la scelta tra le tavole.
+Non serve rispondere a tutto insieme. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24. D33–D34 risolvono U08 e D35 fissa l'anticipo di U10. Per U02 la direzione è fissata in D32, resta da valutare l'uso mancino, non da ripetere la scelta tra le tavole.
 
 | Quando | Domanda per Alessio | Proposta da valutare, non approvata |
 |---|---|---|
 | Alla prima prova di penna | U02 · Ti serve un assetto mancino? | Verificare che ruota e pannello lascino libera la punta con entrambe le mani. |
 | Alla prima prova di penna | U05 · Quali preferiti vuoi al primo accesso? Il nastro copri/mostra e il righello sono strumenti quotidiani? | Stilografica nera, rossa e blu; evidenziatori; salvare rapidamente una combinazione propria. |
 | Alla prima prova di penna | U06 · Copertura parziale del lazo: prendi anche ciò che attraversa il contorno o solo ciò che è racchiuso? Cosa fa il primo passaggio della gomma? | Due modalità; partire con lazo libero su penna e gomma a tratto, impostazioni separabili dal tasto. |
-| Prima delle pagine | U08 · Come inserire un PDF in un foglio già lungo? E dove va una foto incollata mentre scrivi? | Sezione a pagine in quel punto oppure nuova nota. Foto al cursore se si digita, fissa se posata col comando penna. |
 | Prima del collaudo Samsung | U09 · Riesci a fornire pochi confronti di resa mirati, senza dover esportare di nuovo tutte le note? | Iniziare dai riferimenti mancanti indicati nel [registro](CAMPIONI.md). In alternativa usare piccoli documenti di prova vuoti di dati personali. |
-| Prima della voce | U10 · Quanto indietro deve partire l'audio rispetto al tocco? Durante il ripasso vuoi vedere la scrittura corrente illuminata o vederla comparire? | Breve anticipo regolabile e modalità «Segui» disattivabile. Niente riproduzione automatica delle parti cancellate. |
+| Alla prova della voce | U10 · Durante il ripasso vuoi vedere la scrittura corrente illuminata o vederla comparire? | «Segui» illumina il passaggio corrente ed è disattivabile. |
 | Dopo la consegna di base | U13 · Oltre a PN, PDF, Word e agli attuali strumenti Markdown, ti servono immagine, solo testo o presentazione? | Non blocca questo progetto; valutare in seguito la condivisione di una zona come immagine. |
 | Prima della sync | U14 · Su rete a consumo con Tailscale, scaricare tutto in automatico, solo gli elementi aperti o aspettare il Wi-Fi? | Elementi aperti su richiesta; in automatico il resto solo su rete non a consumo. |
 | Prima del backup | U15 · Quanto vuoi tenere le versioni sul PC? Ha senso «Disponibile offline» per una materia intera? | Copia corrente e storia limitata con spazio visibile; fissare nota o materia, senza svuotamenti automatici. |
