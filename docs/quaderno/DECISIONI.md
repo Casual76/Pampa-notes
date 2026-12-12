@@ -62,6 +62,7 @@
 | D52 | Il cestino si svuota da solo dopo 30 giorni, come in Samsung Notes, e si può svuotare a mano. | N3 |
 | D53 | La scrittura a mano non si cerca: nessun indice della grafia, come per la conversione in testo (D06). | N5 |
 | D54 | Ogni nota si può bloccare con l'impronta (o il PIN): anteprima nascosta in biblioteca, ricerca, miniature e Aria. Va definito prima della ricerca di N5 e tenuto conto in sincronizzazione. | N3, N5, Q9, Q10 |
+| D55 | **Navigazione: proposta A** ([le tre proposte](NAVIGAZIONE.md)). Cassetto ☰ e biblioteca come Samsung Notes; sul tablet in orizzontale il cassetto diventa una barra laterale fissa; la nota sempre a tutto schermo (D50). La **pillola in basso serve solo a passare fra Documenti, Fogli e Presentazioni**. Dentro una cartella le note sono **in ordine di creazione**; una sezione **«Tutte le note»** le ordina per **ultima apertura**. Le recenti (⇄ dalla nota) sono una piccola aggiunta, non una parte portante. | N3, N4 |
 
 ## Scelte affidate al progetto
 
