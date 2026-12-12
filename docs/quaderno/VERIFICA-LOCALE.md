@@ -32,7 +32,15 @@ La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto
 
 Con più file il selettore prepara un gruppo temporaneo. Il riepilogo distingue numero di file, numero di note, conversioni da controllare e file esclusi. La conferma rende disponibili insieme le copie approvate. Annulla scarta il gruppo temporaneo. Una nota già esistente non viene sostituita. Un PN o un'immagine singoli possono essere aperti direttamente come copia. Le conversioni Samsung e dei formati precedenti richiedono una verifica.
 
-Se selezioni di nuovo esattamente lo stesso file Samsung, controlla anche il cestino. La nota già importata rimane com'è, comprese le modifiche locali. Per ottenerne una seconda usa **Duplica**. Se una parte della biblioteca è illeggibile e la verifica non è possibile, il file si può selezionare singolarmente e confermare con **Crea comunque una copia**. Due esportazioni Samsung diverse della stessa nota si trattano per ora come due file distinti.
+Se selezioni di nuovo esattamente lo stesso file Samsung, controlla anche il cestino. La nota già importata rimane com'è, comprese le modifiche locali. Per ottenerne una seconda usa **Duplica**. Se una parte della biblioteca è illeggibile e la verifica non è possibile, il file si può selezionare singolarmente e confermare con **Crea comunque una copia**. Per una nuova esportazione Samsung resta disponibile anche l'importazione come nota distinta.
+
+### Confrontare due esportazioni Samsung
+
+1. Apri la cartella della nota precedente. Da **Importa** scegli solo il nuovo file Samsung. Tocca **Confronta con una nota**, poi indica la copia che avevi già importato.
+2. Verifica le modifiche rilevate nel nuovo file e quelle fatte in Pampa. I numeri delle pagine partono da uno. Se, per esempio, hai disegnato in Pampa e poi hai cambiato il testo in Samsung, puoi ritrovare entrambe le modifiche.
+3. Quando la combinazione è possibile, **Crea copia aggiornata** crea una seconda nota nella stessa cartella. La precedente resta intatta. Questa operazione non ordina la trascrizione delle registrazioni. Per abbandonare il confronto e tornare alla scelta iniziale usa **Indietro**.
+
+La prova richiede la [stessa sequenza di pagine](CAMPIONI.md#confrontare-una-nuova-esportazione), la fonte privata disponibile e modifiche compatibili. Se non è possibile unire le versioni, conserva le note separate. Prima di scegliere la copia da usare controlla anche la posizione della grafia rispetto alle righe e alle figure.
 
 Per una verifica reale della fedeltà Samsung servono i [riferimenti mancanti](CAMPIONI.md). In particolare, non affidarsi alla conversione di S18 come unica copia delle cinque figure. Il PN di «Salva come» elimina la fonte Samsung privata. L'app non ricostruisce da una copia ripulita le parti che non sono state esportate.
 

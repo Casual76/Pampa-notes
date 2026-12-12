@@ -4,6 +4,14 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Due esportazioni Samsung della stessa nota
+
+**Q6, `16f510d` e `bb97023`.** Il 12 dicembre è stato collegato il [confronto della nuova esportazione](CAMPIONI.md#confrontare-una-nuova-esportazione) all'importazione singola. La [prova guidata](VERIFICA-LOCALE.md#confrontare-due-esportazioni-samsung) usa una copia nuova e conserva le versioni di partenza. Si può rinunciare al confronto e tornare alla normale importazione. Non ci sono aggiornamenti automatici delle note esistenti.
+
+La revisione ha individuato due rischi di perdita di fedeltà. Uno stesso oggetto spostato su due pagine diverse poteva comparire due volte. Un'immagine trasferita nel testo poteva sparire senza bloccare la combinazione. La nuova verifica segnala entrambi i conflitti. Le prove controllano anche la rimappatura dei collegamenti fra parole, tratti, immagini e voce, i limiti di memoria, il cambio di cartella o di permessi e lo scorrimento nel pannello iniziale.
+
+Gradle ha superato 661 test del nucleo di Quaderno e 59 dell'app senza esclusioni. Sui 21 archivi si è verificata la distinzione di tutti i 71 identificativi. I confronti fra revisioni sono stati effettuati solo su esportazioni sintetiche. Restano aperti il confronto fra versioni reali, i cinque ritagli S18 e la calibrazione S01.
+
 ## Risultati delle trascrizioni e ripresa
 
 **Q7, `72a720f`.** Il 12 dicembre il [percorso locale](PN-V2.md#ripresa-di-una-risposta-locale-o-del-pc) ha superato 629 prove core di Quaderno, comprese le prove di carico e sugli archivi autorizzati. Nelle [prove di ripresa](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/ResultRecoveryTest.kt) il risultato già pubblicato compare una sola volta dopo un'interruzione simulata. Una versione corretta a mano rimane corrente anche dopo la risposta del PC simulato. Una richiesta per una nota aperta rimanda la pubblicazione, così il lavoro dell'editor non viene sostituito.
@@ -80,7 +88,7 @@ I [riscontri per T01–T25](PROVE.md#risultati-parziali-della-prima-integrazione
 | Q3 | Percorso offline esercitato | Libreria, foglio, testo, grafia, foto, modifica, chiusura, riapertura, copie e gruppi. Manca la prova d'uso quotidiano su hardware reale |
 | Q4 | Strumenti collegati | Dock e ruota, filtri, lazo, geometria, laser e tema. Restano comportamento della S Pen reale e misure di latenza |
 | Q5 | In sviluppo | Testo dal margine, stili di paragrafo, elenchi, ricerca e sostituzione, carta, copertine, foto, pagine e PDF. Resta il confronto di impaginazione su dispositivi fisici |
-| Q6 | Lettura e conversione parziale | [Campioni](CAMPIONI.md). Riconosciuta la stessa fonte anche dopo modifiche locali. Mancano almeno cinque ritagli S18, calibrazione S01, confronto dell'intera resa e riconciliazione fra versioni diverse |
+| Q6 | Lettura e conversione parziale | [Campioni](CAMPIONI.md). Riconosciuta la stessa fonte anche dopo modifiche locali. Confronto fra versioni su dati sintetici. Mancano almeno cinque ritagli S18, calibrazione S01, raffronto visivo e due versioni reali della stessa nota |
 | Q7 | Cattura e lettore locali integrati | Tempi, segnalibri, bozze, pause, velocità e registro durevole delle richieste con autorizzazioni di prova. Restano microfono e interruzioni su hardware, associazione, motori e notifiche |
 | Q8 | Esportatori collegati | PN, PDF, DOCX, anteprima di stampa Android. Sfondi PDF e porzioni di grafia molto dense possono diventare immagini nella resa. Restano verifiche Microsoft Word, provider esterni e stampanti fisiche |
 | Q9 | Verifica tra emulatori | Base cifrata durevole, fusione a tre vie, trasferimento per blocchi e [recupero da PC simulato](SYNC.md#8-recupero-da-una-sola-copia-simulata). Mancano rete fra Android, gestione delle chiavi Account, server Notes e companion reali |
