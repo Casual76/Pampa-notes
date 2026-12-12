@@ -1,10 +1,9 @@
 package dev.pampa.pampanotes.core.quaderno.samsung
 
+import java.io.DataInputStream
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.zip.ZipFile
-import javax.imageio.ImageIO
-import javax.imageio.stream.MemoryCacheImageInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -15,17 +14,26 @@ import org.junit.Test
  * Nessun nome, testo, impronta, data o eccezione proveniente dall'archivio nei risultati.
  */
 class SdocxSamplesTest {
-  /** Read just the original JPEG header with the JVM's own reader, never its pixels. */
-  private fun geometry(zip: ZipFile, media: SamsungMedia): Pair<Int, Int> =
-    zip.getInputStream(zip.getEntry(media.entryName)).use { stream ->
-      MemoryCacheImageInputStream(stream).use { input ->
-        val codec = ImageIO.getImageReadersByFormatName("JPEG").next()
-        try {
-          codec.setInput(input, true, true)
-          codec.getWidth(0) to codec.getHeight(0)
-        } finally { codec.dispose() }
+  /** Cross-check the JPEG SOF against the SPI header without decoding pixels or relying on desktop APIs. */
+  private fun geometry(zip: ZipFile, media: SamsungMedia): Pair<Int, Int> {
+    DataInputStream(zip.getInputStream(zip.getEntry(media.entryName)).buffered()).use { input ->
+      check(input.readUnsignedShort() == 0xffd8)
+      repeat(256) {
+        check(input.readUnsignedByte() == 0xff)
+        val tag = input.readUnsignedByte()
+        val length = input.readUnsignedShort() - 2
+        check(length >= 0 && tag != 0xda && tag != 0xd9)
+        if (tag in 0xc0..0xc2) {
+          check(length >= 6)
+          input.readUnsignedByte()
+          val height = input.readUnsignedShort()
+          return input.readUnsignedShort() to height
+        }
+        check(input.skipBytes(length) == length)
       }
     }
+    error("No JPEG frame header")
+  }
 
   @Test fun structuralCountsOnly() {
     val directory = System.getenv("PAMPA_SDOCX_SAMPLES")

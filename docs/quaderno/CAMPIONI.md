@@ -119,7 +119,7 @@ La [specifica esplorativa di Dietrich](https://github.com/Downhillghost/Dietrich
 
 La lunghezza complessiva all'offset 24 è un intero little endian. Dal byte 28 si susseguono quattro record `AA02` numerati da 0 a 3. In ogni record i quattro byte dopo il marcatore, letti in ordine big endian, misurano il record completo. I 148 record coprono esattamente i rispettivi contenitori. L'analisi si limita ai campi numerici e conserva il controllo sui byte originali anche nei profili sconosciuti.
 
-La [prova sui campioni](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/samsung/SdocxSamplesTest.kt) legge con il lettore JPEG della JVM le dimensioni delle quattro sorgenti collegate e verifica la corrispondenza per tutte e cinque le occorrenze. Manca una miniatura di pagina separata utilizzabile come riferimento. Restano aperte la maschera dei pixel e la posizione della terza figura nel testo. Fino al confronto con Samsung, l'import mantiene l'avviso e la fonte privata.
+La [prova sui campioni](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/samsung/SdocxSamplesTest.kt) legge le dimensioni dai segmenti SOF delle quattro sorgenti JPEG collegate e verifica la corrispondenza per tutte e cinque le occorrenze. Manca una miniatura di pagina separata utilizzabile come riferimento. Restano aperte la maschera dei pixel e la posizione della terza figura nel testo. Fino al confronto con Samsung, l'import mantiene l'avviso e la fonte privata.
 
 ### Prova del lotto in memoria limitata
 
