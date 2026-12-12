@@ -47,14 +47,9 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     var pointCount = 0
     for (stroke in page.strokes) {
       val first = strokes.size
-      var fingerprint = 0
       val enabled = stroke.brush.matchesEraser(highlighterOnly, tapeOnly)
-      val touched = enabled && cut(stroke) { from, to ->
-        if (strokes.size >= NotebookDocument.MAX_STROKES) return page
-        if (strokes.size == first + 1) fingerprint = stroke.points.hashCode()
-        val id = if (first == strokes.size) stroke.id else fragmentId(stroke, fingerprint, from)
-        strokes.add(stroke.fragment(id, from, to))
-      }
+      val touched = enabled && pieces(stroke, strokes, ::fragmentId)
+      if (strokes.size > NotebookDocument.MAX_STROKES) return page
       when {
         !touched -> strokes.add(stroke)
         strokes.size == first + 1 && strokes[first] == stroke -> strokes[first] = stroke
@@ -65,6 +60,21 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     }
     if (!changed) return page
     return page.copy(strokes = if (parents.isEmpty()) strokes else ErasedStrokes(strokes, parents))
+  }
+
+  /**
+   * Adds to [into] what remains of one stroke and returns whether the gesture touched it. The first piece keeps the
+   * stroke's id, the others get [fragmentId] (stroke, fingerprint of its points, start of the piece). Shared by the
+   * whole-gesture [erase] and by the live eraser, so both cut and name pieces the same way.
+   */
+  fun pieces(stroke: PenStroke, into: MutableList<PenStroke>, fragmentId: (PenStroke, Int, Double) -> String): Boolean {
+    val first = into.size
+    var fingerprint = 0
+    return cut(stroke) { from, to ->
+      if (into.size == first + 1) fingerprint = stroke.points.hashCode()
+      val id = if (first == into.size) stroke.id else fragmentId(stroke, fingerprint, from)
+      into.add(stroke.fragment(id, from, to))
+    }
   }
 
   private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
