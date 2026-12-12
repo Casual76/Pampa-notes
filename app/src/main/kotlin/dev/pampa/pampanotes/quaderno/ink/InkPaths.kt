@@ -4,10 +4,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.sin
+import dev.pampa.pampanotes.core.quaderno.ink.tipRadius
 import kotlin.math.sqrt
 
 internal class InkPaths {
@@ -61,12 +58,12 @@ internal class InkPaths {
     val p = stroke.points
     var x = p.x(run.first)
     var y = p.y(run.first)
-    var radius = tipRadius(stroke, run.first)
+    var radius = stroke.tipRadius(run.first)
     path.addCircle(x, y, radius, Path.Direction.CW)
     for (i in run.first + 1..run.last) {
       val nextX = p.x(i)
       val nextY = p.y(i)
-      val nextRadius = tipRadius(stroke, i)
+      val nextRadius = stroke.tipRadius(i)
       val dx = nextX - x
       val dy = nextY - y
       val dr = radius - nextRadius
@@ -88,25 +85,5 @@ internal class InkPaths {
       y = nextY
       radius = nextRadius
     }
-  }
-
-  private fun tipRadius(stroke: PenStroke, i: Int): Float {
-    val p = stroke.points
-    val pressure = p.pressure(i) ?: 0.5f
-    val incline = sin(p.tilt(i) ?: 0f)
-    val gain = when (stroke.brush) {
-      Brush.FOUNTAIN -> {
-        val before = maxOf(0, i - 1)
-        val after = minOf(p.size - 1, i + 1)
-        val direction = atan2(p.y(after) - p.y(before), p.x(after) - p.x(before))
-        val nib = p.orientation(i) ?: (-PI / 4).toFloat()
-        val broadside = abs(sin(direction - nib))
-        (0.5f + pressure) * (0.78f + 0.31f * broadside + 0.18f * incline)
-      }
-      Brush.PENCIL -> (0.75f + 0.5f * pressure) * (1f + 0.9f * incline)
-      Brush.BRUSH -> (0.16f + 1.68f * pressure) * (1f + 0.24f * incline)
-      else -> 1f
-    }
-    return stroke.width * 0.5f * gain
   }
 }

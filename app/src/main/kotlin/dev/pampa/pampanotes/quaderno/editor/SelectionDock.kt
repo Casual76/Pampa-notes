@@ -41,6 +41,7 @@ internal fun SelectionDock(
   dismiss: () -> Unit,
   modifier: Modifier,
   work: SelectionWork = remember { SelectionWork() },
+  onTransfer: ((Set<String>, String, Boolean) -> Unit)? = null,
 ) = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
@@ -68,6 +69,9 @@ internal fun SelectionDock(
     FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_duplicate), {
       submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
     }, enabled = !working)
+    if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
+      key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
+    }
     FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
       onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
         images = page.images.filterNot { it.id in selected && !it.locked }))

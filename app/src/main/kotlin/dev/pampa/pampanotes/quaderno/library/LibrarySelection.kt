@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.library
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.pluralStringResource
@@ -10,6 +11,8 @@ import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectionMode
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectionState
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
@@ -34,6 +37,11 @@ internal fun librarySelectionToolbar(
   onManage: ((LibraryAction) -> Unit)?,
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
+  // Lo snapshot di un mese può essere completo senza comprendere l'intera vista.
+  // La barra deve ancora offrire «Seleziona tutto», anche dopo l'arrivo di nuove note.
+  val toolbarState = if (choice.engineState.isAllExcept && count < ids.size) {
+    remember(chosen) { FluidSelectionState(FluidSelectionMode.Explicit(chosen.mapTo(linkedSetOf()) { it.id })) }
+  } else choice.engineState
   val countLabel = pluralStringResource(R.plurals.qlibrary_selected, count, count)
   val labels = rememberSelectionLabels().copy(
     done = stringResource(R.string.qlibrary_cancel),
@@ -66,7 +74,7 @@ internal fun librarySelectionToolbar(
   }
   return {
     selection(
-      state = choice.engineState,
+      state = toolbarState,
       count = count,
       onSelectAll = if (ids.isEmpty()) null else ({ choice.selectAll(ids) }),
       onDone = choice::exit,

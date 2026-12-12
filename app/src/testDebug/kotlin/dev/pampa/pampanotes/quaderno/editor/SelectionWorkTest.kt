@@ -8,6 +8,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectionWorkTest {
+  @Test fun pendingPageTransferCannotOutliveTheSelectionOrASecondCommand() = runBlocking {
+    val task = SelectionWork()
+    val entered = CompletableDeferred<Unit>()
+    val resume = CompletableDeferred<Unit>()
+    val owned = linkedSetOf("original")
+    val seen = mutableListOf<String>()
+    val first = requireNotNull(task.transfer(this, owned, { ids ->
+      entered.complete(Unit)
+      resume.await()
+      seen += ids
+      true
+    }, { fail() }))
+    withTimeout(3_000) { entered.await() }
+    assertTrue(task.busy)
+    assertNull(task.transfer(this, owned, { true }, { fail() }))
+    assertTrue(task.cancel())
+    resume.complete(Unit)
+    first.join()
+    assertTrue(seen.isEmpty())
+    val second = requireNotNull(task.transfer(this, owned, { ids -> seen += ids; false }, {
+      assertFalse(task.busy)
+      assertFalse(it)
+    }))
+    owned.clear()
+    second.join()
+    assertEquals(listOf("original"), seen)
+    assertFalse(task.busy)
+  }
+
   @Test fun changingSelectionDoesNotPublishTheOldWorkOrDismissTheNewSelection() = runBlocking {
     val task = SelectionWork()
     val current = mutableSetOf("a")

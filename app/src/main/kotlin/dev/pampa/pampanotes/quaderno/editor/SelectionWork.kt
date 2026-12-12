@@ -28,13 +28,29 @@ internal class SelectionWork {
     selection: Set<String>,
     edit: (Set<String>) -> NotePage?,
     publish: (Set<String>, NotePage?) -> Unit,
+  ): Job? = run(scope, selection, { ids -> withContext(Dispatchers.Default) { edit(ids) } }, publish)
+
+  /** The session prepares on a worker and commits on our dispatcher. Cancelling a selection
+   * while that worker runs must also prevent the commit, not just dismiss the panel. */
+  fun transfer(
+    scope: CoroutineScope,
+    selection: Set<String>,
+    change: suspend (Set<String>) -> Boolean,
+    done: (Boolean) -> Unit,
+  ): Job? = run(scope, selection, change) { _, accepted -> done(accepted) }
+
+  private fun <T> run(
+    scope: CoroutineScope,
+    selection: Set<String>,
+    edit: suspend (Set<String>) -> T,
+    publish: (Set<String>, T) -> Unit,
   ): Job? {
     if (busy) return null
     val requested = selection.toSet()
     val job = scope.launch(start = CoroutineStart.LAZY) {
       val self = coroutineContext[Job]
       try {
-        val result = withContext(Dispatchers.Default) { edit(requested) }
+        val result = edit(requested)
         if (running === self) {
           running = null
           publish(requested, result)

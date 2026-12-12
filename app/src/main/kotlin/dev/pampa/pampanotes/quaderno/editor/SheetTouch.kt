@@ -300,7 +300,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
                 start.copy(endMs = max(start.startMs, finish.endMs))
               } else null
               val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
-              sheet.change(next.copy(strokes = next.strokes + stroke.copy(audio = audio)))
+              sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
             }
           }
         }

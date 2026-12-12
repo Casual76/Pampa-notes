@@ -13,7 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,6 +30,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.terminal
@@ -179,6 +183,7 @@ internal fun VoicePanel(
   onRecord: () -> Unit,
   play: (AudioAnchor) -> Unit,
   onTranscribe: (() -> Unit)?,
+  playLinked: (AudioAnchor) -> Unit = play,
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
@@ -189,7 +194,7 @@ internal fun VoicePanel(
     if (picked != null) {
       VoiceDetails(picked, { editing = null }, session, player)
     } else if (showLinks) {
-      ListeningPoints(note, { showLinks = false }, { onDismiss(); play(it) })
+      ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
       if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint)) {
       FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
@@ -201,6 +206,7 @@ internal fun VoicePanel(
         note.pages.any { page -> page.text.anchors.isNotEmpty() || page.strokes.any { it.audio != null } }
       }
       if (linked) FluidButton(stringResource(R.string.qn_listen_points), { showLinks = true }, fillWidth = true)
+      ListeningLeadSetting()
       note.recordings.forEachIndexed { order, recording ->
         key(recording.id) {
           val name = recording.title.ifBlank { stringResource(R.string.qn_record_name, order + 1) }
@@ -242,6 +248,37 @@ internal fun VoicePanel(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun ListeningLeadSetting() {
+  val context = LocalContext.current
+  val lead = remember(context) { ListeningLead(context) }
+  var seconds by remember(lead) { mutableIntStateOf(lead.seconds) }
+  val title = stringResource(R.string.qn_listening_lead)
+  val resources = LocalResources.current
+  val duration: FluidScrubberFormat = { value, _ ->
+    val count = value.toInt()
+    if (count == 0) resources.getString(R.string.qn_listening_exact)
+    else resources.getQuantityString(R.plurals.qn_listening_earlier, count, count)
+  }
+  Column(Modifier.fillMaxWidth()) {
+    Text(title, Modifier.semantics { hideFromAccessibility() }, style = MaterialTheme.typography.labelLarge)
+    FluidScrubber(
+      position = seconds.toFloat(),
+      onSeek = {
+        seconds = it.toInt()
+        lead.seconds = seconds
+      },
+      valueRange = 0f..ListeningLead.MAX_SECONDS.toFloat(),
+      step = 1f,
+      contentDescription = title,
+      startLabel = duration,
+      valueDescription = duration,
+      stepBackLabel = stringResource(R.string.qn_listening_less),
+      stepForwardLabel = stringResource(R.string.qn_listening_more),
+    )
   }
 }
 

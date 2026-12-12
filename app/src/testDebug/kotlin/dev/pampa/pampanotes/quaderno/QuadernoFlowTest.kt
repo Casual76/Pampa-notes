@@ -13,6 +13,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
+import kotlinx.coroutines.runBlocking
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
@@ -206,6 +210,7 @@ class QuadernoFlowTest {
     assertEquals(setOf(copy.id), model.store.search("Contenuto"))
     manage(LibraryAction.Restore)
     assertEquals(setOf(copy.id, id), model.store.search("Contenuto"))
+    runBlocking { application.libraryPreferences.updateData { it.put("course", LibraryFolder("Corso")) } }
     manage(LibraryAction.Move("course"))
     assertEquals("course", model.store.load(id).info.folderId)
     assertEquals(NoteInfo.ROOT, model.store.load(copy.id).info.folderId)
@@ -234,6 +239,78 @@ class QuadernoFlowTest {
     assertEquals(selected, model.session!!.state.value.page.id)
   }
 
+  @Test fun addingAPdfFromAContinuousNoteCreatesANewDocumentInTheSameFolder() {
+    val pdf = File(application.cacheDir, "Lenti.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    runBlocking { application.libraryPreferences.updateData { it.put("course", LibraryFolder("Corso")) } }
+    var closes = 0
+    rule.runOnUiThread {
+      model = QuadernoViewModel(application, saved, openPdf = { _, file ->
+        assertArrayEquals(pdf.readBytes(), file.readBytes())
+        object : NotebookPdf {
+          override val count = 2
+          override val locked = false
+          override suspend fun size(index: Int) = androidx.compose.ui.unit.IntSize(620, 800)
+          override suspend fun render(index: Int, target: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.graphics.ImageBitmap(target.width, target.height)
+          override fun close() { closes++ }
+        }
+      })
+    }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    rule.runOnIdle { model.create("course", Paper.GRID) }
+    await()
+    val source = requireNotNull(model.session)
+    rule.runOnIdle {
+      source.rename("Ottica")
+      source.edit(source.state.value.page.copy(text = PageText("Appunti sopra il PDF")))
+      assertTrue(model.expectPdf())
+      model.addPdf(Uri.fromFile(pdf))
+    }
+    await()
+    val incoming = requireNotNull(model.session)
+    assertNotSame(source, incoming)
+    val original = model.store.load(source.noteId)
+    assertEquals("Appunti sopra il PDF", original.pages.single().text.value)
+    assertFalse(original.paginated)
+    assertNull(original.pages.single().pdf)
+    val opened = model.store.load(incoming.noteId)
+    assertTrue(opened.paginated)
+    assertEquals("course", opened.info.folderId)
+    assertEquals(listOf(0, 1), opened.pages.map { it.pdf!!.index })
+    assertEquals("Lenti", opened.info.title)
+    assertEquals(2, model.catalog.notes.size)
+    assertTrue(closes > 0)
+    rule.runOnIdle { model.addPdf(Uri.fromFile(pdf)) }
+    await()
+    assertEquals(2, model.catalog.notes.size)
+  }
+
+  @Test fun anUnclassifiedNoteCannotBeRestoredOpenedSearchedOrOfferedForExport() {
+    launch()
+    val foreign = model.store.save(NotebookDocument(info = NoteInfo(folderId = "unknown", title = "Titolo privato"),
+      pages = listOf(NotePage(text = PageText("Nel testo privato")))))
+    assertEquals(emptySet<String>(), runBlocking { model.search("privato") })
+    fun hidden(action: () -> Unit) {
+      rule.runOnIdle { action() }
+      rule.waitUntil(5_000) {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        !model.busy
+      }
+      assertNull(model.session)
+      assertNull(model.savingIds)
+      assertEquals(application.getString(R.string.qlibrary_unclassified), model.message)
+      rule.runOnUiThread { model.dismissMessage() }
+    }
+    hidden { model.open(foreign.info.id) }
+    hidden { model.startExport(listOf(foreign.info.id)) }
+    assertEquals(foreign, model.store.load(foreign.info.id))
+    runBlocking { application.libraryPreferences.updateData { it.put("unknown", LibraryFolder("Recuperata")) } }
+    rule.runOnIdle { model.open(foreign.info.id) }
+    await()
+    assertEquals(foreign.info.id, model.session!!.noteId)
+  }
+
   @Test fun orderOfACollectionIsAdjustableBeforeOpeningTheFilePicker() {
     launch()
     val notes = listOf("A", "B", "C").map { label ->
@@ -254,6 +331,51 @@ class QuadernoFlowTest {
       assertTrue(model.prepareExport(NotebookFormat.PDF, false).endsWith(".pdf"))
     }
     assertEquals(ordered, saved.get<ArrayList<String>>("export"))
+  }
+
+  @Test fun duplicatingFromThePageListAndReopeningRestoresThePageAndItsOwnPosition() {
+    launch()
+    rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.GRID) }
+    await()
+    val session = requireNotNull(model.session)
+    val original = session.state.value.page
+    rule.runOnIdle {
+      session.edit(original.copy(text = PageText("Velocità")))
+      session.rename("Moto")
+    }
+    await()
+    rule.onNodeWithText(application.getString(R.string.qn_page, 1, 1)).performClick()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_page_duplicate)).performClick()
+    rule.waitUntil(5_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      session.state.value.document.pages.size == 2
+    }
+    await()
+    val duplicate = session.state.value.page
+    assertNotEquals(original.id, duplicate.id)
+    assertEquals("Velocità", duplicate.text.value)
+    assertEquals(Paper.GRID, duplicate.paper)
+    rule.runOnIdle {
+      val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+      sheet.restore(dev.pampa.pampanotes.core.quaderno.input.SheetPoint(320.0, 770.0), 2.0)
+      model.close()
+    }
+    await()
+    assertNull(model.session)
+    rule.onNodeWithText("Moto").performClick()
+    await()
+    val reopened = requireNotNull(model.session)
+    assertEquals(duplicate.id, reopened.state.value.page.id)
+    rule.runOnIdle {
+      val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+      assertEquals(2.0, requireNotNull(sheet.transform).zoom, .001)
+      assertEquals(770.0, requireNotNull(sheet.transform).readingPoint.y, .01)
+      reopened.showPage(0)
+    }
+    rule.runOnIdle {
+      val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+      assertEquals(1.0, requireNotNull(sheet.transform).zoom, .001)
+    }
   }
 
   private fun bodyEditor(): dev.pampa.pampanotes.quaderno.text.NotebookTextView {

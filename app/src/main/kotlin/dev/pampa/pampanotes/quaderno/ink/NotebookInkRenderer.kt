@@ -32,13 +32,24 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private val pressurePen by lazy { StockBrushes.pressurePen() }
 
   fun draw(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean) {
+    draw(canvas, strokes, toScreen, dark, snapshot = false)
+  }
+
+  /** Editor pages must provide a new list for any addition, removal, replacement or reorder. */
+  internal fun drawSnapshot(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean) {
+    draw(canvas, strokes, toScreen, dark, snapshot = true)
+  }
+
+  private fun draw(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, snapshot: Boolean) {
     onSheet(canvas, toScreen) {
       frame++
-      index.visit(strokes, clip) { stroke, window ->
+      val drawStroke = { stroke: PenStroke, window: InkWindow ->
         val geometry = if (cachePaths) cache[window] ?: admit(window) else null
         geometry?.lastFrame = frame
         render(canvas, stroke, window.runs, toScreen, dark, geometry)
       }
+      if (snapshot) index.visitSnapshot(strokes, clip, drawStroke)
+      else index.visit(strokes, clip, drawStroke)
       cache.entries.removeAll {
         val expired = it.value.lastFrame != frame
         if (expired) cachedPoints -= it.key.pointCount

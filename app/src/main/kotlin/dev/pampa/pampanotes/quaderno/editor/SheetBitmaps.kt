@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,6 +19,9 @@ import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.icons.Description
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import kotlinx.coroutines.flow.first
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
@@ -27,6 +31,8 @@ import kotlin.math.sqrt
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
+import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.quaderno.output.PrintText
@@ -41,6 +47,7 @@ internal class SheetBitmaps(
   private val media: NotebookMedia,
   private val scope: CoroutineScope,
 ) {
+  val pdf = NotebookPdfReader(id, media)
   private val cache = object : LruCache<BitmapKey, Bitmap>(
     minOf(40L shl 20, Runtime.getRuntime().maxMemory() / 6).toInt(),
   ) {
@@ -50,10 +57,41 @@ internal class SheetBitmaps(
   private val failed = mutableSetOf<BitmapKey>()
   private var previousTransform: SheetTransform? = null
   private var previousImages: List<PageImage>? = null
+  private var currentPdf: PdfBackground? = null
+  private var paused = false
   private var maxEdge = 0
   var onFailure: () -> Unit = {}
 
+  fun bind(page: NotePage) {
+    val old = currentPdf
+    val current = page.pdf
+    if (old == current) return
+    currentPdf = current
+    previousTransform = null
+    active.filterKeys { it.index != null && !it.isCurrentPdf() }.values.forEach { it.cancel() }
+    if (old != null && current?.asset != old.asset) {
+      cache.snapshot().keys.filter { it.index != null }.forEach { cache.remove(it) }
+      failed.removeAll { it.index != null }
+      scope.launch { pdf.release() }
+    }
+  }
+
+  fun pause() {
+    paused = true
+    pdf.pause()
+    active.values.toList().forEach { it.cancel() }
+    scope.launch { pdf.release() }
+  }
+
+  fun resume() {
+    paused = false
+    pdf.resume()
+  }
+
+  private fun BitmapKey.isCurrentPdf() = currentPdf?.let { it.asset == asset && it.index == index } == true
+
   fun get(sheet: NotebookSheet, asset: Asset, index: Int?, allowLoad: Boolean): Bitmap? {
+    if (paused) return null
     val view = sheet.transform ?: return null
     val page = sheet.page
     if (previousTransform !== view || previousImages !== page.images) {
@@ -69,20 +107,28 @@ internal class SheetBitmaps(
       previousTransform = view
     }
     val key = BitmapKey(asset, index, minOf(maxEdge, if (index == null) 1280 else 2048))
+    if (index != null && !key.isCurrentPdf()) return null
     cache.get(key)?.let { return it }
     if (!allowLoad || key in active || key in failed) return null
     val job = scope.launch(start = CoroutineStart.LAZY) {
       try {
-        val image = media.bitmap(id, asset, key.edge, index)
+        val image = if (index == null) media.bitmap(id, asset, key.edge)
+        else pdf.bitmap(PdfBackground(asset, index), key.edge)
+        if (!isActive || paused || index != null && !key.isCurrentPdf()) {
+          image.recycle()
+          return@launch
+        }
         cache.put(key, image)
         sheet.invalidate()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
+        if (!isActive || paused || index != null && !key.isCurrentPdf()) return@launch
         failed.add(key)
         onFailure()
       } finally {
-        active.remove(key)
+        if (active[key] === coroutineContext[Job]) active.remove(key)
+        if (!paused && index != null && key.isCurrentPdf() && !isActive) sheet.invalidate()
       }
     }
     active[key] = job
@@ -93,6 +139,8 @@ internal class SheetBitmaps(
   fun retry() = failed.clear()
 
   fun dispose() {
+    paused = true
+    pdf.pause()
     active.values.toList().forEach { it.cancel() }
     previousImages = null
     cache.evictAll()
@@ -114,55 +162,22 @@ internal fun NotePage.previewText(): NotePage {
 
 private val previewSlots = Semaphore(1)
 
+
 @Composable
-internal fun NoteThumbnail(info: NoteInfo, store: NotebookStore, media: NotebookMedia) {
+internal fun NoteThumbnail(info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia) {
   val context = LocalContext.current
   val title = info.title.ifBlank { stringResource(R.string.note_untitled) }
-  val thumbnail by produceState<Bitmap?>(null, info) {
-    value = try {
-      previewSlots.withPermit {
-        withContext(Dispatchers.IO) {
-          val note = store.load(info.id)
-          check(note.info.trashedAt == null)
-          val page = note.pages.first().previewText()
-          val size = 384
-          val scale = size / page.width
-          val typed = if (page.text.value.isNotBlank() && page.width > 128f) PrintText(context, page) else null
-          val contentTop = if (page.pdf != null) 0f else {
-            val firstMark = page.strokes.minOfOrNull { it.points.y(0) } ?: Float.MAX_VALUE
-            val firstImage = page.images.minOfOrNull { it.top } ?: Float.MAX_VALUE
-            val firstWord = page.text.value.lineSequence().indexOfFirst { it.isNotBlank() }
-            val firstLine = typed?.lines?.getOrNull(firstWord)?.top ?: Float.MAX_VALUE
-            val top = minOf(firstMark, firstImage, firstLine)
-            if (top == Float.MAX_VALUE) 0f else (top - page.width / 16).coerceAtLeast(0f)
-          }
-          val bitmaps = mutableMapOf<BitmapKey, Bitmap>()
-          page.pdf?.let { pdf ->
-            bitmaps[BitmapKey(pdf.asset, pdf.index)] = media.bitmap(info.id, pdf.asset, size * 2, pdf.index)
-          }
-          for (image in page.images.asSequence()
-            .filter { it.top + it.height >= contentTop && it.top < contentTop + page.width }.take(8)) {
-            val key = BitmapKey(image.asset, null)
-            if (key !in bitmaps) bitmaps[key] = media.bitmap(info.id, image.asset, size)
-          }
-          val matrix = Matrix().apply { setScale(scale, scale); postTranslate(0f, -contentTop * scale) }
-          val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-          val canvas = Canvas(result)
-          canvas.drawColor(Color.WHITE)
-          PaperRenderer().draw(canvas, page, matrix, false) { asset, index -> bitmaps[BitmapKey(asset, index)] }
-          NotebookInkRenderer().draw(canvas, page.strokes, matrix, false)
-          if (typed != null) {
-            canvas.concat(matrix)
-            typed.draw(canvas)
-          }
-          bitmaps.values.forEach { it.recycle() }
-          result
-        }
+  val thumbnail by key(info, revision) {
+    produceState<Bitmap?>(null) {
+      try {
+        renderThumbnail(context, info, revision, store, media, allowed = {
+          info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
+        }) { value = it }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        value = null
       }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      null
     }
   }
   val ready = thumbnail
@@ -170,5 +185,75 @@ internal fun NoteThumbnail(info: NoteInfo, store: NotebookStore, media: Notebook
     Image(ready.asImageBitmap(), title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
   } else {
     FluidIcon(FluidIcons.Description, title, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+/** Publication runs under the final revision check. The callback must only assign the new bitmap. */
+internal suspend fun renderThumbnail(
+  context: Context, info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia,
+  allowed: suspend () -> Boolean,
+  maxReadBytes: Long = 64L shl 20,
+  publish: (Bitmap) -> Unit,
+) = previewSlots.withPermit {
+  withContext(Dispatchers.IO) {
+    val task = currentCoroutineContext()
+    if (info.trashedAt != null || !allowed()) throw SecurityException()
+    val expected = mapOf(info.id to revision)
+    if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
+    val page = store.preview(info) { task.ensureActive() }.previewText()
+    val size = 384
+    val scale = size / page.width
+    val typed = if (page.text.value.isNotBlank() && page.width > 128f) PrintText(context, page) else null
+    val contentTop = if (page.pdf != null) 0f else {
+      val firstMark = page.strokes.minOfOrNull { it.points.y(0) } ?: Float.MAX_VALUE
+      val firstImage = page.images.minOfOrNull { it.top } ?: Float.MAX_VALUE
+      val firstWord = page.text.value.lineSequence().indexOfFirst { it.isNotBlank() }
+      val firstLine = typed?.lines?.getOrNull(firstWord)?.top ?: Float.MAX_VALUE
+      val top = minOf(firstMark, firstImage, firstLine)
+      if (top == Float.MAX_VALUE) 0f else (top - page.width / 16).coerceAtLeast(0f)
+    }
+    val bitmaps = mutableMapOf<BitmapKey, Bitmap>()
+    var remaining = maxReadBytes
+    suspend fun load(key: BitmapKey, edge: Int) {
+      task.ensureActive()
+      if (key in bitmaps) return
+      require(key.asset.bytes in 1..remaining)
+      remaining -= key.asset.bytes
+      bitmaps[key] = media.bitmap(info.id, key.asset, edge, key.index)
+    }
+    var result: Bitmap? = null
+    try {
+      page.pdf?.let { pdf -> load(BitmapKey(pdf.asset, pdf.index), size * 2) }
+      for (image in page.images) {
+        val radius = hypot(image.width, image.height) / 2
+        val x = image.left + image.width / 2
+        val y = image.top + image.height / 2
+        if (x + radius < 0 || x - radius > page.width || y + radius < contentTop || y - radius > contentTop + page.width) continue
+        val key = BitmapKey(image.asset, null)
+        if (key !in bitmaps) require(bitmaps.size < 9)
+        load(key, size)
+      }
+      task.ensureActive()
+      val matrix = Matrix().apply { setScale(scale, scale); postTranslate(0f, -contentTop * scale) }
+      val rendered = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+      result = rendered
+      val canvas = Canvas(rendered)
+      canvas.drawColor(Color.WHITE)
+      PaperRenderer().draw(canvas, page, matrix, false) { asset, index -> bitmaps[BitmapKey(asset, index)] }
+      NotebookInkRenderer().draw(canvas, page.strokes, matrix, false)
+      if (typed != null) {
+        canvas.concat(matrix)
+        typed.draw(canvas)
+      }
+      if (!allowed()) throw SecurityException()
+      store.deliver(expected) {
+        task.ensureActive()
+        publish(rendered)
+        result = null
+      }
+    } finally {
+      bitmaps.values.forEach { it.recycle() }
+      result?.recycle()
+    }
   }
 }

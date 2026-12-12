@@ -1,0 +1,32 @@
+<resources>
+  <string name="qn_pdf_text_failed">Page text is unavailable. You can still use any links and outline entries.</string>
+  <string name="qn_add_pdf_note">New note from PDF</string>
+  <string name="qn_pdf_in_folder">PDF saved as a new note in the same folder. You can keep working here.</string>
+  <string name="qn_pdf_page_action">Read this PDF page</string>
+  <string name="qn_pdf_typed">Notes</string>
+  <string name="qn_pdf_label">PDF</string>
+  <string name="qn_pdf_page_title">PDF · page %1$d</string>
+  <string name="qn_pdf_text">Text</string>
+  <string name="qn_pdf_outline">Outline</string>
+  <string name="qn_pdf_links">Links</string>
+  <string name="qn_pdf_link_target">Go to page %1$d</string>
+  <string name="qn_pdf_missing_text">This page has no selectable text.</string>
+  <string name="qn_pdf_copy_page">Copy page text</string>
+  <string name="qn_pdf_section">Part %1$d of %2$d</string>
+  <string name="qn_pdf_prev_section">Previous part</string>
+  <string name="qn_pdf_next_section">Next part</string>
+  <string name="qn_pdf_copied">Text copied</string>
+  <string name="qn_pdf_missing">Could not read this PDF page. Check that the file is available and try again.</string>
+  <string name="qn_pdf_changed">The pages have changed. Search again.</string>
+  <string name="qn_pdf_find_empty">No matches in the available PDF pages.</string>
+  <string name="qn_pdf_find_image">The PDF pages scanned have no selectable text.</string>
+  <string name="qn_pdf_find_more">Partial search. Refine the query or open an individual page.</string>
+  <string name="qn_pdf_find_unavailable">PDF pages not searched · %1$d</string>
+  <string name="qn_pdf_find_fail">Could not finish searching the PDF.</string>
+  <string name="qn_pdf_find_hint">Search selectable text in this note’s PDF pages.</string>
+  <string name="qn_pdf_find_no_position">The PDF contains the text but does not indicate its exact position.</string>
+  <string name="qn_pdf_partial">Some outline entries or links are unavailable.</string>
+  <string name="qn_pdf_links_hint">Internal links to pages still in the note.</string>
+  <string name="qn_page_transfer_refused">The group does not fit on the page or the note has changed. Nothing was transferred.</string>
+  <string name="qn_page_duplicate_refused">Could not duplicate the page. Check the note limits and try again.</string>
+</resources>

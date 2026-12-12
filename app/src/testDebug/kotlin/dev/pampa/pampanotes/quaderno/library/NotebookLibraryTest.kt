@@ -2,25 +2,42 @@ package dev.pampa.pampanotes.quaderno.library
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -39,6 +56,10 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.ui.theme.PampaTheme
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.TimeZone
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
@@ -55,11 +76,12 @@ import org.robolectric.annotation.Config
 class NotebookLibraryTest {
   @get:Rule val rule = createComposeRule()
   private val context = ApplicationProvider.getApplicationContext<Context>()
+  private val edited = System.currentTimeMillis()
   private var catalog by mutableStateOf(NotebookCatalog(
     listOf(
-      NoteInfo(id = "a", title = "Spettri", folderId = "lab"),
-      NoteInfo(id = "b", title = "Ottica", folderId = "lab"),
-      NoteInfo(id = "c", title = "Fuori"),
+      NoteInfo(id = "a", title = "Spettri", folderId = "lab", createdAt = edited),
+      NoteInfo(id = "b", title = "Ottica", folderId = "lab", createdAt = edited),
+      NoteInfo(id = "c", title = "Fuori", createdAt = edited),
     ),
     unreadable = 0,
   ))
@@ -84,6 +106,10 @@ class NotebookLibraryTest {
     }
     rule.setContent {
       PampaTheme(settings = EngineSettings(themeMode = if (largeRtl) ThemeMode.DARK else ThemeMode.SYSTEM)) {
+        if (largeRtl) {
+          val input = LocalInputModeManager.current
+          SideEffect { input.requestInputMode(InputMode.Keyboard) }
+        }
         backLabel = LocalFluidLabels.current.back
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
@@ -134,6 +160,10 @@ class NotebookLibraryTest {
     rule.onNodeWithText("Spettri").performSemanticsAction(SemanticsActions.OnLongClick)
   }
 
+  private fun reveal(text: String) {
+    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+  }
+
   private fun trash(id: String) {
     rule.runOnIdle {
       catalog = catalog.copy(notes = catalog.notes.map { if (it.id == id) it.copy(trashedAt = 0L) else it })
@@ -160,6 +190,129 @@ class NotebookLibraryTest {
       assertNull(opened)
       assertEquals(listOf("a", "b"), exported)
     }
+  }
+
+  @Test
+  @Config(qualifiers = "it-w360dp-h720dp-mdpi")
+  fun monthToggleCompletesAMixedChoiceAndClearsItByKeyboardAtDoubleScaleInRtl() {
+    show(largeRtl = true)
+    val month = rule.onNodeWithText("Questo mese")
+    month.assertIsDisplayed().assertIsOff()
+    month.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    assertEquals("Seleziona tutte le note del mese", month.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+    selectSpectra()
+    month.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Indeterminate))
+    month.requestFocus().performKeyInput { pressKey(Key.Enter) }
+    month.assertIsOn()
+    assertEquals("Deseleziona tutte le note del mese", month.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+    month.performKeyInput { pressKey(Key.Spacebar) }
+    month.assertIsOff()
+    rule.onNodeWithText("Spettri").assertIsOff()
+    month.performClick()
+    more(R.string.qlibrary_save_as)
+    rule.runOnIdle {
+      assertEquals(listOf("a", "b"), exported)
+      assertNull(opened)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "en-w411dp-h860dp-xhdpi")
+  fun changingZoneRegroupsTheSelectedNoteWithoutMovingItsSelectionToAnotherNote() {
+    val original = TimeZone.getDefault()
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+      val edge = Instant.parse("2020-09-30T23:30:00Z").toEpochMilli()
+      catalog = catalog.copy(notes = catalog.notes.map { it.copy(updatedAt = if (it.id == "a") edge else edge - 86_400_000) })
+      show()
+      selectSpectra()
+      rule.onNodeWithText("September 2020")
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Indeterminate))
+      rule.runOnIdle {
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Rome"))
+        context.sendBroadcast(Intent(Intent.ACTION_TIMEZONE_CHANGED))
+      }
+      awaitText("October 2020")
+      rule.onNodeWithText("October 2020").assertIsOn()
+      reveal("September 2020")
+      rule.onNodeWithText("September 2020").assertIsOff()
+      more(R.string.qlibrary_save_as)
+      rule.runOnIdle { assertEquals(listOf("a"), exported) }
+    } finally {
+      TimeZone.setDefault(original)
+    }
+  }
+
+  @Test fun monthChangesKeepOnlyChosenIdsAndExportInCatalogOrder() {
+    val past = YearMonth.of(2020, 9).atDay(10).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", updatedAt = past, pinned = true)
+    catalog = catalog.copy(notes = listOf(old) + catalog.notes)
+    show()
+    val month = rule.onNodeWithText("Questo mese")
+    month.performClick()
+    rule.onNode(hasContentDescription("Seleziona tutto") or hasText("Seleziona tutto")).assertExists()
+    reveal("Settembre 2020")
+    val september = rule.onNodeWithText("Settembre 2020")
+    september.assertIsOff().performClick()
+    rule.onNode(hasContentDescription("Deseleziona tutto") or hasText("Deseleziona tutto")).assertExists()
+    reveal("Questo mese")
+    month.assertIsOn().performClick()
+    reveal("Settembre 2020")
+    september.assertIsOn()
+    rule.runOnIdle {
+      val changed = catalog.notes.map { if (it.id == "b") it.copy(updatedAt = past) else it }
+      catalog = catalog.copy(notes = changed + old.copy(id = "new", title = "Prismi"))
+    }
+    reveal("Settembre 2020")
+    september.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Indeterminate))
+    reveal("Questo mese")
+    month.assertIsOff().performClick()
+    more(R.string.qlibrary_save_as)
+    rule.runOnIdle { assertEquals(listOf("old", "a"), exported) }
+  }
+
+  @Test fun recentIncludesActiveNotesAcrossFoldersAndBackPreservesThePath() {
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "b") it.copy(trashedAt = 0L) else it })
+    show()
+    more(R.string.qlibrary_recent)
+    awaitText("Fuori")
+    rule.onNodeWithText("Ottica").assertDoesNotExist()
+    rule.onNodeWithText("Questo mese").performClick()
+    more(R.string.qlibrary_save_as)
+    rule.runOnIdle { assertEquals(listOf("a", "c"), exported) }
+    rule.onNode(hasContentDescription(backLabel)).performClick()
+    awaitText("Fisica")
+    rule.onNodeWithText("Fuori").assertDoesNotExist()
+    click(R.string.qlibrary_new_note)
+    rule.runOnIdle { assertEquals("lab" to Paper.DOTS, created) }
+  }
+
+  @Test fun recentSearchAndMonthlyActionsNeverRevealAnUnclassifiedFolder() {
+    val hidden = NoteInfo(id = "protected", title = "Privata", folderId = "absent", updatedAt = edited)
+    catalog = catalog.copy(notes = catalog.notes + hidden)
+    show(search = { setOf(hidden.id) })
+    more(R.string.qlibrary_recent)
+    awaitText("Fuori")
+    rule.onNodeWithText("Privata").assertDoesNotExist()
+    rule.onNodeWithText("Questo mese").performClick()
+    more(R.string.qlibrary_save_as)
+    rule.runOnIdle { assertEquals(listOf("a", "b", "c"), exported) }
+    rule.onNodeWithText("Privata").assertDoesNotExist()
+  }
+
+  @Test fun toppingUpAMonthWithAnIndividualNoteOrLosingTheLastExcludedNoteOffersClearAll() {
+    val past = Instant.parse("2020-09-11T09:00:00Z").toEpochMilli()
+    catalog = catalog.copy(notes = catalog.notes.map { if (it.id == "b") it.copy(updatedAt = past) else it })
+    show()
+    rule.onNodeWithText("Questo mese").performClick()
+    reveal("Ottica")
+    rule.onNodeWithText("Ottica").performClick()
+    val clear = rule.onNode(hasContentDescription("Deseleziona tutto") or hasText("Deseleziona tutto"))
+    clear.assertExists()
+    rule.onNodeWithText("Ottica").performClick()
+    rule.runOnIdle { catalog = catalog.copy(notes = catalog.notes.filterNot { it.id == "b" }) }
+    clear.assertExists().performClick()
+    rule.onNodeWithText("Spettri").assertIsOff()
   }
 
   @Test fun pagedCreationIsSeparateAndUsesTheCurrentFolderPaper() {
@@ -229,6 +382,7 @@ class NotebookLibraryTest {
     rule.onNodeWithText("Spettri").assertDoesNotExist()
     more(R.string.qlibrary_trash)
     awaitText("Spettri")
+    rule.onNodeWithText("This month").assertDoesNotExist()
     rule.onNodeWithText("Ottica").assertDoesNotExist()
     rule.onNode(hasContentDescription(context.getString(R.string.qlibrary_cover_for, "Spettri"))).assertDoesNotExist()
     rule.onNodeWithText("Spettri").performClick()
@@ -302,11 +456,13 @@ class NotebookLibraryTest {
     rule.waitForIdle()
     rule.onNodeWithText("Ottica").assertDoesNotExist()
     rule.onNodeWithText("Spettri nascosti").assertDoesNotExist()
+    rule.onNodeWithText("Questo mese").assertDoesNotExist()
     rule.onNodeWithText("Fuori").assertExists()
   }
 
   @Test fun existingCallersStillSearchTitlesWithoutUnwiredMenuActions() {
-    runBlocking { context.libraryPreferences.updateData { LibraryPreferences() } }
+    // Keep the search across folders, with a known parent for the matching note.
+    runBlocking { context.libraryPreferences.updateData { LibraryPreferences().put("lab", LibraryFolder("Lab")) } }
     rule.setContent {
       PampaTheme(settings = EngineSettings()) {
         NotebookLibrary(catalog, { _, _ -> }, {}, {}, {}, { _, _ -> }, {})

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -37,20 +38,24 @@ import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
 
 @Composable
 internal fun NotebookEditor(
   session: NotebookSession,
+  reading: ReadingPositions,
   media: NotebookMedia,
   player: NotebookPlayer,
   onRecord: () -> Unit,
@@ -58,6 +63,7 @@ internal fun NotebookEditor(
   onKeepLocal: () -> Unit,
   onBack: () -> Unit,
   onPaper: (Paper) -> Unit,
+  onAddPdf: () -> Unit,
   onImage: (SheetPoint) -> Unit,
   onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
   onNotice: (Int) -> Unit,
@@ -89,6 +95,9 @@ internal fun NotebookEditor(
   val accent = MaterialTheme.colorScheme.primary.toArgb()
   val scope = rememberCoroutineScope()
   val cache = remember(info.id) { SheetBitmaps(info.id, media, scope) }
+  LaunchedEffect(cache) {
+    try { awaitCancellation() } finally { cache.pdf.dispose() }
+  }
   val backdrop = rememberGlassBackdrop()
   val density = LocalDensity.current
   val focus = LocalFocusManager.current
@@ -96,11 +105,12 @@ internal fun NotebookEditor(
   val systemDark = isSystemInDarkTheme()
   var dark by rememberSaveable { mutableStateOf(systemDark) }
   val context = LocalContext.current
+  val listeningLead = remember(context) { ListeningLead(context) }
   val settings = remember(context) { ToolPreferences(context) }
   var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(settings.load()) }
   val latestTools by rememberUpdatedState(tools)
   DisposableEffect(settings) { onDispose { settings.save(latestTools) } }
-  val lastView = key(info.id, page.id) { rememberSaveable { DoubleArray(3) } }
+  val lastView = remember(info.id, page.id) { reading.view(info.id, page.id) }
   val savedSelection = key(info.id, page.id) { rememberSaveable { intArrayOf(-1, -1) } }
   var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
@@ -111,14 +121,26 @@ internal fun NotebookEditor(
   var options by remember { mutableStateOf(false) }
   var papers by remember { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
-  var find by remember { mutableStateOf(false) }
+  var find by rememberSaveable { mutableStateOf(false) }
+  var readPdf by rememberSaveable { mutableStateOf(false) }
+  var pdfDestination by remember { mutableStateOf<PdfJump?>(null) }
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
   var image by remember { mutableStateOf<PageImage?>(null) }
-  var loadError by remember { mutableStateOf(false) }
+  var loadError by remember(page.id, page.pdf) { mutableStateOf(false) }
   var dockHeight by remember { mutableIntStateOf(0) }
   var returnToText by rememberSaveable { mutableStateOf(false) }
+  var foreground by remember { mutableStateOf(false) }
+  LifecycleStartEffect(cache) {
+    cache.resume()
+    foreground = true
+    canvas?.invalidate()
+    onStopOrDispose {
+      foreground = false
+      cache.pause()
+    }
+  }
 
   fun finish() {
     canvas?.editor?.finishEditing()
@@ -143,6 +165,22 @@ internal fun NotebookEditor(
     find = true
   }
 
+  fun visitPdf(target: PdfJump) {
+    if (!find && !readPdf) return
+    find = false
+    readPdf = false
+    finish()
+    focus.clearFocus()
+    follow = false
+    if (!target.page.matches(session.state.value.document)) {
+      onNotice(R.string.qn_pdf_changed)
+      return
+    }
+    if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    session.showPage(target.page.index)
+    pdfDestination = target
+  }
+
   fun addPhoto() {
     finish()
     canvas?.visibleCenter()?.let(onImage)
@@ -156,10 +194,13 @@ internal fun NotebookEditor(
     }
   }
 
-  fun play(anchor: AudioAnchor) {
+  fun playAt(anchor: AudioAnchor, startMs: Long) {
     if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
-    player.play(note, anchor.partId, anchor.startMs)
+    player.play(note, anchor.partId, startMs)
   }
+
+  fun play(anchor: AudioAnchor) = playAt(anchor, anchor.startMs)
+  fun playLinked(anchor: AudioAnchor) = playAt(anchor, listeningLead.startMs(anchor))
 
   LaunchedEffect(moment?.pageId, follow) {
     val target = moment?.pageId ?: return@LaunchedEffect
@@ -181,6 +222,15 @@ internal fun NotebookEditor(
       destination = null
     }
   }
+  LaunchedEffect(pdfDestination, page.id, canvas) {
+    val target = pdfDestination ?: return@LaunchedEffect
+    val current = canvas ?: return@LaunchedEffect
+    if (target.page.id == page.id) {
+      withFrameNanos { }
+      if (target.page.matches(session.state.value.document)) current.pdfNavigation.visit(target, accent)
+    }
+    pdfDestination = null
+  }
 
   val undo: () -> Unit = {
     if (!selectionWork.cancel()) {
@@ -197,6 +247,8 @@ internal fun NotebookEditor(
   val back = {
     if (wheel != null) wheel = null
     else if (find) find = false
+    else if (readPdf) readPdf = false
+    else if (selectionWork.cancel()) Unit
     else if (voices) voices = false
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (selection.isNotEmpty()) canvas?.clearSelection()
@@ -208,6 +260,7 @@ internal fun NotebookEditor(
   DisposableEffect(cache) { onDispose { cache.dispose() } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     canvas?.editor?.finishEditing()
+    reading.save(info.id, session.state.value.page.id)
     player.pause()
     settings.save(latestTools)
   }
@@ -305,6 +358,7 @@ internal fun NotebookEditor(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
+                sheet.onGestureStart = { selectionWork.cancel() }
                 sheet.onWheel = { wheel = it }
                 sheet.onSelection = {
                   selectionWork.cancel()
@@ -329,9 +383,10 @@ internal fun NotebookEditor(
                 sheet.lastView = lastView
                 sheet.savedSelection = savedSelection
                 sheet.bind(latest.page, tools, dark, latest.document.paginated)
+                cache.bind(latest.page)
                 sheet.listening.index = timeline.takeIf { listening }
                 sheet.listening.onJump = { choices ->
-                  if (choices.size == 1) play(choices.single()) else hits = choices
+                  if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = { follow = false }
                 sheet.listening.follow(moment, accent)
@@ -342,8 +397,8 @@ internal fun NotebookEditor(
             )
           }
         }
-        if (slowSave && state.save == SaveState.SAVING) {
-          val saving = stringResource(R.string.qn_saving)
+        if (selectionWork.busy || slowSave && state.save == SaveState.SAVING) {
+          val saving = stringResource(if (selectionWork.busy) R.string.qn_working else R.string.qn_saving)
           LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter)
             .semantics { contentDescription = saving })
         }
@@ -360,7 +415,20 @@ internal fun NotebookEditor(
                 session.editFrom(page, next)
               }
             },
-            onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork)
+            onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
+            onTransfer = { requested, target, copy ->
+              val latest = session.state.value
+              if (latest.page !== page || latest.document.pages !== note.pages ||
+                canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
+              else {
+                follow = false
+                selectionWork.transfer(scope, requested, {
+                  session.transferSelectionAsync(page, it, target, copy)
+                }) { success ->
+                  if (success) canvas?.clearSelection() else onNotice(R.string.qn_page_transfer_refused)
+                }
+              }
+            })
           tools.selected == EditorTool.TEXT -> FormattingDock(
             canvas?.editor, formatting, dark && page.pdf == null,
             { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, dock)
@@ -376,21 +444,40 @@ internal fun NotebookEditor(
     }
   }
 
-  NotebookFindPanel(note, session, find, { find = false }) { hit ->
+  NotebookFindPanel(note, session, find && foreground, { find = false }, cache.pdf, ::visitPdf) { hit ->
+    if (!find) return@NotebookFindPanel
     find = false
     finish()
+    val candidate = session.state.value.document.pages.getOrNull(hit.index)
+    if (candidate?.id != hit.pageId || candidate.text != hit.source) {
+      onNotice(R.string.qn_find_changed)
+      return@NotebookFindPanel
+    }
     session.showPage(hit.index)
     setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
-  if (note.paginated) PageList(state, session, pageList) { pageList = false }
-  VoicePanel(note, session, player, voices, { voices = false }, onRecord, ::play, onTranscribe)
-  JumpToAudio(note, hits, { hits = emptyList() }, ::play)
+  if (note.paginated) PageList(state, session, pageList, onDuplicate = {
+    if (pageList && !selectionWork.busy) {
+      selectionWork.transfer(scope, emptySet(), { session.duplicatePageAsync(page) }) { success ->
+        if (!success) onNotice(R.string.qn_page_duplicate_refused)
+      }
+    }
+  }) { pageList = false }
+  if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
+  VoicePanel(note, session, player, voices, { voices = false }, onRecord, ::play, onTranscribe, ::playLinked)
+  JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
   FluidConfirmationDialog(
     visible = options, onDismissRequest = { options = false }, title = stringResource(R.string.qn_options),
     actions = buildList {
       add(FluidAlertAction(stringResource(R.string.qn_find), ::openSearch))
+      if (page.pdf != null) add(FluidAlertAction(stringResource(R.string.qn_pdf_page_action), {
+        focus.clearFocus()
+        follow = false
+        readPdf = true
+      }))
       if (narrow) add(FluidAlertAction(stringResource(R.string.qn_photo), ::addPhoto))
+      add(FluidAlertAction(stringResource(R.string.qn_add_pdf_note), onAddPdf))
       add(FluidAlertAction(stringResource(R.string.qn_paste_photo), {
         if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
       }))

@@ -29,6 +29,7 @@ import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
@@ -42,11 +43,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private val saved: SavedStateHandle,
   private val printWriter: (suspend (NotebookDocument, File) -> Unit)? = null,
   private val transcriptions: NotebookTranscriptions? = null,
+  openPdf: (suspend (android.content.Context, File) -> NotebookPdf)? = null,
 ) : AndroidViewModel(application) {
   val store = File(application.filesDir, "quaderno").let { location ->
     if (transcriptions == null) NotebookStore(location) else NotebookStore(location, transcriptions)
   }
-  val media = NotebookMedia(application, store)
+  val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
+  val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
   val player = NotebookPlayer(application, store)
   val aria = NotebookAria(viewModelScope, store) { ariaAccess() }
@@ -85,6 +88,51 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val current = session?.state?.value ?: return
     saved["imagePoint"] = doubleArrayOf(point.x, point.y)
     saved["imagePage"] = current.page.id
+    saved["imageNote"] = current.document.info.id
+  }
+
+  fun expectPdf(): Boolean {
+    val active = session ?: return false
+    if (busy || saved.get<String>("pdfNote") != null) return false
+    saved["pdfNote"] = active.noteId
+    saved["pdfFolder"] = active.state.value.document.info.folderId
+    return true
+  }
+
+  fun addPdf(uri: Uri?) = whenReady {
+    val noteId = saved.remove<String>("pdfNote") ?: return@whenReady
+    val folder = saved.remove<String>("pdfFolder") ?: return@whenReady
+    uri ?: return@whenReady
+    operation(R.string.qn_import_failed) {
+      val active = requireNotNull(session)
+      check(active.noteId == noteId && active.state.value.document.info.folderId == folder)
+      context.notebookFolders().requireFolder(folder)
+      if (!active.flush()) {
+        message = context.getString(R.string.qn_failed)
+        return@operation
+      }
+      val sourceRevision = active.state.value.document.revision
+      val imported = withContext(Dispatchers.IO) {
+        val source = File.createTempFile("qn-pdf-import-", ".tmp", context.cacheDir)
+        try {
+          files.receive(uri, source, 512L shl 20)
+          val fresh = media.pdfNote(source, files.title(uri), folder)
+          context.notebookFolders().requireFolder(folder)
+          ensureActive()
+          store.save(fresh, mapOf(fresh.assets().single().sha256 to source))
+        } finally { source.delete() }
+      }
+      // Saving the new file and leaving the old editor have separate outcomes. A recording
+      // or further changes on the original always take precedence over switching the screen.
+      refresh()
+      if (session !== active || !active.finishIfSaved(sourceRevision)) {
+        message = context.getString(R.string.qn_pdf_in_folder)
+        return@operation
+      }
+      player.stop()
+      leaveEditor(active)
+      activate(imported)
+    }
   }
 
   private fun whenReady(action: () -> Unit) {
@@ -95,16 +143,24 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   init {
     operation(R.string.qn_open_failed) {
+      media.cleanAbandonedCopies()
       refresh()
-      val recovery = recording.recover(catalog)
+      val folders = context.notebookFolders()
+      val known = catalog.notes.filter { folders.classified(it.folderId) }.mapTo(hashSetOf()) { it.id }
+      val recovery = recording.recover(catalog.copy(
+        recordingDrafts = catalog.recordingDrafts.intersect(known),
+        durations = catalog.durations.filterKeys { it in known },
+        unreadable = catalog.unreadable + catalog.notes.size - known.size,
+      ))
       if (recovery.notice != null) {
         message = context.getString(recovery.notice)
         refresh()
       }
-      val resume = recovery.active ?: saved.get<String>("note")
+      val previous = saved.remove<String>("note")
+      val previousPage = saved.remove<String>("page")
+      val resume = recovery.active ?: previous
       if (resume != null) {
-        saved.remove<String>("note")
-        activate(withContext(Dispatchers.IO) { store.load(resume) }, saved.remove<String>("page"))
+        activate(loadVisible(resume), previousPage.takeIf { previous == resume })
       }
     }
     viewModelScope.launch {
@@ -191,6 +247,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
         }
         val label = when {
+          error is UnclassifiedFolder -> R.string.qlibrary_unclassified
           error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
           error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
           error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
@@ -214,6 +271,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun refresh() {
     catalog = withContext(Dispatchers.IO) { store.catalog() }
+  }
+
+  private suspend fun loadVisible(id: String): NotebookDocument {
+    context.noteRevisions(store, listOf(id))
+    val note = withContext(Dispatchers.IO) { store.load(id) }
+    context.notebookFolders().requireFolder(note.info.folderId)
+    if (note.info.trashedAt != null) throw UnclassifiedFolder()
+    return note
   }
 
   private suspend fun ariaAccess(): (NoteInfo) -> Boolean {
@@ -252,7 +317,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun activate(document: NotebookDocument, restorePage: String? = null) {
     check(document.info.trashedAt == null && session == null)
     val active = NotebookSession(document, store::save)
-    if (restorePage != null) active.showPage(document.pages.indexOfFirst { it.id == restorePage })
+    val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
+    if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
     saved["note"] = document.info.id
     pageObserver?.cancel()
@@ -268,13 +334,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun createPaged(folder: String, paper: Paper) = newNote(folder, paper, paginated = true)
 
   private fun newNote(folder: String, paper: Paper, paginated: Boolean) = operation(R.string.qn_write_failed) {
+    context.notebookFolders().requireFolder(folder)
     val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(NotePage(paper = paper)), paginated = paginated)
     activate(withContext(Dispatchers.IO) { store.save(note) })
   }
 
   suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
     val task = currentCoroutineContext()
-    store.search(query) { task.ensureActive() }
+    val folders = context.notebookFolders()
+    store.searchAccessible(query, { folders.classified(it.folderId) }) { task.ensureActive() }
   }
 
   fun manage(ids: List<String>, action: LibraryAction) = whenReady { applyManagement(ids, action) }
@@ -282,6 +350,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun applyManagement(ids: List<String>, action: LibraryAction) = operation(R.string.qn_write_failed) {
     check(session == null)
     val selected = ids.distinct()
+    val folders = context.notebookFolders()
+    if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
     val failed = withContext(Dispatchers.IO) {
       var failures = 0
       for (id in selected) {
@@ -289,6 +359,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         try {
           val document = store.load(id)
           val info = document.info
+          folders.requireFolder(info.folderId)
           check(document.draft == null && (info.trashedAt != null) == (action == LibraryAction.Restore))
           if (action == LibraryAction.Duplicate) {
             val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
@@ -316,7 +387,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun open(id: String) = operation(R.string.qn_open_failed) {
-    activate(withContext(Dispatchers.IO) { store.load(id) })
+    activate(loadVisible(id))
   }
 
   fun close() = operation(R.string.qn_write_failed) {
@@ -358,6 +429,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun leaveEditor(active: NotebookSession) {
+    reading.save(active.noteId, active.state.value.page.id)
     pageObserver?.cancel()
     pageObserver = null
     saved.remove<String>("page")
@@ -372,7 +444,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun cover(id: String, cover: Cover?) = operation(R.string.qn_write_failed) {
     withContext(Dispatchers.IO) {
-      val old = store.load(id)
+      val old = loadVisible(id)
       store.save(old.copy(info = old.info.copy(cover = cover, updatedAt = System.currentTimeMillis())))
     }
     refresh()
@@ -400,6 +472,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     whenReady {
       operation(R.string.qn_import_failed) {
         check(session == null && batch == null && preview == null)
+        context.notebookFolders().requireFolder(folder)
         var result: BatchReview? = null
         preparing = currentCoroutineContext()[Job]
         try {
@@ -431,6 +504,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun confirmBatch(transcribe: Boolean, route: TranscriptionPreferences? = transcriptionRoute) = operation(R.string.qn_import_failed) {
     val review = batch ?: return@operation
+    val folders = context.notebookFolders()
+    review.notes.forEach { folders.requireFolder(it.folderId) }
     check(review.revisions.isNotEmpty())
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || review.hasAudio)
@@ -446,6 +521,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (uri == null || session != null || preview != null || batch != null) return@whenReady
     operation(R.string.qn_import_failed) {
       val folder = importFolder
+      context.notebookFolders().requireFolder(folder)
       val reviewVoice = canTranscribe
       var prepared: ImportPreview? = null
       try {
@@ -473,6 +549,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun confirmImport(transcribe: Boolean = false, route: TranscriptionPreferences? = transcriptionRoute) =
     operation(R.string.qn_import_failed) {
     val pending = preview ?: return@operation
+    context.notebookFolders().requireFolder(pending.folder)
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || pending.documents.any { it.recordings.any { voice -> voice.canTranscribe } })
     val created = withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
@@ -496,10 +573,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun insertImage(uri: Uri?) = whenReady {
     val point = saved.remove<DoubleArray>("imagePoint")
     val pageId = saved.remove<String>("imagePage")
+    val noteId = saved.remove<String>("imageNote")
     uri ?: return@whenReady
     operation(R.string.qn_photo_failed) {
       val active = requireNotNull(session)
       val state = active.state.value
+      check(state.document.info.id == noteId)
       val index = state.document.pages.indexOfFirst { it.id == pageId }
       require(index >= 0)
       active.showPage(index)
@@ -555,6 +634,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return@operation
     }
     val note = active.state.value.document
+    context.notebookFolders().requireFolder(note.info.folderId)
     val file = withContext(Dispatchers.IO) { File.createTempFile("qn-print-", ".pdf", context.cacheDir) }
     try {
       withContext(Dispatchers.IO) { (printWriter ?: files::printFile)(note, file) }
@@ -565,6 +645,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } finally {
       if (printPreview?.file != file) file.delete()
     }
+  }
+
+  internal suspend fun canPrint(preview: PrintPreview): Boolean = try {
+    context.noteRevisions(store, listOf(preview.id))[preview.id] == preview.revision
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    false
   }
 
   fun printFinished(preview: PrintPreview, failure: Int? = null) {
@@ -580,6 +668,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } else if (session?.flush() == false) {
       message = context.getString(R.string.qn_failed)
     } else {
+      context.noteRevisions(store, ids)
       savingIds = ids
     }
   }
@@ -609,6 +698,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     uri ?: return@whenReady
     operation(R.string.qn_export_failed) {
       check(session?.flush() != false)
+      context.noteRevisions(store, ids)
       val result = try {
         withContext(Dispatchers.IO) { files.export(ExportRequest(ids, separate, format), uri) }
       } catch (error: Exception) {

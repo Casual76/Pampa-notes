@@ -1,0 +1,27 @@
+package dev.pampa.pampanotes.quaderno.playback
+
+import android.content.Context
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+
+internal class ListeningLead(context: Context) {
+  private val preferences = context.applicationContext.getSharedPreferences("quaderno.listening", Context.MODE_PRIVATE)
+
+  // The panel and the editor have separate lifetimes. Read the current choice on every jump.
+  var seconds: Int
+    get() = try {
+      preferences.getInt(KEY, DEFAULT_SECONDS).coerceIn(0, MAX_SECONDS)
+    } catch (_: ClassCastException) {
+      DEFAULT_SECONDS
+    }
+    set(value) {
+      preferences.edit().putInt(KEY, value.coerceIn(0, MAX_SECONDS)).apply()
+    }
+
+  fun startMs(anchor: AudioAnchor): Long = (anchor.startMs - seconds * 1_000L).coerceAtLeast(0L)
+
+  companion object {
+    const val MAX_SECONDS = 10
+    private const val DEFAULT_SECONDS = 2
+    private const val KEY = "leadSeconds"
+  }
+}

@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 
 internal class NotebookSheet(context: Context) : ViewGroup(context) {
   val editor = NotebookTextView(context)
+  var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
   var commitPage: ((NotePage, NotePage) -> NotePage?)? = null
   var onWheel: (WheelPlacement?) -> Unit = {}
@@ -31,6 +32,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
   var onOverflow: (Int?) -> Unit = {}
   val listening = SheetListening(this)
+  val pdfNavigation = PdfNavigation(this)
   var recordingTime: () -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
   var page = NotePage()
@@ -59,6 +61,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var lastView: DoubleArray? = null
   var savedSelection: IntArray? = null
   private var revealCursor = false
+  private var pageNeedsLayout = false
   private val grow = Runnable {
     if (!paginated && editor.height > page.height) change(page.copy(height = editor.height + page.width / 2f))
   }
@@ -93,9 +96,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val cursor = if (replaced) savedSelection?.copyOf() else null
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
+    if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
     if (replaced || switched) touch.reset()
     if (replaced) {
       transform = null
+      pageNeedsLayout = true
       ink.clear()
       editor.finishEditing()
       editor.invalidatePageInput()
@@ -195,7 +200,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
     val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
-    var next = transform ?: initialView(extent)
+    // The true height of overflowing text is only known at this point. Applying the old
+    // nominal bottom first would overwrite the user's saved reading point.
+    var next = if (pageNeedsLayout) initialView(extent) else transform ?: initialView(extent)
+    pageNeedsLayout = false
     val resized = width != lastWidth || height != lastHeight
     if (resized) {
       next = next.withViewport(viewport())
@@ -235,6 +243,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     revealCursor = false
     display(next)
     listening.laidOut()
+    pdfNavigation.laidOut()
     removeCallbacks(grow)
     if (!paginated && editor.height > page.height) post(grow)
   }
@@ -243,13 +252,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val view = transform ?: return
     canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
     paper.draw(canvas, page, toScreen, dark, bitmap)
+    pdfNavigation.draw(canvas, toScreen)
     val clip = canvas.save()
     canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
       (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat())
     val live = touch.live()
     val darkInk = dark && page.pdf == null
     if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-    ink.draw(canvas, page.strokes, toScreen, darkInk)
+    ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk)
     if (live != null && live.brush != Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
     canvas.restoreToCount(clip)
   }
@@ -270,8 +280,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     touch.generic(event) || super.dispatchGenericMotionEvent(event)
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) onGestureStart()
     listening.input(event)
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      pdfNavigation.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
       textTouch = tools.selected == EditorTool.TEXT && !event.isStylus(0)

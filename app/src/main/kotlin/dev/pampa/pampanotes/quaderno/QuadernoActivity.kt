@@ -90,6 +90,7 @@ internal fun QuadernoApp(model: QuadernoViewModel) {
 private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
+  val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::addPdf)
   val context = LocalContext.current
   val resources = LocalResources.current
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -121,12 +122,17 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           model.importFolder = folder
           select.launch(arrayOf("*/*"))
         },
-        preview = { noteId -> index[noteId]?.let { NoteThumbnail(it, model.store, model.media) } },
+        preview = { noteId ->
+          val info = index[noteId]
+          val revision = catalog.revisions[noteId]
+          if (info != null && revision != null) NoteThumbnail(info, revision, model.store, model.media)
+        },
       )
     } else {
-      (active ?: model.closing)?.let { session ->
+      (active?.takeIf { key == "editor:${it.noteId}" } ?: model.closing?.takeIf { key == "editor:${it.noteId}" })?.let { session ->
         NotebookEditor(
           session = session,
+          reading = model.reading,
           media = model.media,
           player = model.player,
           onRecord = {
@@ -143,6 +149,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onRecover = model::recoverRecording,
           onKeepLocal = model::keepLocalCopy,
           onBack = model::close,
+          onAddPdf = { if (model.expectPdf()) pdf.launch(arrayOf("application/pdf")) },
           onPaper = model::paper,
           onImage = { center ->
             model.expectImage(center)

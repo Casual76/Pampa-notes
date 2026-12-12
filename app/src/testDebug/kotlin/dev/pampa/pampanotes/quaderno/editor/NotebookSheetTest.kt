@@ -49,6 +49,52 @@ class NotebookSheetTest {
     } finally { event.recycle() }
   }
 
+  @Test fun startingToWriteCancelsAPendingPageChangeBeforeTheStrokeIsCommitted() = kotlinx.coroutines.runBlocking {
+    val work = SelectionWork()
+    val rendering = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+    var published = false
+    val job = requireNotNull(work.transfer(this, emptySet(), {
+      rendering.complete(Unit)
+      ready.await()
+      published = true
+      true
+    }, { fail("Unexpected change of active page") }))
+    rendering.await()
+    sheet.onGestureStart = { work.cancel() }
+    send(MotionEvent.ACTION_DOWN, position = 300f)
+    send(MotionEvent.ACTION_MOVE, position = 325f)
+    ready.complete(Unit)
+    job.join()
+    assertFalse(published)
+    send(MotionEvent.ACTION_UP, position = 355f)
+    assertEquals(3, sheet.page.strokes.single().points.size)
+    assertEquals(1, edits.size)
+  }
+
+  @Test fun switchingBackToTextExtendingBelowTheNominalPagePreservesTheReadingPosition() {
+    val a = NotePage(height = 1200f, text = PageText("Riga\n".repeat(220)))
+    val b = NotePage()
+    fun layout() {
+      sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+      sheet.layout(0, 0, 1080, 780)
+    }
+    val view = doubleArrayOf(2.0, 500.0, 4500.0)
+    sheet.lastView = view
+    sheet.bind(a, NotebookTools(), false, true)
+    layout()
+    assertEquals(4500.0, sheet.transform!!.readingPoint.y, .01)
+    sheet.lastView = DoubleArray(3)
+    sheet.bind(b, NotebookTools(), false, true)
+    layout()
+    sheet.lastView = view
+    sheet.bind(a, NotebookTools(), false, true)
+    layout()
+    assertEquals(2.0, sheet.transform!!.zoom, .001)
+    assertEquals(4500.0, sheet.transform!!.readingPoint.y, .01)
+  }
+
   @Test fun onlyAReleaseWithoutContactOpensOrRepositionsTheWheel() {
     val wheels = mutableListOf<WheelPlacement>()
     sheet.onWheel = { placement -> placement?.let(wheels::add) }

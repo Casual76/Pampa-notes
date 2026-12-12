@@ -1,0 +1,32 @@
+<resources>
+  <string name="qn_pdf_text_failed">Testo della pagina non disponibile. Puoi usare gli eventuali rimandi e l’indice.</string>
+  <string name="qn_add_pdf_note">Nuova nota da PDF</string>
+  <string name="qn_pdf_in_folder">PDF salvato in una nuova nota nella stessa cartella. Puoi continuare qui.</string>
+  <string name="qn_pdf_page_action">Consulta questa pagina PDF</string>
+  <string name="qn_pdf_typed">Appunti</string>
+  <string name="qn_pdf_label">PDF</string>
+  <string name="qn_pdf_page_title">PDF · pagina %1$d</string>
+  <string name="qn_pdf_text">Testo</string>
+  <string name="qn_pdf_outline">Indice</string>
+  <string name="qn_pdf_links">Rimandi</string>
+  <string name="qn_pdf_link_target">Vai a pagina %1$d</string>
+  <string name="qn_pdf_missing_text">Questa pagina non contiene testo selezionabile.</string>
+  <string name="qn_pdf_copy_page">Copia testo della pagina</string>
+  <string name="qn_pdf_section">Parte %1$d di %2$d</string>
+  <string name="qn_pdf_prev_section">Parte precedente</string>
+  <string name="qn_pdf_next_section">Parte successiva</string>
+  <string name="qn_pdf_copied">Testo copiato</string>
+  <string name="qn_pdf_missing">Impossibile leggere questa pagina del PDF. Controlla la disponibilità del file e riprova.</string>
+  <string name="qn_pdf_changed">Le pagine sono cambiate. Ripeti la ricerca.</string>
+  <string name="qn_pdf_find_empty">Nessuna corrispondenza nelle pagine PDF disponibili.</string>
+  <string name="qn_pdf_find_image">Le pagine PDF lette non contengono testo selezionabile.</string>
+  <string name="qn_pdf_find_more">Ricerca parziale. Raffina il testo o consulta la singola pagina.</string>
+  <string name="qn_pdf_find_unavailable">Pagine PDF non consultate · %1$d</string>
+  <string name="qn_pdf_find_fail">Impossibile completare la ricerca nel PDF.</string>
+  <string name="qn_pdf_find_hint">Cerca nel testo selezionabile delle pagine PDF della nota.</string>
+  <string name="qn_pdf_find_no_position">Il PDF contiene il testo ma non indica la posizione esatta.</string>
+  <string name="qn_pdf_partial">Alcune voci dell’indice o dei rimandi non sono disponibili.</string>
+  <string name="qn_pdf_links_hint">Rimandi interni a pagine ancora presenti nella nota.</string>
+  <string name="qn_page_transfer_refused">Il gruppo non entra nella pagina o la nota è cambiata. Nessun elemento è stato trasferito.</string>
+  <string name="qn_page_duplicate_refused">Impossibile duplicare la pagina. Controlla i limiti della nota e riprova.</string>
+</resources>

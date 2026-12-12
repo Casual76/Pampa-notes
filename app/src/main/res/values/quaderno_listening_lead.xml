@@ -1,0 +1,10 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <string name="qn_listening_lead">Riascolto di parole e tratti</string>
+  <string name="qn_listening_exact">Punto esatto (0 s)</string>
+  <plurals name="qn_listening_earlier">
+    <item quantity="one">%1$d secondo prima</item>
+    <item quantity="other">%1$d secondi prima</item>
+  </plurals>
+  <string name="qn_listening_less">Riduci l’anticipo di un secondo</string>
+  <string name="qn_listening_more">Aumenta l’anticipo di un secondo</string>
+</resources>

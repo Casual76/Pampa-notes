@@ -99,19 +99,23 @@ private fun LibraryBrowser(
   search: suspend (String) -> Set<String>,
   onAria: ((List<String>) -> Unit)?,
 ) {
-  val library = storage.library
+  val library = remember(storage.library) { storage.library.forDisplay() }
+  val available = remember(collection, library.folders) {
+    collection.active.filter { it.folderId == NoteInfo.ROOT || it.folderId in library.folders }
+  }
+  val withheld = available.size != collection.active.size || library.folders.size != storage.library.folders.size
   val current = library.currentId
   val parent = library.folders[current]?.parentId
   val names = rememberFolderNames(library)
   val focus = LocalFocusManager.current
   val host = LocalFluidGlassModalHostState.current
   var savedView by rememberSaveable { mutableStateOf(LibraryView.Folder) }
-  val view = if (onManage == null) LibraryView.Folder else savedView
+  val view = if (onManage == null && savedView != LibraryView.Recent) LibraryView.Folder else savedView
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var sheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
   var coverId by rememberSaveable { mutableStateOf<String?>(null) }
-  val results = rememberLibrarySearch(query, collection.active, search)
+  val results = rememberLibrarySearch(query, available, search)
   val filtered = query.isNotBlank()
   val inFolder = !filtered && view == LibraryView.Folder
   val inTrash = !filtered && view == LibraryView.Trash
@@ -125,12 +129,16 @@ private fun LibraryBrowser(
   val notes = remember(library, collection, view, query, results.matches) {
     collection.visible(library, view, query, results.matches)
   }
+  val calendar = rememberLibraryCalendar()
+  val sections = remember(notes, calendar.zone, filtered, inTrash) {
+    if (filtered || inTrash) listOf(null to notes) else libraryMonths(notes, calendar.zone).toList()
+  }
   val coverNote = remember(coverId, notes) {
     coverId?.let { id -> notes.firstOrNull { it.id == id && it.trashedAt == null } }
   }
-  LaunchedEffect(coverNote, coverId, results.pending, collection.active) {
+  LaunchedEffect(coverNote, coverId, results.pending, available) {
     val id = coverId ?: return@LaunchedEffect
-    if (coverNote == null && (!results.pending || collection.active.none { it.id == id })) coverId = null
+    if (coverNote == null && (!results.pending || available.none { it.id == id })) coverId = null
   }
   val ids = remember(notes) { notes.map { it.id } }
   val choice = rememberSelection()
@@ -138,21 +146,20 @@ private fun LibraryBrowser(
   val chosen = if (selecting) notes.filter { it.id in choice } else emptyList()
   val currentSelection by rememberUpdatedState(chosen)
   val currentCover by rememberUpdatedState(coverNote)
-  LaunchedEffect(selecting, ids, results.pending, collection.active) {
+  LaunchedEffect(selecting, ids, results.pending, available) {
     if (chosen.isEmpty() && !results.pending && sheet == LibrarySheet.MoveNotes) sheet = null
     if (!selecting) return@LaunchedEffect
-    val valid = if (results.pending) collection.active.map { it.id } else ids
+    val valid = if (results.pending) available.map { it.id } else ids
     val retained = choice.idsIn(valid)
     if (valid.isEmpty() || (retained.isEmpty() && choice.hasSelection)) choice.exit()
-    else if (choice.countIn(valid.size) > retained.size) {
-      if (choice.engineState.isAllExcept) choice.selectAll(retained)
-      else choice.engineState.retainOnly(retained)
-    }
+    else if (choice.hasSelection && (choice.countIn(valid.size) != retained.size ||
+      retained.size == valid.size)) choice.selectAll(retained)
   }
   val selectLabel = rememberSelectionLabels().select
   val rootTitle = stringResource(R.string.qlibrary_root)
   val newLabel = stringResource(R.string.qlibrary_new_note)
   val pagedLabel = stringResource(R.string.qlibrary_new_paged)
+  val recentLabel = stringResource(R.string.qlibrary_recent)
   val favoritesLabel = stringResource(R.string.qlibrary_favorites)
   val trashLabel = stringResource(R.string.qlibrary_trash)
   val folderLabel = stringResource(R.string.qlibrary_new_folder)
@@ -169,6 +176,24 @@ private fun LibraryBrowser(
     focus.clearFocus()
     searching = false
     choice.start(id)
+  }
+
+  fun selectMonth(group: List<NoteInfo>, checked: Boolean) {
+    if (searching) {
+      focus.clearFocus()
+      searching = false
+    }
+    val selected = choice.idsIn(ids)
+    val monthIds = group.mapTo(hashSetOf()) { it.id }
+    choice.selectAll(if (checked) selected + monthIds else selected - monthIds)
+  }
+
+  fun toggleNote(id: String) {
+    // Rebuild one frozen set rather than materialising an entire month one key at a time.
+    if (choice.engineState.isAllExcept || choice.countIn(ids.size) + 1 >= ids.size) {
+      val actual = choice.idsIn(ids)
+      choice.selectAll(if (id in actual) actual - id else actual + id)
+    } else choice.toggle(id)
   }
 
   fun browse(next: LibraryView) {
@@ -234,6 +259,7 @@ private fun LibraryBrowser(
         filtered -> stringResource(R.string.qlibrary_results)
         inFolder -> names[current] ?: rootTitle
         inTrash -> trashLabel
+        view == LibraryView.Recent -> recentLabel
         else -> favoritesLabel
       },
       listState = when {
@@ -293,6 +319,7 @@ private fun LibraryBrowser(
                 button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, library.paper(current)) })
               }
               button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
+              button("recent", FluidIcons.History, recentLabel, onClick = { browse(LibraryView.Recent) })
               if (onManage != null) {
                 button("favorites", FluidIcons.Star, favoritesLabel, onClick = { browse(LibraryView.Favorites) })
                 button("show-trash", FluidIcons.Delete, trashLabel, onClick = { browse(LibraryView.Trash) })
@@ -324,6 +351,9 @@ private fun LibraryBrowser(
           )
         }
       }
+      if (withheld) item("folder-pending") {
+        FluidInlineMessage(message = stringResource(R.string.qlibrary_unclassified), tone = FluidTone.Warning)
+      }
       if (catalog.unreadable > 0) {
         item("catalog-error") {
           FluidInlineMessage(
@@ -349,27 +379,37 @@ private fun LibraryBrowser(
           )
         }
       }
-      if (children.isNotEmpty() && notes.isNotEmpty()) {
-        item("notes") { FluidSectionHeader(rootTitle) }
-      }
-      fluidGridItems(notes, columns, key = { "note-${it.id}" }) { note ->
-        key(note.id) {
-          LibraryNoteTile(
-            note = note,
-            durationMs = catalog.durations[note.id],
-            location = if (inFolder) null else names[note.folderId] ?: rootTitle,
-            selected = if (selecting) note.id in choice else null,
-            onClick = {
-              when {
-                selecting -> choice.toggle(note.id)
-                inTrash -> startSelection(note.id)
-                else -> onOpen(note.id)
-              }
-            },
-            onSelect = { if (selecting) choice.toggle(note.id) else startSelection(note.id) },
-            onCover = if (inTrash) null else ({ coverId = note.id }),
-            preview = preview,
-          )
+      sections.forEach { (month, group) ->
+        if (month != null) {
+          item("month-$month") {
+            LibraryMonthHeader(
+              month = month,
+              current = calendar.month,
+              selected = if (selecting) group.count { it.id in choice } else 0,
+              total = group.size,
+              onCheckedChange = { selectMonth(group, it) },
+            )
+          }
+        }
+        fluidGridItems(group, columns, key = { "note-${it.id}" }) { note ->
+          key(note.id, calendar.zone) {
+            LibraryNoteTile(
+              note = note,
+              durationMs = catalog.durations[note.id],
+              location = if (inFolder) null else names[note.folderId] ?: rootTitle,
+              selected = if (selecting) note.id in choice else null,
+              onClick = {
+                when {
+                  selecting -> toggleNote(note.id)
+                  inTrash -> startSelection(note.id)
+                  else -> onOpen(note.id)
+                }
+              },
+              onSelect = { if (selecting) toggleNote(note.id) else startSelection(note.id) },
+              onCover = if (inTrash) null else ({ coverId = note.id }),
+              preview = preview,
+            )
+          }
         }
       }
       if (children.isEmpty() && notes.isEmpty() && (!inFolder || parent != null || catalog.unreadable == 0)) {
@@ -387,6 +427,10 @@ private fun LibraryBrowser(
             view == LibraryView.Favorites -> FluidEmptyState(
               title = stringResource(R.string.qlibrary_empty_favorites),
               detail = stringResource(R.string.qlibrary_empty_favorites_detail),
+            )
+            view == LibraryView.Recent -> FluidEmptyState(
+              title = stringResource(R.string.qlibrary_empty),
+              detail = stringResource(R.string.qlibrary_empty_recent_detail),
             )
             else -> FluidEmptyState(
               title = stringResource(R.string.qlibrary_empty),

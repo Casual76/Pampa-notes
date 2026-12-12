@@ -7,12 +7,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -24,18 +27,24 @@ internal fun NotebookFindPanel(
   session: NotebookSession,
   visible: Boolean,
   close: () -> Unit,
+  pdfReader: NotebookPdfReader,
+  visitPdf: (PdfJump) -> Unit,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
   FluidGlassModalPortal(visible = visible, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     var query by rememberSaveable { mutableStateOf("") }
+    val hasPdf = remember(note.pages) { note.pages.any { it.pdf != null } }
+    var pdf by rememberSaveable(note.info.id, hasPdf) {
+      mutableStateOf(hasPdf && note.pages.none { it.text.value.isNotBlank() })
+    }
     var replacement by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable(query) { mutableIntStateOf(0) }
     var changed by remember(query) { mutableStateOf(false) }
     var result by remember(query, note.pages) { mutableStateOf<MatchSet?>(null) }
-    LaunchedEffect(query, note.pages) {
-      if (query.isNotEmpty()) {
+    LaunchedEffect(query, note.pages, pdf, visible) {
+      if (!pdf && query.isNotEmpty() && visible) {
         result = withContext(Dispatchers.Default) {
           val job = currentCoroutineContext()
           note.findTyped(query) { job.ensureActive() }
@@ -45,11 +54,25 @@ internal fun NotebookFindPanel(
     val found = result?.matches.orEmpty()
     val index = selected.coerceAtMost(found.lastIndex)
     val hit = found.getOrNull(index)
-    FluidSheetScaffold(title = title) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(visible) { if (visible) focus.requestFocus() }
+    FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(close)) {
+      if (hasPdf) {
+        val notesLabel = stringResource(R.string.qn_pdf_typed)
+        val pdfLabel = stringResource(R.string.qn_pdf_label)
+        FluidSegmentedControl(listOf(false, true), pdf, { pdf = it }, Modifier.fillMaxWidth()) {
+          if (it) pdfLabel else notesLabel
+        }
+      }
       FluidTextField(
         value = query, onValueChange = { if (it.length <= 512) query = it },
-        label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth(),
+        label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
+      if (pdf) {
+        if (visible) PdfResults(note, query, pdfReader, visitPdf)
+        FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
+        return@FluidSheetScaffold
+      }
       if (changed) Text(stringResource(R.string.qn_find_changed), color = MaterialTheme.colorScheme.error)
       if (query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
       if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty))

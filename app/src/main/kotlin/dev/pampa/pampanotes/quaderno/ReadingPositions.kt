@@ -1,0 +1,64 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.content.SharedPreferences
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import org.json.JSONArray
+
+/** Owned by the editor's main thread. A frame only updates three numbers in memory. */
+internal class ReadingPositions(
+  private val preferences: SharedPreferences,
+  private val capacity: Int = 48,
+) {
+  private val positions = linkedMapOf<Pair<String, String>, DoubleArray>()
+
+  init {
+    require(capacity in 1..128)
+    // An interrupted or obsolete preference must never block access to the actual notes.
+    val entries = runCatching {
+      preferences.getString(KEY, null)?.takeIf { it.length <= 64 * 1024 }?.let(::JSONArray)
+    }.getOrNull()
+    if (entries != null) for (i in maxOf(0, entries.length() - capacity) until entries.length()) {
+      val row = entries.optJSONArray(i) ?: continue
+      val note = row.optString(0, "")
+      val page = row.optString(1, "")
+      if (!NotebookDocument.validId(note) || !NotebookDocument.validId(page)) continue
+      val view = DoubleArray(3) { row.optDouble(2 + it) }
+      if (view.isValid()) positions[note to page] = view
+    }
+  }
+
+  fun lastPage(note: NotebookDocument): String? {
+    if (note.info.trashedAt != null) return null
+    val pageId = positions.keys.lastOrNull { it.first == note.info.id }?.second ?: return null
+    return pageId.takeIf { note.pages.any { page -> page.id == it } }
+  }
+
+  fun view(note: String, page: String): DoubleArray {
+    val key = note to page
+    positions[key]?.let { return it }
+    val result = DoubleArray(3)
+    if (positions.size >= capacity) positions.remove(positions.keys.first())
+    positions[key] = result
+    return result
+  }
+
+  fun save(note: String, page: String) {
+    val current = view(note, page)
+    positions.remove(note to page)
+    positions[note to page] = current
+    // A view which hasn't been measured yet still remembers the active page.
+    if (!current.isValid()) current.fill(0.0)
+    val entries = JSONArray()
+    for ((key, position) in positions) {
+      if (!position.isValid()) continue
+      entries.put(JSONArray().put(key.first).put(key.second)
+        .put(position[0]).put(position[1]).put(position[2]))
+    }
+    preferences.edit().putString(KEY, entries.toString()).apply()
+  }
+
+  private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= 1.0) &&
+    this[1] in -10_000_000.0..10_000_000.0 && this[2] in -10_000_000.0..10_000_000.0
+
+  private companion object { const val KEY = "places" }
+}

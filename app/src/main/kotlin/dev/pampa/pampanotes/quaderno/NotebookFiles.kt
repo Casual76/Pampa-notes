@@ -262,8 +262,9 @@ internal class NotebookFiles(
       val prepared = File.createTempFile("quaderno-", "." + format.extension, context.cacheDir)
       var created: DocumentFile? = null
       try {
-        val selected = store.revisions(ids)
+        val selected = context.noteRevisions(store, ids)
         prepareCopy(ids, format, prepared)
+        if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
         if (directory != null) {
           val title = fileName(store.load(ids.single()).info, format).substringBeforeLast('.')
           var name = "$title.${format.extension}"
@@ -274,9 +275,10 @@ internal class NotebookFiles(
           }
           created = directory.createFile(format.mime, name) ?: throw IOException("No file created")
         }
-        if (store.revisions(ids) != selected) throw StaleRevision()
+        if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
         val stream = resolver.openOutputStream(created?.uri ?: uri, "wt") ?: throw IOException("Cannot save")
         stream.use { output ->
+          if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
           store.deliver(selected) {
             prepared.inputStream().use { input ->
               val buffer = ByteArray(65536)
@@ -294,6 +296,7 @@ internal class NotebookFiles(
       } catch (error: Exception) {
         runCatching { created?.delete() }
         task.ensureActive()
+        if (error is UnclassifiedFolder) throw error
         if (directory == null) throw error
         failures[ids.single()] = when (error) {
           is StaleRevision -> R.string.qn_export_changed

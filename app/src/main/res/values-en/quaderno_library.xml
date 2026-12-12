@@ -1,6 +1,11 @@
 <resources>
   <string name="qlibrary_root">Notes</string>
   <string name="qlibrary_folders">Folders</string>
+  <string name="qlibrary_recent">Recent</string>
+  <string name="qlibrary_empty_recent_detail">Notes from all folders will appear here, with the most recently edited first.</string>
+  <string name="qlibrary_this_month">This month</string>
+  <string name="qlibrary_select_month">Select all notes in this month</string>
+  <string name="qlibrary_clear_month">Deselect all notes in this month</string>
   <string name="qlibrary_new_note">New note</string>
   <string name="qlibrary_new_paged">New paged note</string>
   <string name="qlibrary_new_folder">New folder</string>
@@ -69,4 +74,5 @@
     <item quantity="one">%1$d note couldn’t be read.</item>
     <item quantity="other">%1$d notes couldn’t be read.</item>
   </plurals>
+  <string name="qlibrary_unclassified">Some notes are hidden until their original folders can be verified.</string>
 </resources>

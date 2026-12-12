@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.ink
 import android.graphics.Rect
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import java.util.IdentityHashMap
 
 internal class InkWindow(val runs: List<IntRange>) {
@@ -15,10 +16,50 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   private val pens = ArrayList<Entry>()
   private val tapes = ArrayList<Entry>()
   private var frame = 0L
+  private var spatial: InkSpatialIndex? = null
+  private var snapshot: List<PenStroke>? = null
+  internal var rebuilds = 0
+    private set
 
   fun visit(strokes: List<PenStroke>, clip: Rect, draw: (PenStroke, InkWindow) -> Unit) {
+    // A List may be edited in place, even when its size and stroke IDs stay the same.
+    snapshot = null
+    spatial = null
     resetLayers()
-    frame++
+    scan(strokes) { select(it, clip) }
+    drawLayers(draw)
+  }
+
+  /** The caller must replace the list on every edit. Returns the number of exact window checks. */
+  fun visitSnapshot(strokes: List<PenStroke>, clip: Rect, draw: (PenStroke, InkWindow) -> Unit): Int {
+    if (strokes.size < MIN_INDEX_SIZE) {
+      visit(strokes, clip, draw)
+      return strokes.size
+    }
+    resetLayers()
+    val tree = spatial ?: InkSpatialIndex().also { spatial = it }
+    if (strokes is StrokeAppend && strokes.follows(snapshot)) {
+      val stroke = strokes.appended
+      val entry = entries[stroke] ?: Entry(stroke).also {
+        entries[stroke] = it
+        onIndexed?.invoke()
+      }
+      tree.append(entry)
+      snapshot = strokes
+    } else if (snapshot !== strokes) {
+      snapshot = null
+      tree.reset()
+      scan(strokes) { tree.add(it) }
+      tree.build()
+      rebuilds++
+      snapshot = strokes
+    }
+    val checks = tree.visit(clip) { select(it, clip) }
+    drawLayers(draw)
+    return checks
+  }
+
+  private inline fun scan(strokes: List<PenStroke>, accept: (Entry) -> Unit) {
     var distinct = 0
     for (stroke in strokes) {
       val entry = entries[stroke] ?: Entry(stroke).also {
@@ -27,42 +68,56 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       }
       if (entry.lastFrame != frame) distinct++
       entry.lastFrame = frame
-      if (!entry.select(clip)) continue
-      when (stroke.brush) {
-        Brush.HIGHLIGHTER -> markers.add(entry)
-        Brush.TAPE -> tapes.add(entry)
-        else -> pens.add(entry)
-      }
+      accept(entry)
     }
     if (entries.size > distinct) entries.values.removeAll { it.lastFrame != frame }
+  }
+
+  private fun select(entry: Entry, clip: Rect) {
+    if (!entry.select(clip, frame)) return
+    when (entry.stroke.brush) {
+      Brush.HIGHLIGHTER -> markers.add(entry)
+      Brush.TAPE -> tapes.add(entry)
+      else -> pens.add(entry)
+    }
+  }
+
+  private fun drawLayers(draw: (PenStroke, InkWindow) -> Unit) {
     markers.forEach { draw(it.stroke, it.window) }
     pens.forEach { draw(it.stroke, it.window) }
     tapes.forEach { draw(it.stroke, it.window) }
   }
 
   fun clear() {
+    snapshot = null
+    spatial = null
     entries.clear()
     resetLayers()
   }
 
   private fun resetLayers() {
+    frame++
     markers.clear()
     pens.clear()
     tapes.clear()
   }
 
-  private class Entry(val stroke: PenStroke) {
+  class Entry(val stroke: PenStroke) {
     var lastFrame = 0L
     lateinit var window: InkWindow
       private set
     private val last = stroke.points.size - 1
     private val blocks = maxOf(1, (last + STEP - 1) / STEP)
     private val bounds = FloatArray(4 * blocks)
-    private val visible = if (blocks > 1) BooleanArray(blocks) else null
+    private val visibility = if (blocks > 1) Visibility(blocks) else null
+    val top: Float
+    val bottom: Float
 
     init {
       val p = stroke.points
       val margin = stroke.width * 2f
+      var minY = Float.POSITIVE_INFINITY
+      var maxY = Float.NEGATIVE_INFINITY
       for (block in 0 until blocks) {
         val first = block * STEP
         var left = p.x(first)
@@ -80,7 +135,11 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
         bounds[offset + 1] = top - margin
         bounds[offset + 2] = right + margin
         bounds[offset + 3] = bottom + margin
+        minY = minOf(minY, bounds[offset + 1])
+        maxY = maxOf(maxY, bounds[offset + 3])
       }
+      top = minY
+      bottom = maxY
     }
 
     private fun intersects(block: Int, clip: Rect): Boolean {
@@ -89,13 +148,21 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
         bounds[i + 2] >= clip.left && bounds[i + 3] >= clip.top
     }
 
-    fun select(clip: Rect): Boolean {
-      if (visible == null) {
+    private class Visibility(blocks: Int) {
+      val flags = BooleanArray(blocks)
+      var lastCheck = 0L
+    }
+
+    fun select(clip: Rect, frame: Long): Boolean {
+      if (visibility == null) {
         if (!intersects(0, clip)) return false
         if (!::window.isInitialized) window = InkWindow(listOf(0..last))
         return true
       }
-      var changed = false
+      // Skipping a whole stroke is equivalent to clearing all of its visible blocks.
+      val visible = visibility.flags
+      var changed = frame - visibility.lastCheck > 1
+      visibility.lastCheck = frame
       var any = false
       for (i in visible.indices) {
         val hit = intersects(i, clip)
@@ -125,6 +192,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   }
 
   private companion object {
+    const val MIN_INDEX_SIZE = 64
     const val STEP = 512
   }
 }

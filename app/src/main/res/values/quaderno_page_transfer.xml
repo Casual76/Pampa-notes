@@ -1,0 +1,9 @@
+<resources>
+  <string name="qn_page_duplicate">Duplica questa pagina</string>
+  <string name="qn_transfer_copy">Copia in un’altra pagina</string>
+  <string name="qn_transfer_move">Sposta in un’altra pagina</string>
+  <string name="qn_transfer_copy_action">Copia</string>
+  <string name="qn_transfer_move_action">Sposta</string>
+  <string name="qn_transfer_copy_to">Copia a pagina %1$d</string>
+  <string name="qn_transfer_move_to">Sposta a pagina %1$d</string>
+</resources>

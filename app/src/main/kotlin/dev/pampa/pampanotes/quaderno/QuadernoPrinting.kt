@@ -42,7 +42,7 @@ internal fun PrintFromActivity(model: QuadernoViewModel) {
   LaunchedEffect(preview, activity) {
     try {
       lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
-      if (!preview.confirmedBy(model.store) || !preview.accepts(model.session)) {
+      if (!preview.file.isFile || !model.canPrint(preview) || !preview.accepts(model.session)) {
         model.printFinished(preview, R.string.qn_export_changed)
         return@LaunchedEffect
       }

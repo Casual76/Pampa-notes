@@ -1,6 +1,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
   <string name="qlibrary_root">Note</string>
   <string name="qlibrary_folders">Cartelle</string>
+  <string name="qlibrary_recent">Recenti</string>
+  <string name="qlibrary_empty_recent_detail">Qui vedrai le note di tutte le cartelle, a partire dalle ultime modificate.</string>
+  <string name="qlibrary_this_month">Questo mese</string>
+  <string name="qlibrary_select_month">Seleziona tutte le note del mese</string>
+  <string name="qlibrary_clear_month">Deseleziona tutte le note del mese</string>
   <string name="qlibrary_new_note">Nuova nota</string>
   <string name="qlibrary_new_paged">Nuova nota a pagine</string>
   <string name="qlibrary_new_folder">Nuova cartella</string>
@@ -73,4 +78,5 @@
     <item quantity="many">Non è stato possibile leggere %1$d note.</item>
     <item quantity="other">Non è stato possibile leggere %1$d note.</item>
   </plurals>
+  <string name="qlibrary_unclassified">Alcune note restano nascoste finché non sarà possibile verificare le cartelle di origine.</string>
 </resources>

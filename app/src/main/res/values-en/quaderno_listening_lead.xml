@@ -1,0 +1,10 @@
+<resources>
+  <string name="qn_listening_lead">Text and ink playback</string>
+  <string name="qn_listening_exact">Exact time (0 s)</string>
+  <plurals name="qn_listening_earlier">
+    <item quantity="one">%1$d second earlier</item>
+    <item quantity="other">%1$d seconds earlier</item>
+  </plurals>
+  <string name="qn_listening_less">Decrease lead-in by one second</string>
+  <string name="qn_listening_more">Increase lead-in by one second</string>
+</resources>

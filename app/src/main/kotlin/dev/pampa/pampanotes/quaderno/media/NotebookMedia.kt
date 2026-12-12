@@ -6,7 +6,10 @@ import android.os.Looper
 import androidx.annotation.WorkerThread
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.IntSize
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLinks
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageSource
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfDocument
@@ -27,6 +30,7 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,6 +47,27 @@ class NotebookMedia internal constructor(
   constructor(context: Context, store: NotebookStore) : this(context, store, ::openIsolatedPdf)
 
   private val app = context.applicationContext ?: context
+
+  /** Files are private render inputs. Never walk other cache directories or remove an active copy. */
+  internal suspend fun cleanAbandonedCopies() = withContext(Dispatchers.IO) {
+    mediaLock.withLock {
+      for (file in app.cacheDir.listFiles().orEmpty()) {
+        if (file !in openCopies && file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+          (file.name == "quaderno-media.tmp" || OWNED_TEMP.matches(file.name))) file.delete()
+      }
+    }
+  }
+
+  private suspend fun copyVerified(noteId: String, asset: Asset, file: File) {
+    val task = currentCoroutineContext()
+    file.outputStream().use { output ->
+      store.copyAsset(noteId, asset, object : OutputStream() {
+        override fun write(b: Int) { task.ensureActive(); output.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) { task.ensureActive(); output.write(b, off, len) }
+      })
+    }
+    task.ensureActive()
+  }
 
   suspend fun imageNote(source: File, title: String, folderId: String): NotebookDocument {
     val page = NotePage()
@@ -95,8 +120,7 @@ class NotebookMedia internal constructor(
         val temp = File(app.cacheDir, "quaderno-media.tmp")
         Files.deleteIfExists(temp.toPath())
         try {
-          temp.outputStream().use { store.copyAsset(noteId, asset, it) }
-          currentCoroutineContext().ensureActive()
+          copyVerified(noteId, asset, temp)
           NotebookImages.bitmap(temp, asset.mime, minOf(maxEdge, MAX_EDGE))
         } finally {
           Files.deleteIfExists(temp.toPath())
@@ -113,9 +137,29 @@ class NotebookMedia internal constructor(
     ): Bitmap {
       var result: Bitmap? = null
       try {
+        require(maxEdge > 0) { "Dimensione di resa non valida" }
+        return read(noteId, asset, index, onRead) { pdf ->
+          val target = pdf.checkedSize(index).fit(minOf(maxEdge, MAX_EDGE))
+          val rendered = pdf.render(index, target).asAndroidBitmap()
+          rendered.checkSize(target)
+          currentCoroutineContext().ensureActive()
+          checkNotNull(rendered.copy(Bitmap.Config.ARGB_8888, true)) {
+            "Impossibile copiare la pagina PDF"
+          }.also { result = it }
+        }
+      } catch (failure: Throwable) {
+        result?.recycle()
+        if (maxEdge <= 0) closeAfterFailure(failure)
+        throw failure
+      }
+    }
+
+    override suspend fun <T> read(
+      noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit, block: suspend (NotebookPdf) -> T,
+    ): T {
+      try {
         return withContext(Dispatchers.IO) {
           check(!closed) { "Sessione PDF chiusa" }
-          require(maxEdge > 0) { "Dimensione di resa non valida" }
           require(asset.mime == PDF && asset.bytes in 1..MAX_PDF_BYTES && index in 0 until NotebookDocument.MAX_PAGES) {
             "Pagina PDF non valida"
           }
@@ -127,34 +171,33 @@ class NotebookMedia internal constructor(
           mediaLock.withLock {
             currentCoroutineContext().ensureActive()
             val pdf = current?.document ?: openCopy(noteId, asset)
-            val target = pdf.checkedSize(index).fit(minOf(maxEdge, MAX_EDGE))
-            val rendered = pdf.render(index, target).asAndroidBitmap()
-            rendered.checkSize(target)
-            currentCoroutineContext().ensureActive()
-            checkNotNull(rendered.copy(Bitmap.Config.ARGB_8888, true)) {
-              "Impossibile copiare la pagina PDF"
-            }.also { result = it }
+            require(index in 0 until pdf.count)
+            block(pdf)
           }
         }
       } catch (failure: Throwable) {
-        // Cancellation can also arrive on dispatch back to the caller.
-        result?.recycle()
-        try {
-          release()
-        } catch (closing: Throwable) {
-          failure.addSuppressed(closing)
-        }
+        closeAfterFailure(failure)
         throw failure
+      }
+    }
+
+    private fun closeAfterFailure(failure: Throwable) {
+      try {
+        release()
+      } catch (closing: Throwable) {
+        failure.addSuppressed(closing)
       }
     }
 
     private suspend fun openCopy(noteId: String, asset: Asset): NotebookPdf {
       val copy = PdfCopy(noteId, asset, File.createTempFile("qn-pages-", ".pdf", app.cacheDir))
       current = copy
-      copy.file.outputStream().use { store.copyAsset(noteId, asset, it) }
-      currentCoroutineContext().ensureActive()
+      openCopies.add(copy.file)
+      copyVerified(noteId, asset, copy.file)
       val pdf = openDocument(copy.file)
       copy.document = pdf
+      // FluidPdfDocument now owns its own descriptor. A killed process leaves no named original behind.
+      if (pdf.ownsDescriptor) Files.deleteIfExists(copy.file.toPath())
       pdf.checkDocument()
       return pdf
     }
@@ -165,7 +208,7 @@ class NotebookMedia internal constructor(
       try {
         copy.document?.close()
       } finally {
-        Files.deleteIfExists(copy.file.toPath())
+        try { Files.deleteIfExists(copy.file.toPath()) } finally { openCopies.remove(copy.file) }
       }
     }
 
@@ -191,8 +234,7 @@ class NotebookMedia internal constructor(
     mediaLock.withLock {
       val temp = File.createTempFile("qn-crop-", ".image", app.cacheDir)
       try {
-        temp.outputStream().use { store.copyAsset(noteId, image.asset, it) }
-        currentCoroutineContext().ensureActive()
+        copyVerified(noteId, image.asset, temp)
         val crop = NotebookImages.cleanCrop(image, temp)
         if (fullResolution) return@withLock crop
         val size = IntSize(crop.width, crop.height).fit(minOf(MAX_EDGE, maxOf(crop.width, crop.height)))
@@ -282,6 +324,8 @@ class NotebookMedia internal constructor(
     const val MAX_PDF_BYTES = 512L * 1024 * 1024
     const val MAX_EDGE = 2048
     val mediaLock = Mutex()
+    val openCopies: MutableSet<File> = ConcurrentHashMap.newKeySet()
+    val OWNED_TEMP = Regex("qn-(pages-[0-9]+[.]pdf|crop-[0-9]+[.]image)")
   }
 }
 
@@ -294,16 +338,23 @@ internal fun IntSize.fit(edge: Int): IntSize {
 internal interface PdfPages : Closeable {
   /** Charges [onRead] before copying a new note/asset pair, once even if the isolated service needs a second start. */
   suspend fun render(noteId: String, asset: Asset, index: Int, maxEdge: Int, onRead: (Long) -> Unit): Bitmap
+  /** One verified attachment. Do not retain the document outside the block. */
+  suspend fun <T> read(
+    noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit = {}, block: suspend (NotebookPdf) -> T,
+  ): T
 }
 
 internal interface NotebookPdf : FluidPageSource, Closeable {
   val locked: Boolean
+  val ownsDescriptor: Boolean get() = false
 }
 
 private suspend fun openIsolatedPdf(context: Context, source: File): NotebookPdf {
   check(FluidPdfIsolation.enabled) { "Lettore PDF isolato non disponibile" }
   val document = FluidPdfDocument.open(context, source)
-  return object : NotebookPdf, FluidPageSource by document, Closeable by document {
+  return object : NotebookPdf, FluidPageSource by document, FluidPageText by document,
+    FluidPageLinks by document, FluidPageOutline by document, Closeable by document {
     override val locked get() = document.locked
+    override val ownsDescriptor = true
   }
 }
