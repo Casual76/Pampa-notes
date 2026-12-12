@@ -105,3 +105,23 @@ I contatori `rchar` e `wchar` di `/proc/self/io` racchiudono il ciclo delle 100 
 Una ripetizione sul modello di `78bfce0`, con blocco vocale separato e lo stesso heap da 192 MiB, è partita da 1.076.307.273 byte. I 100 salvataggi hanno aggiunto 2.929.786 byte al PN. La JVM ha contato 231.500.846 byte letti e 5.909.872 scritti. Il ciclo è durato 4.996 ms, con mediana inferiore di 48,1 ms, 95° valore di 62,7 ms e riapertura in 137,1 ms. Il test ha poi ricontrollato l'intero GiB. La variabilità del carico della VM impedisce di attribuire le differenze di tempo a una singola modifica.
 
 Nella suite completa su `a084092` con heap di 512 MiB la lunghezza iniziale era 1.076.307.269 byte. I 100 salvataggi hanno aggiunto 2.929.515 byte. Il processo ha letto 231.420.609 byte e scritto 5.909.330 byte durante le modifiche. Il ciclo è durato 6.051 ms, con mediana inferiore di 56,0 ms e 95° valore di 85,5 ms. Riapertura in 119,5 ms e verifica integrale della risorsa riuscita.
+
+## Arresto del processo Android durante il salvataggio
+
+Il 12 dicembre il [test Android](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookProcessDeviceTest.kt) di `6ea87ae` ha superato otto interruzioni su Android 8 (API 26) e otto su Android 11 (API 30), in emulatori AOSP separati con CPU emulata. La prova usa il pacchetto di test `dev.pampa.pampanotes.core.test`. Il documento, una pagina di testo e l'allegato da 4.096 byte sono sintetici.
+
+| Punto di interruzione | Cosa si trova sul disco | Esito dopo la riapertura |
+|---|---|---|
+| `WRITING` | Archivio temporaneo ancora aperto, senza directory finale | Revisione 1 |
+| `STAGED` | Archivio candidato integro, senza autorizzazione alla pubblicazione | Revisione 1 |
+| `PREPARED` | Registro di pubblicazione sincronizzato | Revisione 2 |
+| `INSTALLED` | Nuova generazione installata, registro ancora presente | Revisione 2 |
+
+Per ciascuna installazione e punto di interruzione si provano sia l'aggiunta in coda sia la sostituzione completa. La prova ordinaria senza argomenti verifica il percorso integro. Per le interruzioni si procede su una sola installazione di prova dedicata, senza altri lavori attivi in quel pacchetto.
+
+1. Eseguire `NotebookProcessDeviceTest#publicationSurvivesWriterExit` con `notebookRun` impostato a un nuovo UUID, `notebookMethod` uguale ad `append` o `compact`, `notebookCut` uguale al punto scelto e `notebookStep=write`.
+2. Attendere il file `ready` nella directory privata `no_backup/qn-exit-<uuid>` del test. Controllare che identifichi esattamente quella prova e che il processo sia ancora attivo. Interrompere il solo processo di prova dall'esterno e verificarne l'uscita. Il timeout del test indica un fallimento.
+3. Ripetere con gli stessi parametri e `notebookStep=recover`. La verifica legge lo stato lasciato dal processo precedente, controlla il candidato a `STAGED` e la rimozione dei temporanei subito dopo la lettura del catalogo. Confronta per due riaperture il documento, la revisione, l'allegato e l'intero archivio atteso.
+4. Eseguire `notebookStep=clean` e verificare per entrambe le ultime invocazioni la conferma `notebookVerified` comprensiva di fase, UUID, metodo e punto. Il solo esito positivo di JUnit non distingue il recupero da una prova ordinaria.
+
+Questi arresti interrompono il processo che scrive. Il sistema operativo dell'emulatore rimane attivo e conserva le proprie cache. Restano da verificare la perdita di alimentazione, lo spazio esaurito sul dispositivo e i gesti non ancora arrivati al registro.

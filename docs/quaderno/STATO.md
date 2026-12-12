@@ -4,6 +4,10 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Ripresa di una scrittura interrotta su Android
+
+**Q2, T10, `6ea87ae`.** Il 12 dicembre sono riusciti [sedici arresti del processo](PROVA-PN.md#arresto-del-processo-android-durante-il-salvataggio) con due strategie di scrittura su Android 8 e 11. La prova distingue la preparazione dal momento che autorizza l'installazione della nuova versione. Una revisione indipendente ha suggerito di verificare anche la fine della directory ZIP e l'identità di ogni invocazione di recupero. Entrambi i controlli hanno fatto parte delle prove sui due emulatori. Il banco ha eliminato solo le cartelle dei test dopo averne controllato il contenuto. Nessuna modifica alle app installate su dispositivi fisici.
+
 ## Correggere una trascrizione sul dispositivo
 
 - **Q7, `b7eebbf`.** Da **Gestisci registrazione** si può [correggere una trascrizione](VERIFICA-LOCALE.md#correggere-una-trascrizione-esistente) già presente senza chiamare un servizio. La correzione crea una versione, conserva la precedente e partecipa alla cronologia del foglio. «Salva come» mantiene soltanto la versione corrente.
