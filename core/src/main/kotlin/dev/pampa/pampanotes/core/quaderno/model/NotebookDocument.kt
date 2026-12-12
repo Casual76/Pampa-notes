@@ -1,0 +1,319 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
+package dev.pampa.pampanotes.core.quaderno.model
+
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import java.util.UUID
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.Serializable
+
+fun newId(): String = UUID.randomUUID().toString()
+
+enum class Paper { PLAIN, RULED, GRID, DOTS }
+enum class Brush { FOUNTAIN, MONOLINE, PENCIL, HIGHLIGHTER, BRUSH, TAPE }
+enum class Cover { COAST, HILLS, NIGHT, SUNRISE }
+
+@Serializable
+data class NoteInfo(
+  val id: String = newId(),
+  val title: String = "",
+  val folderId: String = ROOT,
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = createdAt,
+  val pinned: Boolean = false,
+  val tags: Set<String> = emptySet(),
+  val cover: Cover? = null,
+  val conversion: ConversionNotice? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val trashedAt: Long? = null,
+) {
+  companion object {
+    const val ROOT = "root"
+  }
+}
+
+@Serializable
+data class ConversionNotice(
+  val missingImages: Int = 0,
+  val skippedObjects: Int = 0,
+  val uncertainTiming: Boolean = false,
+) {
+  init {
+    require(missingImages >= 0 && skippedObjects >= 0)
+  }
+}
+
+@Serializable
+data class Asset(val sha256: String, val bytes: Long, val mime: String)
+
+@Serializable
+data class AudioAnchor(val partId: String, val startMs: Long, val endMs: Long = startMs)
+
+enum class TextScript { NORMAL, SUPERSCRIPT, SUBSCRIPT }
+enum class ParagraphAlignment { START, CENTER, END }
+enum class ParagraphList { NONE, BULLET, NUMBERED, CHECKLIST }
+
+@Serializable
+data class TextStyle(
+  val bold: Boolean = false,
+  val italic: Boolean = false,
+  val underline: Boolean = false,
+  val strike: Boolean = false,
+  val fontSize: Float? = null,
+  val color: Int? = null,
+  val highlight: Int? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val script: TextScript = TextScript.NORMAL,
+)
+
+@Serializable
+data class TextSpan(val start: Int, val end: Int, val style: TextStyle)
+
+@Serializable
+data class ParagraphStyle(
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val alignment: ParagraphAlignment = ParagraphAlignment.START,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val indent: Int = 0,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val list: ParagraphList = ParagraphList.NONE,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val checked: Boolean = false,
+) {
+  init {
+    require(indent in 0..MAX_INDENT)
+    require(!checked || list == ParagraphList.CHECKLIST)
+  }
+
+  companion object {
+    const val MAX_INDENT = 6
+  }
+}
+
+@Serializable
+data class ParagraphSpan(
+  val start: Int,
+  val style: ParagraphStyle,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val continuation: Boolean = false,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val numberStart: Int = 1,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val rtl: Boolean? = null,
+) {
+  init {
+    require(!continuation || style.list != ParagraphList.NONE)
+    require(numberStart >= 1 && (numberStart == 1 || style.list == ParagraphList.NUMBERED))
+  }
+}
+
+@Serializable
+data class TextAnchor(val start: Int, val end: Int, val audio: AudioAnchor)
+
+@Serializable
+data class PageText(
+  val value: String = "",
+  val spans: List<TextSpan> = emptyList(),
+  val anchors: List<TextAnchor> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val paragraphs: List<ParagraphSpan> = emptyList(),
+) {
+  init {
+    var previous = -1
+    for (paragraph in paragraphs) {
+      val start = paragraph.start
+      require(start > previous && start <= value.length && (start == 0 || value[start - 1] == '\n'))
+      previous = start
+    }
+  }
+}
+
+@Serializable
+data class Crop(val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f)
+
+@Serializable
+data class PageImage(
+  val id: String = newId(),
+  val asset: Asset,
+  val left: Float,
+  val top: Float,
+  val width: Float,
+  val height: Float,
+  val crop: Crop = Crop(),
+  val rotation: Float = 0f,
+  val locked: Boolean = false,
+)
+
+@Serializable
+data class PdfBackground(val asset: Asset, val index: Int)
+
+data class PenStroke(
+  val id: String = newId(),
+  val brush: Brush = Brush.FOUNTAIN,
+  val color: Int = 0xff000000.toInt(),
+  val width: Float = 3.5f,
+  val points: InkPoints,
+  val audio: AudioAnchor? = null,
+)
+
+data class NotePage(
+  val id: String = newId(),
+  val width: Float = 1080f,
+  val height: Float = 1528f,
+  val paper: Paper = Paper.PLAIN,
+  val text: PageText = PageText(),
+  val strokes: List<PenStroke> = emptyList(),
+  val images: List<PageImage> = emptyList(),
+  val pdf: PdfBackground? = null,
+)
+
+@Serializable
+data class RecordingPart(val id: String = newId(), val asset: Asset, val durationMs: Long)
+
+@Serializable
+data class VoiceSpan(val start: Int, val end: Int, val partId: String, val label: String)
+
+@Serializable
+data class RecordingVersion(
+  val id: String = newId(),
+  val text: String,
+  val model: String,
+  val anchors: List<TextAnchor> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val voices: List<VoiceSpan> = emptyList(),
+)
+
+@Serializable
+data class Bookmark(val id: String = newId(), val label: String, val audio: AudioAnchor)
+
+@Serializable
+data class DeferredVersion(val id: String, val index: Int, val digest: String)
+
+@Serializable
+data class Recording(
+  val id: String = newId(),
+  val title: String = "",
+  val parts: List<RecordingPart>,
+  val versions: List<RecordingVersion> = emptyList(),
+  val currentVersion: String? = null,
+  val bookmarks: List<Bookmark> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: Long? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val manuallySelected: Boolean = false,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val deferred: List<DeferredVersion> = emptyList(),
+)
+
+data class NotebookDocument(
+  val info: NoteInfo = NoteInfo(),
+  val revision: Long = 0,
+  val pages: List<NotePage> = listOf(NotePage()),
+  val paginated: Boolean = false,
+  val recordings: List<Recording> = emptyList(),
+  val originals: List<Asset> = emptyList(),
+  val draft: CaptureDraft? = null,
+  val missingMedia: Set<String> = emptySet(),
+) {
+  fun assets(): List<Asset> {
+    val result = linkedMapOf<String, Asset>()
+    fun include(asset: Asset) {
+      require(asset.sha256.matches(DIGEST) && asset.bytes in 1..MAX_ASSET && asset.mime.length in 1..160)
+      val old = result.putIfAbsent(asset.sha256, asset)
+      require(old == null || old.bytes == asset.bytes)
+    }
+    pages.forEach { page ->
+      page.images.forEach { include(it.asset) }
+      page.pdf?.let { include(it.asset) }
+    }
+    recordings.forEach { session -> session.parts.forEach { include(it.asset) } }
+    originals.forEach(::include)
+    return result.values.toList()
+  }
+
+  fun validate() {
+    val ids = mutableSetOf<String>()
+    fun identity(id: String) = require(validId(id) && ids.add(id)) { "Invalid or duplicate identifier" }
+    identity(info.id)
+    require(validId(info.folderId) && revision >= 0)
+    require(info.trashedAt == null || info.trashedAt >= 0 && draft == null)
+    require(info.title.length <= 2048 && info.tags.size <= 256 && info.tags.all { it.length <= 256 })
+    require(pages.size in 1..MAX_PAGES && (paginated || pages.size == 1))
+    require(pages.sumOf { it.strokes.size.toLong() } <= MAX_STROKES)
+    require(pages.sumOf { page -> page.strokes.sumOf { it.points.size.toLong() } } <= MAX_POINTS)
+    val partIds = hashMapOf<String, Long>()
+    draft?.let { active ->
+      identity(active.recordingId)
+      identity(active.partId)
+      require(active.title.length <= 2048 && active.startedAt >= 0L)
+      partIds[active.partId] = 86_400_000L
+      active.bookmarks.forEach { identity(it.id); it.audio.check(partIds) }
+    }
+    recordings.forEach { session ->
+      identity(session.id)
+      require(session.startedAt == null || session.startedAt >= 0L)
+      require(session.parts.isNotEmpty() || session.versions.isNotEmpty())
+      val local = session.parts.associate { part ->
+        identity(part.id)
+        require(part.durationMs >= 0 && part.asset.mime.startsWith("audio/"))
+        partIds[part.id] = part.durationMs
+        part.id to part.durationMs
+      }
+      session.bookmarks.forEach { identity(it.id); it.audio.check(local) }
+      session.versions.forEach { version ->
+        identity(version.id)
+        version.anchors.forEach { it.check(version.text, local) }
+        version.voices.forEach { voice ->
+          checkRange(version.text, voice.start, voice.end)
+          require(voice.partId in local && voice.label.isNotBlank() && voice.label.length <= 256)
+        }
+      }
+      if (session.deferred.isNotEmpty()) {
+        val positions = hashSetOf<Int>()
+        for (reference in session.deferred) {
+          identity(reference.id)
+          require(reference.index in 0 until session.versions.size + session.deferred.size &&
+            positions.add(reference.index) && reference.digest.matches(DIGEST))
+        }
+      }
+      require(if (session.versions.isEmpty()) session.currentVersion == null
+        else session.versions.any { it.id == session.currentVersion })
+    }
+    pages.forEach { page ->
+      identity(page.id)
+      require(page.width in 1f..100_000f && page.height in 1f..10_000_000f)
+      page.pdf?.let { require(it.index >= 0 && it.asset.mime == "application/pdf") }
+      page.images.forEach { image ->
+        identity(image.id)
+        require(image.asset.mime.startsWith("image/") && image.rotation.isFinite())
+        require(image.width in 0.01f..100_000f && image.height in 0.01f..100_000f)
+        require(image.left in -100_000f..100_000f && image.top in -100_000f..10_000_000f)
+        with(image.crop) {
+          require(left >= 0f && right <= 1f && left < right && top >= 0f && bottom <= 1f && top < bottom)
+        }
+      }
+      page.strokes.forEach { stroke ->
+        identity(stroke.id)
+        require(stroke.width in 0.01f..1024f)
+        stroke.audio?.check(partIds)
+      }
+      val text = page.text
+      text.spans.forEach { span ->
+        checkRange(text.value, span.start, span.end)
+        span.style.fontSize?.let { require(it in 1f..512f) }
+      }
+      text.anchors.forEach { it.check(text.value, partIds) }
+    }
+    val allAssets = assets()
+    if (missingMedia.isNotEmpty()) require(allAssets.mapTo(hashSetOf()) { it.sha256 }.containsAll(missingMedia))
+  }
+
+  private fun AudioAnchor.check(parts: Map<String, Long>) =
+    require(startMs >= 0 && startMs <= endMs && endMs <= (parts[partId] ?: -1L))
+
+  private fun TextAnchor.check(text: String, parts: Map<String, Long>) {
+    checkRange(text, start, end)
+    audio.check(parts)
+  }
+
+  private fun checkRange(text: String, start: Int, end: Int) {
+    require(start >= 0 && end <= text.length && start < end)
+    require(!text[start].isLowSurrogate() && (end == text.length || !text[end].isLowSurrogate()))
+  }
+
+  companion object {
+    const val MAX_PAGES = 10_000
+    const val MAX_STROKES = 500_000
+    const val MAX_POINTS = 8_000_000
+    const val MAX_ASSET = 64L * 1024 * 1024 * 1024
+    private val ID = Regex("[a-zA-Z0-9_-]{1,128}")
+    private val DIGEST = Regex("[0-9a-f]{64}")
+    fun validId(value: String) = value.matches(ID)
+  }
+}

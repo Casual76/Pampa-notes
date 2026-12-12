@@ -1,0 +1,177 @@
+package dev.pampa.pampanotes.core.quaderno.text
+
+import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import kotlin.math.roundToInt
+
+enum class ParagraphAttribute(val read: (ParagraphStyle) -> Any) {
+  ALIGNMENT(ParagraphStyle::alignment), INDENT(ParagraphStyle::indent),
+  LIST(ParagraphStyle::list), CHECKED(ParagraphStyle::checked),
+}
+
+private val plain = ParagraphStyle()
+private const val INDENT = 42
+
+internal fun String.lineStart(at: Int) = lastIndexOf('\n', at - 1) + 1
+
+internal fun PageText.paragraphAt(start: Int): ParagraphSpan? =
+  paragraphs.getOrNull(paragraphs.binarySearchBy(start) { it.start })
+
+internal inline fun PageText.forSelection(left: Int, right: Int, visit: (Int, ParagraphSpan?) -> Unit) {
+  var offset = value.lineStart(left)
+  var index = paragraphs.binarySearchBy(offset) { it.start }.let { if (it >= 0) it else -it - 1 }
+  while (true) {
+    val span = paragraphs.getOrNull(index)?.takeIf { it.start == offset }
+    visit(offset, span)
+    if (span != null) index++
+    if (left == right) break
+    val newline = value.indexOf('\n', offset)
+    if (newline < 0 || newline + 1 >= right) break
+    offset = newline + 1
+  }
+}
+
+internal fun PageText.formatParagraphs(left: Int, right: Int, transform: (ParagraphStyle) -> ParagraphStyle): PageText {
+  val first = value.lineStart(left)
+  val result = buildList {
+    for (span in paragraphs) {
+      if (span.start >= first) break
+      add(span)
+    }
+    forSelection(left, right) { start, old ->
+      val style = transform(old?.style ?: plain)
+      if (style != plain) {
+        add(if (old != null && style.list == old.style.list) old.copy(style = style) else ParagraphSpan(start, style))
+      }
+    }
+    for (span in paragraphs) if (span.start > first && span.start >= right) add(span)
+  }
+  return if (result == paragraphs) this else copy(paragraphs = result)
+}
+
+internal fun PageText.remapParagraphs(start: Int, end: Int, inserted: String): List<ParagraphSpan> {
+  if (paragraphs.isEmpty()) return paragraphs
+  val first = value.lineStart(start)
+  val last = value.lineStart(end)
+  val delta = inserted.length - (end - start)
+  val finalBreak = inserted.lastIndexOf('\n')
+  if (first == last && finalBreak == -1 && (delta == 0 || paragraphs.last().start <= first)) return paragraphs
+  val before = paragraphAt(first)
+  val after = paragraphAt(last)
+  val keepTail = end == last && (end < value.length || start < end) && (inserted.isEmpty() || finalBreak >= 0)
+  return buildList {
+    for (span in paragraphs) {
+      if (span.start >= first) break
+      add(span)
+    }
+    when {
+      keepTail && start == first && inserted.isEmpty() -> after?.let { add(it.copy(start = first)) }
+      keepTail && start == first && first == last && before != null ->
+        add(ParagraphSpan(first, before.style.copy(checked = false)))
+      before != null -> add(before)
+    }
+    if (finalBreak >= 0) {
+      val next = before?.style?.copy(checked = false)
+      for (i in 0..finalBreak) {
+        if (inserted[i] != '\n') continue
+        val offset = start + i + 1
+        if (i == finalBreak && keepTail) {
+          after?.let { add(it.copy(start = offset)) }
+        } else if (next != null) add(ParagraphSpan(offset, next))
+      }
+    }
+    for (span in paragraphs) {
+      if (span.start > last) add(if (delta == 0) span else span.copy(start = span.start + delta))
+    }
+  }
+}
+
+data class RenderedParagraph(val span: ParagraphSpan, val end: Int, val number: Int) {
+  val start get() = span.start
+  val style get() = span.style
+  val marker get() = if (span.continuation) "" else when (style.list) {
+    ParagraphList.NONE -> ""
+    ParagraphList.BULLET -> "•"
+    ParagraphList.NUMBERED -> "$number."
+    ParagraphList.CHECKLIST -> if (style.checked) "☑" else "☐"
+  }
+
+  fun markerWidth(): Int = when (style.list) {
+    ParagraphList.NONE -> 0
+    ParagraphList.NUMBERED -> INDENT + 18 * (number.toString().length - 1)
+    else -> INDENT
+  }
+
+  fun leadingMargin(width: Int): Int = minOf((width * .4f).roundToInt(), INDENT * style.indent + markerWidth())
+}
+
+fun PageText.paragraphsForLayout(): List<RenderedParagraph> {
+  if (paragraphs.isEmpty()) return emptyList()
+  val counters = IntArray(ParagraphStyle.MAX_INDENT + 1)
+  var previousEnd = -1
+  return paragraphs.map { span ->
+    val level = span.style.indent
+    counters.fill(0, if (span.start == previousEnd) level + 1 else 0)
+    val number = if (span.style.list == ParagraphList.NUMBERED) {
+      if (counters[level] == 0) span.numberStart else (counters[level] + 1).coerceAtLeast(counters[level])
+    } else 0
+    counters[level] = number
+    val newline = value.indexOf('\n', span.start)
+    previousEnd = if (newline == -1) value.length else newline + 1
+    RenderedParagraph(span, previousEnd, number)
+  }
+}
+
+fun String.isRtlParagraph(start: Int, end: Int): Boolean {
+  var at = start
+  while (at < end) {
+    val code = Character.codePointAt(this, at)
+    when (Character.getDirectionality(code)) {
+      Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+    }
+    at += Character.charCount(code)
+  }
+  return false
+}
+
+fun PageText.slice(start: Int, end: Int): PageText {
+  require(start in 0..end && end <= value.length)
+  require(value.getOrNull(start)?.isLowSurrogate() != true && value.getOrNull(end)?.isLowSurrogate() != true)
+  if (start == end) return PageText()
+  if (start == 0 && end == value.length) return this
+  val lines = buildList {
+    val first = value.lineStart(start)
+    val seen = BooleanArray(ParagraphStyle.MAX_INDENT + 1)
+    for (line in paragraphsForLayout()) {
+      if (line.start < first) continue
+      if (line.start >= end && end != value.length) break
+      val depth = line.style.indent
+      val seed = if (seen[depth] || line.number == 0) line.span.numberStart else line.number
+      seen[depth] = true
+      val rtl = if (line.start >= start) line.span.rtl else {
+        val direction = line.span.rtl ?: value.isRtlParagraph(line.start, line.end)
+        direction.takeIf { it != value.isRtlParagraph(start, minOf(end, line.end)) }
+      }
+      add(line.span.copy(
+        rtl = rtl,
+        start = (line.start - start).coerceAtLeast(0),
+        continuation = line.span.continuation || (line.start < start && line.style.list != ParagraphList.NONE),
+        numberStart = seed,
+      ))
+    }
+  }
+  fun inRange(a: Int, b: Int) = a < end && b > start
+  return PageText(
+    value.substring(start, end),
+    spans.filter { inRange(it.start, it.end) }.map {
+      it.copy(start = maxOf(0, it.start - start), end = minOf(end, it.end) - start)
+    },
+    anchors.filter { inRange(it.start, it.end) }.map {
+      it.copy(start = maxOf(0, it.start - start), end = minOf(end, it.end) - start)
+    },
+    lines,
+  )
+}

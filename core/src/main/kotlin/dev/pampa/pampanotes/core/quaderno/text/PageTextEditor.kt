@@ -1,0 +1,304 @@
+package dev.pampa.pampanotes.core.quaderno.text
+
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
+import dev.pampa.pampanotes.core.quaderno.model.TextScript
+import dev.pampa.pampanotes.core.quaderno.model.TextSpan
+import dev.pampa.pampanotes.core.quaderno.model.TextStyle
+import java.text.BreakIterator
+import java.util.Locale
+import java.util.TreeMap
+
+enum class TextAttribute(val read: (TextStyle) -> Any?) {
+  BOLD(TextStyle::bold), ITALIC(TextStyle::italic), UNDERLINE(TextStyle::underline),
+  STRIKE(TextStyle::strike), FONT_SIZE(TextStyle::fontSize), COLOR(TextStyle::color),
+  HIGHLIGHT(TextStyle::highlight), SCRIPT(TextStyle::script),
+}
+
+const val BODY_SIZE = 28f
+
+enum class TextPreset(val size: Float, val bold: Boolean) {
+  TITLE(48f, true), SUBTITLE(36f, false), BODY(BODY_SIZE, false),
+}
+
+data class TextFormatting(
+  val style: TextStyle,
+  val mixed: Set<TextAttribute> = emptySet(),
+  val paragraph: ParagraphStyle = ParagraphStyle(),
+  val mixedParagraph: Set<ParagraphAttribute> = emptySet(),
+) {
+  val preset: TextPreset? get() {
+    if (TextAttribute.FONT_SIZE in mixed || TextAttribute.BOLD in mixed) return null
+    return TextPreset.entries.find { it.size == (style.fontSize ?: BODY_SIZE) && it.bold == style.bold }
+  }
+}
+
+fun visibleTextColor(color: Int, dark: Boolean): Int {
+  val rgb = color and 0xffffff
+  return if (dark && (rgb == 0 || rgb == 0xffffff)) color xor 0xffffff else color
+}
+
+private val plain = TextStyle()
+
+class PageTextEditor(initial: PageText = PageText()) {
+  var page = initial
+    private set
+  var runs = normalized(initial.spans)
+    private set
+  var selectionStart = 0
+    private set
+  var selectionEnd = 0
+    private set
+  private var typingStyle: TextStyle? = null
+
+  private val left get() = minOf(selectionStart, selectionEnd)
+  private val right get() = maxOf(selectionStart, selectionEnd)
+
+  val formatting: TextFormatting
+    get() {
+      val first = if (left == right) typingStyle ?: insertionStyle(left) else styleAt(left)
+      val mixed = mutableSetOf<TextAttribute>()
+      if (left != right) forEachStyle(left, right) { _, _, style ->
+        if (style != first) TextAttribute.entries.filterTo(mixed) { it.read(style) != it.read(first) }
+      }
+      if (page.paragraphs.isEmpty()) return TextFormatting(first, mixed)
+      val paragraph = page.paragraphAt(page.value.lineStart(left))?.style ?: ParagraphStyle()
+      val varied = mutableSetOf<ParagraphAttribute>()
+      if (left != right) page.forSelection(left, right) { _, span ->
+        val style = span?.style ?: ParagraphStyle()
+        if (style != paragraph) ParagraphAttribute.entries.filterTo(varied) { it.read(style) != it.read(paragraph) }
+      }
+      return TextFormatting(first, mixed, paragraph, varied)
+    }
+
+  fun select(start: Int, end: Int = start) {
+    val value = page.value
+    require(start in 0..value.length && end in 0..value.length)
+    if (start == selectionStart && end == selectionEnd) return
+    val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(value) } }
+    fun boundary(offset: Int, forward: Boolean): Int {
+      if (offset == 0 || offset == value.length) return offset
+      if (value[offset] < '\u0080' && value[offset - 1] != '\r') return offset
+      if (boundaries.isBoundary(offset)) return offset
+      return if (forward) boundaries.following(offset) else boundaries.preceding(offset)
+    }
+    val normalizedStart = boundary(start, start >= end)
+    val normalizedEnd = if (start == end) normalizedStart else boundary(end, end > start)
+    if (normalizedStart == selectionStart && normalizedEnd == selectionEnd) return
+    selectionStart = normalizedStart
+    selectionEnd = normalizedEnd
+    typingStyle = null
+  }
+
+  fun updateAnchors(anchors: List<TextAnchor>) {
+    page = page.copy(anchors = anchors)
+  }
+
+  fun toggleBold() = toggle(TextAttribute.BOLD) { copy(bold = it) }
+  fun toggleItalic() = toggle(TextAttribute.ITALIC) { copy(italic = it) }
+  fun toggleUnderline() = toggle(TextAttribute.UNDERLINE) { copy(underline = it) }
+  fun toggleStrike() = toggle(TextAttribute.STRIKE) { copy(strike = it) }
+
+  fun applyPreset(preset: TextPreset) = format {
+    it.copy(bold = preset.bold, fontSize = preset.size.takeUnless { preset == TextPreset.BODY })
+  }
+
+  fun toggleScript(script: TextScript) {
+    val state = formatting
+    val target = if (TextAttribute.SCRIPT !in state.mixed && state.style.script == script) TextScript.NORMAL else script
+    format { it.copy(script = target) }
+  }
+
+  fun setAlignment(alignment: ParagraphAlignment) {
+    page = page.formatParagraphs(left, right) { it.copy(alignment = alignment) }
+  }
+
+  fun changeIndent(delta: Int) {
+    page = page.formatParagraphs(left, right) {
+      it.copy(indent = (it.indent + delta).coerceIn(0, ParagraphStyle.MAX_INDENT))
+    }
+  }
+
+  fun toggleList(list: ParagraphList) {
+    val state = formatting
+    val remove = ParagraphAttribute.LIST !in state.mixedParagraph && state.paragraph.list == list
+    val target = if (remove) ParagraphList.NONE else list
+    page = page.formatParagraphs(left, right) {
+      it.copy(list = target, checked = it.checked && target == ParagraphList.CHECKLIST)
+    }
+  }
+
+  fun toggleChecked() {
+    val state = formatting
+    val check = ParagraphAttribute.CHECKED in state.mixedParagraph || !state.paragraph.checked
+    page = page.formatParagraphs(left, right) {
+      if (it.list == ParagraphList.CHECKLIST) it.copy(checked = check) else it
+    }
+  }
+
+  fun toggleCheckedAt(offset: Int) {
+    require(offset in 0..page.value.length)
+    page = page.formatParagraphs(offset, offset) {
+      if (it.list == ParagraphList.CHECKLIST) it.copy(checked = !it.checked) else it
+    }
+  }
+
+  fun clearFormatting() {
+    format { plain }
+    page = page.formatParagraphs(left, right) { ParagraphStyle() }
+  }
+
+  private fun toggle(attribute: TextAttribute, set: TextStyle.(Boolean) -> TextStyle) {
+    val state = formatting
+    val enabled = attribute in state.mixed || attribute.read(state.style) != true
+    format { it.set(enabled) }
+  }
+
+  fun format(transform: (TextStyle) -> TextStyle) {
+    fun changed(style: TextStyle) = transform(style).also { result ->
+      result.fontSize?.let { require(it in 1f..512f) }
+    }
+    if (left == right) {
+      typingStyle = changed(formatting.style)
+      return
+    }
+    rewrite(left, right, right - left) {
+      forEachStyle(left, right) { start, end, style -> addRun(start, end, changed(style)) }
+    }
+    if (runs != page.spans) page = page.copy(spans = runs)
+  }
+
+  fun replace(start: Int, end: Int, inserted: String, recordedAt: AudioAnchor? = null) {
+    val old = page.value
+    require(start in 0..end && end <= old.length && old.isBoundary(start) && old.isBoundary(end))
+    require(inserted.isValidUtf16())
+    if (start == end && inserted.isEmpty()) return
+    val removed = old.substring(start, end)
+    val cursor = start + inserted.length
+    if (removed != inserted) {
+      val prefix = removed.commonPrefixWith(inserted).length
+      val suffix = removed.substring(prefix).commonSuffixWith(inserted.substring(prefix)).length
+      val from = start + prefix
+      val to = end - suffix
+      val count = inserted.length - prefix - suffix
+      val style = typingStyle?.takeIf { start == selectionStart }
+        ?: if (from < to) styleAt(from) else insertionStyle(from)
+      rewrite(from, to, count) { addRun(from, from + count, style) }
+      val anchors = remapAnchors(from, to, count)
+      val timed = if (recordedAt == null || count == 0) anchors else {
+        val added = TextAnchor(from, from + count, recordedAt)
+        val index = anchors.indexOfFirst { it.start >= from }
+        if (index == -1) anchors + added else anchors.toMutableList().apply { add(index, added) }
+      }
+      val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
+      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs)
+    }
+    selectionStart = cursor
+    selectionEnd = cursor
+    typingStyle = null
+  }
+
+  private fun insertionStyle(offset: Int) = styleAt((offset - 1).coerceAtLeast(0))
+
+  private fun styleAt(offset: Int): TextStyle {
+    val index = runs.binarySearch {
+      when {
+        it.end <= offset -> -1
+        it.start > offset -> 1
+        else -> 0
+      }
+    }
+    return runs.getOrNull(index)?.style ?: plain
+  }
+
+  private inline fun forEachStyle(start: Int, end: Int, visit: (Int, Int, TextStyle) -> Unit) {
+    var cursor = start
+    for (run in runs) {
+      if (run.end <= start) continue
+      if (run.start >= end) break
+      if (cursor < run.start) visit(cursor, run.start, plain)
+      cursor = minOf(end, run.end)
+      visit(maxOf(start, run.start), cursor, run.style)
+    }
+    if (cursor < end) visit(cursor, end, plain)
+  }
+
+  private inline fun rewrite(start: Int, end: Int, count: Int, write: MutableList<TextSpan>.() -> Unit) {
+    val delta = count - (end - start)
+    runs = buildList {
+      for (span in runs) {
+        if (span.start >= start) break
+        addRun(span.start, minOf(start, span.end), span.style)
+      }
+      write()
+      for (span in runs) {
+        if (span.end > end) addRun(maxOf(end, span.start) + delta, span.end + delta, span.style)
+      }
+    }
+  }
+
+  private fun remapAnchors(start: Int, end: Int, count: Int): List<TextAnchor> = buildList {
+    val delta = count - (end - start)
+    for (anchor in page.anchors) {
+      when {
+        anchor.end <= start -> add(anchor)
+        anchor.start >= end -> add(anchor.copy(start = anchor.start + delta, end = anchor.end + delta))
+        anchor.start < start && anchor.end > end && count == 0 -> add(anchor.copy(end = anchor.end + delta))
+        else -> {
+          if (anchor.start < start) add(anchor.copy(end = start))
+          if (anchor.end > end) add(anchor.copy(start = start + count, end = anchor.end + delta))
+        }
+      }
+    }
+  }
+}
+
+private fun String.isBoundary(offset: Int) = offset == length || !this[offset].isLowSurrogate()
+
+internal fun CharSequence.isValidUtf16(start: Int = 0, end: Int = length): Boolean {
+  for (index in start until end) {
+    val char = this[index]
+    if (char.isHighSurrogate() && getOrNull(index + 1)?.isLowSurrogate() != true) return false
+    if (char.isLowSurrogate() && (index == 0 || !this[index - 1].isHighSurrogate())) return false
+  }
+  return true
+}
+
+private fun MutableList<TextSpan>.addRun(start: Int, end: Int, style: TextStyle) {
+  if (start >= end || style == plain) return
+  val previous = lastOrNull()
+  if (previous != null && previous.end == start && previous.style == style) {
+    this[lastIndex] = previous.copy(end = end)
+  } else {
+    add(TextSpan(start, end, style))
+  }
+}
+
+private fun normalized(spans: List<TextSpan>): List<TextSpan> {
+  if ((1 until spans.size).all { spans[it - 1].end <= spans[it].start }) return spans
+  val events = TreeMap<Int, MutableList<Int>>()
+  spans.forEachIndexed { index, span ->
+    events.getOrPut(span.start) { mutableListOf() }.add(index)
+    events.getOrPut(span.end) { mutableListOf() }.add(index)
+  }
+  val active = TreeMap<Int, TextStyle>()
+  return buildList {
+    var start = 0
+    for ((end, indices) in events) {
+      val style = active.values.fold(plain) { a, b ->
+        TextStyle(a.bold || b.bold, a.italic || b.italic, a.underline || b.underline, a.strike || b.strike,
+          b.fontSize ?: a.fontSize, b.color ?: a.color, b.highlight ?: a.highlight,
+          if (b.script == TextScript.NORMAL) a.script else b.script)
+      }
+      addRun(start, end, style)
+      for (index in indices) {
+        if (spans[index].start == end) active[index] = spans[index].style else active.remove(index)
+      }
+      start = end
+    }
+  }
+}

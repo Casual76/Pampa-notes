@@ -1,0 +1,267 @@
+package dev.pampa.pampanotes.core.quaderno.word
+
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
+import dev.pampa.pampanotes.core.quaderno.model.TextScript
+import dev.pampa.pampanotes.core.quaderno.model.TextSpan
+import dev.pampa.pampanotes.core.quaderno.model.TextStyle
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.RenderedParagraph
+import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
+import dev.pampa.pampanotes.core.quaderno.text.isRtlParagraph
+import java.io.Writer
+import java.text.BreakIterator
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private fun Char.endsParagraph() = this == '\n' || this == '\r' || this == '\u2029'
+
+internal fun Writer.pageText(
+  page: NotePage,
+  paper: WordPaper,
+  slices: List<NotebookWord.Region>,
+  firstId: Int,
+  lastSection: Boolean,
+) {
+  val text = page.text.value
+  for (span in page.text.spans) {
+    checkpoint()
+    require(span.start >= 0 && span.start < span.end && span.end <= text.length)
+    require(!text[span.start].isLowSurrogate() && text.getOrNull(span.end)?.isLowSurrogate() != true)
+    span.style.fontSize?.let { require(it in 1f..512f) }
+  }
+  val spans = PageTextEditor(page.text).runs
+  val paragraphs = page.text.paragraphsForLayout().associateBy { it.start }
+  val width = (page.width - 2 * MARGIN).coerceAtLeast(page.width / 2)
+  val lastPicture = slices.indexOfLast { it.hasGraphics }
+  val starts = if (lastPicture > 0) {
+    estimateStarts(page, spans, paragraphs, width, slices.first().height, lastPicture)
+  } else intArrayOf(0)
+  var slice = 0
+  var span = 0
+  var cursor = 0
+
+  fun draw() {
+    background(paper, slices[slice], firstId + slice)
+    slice++
+  }
+
+  fun beginParagraph(newPage: Boolean, sectionEnd: Boolean, line: RenderedParagraph? = null, rtl: Boolean = false) {
+    write("<w:p><w:pPr>")
+    if (newPage) write("<w:pageBreakBefore/>")
+    if (rtl) write("<w:bidi/>")
+    if (line != null) {
+      val margin = line.leadingMargin(width.roundToInt())
+      val edge = if (rtl) "right" else "left"
+      if (margin > 0) {
+        val indent = (margin * paper.scale).roundToInt()
+        write("""<w:ind w:$edge="$indent"""")
+        if (line.marker.isNotEmpty()) {
+          val hanging = (minOf(margin, line.markerWidth()) * paper.scale).roundToInt()
+          write(""" w:hanging="$hanging"""")
+        }
+        write("/>")
+      }
+      val alignment = when (line.style.alignment) {
+        ParagraphAlignment.START -> edge
+        ParagraphAlignment.CENTER -> "center"
+        ParagraphAlignment.END -> if (rtl) "left" else "right"
+      }
+      write("""<w:jc w:val="$alignment"/>""")
+    }
+    write("<w:rPr>")
+    size(paper.size())
+    write("</w:rPr>")
+    if (sectionEnd) paper.section(this)
+    write("</w:pPr>")
+  }
+
+  while (true) {
+    checkpoint()
+    var end = cursor
+    while (end < text.length && !text[end].endsParagraph()) {
+      if (end % 4096 == 0) checkpoint()
+      end++
+    }
+    val startSlice = slice < starts.size && cursor == starts[slice]
+    val line = paragraphs[cursor]
+    beginParagraph(startSlice && slice != 0, !lastSection && end == text.length, line, line?.span?.rtl ?: text.isRtlParagraph(cursor, end))
+    if (startSlice) draw()
+    val marker = line?.marker.orEmpty()
+    if (marker.isNotEmpty()) {
+      val prefix = "$marker\t"
+      run(prefix, 0, prefix.length, null, paper)
+    }
+    while (cursor < end) {
+      if (slice < starts.size && cursor == starts[slice]) {
+        if (text[cursor - 1] != '\u000C') write("""<w:r><w:br w:type="page"/></w:r>""")
+        draw()
+      }
+      while (span < spans.size && spans[span].end <= cursor) span++
+      val next = spans.getOrNull(span)
+      val style = next?.takeIf { it.start <= cursor }?.style
+      val boundary = if (style != null) next.end else next?.start ?: end
+      val limit = minOf(end, boundary, starts.getOrNull(slice) ?: end)
+      run(text, cursor, limit, style, paper)
+      cursor = limit
+    }
+    if (slice < starts.size && cursor == starts[slice] && text.getOrNull(cursor - 1) == '\u000C') draw()
+    write("</w:p>")
+    if (end == text.length) break
+    cursor = end + if (text[end] == '\r' && text.getOrNull(end + 1) == '\n') 2 else 1
+  }
+  while (slice < starts.size) {
+    beginParagraph(true, false)
+    draw()
+    write("</w:p>")
+  }
+}
+
+private fun Writer.run(text: String, start: Int, end: Int, style: TextStyle?, paper: WordPaper) {
+  checkpoint()
+  write("<w:r><w:rPr>")
+  if (style?.bold == true) write("<w:b/><w:bCs/>")
+  if (style?.italic == true) write("<w:i/><w:iCs/>")
+  if (style?.strike == true) write("<w:strike/>")
+  val background = style?.highlight?.let { composite(it, 0xffffff) } ?: 0xffffff
+  style?.color?.let { write("""<w:color w:val="${rgb(composite(it, background))}"/>""") }
+  size(paper.size(style?.fontSize ?: FONT_SIZE))
+  if (style?.underline == true) write("""<w:u w:val="single"/>""")
+  if (style?.highlight != null) write("""<w:shd w:val="clear" w:color="auto" w:fill="${rgb(background)}"/>""")
+  when (style?.script) {
+    TextScript.SUPERSCRIPT -> write("""<w:vertAlign w:val="superscript"/>""")
+    TextScript.SUBSCRIPT -> write("""<w:vertAlign w:val="subscript"/>""")
+    else -> Unit
+  }
+  write("</w:rPr>")
+  var from = start
+  fun literal(to: Int) {
+    if (to == from) return
+    write("""<w:t xml:space="preserve">""")
+    escaped(text, from, to)
+    write("</w:t>")
+  }
+  for (i in start until end) {
+    if (i % 4096 == 0) checkpoint()
+    val control = when (text[i]) {
+      '\t' -> "<w:tab/>"
+      '\u000B', '\u2028' -> "<w:br/>"
+      '\u000C' -> """<w:br w:type="page"/>"""
+      else -> continue
+    }
+    literal(i)
+    write(control)
+    from = i + 1
+  }
+  literal(end)
+  write("</w:r>")
+}
+
+private fun Writer.size(halfPoints: Int) {
+  write("""<w:sz w:val="$halfPoints"/><w:szCs w:val="$halfPoints"/>""")
+}
+
+private fun composite(color: Int, background: Int): Int {
+  val alpha = color ushr 24
+  fun channel(shift: Int): Int {
+    val ink = (color ushr shift) and 255
+    val paper = (background ushr shift) and 255
+    return (ink * alpha + paper * (255 - alpha) + 127) / 255
+  }
+  return (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
+
+private fun rgb(color: Int) = (color and 0xffffff).toString(16).padStart(6, '0').uppercase()
+
+private fun estimateStarts(
+  page: NotePage,
+  spans: List<TextSpan>,
+  paragraphs: Map<Int, RenderedParagraph>,
+  width: Float,
+  height: Float,
+  last: Int,
+): IntArray {
+  val text = page.text.value
+  val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) } }
+  val starts = IntArray(last + 1) { text.length + 1 }
+  starts[0] = 0
+  fun availableAt(index: Int) = width - (paragraphs[index]?.leadingMargin(width.roundToInt()) ?: 0)
+  var available = availableAt(0)
+  val depth = (height - 2 * MARGIN).coerceAtLeast(height / 2)
+  var slice = 0
+  var span = 0
+  var used = 0f
+  var advance = 0f
+  var lineStart = 0
+  var lineSize = 0f
+  var wordStart = 0
+  var wordWidth = 0f
+
+  fun finishLine(next: Int) {
+    val lineHeight = (if (lineSize == 0f) FONT_SIZE else lineSize) * 1.25f
+    if (used > 0f && used + lineHeight > depth && slice < last) {
+      val safe = if (boundaries.isBoundary(lineStart)) lineStart else boundaries.preceding(lineStart)
+      val point = if (safe > starts[slice]) safe else boundaries.following(lineStart)
+      if (point in (starts[slice] + 1)..text.length) starts[++slice] = point
+      used = 0f
+    }
+    used += lineHeight
+    advance = 0f
+    lineSize = 0f
+    lineStart = next
+  }
+
+  var i = 0
+  while (i < text.length && slice < last) {
+    if (i % 4096 == 0) checkpoint()
+    val char = text[i]
+    if (char == '\u000C') {
+      i++
+      starts[++slice] = i
+      used = 0f
+      advance = 0f
+      lineSize = 0f
+      lineStart = i
+      wordStart = i
+      wordWidth = 0f
+      continue
+    }
+    if (char.endsParagraph() || char == '\u000B' || char == '\u2028') {
+      i += if (char == '\r' && text.getOrNull(i + 1) == '\n') 2 else 1
+      finishLine(i)
+      if (char.endsParagraph()) available = availableAt(i)
+      wordStart = i
+      wordWidth = 0f
+      continue
+    }
+    while (span < spans.size && spans[span].end <= i) span++
+    val style = spans.getOrNull(span)?.takeIf { it.start <= i }?.style
+    val font = style?.fontSize ?: FONT_SIZE
+    val glyphSize = if (style == null || style.script == TextScript.NORMAL) font else font * .65f
+    val width = glyphSize * when {
+      char == '\t' -> 2f
+      char.isWhitespace() -> .3f
+      char.isHighSurrogate() || char in '\u2E80'..'\uD7FF' -> 1f
+      else -> .55f
+    }
+    if (advance > 0f && advance + width > available && !char.isWhitespace()) {
+      if (wordStart > lineStart && wordWidth + width <= available) {
+        finishLine(wordStart)
+        advance = wordWidth
+      } else {
+        finishLine(i)
+      }
+    }
+    advance += width
+    lineSize = maxOf(lineSize, font)
+    i += if (char.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() == true) 2 else 1
+    if (char.isWhitespace()) {
+      wordStart = i
+      wordWidth = 0f
+    } else {
+      wordWidth += width
+    }
+  }
+  if (slice < last) finishLine(i)
+  return starts
+}

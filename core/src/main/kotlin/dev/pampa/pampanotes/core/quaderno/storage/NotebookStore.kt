@@ -1,0 +1,601 @@
+package dev.pampa.pampanotes.core.quaderno.storage
+
+import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
+import dev.pampa.pampanotes.core.quaderno.aria.NoteSelection
+import dev.pampa.pampanotes.core.quaderno.aria.TypedContext
+import dev.pampa.pampanotes.core.quaderno.aria.AriaContext
+import dev.pampa.pampanotes.core.quaderno.aria.ChatContext
+import dev.pampa.pampanotes.core.quaderno.aria.ContextBudget
+import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
+import dev.pampa.pampanotes.core.quaderno.aria.onlyObjects
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.transcription.ConfirmedBatch
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.READ
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+class StaleRevision : IOException("The notebook has changed")
+class IncompleteSearch(val matches: Set<String>) : IOException("Unreadable documents")
+class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOException("Import already published", cause)
+
+data class ReviewedChat(val chat: ChatContext, val pageNumbers: Map<LightRegion, Int>)
+
+fun interface ImageProjection {
+  fun writePng(image: PageImage, source: File, output: OutputStream)
+}
+
+data class NotebookCatalog(
+  val notes: List<NoteInfo>,
+  val unreadable: Int,
+  val recordingDrafts: Set<String> = emptySet(),
+  val durations: Map<String, Long> = emptyMap(),
+  val transcriptionUnavailable: Boolean = false,
+)
+
+class NotebookStore internal constructor(
+  private val directory: File,
+  private val afterImportMove: () -> Unit,
+  private val transcriptions: NotebookTranscriptions? = null,
+) {
+  constructor(directory: File) : this(directory, {})
+  constructor(directory: File, transcriptions: NotebookTranscriptions) :
+    this(transcriptions.library(directory), {}, transcriptions)
+
+  private var lastBlocks: Map<String, NotebookArchive.Block> = emptyMap()
+
+  init {
+    require(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+    synchronized(monitor) {
+      directory.listFiles()?.filter { it.isDirectory &&
+        (it.name.startsWith(".import-") || it.name.startsWith(".export-")) && it.canonicalFile !in activeScratch
+      }?.forEach { it.deleteRecursively() }
+    }
+  }
+
+  fun list(): List<NoteInfo> = catalog().notes
+
+  fun catalog(): NotebookCatalog = synchronized(monitor) {
+    val transcriptionReady = resumePublications()
+    val recordings = mutableSetOf<String>()
+    val durations = mutableMapOf<String, Long>()
+    var errors = 0
+    val entries = requireNotNull(directory.listFiles())
+    val candidates = entries.asSequence().filter { it.isFile }.mapNotNull { item ->
+      val name = item.name.removeSuffix(".pending").removeSuffix(".next")
+      val id = name.removeSuffix(".pn")
+      if (!name.endsWith(".pn") || !NotebookDocument.validId(id)) return@mapNotNull null
+      File(directory, name)
+    }.distinct()
+    val notes = candidates.mapNotNull { file ->
+      try {
+        recoverDocument(file)
+        if (!file.exists()) return@mapNotNull null
+        ZipFile(file).use { zip ->
+          val (info, _) = NotebookArchive.privateIndex(zip, { id, ms -> durations[id] = ms }) { recordings.add(it) }
+          require(info.id == file.nameWithoutExtension)
+          info
+        }
+      } catch (_: IOException) {
+        errors++
+        null
+      } catch (_: IllegalArgumentException) {
+        errors++
+        null
+      } catch (_: IllegalStateException) {
+        errors++
+        null
+      }
+    }.sortedWith(compareByDescending<NoteInfo> { it.pinned }.thenByDescending { it.updatedAt }.thenBy { it.id }).toList()
+    val known = notes.mapTo(hashSetOf()) { it.id }
+    NotebookCatalog(notes, errors, recordings.intersect(known), durations.filterKeys { it in known },
+      transcriptionUnavailable = !transcriptionReady)
+  }
+
+  fun duplicate(id: String, title: String): NotebookDocument = synchronized(monitor) {
+    val note = load(id)
+    require(note.missingMedia.isEmpty())
+    saveLocalCopy(note, emptyMap(), title)
+  }
+
+  fun saveLocalCopy(document: NotebookDocument, files: Map<String, File>, title: String): NotebookDocument =
+    synchronized(monitor) {
+      val copy = document.duplicateContent(title)
+      val original = source(document.info.id)
+      original.takeIf { it.isFile }?.let(::ZipFile).use { zip ->
+        val missing = copy.assets().filter {
+          it.sha256 !in files && zip?.getEntry(NotebookArchive.blob(it.sha256)) == null
+        }.mapTo(mutableSetOf()) { it.sha256 }
+        val prepared = copy.copy(missingMedia = missing)
+        importCopies(listOf(prepared), copy.info.folderId) { asset ->
+          files[asset.sha256]?.inputStream() ?: requireNotNull(zip).run {
+            getInputStream(requireNotNull(getEntry(NotebookArchive.blob(asset.sha256))))
+          }
+        }.single()
+      }
+    }
+
+  fun search(query: String, checkCancelled: () -> Unit = {}): Set<String> =
+    search(query, false, { true }, checkCancelled)
+
+  fun searchWritten(query: String, allowed: (NoteInfo) -> Boolean, checkCancelled: () -> Unit = {}): Set<String> =
+    search(query, true, allowed, checkCancelled)
+
+  fun writtenContext(selection: NoteSelection, limit: Int, allowed: (NoteInfo) -> Boolean): TypedContext =
+    synchronized(monitor) {
+      resumeImport()
+      ZipFile(source(selection.note.id)).use { zip -> NotebookArchive.writtenContext(zip, selection, limit, allowed) }
+    }
+
+  fun visualPage(region: LightRegion, allowed: (NoteInfo) -> Boolean): NotePage = synchronized(monitor) {
+    resumeImport()
+    ZipFile(source(region.note.id)).use { zip ->
+      NotebookArchive.visual(zip, region.note, setOf(region.pageId), NotebookArchive.ReadBudget(), allowed = allowed)
+        .pages.single { it.id == region.pageId }.onlyObjects(region.objects)
+    }
+  }
+
+  fun visualContext(
+    selections: List<NoteSelection>,
+    limit: ContextBudget,
+    allowed: (NoteInfo) -> Boolean,
+  ): ReviewedChat {
+    require(selections.size in 1..NotebookArchive.MAX_NOTES)
+    val budget = NotebookArchive.ReadBudget()
+    val documents = selections.groupBy { it.note }.map { (ref, targets) ->
+      val pageIds = targets.mapNotNullTo(mutableSetOf()) { it.pageId }
+      val textOnly = pageIds.filterTo(mutableSetOf()) { page ->
+        targets.filter { it.pageId == page }.all { it.text != null && it.area == null }
+      }
+      synchronized(monitor) {
+        resumeImport()
+        ZipFile(source(ref.id)).use { NotebookArchive.visual(it, ref, pageIds, budget, textOnly, allowed) }
+      }
+    }.associateBy { it.info.id }
+    val context = AriaContext.chat(documents, selections, limit) { allowed(documents.getValue(it.id).info) }
+    if (revisions(documents.keys.toList()) != documents.mapValues { it.value.revision }) throw StaleRevision()
+    return ReviewedChat(context, context.images.associateWith { region ->
+      documents.getValue(region.note.id).pages.indexOfFirst { it.id == region.pageId } + 1
+    })
+  }
+
+  private fun search(query: String, writtenOnly: Boolean, allowed: (NoteInfo) -> Boolean, checkCancelled: () -> Unit): Set<String> {
+    val term = query.trim().take(512).searchTerm()
+    if (term.isEmpty()) return emptySet()
+    val result = linkedSetOf<String>()
+    checkCancelled()
+    val catalog = catalog()
+    var incomplete = catalog.unreadable > 0
+    for (info in catalog.notes) {
+      checkCancelled()
+      if (info.trashedAt != null || !allowed(info)) continue
+      try {
+        val matched = synchronized(monitor) { ZipFile(source(info.id)) }.use { zip ->
+          NotebookArchive.matches(zip, info.id, writtenOnly, allowed) { text ->
+            checkCancelled()
+            term in text.searchTerm()
+          }
+        }
+        if (matched) result.add(info.id)
+      } catch (_: IOException) {
+        incomplete = true
+      } catch (_: IllegalArgumentException) {
+        incomplete = true
+      }
+    }
+    if (incomplete) throw IncompleteSearch(result)
+    return result
+  }
+
+  fun load(id: String): NotebookDocument = loadSelection(listOf(id)).single()
+
+  fun requestTranscription(ids: List<String>): ConfirmedBatch = synchronized(monitor) {
+    val work = checkNotNull(transcriptions) { "No authorized transcription service" }
+    check(resumePublications()) { "Transcription queue could not be recovered" }
+    work.requestAll(loadSelection(ids))
+  }
+
+  fun loadSelection(ids: List<String>): List<NotebookDocument> {
+    require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
+    val budget = NotebookArchive.ReadBudget()
+    return ids.map { id ->
+      synchronized(monitor) {
+        resumeImport()
+        ZipFile(source(id)).use { zip ->
+          val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false, budget).single()
+          require(note.info.id == id)
+          note
+        }
+      }
+    }
+  }
+
+  fun copyAsset(id: String, asset: Asset, output: OutputStream) = readAsset(id, asset, output)
+
+  fun verifyAsset(id: String, asset: Asset) = readAsset(id, asset, null)
+
+  /** One open ZIP pins the old bytes through both append and atomic replacement. */
+  internal fun copyLinkedAsset(
+    id: String,
+    revision: Long,
+    digest: String,
+    bytes: Long,
+    output: OutputStream,
+    checkAccess: () -> Unit,
+  ) {
+    val snapshot = synchronized(monitor) {
+      resumeImport()
+      ZipFile(source(id))
+    }
+    snapshot.use { zip ->
+      val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+      require(note.info.id == id && note.revision == revision && note.info.trashedAt == null && note.draft == null)
+      require(digest !in note.missingMedia)
+      val asset = note.copy(originals = emptyList()).assets().single { it.sha256 == digest && it.bytes == bytes }
+      checkAccess()
+      NotebookArchive.copyAsset(zip, asset, output)
+    }
+  }
+
+  private fun readAsset(id: String, asset: Asset, output: OutputStream?) {
+    val snapshot = synchronized(monitor) {
+      resumeImport()
+      ZipFile(source(id))
+    }
+    snapshot.use { zip -> NotebookArchive.copyAsset(zip, asset, output) }
+  }
+
+  internal fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument =
+    DocumentLocks.hold(directory, listOf(id)) {
+      val current = load(id)
+      require(current.info.trashedAt == null && current.draft == null && asset in current.assets())
+      if (asset.sha256 !in current.missingMedia) return@hold current
+      saveLocked(current.copy(missingMedia = current.missingMedia - asset.sha256), mapOf(asset.sha256 to file))
+    }
+
+  fun revisions(ids: List<String>): Map<String, Long> = synchronized(monitor) {
+    require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
+    resumeImport()
+    ids.associateWith { id ->
+      ZipFile(source(id)).use { zip ->
+        val (info, revision) = NotebookArchive.privateIndex(zip)
+        require(info.id == id && info.trashedAt == null)
+        revision
+      }
+    }
+  }
+
+  fun deliver(expected: Map<String, Long>, write: () -> Unit) {
+    DocumentLocks.hold(directory, expected.keys) {
+      if (revisions(expected.keys.toList()) != expected) throw StaleRevision()
+      write()
+    }
+  }
+
+  internal fun pinRevision(id: String, revision: Long) = DocumentLocks.pin(directory, id) {
+    if (revisions(listOf(id))[id] != revision) throw StaleRevision()
+  }
+
+  fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
+    DocumentLocks.hold(directory, listOf(document.info.id)) {
+      saveLocked(document, assets)
+    }
+
+  private fun saveLocked(document: NotebookDocument, assets: Map<String, File>): NotebookDocument =
+    synchronized(monitor) {
+      val transcriptionReady = resumePublications()
+      val target = source(document.info.id)
+      var hadDraft = false
+      val current = if (target.exists()) ZipFile(target).use { zip ->
+        if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
+          throw IOException("Unconfirmed transcription order")
+        }
+        NotebookArchive.privateIndex(zip) { hadDraft = true }
+      } else null
+      if (current != null && current.first.id != document.info.id) throw StaleRevision()
+      val next = document.copy(revision = Math.addExact(document.revision, 1L))
+      if (document.revision != (current?.second ?: 0L)) {
+        if (next.revision == current?.second && load(next.info.id) == next) {
+          syncDirectory()
+          return@synchronized next
+        }
+        throw StaleRevision()
+      }
+      val marker = if (transcriptions != null && hadDraft && next.draft == null) {
+        check(transcriptionReady) { "Transcription queue unavailable" }
+        load(document.info.id).draft?.let { transcriptions.completedRecording(next, it) }
+      } else null
+      val plan = NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, lastBlocks, marker)
+      val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
+      DocumentLocks.changing(directory, next.info.id)
+      publish(target, next, plan, keep) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
+      lastBlocks = plan.blocks
+      if (marker != null) transcriptions!!.confirm(marker, listOf(next))
+      next
+    }
+
+  fun export(
+    ids: List<String>,
+    target: File,
+    audio: AudioProjection? = null,
+    pdf: PdfProjection? = null,
+    images: ImageProjection? = null,
+  ) {
+    require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
+    require(!target.canonicalFile.toPath().startsWith(directory.canonicalFile.toPath()))
+    val scratch = synchronized(monitor) {
+      resumeImport()
+      Files.createTempDirectory(directory.toPath(), ".export-").toFile().canonicalFile.also { activeScratch.add(it) }
+    }
+    try {
+      val projection = CurrentCopy(scratch, audio, pdf, images, ::copyAsset)
+      val revisions = mutableMapOf<String, Long>()
+      val budget = NotebookArchive.ReadBudget()
+      val projected = ids.map { id ->
+        val note = synchronized(monitor) { ZipFile(source(id)) }.use {
+          NotebookArchive.read(it, NotebookArchive.Profile.PRIVATE, verifyAssets = false, budget).single()
+        }
+        require(note.info.id == id)
+        revisions[id] = note.revision
+        projection.prepare(note)
+      }
+      val plan = NotebookArchive.Plan(projected, NotebookArchive.Profile.CURRENT)
+      val prepared = File.createTempFile("pn-export-", ".partial", target.absoluteFile.parentFile)
+      try {
+        FileOutputStream(prepared).use { output ->
+          ZipOutputStream(output.buffered(65536)).use { zip ->
+            plan.write(zip, emptySet(), projection::open)
+            zip.finish()
+            zip.flush()
+            output.fd.sync()
+          }
+        }
+        NotebookArchive.readCurrent(prepared)
+        synchronized(monitor) {
+          for ((id, revision) in revisions) {
+            if (ZipFile(source(id)).use { NotebookArchive.privateIndex(it).second } != revision) throw StaleRevision()
+          }
+          Files.move(prepared.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        }
+      } finally {
+        prepared.delete()
+      }
+    } finally {
+      scratch.deleteRecursively()
+      synchronized(monitor) { activeScratch.remove(scratch) }
+    }
+  }
+
+  fun importCurrent(source: File, folderId: String = NoteInfo.ROOT): List<NotebookDocument> = synchronized(monitor) {
+    ArchiveLimits.check(source)
+    ZipFile(source).use { zip ->
+      val notes = NotebookArchive.read(zip, NotebookArchive.Profile.CURRENT, verifyAssets = true)
+      importCopies(notes, folderId) { asset ->
+        zip.getInputStream(requireNotNull(zip.getEntry(NotebookArchive.blob(asset.sha256))))
+      }
+    }
+  }
+
+  fun beginBatch(): NotebookBatch = synchronized(monitor) {
+    val temp = Files.createTempDirectory(directory.toPath(), ".import-").toFile().canonicalFile
+    activeScratch.add(temp)
+    NotebookBatch(temp, { expected, transcribe, consentPath, checkCancelled ->
+      publishBatch(temp, expected, transcribe, consentPath, checkCancelled)
+    }, {
+      try {
+        temp.deleteRecursively()
+      } finally {
+        synchronized(monitor) { activeScratch.remove(temp) }
+      }
+    })
+  }
+
+  private fun publishBatch(
+    staging: File,
+    expected: Map<String, Long>,
+    transcribe: Boolean,
+    consentPath: TranscriptionPreferences?,
+    checkCancelled: () -> Unit,
+  ) {
+    require(expected.size in 1..NotebookArchive.MAX_NOTES && expected.keys.all(NotebookDocument::validId))
+    val files = expected.keys.associateWith { File(staging, "$it.pn") }
+    val verify = {
+      require(requireNotNull(staging.listFiles()).toSet() == files.values.toSet())
+      for ((id, file) in files) {
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()))
+        if (ZipFile(file).use { NotebookArchive.privateIndex(it).second } != expected[id]) throw StaleRevision()
+      }
+    }
+    synchronized(monitor) {
+      check(staging in activeScratch)
+      verify()
+    }
+    // Load only one sheet at a time. The review holds identities and counts, never all the ink.
+    val speech = mutableListOf<NotebookDocument>()
+    val rewrite = mutableSetOf<String>()
+    val revisions = mutableMapOf<String, Long>()
+    for ((id, file) in files) {
+      checkCancelled()
+      val note = ZipFile(file).use { zip ->
+        if (NotebookArchive.publicationMarker(zip) != null) rewrite.add(id)
+        NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = true).single()
+      }
+      require(note.info.id == id && note.info.trashedAt == null && note.draft == null && note.missingMedia.isEmpty())
+      revisions[id] = note.revision
+      if (transcribe && note.recordings.isNotEmpty()) {
+        speech.add(note.orderReferences())
+      }
+    }
+    if (revisions != expected) throw StaleRevision()
+    synchronized(monitor) {
+      val ready = resumePublications()
+      verify()
+      require(files.keys.none { File(directory, "$it.pn").exists() || File(directory, "$it.pn.pending").exists() })
+      checkCancelled()
+      val marker = if (transcribe) {
+        check(ready)
+        checkNotNull(transcriptions).imported(speech, consentPath)
+      } else null
+      if (marker != null) speech.mapTo(rewrite) { it.info.id }
+      for (id in rewrite) {
+        checkCancelled()
+        val file = files.getValue(id)
+        val note = ZipFile(file).use { NotebookArchive.read(it, NotebookArchive.Profile.PRIVATE, false).single() }
+        val plan = NotebookArchive.Plan(listOf(note), NotebookArchive.Profile.PRIVATE, publication = marker)
+        val keep = ZipFile(file).use(plan::retained)
+        publish(file, note, plan, keep) { error("Unstaged import asset") }
+      }
+      checkCancelled()
+      if (transcribe) transcriptions!!.checkRoute(consentPath)
+      publishGroup(staging, expected)
+      confirmImportOrder(marker, speech)
+    }
+  }
+
+  fun importCopies(
+    notes: List<NotebookDocument>,
+    folderId: String,
+    transcribe: Boolean = false,
+    consentPath: TranscriptionPreferences? = null,
+    open: (Asset) -> InputStream,
+  ): List<NotebookDocument> = synchronized(monitor) {
+    val transcriptionReady = resumePublications()
+    check(!transcribe || transcriptionReady)
+    require(notes.size in 1..NotebookArchive.MAX_NOTES)
+    require(notes.none { it.draft != null }) { "A microphone reservation cannot be imported" }
+    require(NotebookDocument.validId(folderId))
+    val staging = Files.createTempDirectory(directory.toPath(), ".import-").toFile()
+    try {
+      val imported = notes.map { note ->
+        // A new document must never claim a transcription intended for another copy.
+        note.copy(info = note.info.copy(id = newId(), folderId = folderId), revision = 1,
+          recordings = note.recordings.map { it.copy(id = newId()) })
+      }
+      val marker = if (transcribe) checkNotNull(transcriptions).imported(imported, consentPath) else null
+      for (copy in imported) {
+        val plan = NotebookArchive.Plan(listOf(copy), NotebookArchive.Profile.PRIVATE, publication = marker)
+        publish(File(staging, "${copy.info.id}.pn"), copy, plan, emptySet(), open)
+      }
+      if (transcribe) transcriptions!!.checkRoute(consentPath)
+      publishGroup(staging, imported.associate { it.info.id to it.revision })
+      confirmImportOrder(marker, imported)
+      imported
+    } finally {
+      staging.deleteRecursively()
+    }
+  }
+
+  private fun confirmImportOrder(marker: String?, notes: List<NotebookDocument>) {
+    if (marker == null) return
+    try {
+      transcriptions!!.confirm(marker, notes)
+    } catch (failure: UnconfirmedPublication) {
+      if (!resumePublications()) throw ImportAwaitingConfirmation(failure)
+    }
+  }
+
+  private fun publishGroup(staging: File, expected: Map<String, Long>) {
+    Files.move(staging.toPath(), pendingImport.toPath(), ATOMIC_MOVE)
+    try {
+      afterImportMove()
+      syncDirectory()
+      resumeImport()
+    } catch (error: IOException) {
+      // The entire group is already prepared. Reconcile those identities first.
+      try {
+        syncDirectory()
+        resumeImport()
+        require(revisions(expected.keys.toList()) == expected)
+      } catch (recheck: Exception) {
+        error.addSuppressed(recheck)
+        throw ImportAwaitingConfirmation(error)
+      }
+    }
+  }
+
+  private fun publish(
+    file: File,
+    note: NotebookDocument,
+    plan: NotebookArchive.Plan,
+    keep: Set<String>,
+    open: (Asset) -> InputStream,
+  ) {
+    PrivateZip(file).publish(keep, verify = { published ->
+      ZipFile(published).use { zip ->
+        val (info, revision) = NotebookArchive.privateIndex(zip)
+        require(info == note.info && revision == note.revision)
+        require(NotebookArchive.publicationMarker(zip) == plan.publication)
+      }
+    }) { zip -> plan.write(zip, keep, open) }
+  }
+
+  private val pendingImport get() = File(directory, ".ready")
+
+  private fun resumePublications(): Boolean {
+    resumeImport()
+    val work = transcriptions ?: return true
+    try {
+      work.recover { id ->
+        val snapshot = source(id)
+        if (!snapshot.exists()) return@recover null
+        ZipFile(snapshot).use { zip ->
+          val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+          require(note.info.id == id)
+          note.orderReferences() to NotebookArchive.publicationMarker(zip)
+        }
+      }
+      return true
+    } catch (_: IOException) {
+      return false
+    } catch (_: IllegalArgumentException) {
+      return false
+    } catch (_: ConcurrentModificationException) {
+      return false
+    }
+  }
+
+  private fun resumeImport() {
+    val ready = pendingImport
+    if (!ready.exists()) return
+    for (staged in requireNotNull(ready.listFiles())) {
+      require(staged.extension == "pn" && NotebookDocument.validId(staged.nameWithoutExtension))
+      val target = File(directory, staged.name)
+      require(!target.exists())
+      Files.move(staged.toPath(), target.toPath(), ATOMIC_MOVE)
+    }
+    syncDirectory()
+    Files.delete(ready.toPath())
+    syncDirectory()
+  }
+
+  private fun syncDirectory() {
+    FileChannel.open(directory.toPath(), READ).use { it.force(true) }
+  }
+
+  private fun source(id: String): File {
+    require(NotebookDocument.validId(id))
+    return File(directory, "$id.pn").also(::recoverDocument)
+  }
+
+  private fun recoverDocument(file: File) {
+    PrivateZip(file).recover { recovered ->
+      ZipFile(recovered).use { zip ->
+        val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+        require(note.info.id == file.nameWithoutExtension)
+      }
+    }
+  }
+
+  private companion object {
+    val monitor = Any()
+    val activeScratch = mutableSetOf<File>()
+  }
+}

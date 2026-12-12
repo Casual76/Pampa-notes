@@ -1,0 +1,124 @@
+package dev.pampa.pampanotes.core.quaderno.ink
+
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import java.util.UUID
+import kotlin.math.*
+
+internal class Eraser(path: List<SheetPoint>, private val radius: Float, private val whole: Boolean) {
+  private val gesture = EdgeIndex(path, closed = false)
+  private val cuts = ArrayList<Cut>()
+  private data class Cut(val start: Double, val end: Double)
+
+  fun erase(page: NotePage, highlighterOnly: Boolean): NotePage {
+    var changed = false
+    val strokes = ArrayList<PenStroke>(page.strokes.size)
+    val ids by lazy {
+      page.strokes.mapTo(hashSetOf(page.id)) { it.id }.also { used -> page.images.mapTo(used) { it.id } }
+    }
+    fun fragmentId(stroke: PenStroke, start: Double): String {
+      var index = 0
+      while (true) {
+        val key = "${page.id}/${stroke.id}/$start/${index++}"
+        val id = UUID.nameUUIDFromBytes(key.toByteArray()).toString()
+        if (ids.add(id)) return id
+      }
+    }
+
+    var pointCount = 0
+    for (stroke in page.strokes) {
+      val first = strokes.size
+      val enabled = !highlighterOnly || stroke.brush == Brush.HIGHLIGHTER
+      val touched = enabled && cut(stroke) { from, to ->
+        if (strokes.size >= NotebookDocument.MAX_STROKES) return page
+        val id = if (first == strokes.size) stroke.id else fragmentId(stroke, from)
+        strokes.add(stroke.fragment(id, from, to))
+      }
+      when {
+        !touched -> strokes.add(stroke)
+        strokes.size == first + 1 && strokes[first] == stroke -> strokes[first] = stroke
+        else -> changed = true
+      }
+      for (i in first until strokes.size) pointCount += strokes[i].points.size
+      if (pointCount > NotebookDocument.MAX_POINTS || strokes.size > NotebookDocument.MAX_STROKES) return page
+    }
+    return if (changed) page.copy(strokes = strokes) else page
+  }
+
+  private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
+    val contactRadius = radius + stroke.width * 0.5
+    val last = stroke.points.size - 1
+    var visibleFrom = 0.0
+    stroke.points.forEachSegment { i, x, y, nextX, nextY ->
+      val covered = gesture.contacts(x, y, nextX, nextY, contactRadius) { start, end ->
+        if (whole || (start == 0.0 && end == 1.0)) return@contacts true
+        if (end > start) cuts.add(Cut(start, end))
+        false
+      }
+      if (covered) {
+        if (whole || last == 0) return true
+        if (visibleFrom < i) keep(visibleFrom, i.toDouble())
+        visibleFrom = i + 1.0
+      } else if (cuts.isNotEmpty()) {
+        if (cuts.size > 1) cuts.sortBy { it.start }
+        for (cut in cuts) {
+          val start = i + cut.start
+          if (start > visibleFrom) keep(visibleFrom, start)
+          visibleFrom = maxOf(visibleFrom, i + cut.end)
+        }
+      }
+      cuts.clear()
+    }
+    if (visibleFrom == 0.0) return false
+    if (visibleFrom < last) keep(visibleFrom, last.toDouble())
+    return true
+  }
+}
+
+private fun PenStroke.fragment(id: String, from: Double, to: Double): PenStroke {
+  val first = from.toInt() + 1
+  val last = ceil(to).toInt() - 1
+  val start = points.timeAt(from)
+  val end = points.timeAt(to)
+  val builder = InkPoints.Builder(last - first + 3)
+  points.addBoundary(builder, from, 0)
+  for (i in first..last) {
+    builder.add(points.x(i), points.y(i), points.timeMs(i) - start,
+      points.pressure(i), points.tilt(i), points.orientation(i))
+  }
+  points.addBoundary(builder, to, end - start)
+  val trimmed = audio?.run {
+    val origin = points.timeMs(0)
+    fun audioTime(time: Int) = startMs + minOf(endMs - startMs, (time - origin).toLong())
+    copy(startMs = audioTime(start), endMs = audioTime(end))
+  }
+  return copy(id = id, points = builder.build(), audio = trimmed)
+}
+
+private fun InkPoints.timeAt(position: Double): Int {
+  val i = position.toInt()
+  if (position == i.toDouble()) return timeMs(i)
+  return timeMs(i) + ((position - i) * (timeMs(i + 1) - timeMs(i))).roundToInt()
+}
+
+private fun InkPoints.addBoundary(builder: InkPoints.Builder, position: Double, time: Int) {
+  val i = position.toInt()
+  val t = position - i
+  if (t == 0.0) {
+    builder.add(x(i), y(i), time, pressure(i), tilt(i), orientation(i))
+    return
+  }
+  fun interpolate(a: Float, b: Float) = (a + (b.toDouble() - a) * t).toFloat()
+  fun channel(a: Float?, b: Float?) = if (a == null || b == null) null else interpolate(a, b)
+  builder.add(interpolate(x(i), x(i + 1)), interpolate(y(i), y(i + 1)), time,
+    channel(pressure(i), pressure(i + 1)), channel(tilt(i), tilt(i + 1)),
+    angle(orientation(i), orientation(i + 1), t))
+}
+
+private fun angle(a: Float?, b: Float?, t: Double): Float? {
+  if (a == null || b == null) return null
+  val delta = b.toDouble() - a
+  if (abs(delta) <= PI) return (a + t * delta).toFloat()
+  val value = a + t * atan2(sin(delta), cos(delta))
+  return atan2(sin(value), cos(value)).toFloat()
+}

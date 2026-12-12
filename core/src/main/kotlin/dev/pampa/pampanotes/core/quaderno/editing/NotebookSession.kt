@@ -1,0 +1,383 @@
+package dev.pampa.pampanotes.core.quaderno.editing
+
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
+import dev.pampa.pampanotes.core.quaderno.text.slice
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
+import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+
+enum class SaveState { SAVED, SAVING, FAILED, CONFLICT }
+
+class LocalChanges internal constructor(val document: NotebookDocument, val files: Map<String, File>)
+
+data class EditingState(
+  val document: NotebookDocument,
+  val index: Int = 0,
+  val save: SaveState = SaveState.SAVED,
+  val canUndo: Boolean = false,
+  val canRedo: Boolean = false,
+) {
+  val page: NotePage get() = document.pages[index]
+}
+
+class NotebookSession(
+  initial: NotebookDocument,
+  private val save: (NotebookDocument, Map<String, File>) -> NotebookDocument,
+) {
+  val noteId = initial.info.id
+  private val current = MutableStateFlow(EditingState(initial))
+  val state: StateFlow<EditingState> = current.asStateFlow()
+  private val undo = ArrayDeque<Snapshot>()
+  private val redo = ArrayDeque<Snapshot>()
+  private val pendingFiles = mutableMapOf<String, File>()
+  private val pendingCaptureCleanup = mutableMapOf<String, () -> Unit>()
+  private val retained = initial.assets().associateByTo(linkedMapOf()) { it.sha256 }
+  private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private var lastGroup: String? = null
+  private var editTime = 0L
+  private var writing = false
+  private var finished = false
+  private var changes = 0L
+  private var unconfirmed: Attempt? = null
+
+  private data class Attempt(
+    val number: Long,
+    val document: NotebookDocument,
+    val files: Map<String, File>,
+    val committed: Map<String, () -> Unit>,
+  )
+
+  private data class Snapshot(val document: NotebookDocument, val index: Int, val changedVoice: String? = null)
+  private fun snapshot(voice: String? = null) = Snapshot(current.value.document, current.value.index, voice)
+
+  @Synchronized fun rename(title: String) {
+    val note = current.value.document
+    if (title == note.info.title || title.length > 2048) return
+    replace(note.copy(info = note.info.copy(title = title)), "title")
+  }
+
+  @Synchronized fun edit(page: NotePage, now: Long = System.nanoTime() / 1_000_000) {
+    val before = current.value.page
+    if (page.id == before.id) editFrom(before, page, now)
+  }
+
+  @Synchronized fun editFrom(before: NotePage, edited: NotePage, now: Long = System.nanoTime() / 1_000_000): NotePage? {
+    if (finished || before.id != edited.id) return null
+    val old = current.value
+    val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
+    val previous = old.document.pages.getOrNull(index) ?: return null
+    val page = old.document.applyPageChange(previous, before, edited)
+    if (page == previous) return previous
+    val updated = old.document.copy(pages = old.document.pages.toMutableList().apply { set(index, page) })
+    if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
+      apply(Snapshot(updated, old.index))
+      return page
+    }
+    val textOnly = page.text.value != previous.text.value && page.strokes === previous.strokes &&
+      page.images === previous.images && page.paper == previous.paper
+    replace(updated, if (textOnly) page.id else null, now)
+    return page
+  }
+
+  @Synchronized fun addImage(pageId: String, image: PageImage, source: File): Boolean {
+    val page = current.value.page
+    if (finished || page.id != pageId) return false
+    pendingFiles[image.asset.sha256] = source
+    retained[image.asset.sha256] = image.asset
+    edit(page.copy(images = page.images + image))
+    return true
+  }
+
+  @Synchronized fun reserveRecording(draft: CaptureDraft): Boolean {
+    val current = current.value
+    if (finished || current.document.draft != null ||
+      current.save == SaveState.CONFLICT || current.save == SaveState.FAILED) return false
+    val note = current.document.copy(draft = draft)
+    note.validate()
+    lastGroup = null
+    apply(Snapshot(note, current.index))
+    return true
+  }
+
+  @Synchronized fun mark(partId: String, timeMs: Long, label: String = ""): Boolean {
+    val current = current.value
+    val draft = current.document.draft ?: return false
+    if (finished || draft.partId != partId || timeMs !in 0L..86_400_000L || label.length > 512) return false
+    val mark = Bookmark(label = label, audio = AudioAnchor(partId, timeMs))
+    val updated = draft.copy(bookmarks = draft.bookmarks + mark)
+    apply(Snapshot(current.document.copy(draft = updated), current.index))
+    return true
+  }
+
+  @Synchronized fun finishRecording(
+    partId: String,
+    part: RecordingPart?,
+    file: File?,
+    onSaved: () -> Unit = {},
+  ): Boolean {
+    val current = current.value
+    if (finished || current.document.draft?.partId != partId) return false
+    val completed = current.document.attachCapture(part)
+    if (part != null) {
+      pendingFiles[part.asset.sha256] = requireNotNull(file)
+      retained[part.asset.sha256] = part.asset
+    }
+    pendingCaptureCleanup[partId] = onSaved
+    lastGroup = null
+    apply(Snapshot(completed, current.index))
+    return true
+  }
+
+  @Synchronized fun renameRecording(id: String, title: String) {
+    val name = title.trim()
+    if (name.length !in 1..512) return
+    changeVoice(id) { it.copy(title = name) }
+  }
+
+  @Synchronized fun selectTranscript(id: String, versionId: String) {
+    changeVoice(id) { recording ->
+      if (recording.versions.none { it.id == versionId }) recording else recording.copy(currentVersion = versionId, manuallySelected = true)
+    }
+  }
+
+  @Synchronized fun removeRecording(id: String) {
+    changeVoice(id) { null }
+  }
+
+  private fun changeVoice(id: String, change: (Recording) -> Recording?) {
+    val document = current.value.document
+    if (document.draft != null) return
+    val current = document.recordings.firstOrNull { it.id == id } ?: return
+    val replacement = change(current)
+    if (current == replacement) return
+    val recordings = document.recordings.mapNotNull { if (it.id == id) replacement else it }
+    val pages = if (replacement != null) document.pages else {
+      val removed = current.parts.mapTo(hashSetOf()) { it.id }
+      document.pages.map { page ->
+        val text = page.text.copy(anchors = page.text.anchors.filterNot { it.audio.partId in removed })
+        val strokes = page.strokes.map { if (it.audio?.partId in removed) it.copy(audio = null) else it }
+        page.copy(text = text, strokes = strokes)
+      }
+    }
+    replace(document.copy(recordings = recordings, pages = pages), voice = id)
+  }
+
+  @Synchronized fun replaceTyped(matches: List<TextMatch>, text: String): Boolean {
+    if (finished || matches.size !in 1..500 || text.length > 512 || !text.isValidUtf16()) return false
+    val previous = current.value
+    val pages = previous.document.pages.toMutableList()
+    for ((index, occurrences) in matches.groupBy { it.index }) {
+      val page = pages.getOrNull(index) ?: return false
+      if (occurrences.any { it.pageId != page.id || it.source != page.text }) return false
+      val editor = PageTextEditor(page.text)
+      var right = page.text.value.length
+      for (found in occurrences.sortedByDescending { it.start }) {
+        if (found.start !in 0 until found.end || found.end > right) return false
+        editor.replace(found.start, found.end, text)
+        right = found.start
+      }
+      pages[index] = page.copy(text = editor.page)
+    }
+    if (previous.document.pages == pages) return true
+    replace(previous.document.copy(pages = pages), index = matches.first().index)
+    return true
+  }
+
+  @Synchronized fun showPage(index: Int) {
+    if (finished || index !in current.value.document.pages.indices) return
+    lastGroup = null
+    current.value = current.value.copy(index = index)
+  }
+
+  @Synchronized fun insertPage() {
+    val previous = current.value
+    val pages = previous.document.pages.toMutableList()
+    if (pages.size >= NotebookDocument.MAX_PAGES) return
+    val next = previous.index + 1
+    val page = previous.page
+    pages.add(next, NotePage(width = page.width, height = page.width * 1.4142f, paper = page.paper))
+    replace(previous.document.copy(paginated = true, pages = pages), index = next)
+  }
+
+  @Synchronized fun movePage(targetIndex: Int) {
+    val old = current.value
+    if (!old.document.paginated || old.index == targetIndex || targetIndex !in old.document.pages.indices) return
+    val pages = old.document.pages.toMutableList()
+    pages.add(targetIndex, pages.removeAt(old.index))
+    replace(old.document.copy(pages = pages), index = targetIndex)
+  }
+
+  @Synchronized fun removePage() {
+    val old = current.value
+    if (!old.document.paginated || old.document.pages.size == 1) return
+    val pages = old.document.pages.toMutableList().apply { removeAt(old.index) }
+    replace(old.document.copy(pages = pages), index = old.index.coerceAtMost(pages.lastIndex))
+  }
+
+  @Synchronized fun continueText(offset: Int) {
+    val previous = current.value
+    val original = previous.page
+    val body = original.text
+    val length = body.value.length
+    if (!previous.document.paginated || offset !in 0..length || body.value.getOrNull(offset)?.isLowSurrogate() == true ||
+      previous.document.pages.size == NotebookDocument.MAX_PAGES) return
+    val tail = if (offset == length) {
+      val last = body.paragraphsForLayout().lastOrNull() ?: return
+      if (last.start != length || length == 0 || last.marker.isEmpty()) return
+      val item = last.span.copy(start = 0, numberStart = last.number.coerceAtLeast(1))
+      PageText(paragraphs = listOf(item))
+    } else body.slice(offset, length)
+    val cut = if (offset > 0 && body.value[offset - 1] == '\n') offset - 1 else offset
+    val pages = previous.document.pages.toMutableList()
+    pages[previous.index] = original.copy(text = body.slice(0, cut))
+    val next = NotePage(width = original.width, height = maxOf(original.height, original.width * 1.4142f),
+      paper = original.paper, text = tail)
+    pages.add(previous.index + 1, next)
+    replace(previous.document.copy(pages = pages), index = previous.index + 1)
+  }
+
+  @Synchronized fun undo() = restore(undo, redo)
+  @Synchronized fun redo() = restore(redo, undo)
+
+  private fun restore(from: ArrayDeque<Snapshot>, to: ArrayDeque<Snapshot>) {
+    if (finished) return
+    val previous = from.removeLastOrNull() ?: return
+    to.addLast(snapshot(previous.changedVoice))
+    lastGroup = null
+    val latest = current.value.document
+    val historical = previous.document
+    val formerDraft = historical.draft?.partId
+    val restored = if (formerDraft != null && formerDraft != latest.draft?.partId) {
+      val completed = latest.recordings.firstNotNullOfOrNull { it.parts.find { part -> part.id == formerDraft } }
+      historical.attachCapture(completed)
+    } else historical
+    val id = previous.changedVoice
+    val voices = if (id == null) latest.recordings else {
+      val updated = latest.recordings.filterNot { it.id == id }.toMutableList()
+      val index = restored.recordings.indexOfFirst { it.id == id }
+      if (index >= 0) updated.add(minOf(index, updated.size), restored.recordings[index])
+      updated
+    }
+    apply(previous.copy(document = restored.copy(recordings = voices, draft = latest.draft)))
+  }
+
+  private fun replace(
+    next: NotebookDocument,
+    group: String? = null,
+    now: Long = System.nanoTime() / 1_000_000,
+    index: Int = current.value.index,
+    voice: String? = null,
+  ) {
+    if (finished) return
+    if (group == null || group != lastGroup || now - editTime !in 0L..600L) {
+      undo.addLast(snapshot(voice))
+      if (undo.size > MAX_HISTORY) undo.removeFirst()
+    }
+    lastGroup = group
+    editTime = now
+    redo.clear()
+    apply(Snapshot(next, index))
+  }
+
+  private fun apply(snapshot: Snapshot) {
+    val old = current.value
+    val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
+    val document = snapshot.document.copy(info = info, revision = old.document.revision)
+    val used = document.assets().mapTo(hashSetOf()) { it.sha256 }
+    val originals = document.originals + retained.values.filterNot { it.sha256 in used }
+    changes++
+    val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
+    current.value = EditingState(document.copy(originals = originals), snapshot.index,
+      status, undo.isNotEmpty(), redo.isNotEmpty())
+    if (status == SaveState.SAVING) schedule()
+  }
+
+  @Synchronized fun retry() {
+    if (current.value.save == SaveState.FAILED) {
+      current.value = current.value.copy(save = SaveState.SAVING)
+      schedule()
+    }
+  }
+
+  suspend fun flush(): Boolean = state.first { it.save != SaveState.SAVING }.save == SaveState.SAVED
+
+  @Synchronized fun localChanges(): LocalChanges? {
+    val latest = current.value
+    if (finished || writing || latest.save != SaveState.CONFLICT || latest.document.draft != null) return null
+    return LocalChanges(latest.document, pendingFiles.toMap())
+  }
+
+  @Synchronized fun finishAfterCopy(copied: LocalChanges): Boolean {
+    if (finished || writing || current.value.save != SaveState.CONFLICT || current.value.document !== copied.document) {
+      return false
+    }
+    finished = true
+    writer.cancel()
+    pendingCaptureCleanup.values.forEach { runCatching { it() } }
+    pendingCaptureCleanup.clear()
+    return true
+  }
+
+  @Synchronized fun finishIfSaved(revision: Long, leaveDraft: Boolean = false): Boolean {
+    val latest = current.value
+    if (latest.document.revision != revision || latest.save != SaveState.SAVED || writing ||
+      latest.document.draft != null && !leaveDraft) return false
+    finished = true
+    writer.cancel()
+    return true
+  }
+
+  private fun schedule() {
+    if (writing) return
+    writing = true
+    writer.launch {
+      while (true) {
+        val attempt = synchronized(this@NotebookSession) {
+          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCaptureCleanup.toMap())
+        }
+        val (number, document, files, committed) = attempt
+        try {
+          val stored = save(document, files)
+          for (cleanup in committed.values) runCatching { cleanup() }
+          synchronized(this@NotebookSession) {
+            unconfirmed = null
+            committed.forEach { (id, cleanup) -> pendingCaptureCleanup.remove(id, cleanup) }
+            files.forEach { (digest, source) -> pendingFiles.remove(digest, source) }
+            val latest = current.value
+            val caughtUp = number == changes
+            current.value = latest.copy(
+              document = latest.document.copy(revision = stored.revision),
+              save = if (caughtUp) SaveState.SAVED else SaveState.SAVING,
+            )
+            if (caughtUp) {
+              writing = false
+              return@launch
+            }
+          }
+        } catch (error: Exception) {
+          synchronized(this@NotebookSession) {
+            if (error is UnconfirmedPublication) unconfirmed = attempt
+            if (error is StaleRevision) unconfirmed = null
+            current.value = current.value.copy(save = if (error is StaleRevision) SaveState.CONFLICT else SaveState.FAILED)
+            writing = false
+          }
+          return@launch
+        }
+      }
+    }
+  }
+
+  private companion object {
+    const val MAX_HISTORY = 64
+  }
+}

@@ -1,0 +1,128 @@
+package dev.pampa.pampanotes.core.quaderno.storage
+
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.Recording
+import dev.pampa.pampanotes.core.quaderno.model.newId
+import dev.pampa.pampanotes.core.quaderno.transcription.ConfirmedBatch
+import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
+import dev.pampa.pampanotes.core.quaderno.transcription.Media
+import dev.pampa.pampanotes.core.quaderno.transcription.Origin
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOrder
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionSource
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import java.io.File
+
+data class TranscriptionPreferences(
+  val paired: Boolean,
+  val pc: Boolean = true,
+  val local: LocalMode = LocalMode.OFF,
+) {
+  val computer get() = paired && pc
+  val available get() = computer || local != LocalMode.OFF
+}
+
+class ChangedTranscriptionRoute : IllegalStateException("Review transcription settings again")
+
+// Only identities and audio revisions are used by the order ledger. Never write this view as a note.
+internal fun NotebookDocument.orderReferences() = copy(
+  pages = listOf(NotePage()),
+  originals = emptyList(),
+  recordings = recordings.map { recording ->
+    recording.copy(title = "", bookmarks = emptyList(), versions = recording.versions.map {
+      RecordingVersion(it.id, "", "")
+    })
+  },
+)
+
+/** One instance per active library. All operations run under its publication lock. */
+class NotebookTranscriptions internal constructor(
+  private val ledger: TranscriptionLedger,
+  private val preferences: () -> TranscriptionPreferences,
+  private val authorized: (NoteInfo) -> Boolean,
+  private val beforeConfirm: () -> Unit,
+) {
+  constructor(
+    ledger: TranscriptionLedger,
+    preferences: () -> TranscriptionPreferences,
+    authorized: (NoteInfo) -> Boolean,
+  ) : this(ledger, preferences, authorized, {})
+
+  private var startup = true
+  private var outstanding = false
+
+  internal fun library(root: File) = File(root, "profile-" + ledger.scope)
+
+  val route get() = preferences().takeIf { it.available }
+
+  internal fun checkRoute(expected: TranscriptionPreferences?) {
+    if (expected != null && expected != route) throw ChangedTranscriptionRoute()
+  }
+
+  private fun order(origin: Origin, consent: Boolean = false): TranscriptionOrder {
+    val policy = preferences()
+    return TranscriptionOrder(ledger.owner, newId(), origin, policy.paired, policy.pc, policy.local, consent)
+  }
+
+  private fun source(note: NotebookDocument, recording: Recording): TranscriptionSource {
+    val waiting = recording.parts.any { it.asset.sha256 in note.missingMedia }
+    return TranscriptionSource(note, recording.id, note.info.trashedAt == null && authorized(note.info),
+      media = if (waiting) Media.MISSING else Media.READY)
+  }
+
+  internal fun recover(load: (String) -> Pair<NotebookDocument, String?>?) {
+    if (!startup && !outstanding) return
+    var last: Pair<NotebookDocument, String?>? = null
+    fun lookup(id: String, recordingId: String): TranscriptionSource? {
+      if (last?.first?.info?.id != id) last = load(id)
+      val current = last?.first ?: return null
+      val recording = current.recordings.singleOrNull { it.id == recordingId } ?: return null
+      return source(current, recording)
+    }
+    fun proof(note: NotebookDocument): String? = last?.takeIf { it.first === note }?.second
+    if (startup) ledger.recover(::proof, ::lookup) else ledger.recoverPending(::proof, ::lookup)
+    outstanding = false
+    startup = false
+  }
+
+  internal fun completedRecording(note: NotebookDocument, draft: CaptureDraft): String? {
+    if (note.draft != null) return null
+    val current = note.recordings.singleOrNull { it.id == draft.recordingId } ?: return null
+    if (current.parts.singleOrNull()?.id != draft.partId) return null
+    return stage(listOf(source(note, current)), order(Origin.NOTES_RECORDING))
+  }
+
+  internal fun imported(notes: List<NotebookDocument>, expected: TranscriptionPreferences?): String? {
+    val selected = order(Origin.IMPORT, consent = true)
+    if (expected != null && expected != TranscriptionPreferences(selected.paired, selected.pc, selected.local)) {
+      throw ChangedTranscriptionRoute()
+    }
+    return stage(sources(notes), selected)
+  }
+
+  internal fun requestAll(notes: List<NotebookDocument>): ConfirmedBatch =
+    ledger.requestExisting(order(Origin.TRANSCRIBE_ALL), sources(notes))
+
+  private fun stage(sources: List<TranscriptionSource>, order: TranscriptionOrder): String? {
+    val pending = sources.mapNotNull(order::prepare)
+    if (pending.isEmpty()) return null
+    outstanding = true
+    return ledger.stage(pending)
+  }
+
+  private fun sources(notes: List<NotebookDocument>): List<TranscriptionSource> =
+    notes.flatMap { note -> note.recordings.map { source(note, it) } }
+
+  internal fun confirm(marker: String, notes: List<NotebookDocument>) {
+    try {
+      beforeConfirm()
+      ledger.confirmPublished(marker, sources(notes))
+      outstanding = false
+    } catch (failure: Exception) {
+      throw UnconfirmedPublication(failure)
+    }
+  }
+}

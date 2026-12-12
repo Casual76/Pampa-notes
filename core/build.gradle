@@ -40,6 +40,16 @@ android {
 
   testOptions {
     unitTests.returnDefaultValues = true
+    unitTests.all { test ->
+      def samsungSamples = providers.environmentVariable("PAMPA_SDOCX_SAMPLES").isPresent()
+      test.inputs.property("samsungSamples", samsungSamples)
+      def notebookStress = providers.environmentVariable("PAMPA_QUADERNO_STRESS").getOrElse("0") == "1"
+      test.inputs.property("quadernoStress", notebookStress)
+      test.outputs.upToDateWhen { !notebookStress }
+      test.outputs.doNotCacheIf("Measure physical store writes") { notebookStress }
+      test.outputs.upToDateWhen { !samsungSamples }
+      test.outputs.doNotCacheIf("Private Samsung reference archives") { samsungSamples }
+    }
   }
 }
 
