@@ -94,6 +94,9 @@ internal fun WritingOptions(tools: NotebookTools, onTools: (NotebookTools) -> Un
       FluidSliderRow(
         title = stringResource(R.string.qtools_guide_strength),
         value = tools.guideStrength.toFloat(), valueRange = 25f..100f,
+        modifier = Modifier.sliderKeys(tools.guideStrength.toFloat(), 25f..100f, 5f) {
+          onTools(tools.copy(guideStrength = it.roundToInt()))
+        },
         valueLabel = sizeText(tools.guideStrength.toFloat()) + "%",
         onValueChange = { onTools(tools.copy(guideStrength = it.roundToInt().coerceIn(25, 100))) },
       )

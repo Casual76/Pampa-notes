@@ -109,11 +109,10 @@ class NotebookToolPanelTest {
     compose()
     val pen = button(R.string.qtools_pen).assertIsDisplayed().getUnclippedBoundsInRoot()
     button(R.string.qtools_pen).performClick()
-    val control = row(R.string.qtools_monoline).assertIsDisplayed().getUnclippedBoundsInRoot()
-    assertTrue("$pen / $control", control.right - control.left <= 360.dp && control.bottom < pen.top &&
-      (pen.left + pen.right) / 2 in control.left..control.right)
+    val control = button(R.string.qtools_monoline).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("$pen / $control", control.right - control.left >= 48.dp && control.bottom < pen.top)
     rule.onRoot().performKeyInput { pressKey(Key.Escape) }
-    row(R.string.qtools_monoline).assertDoesNotExist()
+    button(R.string.qtools_monoline).assertDoesNotExist()
     rule.runOnIdle { assertEquals(NotebookTools(), tools) }
   }
 
@@ -127,5 +126,102 @@ class NotebookToolPanelTest {
     rule.onNodeWithContentDescription("Close panel").performScrollTo().performClick()
     guide.assertDoesNotExist()
     rule.runOnIdle { assertEquals(NotebookTools(writingGuide = false), tools) }
+  }
+
+  @Test fun changingLaserShapeAndColorModeDoesNotChangePenHighlighterOrTape() {
+    compose()
+    button(R.string.qtools_laser).performScrollTo().performClick()
+    button(R.string.qtools_laser).performClick()
+    button(R.string.qtools_laser_outline).assertIsSelected()
+    row(R.string.qtools_laser_rainbow).assertIsSelected()
+    button(R.string.qtools_laser_dot).assertIsDisplayed().performClick()
+    row(R.string.qtools_laser_tint).performScrollTo().performClick()
+    val next = NotebookTools(EditorTool.LASER, laserStyle = dev.pampa.pampanotes.quaderno.ink.LaserStyle.DOT,
+      laserRainbow = false)
+    rule.runOnIdle {
+      assertEquals(next, tools)
+      val settings = ToolPreferences(context)
+      settings.save(tools)
+      assertEquals(next.copy(selected = EditorTool.PEN), ToolPreferences(context).load())
+    }
+    button(R.string.qtools_laser_solid).performScrollTo().performClick()
+    button(R.string.qtools_laser_solid).assertIsSelected()
+    button(R.string.qtools_panel_close).performScrollTo().performClick()
+    button(R.string.qtools_laser_outline).assertDoesNotExist()
+  }
+
+  @Test fun penCanBeFavoritedDirectlyAfterAdjustingTheTipAndItsWidth() {
+    compose()
+    button(R.string.qtools_pen).performClick()
+    button(R.string.qtools_pencil).performClick()
+    val width = context.getString(R.string.qtools_width)
+    val more = rule.onNodeWithContentDescription(context.getString(R.string.qtools_tip_more, width))
+    more.performScrollTo().performClick()
+    rule.runOnIdle {
+      assertEquals(4f, tools.pen.width, 0f)
+      assertEquals(dev.pampa.pampanotes.core.quaderno.model.Brush.PENCIL, tools.pen.brush)
+    }
+    button(R.string.qtools_add_favorite).performScrollTo().performClick()
+    button(R.string.qtools_remove_favorite).assertExists()
+    rule.runOnIdle { assertTrue(tools.pen in ToolPreferences(context).favorites(emptyList())) }
+    button(R.string.qtools_remove_favorite).performClick()
+    button(R.string.qtools_panel_close).performScrollTo().performClick()
+    button(R.string.qtools_pen).assertIsSelected()
+  }
+
+  @Config(qualifiers = "en-w360dp-h490dp-mdpi")
+  @Test fun markerHasAnIndependentOpacityAndTheEraserHasANumericStep() {
+    compose(font = 2f, rtl = true)
+    repeat(2) { button(R.string.qtools_highlighter).performScrollTo().performClick() }
+    val opacity = rule.onNodeWithContentDescription(context.getString(R.string.qtools_opacity))
+    opacity.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(25f) }
+    rule.runOnIdle {
+      assertEquals(64, tools.marker.color ushr 24)
+      assertEquals(NotebookTools().pen, tools.pen)
+    }
+    button(R.string.qtools_panel_close).performScrollTo().performClick()
+    repeat(2) { button(R.string.qtools_eraser).performScrollTo().performClick() }
+    val radius = context.getString(R.string.qtools_radius)
+    rule.onNodeWithContentDescription(context.getString(R.string.qtools_tip_less, radius)).performScrollTo().performClick()
+    rule.runOnIdle {
+      assertEquals(15f, tools.eraserRadius, 0f)
+      assertEquals(64, tools.marker.color ushr 24)
+    }
+  }
+
+  @Test fun upperColorRespectsTheActiveKeyboardAndNeverLeaksOpacityBetweenTips() {
+    val original = NotebookTools(EditorTool.TEXT)
+    val color = androidx.compose.ui.graphics.Color(0x40a08333)
+    val pen = original.pickInk(color, false)
+    assertEquals(EditorTool.TEXT, pen.selected)
+    assertEquals(0x40a08333, pen.pen.color)
+    val marker = original.copy(selected = EditorTool.HIGHLIGHTER)
+    for (alpha in listOf(0f, .25f, 1f)) {
+      val updated = marker.pickInk(color.copy(alpha = alpha), false)
+      assertEquals(marker.marker.color ushr 24, updated.marker.color ushr 24)
+      assertEquals(0x00a08333, updated.marker.color and 0xffffff)
+      val light = original.copy(selected = EditorTool.LASER).pickInk(color.copy(alpha = alpha), false)
+      assertEquals(255, light.laserColor ushr 24)
+      assertFalse(light.laserRainbow)
+      assertEquals(original.pen, light.pen)
+    }
+  }
+
+  @Test fun tabAndArrowsAdjustOpacityWithoutTouchOrForcingFocus() {
+    compose(rtl = true)
+    repeat(2) { button(R.string.qtools_highlighter).performScrollTo().performClick() }
+    val start = tools.marker.color ushr 24
+    for (i in 0 until 24) {
+      rule.onRoot().performKeyInput {
+        pressKey(Key.Tab)
+        pressKey(Key.DirectionLeft)
+      }
+      rule.waitForIdle()
+      if (tools.marker.color ushr 24 != start) break
+    }
+    assertTrue("Tab never reached opacity", tools.marker.color ushr 24 > start)
+    rule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    rule.waitForIdle()
+    assertEquals(start, tools.marker.color ushr 24)
   }
 }

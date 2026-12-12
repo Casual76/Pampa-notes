@@ -128,4 +128,27 @@ class NotebookWritingDeviceTest {
       assertNotNull(editor.onCreateInputConnection(EditorInfo()))
     }
   }
+
+  @Test fun allThreeLaserStylesAreTemporaryAndIgnoreTheAudioClock() {
+    onSheet(NotebookTools(selected = EditorTool.LASER, laserRainbow = false, laserColor = Color.RED)) { image ->
+      val canvas = Canvas(image)
+      val source = page
+      recordingTime = { fail("A laser should not request recording coordinates"); null }
+      for (style in dev.pampa.pampanotes.quaderno.ink.LaserStyle.entries) {
+        bind(source, tools.copy(laserStyle = style), false, false)
+        send(MotionEvent.ACTION_DOWN, 168, 254)
+        send(MotionEvent.ACTION_MOVE, 396, 254)
+        draw(canvas)
+        assertEquals(Color.RED, image.getPixel(396, 254))
+        send(MotionEvent.ACTION_UP, 407, 254)
+        draw(canvas)
+        assertSame(source, page)
+        assertTrue(page.strokes.isEmpty())
+        onWindowFocusChanged(false)
+        draw(canvas)
+        assertEquals(Color.WHITE, image.getPixel(407, 254))
+        onWindowFocusChanged(true)
+      }
+    }
+  }
 }

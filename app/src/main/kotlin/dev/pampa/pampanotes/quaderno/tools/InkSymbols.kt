@@ -85,6 +85,13 @@ internal object InkSymbols {
     }
   }
 
+  val minus by lazy {
+    outline("Quaderno.Minus") {
+      moveTo(4f, 12f)
+      horizontalLineTo(20f)
+    }
+  }
+
   val marker by lazy {
     outline("Quaderno.Marker") {
       moveTo(6.4f, 11.8f)

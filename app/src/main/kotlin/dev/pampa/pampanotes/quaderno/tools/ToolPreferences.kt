@@ -12,7 +12,7 @@ internal class ToolPreferences(context: Context) {
   fun load(): NotebookTools = runCatching {
     val saved = preferences.getString("tools", null) ?: return NotebookTools()
     val settings = Json.decodeFromString<NotebookTools>(saved)
-    require(settings.guideStrength in 25..100 && settings.eraserRadius in 1f..1024f && settings.pen.brush != Brush.HIGHLIGHTER &&
+    require(settings.laserColor ushr 24 == 255 && settings.guideStrength in 25..100 && settings.eraserRadius in 1f..1024f && settings.pen.brush != Brush.HIGHLIGHTER &&
       settings.tape.brush == Brush.TAPE && settings.tape.color ushr 24 == 255 && settings.tape.width in .01f..1024f &&
       settings.marker.brush == Brush.HIGHLIGHTER && settings.pen.valid() && settings.marker.valid())
     settings.forNewNote()

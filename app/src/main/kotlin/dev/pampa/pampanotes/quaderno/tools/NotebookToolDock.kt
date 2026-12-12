@@ -14,7 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import dev.antigravity.fluidengine.ink.FluidInkDefaults
+import androidx.compose.ui.graphics.Color
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
@@ -31,7 +31,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRecentColors
-import dev.antigravity.fluidengine.ui.fluid.FluidSliderRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
@@ -42,8 +41,8 @@ import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
-import kotlin.math.roundToInt
 
 @Composable
 internal fun NotebookToolDock(
@@ -107,9 +106,10 @@ internal fun NotebookToolDock(
       }
       val pen = tools.activePen
       FluidColorWell(
-        color = pen.displayColor(dark),
-        onColorChange = { onTools(tools.withPreset(pen.withDisplayColor(it, dark))) },
-        label = stringResource(R.string.qtools_color),
+        color = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark),
+        onColorChange = { onTools(tools.pickInk(it, dark)) },
+        label = stringResource(if (tools.selected == EditorTool.TEXT) R.string.qtools_pen_color else R.string.qtools_color),
+        supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER,
         recents = recents,
       )
       FluidCapsuleAction(
@@ -136,7 +136,8 @@ internal fun NotebookToolDock(
           TapeOptions(tools, onTools, study) { origin = null }
         }
         EditorTool.LASSO -> LassoOptions(tools, onTools)
-        EditorTool.LASER, EditorTool.TEXT -> Unit
+        EditorTool.LASER -> LaserOptions(tools, onTools, recents)
+        EditorTool.TEXT -> Unit
       }
       FluidListGroup {
         if (tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER) {
@@ -186,43 +187,25 @@ private fun InkOptions(
   dark: Boolean,
   recents: FluidRecentColors,
 ) {
-  if (tools.selected == EditorTool.PEN) {
-    FluidListGroup(Modifier.selectableGroup()) {
-      penStyles.entries.forEachIndexed { index, (brush, label) ->
-        if (index > 0) FluidListDivider()
-        FluidChoiceRow(
-          title = stringResource(label),
-          selected = tools.pen.brush == brush,
-          onSelect = { onTools(tools.copy(pen = tools.pen.copy(brush = brush))) },
-        )
-      }
-    }
-  }
+  if (tools.selected == EditorTool.PEN) PenTipStrip(tools, onTools, dark)
+  if (tools.selected != EditorTool.TAPE) FavoriteTipButton(tools, dark)
   val pen = tools.activePen
+  QuickInkColors(tools, onTools, dark)
   FluidListGroup {
     FluidColorRow(
       title = stringResource(R.string.qtools_color),
       color = pen.displayColor(dark),
-      onColorChange = { onTools(tools.withPreset(pen.withDisplayColor(it, dark))) },
+      onColorChange = { onTools(tools.pickInk(it, dark)) },
+      supportsOpacity = tools.selected == EditorTool.PEN,
       recents = recents,
     )
     FluidListDivider()
     TipSlider(tools, onTools)
+    if (tools.selected == EditorTool.HIGHLIGHTER) {
+      FluidListDivider()
+      MarkerOpacity(tools, onTools)
+    }
   }
-}
-
-@Composable
-private fun TipSlider(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
-  val sizes = tools.tipSizes
-  val value = tools.tipSize
-  val max = if (tools.selected == EditorTool.PEN) FluidInkDefaults.PenWidths.last().value else sizes.last()
-  FluidSliderRow(
-    title = stringResource(if (tools.selected == EditorTool.ERASER) R.string.qtools_radius else R.string.qtools_width),
-    value = value,
-    valueLabel = sizeText(value),
-    valueRange = sizes.first()..max,
-    onValueChange = { onTools(tools.withTipSize((it * 10).roundToInt() / 10f)) },
-  )
 }
 
 @Composable

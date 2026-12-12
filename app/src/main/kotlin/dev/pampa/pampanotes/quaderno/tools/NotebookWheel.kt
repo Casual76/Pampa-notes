@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,7 +97,7 @@ internal fun NotebookWheel(
         WheelAction(FluidIcons.Undo, R.string.qtools_undo, canUndo, onUndo)
         WheelAction(FluidIcons.Star, R.string.qtools_favorites) { page = WheelPage.Favorites }
         WheelAction(FluidIcons.Redo, R.string.qtools_redo, canRedo, onRedo)
-        WheelAction(FluidIcons.FilterList, sizeLabel) { page = WheelPage.Width }
+        WheelAction(FluidIcons.FilterList, sizeLabel, enabled = tools.selected != EditorTool.LASER) { page = WheelPage.Width }
         ToolChoice(EditorTool.HIGHLIGHTER, tools, dark) { onTools(tools.copy(selected = EditorTool.HIGHLIGHTER)) }
         WheelAction(FluidIcons.MoreHoriz, R.string.qtools_tools) { page = WheelPage.Tools }
         ToolChoice(EditorTool.PEN, tools, dark) { onTools(tools.copy(selected = EditorTool.PEN)) }
@@ -109,7 +111,8 @@ internal fun NotebookWheel(
       }
       WheelPage.Colors -> {
         val pen = tools.activePen
-        val current = pen.displayColor(dark)
+        val laser = tools.selected == EditorTool.LASER
+        val current = if (laser) Color(tools.laserColor) else pen.displayColor(dark)
         val border = MaterialTheme.colorScheme.onSurface.copy(alpha = .35f)
         for (color in FluidInkDefaults.QuickColors + FluidColorGrid.first()) {
           val next = color.copy(alpha = current.alpha)
@@ -122,7 +125,7 @@ internal fun NotebookWheel(
             selected = current == next,
             label = fluidColorName(next, fluidLanguage()),
             onClick = {
-              onTools(tools.withPreset(pen.withDisplayColor(next, dark)))
+              onTools(tools.pickInk(next, dark))
               back()
             },
           )
@@ -233,10 +236,17 @@ private class FavoritePens(private val settings: ToolPreferences) : ViewModel() 
 }
 
 @Composable
-private fun FavoriteActions(tools: NotebookTools, dark: Boolean, onSelect: (PenPreset) -> Unit) {
+internal fun FavoriteTipButton(tools: NotebookTools, dark: Boolean) {
   val context = LocalContext.current
   val favorites = viewModel { FavoritePens(ToolPreferences(context)) }
-  val current = tools.activePen
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Text(tools.activePen.description(dark), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    FavoriteStar(favorites, tools.activePen)
+  }
+}
+
+@Composable
+private fun FavoriteStar(favorites: FavoritePens, current: PenPreset) {
   val saved = current in favorites.presets
   val full = !saved && favorites.presets.size >= 6
   val label = when {
@@ -244,10 +254,17 @@ private fun FavoriteActions(tools: NotebookTools, dark: Boolean, onSelect: (PenP
     full -> R.string.qtools_favorites_full
     else -> R.string.qtools_add_favorite
   }
+  WheelAction(if (saved) FluidIcons.Filled.Star else FluidIcons.Star, label, enabled = !full) {
+    favorites.toggle(current)
+  }
+}
+
+@Composable
+private fun FavoriteActions(tools: NotebookTools, dark: Boolean, onSelect: (PenPreset) -> Unit) {
+  val context = LocalContext.current
+  val favorites = viewModel { FavoritePens(ToolPreferences(context)) }
   if (tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER) {
-    WheelAction(if (saved) FluidIcons.Filled.Star else FluidIcons.Star, label, enabled = !full) {
-      favorites.toggle(current)
-    }
+    FavoriteStar(favorites, tools.activePen)
   }
   for (preset in favorites.presets) {
     val tool = if (preset.brush == Brush.HIGHLIGHTER) EditorTool.HIGHLIGHTER else EditorTool.PEN

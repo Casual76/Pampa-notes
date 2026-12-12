@@ -1,0 +1,12 @@
+<resources>
+  <string name="qtools_laser_solid">Solid trail</string>
+  <string name="qtools_laser_outline">Hollow trail</string>
+  <string name="qtools_laser_dot">Dot</string>
+  <string name="qtools_laser_rainbow">Rainbow</string>
+  <string name="qtools_laser_tint">Single color</string>
+  <string name="qtools_laser_hint">The light fades when you lift your pen. Even the side button leaves your notes untouched while the laser is active.</string>
+  <string name="qtools_tip_less">Decrease %1$s</string>
+  <string name="qtools_tip_more">Increase %1$s</string>
+  <string name="qtools_opacity">Opacity</string>
+  <string name="qtools_pen_color">Pen color</string>
+</resources>

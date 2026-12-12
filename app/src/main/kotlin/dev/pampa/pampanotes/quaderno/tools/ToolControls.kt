@@ -75,8 +75,21 @@ internal fun NotebookTools.withPreset(preset: PenPreset): NotebookTools =
 
 internal fun PenPreset.displayColor(dark: Boolean) = Color(visibleTextColor(color, dark && brush != Brush.TAPE))
 
-internal fun PenPreset.withDisplayColor(value: Color, dark: Boolean) =
-  copy(color = visibleTextColor(value.toArgb(), dark && brush != Brush.TAPE))
+internal fun PenPreset.withDisplayColor(value: Color, dark: Boolean): PenPreset {
+  val rgba = when (brush) {
+    Brush.TAPE -> value.copy(alpha = 1f)
+    Brush.HIGHLIGHTER -> value.copy(alpha = (color ushr 24) / 255f)
+    else -> value
+  }
+  return copy(color = visibleTextColor(rgba.toArgb(), dark && brush != Brush.TAPE))
+}
+
+/** The upper palette changes the writing tip, even if the keyboard is active. */
+internal fun NotebookTools.pickInk(value: Color, dark: Boolean): NotebookTools = when (selected) {
+  EditorTool.LASER -> laserTint(value)
+  EditorTool.HIGHLIGHTER, EditorTool.TAPE -> withPreset(activePen.withDisplayColor(value, dark))
+  else -> copy(pen = pen.withDisplayColor(value, dark))
+}
 
 internal val NotebookTools.tipSize: Float
   get() = if (selected == EditorTool.ERASER) eraserRadius else activePen.width

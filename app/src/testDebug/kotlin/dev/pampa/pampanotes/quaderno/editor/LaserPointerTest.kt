@@ -1,0 +1,171 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.app.Application
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import androidx.core.graphics.createBitmap
+import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.ink.LaserStyle
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import java.time.Duration
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w1080dp-h780dp-mdpi")
+class LaserPointerTest {
+  private val sheet = NotebookSheet(ApplicationProvider.getApplicationContext<Application>())
+  private val tools = NotebookTools(EditorTool.LASER, laserRainbow = false, laserColor = Color.RED)
+  private val image = createBitmap(1080, 780)
+  private val canvas = Canvas(image)
+  private val tape = PenStroke(brush = Brush.TAPE, color = Color.BLUE, width = 64f,
+    points = InkPoints.Builder().apply { add(76f, 85f, 0); add(290f, 85f, 88) }.build())
+  private val original = NotePage(text = PageText("Colori primari"), strokes = listOf(tape))
+
+  init {
+    sheet.onChange = { fail("A pointer must not edit the document") }
+    sheet.recordingTime = { fail("A pointer must not start a writing interval"); null }
+    sheet.bind(original, tools, dark = false, paginated = false)
+    sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    sheet.layout(0, 0, 1080, 780)
+  }
+
+  private fun pen(action: Int, x: Float, y: Float, time: Long) {
+    val p = sheet.transform!!.toScreen(SheetPoint(x.toDouble(), y.toDouble()))
+    val props = MotionEvent.PointerProperties().apply {
+      id = 4
+      toolType = MotionEvent.TOOL_TYPE_STYLUS
+    }
+    val coords = MotionEvent.PointerCoords().apply {
+      this.x = p.x.toFloat()
+      this.y = p.y.toFloat()
+      pressure = .62f
+    }
+    val event = MotionEvent.obtain(0L, time, action, 1, arrayOf(props), arrayOf(coords), 0,
+      0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  @Test fun staysOverTapeUntilLiftAndThenDisappearsWithoutUndoOrAudio() {
+    pen(MotionEvent.ACTION_DOWN, 110f, 85f, 100)
+    pen(MotionEvent.ACTION_MOVE, 220f, 85f, 130)
+    sheet.draw(canvas)
+    assertEquals(Color.RED, image.getPixel(220, 85))
+    assertEquals(Color.BLUE, image.getPixel(120, 85))
+    pen(MotionEvent.ACTION_UP, 234f, 85f, 140)
+    sheet.draw(canvas)
+    assertEquals(Color.RED, image.getPixel(234, 85))
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+    sheet.draw(canvas)
+    assertEquals(Color.BLUE, image.getPixel(234, 85))
+    assertSame(original, sheet.page)
+    assertTrue(sheet.study.revealed.isEmpty())
+  }
+
+  @Test fun neverStallsAfterTheMaximumSavedStrokeAndClearsOnCancellation() {
+    sheet.bind(original, tools.copy(laserStyle = LaserStyle.DOT), false, false)
+    val pointer = LaserPointer(sheet)
+    pointer.begin(tools.copy(laserStyle = LaserStyle.DOT))
+    repeat(InkPoints.MAX_POINTS + 20) { i -> pointer.point(150f + (i % 80), 88f, i.toLong()) }
+    pointer.point(801f, 303f, 900000L)
+    val matrix = android.graphics.Matrix()
+    pointer.draw(canvas, matrix)
+    assertEquals(Color.RED, image.getPixel(801, 303))
+    assertTrue(pointer.retained in 1..128)
+    pointer.cancel()
+    assertEquals(0, pointer.retained)
+  }
+
+  @Test fun aLongHoldLosesItsTrailAndSwitchingToolsClearsThePoint() {
+    sheet.bind(original, tools.copy(laserStyle = LaserStyle.SOLID), false, false)
+    pen(MotionEvent.ACTION_DOWN, 104f, 319f, 50)
+    pen(MotionEvent.ACTION_MOVE, 224f, 319f, 111)
+    sheet.draw(canvas)
+    assertFalse(image.getPixel(192, 319) == Color.WHITE)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(810))
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(192, 319))
+    assertEquals(Color.RED, image.getPixel(224, 319))
+    pen(MotionEvent.ACTION_UP, 224f, 319f, 921)
+    sheet.bind(original, tools.copy(selected = EditorTool.PEN), false, false)
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(224, 319))
+    assertSame(original, sheet.page)
+  }
+
+  @Test fun pointerNeverDrawsIntoTheNextPageOrStaysAfterLosingFocus() {
+    pen(MotionEvent.ACTION_DOWN, 111f, 400f, 0)
+    sheet.onWindowFocusChanged(false)
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(111, 400))
+    sheet.onWindowFocusChanged(true)
+    pen(MotionEvent.ACTION_DOWN, 111f, 400f, 100)
+    pen(MotionEvent.ACTION_UP, 111f, 400f, 110)
+    sheet.bind(NotePage(), tools, false, false)
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(111, 400))
+  }
+
+  @Test fun physicalEraserAndSideButtonCannotCutTheNoteDuringPointing() {
+    val linked = original.copy(strokes = listOf(tape.copy(audio = AudioAnchor("part", 25))))
+    sheet.bind(linked, tools, false, false)
+    for (rear in listOf(false, true)) {
+      fun send(action: Int) {
+        val props = MotionEvent.PointerProperties().apply {
+          id = 4
+          toolType = if (rear) MotionEvent.TOOL_TYPE_ERASER else MotionEvent.TOOL_TYPE_STYLUS
+        }
+        val coords = MotionEvent.PointerCoords().apply { x = 170f; y = 85f }
+        val event = MotionEvent.obtain(100L, 108L, action, 1, arrayOf(props), arrayOf(coords), 0,
+          if (rear) 0 else MotionEvent.BUTTON_STYLUS_PRIMARY, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+        try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+      }
+      send(MotionEvent.ACTION_DOWN)
+      send(MotionEvent.ACTION_UP)
+      assertSame(linked, sheet.page)
+      assertEquals(25L, sheet.page.strokes.single().audio?.startMs)
+    }
+  }
+
+  @Test fun panningThePointerPastThePaperBottomNeverGrowsTheNote() {
+    sheet.restore(SheetPoint(540.0, original.height.toDouble()), 1.0)
+    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP).forEachIndexed { index, action ->
+      val finger = MotionEvent.obtain(100L, 100L + index * 16, action, 540f, 550f - index * 100, 0)
+      try { sheet.dispatchTouchEvent(finger) } finally { finger.recycle() }
+    }
+    assertSame(original, sheet.page)
+  }
+
+  @Test fun aSecondFingerImmediatelyInvalidatesTheCancelledTrail() {
+    sheet.bind(original, tools.copy(drawWithFinger = true), false, false)
+    val finger = MotionEvent.obtain(0, 1, MotionEvent.ACTION_DOWN, 300f, 384f, 0)
+    try { sheet.dispatchTouchEvent(finger) } finally { finger.recycle() }
+    sheet.draw(canvas)
+    assertEquals(Color.RED, image.getPixel(300, 384))
+    val shadow = org.robolectric.Shadows.shadowOf(sheet)
+    shadow.clearWasInvalidated()
+    val second = MotionEvent.obtain(0L, 6L,
+      MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2,
+      Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } },
+      Array(2) { i -> MotionEvent.PointerCoords().apply { x = 300f + 150f * i; y = 384f } },
+      0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+    try { sheet.dispatchTouchEvent(second) } finally { second.recycle() }
+    assertTrue(shadow.wasInvalidated())
+    sheet.draw(canvas)
+    assertEquals(Color.WHITE, image.getPixel(300, 384))
+    assertSame(original, sheet.page)
+  }
+}

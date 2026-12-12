@@ -43,7 +43,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
   private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
   private val contour = Path()
-  private val fade = Runnable { live = null; sheet.invalidate() }
+  private var pointerLight: LaserPointer? = null
   private val align = Runnable {
     val stroke = live() ?: return@Runnable
     val straight = InkEdits.straighten(stroke)
@@ -128,7 +128,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun begin(event: MotionEvent, index: Int) {
     stopGesture()
     val view = sheet.transform ?: return
-    sheet.removeCallbacks(fade)
+    pointerLight?.cancel()
     live = null
     pointer = event.getPointerId(index)
     stylus = event.isStylus(index)
@@ -140,7 +140,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (stylus && !sheet.readingOnly) {
       val effect = button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
       if (effect == StylusButton.Effect.TEMPORARY_ERASER || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
-        current = current.copy(selected = EditorTool.ERASER)
+        // In presentation mode even the eraser end is only a pointer.
+        if (current.selected != EditorTool.LASER) current = current.copy(selected = EditorTool.ERASER)
       } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
       sheet.requestUnbufferedDispatch(event)
     }
@@ -149,7 +150,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
       sheet.study.start(last!!, first, stylus)
     }
-    if (!sheet.readingOnly && !sheet.study.pending && (panning || current.selected == EditorTool.PEN) &&
+    if (!sheet.readingOnly && current.selected != EditorTool.LASER && !sheet.study.pending &&
+      (panning || current.selected == EditorTool.PEN) &&
       sheet.page.images.any { it.contains(first) }) {
       sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
     }
@@ -166,6 +168,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     clearSelection()
     if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
       trace.add(first)
+    } else if (current.selected == EditorTool.LASER) {
+      val light = pointerLight ?: LaserPointer(sheet).also { pointerLight = it }
+      light.begin(current)
+      sample(event, index)
     } else {
       gestureId = newId()
       drawing = InkPoints.Builder()
@@ -202,7 +208,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (target != previous && !sheet.study.pending) {
         sheet.removeCallbacks(inspect)
         val moved = view.panBy(target.x - previous.x, target.y - previous.y)
-        if (!sheet.readingOnly && moved.origin == view.origin && target.y < previous.y && !sheet.paginated &&
+        if (!sheet.readingOnly && current.selected != EditorTool.LASER && moved.origin == view.origin &&
+          target.y < previous.y && !sheet.paginated &&
           view.origin.y + view.sheetHeight * view.scale <= view.viewport.heightPx + 1) {
           val next = sheet.extendAt(view.sheetHeight)
           if (next != sheet.page) sheet.change(next)
@@ -214,7 +221,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     latest = view.toSheet(target)
     if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) sheet.removeCallbacks(inspect)
     if (!moving) {
-      if (drawing != null) sample(event, index)
+      if (drawing != null || pointerLight?.drawing == true) sample(event, index)
       else sampleTrace(event, index, view)
     }
     sheet.invalidate()
@@ -236,14 +243,21 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun sample(event: MotionEvent, index: Int) {
     val view = sheet.transform ?: return
-    val points = drawing ?: return
+    val points = drawing
+    val light = pointerLight?.takeIf { it.drawing }
     for (history in 0..event.historySize) {
-      if (points.size == InkPoints.MAX_POINTS) break
+      if (points?.size == InkPoints.MAX_POINTS) break
       val present = history == event.historySize
       fun axis(key: Int) = if (present) event.getAxisValue(key, index) else event.getHistoricalAxisValue(key, index, history)
       val point = view.toSheet(ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble()))
       val posX = point.x.coerceIn(0.0, view.sheetWidth).toFloat()
       val posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
+      val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
+      if (light != null) {
+        light.point(posX, posY, time)
+        continue
+      }
+      if (points == null) return
       if (points.size > 0 && posX == sampleX && posY == sampleY) continue
       if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * view.scale >= 1f) {
         shape = null
@@ -252,7 +266,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           sheet.postDelayed(align, 500L)
         }
       }
-      val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       lastSampleTime = maxOf(lastSampleTime, (time - downTime).coerceIn(0L, 16_777_215L).toInt())
       val pressure = if (stylus) axis(MotionEvent.AXIS_PRESSURE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) else null
       val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
@@ -273,15 +286,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     live?.let { return it }
     val points = drawing ?: return null
     if (points.size == 0) return null
-    val laser = current.selected == EditorTool.LASER
     val pen = current.activePen
     return PenStroke(
       id = gestureId,
-      brush = if (laser) Brush.MONOLINE else pen.brush,
-      color = if (laser) Color.RED else pen.color,
-      width = if (laser) 6f else pen.width,
+      brush = pen.brush,
+      color = pen.color,
+      width = pen.width,
       points = if (current.selected == EditorTool.TAPE && current.tapeStraight) points.build().straightTape() else points.build(),
-      audio = if (laser) null else anchor,
+      audio = anchor,
     ).also { live = it }
   }
 
@@ -305,7 +317,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (!suppressed && !panning) {
       latest = sheet.transform!!.toSheet(event.screen(index))
-      if (!moving && drawing == null) sampleTrace(event, index, sheet.transform!!)
+      if (!moving && drawing == null && current.selected != EditorTool.LASER) sampleTrace(event, index, sheet.transform!!)
       when {
         suppressed -> Unit
         moving -> {
@@ -313,6 +325,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val dy = (latest.y - first.y).toFloat().coerceIn(min(0f, -selectionArea.top), max(0f, previous.height - selectionArea.bottom))
           sheet.change(InkEdits.move(previous, selected, dx, dy))
           selectionArea.offset(dx, dy)
+        }
+        current.selected == EditorTool.LASER -> {
+          sample(event, index)
+          pointerLight?.finish()
         }
         current.selected == EditorTool.ERASER -> {
           sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly,
@@ -328,25 +344,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         else -> {
           sample(event, index)
           live()?.let { stroke ->
-            if (current.selected == EditorTool.LASER) {
-              sheet.postDelayed(fade, 550L)
-            } else {
-              val start = anchor
-              val finish = sheet.recordingTime()
-              val audio = if (start != null && finish?.partId == start.partId) {
-                start.copy(endMs = max(start.startMs, finish.endMs))
-              } else null
-              val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
-              sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
-              if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
-            }
+            val start = anchor
+            val finish = sheet.recordingTime()
+            val audio = if (start != null && finish?.partId == start.partId) {
+              start.copy(endMs = max(start.startMs, finish.endMs))
+            } else null
+            val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
+            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
+            if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
           }
         }
       }
     }
-    val trail = if (current.selected == EditorTool.LASER) live else null
     stopGesture()
-    live = trail
     sheet.invalidate()
   }
 
@@ -391,6 +401,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   fun drawOverlay(canvas: Canvas, matrix: Matrix) {
+    val light = pointerLight
+    if (light != null && light.retained > 0) {
+      val view = sheet.transform ?: return
+      val save = canvas.save()
+      try {
+        canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
+          (view.origin.x + sheet.page.width * view.scale).toFloat(),
+          (view.origin.y + sheet.page.height * view.scale).toFloat())
+        light.draw(canvas, matrix)
+      } finally { canvas.restoreToCount(save) }
+    }
     if (trace.isEmpty() && selected.isEmpty()) return
     val saved = canvas.save()
     try {
@@ -431,6 +452,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun stopGesture() {
+    if (pointerLight?.drawing == true) pointerLight?.cancel()
     sheet.study.cancel()
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(align)
@@ -451,7 +473,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun cancel() {
     sheet.writing.cancel()
-    sheet.removeCallbacks(fade)
+    pointerLight?.cancel()
     stopGesture()
     button.cancel()
     sheet.invalidate()

@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.quaderno.ink.LaserStyle
 import androidx.compose.runtime.saveable.Saver
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -33,6 +34,9 @@ data class NotebookTools(
   val tapeStraight: Boolean = true,
   val eraseTapeOnly: Boolean = false,
   val lassoTapes: Boolean = lassoPens,
+  val laserStyle: LaserStyle = LaserStyle.OUTLINE,
+  val laserRainbow: Boolean = true,
+  val laserColor: Int = 0xffff3057.toInt(),
 ) {
   val activePen: PenPreset get() = when (selected) {
     EditorTool.HIGHLIGHTER -> marker

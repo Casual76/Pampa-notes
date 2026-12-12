@@ -1,0 +1,12 @@
+<resources>
+  <string name="qtools_laser_solid">Scia piena</string>
+  <string name="qtools_laser_outline">Scia vuota</string>
+  <string name="qtools_laser_dot">Punto</string>
+  <string name="qtools_laser_rainbow">Arcobaleno</string>
+  <string name="qtools_laser_tint">Colore singolo</string>
+  <string name="qtools_laser_hint">La luce svanisce quando alzi la penna. Con il laser attivo anche il tasto laterale lascia intatti gli appunti.</string>
+  <string name="qtools_tip_less">Riduci %1$s</string>
+  <string name="qtools_tip_more">Aumenta %1$s</string>
+  <string name="qtools_opacity">Opacità</string>
+  <string name="qtools_pen_color">Colore della penna</string>
+</resources>
