@@ -2,7 +2,9 @@ package dev.pampa.pampanotes.quaderno
 
 import android.content.Context
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.StagedSamsung
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,20 @@ internal suspend fun Context.notebookFolders(): LibraryPreferences = try {
 
 internal fun LibraryPreferences.requireFolder(id: String) {
   if (!classified(id)) throw UnclassifiedFolder()
+}
+
+/** Serialize the final authorization and publication with folder changes. All
+ * media have already been projected and staged. No preferences are changed. */
+internal suspend fun Context.publishSamsung(staged: StagedSamsung): NotebookDocument = withContext(Dispatchers.IO) {
+  lateinit var published: NotebookDocument
+  libraryPreferences.updateData { current ->
+    published = staged.publish { info ->
+      current.requireFolder(info.folderId)
+      true
+    }
+    current
+  }
+  published
 }
 
 internal suspend fun Context.noteRevisions(store: NotebookStore, ids: List<String>) = withContext(Dispatchers.IO) {

@@ -222,6 +222,7 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
   val progress = model.importProgress
   val route = model.transcriptionRoute
   val importing = model.preview
+  val comparing = model.samsungReview
   val pending = model.savingIds
   val cancel = stringResource(R.string.qn_cancel)
   when {
@@ -248,7 +249,17 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
     )
     group != null && !model.busy ->
       BatchReviewPanel(group, route != null, model::cancelBatch, { model.confirmBatch(it, route) }, route)
+    model.comparing -> FluidAlert(
+      onDismissRequest = model::stopPreparing,
+      title = stringResource(R.string.qn_samsung_compare),
+      message = stringResource(R.string.qn_working),
+      actions = listOf(FluidAlertAction(cancel, model::stopPreparing)),
+    )
+    importing != null && comparing != null && !model.busy -> SamsungReviewPanel(
+      comparing, { model.compareSamsung(importing, it) }, model::leaveComparison, { model.createUpdatedSamsung(comparing) },
+    )
     importing != null && !model.busy -> {
+      val compare = model.canCompareSamsung(importing)
       val warnings = importing.legacyWarnings
       val summary = when (importing.kind) {
         IncomingKind.SAMSUNG -> conversionMessage(requireNotNull(importing.documents.single().info.conversion),
@@ -285,14 +296,20 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
       val count = importing.documents.sumOf { note ->
         note.recordings.count { it.canTranscribe }
       }
-      if (route != null && count > 0) FluidGlassSheet(visible = true, onDismissRequest = model::cancelImport, paneTitle = title) {
+      if (compare || route != null && count > 0) FluidGlassSheet(visible = true, onDismissRequest = model::cancelImport, paneTitle = title) {
         var consent by remember(importing, route) { mutableStateOf(false) }
         FluidSheetScaffold(title = title, message = details) {
-          TranscriptionDestination(count, route)
-          FluidToggleRow(title = stringResource(R.string.qn_batch_transcribe), checked = consent,
-            onCheckedChange = { consent = it })
-          FluidButton(confirm, { model.confirmImport(consent, route) }, fillWidth = true)
-          FluidButton(cancel, model::cancelImport, style = FluidButtonStyle.Plain, fillWidth = true)
+          if (route != null && count > 0) {
+            TranscriptionDestination(count, route)
+            FluidToggleRow(title = stringResource(R.string.qn_batch_transcribe), checked = consent,
+              onCheckedChange = { consent = it })
+          }
+          FluidButton(confirm, { model.confirmImport(consent, route) }, fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll)
+          if (compare) FluidButton(stringResource(R.string.qn_samsung_compare), { model.compareSamsung(importing) },
+            style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
+          FluidButton(cancel, model::cancelImport, style = FluidButtonStyle.Plain, fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll)
         }
       } else FluidAlert(
         onDismissRequest = model::cancelImport,

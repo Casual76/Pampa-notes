@@ -1,0 +1,25 @@
+<resources>
+  <string name="qn_samsung_compare">Compare with a note</string>
+  <string name="qn_samsung_mismatch">The pages can’t be compared reliably. You can import the file as a separate note.</string>
+  <string name="qn_samsung_choose">Choose a note</string>
+  <string name="qn_samsung_folder">Compare the new Samsung file with a note in this folder.</string>
+  <string name="qn_samsung_empty">There are no notes to compare in this folder.</string>
+  <string name="qn_samsung_updated">Last edited %1$s</string>
+  <string name="qn_samsung_review">Comparison</string>
+  <string name="qn_samsung_partial">Conversion from Samsung Notes is partial. Check the content and page layout.</string>
+  <string name="qn_samsung_source">Changes in the new Samsung file</string>
+  <string name="qn_samsung_local">Changes in the saved note</string>
+  <string name="qn_samsung_pages">Changed pages in the file</string>
+  <string name="qn_samsung_conflicts">Changes that can’t be combined</string>
+  <string name="qn_samsung_unchanged">No changes detected</string>
+  <string name="qn_samsung_title">Title</string>
+  <string name="qn_samsung_size">Page size</string>
+  <string name="qn_samsung_text">Text</string>
+  <string name="qn_samsung_ink">Handwriting and drawings</string>
+  <string name="qn_samsung_images">Images</string>
+  <string name="qn_samsung_unresolved">Content to check</string>
+  <string name="qn_samsung_copy_detail">The new note will include changes from both versions. The previous note will stay intact. Recordings won’t be transcribed.</string>
+  <string name="qn_samsung_create">Create updated copy</string>
+  <string name="qn_samsung_separate">You can go back and import the file as a separate note.</string>
+  <string name="qn_samsung_back">Back</string>
+</resources>

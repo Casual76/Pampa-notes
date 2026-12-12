@@ -24,6 +24,9 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
 import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionRoute
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungTarget
+import dev.pampa.pampanotes.core.quaderno.storage.SamsungUpdate
+import dev.pampa.pampanotes.core.quaderno.storage.samsungTargets
 import dev.pampa.pampanotes.core.quaderno.storage.ImportAwaitingConfirmation
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionReview
@@ -77,6 +80,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var message by mutableStateOf<String?>(null)
   var preview by mutableStateOf<ImportPreview?>(null)
+    private set
+  var samsungReview by mutableStateOf<SamsungReview?>(null)
+    private set
+  private var samsungTargets = emptyList<SamsungTarget>()
+  private var samsungUpdate: SamsungUpdate? = null
+  var comparing by mutableStateOf(false)
     private set
   var batch by mutableStateOf<BatchReview?>(null)
     private set
@@ -315,6 +324,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           error is NoImportSpace -> R.string.qn_import_space
           error is UnavailableAudio -> R.string.qn_save_error_audio
+          error is StaleRevision && failure == R.string.qn_samsung_mismatch -> failure
           error is StaleRevision -> R.string.qn_export_changed
           error is SecurityException && failure == R.string.qn_import_failed -> R.string.qn_import_secure
           else -> failure
@@ -599,14 +609,92 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  fun canCompareSamsung(selected: ImportPreview): Boolean = !selected.samsungCheckFailed &&
+    selected.samsung != null && catalog.notes.any {
+      it.folderId == selected.folder && it.trashedAt == null && it.conversion != null &&
+        it.id !in catalog.recordingDrafts
+    }
+
+  private fun clearComparison() {
+    samsungReview = null
+    samsungUpdate = null
+    samsungTargets = emptyList()
+  }
+
+  fun leaveComparison() {
+    if (!busy) clearComparison()
+  }
+
+  fun compareSamsung(selected: ImportPreview, targetId: String? = null) {
+    if (busy || selected !== preview || !canCompareSamsung(selected)) return
+    val input = selected.samsung ?: return
+    val target = targetId?.let { id -> samsungTargets.singleOrNull { it.info.id == id } ?: return }
+    operation(R.string.qn_samsung_mismatch) {
+      preparing = currentCoroutineContext()[Job]
+      comparing = true
+      try {
+        val folders = context.notebookFolders()
+        folders.requireFolder(selected.folder)
+        val task = currentCoroutineContext()
+        val permitted = { info: NoteInfo -> info.folderId == selected.folder && folders.classified(info.folderId) }
+        val options = if (target == null) withContext(Dispatchers.IO) {
+          store.samsungTargets(selected.folder, { task.ensureActive() }, permitted)
+        } else samsungTargets
+        val update = if (target == null) null else withContext(Dispatchers.IO) {
+          target.compare(input, { task.ensureActive() }, permitted) ?: throw StaleRevision()
+        }
+        if (selected !== preview) return@operation
+        context.notebookFolders().requireFolder(selected.folder)
+        val candidates = options.map { it.info }
+        samsungTargets = options
+        samsungUpdate = update
+        samsungReview = if (update == null) SamsungReview(candidates) else with(update.changes) {
+          SamsungReview(candidates, update.target.info, source, local, conflicts, changedPages, update.canCombine)
+        }
+      } catch (failure: Exception) {
+        clearComparison()
+        throw failure
+      } finally {
+        comparing = false
+        preparing = null
+      }
+    }
+  }
+
+  fun createUpdatedSamsung(review: SamsungReview) {
+    if (busy || samsungReview !== review || !review.canCombine) return
+    val selection = preview ?: return
+    val update = samsungUpdate ?: return
+    operation(R.string.qn_samsung_mismatch) {
+      try {
+        val folders = context.notebookFolders()
+        folders.requireFolder(selection.folder)
+        val task = currentCoroutineContext()
+        val created = withContext(Dispatchers.IO) {
+          update.stage({ task.ensureActive() }) {
+            it.folderId == selection.folder && folders.classified(it.folderId)
+          }.use { context.publishSamsung(it) }
+        }
+        cancelImport()
+        refresh()
+        context.notebookFolders().requireFolder(created.info.folderId)
+        activate(created)
+      } finally {
+        clearComparison()
+      }
+    }
+  }
+
   fun cancelImport() {
     val pending = preview ?: return
+    clearComparison()
     preview = null
     CoroutineScope(Dispatchers.IO).launch { pending.directory.deleteRecursively() }
   }
 
   fun confirmImport(transcribe: Boolean = false, route: TranscriptionPreferences? = transcriptionRoute) =
     operation(R.string.qn_import_failed) {
+    if (samsungReview != null) return@operation
     val pending = preview ?: return@operation
     context.notebookFolders().requireFolder(pending.folder)
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()

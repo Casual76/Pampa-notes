@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
+import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -44,6 +45,7 @@ internal data class ImportPreview(
   val legacyWarnings: Set<LegacyWarning> = emptySet(),
   val portable: PreparedCurrent? = null,
   val samsungCheckFailed: Boolean = false,
+  val samsung: PreparedSamsung? = null,
 ) {
   val published get() = kind == IncomingKind.PUBLISHED
   val unverifiedRecordings get() = documents.sumOf { it.recordings.count { voice -> voice.parts.any { part -> part.needsReview } } }
@@ -145,7 +147,7 @@ internal class NotebookFiles(
             true
           }
           return ImportPreview(temp, folder, listOf(converted.document), converted.assets, IncomingKind.SAMSUNG,
-            samsungCheckFailed = uncertain)
+            samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
         if (NotebookArchive.isVersionTwo(source)) {
           val prepared = PreparedCurrent.read(source).reviewAudio(scratch, { task.ensureActive() }) { asset, file ->
