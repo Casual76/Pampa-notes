@@ -40,6 +40,7 @@ data class NotebookCatalog(
   val recordingDrafts: Set<String> = emptySet(),
   val durations: Map<String, Long> = emptyMap(),
   val transcriptionUnavailable: Boolean = false,
+  val revisions: Map<String, Long> = emptyMap(),
 )
 
 class NotebookStore internal constructor(
@@ -88,6 +89,7 @@ class NotebookStore internal constructor(
     val transcriptionReady = resumePublications()
     val recordings = mutableSetOf<String>()
     val durations = mutableMapOf<String, Long>()
+    val revisions = mutableMapOf<String, Long>()
     var errors = 0
     val entries = requireNotNull(directory.listFiles())
     val candidates = entries.asSequence().filter { it.isFile }.mapNotNull { item ->
@@ -101,8 +103,9 @@ class NotebookStore internal constructor(
         recoverDocument(file)
         if (!file.exists()) return@mapNotNull null
         ZipFile(file).use { zip ->
-          val (info, _) = NotebookArchive.privateIndex(zip, { id, ms -> durations[id] = ms }) { recordings.add(it) }
+          val (info, revision) = NotebookArchive.privateIndex(zip, { id, ms -> durations[id] = ms }) { recordings.add(it) }
           require(info.id == file.nameWithoutExtension)
+          revisions[info.id] = revision
           info
         }
       } catch (_: IOException) {
@@ -118,7 +121,7 @@ class NotebookStore internal constructor(
     }.sortedWith(compareByDescending<NoteInfo> { it.pinned }.thenByDescending { it.updatedAt }.thenBy { it.id }).toList()
     val known = notes.mapTo(hashSetOf()) { it.id }
     NotebookCatalog(notes, errors, recordings.intersect(known), durations.filterKeys { it in known },
-      transcriptionUnavailable = !transcriptionReady)
+      transcriptionUnavailable = !transcriptionReady, revisions = revisions)
   }
 
   fun duplicate(id: String, title: String): NotebookDocument = synchronized(monitor) {
@@ -146,6 +149,9 @@ class NotebookStore internal constructor(
 
   fun search(query: String, checkCancelled: () -> Unit = {}): Set<String> =
     search(query, false, { true }, checkCancelled)
+
+  fun searchAccessible(query: String, allowed: (NoteInfo) -> Boolean, checkCancelled: () -> Unit = {}): Set<String> =
+    search(query, false, allowed, checkCancelled)
 
   fun searchWritten(query: String, allowed: (NoteInfo) -> Boolean, checkCancelled: () -> Unit = {}): Set<String> =
     search(query, true, allowed, checkCancelled)
@@ -218,6 +224,30 @@ class NotebookStore internal constructor(
 
   fun load(id: String): NotebookDocument = loadSelection(listOf(id)).single()
 
+  /**
+   * First sheet without audio links. Images and PDF backgrounds remain references.
+   * The caller controls folder access and visibility. A changed catalog item or a write
+   * during the read invalidates the result. Legacy inline recordings share the body read.
+   */
+  fun preview(expected: NoteInfo, checkCancelled: () -> Unit = {}): NotePage {
+    checkCancelled()
+    if (expected.trashedAt != null) throw SecurityException()
+    val file = File(directory, "${expected.id}.pn")
+    return DocumentLocks.pin(directory, expected.id) {
+      synchronized(monitor) {
+        resumeImport()
+        // Leave interrupted writes to catalog/load. Recovery can require a full document verification.
+        if (File(file.path + ".pending").exists() || File(file.path + ".rollback").exists()) throw StaleRevision()
+      }
+    }.use { pin ->
+      val snapshot = synchronized(monitor) { ZipFile(file) }
+      val page = snapshot.use { NotebookArchive.preview(it, expected, checkCancelled) }
+      checkCancelled()
+      pin.deliver {}
+      page
+    }
+  }
+
   fun requestTranscription(ids: List<String>): ConfirmedBatch = synchronized(monitor) {
     val work = checkNotNull(transcriptions) { "No authorized transcription service" }
     check(resumePublications()) { "Transcription queue could not be recovered" }
@@ -282,13 +312,16 @@ class NotebookStore internal constructor(
       saveLocked(current.copy(missingMedia = current.missingMedia - asset.sha256), mapOf(asset.sha256 to file))
     }
 
-  fun revisions(ids: List<String>): Map<String, Long> = synchronized(monitor) {
+  fun revisions(ids: List<String>): Map<String, Long> = revisions(ids) { true }
+
+  fun revisions(ids: List<String>, allowed: (NoteInfo) -> Boolean): Map<String, Long> = synchronized(monitor) {
     require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
     resumeImport()
     ids.associateWith { id ->
       ZipFile(source(id)).use { zip ->
         val (info, revision) = NotebookArchive.privateIndex(zip)
         require(info.id == id && info.trashedAt == null)
+        if (!allowed(info)) throw SecurityException("Folder not available")
         revision
       }
     }

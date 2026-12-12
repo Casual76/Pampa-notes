@@ -7,10 +7,14 @@ import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
+import dev.pampa.pampanotes.core.quaderno.model.newId
 
 /** A view can still deliver its last gesture before the next Compose frame. */
 internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePage, edited: NotePage): NotePage {
-  if (current === before) return edited
+  val split = edited.strokes as? ErasedStrokes
+  val fragments = if (split != null && split !== before.strokes) split.parents else emptyMap()
+  if (current === before) return avoidFragmentCollisions(edited, fragments)
   val durations by lazy { recordings.flatMap { it.parts }.associate { it.id to it.durationMs } }
   fun AudioAnchor.active(): AudioAnchor? {
     if (partId == draft?.partId) return this
@@ -31,21 +35,55 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
     else -> current.text.afterHistory(before.text, edited.text) { it.active() }
   }
   val strokes = if (before.strokes == edited.strokes) current.strokes else {
-    val items = current.strokes.applyChanges(before.strokes, edited.strokes, PenStroke::id)
+    val items = current.strokes.applyChanges(before.strokes, edited.strokes, PenStroke::id, fragments)
     items.map { stroke ->
       val audio = stroke.audio?.active()
       if (audio === stroke.audio) stroke else stroke.copy(audio = audio)
     }
   }
-  return current.copy(
+  return avoidFragmentCollisions(current.copy(
     text = body, strokes = strokes,
     images = current.images.applyChanges(before.images, edited.images, PageImage::id),
     height = maxOf(edited.height, current.height),
     paper = if (edited.paper != before.paper) edited.paper else current.paper,
-  )
+  ), fragments)
 }
 
-private fun <T> List<T>.applyChanges(before: List<T>, after: List<T>, id: (T) -> String): List<T> {
+private fun NotebookDocument.avoidFragmentCollisions(page: NotePage, fragments: Map<String, String>): NotePage {
+  if (fragments.isEmpty()) return page
+  var replacements: MutableList<PenStroke>? = null
+  val conflicts = hashSetOf<String>()
+  fun check(id: String) { if (id in fragments) conflicts.add(id) }
+  check(info.id)
+  for (other in pages) {
+    check(other.id)
+    if (other.id == page.id) continue
+    other.strokes.forEach { check(it.id) }
+    other.images.forEach { check(it.id) }
+  }
+  draft?.let { active ->
+    check(active.recordingId)
+    check(active.partId)
+    active.bookmarks.forEach { check(it.id) }
+  }
+  for (recording in recordings) {
+    check(recording.id)
+    recording.parts.forEach { check(it.id) }
+    recording.versions.forEach { check(it.id) }
+    recording.deferred.forEach { check(it.id) }
+    recording.bookmarks.forEach { check(it.id) }
+  }
+  if (conflicts.isEmpty()) return page
+  for ((index, stroke) in page.strokes.withIndex()) if (stroke.id in conflicts) {
+    if (replacements == null) replacements = page.strokes.toMutableList()
+    replacements[index] = stroke.copy(id = newId())
+  }
+  return replacements?.let { page.copy(strokes = it) } ?: page
+}
+
+private fun <T> List<T>.applyChanges(
+  before: List<T>, after: List<T>, id: (T) -> String, parents: Map<String, String> = emptyMap(),
+): List<T> {
   if (before == after) return this
   if (this == before) return after
   val old = before.associateBy(id)
@@ -56,7 +94,11 @@ private fun <T> List<T>.applyChanges(before: List<T>, after: List<T>, id: (T) ->
       val key = id(item)
       if (key !in old || old[key] == updates[key]) add(item) else updates[key]?.let(::add)
     }
-    after.filterTo(this) { id(it) !in old && id(it) !in known }
+    after.filterTo(this) {
+      val key = id(it)
+      val parent = parents[key]
+      key !in old && key !in known && (parent == null || parent in known)
+    }
   }
 }
 

@@ -5,6 +5,16 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import java.util.UUID
 import kotlin.math.*
 
+/** A completed cut can arrive after a page change. This transient mapping applies to
+ * the edit only. Committed fragments are ordinary, independently editable strokes. */
+internal class ErasedStrokes(
+  private val result: List<PenStroke>,
+  val parents: Map<String, String>,
+) : AbstractList<PenStroke>(), RandomAccess {
+  override val size get() = result.size
+  override fun get(index: Int) = result[index]
+}
+
 internal class Eraser(path: List<SheetPoint>, private val radius: Float, private val whole: Boolean) {
   private val gesture = EdgeIndex(path, closed = false)
   private val cuts = ArrayList<Cut>()
@@ -16,22 +26,28 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     val ids by lazy {
       page.strokes.mapTo(hashSetOf(page.id)) { it.id }.also { used -> page.images.mapTo(used) { it.id } }
     }
-    fun fragmentId(stroke: PenStroke, start: Double): String {
+    val parents = hashMapOf<String, String>()
+    fun fragmentId(stroke: PenStroke, fingerprint: Int, start: Double): String {
       var index = 0
       while (true) {
-        val key = "${page.id}/${stroke.id}/$start/${index++}"
+        val key = "${page.id}/${stroke.id}/$fingerprint/$start/${index++}"
         val id = UUID.nameUUIDFromBytes(key.toByteArray()).toString()
-        if (ids.add(id)) return id
+        if (ids.add(id)) {
+          parents[id] = stroke.id
+          return id
+        }
       }
     }
 
     var pointCount = 0
     for (stroke in page.strokes) {
       val first = strokes.size
+      var fingerprint = 0
       val enabled = !highlighterOnly || stroke.brush == Brush.HIGHLIGHTER
       val touched = enabled && cut(stroke) { from, to ->
         if (strokes.size >= NotebookDocument.MAX_STROKES) return page
-        val id = if (first == strokes.size) stroke.id else fragmentId(stroke, from)
+        if (strokes.size == first + 1) fingerprint = stroke.points.hashCode()
+        val id = if (first == strokes.size) stroke.id else fragmentId(stroke, fingerprint, from)
         strokes.add(stroke.fragment(id, from, to))
       }
       when {
@@ -42,7 +58,8 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
       for (i in first until strokes.size) pointCount += strokes[i].points.size
       if (pointCount > NotebookDocument.MAX_POINTS || strokes.size > NotebookDocument.MAX_STROKES) return page
     }
-    return if (changed) page.copy(strokes = strokes) else page
+    if (!changed) return page
+    return page.copy(strokes = if (parents.isEmpty()) strokes else ErasedStrokes(strokes, parents))
   }
 
   private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {

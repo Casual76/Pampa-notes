@@ -30,10 +30,14 @@ data class EditingState(
   val page: NotePage get() = document.pages[index]
 }
 
-class NotebookSession(
+class NotebookSession internal constructor(
   initial: NotebookDocument,
+  private val historyInkBytes: Long,
   private val save: (NotebookDocument, Map<String, File>) -> NotebookDocument,
 ) {
+  constructor(initial: NotebookDocument, save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
+    this(initial, minOf(256L shl 20, Runtime.getRuntime().maxMemory() / 5), save)
+
   val noteId = initial.info.id
   private val current = MutableStateFlow(EditingState(initial))
   val state: StateFlow<EditingState> = current.asStateFlow()
@@ -57,8 +61,24 @@ class NotebookSession(
     val committed: Map<String, () -> Unit>,
   )
 
-  private data class Snapshot(val document: NotebookDocument, val index: Int, val changedVoice: String? = null)
-  private fun snapshot(voice: String? = null) = Snapshot(current.value.document, current.value.index, voice)
+  private data class Snapshot(
+    val document: NotebookDocument, val index: Int, val changedVoice: String? = null, val inkBytes: Long = 0,
+  )
+
+  private fun rememberStep(
+    toward: ArrayDeque<Snapshot>, away: ArrayDeque<Snapshot>, next: NotebookDocument, voice: String?,
+  ) {
+    val old = current.value
+    val bytes = old.document.retainedInkBytes(next)
+    if (toward.size >= MAX_HISTORY) toward.removeFirst()
+    toward.addLast(Snapshot(old.document, old.index, voice, bytes))
+    var total = toward.sumOf { it.inkBytes } + away.sumOf { it.inkBytes }
+    // Drop whole oldest steps, always preserving the inverse of the just completed command.
+    while (total > historyInkBytes && (toward.size > 1 || away.isNotEmpty())) {
+      val oldest = if (toward.size > 1 && toward.size >= away.size) toward else away
+      total -= oldest.removeFirst().inkBytes
+    }
+  }
 
   @Synchronized fun rename(title: String) {
     val note = current.value.document
@@ -219,6 +239,39 @@ class NotebookSession(
     replace(previous.document.copy(paginated = true, pages = pages), index = next)
   }
 
+  /** Synchronous entry point. Use [duplicatePageAsync] from the editor. */
+  @Synchronized fun duplicatePage(expected: NotePage): Boolean =
+    !finished && commitTransfer(current.value.prepareDuplicate(expected))
+
+  /** Synchronous entry point. Use [transferSelectionAsync] from the editor. */
+  @Synchronized fun transferSelection(expected: NotePage, ids: Set<String>, targetId: String, copy: Boolean): Boolean =
+    !finished && commitTransfer(current.value.prepareSelection(expected, ids, targetId, copy))
+
+  /** Computes off the UI thread. A concurrent edit or a change of active page invalidates the result. */
+  suspend fun duplicatePageAsync(expected: NotePage): Boolean =
+    prepareTransfer { it.prepareDuplicate(expected) }
+
+  /** Pass a stable selection. A save acknowledgment alone does not invalidate the operation. */
+  suspend fun transferSelectionAsync(expected: NotePage, ids: Set<String>, targetId: String, copy: Boolean): Boolean =
+    prepareTransfer { it.prepareSelection(expected, ids, targetId, copy) }
+
+  private suspend fun prepareTransfer(prepare: (EditingState) -> PageTransfer?): Boolean {
+    val (before, number) = synchronized(this) {
+      if (finished) return false
+      current.value to changes
+    }
+    val transfer = withContext(Dispatchers.Default) { prepare(before) } ?: return false
+    return synchronized(this) {
+      !finished && number == changes && current.value.page === before.page && commitTransfer(transfer)
+    }
+  }
+
+  private fun commitTransfer(transfer: PageTransfer?): Boolean {
+    if (transfer == null) return false
+    replace(transfer.document, index = transfer.index, sameAssets = true)
+    return true
+  }
+
   @Synchronized fun movePage(targetIndex: Int) {
     val old = current.value
     if (!old.document.paginated || old.index == targetIndex || targetIndex !in old.document.pages.indices) return
@@ -262,7 +315,7 @@ class NotebookSession(
   private fun restore(from: ArrayDeque<Snapshot>, to: ArrayDeque<Snapshot>) {
     if (finished) return
     val previous = from.removeLastOrNull() ?: return
-    to.addLast(snapshot(previous.changedVoice))
+    rememberStep(to, from, previous.document, previous.changedVoice)
     lastGroup = null
     val latest = current.value.document
     val historical = previous.document
@@ -287,24 +340,27 @@ class NotebookSession(
     now: Long = System.nanoTime() / 1_000_000,
     index: Int = current.value.index,
     voice: String? = null,
+    sameAssets: Boolean = false,
   ) {
     if (finished) return
+    redo.clear()
     if (group == null || group != lastGroup || now - editTime !in 0L..600L) {
-      undo.addLast(snapshot(voice))
-      if (undo.size > MAX_HISTORY) undo.removeFirst()
+      rememberStep(undo, redo, next, voice)
     }
     lastGroup = group
     editTime = now
-    redo.clear()
-    apply(Snapshot(next, index))
+    apply(Snapshot(next, index), sameAssets)
   }
 
-  private fun apply(snapshot: Snapshot) {
+  private fun apply(snapshot: Snapshot, sameAssets: Boolean = false) {
     val old = current.value
     val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
     val document = snapshot.document.copy(info = info, revision = old.document.revision)
-    val used = document.assets().mapTo(hashSetOf()) { it.sha256 }
-    val originals = document.originals + retained.values.filterNot { it.sha256 in used }
+    // Moving or reusing existing objects never changes the set of media retained for history.
+    val originals = if (sameAssets) document.originals else {
+      val used = document.assets().mapTo(hashSetOf()) { it.sha256 }
+      document.originals + retained.values.filterNot { it.sha256 in used }
+    }
     changes++
     val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
     current.value = EditingState(document.copy(originals = originals), snapshot.index,

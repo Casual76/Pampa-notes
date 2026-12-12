@@ -62,7 +62,7 @@ object NotebookArchive {
   )
 
   @Serializable
-  private data class PageRecord(
+  internal data class PageRecord(
     val id: String,
     val width: Float,
     val height: Float,
@@ -322,11 +322,56 @@ object NotebookArchive {
   @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
   @Serializable private class WrittenText(val value: String)
-  @Serializable private class VisibleBody(
+  @Serializable internal class VisibleBody(
     val paginated: Boolean,
     val pages: List<PageRecord>,
     val missingMedia: Set<String> = emptySet(),
   )
+
+  internal fun preview(zip: ZipFile, expected: NoteInfo, checkCancelled: () -> Unit): NotePage {
+    header(zip, Profile.PRIVATE, checkCancelled)
+    val record = index(zip, 0, checkCancelled)
+    if (record.info != expected) throw StaleRevision()
+    if (record.info.trashedAt != null) throw SecurityException()
+    val budget = ReadBudget()
+    val body = textReader.decodeFromString(NotebookPreview(checkCancelled),
+      sheetMetadata(zip, record, budget, checkCancelled))
+    checkCancelled()
+    val page = body.pages.single().visualPage(zip, budget, checkCancelled)
+    val document = NotebookDocument(record.info, record.revision, listOf(page), body.paginated)
+    checkCancelled()
+    document.validate()
+    for (asset in document.assets()) {
+      checkCancelled()
+      if (asset.sha256 !in body.missingMedia) require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
+    }
+    return page
+  }
+
+  private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): String {
+    budget.metadata += zip.getEntry(PampaNoteContainer.chunk(0)).size
+    require(budget.metadata < MAX_METADATA)
+    val payload = verified(zip, record.content, MAX_METADATA - budget.metadata, checkCancelled)
+    budget.metadata += payload.size
+    checkCancelled()
+    return PampaNoteContainer.utf8(payload)
+  }
+
+  private fun verified(zip: ZipFile, digest: String, limit: Long, checkCancelled: () -> Unit): ByteArray {
+    require(digest.matches(PampaNoteContainer.hashPattern))
+    val raw = PampaNoteContainer.readEntry(zip, blob(digest), limit, checkCancelled)
+    require(hash(raw) == digest) { "Notebook block integrity mismatch" }
+    return raw
+  }
+
+  private fun PageRecord.visualPage(zip: ZipFile, budget: ReadBudget, checkCancelled: () -> Unit): NotePage {
+    val strokes = ink.flatMap { digest ->
+      val data = verified(zip, digest, InkBlocks.MAX_BYTES.toLong(), checkCancelled)
+      checkCancelled()
+      InkBlocks.decode(data, budget.ink).map { if (it.audio == null) it else it.copy(audio = null) }
+    }
+    return NotePage(id, width, height, paper, text.copy(anchors = emptyList()), strokes, images, pdf)
+  }
 
   /** Read just the current sheet content. The voice graph and originals have no fields in this decoder. */
   internal fun visual(
@@ -341,27 +386,12 @@ object NotebookArchive {
     val record = index(zip, 0)
     if (record.info.id != reference.id || record.revision != reference.revision) throw StaleRevision()
     if (record.info.trashedAt != null || record.activePart != null || !allowed(record.info)) throw SecurityException()
-    fun verified(digest: String, limit: Long): ByteArray {
-      require(digest.matches(PampaNoteContainer.hashPattern))
-      val raw = PampaNoteContainer.readEntry(zip, blob(digest), limit, {})
-      require(hash(raw) == digest)
-      return raw
-    }
-    budget.metadata += zip.getEntry(PampaNoteContainer.chunk(0)).size
-    require(budget.metadata < MAX_METADATA)
-    val payload = verified(record.content, MAX_METADATA - budget.metadata)
-    budget.metadata += payload.size
-    val body = textReader.decodeFromString<VisibleBody>(PampaNoteContainer.utf8(payload))
+    val body = textReader.decodeFromString<VisibleBody>(sheetMetadata(zip, record, budget) {})
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val missing = mutableSetOf<String>()
     val pages = body.pages.map { page ->
       if (pageIds.isNotEmpty() && page.id !in pageIds) return@map NotePage(id = page.id)
       if (page.id in textOnly) return@map NotePage(id = page.id, text = PageText(page.text.value))
-      val strokes = page.ink.flatMap { digest ->
-        InkBlocks.decode(verified(digest, InkBlocks.MAX_BYTES.toLong()), budget.ink).map {
-          if (it.audio == null) it else it.copy(audio = null)
-        }
-      }
       fun checkMedia(asset: Asset) {
         if (asset.sha256 in body.missingMedia || zip.getEntry(blob(asset.sha256))?.size != asset.bytes) {
           missing.add(asset.sha256)
@@ -369,8 +399,7 @@ object NotebookArchive {
       }
       page.images.forEach { checkMedia(it.asset) }
       page.pdf?.let { checkMedia(it.asset) }
-      NotePage(page.id, page.width, page.height, page.paper, page.text.copy(anchors = emptyList()),
-        strokes, page.images, page.pdf)
+      page.visualPage(zip, budget) {}
     }
     return NotebookDocument(record.info, record.revision, pages, body.paginated, missingMedia = missing)
       .also { it.validate() }
@@ -526,11 +555,8 @@ object NotebookArchive {
     val ids = mutableSetOf<String>()
 
     fun bytes(digest: String, limit: Int): ByteArray {
-      require(digest.matches(PampaNoteContainer.hashPattern))
-      val name = blob(digest)
-      expected += name
-      val data = PampaNoteContainer.readEntry(zip, name, limit.toLong(), {})
-      require(hash(data) == digest) { "Notebook block integrity mismatch" }
+      val data = verified(zip, digest, limit.toLong()) {}
+      expected += blob(digest)
       return data
     }
 
@@ -564,8 +590,9 @@ object NotebookArchive {
     }
   }
 
-  private fun index(zip: ZipFile, position: Int): Index {
-    val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(position), PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+  private fun index(zip: ZipFile, position: Int, checkCancelled: () -> Unit = {}): Index {
+    val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(position),
+      PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
     return decodeIndex(raw)
   }
 
@@ -586,13 +613,14 @@ object NotebookArchive {
     return header
   }
 
-  private fun header(zip: ZipFile, profile: Profile): Header {
+  private fun header(zip: ZipFile, profile: Profile, checkCancelled: () -> Unit = {}): Header {
     require(zip.size() in 1..PampaNoteContainer.MAX_ENTRIES)
-    val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+    val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
     val header = decodeHeader(raw, profile, zip.size())
     var total = 0L
     val paths = hashSetOf<String>()
     for (entry in zip.entries()) {
+      checkCancelled()
       PampaBundleArchive.safePath(entry.name)
       require(paths.add(entry.name) && !entry.isDirectory)
       require(entry.size in 0..(PampaNoteContainer.MAX_TOTAL_BYTES - total) && entry.crc in 0..0xffffffffL)
