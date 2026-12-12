@@ -3,6 +3,8 @@ package dev.pampa.pampanotes.core.quaderno.samsung
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.zip.ZipFile
+import javax.imageio.ImageIO
+import javax.imageio.stream.MemoryCacheImageInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -13,6 +15,18 @@ import org.junit.Test
  * Nessun nome, testo, impronta, data o eccezione proveniente dall'archivio nei risultati.
  */
 class SdocxSamplesTest {
+  /** Read just the original JPEG header with the JVM's own reader, never its pixels. */
+  private fun geometry(zip: ZipFile, media: SamsungMedia): Pair<Int, Int> =
+    zip.getInputStream(zip.getEntry(media.entryName)).use { stream ->
+      MemoryCacheImageInputStream(stream).use { input ->
+        val codec = ImageIO.getImageReadersByFormatName("JPEG").next()
+        try {
+          codec.setInput(input, true, true)
+          codec.getWidth(0) to codec.getHeight(0)
+        } finally { codec.dispose() }
+      }
+    }
+
   @Test fun structuralCountsOnly() {
     val directory = System.getenv("PAMPA_SDOCX_SAMPLES")
     assumeTrue(!directory.isNullOrBlank())
@@ -47,18 +61,35 @@ class SdocxSamplesTest {
             count("breaks", body.value.count { it == '\n' })
             if (body.styles.any { it.candidateBold == true }) count("styledBodies")
           }
-          val verified = reader.media.mapValues { (id, _) -> reader.copyMedia(id) }
+          val verified = reader.media.mapValues { (id, item) ->
+            val result = reader.copyMedia(id)
+            if (item.kind == SamsungMediaKind.SPI) {
+              val spi = checkNotNull(result.spi)
+              check(spi.packetBytes.size == 4 && spi.packetBytes.sum() == result.bytes - 28)
+              count("spi")
+              count("spiPackets", spi.packetBytes.size)
+              count("spi${spi.width}x${spi.height}")
+            }
+            result
+          }
           count("media", verified.size)
           val originals = mutableSetOf<Int>()
-          val masks = mutableSetOf<Int>()
+          val sizes = mutableMapOf<Int, Pair<Int, Int>>()
+          val cropFills = mutableSetOf<Int>()
           fun image(element: SamsungImage) {
             if (element.status == ImageStatus.MISSING_FILL) count("missing")
-            if (element.candidateCrop != null && verified[element.fillId]?.spiFamily == 8) {
+            val spi = verified[element.fillId]?.spi
+            if (element.candidateCrop != null && spi != null) {
+              check(spi.width == 2133 && spi.height == 1600)
               count("spiCrops")
-              masks += checkNotNull(element.fillId)
-              if (reader.media[element.candidateOriginalId]?.kind == SamsungMediaKind.JPEG) {
+              cropFills += checkNotNull(element.fillId)
+              val original = reader.media[element.candidateOriginalId]
+              if (original?.kind == SamsungMediaKind.JPEG) {
                 count("jpgLinks")
-                originals += checkNotNull(element.candidateOriginalId)
+                originals += original.id
+                val size = sizes.getOrPut(original.id) { geometry(zip, original) }
+                check(size == (spi.width to spi.height))
+                count("jpgGeometry")
               }
             }
           }
@@ -97,7 +128,7 @@ class SdocxSamplesTest {
             if (header.pdf == null && reader.pageCount > 1 && page == reader.pageCount - 1) count("tails")
           }
           count("originals", originals.size)
-          count("masks", masks.size)
+          count("cropFills", cropFills.size)
         }
       }
     } catch (_: Exception) {
@@ -111,7 +142,8 @@ class SdocxSamplesTest {
         "dots" to 10, "longest" to 6456, "initialTilt" to 33645, "media" to 113,
         "newerNotes" to 2, "newerIndexes" to 21, "indexedAudio" to 1, "inWindow" to 423,
         "fountain" to 33279, "marker4" to 201, "marker3" to 7, "tape" to 9, "brush" to 149,
-        "masks" to 5, "breaks" to 22, "styledBodies" to 1,
+        "spi" to 37, "spiPackets" to 148, "spi2133x1600" to 5, "spi1080x2290" to 4, "spi1600x3393" to 28,
+        "cropFills" to 5, "jpgGeometry" to 5, "breaks" to 22, "styledBodies" to 1,
         "pressureChanges" to 33632, "tiltChanges" to 29639, "images" to 72,
         "inline" to 3, "placeholders" to 3, "spiCrops" to 5, "jpgLinks" to 5, "originals" to 4,
         "pdf" to 50, "tails" to 2, "anchors" to 423, "uniqueTimes" to 417, "voices" to 1,

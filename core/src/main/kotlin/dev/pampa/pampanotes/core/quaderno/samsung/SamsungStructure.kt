@@ -71,8 +71,11 @@ class SamsungMedia internal constructor(
   internal val sha256: ByteArray,
 )
 
-/** Famiglia letta nell'intestazione SPI, senza decodifica dei pixel. */
-data class VerifiedMedia(val bytes: Long, val spiFamily: Int?)
+/** Le lunghezze includono le intestazioni dei pacchetti. Il contenuto resta opaco. */
+data class SamsungSpiInfo(val width: Int, val height: Int, val packetBytes: List<Long>)
+
+/** [spi] è presente solo per una struttura SPI riconosciuta e verificata per intero. */
+data class VerifiedMedia(val bytes: Long, val spi: SamsungSpiInfo?)
 
 /** Dimensioni sorgente del foglio intero. Non usarle come dimensioni di una bitmap. */
 data class SamsungPage(

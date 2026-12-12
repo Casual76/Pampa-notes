@@ -128,20 +128,18 @@ class SdocxReader(
     return read(member(item.entryName)) { input ->
       val sha = MessageDigest.getInstance("SHA-256")
       val buffer = ByteArray(64 * 1024)
-      var family: Int? = null
+      val spi = if (item.kind == SamsungMediaKind.SPI) SamsungSpi(item.byteCount) else null
       var remaining = item.byteCount
       while (remaining > 0) {
         val size = minOf(remaining, buffer.size.toLong()).toInt()
         input.fill(buffer, size)
-        if (remaining == item.byteCount && item.kind == SamsungMediaKind.SPI && size >= 16) {
-          family = ((buffer[14].toInt() and 255) shl 8) or (buffer[15].toInt() and 255)
-        }
+        spi?.update(buffer, size)
         sha.update(buffer, 0, size)
         destination?.write(buffer, 0, size)
         remaining -= size
       }
       integrity(sha.digest().contentEquals(item.sha256))
-      VerifiedMedia(item.byteCount, family)
+      VerifiedMedia(item.byteCount, spi?.finish())
     }
   }
 

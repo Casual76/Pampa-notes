@@ -126,7 +126,7 @@ class SdocxReaderTest {
       assertEquals(ImageStatus.MISSING_FILL, found[2].status)
       val target = ByteArrayOutputStream()
       val verified = reader.copyMedia(25, target)
-      assertEquals(8, verified.spiFamily)
+      assertNull(verified.spi)
       assertArrayEquals(spi, target.toByteArray())
     }
   }
