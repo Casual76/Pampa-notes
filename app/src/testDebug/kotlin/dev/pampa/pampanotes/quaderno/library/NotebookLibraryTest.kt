@@ -87,6 +87,7 @@ class NotebookLibraryTest {
   ))
   private val covers = mutableListOf<Pair<String, Cover?>>()
   private val actions = mutableListOf<Pair<List<String>, LibraryAction>>()
+  private val transcriptions = mutableListOf<List<String>>()
   private var created: Pair<String, Paper>? = null
   private var paged: Pair<String, Paper>? = null
   private var exported: List<String>? = null
@@ -133,6 +134,7 @@ class NotebookLibraryTest {
               onNewPaged = { folder, paper -> paged = folder to paper },
               onManage = { ids, action -> actions.add(ids to action) },
               search = search,
+              onTranscribe = { transcriptions.add(it) },
             )
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
@@ -190,6 +192,87 @@ class NotebookLibraryTest {
       assertNull(opened)
       assertEquals(listOf("a", "b"), exported)
     }
+  }
+
+  @Test
+  @Config(qualifiers = "en-w411dp-h860dp-xhdpi")
+  fun transcribeFolderUsesOnlyDirectActiveNotesInCatalogOrderEvenWithoutDurations() {
+    val first = NoteInfo(id = "f1", title = "Onde", folderId = "physics", updatedAt = 1L)
+    val second = first.copy(id = "f2", title = "Calore", updatedAt = edited)
+    catalog = catalog.copy(
+      notes = catalog.notes + listOf(first, first.copy(id = "bin", title = "Acustica"), second),
+      durations = mapOf("f1" to 0L),
+    )
+    show()
+    rule.onNodeWithText("Fisica").performClick()
+    awaitText("Calore")
+    click(R.string.qlibrary_more)
+    trash("bin")
+    rule.runOnIdle { assertTrue(transcriptions.isEmpty()) }
+    rule.onNodeWithText("Transcribe all").assertIsDisplayed().performClick()
+    rule.runOnIdle {
+      assertEquals(listOf("f1", "f2"), transcriptions.single())
+      assertNull(opened)
+      assertTrue(actions.isEmpty())
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "it-w360dp-h720dp-mdpi")
+  fun transcribeFromKeyboardUsesOnlyTheSelectedMonthAtDoubleScaleInRtl() {
+    val old = NoteInfo(id = "old", title = "Lenti", folderId = "lab", updatedAt = 1L)
+    catalog = catalog.copy(notes = listOf(old) + catalog.notes)
+    show(largeRtl = true)
+    rule.onNodeWithText("Questo mese").requestFocus().performKeyInput { pressKey(Key.Enter) }
+    click(R.string.qlibrary_more)
+    rule.onNodeWithText("Trascrivi tutto").assertIsDisplayed().requestFocus().performKeyInput { pressKey(Key.Enter) }
+    rule.runOnIdle {
+      assertEquals(listOf("a", "b"), transcriptions.single())
+      assertNull(exported)
+    }
+  }
+
+  @Test fun transcribeSingleAndMultipleSelectionsExcludesHiddenAndNewlyTrashedNotes() {
+    val hidden = NoteInfo(id = "hidden", title = "Privata", folderId = "missing", updatedAt = edited)
+    catalog = catalog.copy(notes = catalog.notes + hidden)
+    show()
+    selectSpectra()
+    more(R.string.qn_transcribe_all)
+    more(R.string.qlibrary_recent)
+    awaitText("Fuori")
+    rule.onNodeWithText("Privata").assertDoesNotExist()
+    click(R.string.qlibrary_more)
+    rule.onNodeWithText("Trascrivi tutto").assertDoesNotExist()
+    click(R.string.action_select)
+    rule.onNodeWithText("Fuori").performClick()
+    rule.onNodeWithText("Ottica").performClick()
+    rule.onNodeWithText("Spettri").performClick()
+    click(R.string.qlibrary_more)
+    trash("a")
+    click(R.string.qn_transcribe_all)
+    rule.runOnIdle { assertEquals(listOf(listOf("a"), listOf("b", "c")), transcriptions) }
+  }
+
+  @Test fun noTranscribeForEmptyFolderOrUncertainCatalog() {
+    show()
+    rule.onNodeWithText("Fisica").performClick()
+    awaitText("Laboratorio")
+    click(R.string.qlibrary_more)
+    rule.onNodeWithText("Trascrivi tutto").assertDoesNotExist()
+    click(R.string.qlibrary_recent)
+    awaitText("Fuori")
+    rule.onNode(hasContentDescription(backLabel)).performClick()
+    rule.onNodeWithText("Laboratorio").performClick()
+    awaitText("Spettri")
+    rule.runOnIdle { catalog = catalog.copy(unreadable = 1) }
+    click(R.string.qlibrary_more)
+    rule.onNodeWithText("Trascrivi tutto").assertDoesNotExist()
+    click(R.string.action_select)
+    rule.onNodeWithText("Spettri").performClick()
+    rule.runOnIdle { catalog = catalog.copy(unreadable = 0, transcriptionUnavailable = true) }
+    click(R.string.qlibrary_more)
+    rule.onNodeWithText("Trascrivi tutto").assertDoesNotExist()
+    rule.runOnIdle { assertTrue(transcriptions.isEmpty()) }
   }
 
   @Test
@@ -387,6 +470,7 @@ class NotebookLibraryTest {
     rule.onNode(hasContentDescription(context.getString(R.string.qlibrary_cover_for, "Spettri"))).assertDoesNotExist()
     rule.onNodeWithText("Spettri").performClick()
     rule.onNode(hasContentDescription(context.getString(R.string.qlibrary_more))).assertDoesNotExist()
+    rule.onNodeWithText("Transcribe all").assertDoesNotExist()
     click(R.string.qlibrary_restore)
     rule.runOnIdle {
       assertEquals(listOf("a") to LibraryAction.Restore, actions.last())
@@ -476,6 +560,7 @@ class NotebookLibraryTest {
     click(R.string.qlibrary_more)
     awaitText(context.getString(R.string.qlibrary_save_as))
     rule.onNodeWithText(context.getString(R.string.qlibrary_duplicate)).assertDoesNotExist()
+    rule.onNodeWithText(context.getString(R.string.qn_transcribe_all)).assertDoesNotExist()
   }
 
   @Test

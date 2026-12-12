@@ -1,6 +1,5 @@
 <resources>
   <string name="qn_transcribe_all">Trascrivi tutto</string>
-  <string name="qn_transcription_summary">Nuove richieste %1$d · Già in coda %2$d · Disponibili %3$d · In attesa dell’audio %4$d · Da controllare %5$d</string>
   <string name="qn_transcription_failed">Impossibile preparare le trascrizioni. I file audio restano nella nota.</string>
   <string name="qn_batch_check">Controllo dei file</string>
 </resources>

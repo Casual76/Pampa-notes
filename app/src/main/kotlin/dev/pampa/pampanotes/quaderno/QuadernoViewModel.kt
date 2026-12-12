@@ -26,6 +26,9 @@ import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.ImportAwaitingConfirmation
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
+import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionReview
+import dev.pampa.pampanotes.core.quaderno.storage.BatchAction
+import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
@@ -79,6 +82,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private var preparing: Job? = null
   val transcriptionRoute get() = transcriptions?.route?.takeUnless { catalog.transcriptionUnavailable }
   val canTranscribe get() = transcriptionRoute != null
+  var transcriptionReview by mutableStateOf<TranscriptionReview?>(null)
+    private set
   var savingIds by mutableStateOf<List<String>?>(null)
   var printPreview by mutableStateOf<PrintPreview?>(null)
     private set
@@ -300,7 +305,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
           error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
           error is UnsupportedVoice -> R.string.qn_voice_unsupported
-          error is ChangedTranscriptionRoute -> R.string.qn_import_route_changed
+          error is ChangedTranscriptionReview -> R.string.qn_orders_changed
+          error is ChangedTranscriptionRoute -> if (failure == R.string.qn_transcription_failed)
+            R.string.qn_orders_changed else R.string.qn_import_route_changed
           error is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           error is NoImportSpace -> R.string.qn_import_space
@@ -606,16 +613,70 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     created.singleOrNull()?.let(::activate)
   }
 
-  fun transcribeAll() = operation(R.string.qn_transcription_failed) {
-    val active = session ?: return@operation
-    if (!active.flush() || !canTranscribe) {
-      message = context.getString(R.string.qn_transcription_failed)
+  private suspend fun reviewOrders(ids: List<String>): TranscriptionReview = withContext(Dispatchers.IO) {
+    val folders = context.notebookFolders()
+    val task = currentCoroutineContext()
+    store.reviewTranscription(ids, { task.ensureActive() }) {
+      folders.requireFolder(it.folderId)
+      true
+    }
+  }
+
+  private suspend fun submitOrders(review: TranscriptionReview, action: BatchAction): TranscriptionReview =
+    withContext(Dispatchers.IO) {
+      val folders = context.notebookFolders()
+      val task = currentCoroutineContext()
+      store.applyTranscription(review, action) {
+        task.ensureActive()
+        folders.requireFolder(it.folderId)
+        true
+      }
+    }
+
+  fun reviewTranscription(ids: List<String>) = operation(R.string.qn_transcription_failed) {
+    if (ids.isEmpty() || !canTranscribe) return@operation
+    if (ids.size > 1000) {
+      message = context.getString(R.string.qn_orders_limit)
       return@operation
     }
-    val id = active.state.value.document.info.id
-    val result = withContext(Dispatchers.IO) { store.requestTranscription(listOf(id)) }
-    message = context.getString(R.string.qn_transcription_summary, result.added, result.inProgress,
-      result.available, result.waitingMedia, result.failed + result.cancelled)
+    val selected = ids.toList()
+    try {
+      val active = session
+      if (active != null && !active.flush()) throw ChangedTranscriptionReview()
+      val review = reviewOrders(selected)
+      if (active != null && !review.matchesEditor(active.noteId, active.state.value.document.revision)) {
+        throw ChangedTranscriptionReview()
+      }
+      transcriptionReview = review
+    } catch (failure: Exception) {
+      transcriptionReview = null
+      throw failure
+    }
+  }
+
+  fun dismissTranscription() {
+    if (!busy) transcriptionReview = null
+  }
+
+  fun confirmTranscription(review: TranscriptionReview, action: BatchAction) {
+    if (busy || transcriptionReview !== review) return
+    operation(R.string.qn_transcription_failed) {
+      try {
+        val active = session
+        if (active != null && (!active.flush() || !review.matchesEditor(active.noteId, active.state.value.document.revision))) {
+          throw ChangedTranscriptionReview()
+        }
+        transcriptionReview = submitOrders(review, action)
+      } catch (failure: Exception) {
+        transcriptionReview = null
+        throw failure
+      }
+    }
+  }
+
+  fun transcribeAll() {
+    val active = session ?: return
+    reviewTranscription(listOf(active.noteId))
   }
 
   fun insertImage(uri: Uri?) = whenReady {

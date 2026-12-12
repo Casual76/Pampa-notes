@@ -137,6 +137,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
         onNew = model::create, onOpen = model::open, onCover = model::cover, onExport = model::startExport,
         onNewPaged = model::createPaged, onManage = model::manage, search = model::search,
         onAria = model::ariaFromLibrary,
+        onTranscribe = if (model.canTranscribe) model::reviewTranscription else null,
         onImport = { folder ->
           model.importFolder = folder
           select.launch(arrayOf("*/*"))
@@ -216,6 +217,7 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
   val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::write)
   val message = model.message
   val group = model.batch
+  val orders = model.transcriptionReview
   val progress = model.importProgress
   val route = model.transcriptionRoute
   val importing = model.preview
@@ -235,6 +237,8 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
           stringResource(R.string.qn_ok) else cancel, model::dismissMessage))
       },
     )
+    orders != null -> TranscriptionReviewPanel(orders, model.busy, model::dismissTranscription,
+      { model.reviewTranscription(orders.noteIds) }, { model.confirmTranscription(orders, it) })
     progress != null -> FluidAlert(
       onDismissRequest = model::stopPreparing,
       title = stringResource(R.string.qn_batch_check),

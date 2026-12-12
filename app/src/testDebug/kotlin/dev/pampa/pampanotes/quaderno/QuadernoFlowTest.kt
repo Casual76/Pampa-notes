@@ -756,12 +756,12 @@ class QuadernoFlowTest {
     rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
     rule.waitForIdle()
     rule.onNodeWithText(application.getString(R.string.qn_transcribe_all)).performScrollTo().performClick()
-    rule.waitUntil(10_000) {
-      org.robolectric.shadows.ShadowLooper.idleMainLooper()
-      !model.busy && model.message != null
-    }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    rule.onNodeWithText(application.getString(R.string.qn_orders_start, 1)).performScrollTo().performClick()
+    await()
     assertEquals(1, ledger.read().jobs.size)
-    rule.runOnIdle { model.dismissMessage(); model.close() }
+    rule.runOnIdle { model.dismissTranscription(); model.close() }
     await()
     rule.runOnIdle { model.chooseMany(uris) }
     await()

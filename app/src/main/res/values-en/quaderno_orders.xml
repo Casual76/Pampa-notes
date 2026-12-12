@@ -1,0 +1,19 @@
+<resources>
+  <string name="qn_orders_other_route">Requests that failed with different settings (%1$d). Restore the previous destination and charging mode to retry them.</string>
+  <string name="qn_orders_notes">Selected notes %1$d</string>
+  <string name="qn_orders_start">Queue recordings (%1$d)</string>
+  <string name="qn_orders_ready">Available transcripts %1$d</string>
+  <string name="qn_orders_pending">Running or queued requests %1$d</string>
+  <string name="qn_orders_waiting">Waiting for audio %1$d</string>
+  <string name="qn_orders_unchecked">Recordings to check %1$d</string>
+  <string name="qn_orders_cancelled">Cancelled requests %1$d</string>
+  <string name="qn_orders_no_audio">There are no recordings to transcribe in these notes.</string>
+  <string name="qn_orders_refresh">Refresh summary</string>
+  <string name="qn_orders_changed">The notes, queue or destination changed. Open the summary again to review the selection.</string>
+  <string name="qn_orders_limit">Select up to 1,000 notes at a time.</string>
+  <string name="qn_orders_retry">Retry failed requests only (%1$d)</string>
+  <string name="qn_orders_cancel">Cancel pending requests (%1$d)</string>
+  <string name="qn_orders_cancel_detail">Cancel the selected requests (%1$d)? Recordings and available transcripts will stay in the notes.</string>
+  <string name="qn_orders_cancel_confirm">Cancel requests</string>
+  <string name="qn_orders_keep">Keep in queue</string>
+</resources>

@@ -60,8 +60,11 @@ internal class NotebookPlayer internal constructor(
     ::AndroidTrack, { thread.quitSafely() }, AndroidListeningRoute(app),
   )
 
-  private data class Source(val noteId: String, val parts: List<RecordingPart>, val index: Int) {
+  private data class Source(
+    val noteId: String, val parts: List<RecordingPart>, val index: Int, val missing: Set<String>,
+  ) {
     val part get() = parts[index]
+    val available get() = !part.needsReview && part.asset.sha256 !in missing
   }
 
   private val status = MutableStateFlow(Playback())
@@ -92,8 +95,8 @@ internal class NotebookPlayer internal constructor(
       for (recording in note.recordings) {
         val index = recording.parts.indexOfFirst { it.id == partId }
         if (index < 0) continue
-        val source = Source(note.info.id, recording.parts, index)
-        if (source.part.needsReview || source.part.asset.sha256 in note.missingMedia) return@trySend
+        val source = Source(note.info.id, recording.parts, index, note.missingMedia)
+        if (!source.available) return@trySend
         val current = active
         if (current != null && selected == source) {
           current.request(positionMs, true)
@@ -165,7 +168,7 @@ internal class NotebookPlayer internal constructor(
   }
 
   private fun open(source: Source, positionMs: Long, play: Boolean) {
-    if (source.part.needsReview) {
+    if (!source.available) {
       clear()
       status.value = Playback(source.part.id, failed = true, speed = preferredSpeed)
       return
@@ -311,8 +314,9 @@ internal class NotebookPlayer internal constructor(
 
     override fun completed() = guarded {
       if (!state.value.playing || !canPlay) return@guarded
-      if (source.index < source.parts.lastIndex) {
-        open(source.copy(index = source.index + 1), 0, true)
+      val next = if (source.index < source.parts.lastIndex) source.copy(index = source.index + 1) else null
+      if (next != null && next.available) {
+        open(next, 0, true)
       } else {
         val end = state.value.durationMs.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)
         release()

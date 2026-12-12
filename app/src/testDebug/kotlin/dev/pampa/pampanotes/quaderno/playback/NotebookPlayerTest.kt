@@ -435,6 +435,21 @@ class NotebookPlayerTest {
     assertEquals(2, tracks.size)
   }
 
+  @Test fun automaticAdvanceStopsAtTheLastAvailablePart() {
+    val second = note.recordings.first().parts[1]
+    player.play(note.copy(missingMedia = setOf(second.asset.sha256)), "prima")
+    drain()
+    val source = tracks.single()
+    source.ready(1000)
+    source.listener.completed()
+    drain()
+    assertEquals(1, tracks.size)
+    assertEquals(1, source.releases)
+    assertFalse(state.failed)
+    assertFalse(state.playing)
+    assertEquals(1000L, state.positionMs)
+  }
+
   @Test fun cambiaSessioneDuranteLaCopiaEIgnoraAncheLeCallbackDellaStessaParteRiavviata() {
     player.play(note, "prima")
     beforeCopy()

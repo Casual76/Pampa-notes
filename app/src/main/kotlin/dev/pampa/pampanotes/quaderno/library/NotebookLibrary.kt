@@ -52,6 +52,7 @@ internal fun NotebookLibrary(
   onManage: (ids: List<String>, action: LibraryAction) -> Unit = noManagement,
   search: suspend (String) -> Set<String> = { emptySet() },
   onAria: ((List<String>) -> Unit)? = null,
+  onTranscribe: ((List<String>) -> Unit)? = null,
 ) {
   val collection = remember(catalog.notes) { LibraryNotes(catalog.notes) }
   val storage = rememberLibraryStorage(collection.active)
@@ -61,7 +62,7 @@ internal fun NotebookLibrary(
         storage, catalog, collection, onNew, onOpen, onImport, onExport, onCover, preview,
         onNewPaged.takeUnless { it === noPagedCreation },
         onManage.takeUnless { it === noManagement },
-        search, onAria,
+        search, onAria, onTranscribe,
       )
     }
   }
@@ -98,6 +99,7 @@ private fun LibraryBrowser(
   onManage: ((List<String>, LibraryAction) -> Unit)?,
   search: suspend (String) -> Set<String>,
   onAria: ((List<String>) -> Unit)?,
+  onTranscribe: ((List<String>) -> Unit)?,
 ) {
   val library = remember(storage.library) { storage.library.forDisplay() }
   val available = remember(collection, library.folders) {
@@ -145,6 +147,11 @@ private fun LibraryBrowser(
   val selecting = choice.active
   val chosen = if (selecting) notes.filter { it.id in choice } else emptyList()
   val currentSelection by rememberUpdatedState(chosen)
+  // Il menu può restare aperto durante un aggiornamento. Il pannello verificherà l'audio, anche senza durata.
+  val transcribe by rememberUpdatedState(onTranscribe.takeIf {
+    !inTrash && !storage.readFailed && catalog.unreadable == 0 && !catalog.transcriptionUnavailable
+  })
+  val folderNotes by rememberUpdatedState(if (inFolder && !searching && !selecting) notes else emptyList())
   val currentCover by rememberUpdatedState(coverNote)
   LaunchedEffect(selecting, ids, results.pending, available) {
     if (chosen.isEmpty() && !results.pending && sheet == LibrarySheet.MoveNotes) sheet = null
@@ -166,6 +173,7 @@ private fun LibraryBrowser(
   val renameLabel = stringResource(R.string.qlibrary_rename)
   val moveLabel = stringResource(R.string.qlibrary_move)
   val importLabel = stringResource(R.string.qlibrary_import)
+  val transcribeLabel = stringResource(R.string.qn_transcribe_all)
   val ariaLabel = stringResource(R.string.qn_aria_open)
   val moreLabel = stringResource(R.string.qlibrary_more)
   val paperLabel = stringResource(R.string.qlibrary_paper)
@@ -223,12 +231,20 @@ private fun LibraryBrowser(
     withSelection(action == LibraryAction.Restore) { onManage(it, action) }
   }
 
+  fun transcribeFolder() {
+    val active = folderNotes.mapNotNull { if (it.folderId == current) it.id else null }
+    if (active.isNotEmpty()) transcribe?.invoke(active)
+  }
+
   val selectionToolbar = if (!selecting) null else librarySelectionToolbar(
     choice, ids, chosen, inTrash,
     canMove = !storage.readFailed && library.folders.isNotEmpty(),
     onMove = { sheet = LibrarySheet.MoveNotes },
     onCover = { coverId = it },
     onExport = { withSelection(false, onExport) },
+    onTranscribe = if (transcribe == null || chosen.isEmpty()) null else ({
+      transcribe?.let { withSelection(false, it) }
+    }),
     onAria = onAria?.let { ask -> { withSelection(false, ask) } },
     onManage = if (onManage == null) null else ::manage,
   )
@@ -319,6 +335,9 @@ private fun LibraryBrowser(
                 button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, library.paper(current)) })
               }
               button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
+              if (transcribe != null && folderNotes.isNotEmpty()) {
+                button("transcribe", FluidIcons.GraphicEq, transcribeLabel, onClick = ::transcribeFolder)
+              }
               button("recent", FluidIcons.History, recentLabel, onClick = { browse(LibraryView.Recent) })
               if (onManage != null) {
                 button("favorites", FluidIcons.Star, favoritesLabel, onClick = { browse(LibraryView.Favorites) })

@@ -86,6 +86,11 @@ class WaitingMediaTest {
       // The bytes are available now, but the decoder cannot read them.
       cache.bind(paper, note.missingMedia)
       cache.get(sheet, asset, null, true)
+      val justQueued = coroutineContext.job.children.single()
+      cache.pause()
+      justQueued.join()
+      cache.resume()
+      cache.get(sheet, asset, null, true)
       coroutineContext.job.children.toList().joinAll()
       assertEquals(1, errors)
       cache.bind(paper, note.missingMedia + "c".repeat(64))

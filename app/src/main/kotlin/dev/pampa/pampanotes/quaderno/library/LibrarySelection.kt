@@ -33,6 +33,7 @@ internal fun librarySelectionToolbar(
   onMove: () -> Unit,
   onCover: (String) -> Unit,
   onExport: () -> Unit,
+  onTranscribe: (() -> Unit)?,
   onAria: (() -> Unit)?,
   onManage: ((LibraryAction) -> Unit)?,
 ): FluidToolbarScope.() -> Unit {
@@ -54,6 +55,7 @@ internal fun librarySelectionToolbar(
   val cover = stringResource(R.string.qlibrary_cover)
   val more = stringResource(R.string.qlibrary_more)
   val export = stringResource(R.string.qlibrary_save_as)
+  val transcribe = stringResource(R.string.qn_transcribe_all)
   val aria = stringResource(R.string.qn_aria_open)
   val duplicate = stringResource(R.string.qlibrary_duplicate)
   val pin = chosen.any { !it.pinned }
@@ -99,6 +101,9 @@ internal fun librarySelectionToolbar(
         action("more", FluidIcons.MoreHoriz, more) {
           buildList {
             add(FluidContextAction(export, icon = FluidIcons.Save, enabled = count > 0, onClick = onExport))
+            if (onTranscribe != null) {
+              add(FluidContextAction(transcribe, icon = FluidIcons.GraphicEq, onClick = onTranscribe))
+            }
             if (onManage != null) {
               add(FluidContextAction(duplicate, icon = FluidIcons.ContentCopy, enabled = count > 0) {
                 onManage(LibraryAction.Duplicate)

@@ -1,0 +1,19 @@
+<resources>
+  <string name="qn_orders_other_route">Richieste non riuscite con altre impostazioni (%1$d). Per riprovarle, ripristina la destinazione e la modalità di ricarica usate in precedenza.</string>
+  <string name="qn_orders_notes">Note selezionate %1$d</string>
+  <string name="qn_orders_start">Accoda registrazioni (%1$d)</string>
+  <string name="qn_orders_ready">Trascrizioni disponibili %1$d</string>
+  <string name="qn_orders_pending">Richieste in corso o in coda %1$d</string>
+  <string name="qn_orders_waiting">In attesa dell’audio %1$d</string>
+  <string name="qn_orders_unchecked">Registrazioni da verificare %1$d</string>
+  <string name="qn_orders_cancelled">Richieste annullate %1$d</string>
+  <string name="qn_orders_no_audio">Nelle note selezionate non ci sono registrazioni da trascrivere.</string>
+  <string name="qn_orders_refresh">Aggiorna riepilogo</string>
+  <string name="qn_orders_changed">Le note, la coda o la destinazione sono cambiate. Riapri il riepilogo per verificare la selezione.</string>
+  <string name="qn_orders_limit">Seleziona al massimo 1.000 note alla volta.</string>
+  <string name="qn_orders_retry">Riprova solo le richieste non riuscite (%1$d)</string>
+  <string name="qn_orders_cancel">Annulla richieste in corso (%1$d)</string>
+  <string name="qn_orders_cancel_detail">Annullare le richieste selezionate (%1$d)? Le registrazioni e le trascrizioni già disponibili rimarranno nelle note.</string>
+  <string name="qn_orders_cancel_confirm">Annulla le richieste</string>
+  <string name="qn_orders_keep">Mantieni in coda</string>
+</resources>

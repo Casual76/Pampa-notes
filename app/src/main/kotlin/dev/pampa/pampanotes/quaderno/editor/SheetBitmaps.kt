@@ -86,7 +86,9 @@ internal class SheetBitmaps(
   fun pause() {
     paused = true
     pdf.pause()
-    active.values.toList().forEach { it.cancel() }
+    val pending = active.values.toList()
+    active.clear()
+    pending.forEach { it.cancel() }
     scope.launch { pdf.release() }
   }
 
