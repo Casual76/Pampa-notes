@@ -127,8 +127,9 @@ internal class WritingLine(private val sheet: NotebookSheet) {
     val now = SystemClock.uptimeMillis()
     val line = when {
       track(now).isFinite() -> shownY(now)
-      // Starting a new line: the previous guide stays until the new base is known.
-      drawing && toY.isFinite() -> shownY(now)
+      // A new line without a base yet (its first stroke, or a dot or an accent that cannot give
+      // one): the previous guide stays where it was, during the stroke and after it.
+      toY.isFinite() -> shownY(now)
       else -> return
     }
     var animating = toY.isFinite() && slide.running(now - moveStart)

@@ -307,4 +307,15 @@ class WritingLineTest {
       assertEquals(first.first + 37, requireNotNull(line(settle = false)).first)
     } finally { scale.invoke(null, 1f) }
   }
+
+  // L1: a dot or an accent that starts a new line does not find a base: the guide stays put.
+  @Test fun aDotOnANewLineDoesNotMakeTheGuideBlink() {
+    letter()
+    val first = requireNotNull(line())
+    pen(MotionEvent.ACTION_DOWN, 300f, 300f)
+    pen(MotionEvent.ACTION_UP, 300f, 300f)
+    assertEquals(first, line(settle = false))
+    assertEquals(first, line())
+    assertEquals(2, changes.size)
+  }
 }
