@@ -1,0 +1,107 @@
+# Q1c · Quanto costa salvare un tratto
+
+[Documento e salvataggio](DOCUMENTO.md) · [Criteri di prova](PROVE.md) · [Script](../../tools/quaderno/bench_pn.py)
+
+**Per la variante Android del 12 dicembre** consulta il [formato PN v2](PN-V2.md) e le [misure sull'implementazione Kotlin](#ripetizione-con-registro-di-pubblicazione-e-blocchi-ricontrollati). Il confronto A/B qui sotto riguarda il prototipo Python usato per scegliere la strategia di scrittura.
+
+**Esito locale dell’11 dicembre 2026.** Con 1 GiB di audio immutato, B ha scritto **434.792 byte nel PN e 106.400 nel journal per 100 tratti**. A ha scritto **1.073.743.970 byte nel PN per un solo tratto**. Scarterei A come checkpoint a ogni comando su una nota con media. Terrei la riscrittura atomica per compattare e costruire copie autonome. La scelta del codec resta aperta.
+
+## Ripetere la prova
+
+Dalla radice del progetto, con Python 3 e sola libreria standard, su un filesystem locale che supporti link fisici, sostituzione atomica e `fsync` di directory.
+
+```sh
+python3 -B tools/quaderno/bench_pn.py --small
+python3 -B tools/quaderno/bench_pn.py
+```
+
+Il primo comando esclude il GiB. Il secondo comprende anche i casi piccoli. Ogni esecuzione usa una `TemporaryDirectory` accanto allo script, senza allegati, rete o DB. Servono circa 2,1 GiB liberi per la prova completa. Un link fisico preserva la base da 1 GiB per B mentre A la sostituisce una sola volta. Si scrivono circa 2,11 GiB logici in tutto, compresa la preparazione. Lo script stampa conteggi e tempi e termina con errore se un controllo fallisce.
+
+## Che cosa cambia a ogni checkpoint
+
+Un tratto aggiunge un ID e 128 campioni di posizione, tempo e pressione, in tutto 1.028 byte. Ogni generazione contiene anche tutti i tratti precedenti. L’audio è una sequenza sintetica scritta per intero, ripetendo un blocco deterministico da 1 MiB. Le voci ZIP sono senza compressione, con intestazione locale ZIP64 forzata per il blob. Il manifesto dichiara `q1c-experiment`. Nessun file di prova è un PN v1 o una specifica v2.
+
+1. Entrambi gli scrittori sincronizzano un journal privato con base, comando e SHA-256. Un solo comando può essere in sospeso. Dopo il checkpoint verificato, troncano e sincronizzano il journal.
+2. **A** copia in streaming le voci attive in un nuovo ZIP, aggiunge il tratto e il manifesto, sincronizza il file, rilegge e verifica l’intero risultato, poi usa `os.replace` e sincronizza la directory. L’audio viene letto due volte, per copiarlo e per verificare la copia.
+3. **B** lascia intatti i segmenti esistenti, compresa la vecchia directory. In coda scrive il tratto, il nuovo manifesto e una directory centrale completa con gli offset delle sole voci attive. Dopo `fsync` ricontrolla indice, manifesto e nuovo tratto. Assume integri i segmenti immutati già acquisiti. Una verifica completa separata controlla anche questi. Il prototipo sfrutta `ZipFile.filelist`, dettaglio interno di CPython. La modalità ZIP `a` rischierebbe di sovrascrivere la directory precedente.
+
+## Misure
+
+Una corsa su Linux x86-64, CPython 3.12.3, cache del sistema libera di intervenire. Tutti i volumi sono in **byte logici**. Le colonne PN contano le chiamate di lettura e scrittura del contenitore durante i checkpoint, incluse verifiche e riscritture di intestazioni. Il journal aggiunge 1.064 byte scritti per comando. Il picco somma i file coesistenti, inclusi temporaneo e journal. Sono esclusi preparazione, verifica offline finale, blocchi allocati, cache e scritture interne del filesystem.
+
+| Audio | Strategia | Tratti misurati | PN letti | PN scritti | Picco | PN finale |
+|---|---|---:|---:|---:|---:|---:|
+| Assente | A | 100 | 11.512.316 | 5.904.992 | 224.907 | 112.482 |
+| Assente | B | 100 | 921.516 | 416.992 | 410.236 | 409.172 |
+| 1 MiB | A | 100 | 221.283.116 | 110.804.392 | 2.322.655 | 1.161.356 |
+| 1 MiB | B | 100 | 957.116 | 434.792 | 1.476.910 | 1.475.846 |
+| 1 GiB | A | **1** | 2.147.487.390 | 1.073.743.970 | 2.147.487.388 | 1.073.743.722 |
+| 1 GiB | B | **100** | 957.116 | 434.792 | 1.074.170.158 | 1.074.169.094 |
+
+Tempi in **millisecondi**. I primi due intervalli partono dal comando pronto e finiscono rispettivamente al journal sincronizzato e al PN verificato e pubblicato. Il secondo include il primo. Si riporta il 95° valore ordinato su 100, salvo la riga con un solo campione. Il ciclo comprende anche generazione dei tratti e pulizia del journal.
+
+| Audio | Strategia | Fino al journal | Fino al PN | Ciclo intero | Verifica offline |
+|---|---|---:|---:|---:|---:|
+| Assente | A | 6,435 | 30,573 | 1.712,535 | 14,350 |
+| Assente | B | 4,969 | 11,622 | 880,475 | 9,948 |
+| 1 MiB | A | 4,393 | 23,920 | 1.892,577 | 8,855 |
+| 1 MiB | B | 3,815 | 9,664 | 799,055 | 9,089 |
+| 1 GiB | A, campione unico | 2,188 | 6.046,878 | 6.050,005 | 1.146,375 |
+| 1 GiB | B | 4,777 | 11,763 | 950,664 | 1.146,309 |
+
+**Stima di A, 100 tratti con 1 GiB.** Le altre 99 riscritture non sono state eseguite. Al totale misurato con 1 MiB si aggiungono 1.023 MiB per checkpoint in scrittura, il doppio in lettura. A parità di intestazioni risultano circa **100,006 GiB scritti e 200,011 GiB letti** nel PN. Anche eliminando la seconda lettura resterebbe una copia per tratto. Proiettare il singolo ciclo da 6,05 s darebbe circa 605 s, una stima sensibile a cache e carico.
+
+## Recupero e copia autonoma
+
+- **Riapertura.** Tolto il journal, il lettore apre il solo ZIP, controlla l’elenco esatto delle voci senza duplicati attivi, generazione, testo, CRC, campioni di ogni tratto, storia privata e SHA-256 dell’audio. Le attese sintetiche servono solo per il confronto. Con il GiB la verifica separata ha letto 1.073.744.975 byte per A alla generazione 1 e 1.073.961.391 per B alla 100.
+- **Arresti simulati.** Sulla nota senza audio, tutti i 1.467 prefissi incompleti dell’aggiunta 1 → 2 di B recuperano la generazione 1. L’aggiunta completa restituisce la 2. Un campione alterato con CRC errato e una coda incompleta di 128 KiB fanno ritrovare la 1. La ricerca procede a ritroso sui finali ZIP senza commento, validando ogni candidato in memoria. Per A un’interruzione iniettata prima di `replace` lascia leggibile la 1 anche con temporaneo pronto. Il recupero ignora anche un temporaneo troncato.
+- **Ripetizione del comando.** I 1.064 prefissi incompleti del journal vengono ignorati. Una base incoerente o un record intero corrotto danno errore. Con entrambe le strategie il comando valido pendente ripristina la 2 una volta sola. Dopo la pubblicazione, con o senza journal residuo, restano due tratti.
+- **Export da B con 1 MiB.** Su archivio vuoto si copiano solo audio corrente e tratti, ricreando il manifesto con il testo attuale. Sette marcatori presenti nella storia privata rappresentano frase, tratto, bordo ritagliato, fonte, trascrizione, porzione audio e registrazione rimossi. Nessuno compare nei byte dell’intera copia senza compressione. La copia si riapre e il sorgente resta identico byte per byte. Dimensione 1.161.109 byte, picco 2.636.955, tempo 19,613 ms.
+- **Compattazione privata dello stesso B.** La riscrittura conserva i sette marcatori e tutti i dati correnti. Il file scende da 1.475.846 a 1.161.356 byte, recuperando 314.490 byte. Picco 2.637.202 byte, tempo 14,480 ms. Compattazione ed export sono stati misurati solo con 1 MiB.
+
+## Decisione suggerita e limiti
+
+Proseguire con segmenti immutabili **dentro un unico PN**, journal temporaneo e pubblicazione verificata prima di indicare «Salvato». I byte letti e scritti da B per i checkpoint restano uguali passando da 1 MiB a 1 GiB, ma l’indice completo per tratto cresce con la nota. Senza audio B finisce a 3,64 volte la dimensione di A. Raggruppare tratti e misurare indici per blocchi e compattazione fuori dal percorso della penna, con spazio sufficiente e lettori ancora attivi. Tenere separata la generazione della copia corrente.
+
+Prima di scegliere il contenitore servono lettori indipendenti, inclusi quelli sequenziali che potrebbero incontrare vecchi manifesti, e un recupero a memoria limitata su archivi grandi con indici danneggiati, falsi finali ZIP e soglie ZIP64 reali. Qui il ripiego su un prefisso integro dimostra solo il recupero dei casi sintetici. Una corruzione di una generazione già confermata va segnalata. Restano da provare interruzioni fisiche, spazio esaurito, concorrenza, code e durabilità su Android. I marcatori verificano la separazione della storia, senza esercitare ritagli, tagli audio, PDF, risorse mancanti o raccolte reali. **T10 e T24 restano parziali.**
+
+## Verifica successiva sullo store Kotlin
+
+Il 12 dicembre ho ripetuto la prova con [NotebookStore](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookStore.kt) sulla VM Linux in un processo JUnit isolato con heap massimo 192 MiB. Il [caso ripetibile](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LargeStoreTest.kt) usa nella suite ordinaria un campione ridotto. Per l'esercizio grande impostare `PAMPA_QUADERNO_STRESS=1` nel processo preparato tramite gradle-slots e selezionare `:core:testDebugUnitTest --tests dev.pampa.pampanotes.core.quaderno.storage.LargeStoreTest`. Servono oltre 2 GiB liberi per l'originale e la prima copia. La memoria della normale suite Gradle può differire da quella dell'esecuzione isolata.
+
+La nota ha una risorsa sintetica di 1 GiB di byte pseudocasuali, trattata come audio per la persistenza e mai inviata a un decodificatore. Si parte con 5.500 tratti da 100 punti. Si elimina la sorgente esterna e si aggiungono 100 tratti da 100 punti, ciascuno seguito da una pubblicazione. Si apre un nuovo store e si confrontano tutte le proprietà della nota, poi si rilegge l'intera risorsa controllando lunghezza, CRC e SHA-256.
+
+| Osservazione | Risultato di una corsa |
+|---|---:|
+| Lunghezza iniziale del PN | 1.076.306.958 byte |
+| Aumento della lunghezza dopo 100 operazioni | 2.932.810 byte |
+| Intervallo delle 100 pubblicazioni | 3.390 ms |
+| Mediana di una pubblicazione | 28,8 ms |
+| 95° valore ordinato | 79,2 ms |
+| Riapertura della nota prima di leggere la risorsa | 202,4 ms |
+
+Il secondo valore rappresenta la crescita netta del file. Esclude temporanei, sincronizzazioni e scritture fisiche del filesystem. Il tempo misura la persistenza su VM, separata dalla resa del tratto. L'esperimento dimostra il riuso della risorsa in questo caso. Restano da misurare la durata sul tablet, la riscrittura oltre le soglie e il comportamento durante una perdita di alimentazione.
+
+Il prototipo Python ora rifiuta anche un record integro lungo un byte in più e due comandi diversi con identica sequenza. Sono stati rieseguiti i 1.467 prefissi incompleti della seconda generazione e i 1.064 tagli del registro sintetico.
+
+## Ripetizione con registro di pubblicazione e blocchi ricontrollati
+
+Il 12 dicembre è stato ripetuto [LargeStoreTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LargeStoreTest.kt) in un processo JUnit dedicato con heap di 192 MiB e `PAMPA_QUADERNO_STRESS=1`. Il documento partiva da 5.500 tratti di 100 punti e da 1 GiB di byte pseudocasuali usati come risorsa audio. Il test elimina la risorsa esterna dopo il primo salvataggio, aggiunge altri 100 tratti, riapre il documento e ricontrolla l’intera risorsa per impronta.
+
+| Misura nella singola esecuzione | Valore |
+|---|---:|
+| Lunghezza iniziale | 1.076.306.958 byte |
+| Crescita netta del PN | 2.932.933 byte |
+| Byte letti dal processo nelle 100 modifiche | 231.389.684 |
+| Byte scritti dal processo nelle 100 modifiche | 5.916.166 |
+| Mediana inferiore e 95° valore ordinato delle pubblicazioni | 50,8 e 61,2 ms |
+| Tempo cumulativo per 100 pubblicazioni | 5.201 ms |
+| Riapertura, prima della lettura della risorsa | 143 ms |
+
+I contatori `rchar` e `wchar` di `/proc/self/io` racchiudono il ciclo delle 100 modifiche e comprendono le altre letture e scritture della JVM. La cache del sistema operativo può soddisfare una lettura. Il contatore delle scritture comprende anche la preparazione temporanea del nuovo indice. La crescita del PN da sola sottostima quindi il lavoro. Il costo di lettura comprende ora il controllo dei blocchi di grafia e testo conservati. Una nota con molti più tratti richiederà ancora misure specifiche.
+
+[PreparedSaveTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/PreparedSaveTest.kt) ricrea in cartelle distinte gli stati prima del registro, dopo la preparazione e dopo l’installazione. Prova anche la chiusura del processo simulata durante una ripresa, un indice finale troncato, una generazione divergente e un registro alterato. Sono simulazioni sui file. Restano da verificare il comportamento del filesystem sotto perdita di alimentazione e gli eventi ancora in memoria prima che il registro sia durevole.
+
+Una ripetizione sul modello di `78bfce0`, con blocco vocale separato e lo stesso heap da 192 MiB, è partita da 1.076.307.273 byte. I 100 salvataggi hanno aggiunto 2.929.786 byte al PN. La JVM ha contato 231.500.846 byte letti e 5.909.872 scritti. Il ciclo è durato 4.996 ms, con mediana inferiore di 48,1 ms, 95° valore di 62,7 ms e riapertura in 137,1 ms. Il test ha poi ricontrollato l'intero GiB. La variabilità del carico della VM impedisce di attribuire le differenze di tempo a una singola modifica.
+
+Nella suite completa su `a084092` con heap di 512 MiB la lunghezza iniziale era 1.076.307.269 byte. I 100 salvataggi hanno aggiunto 2.929.515 byte. Il processo ha letto 231.420.609 byte e scritto 5.909.330 byte durante le modifiche. Il ciclo è durato 6.051 ms, con mediana inferiore di 56,0 ms e 95° valore di 85,5 ms. Riapertura in 119,5 ms e verifica integrale della risorsa riuscita.

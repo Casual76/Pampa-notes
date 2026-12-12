@@ -85,3 +85,36 @@ Per ciascun Sxx compilare separatamente: (A) integrità della lettura e conteggi
 ## Cosa ancora serve, non adesso
 
 Per un confronto significativo basterebbero inizialmente una vista Samsung dei cinque ritagli S18, un PDF esportato da S07 e una vista della coda di S02/S21. Poi piccole note di prova non personali: penna sopra PDF ruotato, testo e penna insieme durante due registrazioni con pausa, sole 1–3 sottolineature, nastro chiuso/aperto, oggetti ruotati e ritaglio libero, testo in casella con elenchi e stili, nota senza titolo, contenuto incollato e foto con orientamento. Per i tempi meglio una prova di dieci eventi marcati che un'altra lezione intera. Non occorre caricare adesso altri dati per approvare il piano.
+
+## Risultato della prima conversione locale del 12 dicembre
+
+La [prova di lettura](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/samsung/SdocxSamplesTest.kt) e la [prova di conversione](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/conversion/SamsungImportSamplesTest.kt) sono distinte. La seconda salva una nota privata, elimina la cartella di preparazione, la riapre in un nuovo store e verifica gli allegati. Per ripeterla usare una cartella privata con i 21 file autorizzati, indicata da `PAMPA_SDOCX_SAMPLES`, e un eventuale filtro `PAMPA_SDOCX_SAMPLE_GLOB`. Le prove restano disattivate quando la cartella manca. Le build autorizzate con campioni evitano il riuso dei risultati del test dalla cache.
+
+| Elemento | Osservazione | Prova ancora necessaria |
+|---|---|---|
+| Archivi | 21 letti, convertiti e riaperti | Confronto della resa nelle due applicazioni |
+| Superfici | 71, incluse due code senza sfondo | Verificare che le code siano visibili anche in Samsung Notes |
+| Inchiostro | 33.645 tratti modificabili, 4.307.218 campioni, 10 punti singoli | 7.425 pressioni ricondotte al limite del modello. Verificare pennelli, spessore e ordine di sovrapposizione |
+| Immagini | 70 posizionate su 75 occorrenze, inclusi due ritagli rettangolari diretti | Mancano due oggetti di pagina e tre nel testo di S18. Nessuna sostituzione con fotografie intere |
+| PDF | 50 riferimenti a sfondi | Confermare la resa di ciascuna pagina, annotazioni e rotazioni |
+| Registrazione | Una parte M4A. Il controllo della struttura legge 2.233.607.770 µs e 104.702 campioni AAC del contenitore | Ascolto e calibrazione S01. Conservati nella fonte privata 423 intervalli candidati, senza attribuzione automatica al testo |
+
+I 21 file hanno una coda di 148 byte uguale al membro `end_tag.bin`. Il controllo preliminare mantiene i limiti sulla directory ZIP e ammette questa coda soltanto dopo aver confrontato i byte e riconosciuto `note.note`. Per i due ritagli diretti si verificano anche le dimensioni in pixel e la coerenza con il rettangolo proiettato. La [descrizione pubblica dei pacchetti SPI](https://github.com/Downhillghost/Dietrich/blob/main/sdocx_specification/spi_format_specification.md) aiuta a distinguere i metadati dai pixel. S18 richiede ancora un confronto con la resa effettiva.
+
+**T07 resta aperto.** Il resoconto di conversione mantiene un avviso anche alla riapertura. Il conteggio delle immagini posizionate non misura la fedeltà delle maschere, della composizione del testo o della resa visiva.
+
+### Verifica geometrica aggiuntiva di S18
+
+Il controllo locale del 12 dicembre sui soli metadati ha confrontato i cinque rettangoli candidati con la posizione dichiarata sul foglio. Tutti puntano a sorgenti JPEG di 2.133 × 1.600 pixel. I rapporti fra i lati dei rettangoli differiscono da quelli dei rispettivi oggetti di meno dello 0,14%. Questo riscontro da solo non determina la trasformazione da usare. In particolare, per il terzo oggetto nel testo il rettangolo proiettato dai dati dell'originale è circa 1.160 unità più in alto della posizione dichiarata. I due oggetti liberi e i tre nel testo usano combinazioni di proprietà diverse dai due ritagli diretti già supportati.
+
+Nessuna miniatura di pagina separata utilizzabile come riferimento è risultata fra i membri degli archivi. La [specifica esplorativa di Dietrich](https://github.com/Downhillghost/Dietrich/blob/main/sdocx_specification/spi_format_specification.md) descrive i pacchetti SPI. Non basta per verificare la maschera delle cinque immagini di famiglia 8. Resta opportuno confrontare le cinque zone con Samsung, anche per accertare dove finisce la terza figura rispetto al testo. Fino a quel momento l'import mantiene l'avviso e la fonte privata.
+
+### Prova del lotto in memoria limitata
+
+Il 12 dicembre sono state eseguite in un processo JUnit con heap di 128 MiB la lettura strutturale, la conversione con riapertura di ogni singolo file e la [verifica del gruppo completo](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/conversion/SamsungImportSamplesTest.kt). La raccolta di prova risultava vuota mentre le copie venivano preparate. Dopo una sola conferma la riapertura ha ritrovato 21 note, 71 superfici e 4.307.218 campioni. Le directory di lavoro temporanee sono state eliminate. La prova non include il selettore di Android, i costi della GPU o il confronto di fedeltà visiva.
+
+### Reimportazione dello stesso archivio
+
+L'[importazione privata](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookStore.kt) confronta l'impronta dell'originale Samsung con le fonti delle conversioni già presenti, compreso il cestino. In caso di corrispondenza ricontrolla i byte della fonte. Un lotto scarta le ripetizioni durante il riepilogo. La verifica riparte anche prima della pubblicazione, per intercettare un import concorrente. Un conflitto tardivo sospende l'intero gruppo prima di pubblicare note o ordinare trascrizioni.
+
+Un archivio che non si riesce a confrontare per errore di lettura richiede una decisione sulla copia singola. La presenza di un PN ripulito, senza la fonte Samsung, lascia possibile l'importazione vera. [I test sintetici](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/OriginalImportTest.kt) distinguono corrispondenza esatta, modifiche del titolo, duplicazione deliberata, cestino e origine illeggibile. Per una nuova esportazione Samsung con byte diversi resta da dimostrare l'identità comune e confrontare le modifiche locali.

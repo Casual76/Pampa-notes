@@ -2,7 +2,7 @@
 
 [Piano](../../PIANO-QUADERNO.md) · [Registro dei campioni](CAMPIONI.md) · [Stato](STATO.md)
 
-Tutti i controlli sotto sono **da eseguire dopo l'approvazione**. Non sono risultati dell'app attuale. Le soglie di prestazione sono obiettivi iniziali da misurare e discutere, non promesse. Nessuna finestra dispositivo è implicita nel piano.
+Le righe descrivono i criteri completi di accettazione. La [prova locale](VERIFICA-LOCALE.md) e il [registro](STATO.md) indicano le parti già eseguite sulla variante di sviluppo. Le soglie di prestazione sono obiettivi iniziali da misurare e discutere. Il collaudo fisico richiede una finestra autorizzata.
 
 ## Dimostrazione che vale più di dieci schermate
 
@@ -59,3 +59,35 @@ Esportare in chiaro come PDF e Word dalla vista scura. Trasferire il `.pn` di «
 3. Nuovo revisore indipendente su Codex GPT‑6.3 Astra per ogni lotto sostanziale secondo l'indicazione dell'11/12; contestare assunzioni e perdite, non limitarsi alla build. Se non disponibile, pausa. Per Gradle usare esclusivamente la coda condivisa e le regole della VM; non avviare build in parallelo alla release senza coordinamento.
 4. Per il tablet serve una nuova autorizzazione, prenotazione, controlli prima e dopo, copia di prova isolata, nessuna modifica alle app personali. La compatibilità della firma di prova con Account e PampAI va preparata esplicitamente.
 5. Nel [registro](STATO.md) segnare versione, esito riproducibile, cosa non è stato provato, problemi, decisione e modo di annullare il cambiamento. Un difetto di integrità, riservatezza o perdita silenziosa blocca il lotto indipendentemente dal numero di test verdi.
+
+## Risultati parziali della prima integrazione
+
+Il registro si riferisce ai controlli locali del 12 dicembre. Le righe valgono per la variante Quaderno. Il collaudo della release segue un percorso separato. Per le misure e le condizioni di ripetizione si rimanda a [Stato](STATO.md), [PN](PROVA-PN.md), [campioni](CAMPIONI.md) e [prova offline](VERIFICA-LOCALE.md).
+
+| Prova | Riscontro ottenuto | Prima verifica ancora necessaria |
+|---|---|---|
+| T01 | Trasformazioni comuni, inserimento sopra la grafia, ancoraggio del testo e PDF sintetici | Stessa revisione confrontata su due schermi fisici e in stampa |
+| T02 | Trenta cicli di eventi sintetici su Android, inclusi rilascio, spostamento e gomma | Consegna degli eventi S Pen e interazione con Air Command |
+| T03 | Stesso spessore logico a 1× e 3×, penne, forma, gomma, dita, laser e lazo | Sensori, palmo e latenza della punta su hardware |
+| T04 | Cronologia fra strumenti, taglio, incolla, foto e trasformazione di gruppo. Ripresa dopo errore di scrittura | Lunga sessione mista e modifiche ricevute durante la scrittura |
+| T05 | Scorciatoie, composizione, stili, selezioni, cambi di pagina e controllo dei comandi tardivi. [Ritorno alla penna](STATO.md#cambio-di-strumento-dopo-la-digitazione) riprovato sugli emulatori dopo la correzione | Tastiera fisica e IME Samsung, anche al cambio finestra |
+| T06 | Ritagli distinti, confini a pixel interi, rotazione di gruppo e preservazione delle sole pagine PDF usate | Riferimenti visivi Samsung e PDF con rotazioni o protezione |
+| T07 | 21 letture e riaperture, conservazione della fonte privata e riconoscimento del file identico | Cinque occorrenze S18, calibrazione S01, confronto di resa e aggiornamento di una fonte modificata |
+| T08 | Un'ora sintetica campionata, con pausa, eventi all'inizio, a metà e alla fine. Salto, Segui e velocità in test separati | Misura acustica e deriva del lettore su una lezione reale |
+| T09 | Importazioni PN v1 e ZIP su copie, scrittura PN v2, ricerca e riapertura senza indice esterno | Migrazione completa del database, degli allegati e dei backup della release |
+| T10 | Interruzioni simulate di preparazione, riscrittura, compattazione, ricezione, gruppo e ripristino | Arresto del processo reale a ogni confine, spazio esaurito e perdita di alimentazione |
+| T11 | Fusione a tre vie su base nota con revisioni divergenti, conflitti, voce e media in attesa | Sincronizzazione reale con arrivi fuori ordine e cursori scaduti |
+| T12 | Trasferimento interrotto tra due biblioteche sull'emulatore, seconda via e ripresa del solo blocco finale | Due Android senza PC, vie LAN e Tailscale effettive e sospensione in background |
+| T13 | Flusso logico cifrato senza byte multimediali, chiave errata e revoca. APK senza permesso Internet | Verifica del servizio Notes e delle autorizzazioni reali |
+| T14 | Colori nei due temi, PDF in chiaro, figure ritagliate, lettura e risalvataggio DOCX con python-docx e LibreOffice | Word di Microsoft, stampa fisica, leggibilità per i casi densi e avvio a freddo PDF |
+| T15 | Anteprime a richiesta di testo e zone grafiche, filtro per lazo, perdita di accesso e limite di contesto | Verifica delle richieste effettive con il ponte PampAI |
+| T16 | Varianti Compose strette, RTL, caratteri al 200%, tastiera, pannello in orizzontale e foglio dal basso | TalkBack reale, uso mancino e riduzione del movimento sull'intero percorso |
+| T17 | [Sette riaperture](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/library/OfflineWeekTest.kt) con materie, carta, copertina, testo e penna senza servizi | Uso continuativo e prove di visibilità delle cartelle protette |
+| T18 | Consegna dei tre formati in Download su Android 8, PN modificato su Android 11 senza alterare il file ricevuto, PDF con testo selezionabile e DOCX riletto con LibreOffice. Ordinamento, raccolta PN e PDF unito in prove separate | Microsoft Word e gestione dei conflitti presso provider di terze parti |
+| T19 | Prove locali di prenotazione e recupero dei lavori. La variante resta separata dai dati della release | Migrazione interrotta con le code v1 realmente predisposte su copie |
+| T20 | Recupero da una sola copia simulata con chiave disponibile sul PC e nessuna biblioteca Android precedente | Accesso Account e consegna delle chiavi dal solo companion |
+| T21 | Percorsi incerti esclusi da Aria e dal backup. Sezione protetta distinta e pubblicazione sospesa al cambio di classificazione | Politica di blocco lungo l'intero percorso Android, incluse miniature e passaggi tra account |
+| T22 | Scelta di testo, porzioni e revisione verificabili localmente | Chat a più turni con due zone aggiornate e strumento vocale reale |
+| T23 | Ordini sintetici e attese, ricarica, preferenza PC e ripresa | Companion e PampAI, comportamento delle notifiche e vincoli del sistema |
+| T24 | Pulizia di PNG, PDF, PCM e AAC, assenza di fonti e storia, rifiuto di audio mancante o da verificare | Altri formati, tagli audio reali e controllo della copia ricevuta su installazione pulita |
+| T25 | Registro per utente e dispositivo, consenso di lotto e singolo PN, arresti, risposta tardiva, versioni corrette e nuova elaborazione PC | Riconoscimento effettivo sul PC della stessa richiesta da due dispositivi |

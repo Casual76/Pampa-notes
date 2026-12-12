@@ -1,0 +1,82 @@
+# Quaderno · prova della variante offline
+
+[Stato](STATO.md) · [Piano di collaudo](PROVE.md) · [Formato dei documenti](PN-V2.md)
+
+La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di sviluppo si chiama **Pampa Notes · Quaderno** e ha identificatore `dev.pampa.pampanotes.quaderno`. Può convivere con Notes. Ha una propria biblioteca, non adotta il database di Notes e non richiede un account. La variante non dichiara il permesso Internet. Il dispositivo può comunque offrire destinazioni esterne attraverso il selettore di file e il servizio di stampa, quando vengono scelti esplicitamente.
+
+## Cosa provare per primo
+
+1. Crea una cartella, entra, scegli la carta e crea una nota. Il foglio normale cresce in verticale. La modalità a pagine è separata. Il percorso sopra le note permette di risalire.
+2. Scrivi un titolo. Dalla barra inferiore scegli la tastiera per scrivere dal margine. Inserisci un elenco, seleziona alcune parole e cambia stile. Usa Ctrl/Cmd+C, X e V per copiare, tagliare e incollare. Con Maiusc+V insieme a Ctrl o Cmd il testo adotta lo stile di destinazione. Prova **Trova nel testo** e le scorciatoie Ctrl/Cmd+F, Z, Maiusc+Z e Y. Tocca **Torna alla penna** mentre la tastiera suggerisce ancora l'ultima parola. Controlla che il foglio recuperi lo spazio occupato dalla tastiera e che, riaprendola, si possa continuare a scrivere nello stesso punto.
+3. Scegli la stilografica. Su uno schermo privo di stilo attiva **Disegna col dito** nelle impostazioni dello strumento. Con le impostazioni iniziali il dito sposta il foglio e il pizzico cambia lo zoom. La barra consente di aprire la ruota anche senza tasto laterale.
+4. Su un dispositivo compatibile, premi il tasto della penna e rilascialo sopra la carta per aprire o spostare la ruota. Se la punta tocca il foglio prima del rilascio, il gesto usa la gomma. Prova il filtro per il solo evidenziatore e il lazo. Tieni ferma la punta alla fine di una figura semplice.
+5. Seleziona **Opzioni della nota → Incolla immagine**. La foto resta fissa al centro della zona visibile. Trascinando un'immagine compatibile puoi indicare un'altra posizione. Tieni premuta la foto, ritagliala e disegna una freccia accanto. Seleziona entrambe col lazo, scegli **Ruota e ridimensiona** e conferma. Un solo Annulla riporta entrambi gli elementi alla posizione precedente. Aggiungi testo sopra la figura e controlla che la grafia rimanga ferma.
+6. Passa alla vista scura e torna alla chiara. Controlla che il testo e l'inchiostro neri e bianchi cambino solo sullo schermo. Le foto e i PDF di fondo conservano la resa normale. Apri **Stampa** e verifica l'anteprima in chiaro.
+7. Torna nella biblioteca. Cambia la copertina, cerca una parola del corpo, chiudi l'app e riapri la stessa nota. La copertina non deve diventare una pagina.
+8. Seleziona più note e usa **Altro → Salva come**. Di serie si crea un file per nota. Per PDF e PN prova anche **Unisci** e modifica l'ordine. In un PN unito i documenti rimangono distinti. Riapri la copia. In Word verifica che una parola si possa ancora correggere.
+
+## Impostazioni provvisorie
+
+La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto intero. Il lazo libero include anche gli elementi che attraversano il bordo. Queste opzioni si possono cambiare. Il PDF importato diventa una nota a pagine e la foto incollata resta al centro della zona visibile, indipendente dal testo. Il riascolto parte dall'inizio del passaggio collegato, senza anticipo. Le [scelte ancora aperte](DECISIONI.md#scelte-di-prodotto-ancora-aperte) restano modificabili dopo la prova.
+
+## Importazione
+
+Con più file il selettore prepara un gruppo temporaneo. Il riepilogo distingue numero di file, numero di note, conversioni da controllare e file esclusi. La conferma rende disponibili insieme le copie approvate. Annulla scarta il gruppo temporaneo. Una nota già esistente non viene sostituita. Un PN o un'immagine singoli possono essere aperti direttamente come copia. Le conversioni Samsung e dei formati precedenti richiedono una verifica.
+
+Se selezioni di nuovo esattamente lo stesso file Samsung, controlla anche il cestino. La nota già importata rimane com'è, comprese le modifiche locali. Per ottenerne una seconda usa **Duplica**. Se una parte della biblioteca è illeggibile e la verifica non è possibile, il file si può selezionare singolarmente e confermare con **Crea comunque una copia**. Due esportazioni Samsung diverse della stessa nota si trattano per ora come due file distinti.
+
+Per una verifica reale della fedeltà Samsung servono i [riferimenti mancanti](CAMPIONI.md). In particolare, non affidarsi alla conversione di S18 come unica copia delle cinque figure. Il PN di «Salva come» elimina la fonte Samsung privata. L'app non ricostruisce da una copia ripulita le parti che non sono state esportate.
+
+### Verificare che un PN sia una copia autonoma
+
+1. In una biblioteca di prova crea «Ottica» e scrivi «Luce e onde». Con **Salva come** scegli File Pampa Notes e salvalo in Download. Chiudi la nota.
+2. Trasferisci il solo file esportato nella cartella Download di un'altra installazione di prova. Per questa verifica i due archivi privati dell'app rimangono separati.
+3. Nella seconda biblioteca scegli **Altro → Importa**, apri il PN e aggiungi « e lenti». Torna alla cartella, riapri la nota e controlla che mostri «Luce e onde e lenti».
+4. Verifica che il file ricevuto conservi il testo di partenza e che le altre note siano rimaste al loro posto. Il [riscontro del 12 dicembre](STATO.md#registro-sintetico) include anche il controllo dell'impronta.
+
+Durante la prova sull'emulatore Android 11, la copia esterna fatta dal banco di prova era già visibile nel selettore mentre il sistema la considerava ancora in scrittura. La scansione del solo file di prova ha registrato la dimensione corretta e concluso l'operazione. Questa fase riguarda la preparazione del test. L'app legge il file scelto tramite il selettore Android.
+
+## Lezioni
+
+L'icona microfono apre le registrazioni. L'accesso al microfono è richiesto solo per iniziarne una. Durante una cattura alterna parole, penna, pausa e segnalibro. Al termine apri una parte, tocca un passaggio collegato e prova **Segui** e il cambio di velocità. I riferimenti sono ai tempi della parte originale.
+
+Per aggiungere una registrazione esterna puoi scegliere un WAV PCM o un M4A AAC-LC a traccia singola. Si crea una nota con la voce e un foglio libero. In un PN con durata o formato non verificabili si possono conservare gli appunti e i file in privato. Una parte segnalata impedisce la consegna in PN finché rimane nella nota. Il PDF e Word non richiedono quella traccia.
+
+La macchina di prova usa dati sintetici. Nessuna registrazione personale è stata ascoltata o inviata. La variante anonima non ha un PC associato o un motore di trascrizione autorizzato. L'interruttore per il lotto e il comando «Trascrivi tutto» sono condizionati alla disponibilità di una configurazione. Il registro e i comandi sono esercitati con configurazioni di prova, senza lanciare modelli reali.
+
+## Come ripetere i controlli in sviluppo
+
+- Su questa VM le build passano per `gradle-slots`. Per la variante usare `:app:assembleQuaderno`. Per l'APK dei test aggiungere `-PquadernoInstrumented=true :app:assembleQuadernoAndroidTest`. Il parametro cambia il bersaglio dei test nella sola invocazione.
+- Le suite JVM sono `:core:testDebugUnitTest` e `:app:testDebugUnitTest`. Le classi della nuova app hanno prefisso `dev.pampa.pampanotes.quaderno` e quelle del modello `dev.pampa.pampanotes.core.quaderno`.
+- Limitare il runner Android della variante al package `dev.pampa.pampanotes.quaderno`. Il percorso verificato usa due emulatori privati AOSP, Android 8.0 (API 26) e Android 11 (API 30), con contenuti sintetici. Le prove con eventi di stilo simulati non attestano gli eventi prodotti dal tasto fisico o i tempi di uno schermo a 120 Hz.
+- Gli archivi privati richiedono un ambiente di verifica autorizzato e le variabili `PAMPA_SDOCX_SAMPLES` e facoltativamente `PAMPA_SDOCX_SAMPLE_GLOB`. Non inserire nella CI dati o percorsi personali. Senza questi parametri le prove private vengono saltate.
+- Le misure pesanti sui file sintetici sono attivate con `PAMPA_QUADERNO_STRESS=1`. Comprendono un'ora di campioni audio, un allegato da 1 GiB e un lotto con 300 MiB di trascrizioni. I [risultati sul PN](PROVA-PN.md) distinguono crescita del file e I/O della JVM.
+- L'interoperabilità del relay storico è un controllo separato e facoltativo di Notes. Usa solo il server locale di prova già presente nel repository. Non rappresenta il canale media di Quaderno.
+
+## Ripristino
+
+Per tornare a usare Notes basta aprire l'app della release. Nessuna migrazione o importazione è automatica. Prima di rimuovere la variante di prova, tenere presente che la disinstallazione cancella la sua biblioteca privata. «Salva come» permette di recuperare soltanto la versione corrente. La cronologia privata e gli originali esclusi richiedono una vera copia interna di backup. L'[esperimento di recupero](SYNC.md#8-recupero-da-una-sola-copia-simulata) usa archivi sintetici e non attiva alcun backup della variante sul PC. Usa copie per le prove.
+
+## Aria nella prova offline
+
+L'icona di Aria apre il pannello al margine su una finestra orizzontale larga almeno 840 dp, oppure un foglio dal basso regolabile. Dalla biblioteca si può cercare per titolo, tag e parole digitate e aprire il risultato. Dalla selezione di una o più note si può esaminare il contesto proposto.
+
+Le schede «Riassunto» e «Grammatica» mostrano l'anteprima locale del testo digitato. «Domanda» indica le zone visive pertinenti e consente di escluderle. Una selezione di testo restringe gli estratti. Il lazo circoscrive le figure ai soli oggetti selezionati. Le trascrizioni non partecipano alla ricerca o all'anteprima di Aria. Una volta chiuso il pannello si torna alla nota, senza aver inviato il contenuto o applicato modifiche.
+
+## Distinguere gli APK prima del collaudo
+
+Lo [strumento locale di verifica](../../tools/quaderno/check_offline_apk.py) usa gli Android SDK Build Tools. Legge il manifesto compilato, controlla il profilo offline, la firma e l'allineamento ZIP, poi restituisce SHA-256. La firma dimostra l'integrità dell'APK firmato. Per distinguere l'artefatto preciso confrontare l'impronta con quella della build attesa. Lo strumento non usa ADB.
+
+```sh
+python3 -I tools/quaderno/check_offline_apk.py app/build/outputs/apk/quaderno/app-quaderno.apk
+python3 -I engine/tools/allineamento-16kb.py app/build/outputs/apk/quaderno/app-quaderno.apk
+```
+
+Per una cartella diversa da quella definita da `ANDROID_HOME` si può passare `--build-tools` seguito dal percorso della versione installata. Il controllo si riferisce alla variante offline attuale. Se verrà aggiunto un canale di rete, le aspettative sui permessi andranno riviste insieme al protocollo.
+
+Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `a39de1e`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
+
+| File | SHA-256 |
+|---|---|
+| `app-quaderno.apk` | `e79881137fa527546fc07f73a7a9efa5e30f7a0dc77e46f686c1e25f77815c05` |
+| `app-quaderno-androidTest.apk` | `9b3f8abf92c29485a8cdebcbab412dd21c6975411a33020d88a747a50ec583ad` |

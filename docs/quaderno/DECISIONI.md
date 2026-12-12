@@ -2,13 +2,13 @@
 
 [Piano](../../PIANO-QUADERNO.md) · [Stato](STATO.md)
 
-**Registro dell'11 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno.
+**Registro delle scelte dell'11 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno. Il [registro di lavoro](STATO.md) documenta anche le scelte provvisorie della variante di prova.
 
 ## Decisioni di Alessio
 
 | ID | Vincolo da rispettare | Dove si verifica |
 |---|---| --- |
-| D01 | Nuovo progetto nello stesso prodotto, su worktree separato. Per ora piano e domande. Nessun allargamento automatico della grande release. | Q0; controllo ramo a ogni lotto |
+| D01 | Nuovo progetto nello stesso prodotto, su worktree separato. Inizialmente solo piano e domande. Dopo Q1a Alessio ha autorizzato l'avvio dell'integrazione con subagenti. La grande release rimane separata. | Q0 e Q1a · controllo del ramo a ogni lotto |
 | D02 | Cambia il centro del prodotto: prendere e ritrovare **note**. Audio, trascrizioni e Aria sono comodi da raggiungere, ma non occupano la schermata quando non servono. | Q1a, Q3, Q10 · T15–T17 |
 | D03 | Foglio verticale continuo a larghezza fissa come predefinito; pagine separate per PDF e quando scelte. | Q3, Q5 · T01, T06, T17 |
 | D04 | La penna è fissata al foglio. Il testo le passa sopra. L'inchiostro si sposta con Seleziona, mai perché cambia un paragrafo. | Q3–Q5 · T01, T04 |
