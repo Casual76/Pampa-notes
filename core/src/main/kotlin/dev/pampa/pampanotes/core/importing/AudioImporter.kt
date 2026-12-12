@@ -66,12 +66,15 @@ class AudioImporter @Inject constructor(
 
   /** Una lettura sola per durata e data: aprire il file due volte su un'ora di audio si sente. */
   fun probe(file: File): Probe = runCatching {
-    MediaMetadataRetriever().use { retriever ->
+    val retriever = MediaMetadataRetriever()
+    try {
       retriever.setDataSource(file.absolutePath)
       Probe(
         durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
         metadataDate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE),
       )
+    } finally {
+      retriever.release()
     }
   }.getOrDefault(Probe(0L, null))
 

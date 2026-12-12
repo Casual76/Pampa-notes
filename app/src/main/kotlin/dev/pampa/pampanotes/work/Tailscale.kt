@@ -1,9 +1,12 @@
 package dev.pampa.pampanotes.work
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -56,7 +59,9 @@ object Tailscale {
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
   @Suppress("DEPRECATION") // allNetworks: l'alternativa e' un callback, e qui serve una risposta adesso.
+  @SuppressLint("MissingPermission") // La variante offline lo omette. Il controllo precede anche getSystemService.
   fun isUp(context: Context): Boolean {
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return false
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
     return runCatching {
       manager.allNetworks.any { network ->
@@ -67,7 +72,12 @@ object Tailscale {
   }
 
   /** Un segnale a ogni rete che arriva, se ne va o cambia indirizzi: Tailscale acceso o spento, il Wi-Fi di casa. */
+  @SuppressLint("MissingPermission") // Senza ACCESS_NETWORK_STATE il flusso termina prima di registrare il callback.
   fun changes(context: Context): Flow<Unit> = callbackFlow {
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
+      close()
+      return@callbackFlow
+    }
     val manager = context.getSystemService(ConnectivityManager::class.java)
     if (manager == null) {
       awaitClose {}

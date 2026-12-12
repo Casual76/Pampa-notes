@@ -18,7 +18,7 @@ class PlainTextExtractor @Inject constructor() : TextExtractor {
   override suspend fun extract(file: File, displayName: String): ExtractedText = withContext(Dispatchers.IO) {
     val bytes = file.readBytes()
     val charset = detectCharset(bytes)
-    val text = String(bytes, charset).removePrefix("﻿")
+    val text = String(bytes, charset).removePrefix("\uFEFF")
     ExtractedText(text = normalizeNewlines(text))
   }
 
