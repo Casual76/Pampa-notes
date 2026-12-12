@@ -491,6 +491,62 @@ class NotebookStore internal constructor(
       }
     }
 
+  /**
+   * D52 · Toglie per sempre una nota che sta già nel cestino, con i suoi allegati: lo spazio torna libero. Una nota
+   * fuori dal cestino, cambiata dopo [revision], con una registrazione aperta o fuori da [allowed] non si tocca.
+   * Una nota che non c'è più è già tolta.
+   */
+  fun purge(id: String, revision: Long, allowed: (NoteInfo) -> Boolean = { true }) =
+    DocumentLocks.hold(directory, listOf(id)) {
+      synchronized(monitor) {
+        val transcriptionReady = resumePublications()
+        val target = source(id)
+        if (!target.exists()) return@synchronized
+        var recording = false
+        val (info, actual) = ZipFile(target).use { zip ->
+          if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
+            throw IOException("Unconfirmed transcription order")
+          }
+          NotebookArchive.privateIndex(zip) { recording = true }
+        }
+        if (info.id != id || actual != revision) throw StaleRevision()
+        require(info.trashedAt != null && !recording) { "Only an idle note in the trash can be purged" }
+        if (!allowed(info)) throw SecurityException("Note unavailable")
+        DocumentLocks.changing(directory, id)
+        Files.delete(target.toPath())
+        syncDirectory()
+      }
+    }
+
+  /**
+   * D51 · Fra [ids], le note con registrazioni e niente di scritto: la sezione Registrazioni. Una nota illeggibile,
+   * nel cestino o fuori da [allowed] non c'è.
+   */
+  fun recordingsOnly(
+    ids: Collection<String>,
+    allowed: (NoteInfo) -> Boolean = { true },
+    checkCancelled: () -> Unit = {},
+  ): Set<String> = buildSet {
+    for (id in ids.distinct()) {
+      checkCancelled()
+      if (!NotebookDocument.validId(id)) continue
+      try {
+        synchronized(monitor) {
+          val file = source(id)
+          if (!file.exists()) return@synchronized
+          ZipFile(file).use { zip ->
+            var audio = false
+            val (info, _) = NotebookArchive.privateIndex(zip, { _, ms -> audio = ms > 0 })
+            if (info.id == id && audio && allowed(info) && NotebookArchive.nothingWritten(zip)) add(id)
+          }
+        }
+      } catch (_: IOException) {
+      } catch (_: IllegalArgumentException) {
+      } catch (_: IllegalStateException) {
+      }
+    }
+  }
+
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
     DocumentLocks.hold(directory, listOf(document.info.id)) {
       saveLocked(document, assets)

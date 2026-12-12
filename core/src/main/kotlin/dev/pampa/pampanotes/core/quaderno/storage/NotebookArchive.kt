@@ -32,6 +32,7 @@ object NotebookArchive {
   private const val VERSION = 2
   internal const val MAX_NOTES = 1000
   internal const val MAX_METADATA = 16 * 1024 * 1024
+  private const val WRITTEN_PROBE_BYTES = 64L * 1024
   private val json = Json { encodeDefaults = true }
   private val textReader = Json { ignoreUnknownKeys = true }
   private val headerName = PampaNoteContainer.HEADER
@@ -444,6 +445,17 @@ object NotebookArchive {
     }
     return NotebookDocument(record.info, record.revision, pages, body.paginated, missingMedia = missing)
       .also { it.validate() }
+  }
+
+  /** D51 · Vero se nessuna pagina porta qualcosa di scritto: testo, tratti, foto o PDF. Legge solo il corpo, mai
+   * l'inchiostro né l'audio; un corpo più grande di [limit] ha per forza qualcosa sulle pagine. */
+  internal fun nothingWritten(zip: ZipFile, limit: Long = WRITTEN_PROBE_BYTES): Boolean {
+    header(zip, Profile.PRIVATE)
+    val record = index(zip, 0)
+    val entry = zip.getEntry(blob(record.content)) ?: return false
+    if (entry.size !in 0..limit) return false
+    val body = textReader.decodeFromString<VisibleBody>(PampaNoteContainer.utf8(verified(zip, record.content, limit) {}))
+    return body.pages.all { it.ink.isEmpty() && it.images.isEmpty() && it.pdf == null && it.text.value.isBlank() }
   }
 
   private fun writtenBody(zip: ZipFile, index: Index): WrittenBody {
