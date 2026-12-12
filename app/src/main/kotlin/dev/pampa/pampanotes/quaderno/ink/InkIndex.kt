@@ -7,6 +7,8 @@ import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import java.util.IdentityHashMap
+import kotlin.math.ceil
+import kotlin.math.floor
 
 internal class InkWindow(val runs: List<IntRange>) {
   val pointCount = runs.sumOf { it.last - it.first + 1 }
@@ -90,6 +92,30 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     visitTapes(draw)
   }
 
+  /**
+   * D41 · The strokes of [strokes] whose padded blocks touch a sheet rectangle, for the live eraser. Uses the spatial
+   * tree of the last frame when it describes this very list, without disturbing the frame being drawn; otherwise the
+   * cached block bounds, kept for the next call. The tree is never rebuilt here.
+   */
+  fun near(strokes: List<PenStroke>, left: Float, top: Float, right: Float, bottom: Float, visit: (PenStroke) -> Unit) {
+    val tree = spatial
+    if (tree != null && snapshot === strokes) {
+      val area = Rect(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())
+      tree.visit(area) { if (it.touches(left, top, right, bottom)) visit(it.stroke) }
+      return
+    }
+    for (stroke in strokes) {
+      val entry = entries[stroke] ?: Entry(stroke).also {
+        entries[stroke] = it
+        onIndexed?.invoke()
+      }
+      if (entry.touches(left, top, right, bottom)) visit(stroke)
+    }
+  }
+
+  /** The strips the last frame drew, for the low-latency layer that must stay below them (D40). */
+  fun visibleTapes(): List<PenStroke> = tapes.map { it.stroke }
+
   /** Replay the foreground of the last visit without rescanning the sheet. */
   fun visitTapes(draw: (PenStroke, InkWindow) -> Unit) {
     tapes.forEach { draw(it.stroke, it.window) }
@@ -170,6 +196,14 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
         if (at.x + tolerance < bounds[i] || at.y + tolerance < bounds[i + 1] ||
           at.x - tolerance > bounds[i + 2] || at.y - tolerance > bounds[i + 3]) continue
         if (StudyTape.intersects(stroke, at, tolerance, block * STEP, minOf(last, (block + 1) * STEP))) return true
+      }
+      return false
+    }
+
+    fun touches(left: Float, top: Float, right: Float, bottom: Float): Boolean {
+      for (block in 0 until blocks) {
+        val i = block * 4
+        if (bounds[i] <= right && bounds[i + 1] <= bottom && bounds[i + 2] >= left && bounds[i + 3] >= top) return true
       }
       return false
     }

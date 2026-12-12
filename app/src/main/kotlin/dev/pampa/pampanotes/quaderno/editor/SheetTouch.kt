@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import dev.pampa.pampanotes.core.quaderno.ink.EraseGesture
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
@@ -38,6 +39,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var panning = false
   private var moving = false
   private val trace = mutableListOf<SheetPoint>()
+  /** D41 · La gomma in corso, e i punti del gesto che non ha ancora fatto passare. */
+  private var erasing: EraseGesture? = null
+  private val fresh = ArrayList<SheetPoint>()
+  private var traced: SheetPoint? = null
+  /** D40 · Il tratto in corso sta sullo strato bagnato. */
+  private var wet = false
   private val selectionArea = RectF()
   private var selected = emptySet<String>()
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
@@ -49,6 +56,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val straight = InkEdits.straighten(stroke)
     if (straight !== stroke) {
       shape = straight
+      if (wet) sheet.wet.replace(straight)
       sheet.invalidate()
     }
   }
@@ -57,6 +65,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     suppressed = true
     drawing = null
     live = null
+    if (wet) sheet.wet.drop()
+    wet = false
     sheet.invalidate()
     sheet.writing.cancel()
     sheet.onImage(image)
@@ -155,6 +165,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.page.images.any { it.contains(first) }) {
       sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
     }
+    // D40: solo un tratto di penna resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
+    if (panning || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
+      current.activePen.brush == Brush.TAPE) sheet.wet.handoff()
     if (panning) return
     if (current.selected != EditorTool.PEN) sheet.writing.cancel()
     if (current.selected != EditorTool.LASER) sheet.editor.finishEditing()
@@ -168,6 +181,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     clearSelection()
     if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
       trace.add(first)
+      traced = first
+      if (current.selected == EditorTool.ERASER) {
+        erasing = EraseGesture(sheet.page, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke,
+          current.eraseTapeOnly)
+        fresh.add(first)
+        erase()
+      }
     } else if (current.selected == EditorTool.LASER) {
       val light = pointerLight ?: LaserPointer(sheet).also { pointerLight = it }
       light.begin(current)
@@ -179,6 +199,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       anchor = sheet.recordingTime()
       if (current.selected == EditorTool.PEN) sheet.writing.begin(first, current.pen.width)
       sample(event, index)
+      val brush = current.activePen.brush
+      wet = current.selected == EditorTool.PEN && brush != Brush.HIGHLIGHTER && brush != Brush.TAPE &&
+        sheet.wet.begin(event, pointer, sheet.dark && sheet.page.paperFollowsTheme)
+      if (wet) live()?.let { sheet.wet.update(it, null) }
     }
     sheet.invalidate()
   }
@@ -221,8 +245,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     latest = view.toSheet(target)
     if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) sheet.removeCallbacks(inspect)
     if (!moving) {
-      if (drawing != null || pointerLight?.drawing == true) sample(event, index)
-      else sampleTrace(event, index, view)
+      if (drawing != null || pointerLight?.drawing == true) {
+        sample(event, index)
+        if (wet) live()?.let { sheet.wet.update(it, event) }
+      } else {
+        sampleTrace(event, index, view)
+        erase()
+      }
     }
     sheet.invalidate()
   }
@@ -231,8 +260,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     for (history in 0..event.historySize) {
       val point = if (history == event.historySize) latest else view.toSheet(ScreenPoint(
         event.getHistoricalX(index, history).toDouble(), event.getHistoricalY(index, history).toDouble()))
-      if (point == trace.lastOrNull()) continue
+      if (point == traced) continue
+      traced = point
+      if (erasing != null) fresh.add(point)
       if (trace.size == MAX_GESTURE_POINTS) {
+        // La gomma ha già lavorato mentre passava: smette solo di ricordare il percorso intero.
+        if (erasing != null) continue
         suppressed = true
         trace.clear()
         return
@@ -240,6 +273,25 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       trace.add(point)
     }
   }
+
+  /**
+   * D41 · Fa passare la gomma sui punti nuovi, solo sui tratti vicini dell'indice spaziale. Se nel frattempo la pagina
+   * è cambiata (una sincronizzazione), riparte da quella con tutto il percorso.
+   */
+  private fun erase() {
+    var gesture = erasing ?: return
+    val path = if (gesture.base === sheet.page) fresh.toList() else {
+      gesture = EraseGesture(sheet.page, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke,
+        current.eraseTapeOnly)
+      erasing = gesture
+      if (trace.size < MAX_GESTURE_POINTS) trace.toList() else trace + fresh
+    }
+    fresh.clear()
+    if (path.isNotEmpty() && gesture.extend(path, sheet::strokesNear)) sheet.invalidate()
+  }
+
+  /** La gomma in corso, per il disegno del foglio. */
+  fun erasing(): EraseGesture? = erasing
 
   private fun sample(event: MotionEvent, index: Int) {
     val view = sheet.transform ?: return
@@ -331,8 +383,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           pointerLight?.finish()
         }
         current.selected == EditorTool.ERASER -> {
-          sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly,
-            current.wholeStroke, current.eraseTapeOnly))
+          // Un solo passo di storia per tutto il gesto (D41): la pagina finale di quello che si è visto sparire.
+          erase()
+          erasing?.takeIf { it.base === previous }?.let { sheet.change(it.result()) }
           if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
         }
         current.selected == EditorTool.LASSO -> {
@@ -351,6 +404,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             } else null
             val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
             sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
+            if (wet) {
+              // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato, sparisce.
+              if (sheet.page !== previous) sheet.wet.finish(stroke) else sheet.wet.drop()
+              wet = false
+            }
             if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
           }
         }
@@ -457,6 +515,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(align)
     if (drawing != null) sheet.writing.interrupt()
+    if (wet) sheet.wet.drop()
+    wet = false
+    erasing = null
+    fresh.clear()
+    traced = null
     anchor = null
     drawing = null
     live = null

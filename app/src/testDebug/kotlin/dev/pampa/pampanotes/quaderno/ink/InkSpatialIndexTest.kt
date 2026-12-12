@@ -318,4 +318,32 @@ class InkSpatialIndexTest {
     assertEquals("s41", index.tapeAt(p, 0.0, emptySet()))
     assertNull(index.tapeAt(dev.pampa.pampanotes.core.quaderno.input.SheetPoint(96.0, 100243.0), 0.0, emptySet()))
   }
+  @Test fun d41_theLiveEraserAsksTheTreeOfTheLastFrameWithoutRebuildingIt() {
+    val strokes = List(5_000) { i -> stroke(i, width = 3f, count = 40) { add(10f + it * 20f, i * 12f, it) } }
+    var indexed = 0
+    val index = InkIndex { indexed++ }
+    index.visitSnapshot(strokes, Rect(0, 30_000, 900, 30_800)) { _, _ -> }
+    assertEquals(1, index.rebuilds)
+    val created = indexed
+    var asked = 0
+    val found = mutableListOf<PenStroke>()
+    repeat(200) { step ->
+      found.clear()
+      val y = 30_000f + step * 2f
+      index.near(strokes, 300f, y - 20f, 330f, y + 20f) { found += it }
+      asked += found.size
+      // Tutti e soli i tratti delle righe toccate dal rettangolo (con il margine della punta).
+      assertEquals(strokes.filter { it.points.y(0) in (y - 26f)..(y + 26f) }.map { it.id }.toSet(),
+        found.map { it.id }.toSet())
+    }
+    assertEquals(1, index.rebuilds)
+    assertEquals(created, indexed)
+    assertTrue(asked < 200 * 8)
+    // Senza un fotogramma dell'elenco esatto si guardano i blocchi, ricordati per la volta dopo.
+    val other = strokes.take(100)
+    index.near(other, 300f, 0f, 330f, 30f) { found += it }
+    val again = indexed
+    index.near(other, 300f, 0f, 330f, 30f) { }
+    assertEquals(again, indexed)
+  }
 }

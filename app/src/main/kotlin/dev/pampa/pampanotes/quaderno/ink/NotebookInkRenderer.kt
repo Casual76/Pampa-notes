@@ -4,6 +4,8 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import androidx.ink.brush.Brush as InkBrush
 import androidx.ink.brush.InputToolType
@@ -24,6 +26,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private val clip = Rect()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
   private var paths = InkPaths()
   private var scratch = Path()
   private val cache = HashMap<InkWindow, Geometry>()
@@ -38,16 +41,23 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     drawLayer(canvas, strokes, toScreen, dark, InkLayer.ALL)
   }
 
-  /** Editor pages must provide a new list for any addition, removal, replacement or reorder. */
+  /**
+   * Editor pages must provide a new list for any addition, removal, replacement or reorder. [skip] names strokes that
+   * another layer is showing (D40: the low-latency layer), [pieces] what stands in for a stroke while the eraser is
+   * passing (D41): the snapshot, its index and its cached geometry stay those of the page.
+   */
   internal fun drawSnapshot(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
+    skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
-    drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL, snapshot = true)
+    drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL, snapshot = true,
+      skip = skip, pieces = pieces)
   }
 
   internal fun drawLayer(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
     layer: InkLayer, snapshot: Boolean = false,
+    skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
     onSheet(canvas, toScreen) {
       frame++
@@ -56,7 +66,12 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
           val geometry = if (cachePaths) cache[window] ?: admit(window) else null
           geometry?.lastFrame = frame
-          render(canvas, stroke, window.runs, toScreen, dark, geometry)
+          val replaced = pieces?.invoke(stroke)
+          when {
+            replaced != null -> replaced.forEach { render(canvas, it, listOf(0 until it.points.size), toScreen, dark, null) }
+            stroke.id in skip -> Unit
+            else -> render(canvas, stroke, window.runs, toScreen, dark, geometry)
+          }
         } else if (cachePaths && tape) {
           cache[window]?.lastFrame = frame
         }
@@ -74,13 +89,25 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   /** Complete the screen pass after Android has drawn the editable text child. */
   internal fun foreground(
     canvas: Canvas, toScreen: Matrix, dark: Boolean, revealed: Set<String> = emptySet(), outline: Float = 0f,
+    pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
     onSheet(canvas, toScreen) {
       index.visitTapes { stroke, window ->
         val geometry = if (cachePaths) cache[window] ?: admit(window) else null
         geometry?.lastFrame = frame
-        render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
+        val replaced = pieces?.invoke(stroke)
+        if (replaced != null) replaced.forEach {
+          render(canvas, it, listOf(0 until it.points.size), toScreen, dark, null, if (stroke.id in revealed) outline else 0f)
+        } else render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
       }
+    }
+  }
+
+  /** D40 · Toglie dallo strato bagnato la sagoma di un nastro coprente: sotto si vede il nastro del foglio. */
+  internal fun cover(canvas: Canvas, stroke: PenStroke, toScreen: Matrix) {
+    onSheet(canvas, toScreen) {
+      paths.build(stroke, listOf(0 until stroke.points.size), scratch)
+      canvas.drawPath(scratch, hole)
     }
   }
 

@@ -93,6 +93,8 @@ internal fun NotebookEditor(
   }
   val moment = if (follow && listening) playback.partId?.let { timeline?.at(it, playback.positionMs) } else null
   val accent = MaterialTheme.colorScheme.primary.toArgb()
+  // D43: fuori dal foglio, anche sotto il 100%, un grigio chiaro del tema (scuro in tema scuro).
+  val surround = MaterialTheme.colorScheme.surfaceContainerHigh
   val scope = rememberCoroutineScope()
   val cache = remember(info.id) { SheetBitmaps(info.id, media, scope) }
   LaunchedEffect(cache) {
@@ -399,7 +401,7 @@ internal fun NotebookEditor(
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
       Box(Modifier.fillMaxWidth().weight(1f).imePadding().onSizeChanged { availableHeight = it.height }) {
         val content = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).glassBackdropSource(backdrop)) {
+        Box(Modifier.fillMaxSize().background(surround).glassBackdropSource(backdrop)) {
           val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
           Box(Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)) {
             AndroidView(
@@ -434,6 +436,7 @@ internal fun NotebookEditor(
                   image = selected
                 }
                 sheet.lastView = lastView
+                sheet.surround = surround.toArgb()
                 sheet.savedSelection = savedSelection
                 sheet.readingOnly = readingOnly
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools

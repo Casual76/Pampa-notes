@@ -5,6 +5,9 @@ kotlin = "2.2.20"
 composeBom = "2026.03.00"
 composeMaterial3Alpha = "1.5.0-alpha16"
 ink = "1.0.0"
+# D40: le stesse dell'engine (graphics-core arriva con ink-authoring 1.0.0, la predizione e' engine.motionPrediction).
+graphicsCore = "1.0.4"
+motionPrediction = "1.0.1"
 exif = "1.4.2"
 ksp = "2.2.20-2.0.4"
 coreKtx = "1.18.0"
@@ -33,6 +36,8 @@ androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", vers
 androidx-ink-brush = { module = "androidx.ink:ink-brush", version.ref = "ink" }
 androidx-ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
 androidx-ink-rendering = { module = "androidx.ink:ink-rendering", version.ref = "ink" }
+androidx-graphics-core = { module = "androidx.graphics:graphics-core", version.ref = "graphicsCore" }
+androidx-input-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "motionPrediction" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }

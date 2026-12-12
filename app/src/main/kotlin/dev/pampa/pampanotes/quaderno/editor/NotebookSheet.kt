@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.Build
 import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
@@ -31,6 +33,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     set(value) {
       if (field == value) return
       touch.reset()
+      wet.handoff()
       readingMark.clear()
       dragTarget = null
       textTouch = false
@@ -81,6 +84,20 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private val ink = NotebookInkRenderer(inkIndex, cachePaths = true)
   private val paper = PaperRenderer()
   private val touch = SheetTouch(this)
+  /** D40 · Lo strato a bassa latenza del tratto in corso. */
+  val wet = SheetWetInk(this)
+  private var wetView: SurfaceView? = null
+  /**
+   * D43 · Il colore fuori dal foglio (un grigio chiaro del tema, scuro in tema scuro). `null` è il colore della carta,
+   * come quando il foglio non scendeva sotto la larghezza dello schermo.
+   */
+  var surround: Int? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+    }
+  private val paperFill = Paint()
   private var lastWidth = 0
   private var lastHeight = 0
   private var textTouch = false
@@ -142,6 +159,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
     if (replaced || switched || page.text != this.page.text) readingMark.clear()
+    if (replaced || switched || dark != this.dark || this.page !== page || tools != this.tools) wet.handoff()
     if (replaced || switched) {
       touch.reset()
       study.cancel()
@@ -216,6 +234,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
     if (readingOnly) return
+    wet.handoff()
     val placement = transform?.placeWheel(at, resources.displayMetrics.density * 116.0)
     if (placement != null) onWheel(placement)
   }
@@ -232,6 +251,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal fun display(view: SheetTransform) {
     if (view !== transform) study.frame = null
+    val before = transform
+    if (before != null && (before.scale != view.scale || before.origin != view.origin)) wet.handoff()
     transform = view
     val scale = view.scale.toFloat()
     toScreen.setScale(scale, scale)
@@ -250,6 +271,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    wetView?.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
     editor.measure(MeasureSpec.makeMeasureSpec(page.width.roundToInt(), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
   }
@@ -261,6 +284,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
+    wetView?.layout(0, 0, width, height)
     val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
     // The true height of overflowing text is only known at this point. Applying the old
     // nominal bottom first would overwrite the user's saved reading point.
@@ -320,7 +344,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onDraw(canvas: Canvas) {
     val view = transform ?: return
-    canvas.drawColor(if (dark && page.paperFollowsTheme) Color.BLACK else Color.WHITE)
+    val paperColor = if (dark && page.paperFollowsTheme) Color.BLACK else Color.WHITE
+    canvas.drawColor(surround ?: paperColor)
+    if (surround != null) {
+      // La carta occupa tutta la striscia, anche il testo che scende oltre l'altezza nominale.
+      paperFill.color = paperColor
+      canvas.drawRect(view.origin.x.toFloat(), view.origin.y.toFloat(), (view.origin.x + page.width * view.scale).toFloat(),
+        (view.origin.y + view.sheetHeight * view.scale).toFloat(), paperFill)
+    }
     paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
     readingMark.draw(canvas, toScreen)
@@ -329,10 +360,13 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       writing.draw(canvas, view)
       val live = touch.live()
       val darkInk = dark && page.paperFollowsTheme
+      // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
+      val onScreen = canvas.isHardwareAccelerated
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true)
+      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true,
+        skip = if (onScreen) wet.pending else emptySet(), pieces = erasedPieces())
       study.frame = inkIndex
-      if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE) {
+      if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
         ink.drawLive(canvas, live, toScreen, darkInk)
       }
     }
@@ -353,7 +387,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
           (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
           val darkInk = dark && page.paperFollowsTheme
-          ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat())
+          ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat(),
+            erasedPieces())
           if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
         }
       }
@@ -451,10 +486,18 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (!hasWindowFocus) {
       study.cancel()
       touch.cancel()
+      wet.handoff()
     }
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    // Un figlio si aggiunge dopo, non mentre la finestra si sta attaccando.
+    post { wet.attach() }
+  }
+
   override fun onDetachedFromWindow() {
+    wet.detach()
     touch.reset()
     study.cancel()
     study.coverAll()
@@ -464,6 +507,38 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     removeCallbacks(grow)
     ink.clear()
     super.onDetachedFromWindow()
+  }
+
+  /** D41 · Quello che la gomma ha lasciato di un tratto mentre passa, o `null` se è intatto. */
+  private fun erasedPieces(): ((PenStroke) -> List<PenStroke>?)? =
+    touch.erasing()?.takeIf { it.base === page && it.changed }?.let { gesture -> gesture::piecesOf }
+
+  /** I tratti come si vedono adesso: la pagina, con il lavoro della gomma ancora in corso. */
+  internal fun displayedStrokes(): List<PenStroke> {
+    val pieces = erasedPieces() ?: return page.strokes
+    return page.strokes.flatMap { pieces(it) ?: listOf(it) }
+  }
+
+  /** D41 · I tratti della pagina vicini a un rettangolo del foglio, dall'indice spaziale del disegno. */
+  internal fun strokesNear(left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> {
+    val found = ArrayList<PenStroke>()
+    inkIndex.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
+    return found
+  }
+
+  internal fun screenMatrix(): Matrix = toScreen
+
+  /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
+  internal fun coveringTapes(): List<PenStroke> = inkIndex.visibleTapes().filter { it.id !in study.revealed }
+
+  internal fun addWetView(view: SurfaceView) {
+    wetView = view
+    addView(view)
+  }
+
+  internal fun removeWetView(view: SurfaceView) {
+    if (wetView === view) wetView = null
+    removeView(view)
   }
 
   internal fun extendAt(position: Double): NotePage {

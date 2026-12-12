@@ -185,6 +185,9 @@ dependencies {
   implementation libs.androidx.ink.brush
   implementation libs.androidx.ink.strokes
   implementation libs.androidx.ink.rendering
+  // D40: il tratto in corso sul front buffer (Apache-2.0, come androidx.ink) con la previsione della punta.
+  implementation libs.androidx.graphics.core
+  implementation libs.androidx.input.motionprediction
   implementation project(':engine-scan')
   implementation project(':engine-account')
   implementation project(':engine-account-ui')
