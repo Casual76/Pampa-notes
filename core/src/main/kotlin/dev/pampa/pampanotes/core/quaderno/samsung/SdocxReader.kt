@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.core.quaderno.samsung
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -24,6 +25,20 @@ class SdocxReader(
   private class PageRef(val member: ZipEntry, val digest: ByteArray)
   private val pages: List<PageRef>
   val pageCount: Int get() = pages.size
+
+  /** Hints for an explicit reimport comparison. Entry names such as p0
+   * remain readable but cannot establish continuity between archives. */
+  internal fun pageKeys(): List<UUID>? {
+    val seen = hashSetOf<UUID>()
+    return pages.map { reference ->
+      checkCancelled()
+      val raw = reference.member.name.removeSuffix(".page")
+      if (raw.length != 36) return null
+      val uuid = try { UUID.fromString(raw) } catch (_: IllegalArgumentException) { return null }
+      if (!raw.equals(uuid.toString(), ignoreCase = true) || uuid == UUID(0, 0) || !seen.add(uuid)) return null
+      uuid
+    }
+  }
   val mediaVersion: Int
   val media: Map<Int, SamsungMedia>
   val note: SamsungNote

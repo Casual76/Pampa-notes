@@ -4,8 +4,10 @@ import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.samsung.*
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.EnumMap
+import java.util.UUID
 import java.util.zip.ZipFile
 
 class PreparedSamsung internal constructor(
@@ -13,6 +15,7 @@ class PreparedSamsung internal constructor(
   val assets: Map<String, File>,
   val warnings: Map<SamsungWarning, Int>,
   val pageWarnings: Map<Int, Map<SamsungWarning, Int>>,
+  internal val pageKeys: List<UUID>? = null,
 )
 
 enum class SamsungWarning {
@@ -44,11 +47,25 @@ object SamsungImport {
     budget(size in 1..limits.maxTotalBytes)
     val snapshot = File.createTempFile("source-", null, scratch)
     val original = copySource(source, snapshot, size, checkCancelled)
+    return decode(snapshot, original, scratch, allocations, checkCancelled)
+  }
+
+  /** The store has already verified the private copy against its length and SHA-256. */
+  internal fun decode(
+    snapshot: File,
+    original: Asset,
+    scratch: File,
+    allocations: ImportBudget,
+    checkCancelled: () -> Unit,
+  ): PreparedSamsung {
+    val limits = SdocxLimits()
+    budget(original.bytes in 1..limits.maxTotalBytes && snapshot.length() == original.bytes)
     ArchiveLimits.check(snapshot, allowSamsungTrailer = true)
     val result = ZipFile(snapshot).use { zip ->
       val reader = SdocxReader(zip, limits, checkCancelled)
       expect(reader.pageCount > 0)
       budget(reader.pageCount <= NotebookDocument.MAX_PAGES)
+      val keys = reader.pageKeys()
       val report = ImportReport()
       val media = ImportMedia(reader, scratch, report, checkCancelled)
       val note = reader.note
@@ -88,7 +105,8 @@ object SamsungImport {
           }
         }
         if (strokes.isNotEmpty() && images.isNotEmpty()) report.warn(SamsungWarning.STACKING_ORDER_UNVERIFIED)
-        NotePage(width = page.width.toFloat(), height = page.height.toFloat(), text = body,
+        NotePage(id = keys?.get(index)?.let { pageId(original, it) } ?: newId(),
+          width = page.width.toFloat(), height = page.height.toFloat(), text = body,
           strokes = strokes, images = images, pdf = page.pdf?.let(media::pdf))
       }
       report.page = null
@@ -104,10 +122,20 @@ object SamsungImport {
         recordings = recordings, originals = listOf(original))
       checkCancelled()
       document.validate()
-      PreparedSamsung(document, assets, report.totals, report.pages)
+      PreparedSamsung(document, assets, report.totals, report.pages, keys)
     }
     checkCancelled()
     return result
+  }
+
+  /** A repeat conversion of the exact private source must identify the local pages
+   * even after a reorder or a duplication. Never expose a raw Samsung page UUID. */
+  private fun pageId(original: Asset, key: UUID): String {
+    val bytes = MessageDigest.getInstance("SHA-256")
+      .digest("quaderno.samsung-page.v1/${original.sha256}/$key".encodeToByteArray())
+    bytes[6] = ((bytes[6].toInt() and 15) or 0x80).toByte()
+    bytes[8] = ((bytes[8].toInt() and 63) or 0x80).toByte()
+    return ByteBuffer.wrap(bytes).run { UUID(long, long).toString() }
   }
 
   private fun copySource(source: File, target: File, size: Long, checkCancelled: () -> Unit): Asset {

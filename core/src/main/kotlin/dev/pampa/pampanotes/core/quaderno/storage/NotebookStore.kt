@@ -88,7 +88,10 @@ class NotebookStore internal constructor(
     publish()
   }
 
-  fun catalog(): NotebookCatalog = synchronized(monitor) {
+  fun catalog(): NotebookCatalog = catalog {}
+
+  internal fun catalog(checkCancelled: () -> Unit): NotebookCatalog = synchronized(monitor) {
+    checkCancelled()
     val transcriptionReady = resumePublications()
     val recordings = mutableSetOf<String>()
     val durations = mutableMapOf<String, Long>()
@@ -102,6 +105,7 @@ class NotebookStore internal constructor(
       File(directory, name)
     }.distinct()
     val notes = candidates.mapNotNull { file ->
+      checkCancelled()
       try {
         recoverDocument(file)
         if (!file.exists()) return@mapNotNull null
@@ -614,17 +618,20 @@ class NotebookStore internal constructor(
     PreparedCurrent.read(source).commit(this, folderId)
 
   /** Private conversion sources only. A cleaned PN has no source and never suppresses a real import. */
-  fun samsungSources(candidates: Set<String>? = null): Set<String> = synchronized(monitor) {
-    val catalog = catalog()
+  fun samsungSources(candidates: Set<String>? = null): Set<String> = samsungSources(candidates) {}
+
+  private fun samsungSources(candidates: Set<String>?, checkCancelled: () -> Unit): Set<String> = synchronized(monitor) {
+    val catalog = catalog(checkCancelled)
     var uncertain = catalog.unreadable > 0
     val found = buildSet {
       for (info in catalog.notes) {
+        checkCancelled()
         if (info.conversion == null) continue
         try {
           ZipFile(source(info.id)).use { zip ->
-            val original = NotebookArchive.samsungSource(zip, info.id) ?: return@use
+            val original = NotebookArchive.samsungSource(zip, info.id, checkCancelled) ?: return@use
             if (original.sha256 in this || candidates != null && original.sha256 !in candidates) return@use
-            if (candidates != null) NotebookArchive.copyAsset(zip, original, null)
+            if (candidates != null) NotebookArchive.copyAsset(zip, original, null, checkCancelled)
             add(original.sha256)
           }
         } catch (_: IOException) {
@@ -658,6 +665,35 @@ class NotebookStore internal constructor(
     importCopies(listOf(note), folderId, transcribe, consentPath, open).single()
   }
 
+  /** The returned handle pins the same ZIP bytes even if an atomic replacement follows. */
+  internal fun samsungSnapshot(info: NoteInfo, revision: Long, allowed: (NoteInfo) -> Boolean): ZipFile =
+    synchronized(monitor) {
+      resumeImport()
+      val zip = ZipFile(source(info.id))
+      try {
+        val (current, actual) = NotebookArchive.privateIndex(zip)
+        if (revision != actual || current != info) throw StaleRevision()
+        if (current.trashedAt != null || !allowed(current)) throw SecurityException()
+        zip
+      } catch (failure: Throwable) {
+        zip.close()
+        throw failure
+      }
+    }
+
+  internal fun stageSamsungUpdate(
+    batch: NotebookBatch, note: NotebookDocument, check: () -> Unit, open: (Asset) -> InputStream,
+  ) {
+    val plan = NotebookArchive.Plan(listOf(note), NotebookArchive.Profile.PRIVATE)
+    val target = File(batch.location, "${note.info.id}.pn")
+    require(!target.exists() && batch.location.parentFile == directory.canonicalFile)
+    publish(target, note, plan, emptySet(), check, open)
+  }
+
+  internal fun publishSamsungUpdate(
+    batch: NotebookBatch, note: NotebookDocument, checkCancelled: () -> Unit, beforeCommit: () -> Unit,
+  ) = publishBatch(batch.location, mapOf(note.info.id to note.revision), false, null, checkCancelled, beforeCommit)
+
   fun beginBatch(): NotebookBatch = synchronized(monitor) {
     val temp = Files.createTempDirectory(directory.toPath(), ".import-").toFile().canonicalFile
     activeScratch.add(temp)
@@ -678,6 +714,7 @@ class NotebookStore internal constructor(
     transcribe: Boolean,
     consentPath: TranscriptionPreferences?,
     checkCancelled: () -> Unit,
+    beforeCommit: () -> Unit = {},
   ) {
     require(expected.size in 1..NotebookArchive.MAX_NOTES && expected.keys.all(NotebookDocument::validId))
     val files = expected.keys.associateWith { File(staging, "$it.pn") }
@@ -701,7 +738,7 @@ class NotebookStore internal constructor(
       checkCancelled()
       val note = ZipFile(file).use { zip ->
         if (NotebookArchive.publicationMarker(zip) != null) rewrite.add(id)
-        NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = true).single()
+        NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = true, checkCancelled = checkCancelled).single()
       }
       require(note.info.id == id && note.info.trashedAt == null && note.draft == null && note.missingMedia.isEmpty())
       if (note.info.conversion != null) {
@@ -717,7 +754,7 @@ class NotebookStore internal constructor(
     synchronized(monitor) {
       val ready = resumePublications()
       verify()
-      if (samsung.isNotEmpty() && samsungSources(samsung).isNotEmpty()) throw SamsungAlreadyImported()
+      if (samsung.isNotEmpty() && samsungSources(samsung, checkCancelled).isNotEmpty()) throw SamsungAlreadyImported()
       require(files.keys.none { File(directory, "$it.pn").exists() || File(directory, "$it.pn.pending").exists() })
       checkCancelled()
       val marker = if (transcribe) {
@@ -735,6 +772,7 @@ class NotebookStore internal constructor(
       }
       checkCancelled()
       if (transcribe) transcriptions!!.checkRoute(consentPath)
+      beforeCommit()
       publishGroup(staging, expected)
       confirmImportOrder(marker, speech)
     }

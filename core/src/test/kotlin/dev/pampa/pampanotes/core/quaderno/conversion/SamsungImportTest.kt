@@ -354,4 +354,13 @@ class SamsungImportTest {
       assertEquals(1, it.assets.size)
     }
   }
+
+  @Test fun anInlinePictureWithAnIndexedFillStillCountsAsAnOmission() = with(fixture) {
+    val input = note(text("\uFFFC", image(12, null), 0))
+    convert(entries(note = input, media = mapOf(12 to ("pic.png" to png)))) { prepared ->
+      assertEquals(1, prepared.warnings[SamsungWarning.INLINE_SKIPPED])
+      assertEquals(1, prepared.document.info.conversion!!.missingImages)
+      assertTrue(prepared.document.pages.single().images.isEmpty())
+    }
+  }
 }

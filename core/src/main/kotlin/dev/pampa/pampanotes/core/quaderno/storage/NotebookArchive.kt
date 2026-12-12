@@ -480,11 +480,11 @@ object NotebookArchive {
       .also { it.validate() }
   }
 
-  internal fun samsungSource(zip: ZipFile, id: String): Asset? {
-    header(zip, Profile.PRIVATE)
-    val index = index(zip, 0)
+  internal fun samsungSource(zip: ZipFile, id: String, checkCancelled: () -> Unit = {}): Asset? {
+    header(zip, Profile.PRIVATE, checkCancelled)
+    val index = index(zip, 0, checkCancelled)
     if (index.info.id != id || index.info.conversion == null) return null
-    val body = textReader.decodeFromString<OriginalSources>(metadataBody(zip, index))
+    val body = textReader.decodeFromString<OriginalSources>(metadataBody(zip, index, checkCancelled))
     val sources = body.originals.filter { it.mime == "application/sdocx" }
     if (sources.isEmpty()) return null
     val source = sources.single()
@@ -493,9 +493,9 @@ object NotebookArchive {
     return source
   }
 
-  private fun metadataBody(zip: ZipFile, index: Index): String {
+  private fun metadataBody(zip: ZipFile, index: Index, checkCancelled: () -> Unit = {}): String {
     require(index.content.matches(PampaNoteContainer.hashPattern))
-    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), {})
+    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
     require(hash(raw) == index.content)
     return PampaNoteContainer.utf8(raw)
   }
@@ -619,14 +619,15 @@ object NotebookArchive {
     profile: Profile,
     verifyAssets: Boolean,
     budget: ReadBudget = ReadBudget(),
+    checkCancelled: () -> Unit = {},
   ): List<NotebookDocument> {
-    val header = header(zip, profile)
+    val header = header(zip, profile, checkCancelled)
     val expected = mutableSetOf(headerName)
     val media = mutableSetOf<String>()
     val ids = mutableSetOf<String>()
 
     fun bytes(digest: String, limit: Int): ByteArray {
-      val data = verified(zip, digest, limit.toLong()) {}
+      val data = verified(zip, digest, limit.toLong(), checkCancelled)
       expected += blob(digest)
       return data
     }
@@ -634,19 +635,20 @@ object NotebookArchive {
     val documents = List(header.notes) { position ->
       val name = PampaNoteContainer.chunk(position)
       expected += name
-      val record = index(zip, position)
+      val record = index(zip, position, checkCancelled)
       require(profile == Profile.PRIVATE || record.publication == null && record.received == null)
       require(ids.add(record.info.id))
       budget.metadata += zip.getEntry(name).size
       require(budget.metadata <= MAX_METADATA)
       val document = decodeDocument(record, profile, budget, ::bytes)
       for (asset in document.assets()) {
+        checkCancelled()
         if (asset.sha256 in document.missingMedia) continue
         val path = blob(asset.sha256)
         val entry = requireNotNull(zip.getEntry(path))
         require(entry.size == asset.bytes)
         expected += path
-        if (verifyAssets && media.add(path)) copyAsset(zip, asset, null)
+        if (verifyAssets && media.add(path)) copyAsset(zip, asset, null, checkCancelled)
       }
       document
     }

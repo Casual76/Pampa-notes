@@ -18,6 +18,7 @@ class SamsungImportSamplesTest {
     val counts = sortedMapOf<String, Int>()
     fun count(key: String, n: Int = 1) { counts[key] = (counts[key] ?: 0) + n }
     val warnings = mutableMapOf<SamsungWarning, Int>()
+    val pageKeys = hashSetOf<java.util.UUID>()
     try {
       val root = Paths.get(directory).toRealPath()
       val pattern = System.getenv("PAMPA_SDOCX_SAMPLE_GLOB") ?: "*.sdocx"
@@ -31,6 +32,10 @@ class SamsungImportSamplesTest {
           val result = SamsungImport.prepare(file.toFile(), staging)
           val doc = result.document
           doc.validate()
+          val keys = requireNotNull(result.pageKeys)
+          check(keys.size == doc.pages.size)
+          check(keys.all { pageKeys.add(it) })
+          check(doc.pages.indices.none { i -> doc.pages[i].id == keys[i].toString() })
           val notice = requireNotNull(doc.info.conversion)
           check(notice.missingImages >= (result.warnings[SamsungWarning.CROP_SKIPPED] ?: 0))
           check(notice.uncertainTiming == (SamsungWarning.AUDIO_LINK_SKIPPED in result.warnings))
@@ -104,6 +109,7 @@ class SamsungImportSamplesTest {
       count("errors")
     }
     println(warnings)
+    assertEquals(71, pageKeys.size)
     assertEquals(
       mapOf(
         "notes" to 21, "reopened" to 21, "paginated" to 2, "pages" to 71, "pdf" to 50, "images" to 70, "crops" to 2,

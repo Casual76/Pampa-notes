@@ -112,13 +112,14 @@ internal class SamsungFixture {
     version: Int = 4000,
     withRegistry: Boolean = true,
     voiceId: Int? = null,
+    title: String = "T",
   ): ByteArray {
     val head = bytes {
       write(4); int(8); write(4)
       val fields = if (withRegistry) 0x000c8e80 else 0x000c8a80
       int(if (voiceId == null) fields else fields or 0x2000)
       int(version); zeros(34); int(24); int(version)
-      block(text("T")); block(body); int(1080); int(1527)
+      block(text(title)); block(body); int(1080); int(1527)
     }
     val raw = bytes {
       int(head.size + 4); write(head); zeros(16)

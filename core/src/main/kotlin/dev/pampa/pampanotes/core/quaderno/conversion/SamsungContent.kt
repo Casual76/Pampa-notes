@@ -72,7 +72,11 @@ internal fun convertText(
     for (inline in text.embedded) {
       checkCancelled()
       report.warn(SamsungWarning.INLINE_SKIPPED)
-      (inline.element as? SamsungImage)?.let { report.imageProblem(it) }
+      when (val item = inline.element) {
+        is SamsungImage -> if (!report.imageProblem(item)) report.warn(SamsungWarning.IMAGE_UNAVAILABLE)
+        is SamsungStroke -> report.warn(SamsungWarning.STROKE_SKIPPED)
+        is SamsungUnknown -> report.warn(SamsungWarning.UNKNOWN_OBJECT_SKIPPED)
+      }
     }
   }
   for ((index, range) in note.title.styles.withIndex()) {
