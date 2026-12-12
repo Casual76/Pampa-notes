@@ -141,10 +141,11 @@ class CurrentAudioDeviceTest {
         val info = MediaCodec.BufferInfo()
         val data = ByteBuffer.allocate(4096)
         val metadata = ByteBuffer.wrap(marker.toByteArray())
-        do {
+        var frames = 0
+        while (input.sampleTrackIndex >= 0) {
           data.clear()
           val size = input.readSampleData(data, 0)
-          require(size > 0)
+          require(size > 0) { "Unexpected AAC sample size $size after $frames packets" }
           info.set(0, size, input.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
           muxer.writeSampleData(audio, data, info)
           if (other != null && extra == ExtraTrack.AUDIO) {
@@ -153,7 +154,10 @@ class CurrentAudioDeviceTest {
             info.set(0, metadata.capacity(), input.sampleTime, 0)
             muxer.writeSampleData(other, metadata, info)
           }
-        } while (input.advance())
+          frames++
+          if (!input.advance()) break
+        }
+        assertTrue(frames > 50)
         muxer.stop()
       } finally {
         muxer.release()

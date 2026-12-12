@@ -183,4 +183,37 @@ class NotebookInputDeviceTest {
       assertEquals(3, sheet.editor.selectionEnd)
     }
   }
+
+  @Test fun checklistUsesTheNativeParagraphDirectionOnEachLine() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val source = PageText("one\nאחד", anchors = listOf(dev.pampa.pampanotes.core.quaderno.model.TextAnchor(
+        0, 7, dev.pampa.pampanotes.core.quaderno.model.AudioAnchor("part", 17))))
+      val field = dev.pampa.pampanotes.quaderno.text.NotebookTextView(context)
+      field.layoutParams = android.view.ViewGroup.LayoutParams(640, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+      field.bind(source, false)
+      field.setSelection(7, 0)
+      field.toggleList(dev.pampa.pampanotes.core.quaderno.model.ParagraphList.CHECKLIST)
+      field.measure(MeasureSpec.makeMeasureSpec(640, MeasureSpec.EXACTLY), 0)
+      field.layout(0, 0, field.measuredWidth, field.measuredHeight)
+      val geometry = requireNotNull(field.layout)
+      assertEquals(1, geometry.getParagraphDirection(0))
+      assertEquals(-1, geometry.getParagraphDirection(1))
+      fun tap(line: Int, x: Float) {
+        val lines = requireNotNull(field.layout)
+        val y = field.totalPaddingTop + (lines.getLineTop(line) + lines.getLineBottom(line)) / 2f
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+          val event = MotionEvent.obtain(0, 0, action, x, y, 0)
+          try { assertTrue(field.onTouchEvent(event)) } finally { event.recycle() }
+        }
+      }
+      tap(0, field.totalPaddingLeft + 20f)
+      assertEquals(listOf(true, false), field.pageText.paragraphs.map { it.style.checked })
+      tap(1, field.width - field.totalPaddingRight - 20f)
+      assertEquals(listOf(true, true), field.pageText.paragraphs.map { it.style.checked })
+      assertEquals(source.anchors, field.pageText.anchors)
+      assertEquals(7, field.selectionStart)
+      assertEquals(0, field.selectionEnd)
+    }
+  }
 }

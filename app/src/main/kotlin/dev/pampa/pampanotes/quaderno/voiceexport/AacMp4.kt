@@ -100,7 +100,8 @@ internal fun projectAac(
         val data = ByteBuffer.allocateDirect(65536)
         val info = MediaCodec.BufferInfo()
         var remaining = if (forImport) input.length() else Long.MAX_VALUE
-        do {
+        // The API 26 extractor can advance past the last packet. Verify the count independently below.
+        while (extractor.sampleTrackIndex >= 0) {
           require(extractor.sampleTrackIndex == track)
           val timeUs = extractor.sampleTime
           clock.packet(timeUs)
@@ -113,7 +114,8 @@ internal fun projectAac(
           info.set(0, size, timeUs, if (flags == MediaExtractor.SAMPLE_FLAG_SYNC) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
           muxer.writeSampleData(audio, data, info)
           checkCancelled()
-        } while (extractor.advance())
+          if (!extractor.advance()) break
+        }
         clock.finish()
         info.set(0, 0, timeline.durationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
         muxer.writeSampleData(audio, data, info)
