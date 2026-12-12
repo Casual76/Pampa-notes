@@ -34,8 +34,15 @@ object NotebookMerge {
     return MergeResult.Merged(store.save(candidate, received))
   }
 
-  fun reconcile(base: NotebookDocument, first: NotebookDocument, second: NotebookDocument): MergeResult {
-    val merge = Reconciliation()
+  fun reconcile(base: NotebookDocument, first: NotebookDocument, second: NotebookDocument): MergeResult =
+    reconcile(base, first, second, preferFirst = null)
+
+  /** Apply a user's preference to disputed fields only. An unresolved structural
+   * conflict still returns both branches instead of silently choosing a document. */
+  internal fun reconcile(
+    base: NotebookDocument, first: NotebookDocument, second: NotebookDocument, preferFirst: Boolean?,
+  ): MergeResult {
+    val merge = Reconciliation(preferFirst)
     val lengths = hashMapOf<String, Long>()
     for (note in listOf(base, first, second)) {
       require(note.info.id == base.info.id && note.draft == null)
@@ -71,12 +78,13 @@ object NotebookMerge {
   }
 }
 
-private class Reconciliation {
+private class Reconciliation(private val preferFirst: Boolean?) {
   val conflicts = sortedSetOf<String>()
 
   private fun <T> choose(path: String, base: T, a: T, b: T): T = when {
     a == b || b == base -> a
     a == base -> b
+    preferFirst != null -> if (preferFirst) a else b
     else -> {
       conflicts.add(path)
       base
@@ -105,7 +113,9 @@ private class Reconciliation {
         base.copy(
           info = info(base.info, a.info, b.info),
           paginated = choose("paginated", base.paginated, a.paginated, b.paginated),
-          pages = items("pages", base.pages, a.pages, b.pages, NotePage::id, ::page),
+          pages = items("pages", base.pages, a.pages, b.pages, NotePage::id) { original, left, right ->
+            page(original, left, right, continuous = !base.paginated && !a.paginated && !b.paginated)
+          },
           recordings = items("recordings", base.recordings, a.recordings, b.recordings, Recording::id),
           originals = choose("originals", base.originals, a.originals, b.originals),
         )
@@ -128,15 +138,22 @@ private class Reconciliation {
     trashedAt = choose("info/trashedAt", base.trashedAt, a.trashedAt, b.trashedAt),
   )
 
-  private fun page(base: NotePage, a: NotePage, b: NotePage): NotePage {
+  private fun page(base: NotePage, a: NotePage, b: NotePage, continuous: Boolean): NotePage {
     val path = "pages/${base.id}"
-    if (a.pdf != b.pdf || a.width != b.width || a.height != b.height) {
+    val grows = continuous && base.pdf == null && a.pdf == null && a.height >= base.height && b.height >= base.height
+    if (a.pdf != b.pdf || a.width != b.width || a.height != b.height && !grows) {
       conflicts.add("$path/surface")
       return base
     }
+    val separate = a.text != b.text && a.text != base.text && b.text != base.text
+    // Two changes before a linked picture require a fresh typography pass. Never
+    // combine them while retaining an image position computed on only one branch.
+    val text = if (separate && base.text.figures.none { it.imageId != null })
+      mergeIndependentText(base.text, a.text, b.text) else null
     return a.copy(
+      height = maxOf(a.height, b.height),
       paper = choose("$path/paper", base.paper, a.paper, b.paper),
-      text = choose("$path/text", base.text, a.text, b.text),
+      text = text ?: choose("$path/text", base.text, a.text, b.text),
       strokes = items("$path/strokes", base.strokes, a.strokes, b.strokes, PenStroke::id, ::stroke),
       images = items("$path/images", base.images, a.images, b.images, PageImage::id),
     )

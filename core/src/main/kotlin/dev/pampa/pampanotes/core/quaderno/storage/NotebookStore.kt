@@ -30,6 +30,9 @@ class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOExce
 
 data class ReviewedChat(val chat: ChatContext, val pageNumbers: Map<LightRegion, Int>)
 
+internal data class ReplicaState(val note: NotebookDocument, val receipt: String?)
+data class SheetPreview(val page: NotePage, val missingMedia: Set<String>)
+
 fun interface ImageProjection {
   fun writePng(image: PageImage, source: File, output: OutputStream)
 }
@@ -224,12 +227,30 @@ class NotebookStore internal constructor(
 
   fun load(id: String): NotebookDocument = loadSelection(listOf(id)).single()
 
+  /** Read the confirmation and the document from one generation, even during crash recovery. */
+  internal fun replicaState(id: String, allowed: (NoteInfo) -> Boolean): ReplicaState? = synchronized(monitor) {
+    resumeImport()
+    val file = source(id)
+    if (Files.notExists(file.toPath())) return@synchronized null
+    ZipFile(file).use { zip ->
+      var receipt: String? = null
+      val (info, _) = NotebookArchive.privateIndex(zip, onReceipt = { receipt = it })
+      if (info.id != id || !allowed(info)) throw SecurityException("Replica unavailable")
+      val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+      if (!allowed(note.info)) throw SecurityException("Replica unavailable")
+      ReplicaState(note, receipt)
+    }
+  }
+
   /**
    * First sheet without audio links. Images and PDF backgrounds remain references.
    * The caller controls folder access and visibility. A changed catalog item or a write
    * during the read invalidates the result. Legacy inline recordings share the body read.
    */
-  fun preview(expected: NoteInfo, checkCancelled: () -> Unit = {}): NotePage {
+  fun preview(expected: NoteInfo, checkCancelled: () -> Unit = {}): NotePage =
+    previewWithMedia(expected, checkCancelled).page
+
+  fun previewWithMedia(expected: NoteInfo, checkCancelled: () -> Unit = {}): SheetPreview {
     checkCancelled()
     if (expected.trashedAt != null) throw SecurityException()
     val file = File(directory, "${expected.id}.pn")
@@ -241,7 +262,7 @@ class NotebookStore internal constructor(
       }
     }.use { pin ->
       val snapshot = synchronized(monitor) { ZipFile(file) }
-      val page = snapshot.use { NotebookArchive.preview(it, expected, checkCancelled) }
+      val page = snapshot.use { NotebookArchive.previewWithMedia(it, expected, checkCancelled) }
       checkCancelled()
       pin.deliver {}
       page
@@ -338,26 +359,60 @@ class NotebookStore internal constructor(
     if (revisions(listOf(id))[id] != revision) throw StaleRevision()
   }
 
+  /** The replica can propagate a move to trash. Export and media pins must still reject it. */
+  internal fun pinReplica(id: String, revision: Long, allowed: (NoteInfo) -> Boolean) =
+    DocumentLocks.pin(directory, id) {
+      synchronized(monitor) {
+        resumeImport()
+        ZipFile(source(id)).use { zip ->
+          val (info, actual) = NotebookArchive.privateIndex(zip)
+          if (info.id != id || actual != revision) throw StaleRevision()
+          if (!allowed(info)) throw SecurityException("Replica unavailable")
+        }
+      }
+    }
+
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
     DocumentLocks.hold(directory, listOf(document.info.id)) {
       saveLocked(document, assets)
     }
 
-  private fun saveLocked(document: NotebookDocument, assets: Map<String, File>): NotebookDocument =
+  /** The incoming operation becomes durable with its PN. Later local edits preserve the
+   * receipt, including edits made before the replica journal can acknowledge the operation. */
+  internal fun receiveRevision(
+    document: NotebookDocument,
+    receipt: String,
+    allowed: (NoteInfo) -> Boolean,
+  ): NotebookDocument = DocumentLocks.hold(directory, listOf(document.info.id)) {
+    require(document.draft == null)
+    saveLocked(document, emptyMap(), receipt, allowed)
+  }
+
+  private fun saveLocked(
+    document: NotebookDocument, assets: Map<String, File>, arrival: String? = null,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): NotebookDocument =
     synchronized(monitor) {
       val transcriptionReady = resumePublications()
       val target = source(document.info.id)
       var hadDraft = false
+      var lastReceipt: String? = null
       val current = if (target.exists()) ZipFile(target).use { zip ->
         if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
           throw IOException("Unconfirmed transcription order")
         }
-        NotebookArchive.privateIndex(zip) { hadDraft = true }
+        NotebookArchive.privateIndex(zip, onReceipt = { lastReceipt = it }) { hadDraft = true }
       } else null
       if (current != null && current.first.id != document.info.id) throw StaleRevision()
+      if (arrival != null && hadDraft) throw StaleRevision()
+      fun checkAccess() {
+        if (!allowed(document.info) || current != null && !allowed(current.first))
+          throw SecurityException("Replica unavailable")
+      }
+      checkAccess()
       val next = document.copy(revision = Math.addExact(document.revision, 1L))
       if (document.revision != (current?.second ?: 0L)) {
-        if (next.revision == current?.second && load(next.info.id) == next) {
+        if (next.revision == current?.second && (arrival == null || lastReceipt == arrival) && load(next.info.id) == next) {
           syncDirectory()
           return@synchronized next
         }
@@ -367,10 +422,12 @@ class NotebookStore internal constructor(
         check(transcriptionReady) { "Transcription queue unavailable" }
         load(document.info.id).draft?.let { transcriptions.completedRecording(next, it) }
       } else null
-      val plan = NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, lastBlocks, marker)
+      val plan = NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, lastBlocks, marker,
+        received = arrival ?: lastReceipt)
       val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
+      checkAccess()
       DocumentLocks.changing(directory, next.info.id)
-      publish(target, next, plan, keep) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
+      publish(target, next, plan, keep, ::checkAccess) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
       lastBlocks = plan.blocks
       if (marker != null) transcriptions!!.confirm(marker, listOf(next))
       next
@@ -580,7 +637,7 @@ class NotebookStore internal constructor(
       val marker = if (transcribe) checkNotNull(transcriptions).imported(imported, consentPath) else null
       for (copy in imported) {
         val plan = NotebookArchive.Plan(listOf(copy), NotebookArchive.Profile.PRIVATE, publication = marker)
-        publish(File(staging, "${copy.info.id}.pn"), copy, plan, emptySet(), open)
+        publish(File(staging, "${copy.info.id}.pn"), copy, plan, emptySet(), open = open)
       }
       if (transcribe) transcriptions!!.checkRoute(consentPath)
       publishGroup(staging, imported.associate { it.info.id to it.revision })
@@ -630,13 +687,15 @@ class NotebookStore internal constructor(
     note: NotebookDocument,
     plan: NotebookArchive.Plan,
     keep: Set<String>,
+    checkAccess: () -> Unit = {},
     open: (Asset) -> InputStream,
   ) {
     PrivateZip(file).publish(keep, verify = { published ->
       ZipFile(published).use { zip ->
-        val (info, revision) = NotebookArchive.privateIndex(zip)
+        val (info, revision) = NotebookArchive.privateIndex(zip, onReceipt = { require(it == plan.received) })
         require(info == note.info && revision == note.revision)
         require(NotebookArchive.publicationMarker(zip) == plan.publication)
+        checkAccess()
       }
     }) { zip -> plan.write(zip, keep, open) }
   }

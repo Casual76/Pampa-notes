@@ -90,6 +90,23 @@ class NotebookPreviewTest {
     assertThrows(StaleRevision::class.java) { store.preview(moved.info) }
   }
 
+  @Test fun availabilityForTheFirstSheetIncludesNoAudioOriginalOrLaterPage() {
+    val background = Asset("a".repeat(64), 100, "application/pdf")
+    val photo = PageImage(asset = Asset("b".repeat(64), 22, "image/png"),
+      left = 14f, top = 120f, width = 17f, height = 15f)
+    val other = photo.copy(id = "later", asset = photo.asset.copy(sha256 = "c".repeat(64)))
+    val voice = Asset("d".repeat(64), 124, "audio/wav")
+    val original = Asset("e".repeat(64), 534, "application/sdocx")
+    val page = NotePage(text = PageText("Prisma"), pdf = PdfBackground(background, 1), images = listOf(photo))
+    val note = NotebookDocument(paginated = true, pages = listOf(page, NotePage(images = listOf(other))),
+      recordings = listOf(Recording(parts = listOf(RecordingPart(asset = voice, durationMs = 1)))),
+      originals = listOf(original))
+    val saved = store.save(note.copy(missingMedia = note.assets().mapTo(hashSetOf()) { it.sha256 }))
+    val preview = store.previewWithMedia(saved.info)
+    assertEquals(page, preview.page)
+    assertEquals(setOf(background.sha256, photo.asset.sha256), preview.missingMedia)
+  }
+
   @Test fun cancellationPropagatesDuringInkAndClosesTheSnapshot() {
     val page = NotePage(strokes = listOf(PenStroke(points = points(40_000))))
     val info = store.save(NotebookDocument(pages = listOf(page))).info

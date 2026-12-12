@@ -48,6 +48,7 @@ object NotebookArchive {
     @EncodeDefault(EncodeDefault.Mode.NEVER) val activePart: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val durationMs: Long = 0L,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val publication: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val received: String? = null,
   )
 
   @Serializable
@@ -84,6 +85,7 @@ object NotebookArchive {
     private val replica: Boolean = false,
     isolateLong: Boolean = false,
     maxMetadata: Int = MAX_METADATA,
+    val received: String? = null,
   ) {
     private val records = mutableListOf<ByteArray>()
     private val payloads = linkedMapOf<String, Pair<Long, () -> InputStream>>()
@@ -115,6 +117,7 @@ object NotebookArchive {
       require(notes.size in 1..MAX_NOTES && notes.distinctBy { it.info.id }.size == notes.size)
       require(profile == Profile.CURRENT || notes.size == 1)
       require(publication == null || profile == Profile.PRIVATE && NotebookDocument.validId(publication))
+      require(received == null || profile == Profile.PRIVATE && !replica && received.matches(PampaNoteContainer.hashPattern))
       var metadata = 0L
       val budget = inkBudget()
       val previousEnds = if (replica) previousBlocks.values.mapTo(hashSetOf()) { it.strokes.last().id } else emptySet()
@@ -149,6 +152,7 @@ object NotebookArchive {
         val voice = if (profile == Profile.PRIVATE && !replica && note.recordings.isNotEmpty()) {
           val encoded = PampaNoteContainer.utf8(json.encodeToString(note.recordings))
           metadata += encoded.size
+          if (received != null && metadata > MAX_METADATA) throw ReplicaCapacity()
           require(metadata <= MAX_METADATA) { "Notebook metadata limit" }
           hash(encoded).also { key -> payloads[key] = encoded.size.toLong() to { encoded.inputStream() } }
         } else null
@@ -161,16 +165,18 @@ object NotebookArchive {
         val duration = if (profile == Profile.CURRENT) 0L else note.recordings.fold(0L) { total, session ->
           session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.durationMs) }
         }
-        val index = Index(note.info, note.revision, digest, note.draft?.partId, duration, publication)
+        val index = Index(note.info, note.revision, digest, note.draft?.partId, duration, publication, received)
         val record = PampaNoteContainer.utf8(json.encodeToString(index) + "\n")
         require(record.size <= PampaNoteContainer.CHUNK_BYTES)
         records.add(record)
         metadata += content.size + record.size
         if (replica && metadata > maxMetadata) throw ReplicaCapacity()
+        if (received != null && metadata > MAX_METADATA) throw ReplicaCapacity()
         require(metadata <= MAX_METADATA) { "Notebook metadata limit" }
       }
       require(payloads.keys.none { it in media || it in absent })
-      if (replica && records.size + payloads.size + 1 > PampaNoteContainer.MAX_ENTRIES) throw ReplicaCapacity()
+      if ((replica || received != null) && records.size + payloads.size + media.size + 1 > PampaNoteContainer.MAX_ENTRIES)
+        throw ReplicaCapacity()
       require(records.size + payloads.size + media.size + 1 <= PampaNoteContainer.MAX_ENTRIES)
     }
 
@@ -197,7 +203,7 @@ object NotebookArchive {
     }
 
     internal fun backupPayloads(send: (String, ByteArray) -> Unit) {
-      require(!replica && profile == Profile.PRIVATE && publication == null && absent.isEmpty())
+      require(!replica && profile == Profile.PRIVATE && publication == null && received == null && absent.isEmpty())
       send(PampaNoteContainer.chunk(0), records.single())
       for ((key, payload) in payloads) {
         val raw = payload.second().use { it.readBytes() }
@@ -255,12 +261,12 @@ object NotebookArchive {
   internal fun readReplica(previous: Plan?, readRecord: (Int, ByteArray?) -> ByteArray): NotebookDocument {
     val indexBytes = readRecord(PampaNoteContainer.CHUNK_BYTES, null)
     val index = json.decodeFromString<Index>(PampaNoteContainer.utf8(indexBytes))
-    require(index.revision > 0 && index.activePart == null && index.publication == null)
+    require(index.revision > 0 && index.activePart == null && index.publication == null && index.received == null)
     val data = readRecord(MAX_METADATA - indexBytes.size, previous?.replicaContent())
     require(hash(data) == index.content)
     val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(data))
     require(body.draft == null && body.voiceBlock == null && body.pages.size in 1..NotebookDocument.MAX_PAGES)
-    require(body.recordings.all { it.versions.size <= 1 })
+    require(body.recordings.all { it.versions.size <= 1 && (!it.manuallySelected || it.currentVersion != null) })
     val budget = inkBudget()
     val pages = body.pages.map { page ->
       val strokes = page.ink.flatMap { digest ->
@@ -309,10 +315,12 @@ object NotebookArchive {
   internal fun privateIndex(
     zip: ZipFile,
     onDuration: (String, Long) -> Unit = { _, _ -> },
+    onReceipt: (String?) -> Unit = {},
     onDraft: (String) -> Unit = {},
   ): Pair<NoteInfo, Long> {
     header(zip, Profile.PRIVATE)
     val record = index(zip, 0)
+    onReceipt(record.received)
     record.activePart?.let { onDraft(record.info.id) }
     if (record.info.trashedAt == null && record.durationMs > 0) onDuration(record.info.id, record.durationMs)
     return record.info to record.revision
@@ -328,7 +336,10 @@ object NotebookArchive {
     val missingMedia: Set<String> = emptySet(),
   )
 
-  internal fun preview(zip: ZipFile, expected: NoteInfo, checkCancelled: () -> Unit): NotePage {
+  internal fun preview(zip: ZipFile, expected: NoteInfo, checkCancelled: () -> Unit): NotePage =
+    previewWithMedia(zip, expected, checkCancelled).page
+
+  internal fun previewWithMedia(zip: ZipFile, expected: NoteInfo, checkCancelled: () -> Unit): SheetPreview {
     header(zip, Profile.PRIVATE, checkCancelled)
     val record = index(zip, 0, checkCancelled)
     if (record.info != expected) throw StaleRevision()
@@ -341,11 +352,13 @@ object NotebookArchive {
     val document = NotebookDocument(record.info, record.revision, listOf(page), body.paginated)
     checkCancelled()
     document.validate()
+    val waiting = linkedSetOf<String>()
     for (asset in document.assets()) {
       checkCancelled()
-      if (asset.sha256 !in body.missingMedia) require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
+      if (asset.sha256 in body.missingMedia) waiting.add(asset.sha256)
+      else require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
     }
-    return page
+    return SheetPreview(page, waiting)
   }
 
   private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): String {
@@ -524,7 +537,7 @@ object NotebookArchive {
     decodeHeader(header, Profile.PRIVATE, entries.size)
     val raw = small(row, PampaNoteContainer.CHUNK_BYTES)
     val record = decodeIndex(raw)
-    require(record.publication == null && record.activePart == null)
+    require(record.publication == null && record.received == null && record.activePart == null)
     val budget = ReadBudget().apply { metadata = raw.size.toLong() }
     val document = decodeDocument(record, Profile.PRIVATE, budget) { digest, limit ->
       require(digest.matches(PampaNoteContainer.hashPattern))
@@ -564,7 +577,7 @@ object NotebookArchive {
       val name = PampaNoteContainer.chunk(position)
       expected += name
       val record = index(zip, position)
-      require(profile == Profile.PRIVATE || record.publication == null)
+      require(profile == Profile.PRIVATE || record.publication == null && record.received == null)
       require(ids.add(record.info.id))
       budget.metadata += zip.getEntry(name).size
       require(budget.metadata <= MAX_METADATA)
@@ -601,6 +614,7 @@ object NotebookArchive {
     val record = json.decodeFromString<Index>(PampaNoteContainer.utf8(raw))
     require(NotebookDocument.validId(record.info.id) && record.revision >= 0)
     require(record.publication == null || NotebookDocument.validId(record.publication))
+    require(record.received == null || record.received.matches(PampaNoteContainer.hashPattern))
     return record
   }
 

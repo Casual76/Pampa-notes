@@ -83,6 +83,7 @@ internal object NotebookReplica {
     maxMetadata: Int = NotebookArchive.MAX_METADATA,
   ): NotebookArchive.Plan {
     require(note.info.id == address.note.toString() && note.revision > 0 && note.draft == null)
+    require(note.recordings.none { it.manuallySelected && it.currentVersion == null })
     note.validate()
     val references = note.assets().mapTo(hashSetOf()) { it.sha256 }
     val logical = note.copy(
