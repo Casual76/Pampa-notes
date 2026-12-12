@@ -44,6 +44,7 @@ class MediaManifest(
   }
 
   internal val blockCount get() = hashes.size
+  internal fun hashBytes(index: Int) = hashes[index].hexToByteArray()
 
   internal fun block(index: Int): MediaBlock {
     val offset = index.toLong() * blockSize
@@ -51,19 +52,22 @@ class MediaManifest(
     return MediaBlock(offset, length, hashes[index])
   }
 
-  // Campi con lunghezza, nessun ID interpretato come percorso. Una versione nuova
-  // ha una destinazione distinta anche se la precedente è l'ultima copia rimasta.
-  internal fun storageKey(): String {
-    val key = ByteArrayOutputStream()
-    DataOutputStream(key).use {
-      it.writeUTF(accountId)
-      it.writeUTF(media.resourceId)
-      it.writeUTF(media.version)
-      it.writeLong(media.byteCount)
-      it.writeUTF(media.sha256)
-    }
-    return sha256(key.toByteArray(), key.size())
+  internal fun storageKey() = media.storageKey(accountId)
+}
+
+// Campi con lunghezza, nessun ID interpretato come percorso. Una versione nuova
+// ha una destinazione distinta anche se la precedente è l'ultima copia rimasta.
+internal fun MediaVersion.storageKey(accountId: String): String {
+  requireId(accountId)
+  val key = ByteArrayOutputStream()
+  DataOutputStream(key).use {
+    it.writeUTF(accountId)
+    it.writeUTF(resourceId)
+    it.writeUTF(version)
+    it.writeLong(byteCount)
+    it.writeUTF(sha256)
   }
+  return sha256(key.toByteArray(), key.size())
 }
 
 internal class MediaBlock(val offset: Long, val length: Int, private val hash: String) {
