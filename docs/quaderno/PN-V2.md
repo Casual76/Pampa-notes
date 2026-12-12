@@ -20,6 +20,21 @@ Questo documento descrive la prima implementazione sul ramo `t3/notes-quaderno`.
 - I [blocchi di grafia](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkBlocks.kt) usano un'intestazione binaria versione 1 e un conteggio. Le primitive sono quelle di `DataOutputStream`. Ogni tratto registra identità, punta, ARGB, spessore, eventuale legame audio e campioni. Ogni campione misura sei valori a 32 bit, nell'ordine x, y, tempo relativo, pressione, inclinazione e orientamento. Per i tre canali facoltativi l'assenza ha un valore distinto da zero. Lo zoom appartiene alla vista.
 - Le preferenze di navigazione e le definizioni delle cartelle stanno nel DataStore della biblioteca. Il PN mantiene il riferimento alla cartella. Perdere quelle preferenze consente di ricostruire le note e identificare le cartelle mancanti, ma i nomi e la gerarchia di queste ultime richiedono un backup anche della biblioteca.
 
+## Attributi dei tratti e nastro
+
+I blocchi di grafia possono avere la **versione 2**: dopo i campioni di ogni tratto c'è un `short` senza segno col numero di attributi (al massimo 32), poi le coppie «chiave, valore» scritte con `writeUTF`. Un blocco passa alla versione 2 solo se almeno uno dei suoi tratti ha un attributo. Altrimenti resta versione 1, identico byte per byte a prima, e la sua impronta non cambia: le note già salvate non vengono riscritte. Il [lettore](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkBlocks.kt) accetta le due versioni.
+
+Oggi gli attributi esistono solo per il nastro (`TAPE`). Su un altro pennello non si scrivono.
+
+| Chiave | Valori | Se manca |
+|---|---|---|
+| `tape.pattern` | `DOTS`, `CROSSES`, `STRIPES`, `CHECKS`, `WAVES`, `GRID`, `ZIGZAG`, `CONFETTI` | tinta unita (`PLAIN`) |
+| `tape.fit` | `TOP`, `MIDDLE`, `FULL` | spessore scelto a mano |
+
+`tape.fit` ricorda quale parte della riga copriva il nastro quando lo spessore si è adattato al testo. Posizione e spessore sono già nei campioni e in `width`: la resa non dipende dall'attributo. Una chiave o un valore sconosciuti si ignorano e la nota si apre con la tinta piena. Riscrivere con questo lettore una nota prodotta da uno scrittore più recente perde gli attributi che non conosce. Un lettore sperimentale precedente, che accetta solo la versione 1, rifiuta i blocchi con un nastro decorato o adattato al testo.
+
+La sagoma del nastro appartiene alla resa, non al formato: giunzioni tonde, estremità con gli angoli arrotondati e un bordo leggermente irregolare ricavato dall'identità del tratto, quindi uguale a schermo, nelle miniature, nel PDF e in Word. I nastri scritti prima e i nove `TapePen` importati da Samsung (campione S03) non hanno attributi e si disegnano con la stessa sagoma in tinta unita. Il colore resta un ARGB di cui si ignora l'alfa: un nastro coperto è sempre opaco. Lo stato «scoperto» rimane fuori dal documento (D37).
+
 ## Foto che seguono il testo
 
 Nel corpo di una pagina, `PageText.figures` è facoltativo. Ogni blocco riserva spazio sotto il paragrafo che termina al ritorno a capo indicato da `offset` (posizione UTF-16 del carattere LF). `height` è la misura aggiuntiva in unità foglio con il margine della foto. L'eventuale `imageId` deve riferirsi a un'immagine della stessa pagina. Sono univoci sia il ritorno a capo sia il riferimento. La [modifica](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/editing/TextPhotos.kt) aggiorna la posizione verticale della foto con le [metriche di stampa](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/text/PhotoLines.kt). La penna conserva le sue coordinate.

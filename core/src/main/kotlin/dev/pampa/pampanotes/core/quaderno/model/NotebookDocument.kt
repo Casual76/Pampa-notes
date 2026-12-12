@@ -167,7 +167,20 @@ data class PenStroke(
   val width: Float = 3.5f,
   val points: InkPoints,
   val audio: AudioAnchor? = null,
+  /** Solo per [Brush.TAPE]. Null sui nastri scritti prima del motivo e su quelli importati da Samsung. */
+  val tape: TapeStyle? = null,
 )
+
+/** Il motivo stampato sul nastro di ripasso. [PLAIN] e' la tinta piena dei nastri di prima. */
+enum class TapePattern { PLAIN, DOTS, CROSSES, STRIPES, CHECKS, WAVES, GRID, ZIGZAG, CONFETTI }
+
+/** Quale parte della riga copriva il nastro quando lo spessore si e' adattato al testo. */
+enum class TapeFit { TOP, MIDDLE, FULL }
+
+/** Gli attributi del nastro oltre a colore e spessore. Il valore di serie non aggiunge niente al documento. */
+data class TapeStyle(val pattern: TapePattern = TapePattern.PLAIN, val fit: TapeFit? = null) {
+  val isDefault get() = pattern == TapePattern.PLAIN && fit == null
+}
 
 data class NotePage(
   val id: String = newId(),
