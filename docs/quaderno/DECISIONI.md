@@ -54,6 +54,7 @@
 | D44 | La guida sotto la grafia entra con un'animazione. | Q4 |
 | D45 | Il nastro si rifà sul modello di Samsung Notes: forma morbida con bordi arrotondati, colori pastello e schemi decorati, spessore regolabile, «Raddrizza le righe», «Adatta spessore al testo» (sopra, a metà, tutto), «Rimuovi tutto il nastro»; scoperto resta solo un contorno leggero sopra il contenuto visibile, senza bordi duri. | Q4, Q6 · T03, T07, T14 |
 | D46 | Ordine: prima l'app **completamente funzionante** nella pratica, poi una fase **importante** dedicata alla grafica: colori, animazioni uniche curate quanto quelle di Samsung Notes, penne con comportamenti da app di disegno, menu riconoscibili invece dei componenti Fluid di serie. Per la fase grafica si potrà usare un gruppo di agenti dedicati. | Q4–Q11 |
+| D47 | **Priorità massima: un'app di note eccellente.** Quaderno deve essere prima di tutto un'app di note da usare ogni giorno, senza difetti e piacevole, al livello di Samsung Notes, OneNote e delle migliori app di note: scrittura a mano, testo, pagine, organizzazione, ricerca, velocità, affidabilità. Conversione da Samsung, voce e trascrizioni, esportazioni, più dispositivi e Aria si integrano, ma vengono dopo e non tolgono priorità al nucleo. | tutto il piano |
 
 ## Scelte affidate al progetto
 

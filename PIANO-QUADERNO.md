@@ -10,6 +10,8 @@ Quaderno è il nome di lavoro del progetto, non una seconda app. L'obiettivo è 
 
 > **Confine della release.** Il lavoro è in un nuovo worktree sul ramo `t3/notes-quaderno`, basato su `c831543`. La prossima uscita coordinata resta sul piano attuale di Notes e companion. Nessuna modifica di produzione, adozione engine, richiesta di pubblicazione o prova su dispositivo fa parte di questo piano. Anche un anticipo dei lavori richiederebbe una decisione nuova, non un'unione automatica.
 
+> **Priorità (D47, 12/12/2026).** Prima di tutto un'app di note eccellente da usare ogni giorno, al livello di Samsung Notes e OneNote: scrittura, testo, pagine, organizzazione, ricerca, velocità, affidabilità. Le funzioni più di nicchia (conversione Samsung, voce, esportazioni, più dispositivi, Aria) si integrano dopo, come aggiunte. Ordine (D46): le correzioni dalla prova sul Tab S9, poi l'app di note completa e senza difetti, poi le aggiunte, e per ultima una fase grafica dedicata per renderla premium.
+
 ## Per leggerlo senza affrontare tutto insieme
 
 | Se vuoi… | Apri |
