@@ -4,6 +4,16 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Ripresa fra due emulatori, lezioni e importazione
+
+Le prove del 12 dicembre riguardano il ramo dedicato. La procedura per ritornare all'applicazione della release rimane nella [guida alla prova](VERIFICA-LOCALE.md#ripristino).
+
+- **Q9a–b, `843fba0` e `9ab6df3`.** Riuscita la [prova su Android 11 e Android 8](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta) in due installazioni di test distinte. La conferma dopo la riapertura ha conservato una rinomina successiva alla ricezione. La foto è arrivata per una via separata. Il trasporto era quello del banco di prova. Restano esclusi rete reale e servizio Account. Nella variante offline una figura in attesa lascia leggibili testo e grafia anche nella miniatura.
+- La revisione ha individuato una perdita di dati concreta scegliendo tra due titoli. Ora la preferenza vale per il campo conteso. Una registrazione aggiunta indipendentemente sopravvive al ritorno sul dispositivo d'origine. Le prove coprono anche revoca del genitore, conservazione delle versioni vocali e superamento del limite della fusione. Il registro rilegge una stessa generazione al massimo una volta per chiamata. Il ciclo preparazione, scrittura e conferma ha richiesto cinque decodifiche nel test con aggiunta di un punto.
+- **Q7, `fb5a6a6` e `35955de`.** Il controllo di una selezione legge i riferimenti della voce dalle singole note. La conferma ricontrolla proprietario, revisioni, destinazione e stato dei lavori. Le regressioni includono la modifica di una nota altrove durante il riepilogo, il passaggio da «Sempre» a «Solo in ricarica», l'annullamento del passaggio PC dopo un errore locale e lo spazio necessario per annullare una coda. Nessuna chiamata a modelli o computer reali.
+- **Q6, `4c42058` e `aba0c58`.** Rettificata la [lettura degli SPI](CAMPIONI.md#riscontro-indipendente-sulla-geometria-degli-spi). Verificati anche la conversione dei paragrafi e il mantenimento degli stili. Non è disponibile un PDF di riferimento per S18. Proseguire con le verifiche strutturali senza riproporre la richiesta. L'importazione resta parziale.
+- **Q2, `7331d99`.** La [prova di arresto](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookProcessExitTest.kt) termina una JVM creata dal test durante la scrittura, dopo la preparazione del file, dopo la registrazione durevole dell'intenzione e dopo l'installazione. Le due strategie hanno recuperato la revisione prevista in tutti gli otto casi. Controllati anche la pulizia già dopo il catalogo, il contenuto dell'allegato e una seconda riapertura. Prova svolta su Linux. Non dimostra la persistenza dopo un'interruzione di alimentazione né la portabilità della sincronizzazione delle directory su Windows.
+
 ## Foto, PDF e riascolto del 12 dicembre
 
 I commit `1b751a9`, `791c15c` e `13a7f12` sono sul ramo dedicato. Per la prova si può usare la [guida alla variante offline](VERIFICA-LOCALE.md). L'app della release rimane separata.
@@ -56,7 +66,7 @@ I [riscontri per T01–T25](PROVE.md#risultati-parziali-della-prima-integrazione
 | Q6 | Lettura e conversione parziale | [Campioni](CAMPIONI.md). Riconosciuta la stessa fonte anche dopo modifiche locali. Mancano almeno cinque ritagli S18, calibrazione S01, confronto dell'intera resa e riconciliazione fra versioni diverse |
 | Q7 | Cattura e lettore locali integrati | Tempi, segnalibri, bozze, pause, velocità e registro durevole delle richieste con autorizzazioni di prova. Restano microfono e interruzioni su hardware, associazione, motori e notifiche |
 | Q8 | Esportatori collegati | PN, PDF, DOCX, anteprima di stampa Android. Sfondi PDF e porzioni di grafia molto dense possono diventare immagini nella resa. Restano verifiche Microsoft Word, provider esterni e stampanti fisiche |
-| Q9 | Prove isolate | Replica cifrata senza media, fusione a tre vie, trasferimento per blocchi e [recupero da PC simulato](SYNC.md#8-recupero-da-una-sola-copia-simulata). Mancano rete fra Android, gestione delle chiavi Account, server Notes e companion reali |
+| Q9 | Verifica tra emulatori | Base cifrata durevole, fusione a tre vie, trasferimento per blocchi e [recupero da PC simulato](SYNC.md#8-recupero-da-una-sola-copia-simulata). Mancano rete fra Android, gestione delle chiavi Account, server Notes e companion reali |
 | Q10 | Pannello e ricerca locale | Anteprima di testo e zone grafiche su richiesta. Nessun invio, risposta del modello o integrazione reale con gli strumenti di PampAI |
 | Q11 | Non avviata | Esiti, migrazione reversibile su copie, approvazione dedicata |
 

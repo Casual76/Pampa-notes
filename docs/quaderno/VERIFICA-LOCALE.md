@@ -53,6 +53,10 @@ Per aggiungere una registrazione esterna puoi scegliere un WAV PCM o un M4A AAC-
 
 La macchina di prova usa dati sintetici. Nessuna registrazione personale è stata ascoltata o inviata. La variante anonima non ha un PC associato o un motore di trascrizione autorizzato. L'interruttore per il lotto e il comando «Trascrivi tutto» sono condizionati alla disponibilità di una configurazione. Il registro e i comandi sono esercitati con configurazioni di prova, senza lanciare modelli reali.
 
+Nella configurazione di prova autorizzata, **Trascrivi tutto** è nel pannello delle registrazioni e in **Altro** sulla selezione o nella cartella corrente. Selezionare un mese permette di restringere l'operazione. Le sottocartelle restano escluse. Prima di accodare, controlla il numero di registrazioni e la destinazione. Le registrazioni già trascritte e quelle da verificare rimangono distinte. Aggiornare lo stato, riprovare gli errori compatibili o annullare una coda richiede un'azione esplicita. Cambiando nota o preferenze tra riepilogo e conferma occorre verificare di nuovo il lotto.
+
+Quando una replica dichiara che una foto o uno sfondo PDF è ancora in attesa, il foglio e la miniatura possono comunque mostrare il testo e l'inchiostro. La voce in attesa non interrompe la riproduzione di una parte valida. Le prove tra emulatori sono descritte nel [registro dello scambio](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta).
+
 ## Come ripetere i controlli in sviluppo
 
 - Su questa VM le build passano per `gradle-slots`. Per la variante usare `:app:assembleQuaderno`. Per l'APK dei test aggiungere `-PquadernoInstrumented=true :app:assembleQuadernoAndroidTest`. Il parametro cambia il bersaglio dei test nella sola invocazione.

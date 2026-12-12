@@ -26,6 +26,10 @@ Nel corpo di una pagina, `PageText.figures` è facoltativo. Ogni blocco riserva 
 
 Fissare la foto toglie il riferimento e mantiene la spaziatura per lasciare la didascalia al suo posto. Eliminare il ritorno a capo libera lo spazio e lascia la foto sul foglio. Passando alla pagina successiva si spostano le immagini ancora associate alla parte di testo trasferita. La duplicazione assegna nuovi identificatori. Il PN corrente conserva i collegamenti con le immagini ripulite. I documenti senza blocchi mantengono la rappresentazione precedente. Un lettore sperimentale precedente con schema rigido può rifiutare i documenti che contengono il campo nuovo.
 
+## Ricevuta della replica
+
+L'indice privato può contenere `received`, un'impronta di 64 cifre esadecimali che identifica la generazione ricevuta, l'ambito e la proiezione logica elaborata. Le modifiche locali la preservano fino alla ricezione seguente. Il campo è distinto dal marcatore delle richieste di trascrizione. Rimane escluso dalla duplicazione, dal profilo corrente, dalle generazioni di backup ricostruite e dai pacchetti di replica. I [test di riapertura](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/ReplicaReceiptTest.kt) controllano anche la consegna divergente con contenuto identico.
+
 ## Pubblicazione e recupero
 
 [NotebookSession](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/editing/NotebookSession.kt) serializza i salvataggi fuori dal thread grafico. Più eventi in arrivo durante una scrittura vengono raccolti nel successivo salvataggio. La chiusura ricontrolla la revisione dopo aver aggiornato il catalogo. Se un salvataggio fallisce l'editor continua a mostrare le modifiche e consente di riprovare. In caso di conflitto «Conserva copia locale» crea un documento indipendente dalla versione sul disco e comprende gli allegati inseriti nella sessione. Se l'utente scrive ancora durante la copia, il foglio resta aperto con le modifiche successive. Gli allegati mancanti restano esplicitamente indisponibili.

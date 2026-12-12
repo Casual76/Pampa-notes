@@ -72,12 +72,12 @@ Il registro si riferisce ai controlli locali del 12 dicembre. Le righe valgono p
 | T04 | Cronologia fra strumenti, taglio, incolla, foto e trasformazione di gruppo. Ripresa dopo errore di scrittura | Lunga sessione mista e modifiche ricevute durante la scrittura |
 | T05 | Scorciatoie, composizione, stili, selezioni, cambi di pagina e controllo dei comandi tardivi. [Ritorno alla penna](STATO.md#cambio-di-strumento-dopo-la-digitazione) riprovato sugli emulatori dopo la correzione | Tastiera fisica e IME Samsung, anche al cambio finestra |
 | T06 | Ritagli distinti, confini a pixel interi, rotazione di gruppo e preservazione delle sole pagine PDF usate | Riferimenti visivi Samsung e PDF con rotazioni o protezione |
-| T07 | 21 letture e riaperture, conservazione della fonte privata e riconoscimento del file identico | Cinque occorrenze S18, calibrazione S01, confronto di resa e aggiornamento di una fonte modificata |
+| T07 | 21 letture e riaperture, fonte privata e riconoscimento del file identico. Verificate le dimensioni di 37 SPI e il rientro di S01 | Cinque occorrenze S18, calibrazione S01, confronto di resa e aggiornamento di una fonte modificata |
 | T08 | Un'ora sintetica campionata, con pausa, eventi all'inizio, a metà e alla fine. Salto, Segui e velocità in test separati | Misura acustica e deriva del lettore su una lezione reale |
 | T09 | Importazioni PN v1 e ZIP su copie, scrittura PN v2, ricerca e riapertura senza indice esterno | Migrazione completa del database, degli allegati e dei backup della release |
-| T10 | Interruzioni simulate di preparazione, riscrittura, compattazione, ricezione, gruppo e ripristino | Arresto del processo reale a ogni confine, spazio esaurito e perdita di alimentazione |
-| T11 | Fusione a tre vie su base nota con revisioni divergenti, conflitti, voce e media in attesa | Sincronizzazione reale con arrivi fuori ordine e cursori scaduti |
-| T12 | Trasferimento interrotto tra due biblioteche sull'emulatore, seconda via e ripresa del solo blocco finale | Due Android senza PC, vie LAN e Tailscale effettive e sospensione in background |
+| T10 | [Otto arresti della JVM di scrittura](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookProcessExitTest.kt) su append e sostituzione. Interruzioni simulate di ricezione, gruppo e ripristino | Arresto del processo Android a ogni confine, spazio esaurito e perdita di alimentazione |
+| T11 | [Base persistente e ricevute](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta), conflitti di titolo e voce, ricezione doppia, ripresa dopo interruzione e rifiuto del genitore errato | Sincronizzazione reale con arrivi fuori ordine e cursori scaduti |
+| T12 | Scambio con trasporto di prova fra emulatori Android 8 e 11. Ripresa separata del solo blocco finale su una seconda via simulata | Due Android senza PC, vie LAN e Tailscale effettive e sospensione in background |
 | T13 | Flusso logico cifrato senza byte multimediali, chiave errata e revoca. APK senza permesso Internet | Verifica del servizio Notes e delle autorizzazioni reali |
 | T14 | Colori nei due temi, PDF in chiaro, figure ritagliate, lettura e risalvataggio DOCX con python-docx e LibreOffice | Word di Microsoft, stampa fisica, leggibilità per i casi densi e avvio a freddo PDF |
 | T15 | Anteprime a richiesta di testo e zone grafiche, filtro per lazo, perdita di accesso e limite di contesto | Verifica delle richieste effettive con il ponte PampAI |
@@ -90,4 +90,4 @@ Il registro si riferisce ai controlli locali del 12 dicembre. Le righe valgono p
 | T22 | Scelta di testo, porzioni e revisione verificabili localmente | Chat a più turni con due zone aggiornate e strumento vocale reale |
 | T23 | Ordini sintetici e attese, ricarica, preferenza PC e ripresa | Companion e PampAI, comportamento delle notifiche e vincoli del sistema |
 | T24 | Pulizia di PNG, PDF, PCM e AAC, assenza di fonti e storia, rifiuto di audio mancante o da verificare | Altri formati, tagli audio reali e controllo della copia ricevuta su installazione pulita |
-| T25 | Registro per utente e dispositivo, consenso di lotto e singolo PN, arresti, risposta tardiva, versioni corrette e nuova elaborazione PC | Riconoscimento effettivo sul PC della stessa richiesta da due dispositivi |
+| T25 | Registro per utente e dispositivo, consenso di lotto, selezione mensile e cartella, errori compatibili, ricarica e annullamento. Versioni corrette e miglioramento PC simulato | Riconoscimento effettivo sul PC della stessa richiesta da due dispositivi |
