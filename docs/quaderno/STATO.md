@@ -4,6 +4,13 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Correggere una trascrizione sul dispositivo
+
+- **Q7, `b7eebbf`.** Da **Gestisci registrazione** si può [correggere una trascrizione](VERIFICA-LOCALE.md#correggere-una-trascrizione-esistente) già presente senza chiamare un servizio. La correzione crea una versione, conserva la precedente e partecipa alla cronologia del foglio. «Salva come» mantiene soltanto la versione corrente.
+- La revisione ha fatto emergere il rischio di assegnare alle parole ripetute il tempo di quelle cancellate e di rinominare due persone che avevano la stessa etichetta in parti diverse. I riferimenti ambigui vengono esclusi. La rinomina vale solo per la parte indicata. Rimangono coperte da prove anche la composizione della tastiera, una richiesta PDF ancora in corso e l'errore per spazio insufficiente nel documento.
+- La [prova Android](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/QuadernoStartTest.kt) verifica la bozza e la selezione durante la ricreazione dell'Activity. Restano nella memoria del modello dell'editor. La terminazione del processo può perdere una bozza non confermata.
+- **Verifica del 12 dicembre.** Eseguiti 2.235 test core e 654 app, di cui 606 e 381 specifici di Quaderno, tutti superati senza esclusioni. Incluse le prove di carico, i 21 archivi e il servizio locale di prova per la compatibilità della release. Assemblati il debug ordinario, la variante Quaderno e i test. Lint ha rilevato zero errori, 2 avvisi core e 227 app, di cui 7 su Quaderno. Verificati identificativo, manifesto senza Internet, firma, allineamento e impronte degli APK installati. Superate 24 prove strumentali su 24 sia su Android 8 sia su Android 11. Per ripetere la verifica e tornare alla release seguire la [guida](VERIFICA-LOCALE.md#ripristino).
+
 ## Ripresa fra due emulatori, lezioni e importazione
 
 Le prove del 12 dicembre riguardano il ramo dedicato. La procedura per ritornare all'applicazione della release rimane nella [guida alla prova](VERIFICA-LOCALE.md#ripristino).

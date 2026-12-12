@@ -57,6 +57,15 @@ Nella configurazione di prova autorizzata, **Trascrivi tutto** è nel pannello d
 
 Quando una replica dichiara che una foto o uno sfondo PDF è ancora in attesa, il foglio e la miniatura possono comunque mostrare il testo e l'inchiostro. La voce in attesa non interrompe la riproduzione di una parte valida. Le prove tra emulatori sono descritte nel [registro dello scambio](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta).
 
+### Correggere una trascrizione esistente
+
+1. Apri una copia di prova con una trascrizione e tocca il microfono. In **Gestisci registrazione** scegli la versione corrente e **Correggi trascrizione**.
+2. Cerca una parola, apri il brano e correggila. Con **Crea versione** la correzione diventa corrente. La versione di partenza rimane disponibile. **Annulla** e **Ripristina** funzionano come per la scrittura sul foglio.
+3. Se la trascrizione distingue i parlanti, prova **Rinomina voce**. Controlla la parte della registrazione e il numero di interventi prima di confermare. Uno stesso nome in un'altra parte resta invariato.
+4. Per tornare alla versione precedente apri **Gestisci registrazione**, selezionala e scegli **Usa questa versione**. Con **Salva come** si consegna la sola versione corrente.
+
+Puoi ruotare lo schermo durante una correzione. La bozza resta nella memoria dell'editor e va confermata prima di chiudere l'app. Android può terminarne il processo e in quel caso il testo della bozza andrebbe perso.
+
 ## Come ripetere i controlli in sviluppo
 
 - Su questa VM le build passano per `gradle-slots`. Per la variante usare `:app:assembleQuaderno`. Per l'APK dei test aggiungere `-PquadernoInstrumented=true :app:assembleQuadernoAndroidTest`. Il parametro cambia il bersaglio dei test nella sola invocazione.
@@ -87,9 +96,9 @@ python3 -I engine/tools/allineamento-16kb.py app/build/outputs/apk/quaderno/app-
 
 Per una cartella diversa da quella definita da `ANDROID_HOME` si può passare `--build-tools` seguito dal percorso della versione installata. Il controllo si riferisce alla variante offline attuale. Se verrà aggiunto un canale di rete, le aspettative sui permessi andranno riviste insieme al protocollo.
 
-Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `13a7f12`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
+Le seguenti impronte SHA-256 identificano soltanto i file verificati il 12 dicembre sul codice `b7eebbf`. Una nuova compilazione può produrre impronte diverse. Per usare l'app serve soltanto il primo APK.
 
 | File | SHA-256 |
 |---|---|
-| `app-quaderno.apk` | `17cf1265f9c6c4fb9023dfc66bd420ce2d80828a0836fb65c37474a38a391931` |
-| `app-quaderno-androidTest.apk` | `1274e98ed433f90f44bd41564db1fd579bc5ab1a712516b91fff55530a355812` |
+| `app-quaderno.apk` | `716fb1ef8cbcdd1956555473276c8a4faa5b51f09d8da5695cd6ae830d86d76b` |
+| `app-quaderno-androidTest.apk` | `71acf644334ce27150cd8f0c2f74010596b0af7a0dab20feb959a416f4028c56` |
