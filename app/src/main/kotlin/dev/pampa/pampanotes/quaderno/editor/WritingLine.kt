@@ -1,11 +1,11 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.SystemClock
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
 import dev.pampa.pampanotes.core.quaderno.input.WritingGuide
@@ -13,7 +13,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A screen-weight rule below the ink. Its height belongs to the page, its weight to the display. */
+/**
+ * A screen-weight rule below the ink. Its height belongs to the page, its weight to the display.
+ * It grows out of the pen when it appears, slides to a new line instead of blinking, and fades
+ * after the pause (D44). The motion is FluidMotion's, and none with reduced motion.
+ */
 internal class WritingLine(private val sheet: NotebookSheet) {
   private val guide = WritingGuide()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -24,24 +28,64 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   private var previouslyVisible = false
   private var liftedAt = 0L
   private val expire = Runnable { sheet.invalidate() }
+  private val enter = FluidCurve(FluidMotion.smooth())
+  private val slide = FluidCurve(FluidMotion.standard())
+  private val leave = FluidCurve(FluidMotion.gentle())
+  private var entering = false
+  private var enterStart = 0L
+  private var enterX = 0.0
+  // The line on screen, in sheet units: where it comes from and where it is going.
+  private var toY = Double.NaN
+  private var fromY = Double.NaN
+  private var moveStart = 0L
 
   fun begin(at: SheetPoint, width: Float) {
     if (!sheet.tools.writingGuide) return
     sheet.removeCallbacks(expire)
     previouslyVisible = visible
     drawing = true
+    if (!visible) appear(at.x)
     visible = true
     guide.begin(at.x, at.y, sheet.page.width.toDouble(), width.toDouble())
   }
 
+  // The entrance starts with the pen, so a line found a few samples later is already on its way.
+  private fun appear(x: Double) {
+    entering = true
+    enterStart = SystemClock.uptimeMillis()
+    enterX = x
+    toY = Double.NaN
+  }
+
+  private fun shownY(now: Long) = fromY + (toY - fromY) * slide.at(now - moveStart)
+
+  /** Follow the guide to its line: the first position is taken as is, a new line is reached by a slide. */
+  private fun track(now: Long): Double {
+    val target = guide.line
+    if (!target.isFinite()) return target
+    if (toY.isNaN()) {
+      fromY = target
+      toY = target
+      moveStart = 0L
+    } else if (target != toY) {
+      fromY = shownY(now)
+      toY = target
+      moveStart = now
+    }
+    return target
+  }
+
   fun sample(x: Float, y: Float) {
-    if (drawing) guide.sample(x.toDouble(), y.toDouble())
+    if (!drawing) return
+    guide.sample(x.toDouble(), y.toDouble())
+    track(SystemClock.uptimeMillis())
   }
 
   fun finish() {
     if (!drawing) return
     drawing = false
     guide.finish()
+    track(SystemClock.uptimeMillis())
     liftedAt = SystemClock.uptimeMillis()
     schedule()
   }
@@ -59,6 +103,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
     if (!drawing) return
     drawing = false
     visible = previouslyVisible
+    if (!visible) toY = Double.NaN
     guide.cancel()
     schedule()
   }
@@ -66,6 +111,8 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   fun cancel() {
     drawing = false
     visible = false
+    toY = Double.NaN
+    entering = false
     guide.cancel()
     sheet.removeCallbacks(expire)
   }
@@ -76,21 +123,37 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   }
 
   fun draw(canvas: Canvas, view: SheetTransform) {
-    if (!visible || !sheet.tools.writingGuide || !guide.line.isFinite()) return
-    val y = (view.origin.y + guide.line * view.scale).toFloat()
-    if (y < 0 || y > sheet.height || sheet.width <= 0) return
+    if (!visible || !sheet.tools.writingGuide) return
+    val now = SystemClock.uptimeMillis()
+    val line = when {
+      track(now).isFinite() -> shownY(now)
+      // Starting a new line: the previous guide stays until the new base is known.
+      drawing && toY.isFinite() -> shownY(now)
+      else -> return
+    }
+    var animating = toY.isFinite() && slide.running(now - moveStart)
     var intensity = sheet.tools.guideStrength / 100f
     if (!drawing && !sheet.tools.keepGuide) {
-      val elapsed = SystemClock.uptimeMillis() - liftedAt - PAUSE_MS
+      val elapsed = now - liftedAt - PAUSE_MS
       if (elapsed >= 0) {
-        if (elapsed >= FADE_MS || !ValueAnimator.areAnimatorsEnabled()) {
+        val gone = leave.at(elapsed)
+        if (gone >= 1f) {
           visible = false
+          toY = Double.NaN
           return
         }
-        intensity *= 1f - elapsed.toFloat() / FADE_MS
-        sheet.postInvalidateOnAnimation()
+        intensity *= 1f - gone
+        animating = true
       }
     }
+    var grown = 1f
+    if (entering) {
+      grown = enter.at(now - enterStart).coerceIn(0f, 1f)
+      if (enter.running(now - enterStart)) animating = true else entering = false
+    }
+    if (animating) sheet.postInvalidateOnAnimation()
+    val y = (view.origin.y + line * view.scale).toFloat()
+    if (y < 0 || y > sheet.height || sheet.width <= 0 || grown <= 0f) return
     val density = sheet.resources.displayMetrics.density
     val color = if (sheet.dark && sheet.page.paperFollowsTheme) DARK_PAPER else LIGHT_PAPER
     if (lastWidth != sheet.width || lastColor != color) {
@@ -101,14 +164,17 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       paint.shader = LinearGradient(0f, 0f, lastWidth.toFloat(), 0f,
         intArrayOf(end, color, color, end), floatArrayOf(0f, fade, 1 - fade, 1f), Shader.TileMode.CLAMP)
     }
-    paint.alpha = (255 * intensity).roundToInt().coerceIn(0, 255)
+    paint.alpha = (255 * intensity * grown).roundToInt().coerceIn(0, 255)
     paint.strokeWidth = max(1f, density * .9f)
-    canvas.drawLine(0f, y, lastWidth.toFloat(), y, paint)
+    // While it appears the rule spreads out from the pen to both edges.
+    val pen = (view.origin.x + enterX * view.scale).toFloat().coerceIn(0f, lastWidth.toFloat())
+    val left = if (grown < 1f) pen * (1f - grown) else 0f
+    val right = if (grown < 1f) pen + (lastWidth - pen) * grown else lastWidth.toFloat()
+    canvas.drawLine(left, y, right, y, paint)
   }
 
   private companion object {
     const val PAUSE_MS = 3200L
-    const val FADE_MS = 200L
     val LIGHT_PAPER = 0xff2361be.toInt()
     val DARK_PAPER = 0xff91bcff.toInt()
   }

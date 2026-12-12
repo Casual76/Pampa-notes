@@ -65,6 +65,8 @@ class NotebookWritingDeviceTest {
     onSheet(NotebookTools(keepGuide = true, shapes = false)) { pixels ->
       val canvas = Canvas(pixels)
       fun reference(): Int {
+        // The guide grows in and slides to a new row (D44): read it once it has settled.
+        android.os.SystemClock.sleep(900)
         draw(canvas)
         val rows = (0 until pixels.height).filter { pixels.getPixel(844, it) != Color.WHITE }
         assertFalse(rows.isEmpty())

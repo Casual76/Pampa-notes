@@ -71,11 +71,13 @@ class WritingLineTest {
   }
 
   // Read a column well away from every actual mark. There should be exactly
-  // one short band of pixels on either light or dark paper.
-  private fun line(): IntRange? {
+  // one short band of pixels on either light or dark paper. The guide enters and
+  // moves with an animation: by default the reading waits until it has settled.
+  private fun line(settle: Boolean = true, column: Int = 844): IntRange? {
+    if (settle) ShadowSystemClock.advanceBy(Duration.ofMillis(900))
     sheet.draw(paint)
     val pixels = (0 until image.height).filter { row ->
-      image.getPixel(844, row) != if (sheet.dark) Color.BLACK else Color.WHITE
+      image.getPixel(column, row) != if (sheet.dark) Color.BLACK else Color.WHITE
     }
     if (pixels.isEmpty()) return null
     assertTrue("Multiple guides $pixels", pixels.last() - pixels.first() < 5)
@@ -251,5 +253,58 @@ class WritingLineTest {
       looper.idleFor(Duration.ofSeconds(4))
       assertTrue("The display needs refreshing after the writing pause", shadow.wasInvalidated())
     } finally { activity.pause().stop().destroy() }
+  }
+
+  @Test fun theGuideGrowsOutOfThePenAndLeavesSoftly() {
+    pen(MotionEvent.ACTION_DOWN, 300f, 201f)
+    pen(MotionEvent.ACTION_MOVE, 303f, 223f)
+    pen(MotionEvent.ACTION_MOVE, 308f, 202f)
+    assertNull(line(settle = false, column = 330))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(120))
+    val growing = requireNotNull(line(settle = false, column = 330))
+    assertNull(line(settle = false, column = 844))
+    val settled = requireNotNull(line())
+    assertEquals(growing, settled)
+    assertEquals(settled, line(settle = false, column = 330))
+    pen(MotionEvent.ACTION_UP, 312f, 235f)
+    fun shade(): Int {
+      sheet.draw(paint)
+      return Color.red(image.getPixel(844, settled.first))
+    }
+    ShadowSystemClock.advanceBy(Duration.ofMillis(3000))
+    val full = shade()
+    ShadowSystemClock.advanceBy(Duration.ofMillis(330))
+    val leaving = shade()
+    assertTrue("$full then $leaving", leaving in full + 1..254)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    assertNull(line(settle = false))
+    assertEquals(1, changes.size)
+  }
+
+  @Test fun aNewLineMovesTheGuideWithoutItEverDisappearing() {
+    letter()
+    val first = requireNotNull(line())
+    pen(MotionEvent.ACTION_DOWN, 174f, 237f)
+    assertEquals(first, line(settle = false))
+    pen(MotionEvent.ACTION_MOVE, 176f, 257f)
+    pen(MotionEvent.ACTION_UP, 186f, 239f)
+    val moving = requireNotNull(line(settle = false))
+    assertTrue("$moving", moving.first in first.first until first.first + 37)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(90))
+    val between = requireNotNull(line(settle = false))
+    assertTrue("$between", between.first in first.first + 1 until first.first + 37)
+    assertEquals(first.first + 37, requireNotNull(line()).first)
+  }
+
+  @Test fun withReducedMotionTheGuideAppearsAndMovesAtOnce() {
+    val scale = android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType)
+    scale.invoke(null, 0f)
+    try {
+      letter()
+      val first = requireNotNull(line(settle = false))
+      assertTrue(first.first in 220..225)
+      letter(x = 174f, y = 257f)
+      assertEquals(first.first + 37, requireNotNull(line(settle = false)).first)
+    } finally { scale.invoke(null, 1f) }
   }
 }
