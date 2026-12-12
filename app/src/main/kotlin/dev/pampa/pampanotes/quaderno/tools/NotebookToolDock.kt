@@ -57,6 +57,7 @@ internal fun NotebookToolDock(
   modifier: Modifier = Modifier,
   study: TapeStudy? = null,
   clearPage: (() -> Unit)? = null,
+  clearTapes: (() -> Unit)? = null,
   stacked: Boolean = false,
   onKeyboard: (() -> Unit)? = null,
 ) {
@@ -131,10 +132,7 @@ internal fun NotebookToolDock(
       when (tools.selected) {
         EditorTool.PEN, EditorTool.HIGHLIGHTER -> InkOptions(tools, onTools, dark, recents)
         EditorTool.ERASER -> EraserOptions(tools, onTools)
-        EditorTool.TAPE -> {
-          InkOptions(tools, onTools, dark, recents)
-          TapeOptions(tools, onTools, study) { origin = null }
-        }
+        EditorTool.TAPE -> TapeOptions(tools, onTools, recents, study, clearTapes) { origin = null }
         EditorTool.LASSO -> LassoOptions(tools, onTools)
         EditorTool.LASER -> LaserOptions(tools, onTools, recents)
         EditorTool.TEXT -> Unit

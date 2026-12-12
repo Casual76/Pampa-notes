@@ -505,6 +505,11 @@ internal fun NotebookEditor(
                 clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                   StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
                   { clearInk = page to tools }
+                } else null,
+                // «Rimuovi tutto il nastro»: the same confirmed, single undoable step as the eraser's.
+                clearTapes = if (tools.selected == EditorTool.TAPE && !selectionWork.busy &&
+                  StudyTape.canClear(page, highlighterOnly = false, tapeOnly = true)) {
+                  { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
                 } else null)
               if (typing) FormattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,

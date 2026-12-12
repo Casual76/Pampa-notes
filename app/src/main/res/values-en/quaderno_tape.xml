@@ -1,6 +1,6 @@
 <resources>
   <string name="qtools_tape">Tape</string>
-  <string name="qtools_tape_straight">Straight tape</string>
+  <string name="qtools_tape_straight">Straighten lines</string>
   <string name="qtools_tape_only">Tape only</string>
   <string name="qtools_tape_items">Tapes</string>
   <string name="qtools_tape_tip">Drag to cover an answer. Tap the tape to read it and tap again to cover it.</string>
@@ -15,4 +15,22 @@
   <string name="qtools_clear_both">Remove tape and highlights</string>
   <string name="qtools_clear_keep">Text, images and recordings stay in the note. Use Undo to restore the strokes.</string>
   <string name="qtools_clear_now">Remove</string>
+  <string name="qtools_tape_fit">Fit thickness to text</string>
+  <string name="qtools_tape_fit_note">Where there is no text underneath, the tape keeps the chosen thickness.</string>
+  <string name="qtools_tape_fit_top">Cover the top half of the line</string>
+  <string name="qtools_tape_fit_middle">Cover the middle of the line</string>
+  <string name="qtools_tape_fit_full">Cover the whole line</string>
+  <string name="qtools_tape_patterns">Pattern</string>
+  <string name="qtools_tape_preview">Tape preview</string>
+  <string name="qtools_tape_other_color">Other color</string>
+  <string name="qtools_tape_remove_all">Remove all tape</string>
+  <string name="qtools_tape_plain">Plain</string>
+  <string name="qtools_tape_dots">Dots</string>
+  <string name="qtools_tape_crosses">Crosses</string>
+  <string name="qtools_tape_stripes">Stripes</string>
+  <string name="qtools_tape_checks">Checks</string>
+  <string name="qtools_tape_waves">Waves</string>
+  <string name="qtools_tape_grid">Grid</string>
+  <string name="qtools_tape_zigzag">Zigzag</string>
+  <string name="qtools_tape_confetti">Confetti</string>
 </resources>

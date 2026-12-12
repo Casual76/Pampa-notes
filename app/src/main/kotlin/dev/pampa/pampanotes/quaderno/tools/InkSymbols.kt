@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import dev.pampa.pampanotes.core.quaderno.model.TapeFit
 
 internal object InkSymbols {
   private fun outline(name: String, line: PathBuilder.() -> Unit): ImageVector =
@@ -83,6 +84,39 @@ internal object InkSymbols {
       curveTo(13f, 6.8f, 7f, 6.8f, 7f, 11f)
       curveTo(7f, 15.2f, 13f, 15.2f, 13f, 11f)
     }
+  }
+
+  // A capital T and the part of the line that the tape covers, behind it.
+  private fun fitSymbol(name: String, top: Float, bottom: Float): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+      path(fill = SolidColor(Color.Black), fillAlpha = .38f) {
+        moveTo(4f, top + 1f)
+        quadTo(4f, top, 5f, top)
+        horizontalLineTo(19f)
+        quadTo(20f, top, 20f, top + 1f)
+        verticalLineTo(bottom - 1f)
+        quadTo(20f, bottom, 19f, bottom)
+        horizontalLineTo(5f)
+        quadTo(4f, bottom, 4f, bottom - 1f)
+        close()
+      }
+      path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 2.1f,
+        strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+        moveTo(6.5f, 5f)
+        horizontalLineTo(17.5f)
+        moveTo(12f, 5f)
+        verticalLineTo(19f)
+      }
+    }.build()
+
+  private val fitTop by lazy { fitSymbol("Quaderno.TapeFitTop", 2.5f, 12f) }
+  private val fitMiddle by lazy { fitSymbol("Quaderno.TapeFitMiddle", 8.5f, 15.5f) }
+  private val fitFull by lazy { fitSymbol("Quaderno.TapeFitFull", 2.5f, 21.5f) }
+
+  fun tapeFit(fit: TapeFit): ImageVector = when (fit) {
+    TapeFit.TOP -> fitTop
+    TapeFit.MIDDLE -> fitMiddle
+    TapeFit.FULL -> fitFull
   }
 
   val minus by lazy {

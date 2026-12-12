@@ -43,7 +43,9 @@ class NotebookToolPanelTest {
   private var touches = 0
   private lateinit var root: android.view.View
 
-  private fun compose(font: Float = 1f, rtl: Boolean = false) {
+  private var tapesRemoved = 0
+
+  private fun compose(font: Float = 1f, rtl: Boolean = false, removable: Boolean = false) {
     rule.setContent {
       PampaTheme(settings = EngineSettings()) {
         root = androidx.compose.ui.platform.LocalView.current
@@ -59,6 +61,7 @@ class NotebookToolPanelTest {
             NotebookToolDock(
               tools, { tools = it }, dark = rtl, canUndo = false, canRedo = false,
               onUndo = {}, onRedo = {}, onWheel = {}, modifier = Modifier.align(Alignment.BottomCenter),
+              clearTapes = if (removable) ({ tapesRemoved++ }) else null,
             )
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
@@ -223,5 +226,75 @@ class NotebookToolPanelTest {
     rule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
     rule.waitForIdle()
     assertEquals(start, tools.marker.color ushr 24)
+  }
+
+  @Test fun theTapePanelPreviewsFitsAndPatternsAndRemovesAllTapeAtOnce() {
+    tools = NotebookTools(EditorTool.TAPE)
+    compose(removable = true)
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    button(R.string.qtools_tape_preview).assertExists()
+    row(R.string.qtools_tape_straight).performScrollTo().assertIsOn()
+    button(R.string.qtools_tape_fit_middle).assertDoesNotExist()
+    row(R.string.qtools_tape_fit).performScrollTo().performClick()
+    button(R.string.qtools_tape_fit_full).performScrollTo().assertIsSelected()
+    button(R.string.qtools_tape_fit_middle).performClick()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_patterns)).performScrollTo().performClick()
+    button(R.string.qtools_tape_waves).performScrollTo().performClick()
+    val waves = dev.pampa.pampanotes.quaderno.ink.TapePalette.presets
+      .first { it.first == dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES }.second
+    rule.runOnIdle {
+      assertEquals(NotebookTools(EditorTool.TAPE, tapeFitText = true,
+        tapeFit = dev.pampa.pampanotes.core.quaderno.model.TapeFit.MIDDLE,
+        tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES,
+        tape = NotebookTools().tape.copy(color = waves)), tools)
+    }
+    button(R.string.qtools_tape_waves).assertIsSelected()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).performScrollTo().performClick()
+    rule.runOnIdle { assertEquals(1, tapesRemoved) }
+    // The panel closes for the confirmation, and nothing else changed.
+    button(R.string.qtools_tape_preview).assertDoesNotExist()
+    rule.runOnIdle { assertEquals(0, touches) }
+  }
+
+  @Test fun withoutTapeOnThePageThereIsNothingToRemove() {
+    tools = NotebookTools(EditorTool.TAPE)
+    compose()
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    button(R.string.qtools_tape_preview).assertExists()
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).assertDoesNotExist()
+  }
+
+  // A picture of the panel for review next to Samsung's (build/tape-work/renders), and a check
+  // that the preview really paints the tape's colour.
+  @Config(sdk = [30])
+  @Test fun theTapePanelPaintsItsPreviewInTheTapeColour() {
+    tools = NotebookTools(EditorTool.TAPE, tapeFitText = true,
+      tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.DOTS,
+      tape = NotebookTools().tape.copy(color = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]))
+    compose(removable = true)
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    val preview = button(R.string.qtools_tape_preview).getUnclippedBoundsInRoot()
+    fun shot(name: String): android.graphics.Bitmap {
+      val bitmap = rule.runOnIdle { root.drawToBitmap() }
+      val out = generateSequence(java.io.File(System.getProperty("user.dir")!!).absoluteFile) { it.parentFile }
+        .firstOrNull { java.io.File(it, "settings.gradle").exists() }?.let { java.io.File(it, "build/tape-work/renders") }
+      if (out != null) {
+        out.mkdirs()
+        java.io.File(out, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+      }
+      return bitmap
+    }
+    val first = shot("pannello-1")
+    val peach = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]
+    var tinted = 0
+    for (y in preview.top.value.toInt() until preview.bottom.value.toInt()) {
+      for (x in preview.left.value.toInt() until preview.right.value.toInt()) if (first.getPixel(x, y) == peach) tinted++
+    }
+    assertTrue("$tinted pixels of the tape in the preview", tinted > 400)
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_patterns)).performScrollTo().performClick()
+    button(R.string.qtools_tape_confetti).performScrollTo()
+    shot("pannello-2")
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).performScrollTo()
+    shot("pannello-3")
   }
 }
