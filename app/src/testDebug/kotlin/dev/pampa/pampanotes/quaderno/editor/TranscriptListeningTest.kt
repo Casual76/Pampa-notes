@@ -116,6 +116,11 @@ class TranscriptListeningTest {
     show(recording.copy(versions = listOf(version)), version)
     tap(1)
     assertTrue(linked.isEmpty())
+    // Le scelte si calcolano su Dispatchers.Default, che waitForIdle() non aspetta: senza
+    // questa attesa il clic poteva arrivare prima che la finestra di scelta fosse pronta.
+    rule.waitUntil(5_000) {
+      rule.onAllNodesWithText("00:08,550", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
     rule.onNodeWithText("00:08,550", substring = true).performClick()
     assertEquals(6550L, lead.startMs(linked.single()))
   }
