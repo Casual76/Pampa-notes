@@ -32,7 +32,43 @@ class SheetTransformTest {
     val capped = enlarged.zoomBy(10.0, end)
     assertEquals(6.0, capped.zoom, 0.0)
     assertEquals(sheet.toSheet(focus), capped.toSheet(end))
-    assertEquals(sheet.origin, capped.zoomBy(0.01, end, focus).origin)
+    // D43: in uscita ci si ferma al 75% della larghezza adattata, non più al 100%.
+    assertEquals(SheetTransform.MIN_ZOOM, capped.zoomBy(0.01, end, focus).zoom, 0.0)
+  }
+
+  @Test
+  fun `D43 lo zoom scende fino al 75 per cento con il foglio al centro e lo stesso spessore logico`() {
+    val smaller = sheet.zoomBy(0.5, focus)
+    assertEquals(0.75, smaller.zoom, 0.0)
+    assertEquals(0.375, smaller.scale, 1e-12)
+    val left = smaller.toScreen(SheetPoint(0.0, 0.0)).x
+    val right = smaller.toScreen(SheetPoint(1000.0, 0.0)).x
+    assertEquals(viewport.leftPx + viewport.widthPx - right, left - viewport.leftPx, 1e-9)
+    assertTrue(left > viewport.leftPx + viewport.marginPx)
+    // Più stretto della finestra, il foglio non scorre di lato; in verticale sì.
+    assertEquals(smaller.origin.x, smaller.panBy(120.0, 0.0).origin.x, 0.0)
+    assertEquals(smaller.origin.y - 50.0, smaller.panBy(0.0, -50.0).origin.y, 1e-9)
+    // Lo zoom è una lente: lo spessore sul foglio resta quello della punta.
+    assertEquals(0.9375, smaller.strokeWidthPx(2.5), 1e-12)
+    val back = smaller.zoomBy(4.0 / 3.0, focus)
+    assertEquals(1.0, back.zoom, 1e-12)
+    assertEquals(sheet.origin.x, back.origin.x, 1e-9)
+  }
+
+  @Test
+  fun `D43 il minimo resta con rotazione pannello e una vista salvata troppo piccola`() {
+    val smaller = sheet.zoomBy(0.1, focus).panBy(0.0, -3_000.0)
+    val reading = smaller.toSheet(viewport.center).y
+    val narrow = Viewport(340.0, 510.0, 10.0, leftPx = 125.0, topPx = 42.0)
+    val rotated = smaller.withViewport(narrow)
+    assertEquals(SheetTransform.MIN_ZOOM, rotated.zoom, 0.0)
+    assertEquals(reading, rotated.toSheet(narrow.center).y, 1e-7)
+    val left = rotated.toScreen(SheetPoint(0.0, 0.0)).x
+    val right = rotated.toScreen(SheetPoint(1000.0, 0.0)).x
+    assertEquals(narrow.leftPx + narrow.widthPx - right, left - narrow.leftPx, 1e-9)
+    assertEquals(SheetTransform.MIN_ZOOM, SheetTransform(1000.0, 5000.0, viewport, zoom = 0.2).zoom, 0.0)
+    // Il pizzico non scende sotto il minimo e non sposta il punto di lettura al limite.
+    assertEquals(rotated.readingPoint, rotated.zoomBy(0.5, narrow.center).readingPoint)
   }
 
   @Test
@@ -83,7 +119,8 @@ class SheetTransformTest {
     val narrow = initial.withViewport(Viewport(300.0, 840.0, 20.0))
     assertEquals(narrow.readingPoint, narrow.panBy(0.0, 0.0).readingPoint)
     assertEquals(initial.origin.y, narrow.panBy(1.0, 0.0).withViewport(viewport).origin.y, 1e-9)
-    assertEquals(narrow.readingPoint, narrow.zoomBy(0.5, focus).readingPoint)
+    val least = narrow.zoomBy(0.5, focus)
+    assertEquals(least.readingPoint, least.zoomBy(0.5, focus).readingPoint)
   }
 
   @Test
@@ -112,8 +149,10 @@ class SheetTransformTest {
       assertEquals(screen.x, back.x, 1e-7)
       assertEquals(screen.y, back.y, 1e-7)
       val end = view.toScreen(SheetPoint(view.sheetWidth, view.sheetHeight))
-      assertTrue(view.origin.x <= 80.0 + 1e-7 && view.origin.y <= 30.0 + 1e-7)
-      assertTrue(end.x >= view.viewport.leftPx + view.viewport.widthPx - 20.0 - 1e-7 && end.y >= 830.0)
+      assertTrue(view.origin.y <= 30.0 + 1e-7 && end.y >= 830.0)
+      val inner = view.viewport.leftPx + view.viewport.widthPx - 20.0
+      if (view.zoom >= 1.0) assertTrue(view.origin.x <= 80.0 + 1e-7 && end.x >= inner - 1e-7)
+      else assertEquals(inner - end.x, view.origin.x - 80.0, 1e-7)
     }
   }
 

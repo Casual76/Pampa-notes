@@ -36,7 +36,8 @@ data class Viewport(
 
 /**
  * Una sola vista immutabile per carta, tratti, testo, cursore e hit test.
- * Lo zoom 1 adatta la larghezza ai margini. Il foglio corto parte in alto.
+ * Lo zoom 1 adatta la larghezza ai margini; in uscita si scende fino a [MIN_ZOOM] (D43), con il foglio al centro
+ * in orizzontale. Il foglio corto parte in alto.
  * [readingPoint] è il punto che si vuole al centro, anche se per ora un bordo lo impedisce.
  */
 class SheetTransform(
@@ -52,7 +53,7 @@ class SheetTransform(
     require(maxZoom.isFinite() && maxZoom >= 1.0 && zoom.isFinite() && zoom > 0.0)
   }
 
-  val zoom = zoom.coerceIn(1.0, maxZoom)
+  val zoom = zoom.coerceIn(MIN_ZOOM, maxZoom)
   private val fitScale = (viewport.widthPx - 2 * viewport.marginPx) / sheetWidth
 
   /** Pixel per unità foglio. [origin] è la traslazione in pixel da applicare dopo la scala. */
@@ -62,14 +63,16 @@ class SheetTransform(
   init {
     require(scale > 0.0 && (sheetWidth * scale).isFinite() && (sheetHeight * scale).isFinite())
     origin = ScreenPoint(
-      leftOrTop(viewport.leftPx, viewport.widthPx, sheetWidth, readingPoint.x),
-      leftOrTop(viewport.topPx, viewport.heightPx, sheetHeight, readingPoint.y),
+      leftOrTop(viewport.leftPx, viewport.widthPx, sheetWidth, readingPoint.x, centred = true),
+      leftOrTop(viewport.topPx, viewport.heightPx, sheetHeight, readingPoint.y, centred = false),
     )
   }
 
-  private fun leftOrTop(startPx: Double, sizePx: Double, extent: Double, target: Double): Double {
+  /** Più stretto dello spazio, il foglio sta al centro in orizzontale e in alto in verticale. */
+  private fun leftOrTop(startPx: Double, sizePx: Double, extent: Double, target: Double, centred: Boolean): Double {
     val first = startPx + viewport.marginPx
     val last = startPx + sizePx - viewport.marginPx - extent * scale
+    if (centred && last > first) return (first + last) / 2
     return (startPx + sizePx / 2 - target * scale).coerceIn(minOf(first, last), first)
   }
 
@@ -93,7 +96,7 @@ class SheetTransform(
   /** Il punto sotto [focus] rimane sotto [newFocus] fin dove lo consentono i bordi. */
   fun zoomBy(factor: Double, focus: ScreenPoint, newFocus: ScreenPoint = focus): SheetTransform {
     require(factor.isFinite() && factor > 0.0)
-    val nextZoom = (zoom * factor).coerceIn(1.0, maxZoom)
+    val nextZoom = (zoom * factor).coerceIn(MIN_ZOOM, maxZoom)
     if (nextZoom == zoom && newFocus == focus) return this
 
     // Prima spostiamo l'origine in pixel. Nel pan puro il rapporto è esattamente uno.
@@ -122,4 +125,9 @@ class SheetTransform(
   /** Quando la striscia cresce si riparte dalla posizione visibile, senza seguire il nuovo fondo. */
   fun withSheetHeight(height: Double) =
     SheetTransform(sheetWidth, height, viewport, maxZoom, zoom, toSheet(viewport.center))
+
+  companion object {
+    /** D43: in uscita lo zoom si ferma al 75% della larghezza adattata. */
+    const val MIN_ZOOM = 0.75
+  }
 }

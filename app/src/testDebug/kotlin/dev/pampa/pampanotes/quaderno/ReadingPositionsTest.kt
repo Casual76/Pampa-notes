@@ -35,6 +35,20 @@ class ReadingPositionsTest {
     assertEquals(0.0, opened.view(newId(), pages[0].id)[0], 0.0)
   }
 
+  @Test fun d43_aLensZoomedOutTo75PercentIsRememberedButNothingSmaller() {
+    val note = NotebookDocument()
+    val page = note.pages.single().id
+    val book = ReadingPositions(prefs)
+    doubleArrayOf(0.75, 540.0, 1200.0).copyInto(book.view(note.info.id, page))
+    book.save(note.info.id, page)
+    assertArrayEquals(doubleArrayOf(0.75, 540.0, 1200.0), ReadingPositions(prefs).view(note.info.id, page), 0.0)
+    val other = NotebookDocument()
+    val otherPage = other.pages.single().id
+    doubleArrayOf(0.5, 540.0, 1200.0).copyInto(book.view(other.info.id, otherPage))
+    book.save(other.info.id, otherPage)
+    assertEquals(0.0, ReadingPositions(prefs).view(other.info.id, otherPage)[0], 0.0)
+  }
+
   @Test fun theListIsBoundedAndIgnoresInvalidValuesWithoutKeepingAnyNoteText() {
     val notes = List(7) { NotebookDocument(info = NoteInfo(title = "a private phrase")) }
     val book = ReadingPositions(prefs, capacity = 3)

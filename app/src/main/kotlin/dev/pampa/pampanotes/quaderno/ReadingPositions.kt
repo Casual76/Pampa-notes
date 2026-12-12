@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import org.json.JSONArray
 
@@ -58,7 +59,7 @@ internal class ReadingPositions(
     preferences.edit { putString(KEY, entries.toString()) }
   }
 
-  private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= 1.0) &&
+  private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= SheetTransform.MIN_ZOOM) &&
     this[1] in -10_000_000.0..10_000_000.0 && this[2] in -10_000_000.0..10_000_000.0
 
   private companion object { const val KEY = "places" }
