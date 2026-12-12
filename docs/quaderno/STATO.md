@@ -4,6 +4,14 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Riapertura di un’esportazione PN v1
+
+**T09, `ee195e3`.** Il 12 dicembre tre casi di [prova Android](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/legacy/LegacyRoomDeviceTest.kt) hanno verificato l’importazione di copie, il ripristino di voci e tempi sulla versione grezza, la conservazione privata della versione alternativa e il rifiuto dell’intero lotto se una cartella è protetta. Alla riapertura nessun ordine di trascrizione. Il PN esportato dalla copia contiene solo la versione scelta. L’identificatore della registrazione è nuovo a ogni importazione. La mappa privata delle sessioni conserva l'identità di preparazione, con riferimenti alle parti e alle versioni.
+
+Su API 30 si parte da Room v15 in memoria, si raccolgono le note con `ExportService` e si scrive il file con `PampaNoteWriter`. L’extra strumentale `-e requireLegacyRoom true` fa fallire la prova se il passaggio da Room non è disponibile. Sull’emulatore API 26 la creazione delle tabelle di ricerca di partenza è fallita con `unknown tokenizer`. La prova verifica questa specifica capacità in memoria e, solo se manca, passa lo stesso grafo sintetico allo scrittore PN v1. Le tre esecuzioni per sistema hanno confermato il percorso atteso tramite `legacySource`. APK isolato `dev.pampa.pampanotes.core.test`, SHA-256 `26d495bbff176842ed5d9deb07736ea1872ac8e9c2f54f7fae2e56a25e6c30f0`. La prova non adotta un database esistente e rimuove le copie di prova.
+
+Il [calcolo delle coordinate](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/migration/LegacyInkPages.kt) per annotazioni Fluid è coperto da dieci test sintetici. Il controllo della base e dell’orientamento della foto deve precedere la conversione. Le sovrapposizioni di penna ed evidenziatore possono cambiare aspetto perché i due editor disegnano i livelli in ordine diverso. L’apertura dei dati reali dell’app precedente resta esclusa.
+
 ## Una riga sotto la grafia
 
 **Q4, `75c8631` · D36.** La [guida alla scrittura](VERIFICA-LOCALE.md#guida-alla-scrittura) rileva la base delle prime lettere in coordinate del foglio. Rimane ferma per la riga, anche per un segno aggiunto più indietro. Usa solo il gesto corrente e poche misure della riga precedente. Si può cambiare intensità, lasciarla visibile nelle pause o spegnerla. La guida vive nella vista, separata dai dati della penna, dalla cronologia e dalle esportazioni.
