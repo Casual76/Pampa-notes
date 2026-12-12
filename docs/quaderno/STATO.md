@@ -4,6 +4,12 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Barra di scrittura e lettura
+
+**Q3–Q5, `dd67431`.** Il 12 dicembre sono stati integrati i riferimenti per la [disposizione sul tablet](VERIFICA-LOCALE.md#scrivere-e-leggere-sul-tablet). Il foglio continua a essere la stessa vista quando cambiano le barre. In Lettura le azioni per cambiare note, pagine e registrazioni sono nascoste. Ricerca e voce conservano lo strumento con cui si stava scrivendo. Per uscire si usano **Torna a scrivere** ed **Esci da schermo intero**.
+
+La revisione ha portato a separare l’evidenziazione della ricerca in Lettura dalla selezione di testo, bloccare Sostituisci tutto, proteggere il bordo inferiore e conservare la posizione anche quando il cursore è fuori vista. Nei [test di interazione](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/NotebookWorkspaceTest.kt) sono coperti testo, selezione, preferiti, pannelli, ritorno e finestra stretta con testo al 200% in RTL. La prova di stampa scorre il menu fino al comando e ne controlla la visibilità prima del tocco. Su Android 8 emulato le due prove di [PDF con nastro](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/output/TapeOutputDeviceTest.kt) sono passate con grafia e coperture sia vettoriali sia rasterizzate. L’estrazione del testo del PDF richiede la prova su API 35.
+
 ## Nastro di ripasso
 
 **Q4, Q6, Q8 · D37 · `e1465d5` e `27ad2d4`.** Il nastro copre anche il testo. La [prova guidata](VERIFICA-LOCALE.md#ripasso-con-il-nastro) descrive i comandi e il limite delle coperture. Le risposte scoperte sono uno stato temporaneo della pagina. Un tratto di nastro vero, invece, partecipa alla cronologia, al lazo, alla gomma e alle copie PN. La revisione ha fatto correggere i contatti simultanei di dito e stilo, le estremità quadrate, il salto al prossimo nastro curvo e l'interazione con il riascolto. La verifica del tocco riusa i blocchi di grafia già individuati dal disegno.

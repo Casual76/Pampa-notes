@@ -15,6 +15,15 @@ La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di svilup
 7. Torna nella biblioteca. Cambia la copertina, cerca una parola del corpo, chiudi l'app e riapri la stessa nota. La copertina non deve diventare una pagina.
 8. Seleziona più note e usa **Altro → Salva come**. Di serie si crea un file per nota. Per PDF e PN prova anche **Unisci** e modifica l'ordine. In un PN unito i documenti rimangono distinti. Riapri la copia. In Word verifica che una parola si possa ancora correggere.
 
+## Scrivere e leggere sul tablet
+
+Con la tastiera attiva, nella prima fila restano gli strumenti di scrittura. Sotto trovi formattazione, elenchi e rientri. Lo stesso **Annulla** vale per penna e testo. In una finestra molto bassa la formattazione conserva la precedenza per lasciare visibile il cursore. Scorri ogni fila in orizzontale per raggiungere i comandi oltre il bordo.
+
+- **Inserisci** apre le azioni per foto, immagine dagli appunti e nuova nota da PDF. In un documento a pagine puoi anche inserire una pagina. Le stesse azioni restano in **Opzioni della nota**.
+- **Lettura** permette di scorrere e ingrandire senza lasciare tratti. Puoi usare ricerca e riascolto. La ricerca evidenzia la parola senza sostituire la selezione con cui scrivevi. **Torna a scrivere** ripristina lo strumento. Lettura non imposta un blocco di accesso.
+- **Schermo intero** nasconde il titolo e le barre di sistema. In alto restano l’ascolto e l’uscita, con i controlli di una registrazione o riproduzione già in corso. Su uno schermo piccolo o sopra un PDF i comandi hanno uno spazio proprio. Puoi anche usare F11 ed Esc.
+- Sul telefono **Schermo intero** e **Lettura** sono in **Opzioni della nota**. Nello stesso menu puoi aggiungere la nota ai preferiti e attivare il disegno col dito.
+
 ## Guida alla scrittura
 
 Scrivi alcune lettere su una pagina bianca. Dopo il primo tratto verticale o la prima curva compare una riga sottile. Prova a scrivere una parola in corsivo con lettere alte e discendenti, aggiungi un accento e vai a capo. La riga si sposta quando inizi quella nuova. Il riconoscimento si basa sulla posizione dei tratti e può sbagliare con grafie molto irregolari o formule.
