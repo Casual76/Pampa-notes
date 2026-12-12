@@ -182,7 +182,7 @@ private fun TapePreview(tools: NotebookTools) {
   val mirror = LocalLayoutDirection.current == LayoutDirection.Rtl
   val description = stringResource(R.string.qtools_tape_preview)
   Canvas(Modifier.fillMaxWidth().height(FluidMetrics.TouchTarget * 2)
-    .background(scheme.surfaceContainerLowest, ContinuousCornerShape(FluidRadius.Card))
+    .background(scheme.surfaceContainerHigh, ContinuousCornerShape(FluidRadius.Card))
     .semantics { contentDescription = description }) {
     val width = tools.tape.width
     // One sheet unit is one dp, unless a wide strip has to shrink to fit the frame.
@@ -211,7 +211,7 @@ private fun TapeFitChoices(tools: NotebookTools, onTools: (NotebookTools) -> Uni
           role = Role.RadioButton
           selected = chosen
         }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier),
-        tint = if (chosen) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        tint = if (chosen) scheme.onPrimaryContainer else scheme.onSurface,
         grip = FluidPressGrip.YieldsToScroll,
       )
     }
@@ -269,8 +269,9 @@ private fun TapePatterns(tools: NotebookTools, onTools: (NotebookTools) -> Unit)
             contentAlignment = Alignment.Center,
           ) {
             Canvas(Modifier.fillMaxSize().padding(FluidMetrics.GlassSpacing)) {
-              val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 120f)
-              drawSample(sample, stroke, minOf(size.width / 150f, size.height / 34f), mirror)
+              // A short, full swatch: the pattern has to be readable at the size of a button.
+              val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 60f)
+              drawSample(sample, stroke, minOf(size.width / 92f, size.height / 32f), mirror)
             }
           }
         }

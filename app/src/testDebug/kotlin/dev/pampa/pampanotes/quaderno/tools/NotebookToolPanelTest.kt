@@ -263,4 +263,38 @@ class NotebookToolPanelTest {
     button(R.string.qtools_tape_preview).assertExists()
     rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).assertDoesNotExist()
   }
+
+  // A picture of the panel for review next to Samsung's (build/tape-work/renders), and a check
+  // that the preview really paints the tape's colour.
+  @Config(sdk = [30])
+  @Test fun theTapePanelPaintsItsPreviewInTheTapeColour() {
+    tools = NotebookTools(EditorTool.TAPE, tapeFitText = true,
+      tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.DOTS,
+      tape = NotebookTools().tape.copy(color = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]))
+    compose(removable = true)
+    button(R.string.qtools_tape).performScrollTo().performClick()
+    val preview = button(R.string.qtools_tape_preview).getUnclippedBoundsInRoot()
+    fun shot(name: String): android.graphics.Bitmap {
+      val bitmap = rule.runOnIdle { root.drawToBitmap() }
+      val out = generateSequence(java.io.File(System.getProperty("user.dir")!!).absoluteFile) { it.parentFile }
+        .firstOrNull { java.io.File(it, "settings.gradle").exists() }?.let { java.io.File(it, "build/tape-work/renders") }
+      if (out != null) {
+        out.mkdirs()
+        java.io.File(out, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+      }
+      return bitmap
+    }
+    val first = shot("pannello-1")
+    val peach = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]
+    var tinted = 0
+    for (y in preview.top.value.toInt() until preview.bottom.value.toInt()) {
+      for (x in preview.left.value.toInt() until preview.right.value.toInt()) if (first.getPixel(x, y) == peach) tinted++
+    }
+    assertTrue("$tinted pixels of the tape in the preview", tinted > 400)
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_patterns)).performScrollTo().performClick()
+    button(R.string.qtools_tape_confetti).performScrollTo()
+    shot("pannello-2")
+    rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).performScrollTo()
+    shot("pannello-3")
+  }
 }
