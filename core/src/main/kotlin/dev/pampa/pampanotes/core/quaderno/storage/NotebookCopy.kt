@@ -2,7 +2,6 @@ package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.quaderno.model.*
 import java.text.Normalizer
-import java.util.Locale
 
 internal fun NotebookDocument.duplicateContent(title: String): NotebookDocument {
   require(info.trashedAt == null && draft == null && recordings.all { it.deferred.isEmpty() })
@@ -42,5 +41,16 @@ internal fun NotebookDocument.duplicateContent(title: String): NotebookDocument 
 
 private val combiningMarks = Regex("\\p{M}+")
 
-internal fun String.searchTerm() = Normalizer.normalize(lowercase(Locale.ROOT), Normalizer.Form.NFD)
-  .replace(combiningMarks, "")
+internal fun String.searchTerm(): String {
+  // Compare case in the same way as tag admission, including dotless i and
+  // final sigma. Case folding is not a locale-sensitive lowercase conversion.
+  val plain = Normalizer.normalize(this, Normalizer.Form.NFD).replace(combiningMarks, "")
+  return buildString(plain.length) {
+    var offset = 0
+    while (offset < plain.length) {
+      val code = plain.codePointAt(offset)
+      appendCodePoint(Character.toLowerCase(Character.toUpperCase(code)))
+      offset += Character.charCount(code)
+    }
+  }
+}

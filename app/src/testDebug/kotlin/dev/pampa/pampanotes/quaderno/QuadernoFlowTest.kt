@@ -1253,4 +1253,36 @@ class QuadernoFlowTest {
     assertEquals("Appunti utili", savedNote.pages.single().text.value)
     model.store.verifyAsset(savedNote.info.id, wave)
   }
+
+  @Test fun tagsAddedFromNoteOptionsAreSearchableAndUndoWithTheSheet() {
+    launch()
+    create()
+    val note = requireNotNull(model.session)
+    val options = application.getString(R.string.qn_options)
+    rule.onNodeWithContentDescription(options).performClick()
+    rule.onNodeWithText("Tag").performClick()
+    rule.onNode(hasSetTextAction() and isFocused()).performTextInput("Elettricità")
+    rule.onNodeWithText("Aggiungi").performScrollTo().performClick()
+    await()
+    rule.onNodeWithContentDescription("Rimuovi il tag Elettricità").assertExists()
+    rule.onNodeWithText("Chiudi").performClick()
+    await()
+    assertEquals(setOf("Elettricità"), model.store.load(note.noteId).info.tags)
+    rule.runOnIdle { note.undo() }
+    await()
+    assertTrue(model.store.load(note.noteId).info.tags.isEmpty())
+    rule.runOnIdle { note.redo() }
+    await()
+    rule.runOnIdle { model.close() }
+    await()
+    assertEquals(setOf(note.noteId), runBlocking { model.search("elettricita") })
+    rule.onNodeWithText("Elettricità").assertExists()
+    rule.runOnIdle { model.open(note.noteId) }
+    await()
+    rule.onNodeWithContentDescription(options).performClick()
+    rule.onNodeWithText("Tag").performClick()
+    rule.onNodeWithContentDescription("Rimuovi il tag Elettricità").performClick()
+    await()
+    assertTrue(model.store.load(note.noteId).info.tags.isEmpty())
+  }
 }

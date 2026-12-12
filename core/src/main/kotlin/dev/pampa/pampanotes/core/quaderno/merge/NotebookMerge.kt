@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.transcription.fingerprint
 import java.io.File
+import java.text.Normalizer
 
 sealed interface MergeResult {
   data class Merged(val note: NotebookDocument) : MergeResult
@@ -132,11 +133,28 @@ private class Reconciliation(private val preferFirst: Boolean?) {
     folderId = choose("info/folderId", base.folderId, a.folderId, b.folderId),
     createdAt = choose("info/createdAt", base.createdAt, a.createdAt, b.createdAt),
     pinned = choose("info/pinned", base.pinned, a.pinned, b.pinned),
-    tags = choose("info/tags", base.tags, a.tags, b.tags),
+    tags = tags(base.tags, a.tags, b.tags),
     cover = choose("info/cover", base.cover, a.cover, b.cover),
     conversion = choose("info/conversion", base.conversion, a.conversion, b.conversion),
     trashedAt = choose("info/trashedAt", base.trashedAt, a.trashedAt, b.trashedAt),
   )
+
+  private fun tags(base: Set<String>, a: Set<String>, b: Set<String>): Set<String> {
+    fun disputed() = choose("info/tags", base, a, b)
+    if (a == b || a == base || b == base) return disputed()
+    // Resolve each spelling independently. Imported aliases stay together, and
+    // choosing a contested name must not discard additions to other groups.
+    val groups = (base + a + b).groupByTo(java.util.TreeMap(String.CASE_INSENSITIVE_ORDER)) {
+      Normalizer.normalize(it.trim(), Normalizer.Form.NFC)
+    }
+    val combined = linkedSetOf<String>()
+    for (spellings in groups.values) {
+      fun inVersion(version: Set<String>) = spellings.filterTo(linkedSetOf(), version::contains)
+      combined.addAll(choose("info/tags", inVersion(base), inVersion(a), inVersion(b)))
+    }
+    if (combined.size > 256) return disputed()
+    return base.intersect(combined) + (combined - base).sorted()
+  }
 
   private fun page(base: NotePage, a: NotePage, b: NotePage, continuous: Boolean): NotePage {
     val path = "pages/${base.id}"

@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_tags">Tags</string>
+  <string name="qn_tags_new">New tag</string>
+  <string name="qn_tags_add">Add</string>
+  <string name="qn_tags_remove">Remove tag %1$s</string>
+  <string name="qn_tags_duplicate">This tag is already on the note.</string>
+  <string name="qn_tags_full">The tag limit is %1$d. Remove one to add another.</string>
+  <string name="qn_tags_long">This tag is too long. Shorten it and try again.</string>
+  <string name="qn_tags_line">Keep the tag on one line.</string>
+  <string name="qn_tags_incomplete">This tag contains an incomplete character.</string>
+</resources>

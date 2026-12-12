@@ -235,6 +235,15 @@ internal fun LibraryNoteTile(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
+        if (note.tags.isNotEmpty() && note.trashedAt == null) {
+          Text(
+            text = remember(note.tags) { note.tags.joinToString(" · ", limit = 2, truncated = "…") },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
         if (location != null) {
           Text(
             text = location,

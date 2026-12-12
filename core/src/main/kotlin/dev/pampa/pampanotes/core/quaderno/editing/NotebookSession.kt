@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
 import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import java.io.File
+import java.text.Normalizer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +99,28 @@ class NotebookSession private constructor(
     val note = current.value.document
     if (title == note.info.title || title.length > 2048) return
     replace(note.copy(info = note.info.copy(title = title)), "title")
+  }
+
+  @Synchronized fun addTag(value: String): Boolean {
+    if (finished || value.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return false
+    val tag = value.trim()
+    if (tag.isEmpty() || tag.length > 256 || !tag.isValidUtf16()) return false
+    val note = current.value.document
+    val tags = note.info.tags
+    if (tags.size >= 256) return false
+    val normalized = Normalizer.normalize(tag, Normalizer.Form.NFC)
+    if (normalized.length > 256 || tags.any { Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(normalized, ignoreCase = true) })
+      return false
+    replace(note.copy(info = note.info.copy(tags = tags + normalized)), sameAssets = true)
+    return true
+  }
+
+  /** Existing imported names retain their spelling, including any leading spaces. */
+  @Synchronized fun removeTag(value: String): Boolean {
+    val note = current.value.document
+    if (finished || value !in note.info.tags) return false
+    replace(note.copy(info = note.info.copy(tags = note.info.tags - value)), sameAssets = true)
+    return true
   }
 
   @Synchronized fun edit(page: NotePage, now: Long = System.nanoTime() / 1_000_000) {

@@ -122,6 +122,7 @@ internal fun NotebookEditor(
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   var options by remember { mutableStateOf(false) }
   var papers by remember { mutableStateOf(false) }
+  var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
   var readPdf by rememberSaveable { mutableStateOf(false) }
@@ -491,6 +492,11 @@ internal fun NotebookEditor(
     visible = options, onDismissRequest = { options = false }, title = stringResource(R.string.qn_options),
     actions = buildList {
       add(FluidAlertAction(stringResource(R.string.qn_find), ::openSearch))
+      add(FluidAlertAction(stringResource(R.string.qn_tags), {
+        onEditorInput()
+        focus.clearFocus()
+        tagsOpen = true
+      }))
       if (page.pdf != null) add(FluidAlertAction(stringResource(R.string.qn_pdf_page_action), {
         focus.clearFocus()
         follow = false
@@ -521,6 +527,8 @@ internal fun NotebookEditor(
     visible = papers, onDismissRequest = { papers = false }, title = stringResource(R.string.qn_paper),
     actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
   )
+  if (tagsOpen) NotebookTags(info.tags,
+    add = { session.addTag(it) }, remove = { session.removeTag(it) }, close = { tagsOpen = false })
   if (confirmPrint) FluidAlert(onDismissRequest = { confirmPrint = false },
     title = stringResource(R.string.qn_print), message = stringResource(R.string.qn_print_incomplete),
     actions = listOf(
