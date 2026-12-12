@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_legacy_sources">Some original sources are missing. Available content will be preserved.</string>
+  <string name="qn_legacy_unknown">This older archive does not identify its original section. Only import notes meant for the ordinary library.</string>
+  <string name="qn_legacy_audio">Some durations or links to speech cannot be verified.</string>
+  <string name="qn_legacy_count">Notes to import: %1$d</string>
+  <string name="qn_wait">Wait for saving to finish.</string>
+</resources>

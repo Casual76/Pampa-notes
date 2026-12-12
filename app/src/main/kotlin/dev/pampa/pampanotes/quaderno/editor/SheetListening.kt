@@ -1,0 +1,157 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Region
+import java.text.BreakIterator
+import java.util.Locale
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import dev.pampa.pampanotes.core.quaderno.timeline.WritingMoment
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import kotlin.math.hypot
+
+internal class SheetListening(private val sheet: NotebookSheet) {
+  var index: ListeningIndex? = null
+  var onJump: (List<AudioAnchor>) -> Unit = {}
+  var onPan: () -> Unit = {}
+  private var tap: ScreenPoint? = null
+  private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
+  private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val highlight = RectF()
+  private val textHighlight = Path()
+  private var active: WritingMoment? = null
+
+  fun input(event: MotionEvent) {
+    val lookup = index ?: return
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        if (event.isStylus(0) || sheet.tools.selected == EditorTool.TEXT || sheet.tools.drawWithFinger) {
+          tap = null
+          onPan()
+        } else tap = ScreenPoint(event.x.toDouble(), event.y.toDouble())
+      }
+      MotionEvent.ACTION_CANCEL -> tap = null
+      MotionEvent.ACTION_POINTER_DOWN -> {
+        tap = null
+        onPan()
+      }
+      MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+        val point = tap ?: return
+        if (hypot(event.x - point.x, event.y - point.y) > slop) {
+          tap = null
+          onPan()
+        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+          tap = null
+          if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) return
+          val view = sheet.transform ?: return
+          val at = view.toSheet(point)
+          val x = at.x.toFloat()
+          val y = at.y.toFloat()
+          val radius = (14f * sheet.resources.displayMetrics.density / view.scale).toFloat()
+          val anchors = lookup.hit(sheet.page.id, x, y, radius, textPosition(x, y))
+          if (anchors.isNotEmpty()) onJump(anchors)
+        }
+      }
+    }
+  }
+
+  internal fun textPosition(x: Float, y: Float): Int? {
+    val editor = sheet.editor
+    val layout = editor.layout ?: return null
+    val localX = x - editor.totalPaddingLeft
+    val localY = y - editor.totalPaddingTop
+    if (localY < 0f || localY >= layout.height) return null
+    val line = layout.getLineForVertical(localY.toInt())
+    if (localX < layout.getLineLeft(line) || localX > layout.getLineRight(line)) return null
+    val end = layout.getLineVisibleEnd(line)
+    if (end <= layout.getLineStart(line)) return null
+    val offset = layout.getOffsetForHorizontal(line, localX).coerceAtMost(end)
+    val chars = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(layout.text.toString()) }
+    val shape = Path()
+    val clipped = Region(0, 0, layout.width, layout.height)
+    val area = Region()
+    val candidates = listOf(offset, chars.preceding(offset))
+    for (start in candidates) {
+      if (start !in layout.getLineStart(line) until end || !chars.isBoundary(start)) continue
+      val next = chars.following(start)
+      if (next <= start) continue
+      layout.getSelectionPath(start, next, shape)
+      area.setPath(shape, clipped)
+      if (area.contains(localX.toInt(), localY.toInt())) return start
+    }
+    return null
+  }
+
+  fun follow(moment: WritingMoment?, tint: Int) {
+    if (moment == active && paint.color == tint) return
+    active = moment
+    paint.color = tint
+    highlight.setEmpty()
+    textHighlight.rewind()
+    if (moment != null && moment.pageId == sheet.page.id) {
+      if (moment.strokeId != null || !sheet.isLayoutRequested) locate(moment)
+      else sheet.post { if (moment == active && highlight.isEmpty) locate(moment) }
+    }
+    sheet.invalidate()
+  }
+
+  fun laidOut() {
+    val current = active ?: return
+    if (current.pageId == sheet.page.id && highlight.isEmpty) locate(current)
+  }
+
+  private fun locate(moment: WritingMoment) {
+    if (moment.pageId != sheet.page.id) return
+    val view = sheet.transform ?: return
+    if (moment.strokeId != null) {
+      val stroke = sheet.page.strokes.firstOrNull { it.id == moment.strokeId } ?: return
+      val points = stroke.points
+      highlight.set(points.x(0), points.y(0), points.x(0), points.y(0))
+      for (i in 1 until points.size) highlight.union(points.x(i), points.y(i))
+      highlight.inset(-stroke.width, -stroke.width)
+    } else {
+      val editor = sheet.editor
+      val layout = editor.layout ?: return
+      val start = moment.textStart ?: return
+      val end = moment.textEnd ?: return
+      if (start !in 0 until end || end > editor.length() || end > layout.text.length) return
+      layout.getSelectionPath(start, end, textHighlight)
+      textHighlight.offset(editor.totalPaddingLeft.toFloat(), editor.totalPaddingTop.toFloat())
+      textHighlight.computeBounds(highlight, true)
+    }
+    val scale = view.scale
+    val margin = (6 * sheet.resources.displayMetrics.density / scale).toFloat()
+    highlight.inset(-margin, -margin)
+    val x = view.origin.x + highlight.centerX() * scale
+    val y = view.origin.y + highlight.top * scale
+    val dx = if (x !in sheet.width * .08..sheet.width * .92) sheet.width * .5 - x else 0.0
+    val dy = if (y !in sheet.height * .08..sheet.height * .85) sheet.height * .35 - y else 0.0
+    if (dx != 0.0 || dy != 0.0) sheet.display(view.panBy(dx, dy))
+    sheet.invalidate()
+  }
+
+  fun draw(canvas: Canvas, matrix: Matrix) {
+    if (highlight.isEmpty || active?.pageId != sheet.page.id) return
+    val original = paint.alpha
+    paint.alpha = 54
+    if (!textHighlight.isEmpty) {
+      val saved = canvas.save()
+      canvas.concat(matrix)
+      canvas.drawPath(textHighlight, paint)
+      canvas.restoreToCount(saved)
+    } else {
+      val frame = RectF()
+      matrix.mapRect(frame, highlight)
+      val radius = sheet.resources.displayMetrics.density * 6f
+      canvas.drawRoundRect(frame, radius, radius, paint)
+    }
+    paint.alpha = original
+  }
+}

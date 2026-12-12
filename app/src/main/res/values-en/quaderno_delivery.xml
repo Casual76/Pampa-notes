@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_format_pdf">PDF document (.pdf)</string>
+  <string name="qn_format_word">Microsoft Word (.docx)</string>
+  <string name="qn_delivery_pn">The editable current version with all remaining recordings. Photos are cropped and PDF backgrounds become images. History and recovery originals stay private.</string>
+  <string name="qn_delivery_pdf">Light pages with text and handwriting. PDF backgrounds and, when needed, dense handwriting are rendered as images. Typed text stays separate. Audio stays in the note.</string>
+  <string name="qn_delivery_word">Typed text stays editable. Ink, graphics and backgrounds are images. Word may adjust the layout. Audio stays in the note.</string>
+  <string name="qn_delivery_incomplete">An import still needs review. The copy contains only reconstructed items.</string>
+  <string name="qn_legacy_missing_transcript">The archive lists a transcript that is missing from the note data. No copy was created. Recover it from the Markdown file or export again from the older version.</string>
+  <string name="qn_save_error_audio">A complete, clean copy of the audio could not be made. The recordings and the note are unchanged.</string>
+  <string name="qn_import_space">Not enough space to import this document. Free up some space and try again.</string>
+</resources>

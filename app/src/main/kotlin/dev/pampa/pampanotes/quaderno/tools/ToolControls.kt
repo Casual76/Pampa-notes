@@ -1,0 +1,155 @@
+package dev.pampa.pampanotes.quaderno.tools
+
+import androidx.compose.foundation.background
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import dev.antigravity.fluidengine.ink.FluidInkDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.fluidColorName
+import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Keyboard
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
+import java.text.NumberFormat
+import kotlin.math.sqrt
+
+internal val EditorTool.label: Int
+  get() = when (this) {
+    EditorTool.TEXT -> R.string.qtools_keyboard
+    EditorTool.PEN -> R.string.qtools_pen
+    EditorTool.HIGHLIGHTER -> R.string.qtools_highlighter
+    EditorTool.ERASER -> R.string.qtools_eraser
+    EditorTool.LASSO -> R.string.qtools_lasso
+    EditorTool.LASER -> R.string.qtools_laser
+  }
+
+internal val EditorTool.icon: ImageVector
+  get() = when (this) {
+    EditorTool.TEXT -> FluidIcons.Keyboard
+    EditorTool.PEN -> FluidIcons.Edit
+    EditorTool.HIGHLIGHTER -> InkSymbols.marker
+    EditorTool.ERASER -> InkSymbols.eraser
+    EditorTool.LASSO -> InkSymbols.lasso
+    EditorTool.LASER -> FluidIcons.MyLocation
+  }
+
+internal val penStyles = mapOf(
+  Brush.FOUNTAIN to R.string.qtools_pressure,
+  Brush.MONOLINE to R.string.qtools_monoline,
+  Brush.PENCIL to R.string.qtools_pencil,
+  Brush.BRUSH to R.string.qtools_brush,
+)
+
+internal fun NotebookTools.withPreset(preset: PenPreset): NotebookTools =
+  if (preset.brush == Brush.HIGHLIGHTER) copy(selected = EditorTool.HIGHLIGHTER, marker = preset)
+  else copy(selected = EditorTool.PEN, pen = preset)
+
+internal fun PenPreset.displayColor(dark: Boolean) = Color(visibleTextColor(color, dark))
+
+internal fun PenPreset.withDisplayColor(value: Color, dark: Boolean) =
+  copy(color = visibleTextColor(value.toArgb(), dark))
+
+internal val NotebookTools.tipSize: Float
+  get() = if (selected == EditorTool.ERASER) eraserRadius else activePen.width
+
+internal val NotebookTools.tipSizes: List<Float>
+  get() = when {
+    selected == EditorTool.ERASER -> FluidInkDefaults.EraserWidths.map { it.value / 2 }
+    selected == EditorTool.HIGHLIGHTER -> FluidInkDefaults.HighlighterWidths.map { it.value }
+    pen.brush == Brush.PENCIL -> FluidInkDefaults.PencilWidths.map { it.value }
+    else -> FluidInkDefaults.PenWidths.map { it.value }
+  }
+
+internal fun NotebookTools.withTipSize(size: Float): NotebookTools =
+  if (selected == EditorTool.ERASER) copy(eraserRadius = size)
+  else withPreset(activePen.copy(width = size))
+
+@Composable
+internal fun sizeText(value: Float): String {
+  val locale = fluidFormatLocale()
+  val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
+  return format.format(value)
+}
+
+@Composable
+internal fun PenPreset.description(dark: Boolean): String = stringResource(
+  R.string.qtools_preset,
+  stringResource(penStyles[brush] ?: R.string.qtools_highlighter),
+  fluidColorName(displayColor(dark), fluidLanguage()),
+  sizeText(width),
+)
+
+@Composable
+internal fun Modifier.inkSample(preset: PenPreset, dark: Boolean): Modifier {
+  val color = preset.displayColor(dark)
+  val outline = MaterialTheme.colorScheme.outline
+  val marker = preset.brush == Brush.HIGHLIGHTER
+  val cap = if (marker) StrokeCap.Butt else StrokeCap.Round
+  val widths = if (marker) FluidInkDefaults.HighlighterWidths else FluidInkDefaults.PenWidths
+  val weight = sqrt((preset.width / widths.last().value).coerceIn(0f, 1f))
+  return drawWithContent {
+    drawContent()
+    val inset = FluidFloatingCapsuleDefaults.Spacing.toPx()
+    val width = FluidMetrics.IconSize.toPx()
+    val from = Offset(center.x - width / 2, size.height - inset)
+    val to = Offset(from.x + width, from.y)
+    drawLine(outline, from, to, inset * weight + 2, cap)
+    drawLine(color, from, to, inset * weight, cap)
+  }
+}
+
+@Composable
+internal fun ToolChoice(
+  tool: EditorTool,
+  tools: NotebookTools,
+  dark: Boolean,
+  favorite: PenPreset? = null,
+  onClick: () -> Unit,
+) {
+  val active = when (tool) {
+    EditorTool.PEN -> tools.pen
+    EditorTool.HIGHLIGHTER -> tools.marker
+    else -> null
+  }
+  val preset = favorite ?: active
+  val description = preset?.description(dark)
+  val chosen = tools.selected == tool && preset == active
+  val scheme = MaterialTheme.colorScheme
+  val modifier = Modifier.semantics {
+    role = Role.RadioButton
+    selected = chosen
+    if (favorite == null && description != null) stateDescription = description
+  }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier)
+  FluidCapsuleAction(
+    icon = if (tool == EditorTool.PEN && (favorite ?: tools.pen).brush == Brush.FOUNTAIN) InkSymbols.fountain else tool.icon,
+    contentDescription = if (favorite != null && description != null) description else stringResource(tool.label),
+    modifier = if (preset != null) modifier.inkSample(preset, dark) else modifier,
+    onClick = onClick,
+    tint = if (chosen) scheme.onPrimaryContainer else LocalContentColor.current,
+    grip = FluidPressGrip.YieldsToScroll,
+  )
+}

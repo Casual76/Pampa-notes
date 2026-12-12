@@ -1,0 +1,6 @@
+<resources>
+  <string name="qn_keep_local">Keep local copy</string>
+  <string name="qn_keep_both">%1$s · Local copy</string>
+  <string name="qn_copy_new_edits">A copy was saved. You continued editing while it was being saved. Keep your latest changes before leaving.</string>
+  <string name="qn_copy_missing">The local copy contains your notes. Some attachments are no longer available on this device.</string>
+</resources>

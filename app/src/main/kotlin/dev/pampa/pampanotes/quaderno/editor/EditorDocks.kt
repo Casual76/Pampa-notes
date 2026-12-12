@@ -1,0 +1,115 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.newId
+import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
+import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+
+@Composable
+internal fun FormattingDock(
+  editor: NotebookTextView?,
+  formatting: TextFormatting,
+  dark: Boolean,
+  pen: () -> Unit,
+  undo: () -> Unit,
+  redo: () -> Unit,
+  canUndo: Boolean,
+  canRedo: Boolean,
+  modifier: Modifier,
+) {
+  val style = formatting.style
+  val size = style.fontSize ?: NotebookTextView.BASE_SIZE
+  FluidFloatingCapsule(
+    modifier = modifier, label = stringResource(R.string.qn_format),
+    placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
+    leading = { FluidCapsuleAction(FluidIcons.Edit, stringResource(R.string.qn_use_pen), pen) },
+  ) {
+    Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+      verticalAlignment = Alignment.CenterVertically) {
+      val grip = FluidPressGrip.YieldsToScroll
+      dev.pampa.pampanotes.quaderno.text.TypographyControls(editor, formatting)
+      FluidCapsuleAction(FluidIcons.FormatBold, stringResource(R.string.qn_bold), { editor?.toggleBold() },
+        selected = style.bold && TextAttribute.BOLD !in formatting.mixed, grip = grip)
+      FluidCapsuleAction(FluidIcons.FormatItalic, stringResource(R.string.qn_italic), { editor?.toggleItalic() },
+        selected = style.italic && TextAttribute.ITALIC !in formatting.mixed, grip = grip)
+      FluidCapsuleAction(FluidIcons.FormatUnderlined, stringResource(R.string.qn_underline), { editor?.toggleUnderline() },
+        selected = style.underline && TextAttribute.UNDERLINE !in formatting.mixed, grip = grip)
+      val strike = stringResource(R.string.qn_strike)
+      Box(Modifier.sizeIn(minWidth = FluidFloatingCapsuleDefaults.ActionSize,
+        minHeight = FluidFloatingCapsuleDefaults.ActionSize)
+        .semantics { contentDescription = strike }
+        .fluidPressable(onClick = { editor?.toggleStrike() }, role = Role.Button, grip = grip),
+        contentAlignment = Alignment.Center) {
+        Text("S", textDecoration = TextDecoration.LineThrough, style = MaterialTheme.typography.titleMedium,
+          color = if (style.strike && TextAttribute.STRIKE !in formatting.mixed) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.onSurface)
+      }
+      FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller_text),
+        { editor?.setFontSize((size - 2).coerceAtLeast(8f)) }, enabled = size > 8, grip = grip)
+      dev.pampa.pampanotes.quaderno.text.FontSizeControl(editor, size, TextAttribute.FONT_SIZE in formatting.mixed)
+      FluidCapsuleAction(FluidIcons.ExpandLess, stringResource(R.string.qn_bigger_text),
+        { editor?.setFontSize((size + 2).coerceAtMost(144f)) }, enabled = size < 144, grip = grip)
+      FluidColorWell(
+        color = Color(visibleTextColor(style.color ?: android.graphics.Color.BLACK, dark)),
+        onColorChange = { editor?.setInkColor(visibleTextColor(it.toArgb(), dark)) },
+        label = stringResource(R.string.qn_text_color),
+      )
+      FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
+        { editor?.setHighlight(if (style.highlight == null) android.graphics.Color.YELLOW else null) },
+        selected = style.highlight != null, grip = grip)
+      FluidCapsuleAction(FluidIcons.TextFormat, stringResource(R.string.qn_reset_style), { editor?.clearFormatting() }, grip = grip)
+      FluidCapsuleAction(FluidIcons.Undo, stringResource(R.string.qtools_undo), undo, enabled = canUndo, grip = grip)
+      FluidCapsuleAction(FluidIcons.Redo, stringResource(R.string.qtools_redo), redo, enabled = canRedo, grip = grip)
+    }
+  }
+}
+
+@Composable
+internal fun SelectionDock(
+  page: NotePage,
+  selected: Set<String>,
+  onChange: (NotePage) -> Unit,
+  dismiss: () -> Unit,
+  modifier: Modifier,
+) {
+  FluidFloatingCapsule(
+    modifier = modifier, label = stringResource(R.string.qn_selection),
+    placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
+  ) {
+    FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_duplicate), {
+      val shift = page.width / 60
+      val strokes = page.strokes.filter { it.id in selected }.map {
+        it.copy(id = newId(), points = it.points.translated(shift, shift), audio = null)
+      }
+      val images = page.images.filter { it.id in selected && !it.locked }.map {
+        it.copy(id = newId(), left = it.left + shift, top = it.top + shift)
+      }
+      onChange(page.copy(strokes = page.strokes + strokes, images = page.images + images))
+    })
+    FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
+      onChange(page.copy(strokes = page.strokes.filterNot { it.id in selected },
+        images = page.images.filterNot { it.id in selected && !it.locked }))
+    }, destructive = true)
+    FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
+  }
+}

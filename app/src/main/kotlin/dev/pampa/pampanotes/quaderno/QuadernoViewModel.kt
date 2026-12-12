@@ -1,0 +1,607 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
+import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionRoute
+import dev.pampa.pampanotes.core.quaderno.storage.ImportAwaitingConfirmation
+import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
+import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
+import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.aria.AriaFocus
+import dev.pampa.pampanotes.quaderno.aria.NotebookAria
+import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+
+internal class QuadernoViewModel @JvmOverloads constructor(
+  application: Application,
+  private val saved: SavedStateHandle,
+  private val printWriter: (suspend (NotebookDocument, File) -> Unit)? = null,
+  private val transcriptions: NotebookTranscriptions? = null,
+) : AndroidViewModel(application) {
+  val store = File(application.filesDir, "quaderno").let { location ->
+    if (transcriptions == null) NotebookStore(location) else NotebookStore(location, transcriptions)
+  }
+  val media = NotebookMedia(application, store)
+  val files = NotebookFiles(application, store, media)
+  val player = NotebookPlayer(application, store)
+  val aria = NotebookAria(viewModelScope, store) { ariaAccess() }
+  private val recording = NotebookRecording(application, store)
+
+  var catalog by mutableStateOf(NotebookCatalog(emptyList(), 0))
+    private set
+  var session by mutableStateOf<NotebookSession?>(null)
+    private set
+  var closing by mutableStateOf<NotebookSession?>(null)
+    private set
+  var busy by mutableStateOf(false)
+    private set
+  var message by mutableStateOf<String?>(null)
+  var preview by mutableStateOf<ImportPreview?>(null)
+    private set
+  var batch by mutableStateOf<BatchReview?>(null)
+    private set
+  var importProgress by mutableStateOf<Pair<Int, Int>?>(null)
+    private set
+  private var preparing: Job? = null
+  val transcriptionRoute get() = transcriptions?.route?.takeUnless { catalog.transcriptionUnavailable }
+  val canTranscribe get() = transcriptionRoute != null
+  var savingIds by mutableStateOf<List<String>?>(null)
+  var printPreview by mutableStateOf<PrintPreview?>(null)
+    private set
+  var retryDelivery by mutableStateOf<List<String>?>(null)
+    private set
+  var importFolder: String
+    get() = saved["folder"] ?: NoteInfo.ROOT
+    set(value) { saved["folder"] = value }
+  private val deferredActions = ArrayDeque<() -> Unit>()
+  private var pageObserver: Job? = null
+
+  fun expectImage(point: SheetPoint) {
+    val current = session?.state?.value ?: return
+    saved["imagePoint"] = doubleArrayOf(point.x, point.y)
+    saved["imagePage"] = current.page.id
+  }
+
+  private fun whenReady(action: () -> Unit) {
+    if (busy) deferredActions.addLast(action) else action()
+  }
+
+  private val context get() = getApplication<Application>()
+
+  init {
+    operation(R.string.qn_open_failed) {
+      refresh()
+      val recovery = recording.recover(catalog)
+      if (recovery.notice != null) {
+        message = context.getString(recovery.notice)
+        refresh()
+      }
+      val resume = recovery.active ?: saved.get<String>("note")
+      if (resume != null) {
+        saved.remove<String>("note")
+        activate(withContext(Dispatchers.IO) { store.load(resume) }, saved.remove<String>("page"))
+      }
+    }
+    viewModelScope.launch {
+      NotebookCapture.state.collect { state ->
+        val part = state.partId ?: return@collect
+        if (state.terminal) whenReady {
+          if (session?.state?.value?.document?.draft?.partId == part) recoverRecording()
+        }
+      }
+    }
+  }
+
+  fun requestRecordingPermission() {
+    saved["micNote"] = session?.state?.value?.document?.info?.id
+  }
+
+  fun permissionResult(granted: Boolean) = whenReady {
+    val id = saved.remove<String>("micNote") ?: return@whenReady
+    val current = session ?: return@whenReady
+    if (current.state.value.document.info.id != id) return@whenReady
+    if (!granted) {
+      message = context.getString(R.string.qn_permission_mic)
+      return@whenReady
+    }
+    operation(R.string.qn_cannot_record) {
+      player.stop()
+      if (!recording.begin(current)) {
+        message = context.getString(R.string.qn_cannot_record)
+        if (current.state.value.document.draft != null) whenReady { recoverRecording() }
+      }
+    }
+  }
+
+  fun recoverRecording() = operation(R.string.qn_record_incomplete) {
+    val current = session ?: return@operation
+    val live = NotebookCapture.state.value
+    val draft = current.state.value.document.draft
+    val id = draft?.partId ?: live.partId ?: return@operation
+    if (live.partId == id && !live.terminal) return@operation
+    val recorded = recording.commit(current, id)
+    if (recorded && live.phase == MicPhase.FAILED) {
+      message = context.getString(R.string.qn_record_ended)
+    }
+    if (!recorded && message == null) message = context.getString(R.string.qn_record_empty)
+    refresh()
+  }
+
+  override fun onCleared() {
+    aria.dismiss()
+    printPreview?.file?.delete()
+    val group = batch?.pending
+    val single = preview?.directory
+    if (group != null || single != null) CoroutineScope(Dispatchers.IO).launch {
+      group?.close()
+      single?.deleteRecursively()
+    }
+    player.close()
+    super.onCleared()
+  }
+
+  private fun operation(failure: Int, block: suspend () -> Unit) {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    busy = true
+    viewModelScope.launch {
+      try {
+        block()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        if (error is ImportAwaitingConfirmation) {
+          cancelBatch()
+          cancelImport()
+          try {
+            refresh()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            // The group is already on disk. A later catalog read will finish recovery.
+          }
+        }
+        val label = when {
+          error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
+          error is ChangedTranscriptionRoute -> R.string.qn_import_route_changed
+          error is IncompleteLegacyAudio -> R.string.qn_import_incomplete
+          error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
+          error is NoImportSpace -> R.string.qn_import_space
+          error is UnavailableAudio -> R.string.qn_save_error_audio
+          error is StaleRevision -> R.string.qn_export_changed
+          error is SecurityException && failure == R.string.qn_import_failed -> R.string.qn_import_secure
+          else -> failure
+        }
+        message = context.getString(label)
+      } finally {
+        busy = false
+        while (isActive && !busy && deferredActions.isNotEmpty()) deferredActions.removeFirst().invoke()
+      }
+    }
+  }
+
+  private suspend fun refresh() {
+    catalog = withContext(Dispatchers.IO) { store.catalog() }
+  }
+
+  private suspend fun ariaAccess(): (NoteInfo) -> Boolean {
+    val library = context.libraryPreferences.data.first()
+    return { info ->
+      info.trashedAt == null && library.classified(info.folderId)
+    }
+  }
+
+  fun ariaFromLibrary(ids: List<String>) {
+    if (busy || session != null) return
+    aria.show(ids)
+  }
+
+  fun ariaFromPage(focus: AriaFocus) {
+    val active = session ?: return
+    if (busy) return
+    aria.show(listOf(active.state.value.document.info.id), focus, active)
+  }
+
+  fun openAriaResult(id: String) {
+    if (aria.state.value?.results?.any { it.id == id } != true || busy) return
+    aria.dismiss()
+    if (session?.state?.value?.document?.info?.id == id) return
+    if (session != null) close()
+    whenReady {
+      if (session != null) return@whenReady
+      operation(R.string.qn_open_failed) {
+        val note = withContext(Dispatchers.IO) { store.load(id) }
+        check(ariaAccess()(note.info) && note.draft == null)
+        activate(note)
+      }
+    }
+  }
+
+  private fun activate(document: NotebookDocument, restorePage: String? = null) {
+    check(document.info.trashedAt == null && session == null)
+    val active = NotebookSession(document, store::save)
+    if (restorePage != null) active.showPage(document.pages.indexOfFirst { it.id == restorePage })
+    session = active
+    saved["note"] = document.info.id
+    pageObserver?.cancel()
+    pageObserver = viewModelScope.launch {
+      active.state.collect { state ->
+        if (saved.get<String>("page") != state.page.id) saved["page"] = state.page.id
+      }
+    }
+  }
+
+  fun create(folder: String, paper: Paper) = newNote(folder, paper, paginated = false)
+
+  fun createPaged(folder: String, paper: Paper) = newNote(folder, paper, paginated = true)
+
+  private fun newNote(folder: String, paper: Paper, paginated: Boolean) = operation(R.string.qn_write_failed) {
+    val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(NotePage(paper = paper)), paginated = paginated)
+    activate(withContext(Dispatchers.IO) { store.save(note) })
+  }
+
+  suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
+    val task = currentCoroutineContext()
+    store.search(query) { task.ensureActive() }
+  }
+
+  fun manage(ids: List<String>, action: LibraryAction) = whenReady { applyManagement(ids, action) }
+
+  private fun applyManagement(ids: List<String>, action: LibraryAction) = operation(R.string.qn_write_failed) {
+    check(session == null)
+    val selected = ids.distinct()
+    val failed = withContext(Dispatchers.IO) {
+      var failures = 0
+      for (id in selected) {
+        ensureActive()
+        try {
+          val document = store.load(id)
+          val info = document.info
+          check(document.draft == null && (info.trashedAt != null) == (action == LibraryAction.Restore))
+          if (action == LibraryAction.Duplicate) {
+            val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
+            store.duplicate(id, context.getString(R.string.qn_duplicate_title, label))
+            continue
+          }
+          val changed = when (action) {
+            is LibraryAction.Pin -> info.copy(pinned = action.enabled)
+            is LibraryAction.Move -> info.copy(folderId = action.folderId)
+            LibraryAction.Trash -> info.copy(trashedAt = System.currentTimeMillis())
+            LibraryAction.Restore -> info.copy(trashedAt = null)
+            LibraryAction.Duplicate -> error("Duplicate already handled")
+          }
+          if (info != changed) store.save(document.copy(info = changed))
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          failures++
+        }
+      }
+      failures
+    }
+    refresh()
+    if (failed > 0) message = context.getString(R.string.qn_manage_failed, failed, selected.size)
+  }
+
+  fun open(id: String) = operation(R.string.qn_open_failed) {
+    activate(withContext(Dispatchers.IO) { store.load(id) })
+  }
+
+  fun close() = operation(R.string.qn_write_failed) {
+    val active = session ?: return@operation
+    val draft = active.state.value.document.draft
+    val mic = NotebookCapture.state.value
+    if (draft != null && mic.partId == draft.partId) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    player.stop()
+    do {
+      if (!active.flush()) {
+        message = context.getString(R.string.qn_failed)
+        return@operation
+      }
+      val revision = active.state.value.document.revision
+      refresh()
+    } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+    leaveEditor(active)
+  }
+
+  fun keepLocalCopy() = operation(R.string.qn_write_failed) {
+    val active = session ?: return@operation
+    val local = active.localChanges() ?: return@operation
+    val label = local.document.info.title.ifBlank { context.getString(R.string.note_untitled) }
+      .take(2000).trimEnd { it.isHighSurrogate() }
+    val copy = withContext(Dispatchers.IO) {
+      store.saveLocalCopy(local.document, local.files, context.getString(R.string.qn_keep_both, label))
+    }
+    refresh()
+    if (!active.finishAfterCopy(local)) {
+      message = context.getString(R.string.qn_copy_new_edits)
+      return@operation
+    }
+    player.stop()
+    leaveEditor(active)
+    if (copy.missingMedia.isNotEmpty()) message = context.getString(R.string.qn_copy_missing)
+  }
+
+  private fun leaveEditor(active: NotebookSession) {
+    pageObserver?.cancel()
+    pageObserver = null
+    saved.remove<String>("page")
+    saved.remove<String>("note")
+    closing = active
+    session = null
+  }
+
+  fun settled() {
+    closing = null
+  }
+
+  fun cover(id: String, cover: Cover?) = operation(R.string.qn_write_failed) {
+    withContext(Dispatchers.IO) {
+      val old = store.load(id)
+      store.save(old.copy(info = old.info.copy(cover = cover, updatedAt = System.currentTimeMillis())))
+    }
+    refresh()
+  }
+
+  fun paper(paper: Paper) {
+    val active = session ?: return
+    val current = active.state.value
+    active.edit(current.page.copy(paper = paper))
+    viewModelScope.launch {
+      if (!rememberNotebookPaper(context, current.document.info.folderId, paper)) {
+        message = context.getString(R.string.qn_write_failed)
+      }
+    }
+  }
+
+  fun chooseMany(uris: List<Uri>) {
+    val selected = uris.distinct()
+    if (selected.isEmpty()) return
+    if (selected.size == 1) {
+      choose(selected.single())
+      return
+    }
+    val folder = importFolder
+    whenReady {
+      operation(R.string.qn_import_failed) {
+        check(session == null && batch == null && preview == null)
+        var result: BatchReview? = null
+        preparing = currentCoroutineContext()[Job]
+        try {
+          withContext(Dispatchers.IO) {
+            result = prepareBatch(context, store, folder, selected) { index ->
+              withContext(Dispatchers.Main.immediate) { importProgress = index to selected.size }
+            }
+          }
+          batch = result
+          result = null
+        } finally {
+          preparing = null
+          importProgress = null
+          result?.let { withContext(NonCancellable + Dispatchers.IO) { it.pending.close() } }
+        }
+      }
+    }
+  }
+
+  fun stopPreparing() {
+    preparing?.cancel()
+  }
+
+  fun cancelBatch() {
+    val pending = batch ?: return
+    batch = null
+    viewModelScope.launch(Dispatchers.IO) { pending.pending.close() }
+  }
+
+  fun confirmBatch(transcribe: Boolean, route: TranscriptionPreferences? = transcriptionRoute) = operation(R.string.qn_import_failed) {
+    val review = batch ?: return@operation
+    check(review.revisions.isNotEmpty())
+    if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
+    check(!transcribe || review.hasAudio)
+    withContext(Dispatchers.IO) {
+      val task = currentCoroutineContext()
+      review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+    }
+    batch = null
+    refresh()
+  }
+
+  fun choose(uri: Uri?) = whenReady {
+    uri ?: return@whenReady
+    operation(R.string.qn_import_failed) {
+      val incoming = withContext(Dispatchers.IO) { files.prepare(uri, importFolder) }
+      if (incoming.published) {
+        withContext(Dispatchers.IO) { incoming.directory.deleteRecursively() }
+        refresh()
+        incoming.documents.singleOrNull()?.let(::activate)
+      } else {
+        preview = incoming
+      }
+    }
+  }
+
+  fun cancelImport() {
+    val pending = preview ?: return
+    preview = null
+    viewModelScope.launch(Dispatchers.IO) { pending.directory.deleteRecursively() }
+  }
+
+  fun confirmImport(transcribe: Boolean = false, route: TranscriptionPreferences? = transcriptionRoute) =
+    operation(R.string.qn_import_failed) {
+    val pending = preview ?: return@operation
+    if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
+    val created = withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
+    cancelImport()
+    refresh()
+    created.singleOrNull()?.let(::activate)
+  }
+
+  fun transcribeAll() = operation(R.string.qn_transcription_failed) {
+    val active = session ?: return@operation
+    if (!active.flush() || !canTranscribe) {
+      message = context.getString(R.string.qn_transcription_failed)
+      return@operation
+    }
+    val id = active.state.value.document.info.id
+    val result = withContext(Dispatchers.IO) { store.requestTranscription(listOf(id)) }
+    message = context.getString(R.string.qn_transcription_summary, result.added, result.inProgress,
+      result.available, result.waitingMedia, result.failed + result.cancelled)
+  }
+
+  fun insertImage(uri: Uri?) = whenReady {
+    val point = saved.remove<DoubleArray>("imagePoint")
+    val pageId = saved.remove<String>("imagePage")
+    uri ?: return@whenReady
+    operation(R.string.qn_photo_failed) {
+      val active = requireNotNull(session)
+      val state = active.state.value
+      val index = state.document.pages.indexOfFirst { it.id == pageId }
+      require(index >= 0)
+      active.showPage(index)
+      val page = state.document.pages[index]
+      val center = if (point?.size == 2) SheetPoint(point[0], point[1])
+        else SheetPoint(page.width / 2.0, page.height / 2.0)
+      val source = File.createTempFile("qn-image-", ".tmp", context.cacheDir)
+      var accepted = false
+      try {
+        val image = withContext(Dispatchers.IO) {
+          files.receive(uri, source, 96L shl 20)
+          media.placeImage(source, page, center)
+        }
+        accepted = active.addImage(page.id, image, source)
+        check(accepted)
+        if (!active.flush()) message = context.getString(R.string.qn_failed)
+      } finally {
+        if (!accepted || active.flush()) source.delete()
+      }
+    }
+  }
+
+  fun preparePrint() = operation(R.string.qn_print_failed) {
+    if (printPreview != null) return@operation
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    val file = withContext(Dispatchers.IO) { File.createTempFile("qn-print-", ".pdf", context.cacheDir) }
+    try {
+      withContext(Dispatchers.IO) { (printWriter ?: files::printFile)(note, file) }
+      val title = files.fileName(note.info, NotebookFormat.PDF)
+      val prepared = PrintPreview(file, title, note.info.id, note.revision)
+      if (!prepared.accepts(session)) throw StaleRevision()
+      printPreview = prepared
+    } finally {
+      if (printPreview?.file != file) file.delete()
+    }
+  }
+
+  fun printFinished(preview: PrintPreview, failure: Int? = null) {
+    if (printPreview !== preview) return
+    printPreview = null
+    if (failure != null) message = context.getString(failure)
+    viewModelScope.launch(Dispatchers.IO) { preview.file.delete() }
+  }
+
+  fun startExport(ids: List<String>) = operation(R.string.qn_export_failed) {
+    if (session?.state?.value?.document?.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+    } else if (session?.flush() == false) {
+      message = context.getString(R.string.qn_failed)
+    } else {
+      savingIds = ids
+    }
+  }
+
+  fun orderExport(order: List<String>) {
+    val selected = requireNotNull(savingIds)
+    require(order.size == selected.size && order.toSet() == selected.toSet())
+    savingIds = order.toList()
+  }
+
+  fun prepareExport(format: NotebookFormat, separate: Boolean): String {
+    val ids = requireNotNull(savingIds)
+    saved["export"] = ArrayList(ids)
+    saved["separate"] = separate
+    saved["format"] = format.name
+    savingIds = null
+    val info = if (ids.size != 1) null else session?.state?.value?.document?.info
+      ?: catalog.notes.firstOrNull { it.id == ids.first() }
+    return files.fileName(info, format)
+  }
+
+  fun write(uri: Uri?) = whenReady {
+    val ids = saved.remove<ArrayList<String>>("export") ?: return@whenReady
+    val separate = saved.remove<Boolean>("separate") ?: false
+    val name = saved.remove<String>("format")
+    val format = NotebookFormat.entries.firstOrNull { it.name == name } ?: return@whenReady
+    uri ?: return@whenReady
+    operation(R.string.qn_export_failed) {
+      check(session?.flush() != false)
+      val result = try {
+        withContext(Dispatchers.IO) { files.export(ExportRequest(ids, separate, format), uri) }
+      } catch (error: Exception) {
+        retryDelivery = ids
+        throw error
+      }
+      if (result.failures.isEmpty()) {
+        message = context.getString(R.string.qn_exported)
+      } else {
+        retryDelivery = result.failures.keys.toList()
+        val names = catalog.notes.associateBy { it.id }
+        message = buildString {
+          append(context.getString(R.string.qn_exported_some, result.completed, ids.size))
+          for ((id, reason) in result.failures.entries.take(5)) {
+            val name = names[id]?.title?.take(64)?.ifBlank { null } ?: context.getString(R.string.note_untitled)
+            append("\n\n").append(name).append(" · ").append(context.getString(reason))
+          }
+          if (result.failures.size > 5) append("\n").append(context.getString(R.string.qn_more_files, result.failures.size - 5))
+        }
+      }
+    }
+  }
+
+  fun dismissMessage() {
+    message = null
+    retryDelivery = null
+  }
+
+  fun tryDeliveryAgain() {
+    val retry = retryDelivery ?: return
+    dismissMessage()
+    startExport(retry)
+  }
+}

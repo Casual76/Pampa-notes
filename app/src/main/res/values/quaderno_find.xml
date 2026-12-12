@@ -1,0 +1,14 @@
+<resources>
+  <string name="qn_find">Trova nel testo</string>
+  <string name="qn_find_term">Testo da trovare</string>
+  <string name="qn_find_replacement">Sostituisci con</string>
+  <string name="qn_find_empty">Nessuna corrispondenza nel testo digitato.</string>
+  <string name="qn_find_count">%1$d di %2$d · pagina %3$d</string>
+  <string name="qn_find_more">Mostro i primi 500 risultati. Restringi la ricerca per sostituirli tutti.</string>
+  <string name="qn_find_show">Mostra sul foglio</string>
+  <string name="qn_find_prev">Risultato precedente</string>
+  <string name="qn_find_next">Risultato successivo</string>
+  <string name="qn_find_replace">Sostituisci</string>
+  <string name="qn_find_replace_all">Sostituisci tutti (%1$d)</string>
+  <string name="qn_find_changed">Il testo è cambiato. Controlla di nuovo i risultati.</string>
+</resources>

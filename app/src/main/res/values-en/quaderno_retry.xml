@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_export_changed">The note changed during export. Try again to include the latest edits.</string>
+  <string name="qn_export_voice">Audio unavailable for export</string>
+  <string name="qn_export_destination">Check media, free space and destination</string>
+  <string name="qn_retry_files">Retry missing copies</string>
+  <string name="qn_more_files">More notes to retry: %1$d</string>
+</resources>

@@ -1,0 +1,72 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <string name="qlibrary_root">Note</string>
+  <string name="qlibrary_folders">Cartelle</string>
+  <string name="qlibrary_new_note">Nuova nota</string>
+  <string name="qlibrary_new_paged">Nuova nota a pagine</string>
+  <string name="qlibrary_new_folder">Nuova cartella</string>
+  <string name="qlibrary_folder_name">Nome della cartella</string>
+  <string name="qlibrary_rename">Modifica cartella</string>
+  <string name="qlibrary_move">Sposta cartella</string>
+  <string name="qlibrary_move_here">Sposta qui</string>
+  <string name="qlibrary_move_notes">Sposta</string>
+  <string name="qlibrary_duplicate">Duplica</string>
+  <string name="qlibrary_favorites">Preferiti</string>
+  <string name="qlibrary_favorite">Nei preferiti</string>
+  <string name="qlibrary_pin">Aggiungi ai preferiti</string>
+  <string name="qlibrary_unpin">Rimuovi dai preferiti</string>
+  <string name="qlibrary_empty_favorites">Nessuna nota preferita</string>
+  <string name="qlibrary_empty_favorites_detail">Seleziona una nota e aggiungila ai preferiti da Altro.</string>
+  <string name="qlibrary_trash">Cestino</string>
+  <string name="qlibrary_confirm_trash">Sposta nel cestino</string>
+  <string name="qlibrary_restore">Ripristina</string>
+  <string name="qlibrary_empty_trash">Il cestino è vuoto</string>
+  <string name="qlibrary_empty_trash_detail">Qui puoi ripristinare le note spostate nel cestino.</string>
+  <string name="qlibrary_audio">Audio</string>
+  <string name="qlibrary_save">Salva</string>
+  <string name="qlibrary_recovered">Cartella recuperata %1$d</string>
+  <string name="qlibrary_untitled">Senza titolo</string>
+  <string name="qlibrary_empty">Nessuna nota</string>
+  <string name="qlibrary_empty_detail">Puoi iniziare a scrivere o importare una nota da Altro.</string>
+  <string name="qlibrary_search">Cerca in tutte le note</string>
+  <string name="qlibrary_searching">Ricerca in corso…</string>
+  <string name="qlibrary_search_error">Ricerca incompleta. Sono disponibili solo i risultati per titolo.</string>
+  <string name="qlibrary_results">Risultati</string>
+  <string name="qlibrary_no_results">Nessuna nota trovata</string>
+  <string name="qlibrary_try_another">Prova con un’altra parola.</string>
+  <string name="qlibrary_select">Seleziona nota</string>
+  <string name="qlibrary_cancel">Annulla</string>
+  <string name="qlibrary_more">Altro</string>
+  <string name="qlibrary_import">Importa</string>
+  <string name="qlibrary_save_as">Salva come</string>
+  <string name="qlibrary_paper">Carta per le nuove note</string>
+  <string name="qlibrary_plain">Bianca</string>
+  <string name="qlibrary_ruled">A righe</string>
+  <string name="qlibrary_grid">A quadretti</string>
+  <string name="qlibrary_dots">A puntini</string>
+  <string name="qlibrary_cover">Cambia copertina</string>
+  <string name="qlibrary_cover_for">Cambia copertina di «%1$s»</string>
+  <string name="qlibrary_automatic">Anteprima automatica</string>
+  <string name="qlibrary_coast">Costa</string>
+  <string name="qlibrary_hills">Colline</string>
+  <string name="qlibrary_night">Notte</string>
+  <string name="qlibrary_sunrise">Alba</string>
+  <string name="qlibrary_read_error">Non riesco a leggere le tue cartelle. Le note disponibili restano accessibili.</string>
+  <string name="qlibrary_write_error">Non ho potuto salvare le modifiche alla cartella.</string>
+  <string name="qlibrary_retry">Riprova</string>
+  <plurals name="qlibrary_trash_question">
+    <item quantity="one">Spostare %1$d nota nel cestino? Potrai ripristinarla.</item>
+    <item quantity="other">Spostare %1$d note nel cestino? Potrai ripristinarle.</item>
+  </plurals>
+  <plurals name="qlibrary_items">
+    <item quantity="one">%1$d elemento</item>
+    <item quantity="other">%1$d elementi</item>
+  </plurals>
+  <plurals name="qlibrary_selected">
+    <item quantity="one">%1$d nota selezionata</item>
+    <item quantity="other">%1$d note selezionate</item>
+  </plurals>
+  <plurals name="qlibrary_unreadable">
+    <item quantity="one">Non è stato possibile leggere %1$d nota.</item>
+    <item quantity="other">Non è stato possibile leggere %1$d note.</item>
+  </plurals>
+</resources>

@@ -1,0 +1,14 @@
+<resources>
+  <string name="qn_find">Find in text</string>
+  <string name="qn_find_term">Find</string>
+  <string name="qn_find_replacement">Replace with</string>
+  <string name="qn_find_empty">No matches in typed text.</string>
+  <string name="qn_find_count">%1$d of %2$d · page %3$d</string>
+  <string name="qn_find_more">Showing the first 500 results. Narrow the search to replace all.</string>
+  <string name="qn_find_show">Show on page</string>
+  <string name="qn_find_prev">Previous match</string>
+  <string name="qn_find_next">Next match</string>
+  <string name="qn_find_replace">Replace</string>
+  <string name="qn_find_replace_all">Replace all (%1$d)</string>
+  <string name="qn_find_changed">The text has changed. Check the results again.</string>
+</resources>

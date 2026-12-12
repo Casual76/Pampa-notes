@@ -1,0 +1,11 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <string name="qn_format_pdf">Documento PDF (.pdf)</string>
+  <string name="qn_format_word">Microsoft Word (.docx)</string>
+  <string name="qn_delivery_pn">Versione corrente modificabile con tutte le registrazioni presenti. Le foto sono ritagliate e gli sfondi PDF diventano immagini. Cronologia e originali di recupero restano privati.</string>
+  <string name="qn_delivery_pdf">Pagine in chiaro con testo e grafia. Gli sfondi PDF e, se necessario, i tratti più densi sono immagini. Il testo digitato resta separato. L’audio resta nella nota.</string>
+  <string name="qn_delivery_word">Il testo digitato resta modificabile. Grafia, figure e sfondi sono immagini. L’impaginazione può cambiare in Word. L’audio resta nella nota.</string>
+  <string name="qn_delivery_incomplete">Una conversione richiede ancora verifica. La copia contiene soltanto gli elementi ricostruiti.</string>
+  <string name="qn_legacy_missing_transcript">L’archivio elenca una trascrizione che manca nei dati della nota. Nessuna copia creata. Recupera la trascrizione dal file Markdown o esporta di nuovo dalla versione precedente.</string>
+  <string name="qn_save_error_audio">Non è possibile creare una copia completa e ripulita dell’audio. Le registrazioni e la nota sono intatte.</string>
+  <string name="qn_import_space">Spazio insufficiente per importare questo documento. Libera spazio e riprova.</string>
+</resources>

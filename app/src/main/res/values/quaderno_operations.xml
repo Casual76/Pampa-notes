@@ -1,0 +1,14 @@
+<resources>
+  <string name="qn_duplicate_title">%1$s · Copia</string>
+  <string name="qn_manage_failed">Alcune note non sono state modificate: %1$d su %2$d.</string>
+  <string name="qn_pages">Pagine</string>
+  <string name="qn_page_remove">Elimina questa pagina</string>
+  <string name="qn_page_remove_title">Eliminare questa pagina dalla nota?</string>
+  <string name="qn_page_remove_detail">Puoi annullare finché la nota rimane aperta. Le altre pagine e la registrazione restano disponibili.</string>
+  <string name="qn_page_before">Sposta indietro</string>
+  <string name="qn_page_after">Sposta avanti</string>
+  <string name="qn_page_notes">Pagina bianca</string>
+  <string name="qn_page_pdf">PDF · pagina %1$d</string>
+  <string name="qn_page_annotation">Tratti %1$d · Immagini %2$d</string>
+  <string name="qn_page_list">Elenco delle pagine</string>
+</resources>

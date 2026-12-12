@@ -1,0 +1,107 @@
+package dev.pampa.pampanotes.quaderno.library
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
+import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
+import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
+import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarScope
+import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.ui.common.SelectionState
+import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
+
+@Composable
+internal fun librarySelectionToolbar(
+  choice: SelectionState,
+  ids: List<String>,
+  chosen: List<NoteInfo>,
+  inTrash: Boolean,
+  canMove: Boolean,
+  onMove: () -> Unit,
+  onCover: (String) -> Unit,
+  onExport: () -> Unit,
+  onAria: (() -> Unit)?,
+  onManage: ((LibraryAction) -> Unit)?,
+): FluidToolbarScope.() -> Unit {
+  val count = chosen.size
+  val countLabel = pluralStringResource(R.plurals.qlibrary_selected, count, count)
+  val labels = rememberSelectionLabels().copy(
+    done = stringResource(R.string.qlibrary_cancel),
+    none = countLabel,
+    count = { countLabel },
+  )
+  val move = stringResource(R.string.qlibrary_move_notes)
+  val trash = stringResource(R.string.qlibrary_trash)
+  val restore = stringResource(R.string.qlibrary_restore)
+  val cover = stringResource(R.string.qlibrary_cover)
+  val more = stringResource(R.string.qlibrary_more)
+  val export = stringResource(R.string.qlibrary_save_as)
+  val aria = stringResource(R.string.qn_aria_open)
+  val duplicate = stringResource(R.string.qlibrary_duplicate)
+  val pin = chosen.any { !it.pinned }
+  val favorite = stringResource(if (pin) R.string.qlibrary_pin else R.string.qlibrary_unpin)
+  var confirming by rememberSaveable { mutableStateOf(false) }
+  if (onManage != null && !inTrash) {
+    FluidConfirmationDialog(
+      visible = confirming && count > 0,
+      onDismissRequest = { confirming = false },
+      title = pluralStringResource(R.plurals.qlibrary_trash_question, count, count),
+      cancelLabel = labels.done,
+      actions = listOf(FluidAlertAction(
+        label = stringResource(R.string.qlibrary_confirm_trash),
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = { onManage(LibraryAction.Trash) },
+      )),
+    )
+  }
+  return {
+    selection(
+      state = choice.engineState,
+      count = count,
+      onSelectAll = if (ids.isEmpty()) null else ({ choice.selectAll(ids) }),
+      onDone = choice::exit,
+      labels = labels,
+    ) {
+      if (inTrash && onManage != null) {
+        button("restore", FluidIcons.RestoreFromTrash, restore, caption = restore,
+          enabled = count > 0, onClick = { onManage(LibraryAction.Restore) })
+      } else if (!inTrash) {
+        if (onAria != null) {
+          button("aria", FluidIcons.AutoAwesome, aria, caption = aria, enabled = count > 0, onClick = onAria)
+        }
+        if (onManage != null) {
+          button("move-notes", FluidIcons.DriveFileMove, move, caption = move,
+            enabled = canMove && count > 0, onClick = onMove)
+          button("trash", FluidIcons.Delete, trash, caption = trash, role = FluidButtonRole.Destructive,
+            placement = FluidToolbarPlacement.BottomBar, enabled = count > 0, onClick = { confirming = true })
+        }
+        if (count == 1) {
+          button("cover", FluidIcons.PhotoAlbum, cover, onClick = { onCover(chosen.single().id) })
+        }
+        action("more", FluidIcons.MoreHoriz, more) {
+          buildList {
+            add(FluidContextAction(export, icon = FluidIcons.Save, enabled = count > 0, onClick = onExport))
+            if (onManage != null) {
+              add(FluidContextAction(duplicate, icon = FluidIcons.ContentCopy, enabled = count > 0) {
+                onManage(LibraryAction.Duplicate)
+              })
+              add(FluidContextAction(favorite, icon = if (pin) FluidIcons.Star else FluidIcons.Filled.Star, enabled = count > 0) {
+                onManage(LibraryAction.Pin(pin))
+              })
+            }
+          }
+        }
+      }
+    }
+  }
+}

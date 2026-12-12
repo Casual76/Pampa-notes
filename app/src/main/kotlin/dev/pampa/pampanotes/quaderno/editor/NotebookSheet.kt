@@ -1,0 +1,335 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.os.Build
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.view.ViewConfiguration
+import android.view.inputmethod.InputMethodManager
+import dev.pampa.pampanotes.core.quaderno.input.*
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+internal class NotebookSheet(context: Context) : ViewGroup(context) {
+  val editor = NotebookTextView(context)
+  var onChange: (NotePage) -> Unit = {}
+  var commitPage: ((NotePage, NotePage) -> NotePage?)? = null
+  var onWheel: (WheelPlacement?) -> Unit = {}
+  var onSelection: (Set<String>) -> Unit = {}
+  var onImage: (PageImage) -> Unit = {}
+  var onOverflow: (Int?) -> Unit = {}
+  val listening = SheetListening(this)
+  var recordingTime: () -> AudioAnchor? = { null }
+  var bitmap: AssetBitmap = { _, _ -> null }
+  var page = NotePage()
+    private set
+  var tools = NotebookTools()
+    private set
+  var dark = false
+    private set
+  var paginated = false
+    private set
+  var transform: SheetTransform? = null
+    private set
+  private val toScreen = Matrix()
+  private val ink = NotebookInkRenderer()
+  private val paper = PaperRenderer()
+  private val touch = SheetTouch(this)
+  private var lastWidth = 0
+  private var lastHeight = 0
+  private var textTouch = false
+  private var originalTouch: MotionEvent? = null
+  private var selectionStart = 0
+  private var selectionEnd = 0
+  private val slop = ViewConfiguration.get(context).scaledTouchSlop
+  private var overflow: Int? = null
+  var lastView: DoubleArray? = null
+  var savedSelection: IntArray? = null
+  private var revealCursor = false
+  private val grow = Runnable {
+    if (!paginated && editor.height > page.height) change(page.copy(height = editor.height + page.width / 2f))
+  }
+
+  init {
+    setWillNotDraw(false)
+    isSaveEnabled = false
+    isFocusableInTouchMode = true
+    if (Build.VERSION.SDK_INT >= 33) editor.isAutoHandwritingEnabled = false
+    addView(editor)
+    editor.pivotX = 0f
+    editor.pivotY = 0f
+    editor.recordingTime = { recordingTime() }
+    editor.onChange = { text ->
+      if (text != page.text) change(page.copy(text = text))
+    }
+    editor.onCursorChange = { start, end ->
+      savedSelection?.let {
+        it[0] = start
+        it[1] = end
+      }
+      if (editor.hasFocus()) {
+        revealCursor = true
+        requestLayout()
+      }
+    }
+  }
+
+  fun bind(page: NotePage, tools: NotebookTools, dark: Boolean, paginated: Boolean) {
+    val replaced = page.id != this.page.id || page.width != this.page.width
+    val cursor = if (replaced) savedSelection?.copyOf() else null
+    val switched = this.tools.selected != tools.selected
+    if (replaced || switched) touch.reset()
+    if (replaced) {
+      transform = null
+      ink.clear()
+      editor.finishEditing()
+    }
+    if (this.page !== page || dark != this.dark) {
+      if (editor.bind(page.text, dark && page.pdf == null)) this.page = page
+      else if (!replaced) this.page = page.copy(text = editor.pageText)
+      else {
+        post { if (this.page.id != page.id) requestLayout() }
+        return
+      }
+      requestLayout()
+      invalidate()
+    }
+    this.paginated = paginated
+    this.dark = dark
+    this.tools = tools
+    if (replaced) {
+      val length = editor.length()
+      val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
+      editor.setSelection(saved?.get(0) ?: 0, saved?.get(1) ?: 0)
+      if (width > 0 && height > 0) display(initialView(page.height.toDouble()))
+    }
+    if (switched || replaced) {
+      if (tools.selected == EditorTool.TEXT) {
+        editor.focusForTyping()
+      } else if (editor.hasFocus()) {
+        editor.finishEditing()
+        editor.clearFocus()
+        requestFocus()
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+      }
+    }
+  }
+
+  internal fun change(next: NotePage) {
+    if (next === page || next == page) return
+    val commit = commitPage
+    val accepted = if (commit == null) next else commit(page, next) ?: return
+    page = accepted
+    if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.pdf == null)
+    requestLayout()
+    invalidate()
+    onChange(accepted)
+  }
+
+  fun clearSelection() = touch.clearSelection()
+
+  fun selectedObjects() = touch.selectionForReview()
+
+  fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
+    val placement = transform?.placeWheel(at, resources.displayMetrics.density * 116.0)
+    if (placement != null) onWheel(placement)
+  }
+
+  fun visibleCenter(): SheetPoint = transform?.let { it.toSheet(it.viewport.center) }
+    ?: SheetPoint(page.width / 2.0, page.height / 2.0)
+
+  fun restore(point: SheetPoint, zoom: Double) {
+    if (width <= 0 || height <= 0) return
+    display(SheetTransform(page.width.toDouble(), page.height.toDouble(), viewport(), zoom = zoom, readingPoint = point))
+  }
+
+  private fun viewport() = Viewport(width.toDouble(), height.toDouble())
+
+  internal fun display(view: SheetTransform) {
+    transform = view
+    val scale = view.scale.toFloat()
+    toScreen.setScale(scale, scale)
+    toScreen.postTranslate(view.origin.x.toFloat(), view.origin.y.toFloat())
+    editor.scaleX = scale
+    editor.scaleY = scale
+    editor.translationX = view.origin.x.toFloat()
+    editor.translationY = view.origin.y.toFloat()
+    lastView?.let {
+      it[0] = view.zoom
+      it[1] = view.readingPoint.x
+      it[2] = view.readingPoint.y
+    }
+    invalidate()
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    editor.measure(MeasureSpec.makeMeasureSpec(page.width.roundToInt(), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+  }
+
+  private fun initialView(extent: Double) = lastView?.takeIf { it[0] > 0 }?.let {
+    SheetTransform(page.width.toDouble(), extent, viewport(), zoom = it[0], readingPoint = SheetPoint(it[1], it[2]))
+  } ?: SheetTransform(page.width.toDouble(), extent, viewport())
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    if (width <= 0 || height <= 0) return
+    editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
+    val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    var next = transform ?: initialView(extent)
+    val resized = width != lastWidth || height != lastHeight
+    if (resized) {
+      next = next.withViewport(viewport())
+      lastWidth = width
+      lastHeight = height
+    }
+    if (next.sheetHeight != extent) next = next.withSheetHeight(extent)
+    val textEnd = if (paginated && editor.height > page.height && editor.length() > 0) {
+      editor.layout?.let { lines ->
+        val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
+        val lastLine = lines.getLineForVertical(room)
+        val start = lines.getLineStart(lastLine)
+        if (lines.getLineBottom(lastLine) > room &&
+          (start < editor.length() || page.text.paragraphs.lastOrNull()?.start == start)) start else null
+      }
+    } else null
+    if (overflow != textEnd) {
+      overflow = textEnd
+      post { onOverflow(overflow) }
+    }
+    if (editor.hasFocus() && (revealCursor || resized)) {
+      editor.cursorRect()?.let { cursor ->
+        val padding = minOf(height / 6.0, width / 12.0)
+        fun distance(start: Double, end: Double, size: Int) = when {
+          end + padding > size -> size - padding - end
+          start < padding -> padding - start
+          else -> 0.0
+        }
+        val origin = next.origin
+        val scale = next.scale
+        next = next.panBy(
+          distance(origin.x + cursor.left * scale, origin.x + cursor.right * scale, width),
+          distance(origin.y + cursor.top * scale, origin.y + cursor.bottom * scale, height),
+        )
+      }
+    }
+    revealCursor = false
+    display(next)
+    listening.laidOut()
+    removeCallbacks(grow)
+    if (!paginated && editor.height > page.height) post(grow)
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    val view = transform ?: return
+    canvas.drawColor(if (dark && page.pdf == null) Color.BLACK else Color.WHITE)
+    paper.draw(canvas, page, toScreen, dark, bitmap)
+    val clip = canvas.save()
+    canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
+      (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat())
+    val live = touch.live()
+    val darkInk = dark && page.pdf == null
+    if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
+    ink.draw(canvas, page.strokes, toScreen, darkInk)
+    if (live != null && live.brush != Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
+    canvas.restoreToCount(clip)
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    val saved = canvas.save()
+    transform?.let { view ->
+      canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
+        (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + view.sheetHeight * view.scale).toFloat())
+    }
+    super.dispatchDraw(canvas)
+    canvas.restoreToCount(saved)
+    listening.draw(canvas, toScreen)
+    touch.drawOverlay(canvas, toScreen)
+  }
+
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+    touch.generic(event) || super.dispatchGenericMotionEvent(event)
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    listening.input(event)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      onWheel(null)
+      parent?.requestDisallowInterceptTouchEvent(true)
+      textTouch = tools.selected == EditorTool.TEXT && !event.isStylus(0)
+      originalTouch?.recycle()
+      originalTouch = if (textTouch) MotionEvent.obtain(event) else null
+      selectionStart = editor.selectionStart
+      selectionEnd = editor.selectionEnd
+    }
+    val start = originalTouch
+    if (textTouch && start != null) {
+      val scroll = event.actionMasked == MotionEvent.ACTION_MOVE &&
+        event.eventTime - start.downTime < ViewConfiguration.getLongPressTimeout() &&
+        kotlin.math.hypot(event.x - start.x, event.y - start.y) > slop
+      if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || scroll) {
+        val cancel = MotionEvent.obtain(event)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        if (selectionStart >= 0 && selectionEnd >= 0) {
+          editor.setSelection(selectionStart.coerceAtMost(editor.length()), selectionEnd.coerceAtMost(editor.length()))
+        }
+        revealCursor = false
+        textTouch = false
+        touch.consume(start)
+        start.recycle()
+        originalTouch = null
+      } else {
+        val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP && !handled) {
+          editor.setSelection(editor.length())
+          editor.focusForTyping()
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+          start.recycle()
+          originalTouch = null
+          textTouch = false
+        }
+        return true
+      }
+    }
+    return touch.consume(event)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.isPrintingKey &&
+      !event.isAltPressed && !event.isCtrlPressed && !event.isMetaPressed) editor.focusForTyping(false)
+    return super.dispatchKeyEvent(event)
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (!hasWindowFocus) touch.cancel()
+  }
+
+  override fun onDetachedFromWindow() {
+    touch.reset()
+    originalTouch?.recycle()
+    originalTouch = null
+    removeCallbacks(grow)
+    ink.clear()
+    super.onDetachedFromWindow()
+  }
+
+  internal fun extendAt(position: Double): NotePage {
+    if (paginated || position < page.height - page.width / 4) return page
+    return page.copy(height = max(page.height, (position + page.width * .75).toFloat()).coerceAtMost(10_000_000f))
+  }
+}
+
+internal fun MotionEvent.isStylus(index: Int) =
+  getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER

@@ -1,0 +1,5 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <string name="qn_print">Stampa</string>
+  <string name="qn_print_failed">Non è stato possibile aprire l’anteprima di stampa. Controlla che il servizio di stampa sia disponibile e riprova.</string>
+  <string name="qn_print_incomplete">Questa nota ha elementi ancora da verificare. L’anteprima di stampa conterrà solo le parti ricostruite.</string>
+</resources>

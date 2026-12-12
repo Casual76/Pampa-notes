@@ -1,0 +1,425 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.input.*
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import kotlin.math.*
+
+internal class SheetTouch(private val sheet: NotebookSheet) {
+  private val button = StylusButton()
+  private var pointer = -1
+  private var stylus = false
+  private var last: ScreenPoint? = null
+  private var focus: ScreenPoint? = null
+  private var distance = 0.0
+  private var first = SheetPoint(0.0, 0.0)
+  private var latest = first
+  private var downTime = 0L
+  private var current = NotebookTools()
+  private var drawing: InkPoints.Builder? = null
+  private var live: PenStroke? = null
+  private var shape: PenStroke? = null
+  private var lastSampleTime = 0
+  private var gestureId = ""
+  private var anchor: AudioAnchor? = null
+  private var suppressed = false
+  private var panning = false
+  private var moving = false
+  private val trace = mutableListOf<SheetPoint>()
+  private val selectionArea = RectF()
+  private var selected = emptySet<String>()
+  private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
+  private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val contour = Path()
+  private val fade = Runnable { live = null; sheet.invalidate() }
+  private val align = Runnable {
+    val stroke = live() ?: return@Runnable
+    val straight = InkEdits.straighten(stroke)
+    if (straight !== stroke) {
+      shape = straight
+      sheet.invalidate()
+    }
+  }
+  private val inspect = Runnable {
+    val image = sheet.page.images.lastOrNull { !it.locked && it.contains(first) } ?: return@Runnable
+    suppressed = true
+    drawing = null
+    live = null
+    sheet.invalidate()
+    sheet.onImage(image)
+  }
+
+  fun generic(event: MotionEvent): Boolean {
+    val index = event.actionIndex
+    if (index >= event.pointerCount || !event.isStylus(index)) return false
+    val action = when (event.actionMasked) {
+      MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> StylusButton.Action.HOVER
+      MotionEvent.ACTION_HOVER_EXIT -> StylusButton.Action.HOVER_EXIT
+      MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+        if (event.actionButton != MotionEvent.BUTTON_STYLUS_PRIMARY) return false
+        if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) StylusButton.Action.BUTTON_PRESS
+        else StylusButton.Action.BUTTON_RELEASE
+      }
+      else -> return false
+    }
+    val effect = button.onEvent(event.getPointerId(index), action, event.pressed())
+    if (effect == StylusButton.Effect.SHOW_OR_MOVE_WHEEL && !stylus) sheet.showWheel(event.screen(index))
+    return true
+  }
+
+  private fun MotionEvent.pressed() = buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
+  private fun MotionEvent.screen(index: Int) = ScreenPoint(getX(index).toDouble(), getY(index).toDouble())
+
+  fun consume(event: MotionEvent): Boolean {
+    if (sheet.transform == null) return false
+    val index = event.actionIndex
+    when (event.actionMasked) {
+      MotionEvent.ACTION_CANCEL -> cancel()
+      MotionEvent.ACTION_DOWN -> begin(event, index)
+      MotionEvent.ACTION_POINTER_DOWN -> {
+        if (stylus) return true
+        stopGesture()
+        if (event.isStylus(index)) begin(event, index) else pinch(event)
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!stylus && event.pointerCount >= 2) pinch(event)
+        else event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { move(event, it) }
+      }
+      MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+        if (event.getPointerId(index) == pointer) {
+          if (event.flags and MotionEvent.FLAG_CANCELED != 0) cancel()
+          else end(event, index)
+        }
+        focus = null
+        if (!stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+          val next = if (index == 0) 1 else 0
+          if (!event.isStylus(next)) {
+            panning = true
+            pointer = event.getPointerId(next)
+            last = event.screen(next)
+          }
+        }
+      }
+    }
+    return true
+  }
+
+  private fun begin(event: MotionEvent, index: Int) {
+    stopGesture()
+    val view = sheet.transform ?: return
+    sheet.removeCallbacks(fade)
+    live = null
+    pointer = event.getPointerId(index)
+    stylus = event.isStylus(index)
+    last = event.screen(index)
+    first = view.toSheet(last!!)
+    latest = first
+    downTime = event.eventTime
+    current = sheet.tools
+    if (stylus) {
+      val effect = button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
+      if (effect == StylusButton.Effect.TEMPORARY_ERASER || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
+        current = current.copy(selected = EditorTool.ERASER)
+      } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
+      sheet.requestUnbufferedDispatch(event)
+    }
+    panning = !stylus && (current.selected == EditorTool.TEXT ||
+      fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
+    if ((panning || current.selected == EditorTool.PEN) && sheet.page.images.any { it.contains(first) }) {
+      sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
+    }
+    if (panning) return
+    if (current.selected != EditorTool.LASER) sheet.editor.finishEditing()
+    if (first.x !in 0.0..view.sheetWidth || first.y !in 0.0..sheet.page.height.toDouble()) {
+      suppressed = true
+      return
+    }
+    moving = current.selected == EditorTool.LASSO && selected.isNotEmpty() &&
+      selectionArea.contains(first.x.toFloat(), first.y.toFloat())
+    if (moving) return
+    clearSelection()
+    if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
+      trace.add(first)
+    } else {
+      gestureId = newId()
+      drawing = InkPoints.Builder()
+      lastSampleTime = 0
+      anchor = sheet.recordingTime()
+      sample(event, index)
+    }
+    sheet.invalidate()
+  }
+
+  private fun pinch(event: MotionEvent) {
+    val first = event.screen(0)
+    val second = event.screen(1)
+    val center = ScreenPoint((first.x + second.x) / 2, (first.y + second.y) / 2)
+    val span = hypot(first.x - second.x, first.y - second.y)
+    val prior = focus
+    if (prior != null && span > 0.1 && distance > 0.1) {
+      sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center)) }
+    }
+    focus = center
+    distance = span
+  }
+
+  private fun move(event: MotionEvent, index: Int) {
+    if (suppressed) return
+    val view = sheet.transform ?: return
+    val target = event.screen(index)
+    val previous = last ?: return
+    if (stylus) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
+    last = target
+    if (panning) {
+      if (target != previous) {
+        sheet.removeCallbacks(inspect)
+        val moved = view.panBy(target.x - previous.x, target.y - previous.y)
+        if (moved.origin == view.origin && target.y < previous.y && !sheet.paginated &&
+          view.origin.y + view.sheetHeight * view.scale <= view.viewport.heightPx + 1) {
+          val next = sheet.extendAt(view.sheetHeight)
+          if (next != sheet.page) sheet.change(next)
+        }
+        sheet.display(moved)
+      }
+      return
+    }
+    latest = view.toSheet(target)
+    if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) sheet.removeCallbacks(inspect)
+    if (!moving) {
+      if (drawing != null) sample(event, index)
+      else sampleTrace(event, index, view)
+    }
+    sheet.invalidate()
+  }
+
+  private fun sampleTrace(event: MotionEvent, index: Int, view: SheetTransform) {
+    for (history in 0..event.historySize) {
+      val point = if (history == event.historySize) latest else view.toSheet(ScreenPoint(
+        event.getHistoricalX(index, history).toDouble(), event.getHistoricalY(index, history).toDouble()))
+      if (point == trace.lastOrNull()) continue
+      if (trace.size == MAX_GESTURE_POINTS) {
+        suppressed = true
+        trace.clear()
+        return
+      }
+      trace.add(point)
+    }
+  }
+
+  private fun sample(event: MotionEvent, index: Int) {
+    val view = sheet.transform ?: return
+    val points = drawing ?: return
+    for (history in 0..event.historySize) {
+      if (points.size == InkPoints.MAX_POINTS) break
+      val present = history == event.historySize
+      fun axis(key: Int) = if (present) event.getAxisValue(key, index) else event.getHistoricalAxisValue(key, index, history)
+      val point = view.toSheet(ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble()))
+      val posX = point.x.coerceIn(0.0, view.sheetWidth).toFloat()
+      val posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
+      if (points.size > 0 && posX == sampleX && posY == sampleY) continue
+      if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * view.scale >= 1f) {
+        shape = null
+        sheet.removeCallbacks(align)
+        if (current.shapes && current.selected != EditorTool.LASER) sheet.postDelayed(align, 500L)
+      }
+      val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
+      lastSampleTime = maxOf(lastSampleTime, (time - downTime).coerceIn(0L, 16_777_215L).toInt())
+      val pressure = if (stylus) axis(MotionEvent.AXIS_PRESSURE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) else null
+      val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
+      val orientation = if (stylus) axis(MotionEvent.AXIS_ORIENTATION).takeIf { it.isFinite() }?.coerceIn(-6.284f, 6.284f) else null
+      points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
+      sampleX = posX
+      sampleY = posY
+      live = null
+    }
+  }
+
+  private var sampleX = 0f
+  private var sampleY = 0f
+
+  fun live(): PenStroke? {
+    shape?.let { return it }
+    live?.let { return it }
+    val points = drawing ?: return null
+    if (points.size == 0) return null
+    val laser = current.selected == EditorTool.LASER
+    val pen = current.activePen
+    return PenStroke(
+      id = gestureId,
+      brush = if (laser) Brush.MONOLINE else pen.brush,
+      color = if (laser) Color.RED else pen.color,
+      width = if (laser) 6f else pen.width,
+      points = points.build(),
+      audio = if (laser) null else anchor,
+    ).also { live = it }
+  }
+
+  private fun end(event: MotionEvent, index: Int) {
+    val previous = sheet.page
+    if (stylus) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+    if (!suppressed && !panning) {
+      latest = sheet.transform!!.toSheet(event.screen(index))
+      if (!moving && drawing == null) sampleTrace(event, index, sheet.transform!!)
+      when {
+        suppressed -> Unit
+        moving -> {
+          val dx = (latest.x - first.x).toFloat().coerceIn(min(0f, -selectionArea.left), max(0f, previous.width - selectionArea.right))
+          val dy = (latest.y - first.y).toFloat().coerceIn(min(0f, -selectionArea.top), max(0f, previous.height - selectionArea.bottom))
+          sheet.change(InkEdits.move(previous, selected, dx, dy))
+          selectionArea.offset(dx, dy)
+        }
+        current.selected == EditorTool.ERASER -> {
+          sheet.change(InkEdits.erase(previous, trace, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke))
+        }
+        current.selected == EditorTool.LASSO -> {
+          val polygon = if (current.rectangle) corners() else trace
+          val ids = InkEdits.select(previous, polygon, current.lassoPens, current.lassoHighlighters,
+            current.lassoImages, current.lassoPartial)
+          if (ids.isNotEmpty()) select(ids)
+        }
+        else -> {
+          sample(event, index)
+          live()?.let { stroke ->
+            if (current.selected == EditorTool.LASER) {
+              sheet.postDelayed(fade, 550L)
+            } else {
+              val start = anchor
+              val finish = sheet.recordingTime()
+              val audio = if (start != null && finish?.partId == start.partId) {
+                start.copy(endMs = max(start.startMs, finish.endMs))
+              } else null
+              val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
+              sheet.change(next.copy(strokes = next.strokes + stroke.copy(audio = audio)))
+            }
+          }
+        }
+      }
+    }
+    val trail = if (current.selected == EditorTool.LASER) live else null
+    stopGesture()
+    live = trail
+    sheet.invalidate()
+  }
+
+  private fun corners() = listOf(first, SheetPoint(latest.x, first.y), latest, SheetPoint(first.x, latest.y))
+
+  private fun select(ids: Set<String>) {
+    selected = ids
+    selectionArea.setEmpty()
+    val page = sheet.page
+    for (image in page.images) if (image.id in ids) {
+      val angle = Math.toRadians(image.rotation.toDouble() % 360.0)
+      val halfX = ((abs(cos(angle)) * image.width + abs(sin(angle)) * image.height) / 2).toFloat()
+      val halfY = ((abs(sin(angle)) * image.width + abs(cos(angle)) * image.height) / 2).toFloat()
+      val cx = image.left + image.width * .5f
+      val cy = image.top + image.height * .5f
+      selectionArea.union(cx - halfX, cy - halfY, cx + halfX, cy + halfY)
+    }
+    for (stroke in page.strokes) if (stroke.id in ids) {
+      val points = stroke.points
+      val half = stroke.width / 2
+      for (index in 0 until points.size) {
+        val posX = points.x(index)
+        val posY = points.y(index)
+        selectionArea.union(posX - half, posY - half, posX + half, posY + half)
+      }
+    }
+    sheet.onSelection(ids)
+  }
+
+  fun selectionForReview(): Pair<Set<String>, RectF>? =
+    if (selected.isEmpty()) null else selected.toSet() to RectF(selectionArea)
+
+  fun clearSelection() {
+    if (selected.isNotEmpty()) {
+      selected = emptySet()
+      selectionArea.setEmpty()
+      sheet.onSelection(selected)
+      sheet.invalidate()
+    }
+  }
+
+  fun drawOverlay(canvas: Canvas, matrix: Matrix) {
+    if (trace.isEmpty() && selected.isEmpty()) return
+    val saved = canvas.save()
+    try {
+      val scale = sheet.transform?.scale?.toFloat() ?: return
+      canvas.concat(matrix)
+      overlay.color = if (sheet.dark) Color.WHITE else Color.BLACK
+      overlay.style = Paint.Style.STROKE
+      overlay.strokeWidth = resourcesPx(1.5f) / scale
+      if (current.selected == EditorTool.ERASER && trace.isNotEmpty()) {
+        overlay.pathEffect = null
+        canvas.drawCircle(latest.x.toFloat(), latest.y.toFloat(), current.eraserRadius, overlay)
+        return
+      }
+      overlay.pathEffect = DashPathEffect(floatArrayOf(resourcesPx(5f) / scale, resourcesPx(4f) / scale), 0f)
+      if (selected.isNotEmpty()) {
+        val rect = RectF(selectionArea)
+        if (moving) rect.offset((latest.x - first.x).toFloat(), (latest.y - first.y).toFloat())
+        canvas.drawRect(rect, overlay)
+      } else if (trace.isNotEmpty()) {
+        contour.rewind()
+        contour.moveTo(first.x.toFloat(), first.y.toFloat())
+        val vertices = if (current.rectangle) corners() else trace
+        vertices.forEach { contour.lineTo(it.x.toFloat(), it.y.toFloat()) }
+        contour.close()
+        canvas.drawPath(contour, overlay)
+      }
+    } finally { canvas.restoreToCount(saved) }
+  }
+
+  private fun resourcesPx(value: Float) = sheet.resources.displayMetrics.density * value
+
+  private fun PageImage.contains(point: SheetPoint): Boolean {
+    val angle = Math.toRadians(-rotation.toDouble())
+    val relativeX = point.x - left - width / 2
+    val relativeY = point.y - top - height / 2
+    return abs(cos(angle) * relativeX - sin(angle) * relativeY) <= width / 2 &&
+      abs(sin(angle) * relativeX + cos(angle) * relativeY) <= height / 2
+  }
+
+  private fun stopGesture() {
+    sheet.removeCallbacks(inspect)
+    sheet.removeCallbacks(align)
+    anchor = null
+    drawing = null
+    live = null
+    shape = null
+    trace.clear()
+    pointer = -1
+    stylus = false
+    last = null
+    focus = null
+    suppressed = false
+    moving = false
+    panning = false
+  }
+
+  fun cancel() {
+    sheet.removeCallbacks(fade)
+    stopGesture()
+    button.cancel()
+    sheet.invalidate()
+  }
+
+  fun reset() {
+    cancel()
+    clearSelection()
+  }
+
+  private companion object {
+    const val MAX_GESTURE_POINTS = 8192
+  }
+}

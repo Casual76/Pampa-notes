@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_export_changed">La nota è cambiata durante il salvataggio. Riprova per includere le ultime modifiche.</string>
+  <string name="qn_export_voice">Audio non esportabile</string>
+  <string name="qn_export_destination">Controlla allegati, spazio e destinazione</string>
+  <string name="qn_retry_files">Riprova con le copie mancanti</string>
+  <string name="qn_more_files">Altre note da riprovare: %1$d</string>
+</resources>

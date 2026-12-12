@@ -1,0 +1,24 @@
+<resources>
+  <string name="qtype_styles">Text styles</string>
+  <string name="qtype_title">Title</string>
+  <string name="qtype_subtitle">Subtitle</string>
+  <string name="qtype_body">Body</string>
+  <string name="qtype_size">Font size</string>
+  <string name="qtype_size_value">Font size, %1$s</string>
+  <string name="qtype_size_range">Enter a value from 8 to 144</string>
+  <string name="qtype_superscript">Superscript</string>
+  <string name="qtype_subscript">Subscript</string>
+  <string name="qtype_paragraph">Paragraph</string>
+  <string name="qtype_start">Align to start</string>
+  <string name="qtype_center">Center</string>
+  <string name="qtype_end">Align to end</string>
+  <string name="qtype_indent">Indent</string>
+  <string name="qtype_increase">Increase indent</string>
+  <string name="qtype_decrease">Decrease indent</string>
+  <string name="qtype_plain">No list</string>
+  <string name="qtype_bullets">Bulleted list</string>
+  <string name="qtype_numbers">Numbered list</string>
+  <string name="qtype_checklist">Checklist</string>
+  <string name="qtype_checked">Checked</string>
+  <string name="qtype_mixed">Mixed values</string>
+</resources>

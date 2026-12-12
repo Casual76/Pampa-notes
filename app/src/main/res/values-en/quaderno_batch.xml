@@ -1,0 +1,22 @@
+<resources>
+  <string name="qn_batch_title">Review import</string>
+  <string name="qn_batch_confirm">Import notes (%1$d)</string>
+  <string name="qn_batch_file">File %1$d</string>
+  <string name="qn_batch_progress">Preparing file %1$d of %2$d</string>
+  <string name="qn_batch_transcribe">Transcribe everything automatically</string>
+  <string name="qn_batch_summary">Files selected %1$d · Notes ready %2$d · Excluded files %3$d</string>
+  <string name="qn_batch_ready">Notes to import</string>
+  <string name="qn_batch_excluded">Excluded files (%1$d)</string>
+  <string name="qn_batch_empty">No notes to import.</string>
+  <string name="qn_batch_check_copies">Conversions to check (%1$d)</string>
+  <string name="qn_batch_originals">Keep the original Samsung files to compare content and layout. Copies may be incomplete.</string>
+  <string name="qn_batch_legacy">Older archives</string>
+  <string name="qn_batch_metadata">Some note details are kept only in the internal copy.</string>
+  <string name="qn_batch_sources">Some original sources are kept only in the internal copy.</string>
+  <string name="qn_batch_empty_sources">Only descriptive information is kept for empty sources.</string>
+  <string name="qn_batch_surfaces">Some images or document pages will not be editable.</string>
+  <string name="qn_batch_audio_format">The format of some recordings could not be verified.</string>
+  <string name="qn_batch_raw">Where no transcript was selected, the latest raw transcript is used.</string>
+  <string name="qn_batch_timings">Some timestamps are kept only in the internal copy.</string>
+  <string name="qn_batch_versions">Some transcripts with no active version are kept only in the internal copy.</string>
+</resources>

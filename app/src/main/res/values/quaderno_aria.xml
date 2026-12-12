@@ -1,0 +1,57 @@
+<resources>
+  <string name="qn_aria">Aria</string>
+  <string name="qn_aria_open">Apri Aria</string>
+  <string name="qn_aria_offline">Aria non è collegata in questa versione. Non viene inviato nulla.</string>
+  <string name="qn_aria_search">Cerca</string>
+  <string name="qn_aria_summary">Riassunto</string>
+  <string name="qn_aria_grammar">Grammatica</string>
+  <string name="qn_aria_chat">Domanda</string>
+  <string name="qn_aria_find">Trova una nota</string>
+  <string name="qn_aria_local">Ricerca locale nei titoli, nei tag e nel testo digitato.</string>
+  <string name="qn_aria_searching">Ricerca in corso…</string>
+  <string name="qn_aria_no_results">Nessuna nota trovata. Prova con altre parole.</string>
+  <string name="qn_aria_partial">Ricerca parziale. Alcune note non sono leggibili.</string>
+  <plurals name="qn_aria_results">
+    <item quantity="one">%1$d nota trovata</item>
+    <item quantity="other">%1$d note trovate</item>
+  </plurals>
+  <string name="qn_aria_preview">Anteprima locale</string>
+  <string name="qn_aria_preparing">Preparazione dell’anteprima…</string>
+  <string name="qn_aria_selection">Testo selezionato</string>
+  <string name="qn_aria_lasso">Elementi selezionati con il lazo</string>
+  <string name="qn_aria_visible">Parte visibile del foglio</string>
+  <string name="qn_aria_note">Questa nota</string>
+  <plurals name="qn_aria_notes">
+    <item quantity="one">%1$d nota selezionata</item>
+    <item quantity="other">%1$d note selezionate</item>
+  </plurals>
+  <string name="qn_aria_typed">Solo testo digitato</string>
+  <plurals name="qn_aria_characters">
+    <item quantity="one">%1$d carattere</item>
+    <item quantity="other">%1$d caratteri</item>
+  </plurals>
+  <string name="qn_aria_no_transcripts">Nessuna trascrizione</string>
+  <string name="qn_aria_excerpt">Estratto del testo digitato</string>
+  <string name="qn_aria_truncated">Parte del testo supera il limite ed è esclusa dal contesto.</string>
+  <plurals name="qn_aria_areas">
+    <item quantity="one">%1$d zona grafica inclusa</item>
+    <item quantity="other">%1$d zone grafiche incluse</item>
+  </plurals>
+  <string name="qn_aria_area">Zona %1$d · pagina %2$d</string>
+  <plurals name="qn_aria_omitted">
+    <item quantity="one">%1$d zona omessa in totale</item>
+    <item quantity="other">%1$d zone omesse in totale</item>
+  </plurals>
+  <string name="qn_aria_omissions">%1$s, di cui %2$s</string>
+  <plurals name="qn_aria_missing">
+    <item quantity="one">%1$d non disponibile</item>
+    <item quantity="other">%1$d non disponibili</item>
+  </plurals>
+  <string name="qn_aria_empty_text">Nessun testo digitato. Scegli «Domanda» per controllare anche le zone grafiche.</string>
+  <string name="qn_aria_empty_chat">Nessun testo o zona grafica disponibile in questa selezione.</string>
+  <string name="qn_aria_unavailable">Una nota non è più disponibile.</string>
+  <string name="qn_aria_unreadable">Impossibile leggere gli appunti sul dispositivo.</string>
+  <string name="qn_aria_changed">La nota è cambiata. Riapri Aria per controllare la versione aggiornata.</string>
+  <string name="qn_aria_draft">Termina la registrazione nella nota per vedere l’anteprima.</string>
+  <string name="qn_aria_limit">La selezione è troppo grande. Seleziona meno note o una parte del testo.</string>
+</resources>

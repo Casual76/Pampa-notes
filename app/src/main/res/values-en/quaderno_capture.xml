@@ -1,0 +1,10 @@
+<resources>
+  <string name="qcapture_channel">Notebook recording</string>
+  <string name="qcapture_starting">Starting recording…</string>
+  <string name="qcapture_recording">Recording in progress</string>
+  <string name="qcapture_paused">Recording paused</string>
+  <string name="qcapture_interrupted">Recording interrupted. Resume when ready.</string>
+  <string name="qcapture_pause">Pause</string>
+  <string name="qcapture_resume">Resume</string>
+  <string name="qcapture_finish">Finish</string>
+</resources>

@@ -1,0 +1,6 @@
+<resources>
+  <string name="qn_transcribe_all">Transcribe all</string>
+  <string name="qn_transcription_summary">New requests %1$d · Already queued %2$d · Available %3$d · Waiting for audio %4$d · Need attention %5$d</string>
+  <string name="qn_transcription_failed">Could not queue the transcripts. The recordings are still in your note.</string>
+  <string name="qn_batch_check">Checking files</string>
+</resources>

@@ -1,0 +1,149 @@
+package dev.pampa.pampanotes.quaderno.output
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
+import dev.pampa.pampanotes.core.quaderno.aria.intersects
+import dev.pampa.pampanotes.core.quaderno.model.Crop
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.PageImage
+import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
+import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.PdfPages
+import kotlin.math.sqrt
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+internal class PrintGraphics(
+  private val media: NotebookMedia,
+  private val noteId: String,
+  private val page: NotePage,
+  private val budget: PrintBudget,
+  private val backgrounds: PdfPages? = null,
+  index: InkIndex = InkIndex(),
+) {
+  private val identity = Matrix()
+  private val ink = NotebookInkRenderer(index, cachePaths = false)
+  private val paper = PaperRenderer()
+  private val sheet = page.copy(images = emptyList())
+  private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+  suspend fun drawPdf(canvas: Canvas, layer: PrintLayer) {
+    val slice = layer.slice
+    val images = visibleImages(slice.top, slice.bottom)
+    if (!layer.raster) {
+      drawPaper(canvas, slice.bottom - slice.top, null)
+    } else {
+      raster(slice.top, slice.bottom, images, includeInk = layer.rasterInk) { bitmap ->
+        canvas.drawBitmap(bitmap, null, RectF(0f, slice.top, page.width, slice.bottom), paint)
+      }
+    }
+    if (!layer.rasterInk) ink.draw(canvas, page.strokes, identity, dark = false)
+  }
+
+  suspend fun graphic(top: Float, bottom: Float, consume: (Bitmap) -> Unit) {
+    raster(top, bottom, visibleImages(top, bottom), includeInk = true, consume = consume)
+  }
+
+  suspend fun selection(area: SheetArea, consume: (Bitmap) -> Unit) {
+    val top = area.top.toFloat()
+    val bottom = area.bottom.toFloat()
+    val left = area.left.toFloat()
+    val right = area.right.toFloat()
+    require(bottom > top && right > left)
+    val images = page.images.filter { it.intersects(area) }
+    raster(top, bottom, images, includeInk = true, left = left, right = right, maxScale = 1f,
+      selection = area, consume = consume)
+  }
+
+  private fun visibleImages(top: Float, bottom: Float): List<PageImage> {
+    val area = SheetArea(0.0, top.toDouble(), page.width.toDouble(), bottom.toDouble())
+    return page.images.filter { it.intersects(area) }
+  }
+
+  private suspend fun raster(
+    top: Float,
+    bottom: Float,
+    images: List<PageImage>,
+    includeInk: Boolean,
+    left: Float = 0f,
+    right: Float = page.width,
+    maxScale: Float = 2f,
+    selection: SheetArea? = null,
+    consume: (Bitmap) -> Unit,
+  ) {
+    val height = bottom - top
+    val width = right - left
+    val ideal = minOf(maxScale, PRINT_EDGE / maxOf(width, height))
+    val areaPixels = width * height
+    val scale = minOf(ideal, sqrt(budget.rasterPixels(areaPixels * ideal * ideal) / areaPixels))
+    val w = (width * scale).toInt().coerceIn(1, PRINT_EDGE)
+    val h = (height * scale).toInt().coerceIn(1, PRINT_EDGE)
+    budget.reserve(w.toLong() * h * 4)
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+      bitmap.eraseColor(Color.WHITE)
+      val canvas = Canvas(bitmap)
+      canvas.scale(w / width, h / height)
+      canvas.translate(-left, -top)
+      val pdf = page.pdf
+      val background = when {
+        pdf == null -> null
+        backgrounds != null -> backgrounds.render(noteId, pdf.asset, pdf.index, PRINT_EDGE, budget::read)
+        else -> {
+          budget.read(pdf.asset.bytes)
+          media.bitmap(noteId, pdf.asset, PRINT_EDGE, pdf.index)
+        }
+      }
+      try {
+        if (background != null) {
+          require(background.width * background.height >= minOf(384_000, w * h)) { "Resa PDF insufficiente" }
+          if (selection != null) SelectedPixels(selection, 0f, 0f, page.width, page.height).apply(background)
+        }
+        drawPaper(canvas, height, background)
+      } finally {
+        background?.recycle()
+      }
+      for (image in images) {
+        currentCoroutineContext().ensureActive()
+        budget.read(image.asset.bytes)
+        val mask = selection?.let { SelectedPixels(it, image.left, image.top, image.width, image.height, image.rotation) }
+        val source = when {
+          mask?.clipped == true -> media.croppedBitmap(noteId, image, fullResolution = true)
+          image.crop == Crop() -> media.bitmap(noteId, image.asset, PRINT_EDGE)
+          else -> media.croppedBitmap(noteId, image)
+        }
+        try {
+          mask?.apply(source)
+          val area = RectF(image.left, image.top, image.left + image.width, image.top + image.height)
+          val saved = canvas.save()
+          canvas.rotate(image.rotation % 360f, area.centerX(), area.centerY())
+          canvas.drawBitmap(source, null, area, paint)
+          canvas.restoreToCount(saved)
+        } finally {
+          source.recycle()
+        }
+      }
+      currentCoroutineContext().ensureActive()
+      if (includeInk) ink.draw(canvas, page.strokes, identity, dark = false)
+      consume(bitmap)
+    } finally {
+      bitmap.recycle()
+    }
+  }
+
+  private fun drawPaper(canvas: Canvas, height: Float, background: Bitmap?) {
+    if (page.pdf == null && page.paper != Paper.PLAIN) {
+      require(height <= 64 * page.width) { "Rigatura troppo estesa" }
+    }
+    paper.draw(canvas, sheet, identity, dark = false) { _, _ -> checkNotNull(background) }
+  }
+
+}

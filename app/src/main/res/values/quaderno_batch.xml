@@ -1,0 +1,22 @@
+<resources>
+  <string name="qn_batch_title">Rivedi importazione</string>
+  <string name="qn_batch_confirm">Importa note (%1$d)</string>
+  <string name="qn_batch_file">File %1$d</string>
+  <string name="qn_batch_progress">Preparazione del file %1$d di %2$d</string>
+  <string name="qn_batch_transcribe">Trascrivi tutto in automatico</string>
+  <string name="qn_batch_summary">File selezionati %1$d · Note pronte %2$d · File esclusi %3$d</string>
+  <string name="qn_batch_ready">Note da importare</string>
+  <string name="qn_batch_excluded">File esclusi (%1$d)</string>
+  <string name="qn_batch_empty">Nessuna nota da importare.</string>
+  <string name="qn_batch_check_copies">Conversioni da verificare (%1$d)</string>
+  <string name="qn_batch_originals">Conserva i file Samsung originali per confrontare contenuto e impaginazione. Le copie potrebbero essere incomplete.</string>
+  <string name="qn_batch_legacy">Archivi precedenti</string>
+  <string name="qn_batch_metadata">Alcuni dettagli delle note restano solo nella copia interna.</string>
+  <string name="qn_batch_sources">Alcune fonti originali restano solo nella copia interna.</string>
+  <string name="qn_batch_empty_sources">Per le fonti vuote si conservano solo i dati descrittivi.</string>
+  <string name="qn_batch_surfaces">Alcune immagini o pagine di documenti non saranno modificabili.</string>
+  <string name="qn_batch_audio_format">Il formato di alcune registrazioni non è verificato.</string>
+  <string name="qn_batch_raw">Dove mancava una scelta viene usata la trascrizione grezza più recente.</string>
+  <string name="qn_batch_timings">Alcuni riferimenti temporali restano solo nella copia interna.</string>
+  <string name="qn_batch_versions">Alcune trascrizioni senza una versione attiva restano solo nella copia interna.</string>
+</resources>

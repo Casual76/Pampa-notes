@@ -1,0 +1,14 @@
+<resources>
+  <string name="qn_duplicate_title">%1$s · Copy</string>
+  <string name="qn_manage_failed">Some notes could not be updated: %1$d of %2$d.</string>
+  <string name="qn_pages">Pages</string>
+  <string name="qn_page_remove">Remove this page</string>
+  <string name="qn_page_remove_title">Remove this page from the note?</string>
+  <string name="qn_page_remove_detail">You can undo this while the note stays open. Other pages and recordings remain available.</string>
+  <string name="qn_page_before">Move earlier</string>
+  <string name="qn_page_after">Move later</string>
+  <string name="qn_page_notes">Blank page</string>
+  <string name="qn_page_pdf">PDF · page %1$d</string>
+  <string name="qn_page_annotation">Strokes %1$d · Images %2$d</string>
+  <string name="qn_page_list">Page list</string>
+</resources>

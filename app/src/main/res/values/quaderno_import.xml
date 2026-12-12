@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_legacy_sources">Mancano alcune fonti originali. Verrà conservato il contenuto disponibile.</string>
+  <string name="qn_legacy_unknown">Questo vecchio archivio non indica la sezione di provenienza. Importa solo note che vuoi nella biblioteca ordinaria.</string>
+  <string name="qn_legacy_audio">Alcune durate o associazioni con il parlato non sono verificabili.</string>
+  <string name="qn_legacy_count">Note da importare: %1$d</string>
+  <string name="qn_wait">Attendi il completamento del salvataggio.</string>
+</resources>

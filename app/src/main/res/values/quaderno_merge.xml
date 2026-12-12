@@ -1,0 +1,6 @@
+<resources>
+  <string name="qn_merge_order">Ordine delle note</string>
+  <string name="qn_merge_up">Sposta prima: %1$s</string>
+  <string name="qn_merge_down">Sposta dopo: %1$s</string>
+  <string name="qn_merge_save">Salva in questo ordine</string>
+</resources>

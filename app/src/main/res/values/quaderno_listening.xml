@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_listen_links">Punti di ascolto sul foglio</string>
+  <string name="qn_listen_location">Pagina %1$d · %2$s</string>
+  <string name="qn_listen_stroke">Tratto %1$d</string>
+  <string name="qn_listen_text">Testo digitato</string>
+  <string name="qn_listen_points">Vedi i punti di ascolto</string>
+</resources>

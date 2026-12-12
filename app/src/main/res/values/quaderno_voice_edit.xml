@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_voice_options">Gestisci registrazione</string>
+  <string name="qn_voice_title">Nome della registrazione</string>
+  <string name="qn_voice_save">Salva nome</string>
+  <string name="qn_voice_remove">Rimuovi dalla nota</string>
+  <string name="qn_voice_confirm">Rimuovere la registrazione e le sue trascrizioni?</string>
+  <string name="qn_voice_detail">Gli appunti rimangono. I collegamenti a questa registrazione spariranno dal foglio. Puoi annullare finché la nota è aperta.</string>
+  <string name="qn_voice_use">Usa questa versione</string>
+  <string name="qn_voice_current">Versione corrente</string>
+  <string name="qn_voice_version">Versione %1$d</string>
+</resources>

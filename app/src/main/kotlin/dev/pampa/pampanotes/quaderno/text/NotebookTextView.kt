@@ -1,0 +1,348 @@
+package dev.pampa.pampanotes.quaderno.text
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import dev.antigravity.fluidengine.ui.R as EngineR
+import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
+import dev.pampa.pampanotes.core.quaderno.model.TextScript
+import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
+import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.text.TextPreset
+import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
+import kotlin.math.roundToInt
+
+@SuppressLint("AppCompatCustomView")
+class NotebookTextView(context: Context) : EditText(context) {
+  var recordingTime: () -> dev.pampa.pampanotes.core.quaderno.model.AudioAnchor? = { null }
+  var onChange: (PageText) -> Unit = {}
+  var onFormattingChange: (TextFormatting) -> Unit = {}
+  var onCursorChange: (Int, Int) -> Unit = { _, _ -> }
+  var onUndo: () -> Unit = {}
+  var onRedo: () -> Unit = {}
+
+  private var editor = PageTextEditor()
+  private val edits = PendingTextEdits()
+  private val afterBatch = ArrayDeque<PageTextEditor.() -> Unit>()
+  private val boldFace = resources.getFont(EngineR.font.inter_bold)
+  private var ready = false
+  private var updating = false
+  private var changing = false
+  private var batching = false
+  private var dark = false
+  private var paragraphWidth = Int.MAX_VALUE
+  private var pressedCheckbox: Int? = null
+  private var lastStart = -1
+  private var lastEnd = -1
+  private var lastFormatting: TextFormatting? = null
+
+  val pageText: PageText get() = editor.page
+  val formatting: TextFormatting get() = editor.formatting
+  val isComposingText: Boolean get() = BaseInputConnection.getComposingSpanStart(text) >= 0
+
+  init {
+    isSaveEnabled = false
+    isSaveFromParentEnabled = false
+    importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+    background = null
+    gravity = Gravity.TOP or Gravity.START
+    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+      InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+    imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+    setSingleLine(false)
+    setHorizontallyScrolling(false)
+    isVerticalScrollBarEnabled = false
+    minimumHeight = 0
+    minimumWidth = 0
+    setLineSpacing(0f, 1f)
+    setPadding(MARGIN, MARGIN, MARGIN, MARGIN)
+    typeface = resources.getFont(EngineR.font.inter_regular)
+    setTextSize(TypedValue.COMPLEX_UNIT_PX, BASE_SIZE)
+    setTextColor(Color.BLACK)
+    setSelection(0)
+    addTextChangedListener(object : TextWatcher {
+      override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+        changing = true
+      }
+
+      override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+        if (!updating) edits.record(start, before, count)
+      }
+
+      override fun afterTextChanged(s: Editable) {
+        changing = false
+        settle()
+      }
+    })
+    ready = true
+  }
+
+  fun bind(page: PageText, dark: Boolean): Boolean {
+    if (page != editor.page && page.copy(anchors = editor.page.anchors) == editor.page) {
+      editor.updateAnchors(page.anchors)
+    }
+    val changed = page != editor.page
+    if (changed && (changing || batching || edits.pending || isComposingText)) return false
+    if (this.dark != dark) {
+      this.dark = dark
+      setTextColor(visibleTextColor(Color.BLACK, dark))
+      text.getSpans(0, length(), RunSpan::class.java).forEach { it.dark = dark }
+      invalidate()
+    }
+    if (changed) {
+      val newText = page.value != editor.page.value
+      editor = PageTextEditor(page)
+      render(newText)
+    }
+    settle()
+    return true
+  }
+
+  fun toggleBold() = command(PageTextEditor::toggleBold)
+  fun toggleItalic() = command(PageTextEditor::toggleItalic)
+  fun toggleUnderline() = command(PageTextEditor::toggleUnderline)
+  fun toggleStrike() = command(PageTextEditor::toggleStrike)
+  fun setFontSize(size: Float?) = command { format { it.copy(fontSize = size) } }
+  fun setInkColor(color: Int?) = command { format { it.copy(color = color) } }
+  fun setHighlight(color: Int?) = command { format { it.copy(highlight = color) } }
+  fun clearFormatting() = command(PageTextEditor::clearFormatting)
+  fun applyPreset(preset: TextPreset) = command { applyPreset(preset) }
+  fun toggleScript(script: TextScript) = command { toggleScript(script) }
+  fun setAlignment(alignment: ParagraphAlignment) = command { setAlignment(alignment) }
+  fun changeIndent(delta: Int) = command { changeIndent(delta) }
+  fun toggleList(list: ParagraphList) = command { toggleList(list) }
+  fun toggleChecked() = command(PageTextEditor::toggleChecked)
+
+  fun focusForTyping(showKeyboard: Boolean = true): Boolean {
+    if (!requestFocus()) return false
+    if (showKeyboard) post {
+      if (isFocused) context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+    }
+    return true
+  }
+
+  fun cursorRect(): Rect? {
+    val lines = layout ?: return null
+    val offset = selectionEnd
+    if (offset !in 0..lines.text.length) return null
+    val line = lines.getLineForOffset(offset)
+    val x = totalPaddingLeft + lines.getPrimaryHorizontal(offset).roundToInt() - scrollX
+    val y = totalPaddingTop - scrollY
+    return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.getLineBottom(line))
+  }
+
+  fun finishEditing() {
+    val composing = isComposingText
+    val batch = batching
+    if (composing) clearComposingText()
+    batching = false
+    settle()
+    if (batch) {
+      while (afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
+    }
+    if ((composing || batch) && isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+  }
+
+  override fun onBeginBatchEdit() {
+    super.onBeginBatchEdit()
+    batching = true
+  }
+
+  override fun onEndBatchEdit() {
+    super.onEndBatchEdit()
+    batching = false
+    settle()
+    while (!batching && afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
+  }
+
+  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    super.onSelectionChanged(selStart, selEnd)
+    settle()
+  }
+
+  override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+    super.onFocusChanged(focused, direction, previouslyFocusedRect)
+    if (ready && !focused) finishEditing()
+  }
+
+  override fun onDetachedFromWindow() {
+    finishEditing()
+    super.onDetachedFromWindow()
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+    if (ready && width != paragraphWidth && !changing && !edits.pending && !isComposingText) {
+      paragraphWidth = width
+      if (editor.page.paragraphs.isNotEmpty()) text.applyParagraphs(editor.page, width)
+    }
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(event: MotionEvent): Boolean {
+    fun checkbox(): Int? {
+      if (isComposingText || edits.pending || batching || !isEnabled) return null
+      val lines = layout ?: return null
+      return text.checkboxAt(lines, event.x + scrollX - totalPaddingLeft, event.y.toInt() + scrollY - totalPaddingTop)
+    }
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) pressedCheckbox = checkbox()
+    val pressed = pressedCheckbox ?: return super.onTouchEvent(event)
+    when (event.actionMasked) {
+      MotionEvent.ACTION_UP -> {
+        pressedCheckbox = null
+        if (checkbox() == pressed) command { toggleCheckedAt(pressed) }
+      }
+      MotionEvent.ACTION_CANCEL -> pressedCheckbox = null
+    }
+    return true
+  }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+    shortcut(keyCode, event) || super.onKeyDown(keyCode, event)
+
+  override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
+    shortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
+
+  private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_TAB && !event.isAltPressed && !event.isCtrlPressed &&
+      !event.isMetaPressed && !isComposingText && formatting.paragraph.list != ParagraphList.NONE) {
+      changeIndent(if (event.isShiftPressed) -1 else 1)
+      return true
+    }
+    if ((!event.isCtrlPressed && !event.isMetaPressed) || event.isAltPressed) return false
+    when (keyCode) {
+      KeyEvent.KEYCODE_B -> toggleBold()
+      KeyEvent.KEYCODE_I -> toggleItalic()
+      KeyEvent.KEYCODE_U -> toggleUnderline()
+      KeyEvent.KEYCODE_Z -> history(event.isShiftPressed)
+      KeyEvent.KEYCODE_Y -> history(true)
+      else -> return false
+    }
+    return true
+  }
+
+  override fun onTextContextMenuItem(id: Int): Boolean {
+    when {
+      id == android.R.id.undo -> history(false)
+      id == android.R.id.redo -> history(true)
+      id == android.R.id.paste -> return super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+      Build.VERSION.SDK_INT >= 34 && id == android.R.id.bold -> toggleBold()
+      Build.VERSION.SDK_INT >= 34 && id == android.R.id.italic -> toggleItalic()
+      Build.VERSION.SDK_INT >= 34 && id == android.R.id.underline -> toggleUnderline()
+      else -> return super.onTextContextMenuItem(id)
+    }
+    return true
+  }
+
+  private fun history(redo: Boolean) {
+    finishEditing()
+    if (redo) onRedo() else onUndo()
+  }
+
+  private fun command(action: PageTextEditor.() -> Unit) {
+    if (batching) {
+      afterBatch.addLast(action)
+      return
+    }
+    finishEditing()
+    val before = editor.page
+    editor.action()
+    if (editor.page != before) {
+      render(false)
+      onChange(editor.page)
+    }
+    notifySelection()
+  }
+
+  private fun settle() {
+    if (!ready || updating || changing || batching) return
+    if (isComposingText) {
+      notifyCursor()
+      return
+    }
+    if (edits.pending) {
+      val before = editor.page
+      val valid = edits.commit(editor, text, recordingTime())
+      render(!valid)
+      if (editor.page != before) onChange(editor.page)
+    }
+    notifySelection()
+  }
+
+  private fun notifySelection() {
+    val start = selectionStart
+    val end = selectionEnd
+    if (start !in 0..editor.page.value.length || end !in 0..editor.page.value.length) return
+    editor.select(start, end)
+    if (editor.selectionStart != start || editor.selectionEnd != end) {
+      updating = true
+      try { setSelection(editor.selectionStart, editor.selectionEnd) } finally { updating = false }
+    }
+    val current = editor.formatting
+    if (current != lastFormatting) {
+      lastFormatting = current
+      onFormattingChange(current)
+    }
+    notifyCursor()
+  }
+
+  private fun notifyCursor() {
+    val start = selectionStart
+    val end = selectionEnd
+    if (start < 0 || end < 0) return
+    if (start != lastStart || end != lastEnd) {
+      lastStart = start
+      lastEnd = end
+      onCursorChange(start, end)
+    }
+  }
+
+  private fun render(replaceText: Boolean) {
+    updating = true
+    try {
+      if (replaceText) {
+        val old = text.toString()
+        val value = editor.page.value
+        val prefix = old.commonPrefixWith(value).length
+        val suffix = old.substring(prefix).commonSuffixWith(value.substring(prefix)).length
+        fun position(offset: Int) = when {
+          offset < 0 || old.isEmpty() -> 0
+          offset >= old.length - suffix -> value.length - (old.length - offset)
+          else -> minOf(offset, prefix)
+        }.coerceIn(0, value.length)
+        val start = position(selectionStart)
+        val end = position(selectionEnd)
+        setText(editor.page.value)
+        editor.select(start, end)
+        setSelection(editor.selectionStart, editor.selectionEnd)
+      }
+      text.applyRuns(editor.runs, boldFace, dark)
+      text.applyParagraphs(editor.page, paragraphWidth)
+    } finally {
+      updating = false
+    }
+  }
+
+  companion object {
+    const val BASE_SIZE = BODY_SIZE
+    const val MARGIN = 64
+  }
+}

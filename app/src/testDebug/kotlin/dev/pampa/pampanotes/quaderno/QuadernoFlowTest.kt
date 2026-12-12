@@ -1,0 +1,515 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class, qualifiers = "it-w840dp-h665dp-mdpi")
+class QuadernoFlowTest {
+  @get:Rule val rule = createComposeRule()
+  private val application = ApplicationProvider.getApplicationContext<Application>()
+  private val saved = SavedStateHandle()
+  private lateinit var model: QuadernoViewModel
+
+  private fun launch(large: Boolean = false, writer: (suspend (NotebookDocument, File) -> Unit)? = null) {
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved, writer) }
+    rule.setContent {
+      if (large) {
+        CompositionLocalProvider(LocalDensity provides Density(1f, 2f), LocalLayoutDirection provides LayoutDirection.Rtl) {
+          QuadernoApp(model)
+        }
+      } else QuadernoApp(model)
+    }
+    await()
+  }
+
+  private fun await() {
+    rule.waitUntil(10_000L) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy && model.session?.state?.value?.save != SaveState.SAVING
+    }
+    rule.waitForIdle()
+    assertNull(model.message)
+  }
+
+  private fun create() {
+    rule.runOnIdle { model.create(NoteInfo.ROOT, Paper.DOTS) }
+    await()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_title)).assertIsDisplayed()
+  }
+
+  @Test fun writeSaveReopenAndExportWithoutTheLibraryDatabase() {
+    launch()
+    create()
+    val current = requireNotNull(model.session)
+    val id = current.state.value.document.info.id
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_title)).performTextInput("Onde")
+    rule.runOnIdle {
+      val stroke = PenStroke(points = InkPoints.Builder().apply {
+        add(55f, 120f, 0, .61f, .4f, -.3f)
+        add(60f, 122f, 4, .64f, .3f, -.22f)
+      }.build())
+      current.edit(current.state.value.page.copy(text = PageText("Energia"), strokes = listOf(stroke)))
+    }
+    await()
+    rule.runOnIdle { model.close() }
+    await()
+    assertNull(model.session)
+    assertEquals("Onde", model.catalog.notes.single().title)
+    rule.onNodeWithText("Onde").performClick()
+    await()
+    assertEquals(id, model.session!!.state.value.document.info.id)
+    assertEquals(current.state.value.page, model.session!!.state.value.page)
+    val output = File(application.cacheDir, "current.pn")
+    model.store.export(listOf(id), output)
+    assertEquals(current.state.value.page, NotebookArchive.readCurrent(output).single().pages.single())
+    rule.runOnIdle { model.close() }
+    await()
+    rule.runOnIdle { model.choose(Uri.fromFile(output)) }
+    await()
+    assertEquals(2, model.catalog.notes.size)
+    assertNotEquals(id, model.session!!.state.value.document.info.id)
+    assertEquals(Paper.DOTS, model.session!!.state.value.page.paper)
+  }
+
+  @Test fun wheelAndFormattingCanBeOpenedAtDoubleSizeInRtl() {
+    launch(large = true)
+    create()
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_wheel)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performScrollTo().performClick()
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_bold)).assertExists()
+  }
+
+  @Test fun pickerResultIsNotLostDuringInitialRestoration() {
+    val source = File(application.cacheDir, "copy.pn")
+    val incoming = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(
+      File(application.cacheDir, "incoming"))
+    val doc = incoming.save(NotebookDocument(info = NoteInfo(title = "Ritorno")))
+    incoming.export(listOf(doc.info.id), source)
+    rule.runOnUiThread {
+      model = QuadernoViewModel(application, saved)
+      model.choose(Uri.fromFile(source))
+    }
+    await()
+    assertEquals("Ritorno", model.session?.state?.value?.document?.info?.title)
+    assertEquals(1, model.catalog.notes.size)
+  }
+
+  @Test fun exportFormatsAreSelectableAndOnlyPnAndPdfAllowJoining() {
+    launch()
+    create()
+    val note = model.session!!.state.value.document.info.id
+    rule.runOnIdle { model.startExport(listOf(note)) }
+    await()
+    listOf(R.string.qn_format_pn, R.string.qn_format_pdf, R.string.qn_format_word).forEach {
+      rule.onNodeWithText(application.getString(it)).assertExists()
+    }
+    rule.onNodeWithText(application.getString(R.string.qn_cancel)).performClick()
+    rule.waitForIdle()
+    assertNull(model.savingIds)
+    assertThrows(IllegalArgumentException::class.java) {
+      ExportRequest(listOf("one", "two"), separate = false, format = NotebookFormat.WORD)
+    }
+    assertThrows(IllegalArgumentException::class.java) { ExportRequest(emptyList(), false, NotebookFormat.PN) }
+  }
+
+  @Test fun anInterruptedCaptureCanBeRecoveredAndOpenedFromTheSheet() {
+    val directory = File(application.filesDir, "quaderno")
+    val incoming = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(directory)
+    val partId = "active"
+    val draft = dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft(
+      partId = partId, title = "Audio sintetico")
+    val body = PageText("Scrittura", anchors = listOf(TextAnchor(0, 9, AudioAnchor(partId, 20))))
+    val note = incoming.save(NotebookDocument(pages = listOf(NotePage(text = body)), draft = draft))
+    val target = dev.pampa.pampanotes.core.quaderno.voice.WaveDrafts(
+      File(application.filesDir, "voice-drafts")).target(partId)
+    val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      .put("RIFF".encodeToByteArray()).putInt(36).put("WAVEfmt ".encodeToByteArray())
+      .putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16)
+      .put("data".encodeToByteArray()).putInt(0)
+    target.writeBytes(header.array() + ByteArray(32000))
+    saved["note"] = note.info.id
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved) }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    assertEquals(application.getString(R.string.qn_record_recovered), model.message)
+    assertFalse(target.exists())
+    val restored = incoming.load(note.info.id)
+    assertNull(restored.draft)
+    assertEquals(1000L, restored.recordings.single().parts.single().durationMs)
+    assertEquals(body, restored.pages.single().text)
+    assertTrue(incoming.catalog().recordingDrafts.isEmpty())
+    rule.runOnUiThread { model.dismissMessage() }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText("Audio sintetico").assertExists()
+    rule.onNodeWithText(application.getString(R.string.qn_listen_points)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText("Scrittura").assertExists()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_listen_here)).assertExists()
+    assertEquals(1, incoming.load(note.info.id).recordings.size)
+  }
+
+  @Test fun paginatedNotesCanBeMovedDuplicatedAndRestoredWithoutMixingTheirContents() {
+    launch()
+    rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.RULED) }
+    await()
+    val note = requireNotNull(model.session)
+    assertTrue(note.state.value.document.paginated)
+    val id = note.state.value.document.info.id
+    rule.runOnIdle {
+      note.rename("Prima")
+      note.edit(note.state.value.page.copy(text = PageText("Contenuto")))
+      model.close()
+    }
+    await()
+    fun manage(action: LibraryAction) {
+      rule.runOnIdle { model.manage(listOf(id), action) }
+      await()
+    }
+    manage(LibraryAction.Pin(true))
+    assertTrue(model.catalog.notes.single().pinned)
+    manage(LibraryAction.Duplicate)
+    assertEquals(2, model.catalog.notes.size)
+    val copy = model.catalog.notes.single { it.id != id }
+    assertFalse(copy.pinned)
+    assertEquals("Contenuto", model.store.load(copy.id).pages.first().text.value)
+    manage(LibraryAction.Trash)
+    assertEquals(setOf(copy.id), model.store.search("Contenuto"))
+    manage(LibraryAction.Restore)
+    assertEquals(setOf(copy.id, id), model.store.search("Contenuto"))
+    manage(LibraryAction.Move("course"))
+    assertEquals("course", model.store.load(id).info.folderId)
+    assertEquals(NoteInfo.ROOT, model.store.load(copy.id).info.folderId)
+  }
+
+  @Test fun reopeningTheSameNoteRestoresThePageIdentityAfterReordering() {
+    launch()
+    rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.PLAIN) }
+    await()
+    val current = model.session!!
+    rule.runOnIdle {
+      current.insertPage()
+      current.insertPage()
+      current.showPage(1)
+      current.movePage(2)
+    }
+    await()
+    val selected = current.state.value.page.id
+    rule.waitUntil(5_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      saved.get<String>("page") == selected
+    }
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved) }
+    await()
+    assertEquals(2, model.session!!.state.value.index)
+    assertEquals(selected, model.session!!.state.value.page.id)
+  }
+
+  @Test fun orderOfACollectionIsAdjustableBeforeOpeningTheFilePicker() {
+    launch()
+    val notes = listOf("A", "B", "C").map { label ->
+      model.store.save(NotebookDocument(info = NoteInfo(title = label)))
+    }
+    val ids = notes.map { it.info.id }
+    rule.runOnIdle { model.startExport(ids) }
+    await()
+    rule.onNodeWithText(application.getString(R.string.qn_format_pdf)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_join)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_merge_order)).assertExists()
+    val ordered = listOf(ids[2], ids[0], ids[1])
+    rule.runOnIdle {
+      assertThrows(IllegalArgumentException::class.java) { model.orderExport(listOf(ids[0], ids[0], ids[1])) }
+      model.orderExport(ordered)
+      assertTrue(model.prepareExport(NotebookFormat.PDF, false).endsWith(".pdf"))
+    }
+    assertEquals(ordered, saved.get<ArrayList<String>>("export"))
+  }
+
+  @Test fun rapidHardwareInputKeepsTheEntireBodyAcrossAutosaves() {
+    launch()
+    create()
+    val note = requireNotNull(model.session)
+    rule.onNodeWithContentDescription(application.getString(R.string.qtools_keyboard)).performClick()
+    rule.waitForIdle()
+    val expected = "Energia e lavoro\nE=mc2\nabcdefghijklmnopqrstuvwxyz0123456789"
+    fun find(view: android.view.View): dev.pampa.pampanotes.quaderno.text.NotebookTextView? {
+      if (view is dev.pampa.pampanotes.quaderno.text.NotebookTextView) return view
+      if (view is android.view.ViewGroup) {
+        for (index in 0 until view.childCount) find(view.getChildAt(index))?.let { return it }
+      }
+      return null
+    }
+    rule.runOnUiThread {
+      val current = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+        .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single()
+      val text = requireNotNull(find(current.window.decorView))
+      expected.forEach { text.text.append(it) }
+      text.finishEditing()
+    }
+    await()
+    assertEquals(expected, note.state.value.page.text.value)
+    assertEquals(expected, model.store.load(note.state.value.document.info.id).pages.single().text.value)
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_options)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_find)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_find_term), useUnmergedTree = true).assertExists()
+  }
+
+  @Test fun conflictOffersASafeCopyAndLeavesBothNotesInTheFolder() {
+    launch()
+    create()
+    val current = requireNotNull(model.session)
+    val first = current.state.value.document
+    val newer = model.store.save(first.copy(info = first.info.copy(title = "Resta su disco")))
+    rule.runOnUiThread { current.rename("Nel foglio") }
+    await()
+    assertEquals(SaveState.CONFLICT, current.state.value.save)
+    rule.onNodeWithText(application.getString(R.string.qn_keep_local)).performClick()
+    await()
+    assertNull(model.session)
+    assertEquals(2, model.catalog.notes.size)
+    assertEquals(newer, model.store.load(first.info.id))
+    val kept = model.catalog.notes.single { it.id != first.info.id }
+    assertTrue(kept.title.contains("Nel foglio"))
+  }
+
+  @Test fun historyShortcutsFromTitleIncludeTheInkAndTypedBody() {
+    launch()
+    create()
+    val current = requireNotNull(model.session)
+    val field = rule.onNodeWithContentDescription(application.getString(R.string.qn_title))
+    field.performClick().performTextInput("Onde")
+    val stroke = PenStroke(points = InkPoints.Builder().apply { add(100f, 90f, 0) }.build())
+    rule.runOnIdle { current.edit(current.state.value.page.copy(strokes = listOf(stroke))) }
+    await()
+    val keys = androidx.compose.ui.input.key.Key
+    field.performKeyInput { withKeyDown(keys.CtrlLeft) { pressKey(keys.Z) } }
+    await()
+    assertEquals("Onde", current.state.value.document.info.title)
+    assertTrue(current.state.value.page.strokes.isEmpty())
+    field.performKeyInput { withKeyDown(keys.CtrlLeft) { pressKey(keys.Y) } }
+    await()
+    assertEquals(listOf(stroke), current.state.value.page.strokes)
+  }
+
+  @Test fun startupCleansOnlyAnExactAudioPartThatAlreadyReachedThePrivateArchive() {
+    val directory = File(application.filesDir, "quaderno")
+    val store = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(directory)
+    val drafts = dev.pampa.pampanotes.core.quaderno.voice.WaveDrafts(File(application.filesDir, "voice-drafts"))
+    val first = drafts.target("final")
+    val second = drafts.target("changed")
+    val unknown = drafts.target("unknown")
+    first.writeBytes(ByteArray(32000) { it.toByte() })
+    first.copyTo(second)
+    first.copyTo(unknown)
+    val audio = Asset(NotebookArchive.sha256(first), first.length(), "audio/wav")
+    val recording = Recording(parts = listOf(RecordingPart("final", audio, 1000), RecordingPart("changed", audio, 1000)))
+    val saved = store.save(NotebookDocument(recordings = listOf(recording)), mapOf(audio.sha256 to first))
+    second.writeBytes(ByteArray(32000))
+    launch()
+    assertFalse(first.exists())
+    assertTrue(second.exists())
+    assertTrue(unknown.exists())
+    assertEquals(saved, store.load(saved.info.id))
+  }
+
+  @Test fun printCommandStagesTheCurrentRevisionAndReleasesThePrivateCopy() {
+    var staged: NotebookDocument? = null
+    launch { note, destination ->
+      staged = note
+      destination.outputStream().use { out ->
+        val pdf = dev.pampa.pampanotes.core.quaderno.output.RasterPdf(out, 1)
+        pdf.page(595, 842, 2, 2) { _, row -> row.fill(android.graphics.Color.WHITE) }
+        pdf.finish()
+      }
+    }
+    create()
+    val session = requireNotNull(model.session)
+    rule.runOnUiThread { session.edit(session.state.value.page.copy(text = PageText("Pagine da stampare"))) }
+    await()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_options)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_print)).performClick()
+    await()
+    val preview = requireNotNull(model.printPreview)
+    assertEquals(session.state.value.document, staged)
+    assertTrue(preview.file.inputStream().use { it.readNBytes(5).decodeToString() == "%PDF-" })
+    assertTrue(preview.accepts(session))
+    rule.runOnIdle { session.rename("Modificato durante la preparazione") }
+    assertFalse(preview.accepts(session))
+    await()
+    rule.runOnIdle { model.printFinished(preview) }
+    assertNull(model.printPreview)
+    rule.waitUntil(5000L) { !preview.file.exists() }
+    assertTrue(model.store.load(session.state.value.document.info.id).pages.single().text.value.isNotEmpty())
+  }
+
+  @Test fun selectingSeveralFilesPreparesOneReviewAndPublishesOnlyAfterConfirmation() {
+    launch()
+    val sources = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "many"))
+    val files = listOf("Fisica", "Storia").map { title ->
+      val note = sources.save(NotebookDocument(info = NoteInfo(title = title)))
+      File(application.cacheDir, title + ".pn").also { sources.export(listOf(note.info.id), it) }
+    }
+    val broken = File(application.cacheDir, "Non valido.pn").apply { writeText("broken") }
+    val items = (files + broken).map(Uri::fromFile)
+    rule.runOnIdle { model.chooseMany(items) }
+    await()
+    val batch = requireNotNull(model.batch)
+    assertEquals(2, batch.revisions.size)
+    assertEquals(1, batch.failures.size)
+    assertTrue(model.store.list().isEmpty())
+    rule.onNodeWithText(application.getString(R.string.qn_batch_title)).assertExists()
+    rule.runOnIdle { model.cancelBatch() }
+    await()
+    assertNull(model.batch)
+    assertTrue(model.store.list().isEmpty())
+    rule.runOnIdle { model.chooseMany(items) }
+    await()
+    rule.onNodeWithText(application.getString(R.string.qn_batch_confirm, 2)).performScrollTo().performClick()
+    await()
+    assertEquals(setOf("Fisica", "Storia"), model.catalog.notes.map { it.title }.toSet())
+    assertNull(model.session)
+    assertNull(model.batch)
+    assertTrue(broken.isFile && files.all { it.isFile })
+  }
+
+  @Test fun anAuthorizedImportRequiresTheBatchSwitchAndManualTranscriptionIsStillAvailable() {
+    val ledger = dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger(
+      File(application.noBackupFilesDir, "local-orders"),
+      dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner("sample", "device"))
+    val policy = dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions(ledger,
+      { dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences(paired = true) }, { true })
+    rule.runOnUiThread { model = QuadernoViewModel(application, saved, transcriptions = policy) }
+    rule.setContent { QuadernoApp(model) }
+    await()
+    val staged = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(File(application.cacheDir, "originals"))
+    val audio = File(application.cacheDir, "audio").also { it.writeText("audio placeholder") }
+    val asset = Asset(NotebookArchive.sha256(audio), audio.length(), "audio/wav")
+    val uris = List(2) { index ->
+      val recording = Recording(parts = listOf(RecordingPart(asset = asset, durationMs = 1000)))
+      val note = staged.save(NotebookDocument(info = NoteInfo(title = "Esercizi $index"),
+        recordings = listOf(recording)), mapOf(asset.sha256 to audio))
+      val target = File(application.cacheDir, "lezione-$index.pn")
+      staged.export(listOf(note.info.id), target, audio = { _, file, out ->
+        file.copyTo(out, overwrite = true)
+        "audio/wav"
+      })
+      Uri.fromFile(target)
+    }
+    rule.runOnIdle { model.chooseMany(uris) }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    rule.onNodeWithText(application.getString(R.string.qn_batch_transcribe)).assertExists()
+    rule.runOnIdle { model.confirmBatch(false) }
+    await()
+    assertTrue(ledger.read().jobs.isEmpty())
+    rule.runOnIdle { model.open(model.catalog.notes.first().id) }
+    await()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_transcribe_all)).performScrollTo().performClick()
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !model.busy && model.message != null
+    }
+    assertEquals(1, ledger.read().jobs.size)
+    rule.runOnIdle { model.dismissMessage(); model.close() }
+    await()
+    rule.runOnIdle { model.chooseMany(uris) }
+    await()
+    rule.runOnIdle { model.confirmBatch(true) }
+    await()
+    assertEquals(3, ledger.read().jobs.size)
+  }
+
+  @Test fun printPreviewMustMatchTheFileOnDiskAfterReturningToTheActivity() {
+    launch { _, destination -> destination.writeText("%PDF-1.4 synthetic") }
+    create()
+    val current = requireNotNull(model.session)
+    val version = current.state.value.document
+    rule.runOnIdle { model.preparePrint() }
+    await()
+    val preview = requireNotNull(model.printPreview)
+    assertTrue(preview.accepts(current))
+    model.store.save(version.copy(info = version.info.copy(title = "Other version")))
+    assertFalse(kotlinx.coroutines.runBlocking { preview.confirmedBy(model.store) })
+    rule.runOnIdle { model.printFinished(preview) }
+  }
+
+  @Test fun aConvertedPortableCopyDoesNotClaimToContainThePrivateSource() {
+    val source = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(
+      File(application.filesDir, "quaderno"))
+    val notice = ConversionNotice(missingImages = 3)
+    val note = source.save(NotebookDocument(info = NoteInfo(conversion = notice)))
+    saved["note"] = note.info.id
+    launch()
+    rule.onNodeWithContentDescription(application.getString(R.string.qn_converted)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithText(application.getString(R.string.qn_uncertain), substring = true).assertDoesNotExist()
+    rule.onNodeWithText(application.getString(R.string.qn_conversion_without_source), substring = true).assertExists()
+  }
+
+  @Test fun ariaOpensOnlyOnDemandAndDoesNotMutateTheCurrentPage() {
+    launch()
+    val key = application.getString(R.string.qn_aria_open)
+    assertNull(model.aria.state.value)
+    rule.onNodeWithContentDescription(key).performClick()
+    rule.waitForIdle()
+    assertEquals(dev.pampa.pampanotes.quaderno.aria.AriaAction.SEARCH, model.aria.state.value!!.action)
+    rule.runOnIdle { model.aria.dismiss() }
+    rule.waitForIdle()
+    create()
+    val session = requireNotNull(model.session)
+    rule.runOnIdle { session.edit(session.state.value.page.copy(text = PageText("Ottica e onde"))) }
+    await()
+    val expected = session.state.value.document
+    rule.onNodeWithContentDescription(key).performClick()
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      model.aria.state.value?.busy == false
+    }
+    assertEquals(1, model.aria.state.value!!.notes)
+    rule.runOnIdle { model.aria.select(dev.pampa.pampanotes.quaderno.aria.AriaAction.SUMMARY) }
+    rule.waitUntil(10_000) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      model.aria.state.value?.busy == false
+    }
+    assertEquals("Ottica e onde", model.aria.state.value!!.excerpt)
+    rule.runOnIdle { model.aria.dismiss() }
+    assertEquals(expected, session.state.value.document)
+    assertEquals(expected, model.store.load(expected.info.id))
+  }
+}

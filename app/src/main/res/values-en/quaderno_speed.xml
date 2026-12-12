@@ -1,0 +1,4 @@
+<resources>
+  <string name="qn_listen_speed">Playback speed, %1$s</string>
+  <string name="qn_listen_speed_unavailable">Speed unavailable. Using %1$s.</string>
+</resources>

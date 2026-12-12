@@ -1,0 +1,107 @@
+package dev.pampa.pampanotes.quaderno.voiceexport
+
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.Build
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+
+internal class AacClock(private val timeline: M4aTimeline, rate: Int, durationMs: Long) {
+  private val frameUs = 1024_000_000L / rate
+  private var lastUs = -1L
+  private var count = 0
+
+  init {
+    val paddingMs = 2 * frameUs / 1000 + 1
+    require(durationMs == 0L || abs(timeline.durationUs / 1000 - durationMs) <= paddingMs)
+  }
+
+  fun packet(timeUs: Long) {
+    require(count < timeline.samples && timeUs > lastUs && timeUs < timeline.durationUs)
+    require(count > 0 || timeUs == 0L)
+    lastUs = timeUs
+    count++
+  }
+
+  fun finish() {
+    require(count == timeline.samples && abs(timeline.durationUs - lastUs - frameUs) <= 1000)
+  }
+}
+
+internal fun aacLcConfig(rate: Int, channels: Int, csd: ByteBuffer): ByteArray {
+  val frequency = listOf(96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050,
+    16_000, 12_000, 11_025, 8_000, 7_350).indexOf(rate)
+  require(frequency >= 0 && channels in 1..2)
+  val config = (2 shl 11) or (frequency shl 7) or (channels shl 3)
+  val input = csd.duplicate().order(ByteOrder.BIG_ENDIAN)
+  require(input.remaining() >= 2 && input.short.toInt() == config)
+  if (input.hasRemaining()) {
+    require(input.remaining() == 3 && input.short.toInt() == 0x56e5 && input.get().toInt() == 0)
+  }
+  return byteArrayOf((config shr 8).toByte(), config.toByte())
+}
+
+internal fun projectAac(input: RandomAccessFile, target: File, timeline: M4aTimeline, durationMs: Long) {
+  val extractor = MediaExtractor()
+  try {
+    input.seek(0)
+    extractor.setDataSource(input.fd)
+    val track = requireNotNull((0 until extractor.trackCount).singleOrNull {
+      extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+    })
+    val format = extractor.getTrackFormat(track)
+    require(format.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC)
+    val delay = if (Build.VERSION.SDK_INT >= 30) MediaFormat.KEY_ENCODER_DELAY else "encoder-delay"
+    val padding = if (Build.VERSION.SDK_INT >= 30) MediaFormat.KEY_ENCODER_PADDING else "encoder-padding"
+    for (key in listOf(MediaFormat.KEY_IS_ADTS, delay, padding)) {
+      require(!format.containsKey(key) || format.getInteger(key) == 0)
+    }
+    val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+    val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+    val config = aacLcConfig(rate, channels, requireNotNull(format.getByteBuffer("csd-0")))
+    val clock = AacClock(timeline, rate, durationMs)
+    val roundingUs = 1_000_000L / rate + 1
+    require(abs(format.getLong(MediaFormat.KEY_DURATION) - timeline.durationUs) <= 1000)
+
+    val clean = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
+    clean.setByteBuffer("csd-0", ByteBuffer.wrap(config))
+    extractor.selectTrack(track)
+    RandomAccessFile(target, "rw").use { output ->
+      output.setLength(0)
+      val muxer = MediaMuxer(output.fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      try {
+        val audio = muxer.addTrack(clean)
+        muxer.start()
+        val data = ByteBuffer.allocateDirect(65536)
+        val info = MediaCodec.BufferInfo()
+        do {
+          require(extractor.sampleTrackIndex == track)
+          val timeUs = extractor.sampleTime
+          clock.packet(timeUs)
+          val flags = extractor.sampleFlags
+          require(flags == 0 || flags == MediaExtractor.SAMPLE_FLAG_SYNC)
+          data.clear()
+          val size = extractor.readSampleData(data, 0)
+          require(size in 1..data.capacity())
+          info.set(0, size, timeUs, if (flags == MediaExtractor.SAMPLE_FLAG_SYNC) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+          muxer.writeSampleData(audio, data, info)
+        } while (extractor.advance())
+        clock.finish()
+        info.set(0, 0, timeline.durationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        muxer.writeSampleData(audio, data, info)
+        muxer.stop()
+      } finally {
+        muxer.release()
+      }
+      val written = inspectM4a(output)
+      require(written.samples == timeline.samples && abs(written.durationUs - timeline.durationUs) <= roundingUs)
+    }
+  } finally {
+    extractor.release()
+  }
+}

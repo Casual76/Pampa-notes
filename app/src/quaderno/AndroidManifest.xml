@@ -1,0 +1,43 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <uses-permission tools:node="removeAll" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <queries tools:node="removeAll" />
+
+  <application
+    tools:node="replace"
+    android:name="android.app.Application"
+    android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
+    android:enableOnBackInvokedCallback="true"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/qn_trial_label"
+    android:roundIcon="@mipmap/ic_launcher_round"
+    android:supportsRtl="true"
+    android:theme="@style/AppTheme">
+    <activity
+      android:name=".quaderno.QuadernoActivity"
+      android:exported="true"
+      android:launchMode="singleTask"
+      android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <service
+      android:name=".quaderno.capture.NotebookCaptureService"
+      android:exported="false"
+      android:foregroundServiceType="microphone" />
+    <service
+      android:name="dev.antigravity.fluidengine.viewer.pdf.FluidPdfService"
+      android:exported="false"
+      android:isolatedProcess="true"
+      android:process=":fluid_pdf" />
+  </application>
+</manifest>

@@ -1,0 +1,57 @@
+<resources>
+  <string name="qn_aria">Aria</string>
+  <string name="qn_aria_open">Open Aria</string>
+  <string name="qn_aria_offline">Aria is not connected in this version. Nothing is sent.</string>
+  <string name="qn_aria_search">Search</string>
+  <string name="qn_aria_summary">Summary</string>
+  <string name="qn_aria_grammar">Grammar</string>
+  <string name="qn_aria_chat">Question</string>
+  <string name="qn_aria_find">Find a note</string>
+  <string name="qn_aria_local">Search titles, tags and typed text on this device.</string>
+  <string name="qn_aria_searching">Searching…</string>
+  <string name="qn_aria_no_results">No notes found. Try different words.</string>
+  <string name="qn_aria_partial">Partial results. Some notes could not be read.</string>
+  <plurals name="qn_aria_results">
+    <item quantity="one">%1$d note found</item>
+    <item quantity="other">%1$d notes found</item>
+  </plurals>
+  <string name="qn_aria_preview">Local preview</string>
+  <string name="qn_aria_preparing">Preparing preview…</string>
+  <string name="qn_aria_selection">Selected text</string>
+  <string name="qn_aria_lasso">Items selected with the lasso</string>
+  <string name="qn_aria_visible">Visible part of the page</string>
+  <string name="qn_aria_note">This note</string>
+  <plurals name="qn_aria_notes">
+    <item quantity="one">%1$d note selected</item>
+    <item quantity="other">%1$d notes selected</item>
+  </plurals>
+  <string name="qn_aria_typed">Typed text only</string>
+  <plurals name="qn_aria_characters">
+    <item quantity="one">%1$d character</item>
+    <item quantity="other">%1$d characters</item>
+  </plurals>
+  <string name="qn_aria_no_transcripts">No transcripts</string>
+  <string name="qn_aria_excerpt">Typed text excerpt</string>
+  <string name="qn_aria_truncated">Part of the text exceeds the limit and is excluded from the context.</string>
+  <plurals name="qn_aria_areas">
+    <item quantity="one">%1$d visual area included</item>
+    <item quantity="other">%1$d visual areas included</item>
+  </plurals>
+  <string name="qn_aria_area">Area %1$d · page %2$d</string>
+  <plurals name="qn_aria_omitted">
+    <item quantity="one">%1$d omitted area in total</item>
+    <item quantity="other">%1$d omitted areas in total</item>
+  </plurals>
+  <string name="qn_aria_omissions">%1$s, including %2$s</string>
+  <plurals name="qn_aria_missing">
+    <item quantity="one">%1$d unavailable area</item>
+    <item quantity="other">%1$d unavailable areas</item>
+  </plurals>
+  <string name="qn_aria_empty_text">No typed text. Choose “Question” to review visual areas as well.</string>
+  <string name="qn_aria_empty_chat">No text or visual areas are available in this selection.</string>
+  <string name="qn_aria_unavailable">A note is no longer available.</string>
+  <string name="qn_aria_unreadable">The notes on this device could not be read.</string>
+  <string name="qn_aria_changed">The note has changed. Reopen Aria to check the latest version.</string>
+  <string name="qn_aria_draft">Finish the recording in the note to see the preview.</string>
+  <string name="qn_aria_limit">The selection is too large. Select fewer notes or part of the text.</string>
+</resources>

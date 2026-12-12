@@ -1,0 +1,418 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.*
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.quaderno.conversionMessage
+import dev.pampa.pampanotes.quaderno.aria.AriaFocus
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.recordingTime
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import dev.pampa.pampanotes.quaderno.tools.*
+
+@Composable
+internal fun NotebookEditor(
+  session: NotebookSession,
+  media: NotebookMedia,
+  player: NotebookPlayer,
+  onRecord: () -> Unit,
+  onRecover: () -> Unit,
+  onKeepLocal: () -> Unit,
+  onBack: () -> Unit,
+  onPaper: (Paper) -> Unit,
+  onImage: (SheetPoint) -> Unit,
+  onExport: () -> Unit,
+  onPrint: () -> Unit,
+  onAria: (AriaFocus) -> Unit,
+  ariaVisible: Boolean,
+  onTranscribe: (() -> Unit)?,
+) {
+  val state by session.state.collectAsStateWithLifecycle()
+  var slowSave by remember(session) { mutableStateOf(false) }
+  LaunchedEffect(session, state.save) {
+    if (state.save == SaveState.SAVING) kotlinx.coroutines.delay(750L)
+    slowSave = state.save == SaveState.SAVING
+  }
+  val note = state.document
+  val page = state.page
+  val info = note.info
+  val playback by player.state.collectAsStateWithLifecycle()
+  val listening = playback.partId != null && !playback.failed
+  var voices by rememberSaveable { mutableStateOf(false) }
+  var follow by rememberSaveable { mutableStateOf(false) }
+  var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
+  val timeline by produceState<ListeningIndex?>(null, note.pages, note.recordings, listening) {
+    value = null
+    if (listening) value = withContext(Dispatchers.Default) { ListeningIndex(note) }
+  }
+  val moment = if (follow && listening) playback.partId?.let { timeline?.at(it, playback.positionMs) } else null
+  val accent = MaterialTheme.colorScheme.primary.toArgb()
+  val scope = rememberCoroutineScope()
+  val cache = remember(info.id) { SheetBitmaps(info.id, media, scope) }
+  val backdrop = rememberGlassBackdrop()
+  val density = LocalDensity.current
+  val focus = LocalFocusManager.current
+  val narrow = with(density) { LocalWindowInfo.current.containerSize.width.toDp() < 400.dp }
+  val systemDark = isSystemInDarkTheme()
+  var dark by rememberSaveable { mutableStateOf(systemDark) }
+  val context = LocalContext.current
+  val settings = remember(context) { ToolPreferences(context) }
+  var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(settings.load()) }
+  val latestTools by rememberUpdatedState(tools)
+  DisposableEffect(settings) { onDispose { settings.save(latestTools) } }
+  val lastView = key(info.id, page.id) { rememberSaveable { DoubleArray(3) } }
+  val savedSelection = key(info.id, page.id) { rememberSaveable { intArrayOf(-1, -1) } }
+  var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
+  var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
+  var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
+  var selection by remember { mutableStateOf(emptySet<String>()) }
+  var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
+  var options by remember { mutableStateOf(false) }
+  var papers by remember { mutableStateOf(false) }
+  var pageList by rememberSaveable { mutableStateOf(false) }
+  var find by remember { mutableStateOf(false) }
+  var destination by remember { mutableStateOf<TextMatch?>(null) }
+  var details by remember { mutableStateOf(false) }
+  var confirmPrint by remember { mutableStateOf(false) }
+  var image by remember { mutableStateOf<PageImage?>(null) }
+  var loadError by remember { mutableStateOf(false) }
+  var dockHeight by remember { mutableIntStateOf(0) }
+  var returnToText by rememberSaveable { mutableStateOf(false) }
+
+  fun finish() {
+    canvas?.editor?.finishEditing()
+    wheel = null
+    canvas?.clearSelection()
+  }
+
+  fun setTools(next: NotebookTools) {
+    if (tools.selected != next.selected) {
+      finish()
+      focus.clearFocus()
+    }
+    tools = next
+  }
+
+  fun openSearch() {
+    finish()
+    focus.clearFocus()
+    follow = false
+    find = true
+  }
+
+  fun addPhoto() {
+    finish()
+    canvas?.visibleCenter()?.let(onImage)
+  }
+
+  LaunchedEffect(ariaVisible) {
+    if (!ariaVisible && returnToText) {
+      returnToText = false
+      withFrameNanos { }
+      if (tools.selected == EditorTool.TEXT) canvas?.editor?.focusForTyping(false)
+    }
+  }
+
+  fun play(anchor: AudioAnchor) {
+    if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    player.play(note, anchor.partId, anchor.startMs)
+  }
+
+  LaunchedEffect(moment?.pageId, follow) {
+    val target = moment?.pageId ?: return@LaunchedEffect
+    if (target != page.id) {
+      finish()
+      session.showPage(note.pages.indexOfFirst { it.id == target })
+    }
+  }
+  LaunchedEffect(listening) { if (!listening) follow = false }
+  LaunchedEffect(destination, page.id, canvas) {
+    val target = destination ?: return@LaunchedEffect
+    val current = canvas ?: return@LaunchedEffect
+    if (target.pageId == page.id && target.source == page.text) {
+      withFrameNanos { }
+      if (current.page.id == target.pageId && current.editor.pageText == target.source) {
+        current.editor.focusForTyping(false)
+        current.editor.setSelection(target.start, target.end)
+      }
+      destination = null
+    }
+  }
+
+  val undo = { finish(); session.undo() }
+  val redo = { finish(); session.redo() }
+  val back = {
+    if (wheel != null) wheel = null
+    else if (find) find = false
+    else if (voices) voices = false
+    else if (hits.isNotEmpty()) hits = emptyList()
+    else if (selection.isNotEmpty()) canvas?.clearSelection()
+    else if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    else { finish(); onBack() }
+    Unit
+  }
+  FluidBackHandler(enabled = !ariaVisible, onBack = back)
+  DisposableEffect(cache) { onDispose { cache.dispose() } }
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    canvas?.editor?.finishEditing()
+    player.pause()
+    settings.save(latestTools)
+  }
+
+  Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    .onPreviewKeyEvent { key ->
+      val event = key.nativeKeyEvent
+      if (ariaVisible) return@onPreviewKeyEvent false
+      if (event.action == android.view.KeyEvent.ACTION_DOWN && !event.isAltPressed &&
+        (event.isCtrlPressed || event.isMetaPressed)) {
+        when (event.keyCode) {
+          android.view.KeyEvent.KEYCODE_F -> if (event.repeatCount == 0) openSearch()
+          android.view.KeyEvent.KEYCODE_Z -> if (event.isShiftPressed) redo() else undo()
+          android.view.KeyEvent.KEYCODE_Y -> redo()
+          else -> return@onPreviewKeyEvent false
+        }
+        true
+      } else false
+    }
+    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back)
+      val label = stringResource(R.string.qn_title)
+      BasicTextField(
+        value = info.title, onValueChange = { session.rename(it.replace('\n', ' ')) },
+        modifier = Modifier.weight(1f).semantics { contentDescription = label },
+        singleLine = true,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        decorationBox = { field ->
+          if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+          field()
+        },
+      )
+      if (info.conversion != null) FluidBarAction(FluidIcons.Info, stringResource(R.string.qn_converted), { details = true })
+      FluidBarAction(FluidIcons.AutoAwesome, stringResource(R.string.qn_aria_open), {
+        val at = canvas?.ariaFocus() ?: return@FluidBarAction
+        returnToText = canvas?.editor?.hasFocus() == true
+        wheel = null
+        focus.clearFocus()
+        onAria(at)
+      })
+      if (note.draft == null) FluidBarAction(FluidIcons.Mic, stringResource(R.string.qn_voice), {
+        finish()
+        focus.clearFocus()
+        voices = true
+      })
+      if (!narrow) FluidBarAction(FluidIcons.Image, stringResource(R.string.qn_photo), ::addPhoto)
+      FluidBarAction(FluidIcons.MoreHoriz, stringResource(R.string.qn_options), { finish(); options = true })
+    }
+    if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
+      Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(if (state.save == SaveState.CONFLICT) R.string.qn_stale else R.string.qn_failed),
+          Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        if (state.save == SaveState.FAILED) FluidButton(stringResource(R.string.qn_retry), session::retry)
+        else if (note.draft == null) FluidButton(stringResource(R.string.qn_keep_local), {
+          finish()
+          focus.clearFocus()
+          onKeepLocal()
+        })
+      }
+    }
+    note.draft?.let { RecordingBar(session, it, ::finish, onRecover) }
+    if (playback.partId != null) PlaybackBar(player, playback, follow, { follow = !follow })
+    if (note.paginated) {
+      PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
+        finish()
+        follow = false
+        session.showPage(it)
+      }
+    }
+    overflow?.let { at ->
+      FluidButton(stringResource(R.string.qn_continue_page), {
+        finish()
+        session.continueText(at)
+      }, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+    if (loadError) {
+      Text(stringResource(R.string.qn_media_error), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable {
+          cache.retry()
+          loadError = false
+          canvas?.invalidate()
+        }.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
+    }
+    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+      Box(Modifier.fillMaxWidth().weight(1f).imePadding()) {
+        val content = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).glassBackdropSource(backdrop)) {
+          Box(Modifier.fillMaxSize().padding(bottom = with(density) { dockHeight.toDp() })) {
+            AndroidView(
+              modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
+              factory = { context -> NotebookSheet(context).also { sheet ->
+                canvas = sheet
+                sheet.onWheel = { wheel = it }
+                sheet.onSelection = { selection = it }
+                sheet.onImage = { image = it }
+                sheet.editor.onFormattingChange = { formatting = it }
+                sheet.editor.onUndo = undo
+                sheet.editor.onRedo = redo
+                sheet.commitPage = { before, edited -> session.editFrom(before, edited) }
+                sheet.recordingTime = { session.recordingTime() }
+              } },
+              update = { sheet ->
+                cache.onFailure = { loadError = true }
+                sheet.onOverflow = { overflow = it }
+                sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, state.save == SaveState.SAVED) }
+                val latest = session.state.value
+                if (latest.page.id != page.id) return@AndroidView
+                sheet.lastView = lastView
+                sheet.savedSelection = savedSelection
+                sheet.bind(latest.page, tools, dark, latest.document.paginated)
+                sheet.listening.index = timeline.takeIf { listening }
+                sheet.listening.onJump = { choices ->
+                  if (choices.size == 1) play(choices.single()) else hits = choices
+                }
+                sheet.listening.onPan = { follow = false }
+                sheet.listening.follow(moment, accent)
+                sheet.invalidate()
+              },
+              onReset = null,
+              onRelease = { it.editor.finishEditing(); canvas = null },
+            )
+          }
+        }
+        if (slowSave && state.save == SaveState.SAVING) {
+          val saving = stringResource(R.string.qn_saving)
+          LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter)
+            .semantics { contentDescription = saving })
+        }
+        val dock = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
+        when {
+          selection.isNotEmpty() -> SelectionDock(page, selection, {
+            canvas?.clearSelection()
+            session.editFrom(page, it)
+          }, { canvas?.clearSelection() }, dock)
+          tools.selected == EditorTool.TEXT -> FormattingDock(
+            canvas?.editor, formatting, dark && page.pdf == null,
+            { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, dock)
+          else -> NotebookToolDock(
+            tools, ::setTools, dark && page.pdf == null, state.canUndo, state.canRedo, undo, redo,
+            onWheel = { canvas?.showWheel() }, modifier = dock)
+        }
+        wheel?.let { placement ->
+          NotebookWheel(placement, tools, ::setTools, dark && page.pdf == null,
+            state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null })
+        }
+      }
+    }
+  }
+
+  NotebookFindPanel(note, session, find, { find = false }) { hit ->
+    find = false
+    finish()
+    session.showPage(hit.index)
+    setTools(tools.copy(selected = EditorTool.TEXT))
+    destination = hit
+  }
+  if (note.paginated) PageList(state, session, pageList) { pageList = false }
+  VoicePanel(note, session, player, voices, { voices = false }, onRecord, ::play, onTranscribe)
+  JumpToAudio(note, hits, { hits = emptyList() }, ::play)
+  FluidConfirmationDialog(
+    visible = options, onDismissRequest = { options = false }, title = stringResource(R.string.qn_options),
+    actions = buildList {
+      add(FluidAlertAction(stringResource(R.string.qn_find), ::openSearch))
+      if (narrow) add(FluidAlertAction(stringResource(R.string.qn_photo), ::addPhoto))
+      add(FluidAlertAction(stringResource(R.string.qn_save_as), onExport))
+      add(FluidAlertAction(stringResource(R.string.qn_print), {
+        finish()
+        if (info.conversion == null) onPrint() else confirmPrint = true
+      }))
+      if (page.pdf == null) add(FluidAlertAction(stringResource(R.string.qn_paper), { papers = true }))
+      if (note.paginated) add(FluidAlertAction(stringResource(R.string.qn_add_page), session::insertPage))
+      add(FluidAlertAction(stringResource(if (dark) R.string.qn_light else R.string.qn_dark), { dark = !dark }))
+    },
+  )
+  FluidConfirmationDialog(
+    visible = papers, onDismissRequest = { papers = false }, title = stringResource(R.string.qn_paper),
+    actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
+  )
+  if (confirmPrint) FluidAlert(onDismissRequest = { confirmPrint = false },
+    title = stringResource(R.string.qn_print), message = stringResource(R.string.qn_print_incomplete),
+    actions = listOf(
+      FluidAlertAction(stringResource(R.string.qn_cancel), { confirmPrint = false }),
+      FluidAlertAction(stringResource(R.string.qn_print), { confirmPrint = false; onPrint() }),
+    ))
+  if (details) info.conversion?.let { notice ->
+    FluidAlert(onDismissRequest = { details = false }, title = stringResource(R.string.qn_review),
+      message = conversionMessage(notice, hasSource = note.originals.any {
+        it.mime == "application/sdocx" && it.sha256 !in note.missingMedia
+      }),
+      actions = listOf(FluidAlertAction(stringResource(R.string.qn_close), { details = false })))
+  }
+  image?.let { selected ->
+    ImageEditorDialog(selected, info.id, media, onDismiss = { image = null }) { replacement ->
+      val latest = session.state.value.page
+      val updated = latest.images.mapNotNull { if (it.id == selected.id) replacement else it }
+      session.edit(latest.copy(images = updated))
+      image = null
+    }
+  }
+}
+
+private fun Paper.label() = when (this) {
+  Paper.PLAIN -> R.string.qn_plain
+  Paper.RULED -> R.string.qn_ruled
+  Paper.GRID -> R.string.qn_grid
+  Paper.DOTS -> R.string.qn_dots
+}
+
+@Composable
+private fun PageStepper(index: Int, count: Int, open: () -> Unit, onIndex: (Int) -> Unit) {
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) }, enabled = index > 0)
+    Text(stringResource(R.string.qn_page, index + 1, count),
+      Modifier.clickable(onClickLabel = stringResource(R.string.qn_page_list), onClick = open)
+        .padding(FluidMetrics.GlassSpacing),
+      style = MaterialTheme.typography.labelLarge)
+    FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_next), { onIndex(index + 1) }, enabled = index + 1 < count)
+  }
+}

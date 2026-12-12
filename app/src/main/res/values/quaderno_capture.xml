@@ -1,0 +1,10 @@
+<resources>
+  <string name="qcapture_channel">Registrazione nel quaderno</string>
+  <string name="qcapture_starting">Avvio della registrazione…</string>
+  <string name="qcapture_recording">Registrazione in corso</string>
+  <string name="qcapture_paused">Registrazione in pausa</string>
+  <string name="qcapture_interrupted">Registrazione interrotta. Riprendi quando vuoi.</string>
+  <string name="qcapture_pause">Pausa</string>
+  <string name="qcapture_resume">Riprendi</string>
+  <string name="qcapture_finish">Termina</string>
+</resources>

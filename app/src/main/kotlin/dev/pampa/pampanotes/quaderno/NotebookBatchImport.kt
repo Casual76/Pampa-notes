@@ -1,0 +1,86 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.content.Context
+import android.net.Uri
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
+import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookBatch
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+internal data class ImportFailure(val name: String, val reason: Int)
+
+internal class BatchReview(
+  val pending: NotebookBatch,
+  val revisions: Map<String, Long>,
+  val notes: List<NoteInfo>,
+  val failures: List<ImportFailure>,
+  val legacy: Set<LegacyWarning>,
+  val hasAudio: Boolean,
+  val sourceCount: Int,
+  val recordingCount: Int = if (hasAudio) 1 else 0,
+)
+
+internal suspend fun prepareBatch(
+  context: Context,
+  store: NotebookStore,
+  folder: String,
+  uris: List<Uri>,
+  progress: suspend (Int) -> Unit,
+): BatchReview {
+  require(uris.size in 2..1000)
+  val batch = store.beginBatch()
+  try {
+    val files = NotebookFiles(context, batch.store, NotebookMedia(context, batch.store))
+    val failures = mutableListOf<ImportFailure>()
+    val warnings = mutableSetOf<LegacyWarning>()
+    val notes = mutableListOf<NoteInfo>()
+    val revisions = linkedMapOf<String, Long>()
+    var recordingCount = 0
+    val job = currentCoroutineContext()
+    for ((index, uri) in uris.withIndex()) {
+      job.ensureActive()
+      progress(index + 1)
+      val item = try {
+        files.prepare(uri, folder)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (space: NoImportSpace) {
+        throw space
+      } catch (error: Exception) {
+        val name = runCatching { files.title(uri) }.getOrNull()?.ifBlank { null }
+          ?: context.getString(R.string.qn_batch_file, index + 1)
+        val reason = when (error) {
+          is IncompleteLegacyAudio -> R.string.qn_import_incomplete
+          is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
+          is SecurityException -> R.string.qn_import_secure
+          else -> R.string.qn_import_failed
+        }
+        failures.add(ImportFailure(name, reason))
+        continue
+      }
+      try {
+        require(notes.size + item.documents.size <= 1000)
+        val published = if (item.published) item.documents else files.confirm(item)
+        warnings.addAll(item.legacyWarnings)
+        for (note in published) {
+          notes.add(note.info)
+          check(revisions.put(note.info.id, note.revision) == null)
+          recordingCount += note.recordings.count { it.parts.isNotEmpty() }
+        }
+      } finally {
+        item.directory.deleteRecursively()
+      }
+    }
+    return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size, recordingCount)
+  } catch (error: Throwable) {
+    batch.close()
+    throw error
+  }
+}

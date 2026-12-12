@@ -1,0 +1,11 @@
+<resources>
+  <string name="qn_voice_options">Manage recording</string>
+  <string name="qn_voice_title">Recording name</string>
+  <string name="qn_voice_save">Save name</string>
+  <string name="qn_voice_remove">Remove from note</string>
+  <string name="qn_voice_confirm">Remove this recording and its transcripts?</string>
+  <string name="qn_voice_detail">Your notes stay in place. Links to this recording will be removed. You can undo while the note stays open.</string>
+  <string name="qn_voice_use">Use this version</string>
+  <string name="qn_voice_current">Current version</string>
+  <string name="qn_voice_version">Version %1$d</string>
+</resources>

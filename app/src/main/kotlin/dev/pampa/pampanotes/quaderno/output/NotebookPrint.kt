@@ -1,0 +1,169 @@
+package dev.pampa.pampanotes.quaderno.output
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.PdfPages
+import java.io.IOException
+import java.io.OutputStream
+import kotlin.coroutines.CoroutineContext
+import kotlin.math.ceil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+class NotebookPrint internal constructor(
+  context: Context,
+  private val media: NotebookMedia,
+  private val pdfBudget: () -> PrintBudget,
+) {
+  constructor(context: Context, media: NotebookMedia) : this(context, media, { PrintBudget() })
+
+  private val app = context.applicationContext ?: context
+
+  private class PrintPage(
+    val noteId: String,
+    val page: NotePage,
+    val paginated: Boolean,
+    val text: PrintText?,
+    val layers: List<PrintLayer>,
+  )
+
+  suspend fun writePdf(notes: List<NotebookDocument>, output: OutputStream) = write(output) { destination ->
+    require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
+    val budget = pdfBudget()
+    for (note in notes) {
+      currentCoroutineContext().ensureActive()
+      note.pages.forEach { budget.include(it, text = true) }
+      note.validate()
+    }
+    val planned = mutableListOf<PrintPage>()
+    var count = 0
+    for (note in notes) for (original in note.pages) {
+      currentCoroutineContext().ensureActive()
+      val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty()) null
+        else PrintText(app, original)
+      val page = text?.forPrint(original, note.paginated) ?: original
+      val slices = printSlices(page, note.paginated, text?.lines.orEmpty())
+      count += slices.size
+      require(count <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
+      planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices)))
+    }
+    budget.allocate(planned.flatMap { it.layers })
+    val document = PdfDocument()
+    try {
+      media.pdfPages().use { backgrounds ->
+        var number = 0
+        for (sheet in planned) {
+          val page = sheet.page
+          val graphics = PrintGraphics(media, sheet.noteId, page, budget, backgrounds)
+          for (layer in sheet.layers) {
+            currentCoroutineContext().ensureActive()
+            val slice = layer.slice
+            val info = PdfDocument.PageInfo.Builder(slice.width, slice.height, ++number).create()
+            val target = document.startPage(info)
+            try {
+              val canvas = target.canvas
+              canvas.drawColor(Color.WHITE)
+              val scale = slice.width / page.width
+              canvas.scale(scale, if (sheet.paginated) slice.height / page.height else scale)
+              canvas.translate(0f, -slice.top)
+              check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
+              graphics.drawPdf(canvas, layer)
+              sheet.text?.draw(canvas)
+            } finally {
+              document.finishPage(target)
+            }
+          }
+        }
+      }
+      currentCoroutineContext().ensureActive()
+      document.writeTo(destination)
+    } finally {
+      document.close()
+    }
+  }
+
+  suspend fun writeGraphic(
+    note: NotebookDocument,
+    pageIndex: Int,
+    top: Float,
+    height: Float,
+    output: OutputStream,
+  ) = WordGraphics(note, null).render(pageIndex, top, height, output)
+
+  internal inner class WordGraphics(
+    private val note: NotebookDocument,
+    private val backgrounds: PdfPages?,
+    private val indexed: (() -> Unit)? = null,
+  ) {
+    private var previousPage = -1
+    private val index = InkIndex(indexed)
+
+    suspend fun render(pageIndex: Int, top: Float, height: Float, output: OutputStream) = write(output) { destination ->
+      require(pageIndex in note.pages.indices) { "Pagina non disponibile" }
+      val page = note.pages[pageIndex]
+      val bottom = top + height
+      require(top >= 0f && height > 0f && (1f / height).isFinite() && bottom > top && bottom <= page.height) {
+        "Zona del foglio non valida"
+      }
+      if (previousPage < 0) note.validate()
+      if (previousPage != pageIndex) index.clear()
+      previousPage = pageIndex
+      val budget = PrintBudget()
+      budget.includeRegion(page, Rect(0, top.toInt(), ceil(page.width).toInt(), ceil(bottom).toInt()), index)
+      PrintGraphics(media, note.info.id, page, budget, backgrounds, index).graphic(top, bottom) { bitmap ->
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, destination)) throw IOException("Scrittura PNG non riuscita")
+      }
+    }
+  }
+
+  private suspend fun write(output: OutputStream, render: suspend (OutputStream) -> Unit) = withContext(Dispatchers.IO) {
+    printLock.withLock {
+      withTimeoutOrNull(120_000L) {
+        val destination = PrintOutput(output, currentCoroutineContext())
+        render(destination)
+        destination.verify()
+      } ?: throw IOException("Tempo di esportazione esaurito")
+    }
+  }
+
+  private companion object {
+    val printLock = Mutex()
+  }
+}
+
+private class PrintOutput(private val output: OutputStream, private val task: CoroutineContext) : OutputStream() {
+  private var failure: Exception? = null
+  private var written = 0L
+
+  override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+  override fun write(b: ByteArray, off: Int, len: Int) {
+    if (failure != null) return
+    try {
+      task.ensureActive()
+      if (written + len > (128L shl 20)) throw IOException("File esportato troppo grande")
+      output.write(b, off, len)
+      written += len
+    } catch (error: Exception) {
+      failure = error
+    }
+  }
+
+  fun verify() {
+    failure?.let { throw it }
+    task.ensureActive()
+    if (written == 0L) throw IOException("Esportazione vuota")
+  }
+}

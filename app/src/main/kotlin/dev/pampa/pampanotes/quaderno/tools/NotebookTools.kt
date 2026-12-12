@@ -1,0 +1,36 @@
+package dev.pampa.pampanotes.quaderno.tools
+
+import dev.pampa.pampanotes.core.quaderno.model.Brush
+import androidx.compose.runtime.saveable.Saver
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+enum class EditorTool { PEN, HIGHLIGHTER, ERASER, LASSO, LASER, TEXT }
+
+@Serializable
+data class PenPreset(val brush: Brush, val color: Int, val width: Float)
+
+@Serializable
+data class NotebookTools(
+  val selected: EditorTool = EditorTool.PEN,
+  val pen: PenPreset = PenPreset(Brush.FOUNTAIN, 0xff000000.toInt(), 3.5f),
+  val marker: PenPreset = PenPreset(Brush.HIGHLIGHTER, 0x80ffda27.toInt(), 23f),
+  val eraserRadius: Float = 16f,
+  val eraseHighlighterOnly: Boolean = false,
+  val wholeStroke: Boolean = true,
+  val lassoPens: Boolean = true,
+  val lassoHighlighters: Boolean = true,
+  val lassoImages: Boolean = true,
+  val lassoPartial: Boolean = true,
+  val rectangle: Boolean = false,
+  val shapes: Boolean = true,
+  val drawWithFinger: Boolean = false,
+) {
+  val activePen: PenPreset get() = if (selected == EditorTool.HIGHLIGHTER) marker else pen
+}
+
+internal val notebookToolsSaver = Saver<NotebookTools, String>(
+  save = { Json.encodeToString(it) },
+  restore = { runCatching { Json.decodeFromString<NotebookTools>(it) }.getOrNull() },
+)

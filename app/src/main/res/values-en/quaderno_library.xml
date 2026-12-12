@@ -1,0 +1,72 @@
+<resources>
+  <string name="qlibrary_root">Notes</string>
+  <string name="qlibrary_folders">Folders</string>
+  <string name="qlibrary_new_note">New note</string>
+  <string name="qlibrary_new_paged">New paged note</string>
+  <string name="qlibrary_new_folder">New folder</string>
+  <string name="qlibrary_folder_name">Folder name</string>
+  <string name="qlibrary_rename">Edit folder</string>
+  <string name="qlibrary_move">Move folder</string>
+  <string name="qlibrary_move_here">Move here</string>
+  <string name="qlibrary_move_notes">Move</string>
+  <string name="qlibrary_duplicate">Duplicate</string>
+  <string name="qlibrary_favorites">Favorites</string>
+  <string name="qlibrary_favorite">In favorites</string>
+  <string name="qlibrary_pin">Add to favorites</string>
+  <string name="qlibrary_unpin">Remove from favorites</string>
+  <string name="qlibrary_empty_favorites">No favorite notes yet</string>
+  <string name="qlibrary_empty_favorites_detail">Select a note and add it to favorites from More.</string>
+  <string name="qlibrary_trash">Trash</string>
+  <string name="qlibrary_confirm_trash">Move to trash</string>
+  <string name="qlibrary_restore">Restore</string>
+  <string name="qlibrary_empty_trash">Trash is empty</string>
+  <string name="qlibrary_empty_trash_detail">You can restore notes you move to trash here.</string>
+  <string name="qlibrary_audio">Audio</string>
+  <string name="qlibrary_save">Save</string>
+  <string name="qlibrary_recovered">Recovered folder %1$d</string>
+  <string name="qlibrary_untitled">Untitled</string>
+  <string name="qlibrary_empty">No notes yet</string>
+  <string name="qlibrary_empty_detail">Start writing or import a note from More.</string>
+  <string name="qlibrary_search">Search all notes</string>
+  <string name="qlibrary_searching">Searching…</string>
+  <string name="qlibrary_search_error">Search is incomplete. Only title matches are available.</string>
+  <string name="qlibrary_results">Results</string>
+  <string name="qlibrary_no_results">No notes found</string>
+  <string name="qlibrary_try_another">Try another word.</string>
+  <string name="qlibrary_select">Select note</string>
+  <string name="qlibrary_cancel">Cancel</string>
+  <string name="qlibrary_more">More</string>
+  <string name="qlibrary_import">Import</string>
+  <string name="qlibrary_save_as">Save as</string>
+  <string name="qlibrary_paper">Paper for new notes</string>
+  <string name="qlibrary_plain">Plain</string>
+  <string name="qlibrary_ruled">Ruled</string>
+  <string name="qlibrary_grid">Grid</string>
+  <string name="qlibrary_dots">Dotted</string>
+  <string name="qlibrary_cover">Change cover</string>
+  <string name="qlibrary_cover_for">Change cover for “%1$s”</string>
+  <string name="qlibrary_automatic">Automatic preview</string>
+  <string name="qlibrary_coast">Coast</string>
+  <string name="qlibrary_hills">Hills</string>
+  <string name="qlibrary_night">Night</string>
+  <string name="qlibrary_sunrise">Sunrise</string>
+  <string name="qlibrary_read_error">Your folders couldn’t be loaded. You can still open available notes.</string>
+  <string name="qlibrary_write_error">Your folder changes couldn’t be saved.</string>
+  <string name="qlibrary_retry">Try again</string>
+  <plurals name="qlibrary_trash_question">
+    <item quantity="one">Move %1$d note to trash? You can restore it later.</item>
+    <item quantity="other">Move %1$d notes to trash? You can restore them later.</item>
+  </plurals>
+  <plurals name="qlibrary_items">
+    <item quantity="one">%1$d item</item>
+    <item quantity="other">%1$d items</item>
+  </plurals>
+  <plurals name="qlibrary_selected">
+    <item quantity="one">%1$d note selected</item>
+    <item quantity="other">%1$d notes selected</item>
+  </plurals>
+  <plurals name="qlibrary_unreadable">
+    <item quantity="one">%1$d note couldn’t be read.</item>
+    <item quantity="other">%1$d notes couldn’t be read.</item>
+  </plurals>
+</resources>

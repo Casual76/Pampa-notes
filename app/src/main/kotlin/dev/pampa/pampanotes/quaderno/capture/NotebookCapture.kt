@@ -1,0 +1,54 @@
+package dev.pampa.pampanotes.quaderno.capture
+
+import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import dev.antigravity.fluidengine.audio.FluidMicrophone
+import java.io.File
+import kotlinx.coroutines.flow.StateFlow
+
+internal enum class MicPhase { IDLE, STARTING, RECORDING, PAUSED, STOPPING, STOPPED, FAILED }
+
+internal data class MicState(
+  val partId: String? = null,
+  val phase: MicPhase = MicPhase.IDLE,
+  val interrupted: Boolean = false,
+  val durationMs: Long = 0L,
+)
+
+internal val notebookRecorder = CaptureController()
+
+internal object NotebookCapture {
+  val state: StateFlow<MicState> = notebookRecorder.state
+
+  suspend fun start(context: Context, partId: String, target: File): Boolean {
+    val app = context.applicationContext
+    return notebookRecorder.start(
+      partId, target, app.filesDir,
+      permitted = { app.hasMicPermission() },
+      request = { session ->
+        check(app.canStartCapture())
+        NotebookCaptureService.request(app, session.token)
+      },
+      microphone = { FluidMicrophone(app, it) },
+    )
+  }
+
+  fun pause(partId: String) { notebookRecorder.session(partId)?.pause() }
+  fun resume(partId: String) { notebookRecorder.session(partId)?.resume() }
+  fun finish(partId: String) { notebookRecorder.session(partId)?.finish() }
+  fun release(partId: String) = notebookRecorder.release(partId)
+  fun elapsedMs(): Long = notebookRecorder.elapsedMs()
+}
+
+private fun Context.hasMicPermission() =
+  ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+internal fun Context.canStartCapture(): Boolean {
+  if (!hasMicPermission()) return false
+  val process = ActivityManager.RunningAppProcessInfo()
+  ActivityManager.getMyMemoryState(process)
+  return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+}

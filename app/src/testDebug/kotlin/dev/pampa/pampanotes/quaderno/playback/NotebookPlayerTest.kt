@@ -1,0 +1,631 @@
+package dev.pampa.pampanotes.quaderno.playback
+
+import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.Bookmark
+import dev.pampa.pampanotes.core.quaderno.model.InkPoints
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.Recording
+import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import java.io.FileDescriptor
+import java.io.FileInputStream
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NotebookPlayerTest {
+  @get:Rule val files = TemporaryFolder()
+  private val clock = TestCoroutineScheduler()
+  private val worker = StandardTestDispatcher(clock)
+  private val copies = TestCoroutineScheduler()
+  private val store by lazy { NotebookStore(files.newFolder()) }
+  private val cache by lazy { files.newFolder() }
+  private val tracks = mutableListOf<FakeTrack>()
+  private var startups = 0
+  private var shutdowns = 0
+  private val route = FakeRoute()
+  private val player by lazy {
+    NotebookPlayer(store, { cache }, { worker.also { startups++ } },
+      StandardTestDispatcher(copies), { FakeTrack().also(tracks::add) }, { shutdowns++ }, route)
+  }
+  private val state get() = player.state.value
+  private val note by lazy {
+    val sources = listOf("prima", "seconda", "altra").map { id ->
+      files.newFile(id).apply { writeText(id) }
+    }
+    val parts = sources.map { file ->
+      val asset = Asset(NotebookArchive.sha256(file), file.length(), "audio/mp4")
+      RecordingPart(file.name, asset, if (file.name == "altra") 0 else 1000)
+    }
+    val document = NotebookDocument(recordings = listOf(
+      Recording(parts = parts.take(2)), Recording(parts = parts.takeLast(1)),
+    ))
+    store.save(document, sources.associateBy(NotebookArchive::sha256)).also {
+      sources.forEach { source -> assertTrue(source.delete()) }
+    }
+  }
+
+  private fun drain() {
+    repeat(3) {
+      copies.runCurrent()
+      clock.runCurrent()
+    }
+  }
+
+  private fun beforeCopy() {
+    copies.runCurrent()
+    clock.runCurrent()
+    assertTrue(state.loading)
+    assertTrue(tracks.isEmpty())
+  }
+
+  @After fun close() {
+    player.close()
+    drain()
+    assertEquals(startups, shutdowns)
+    assertTrue(startups <= 1)
+    assertTrue(cache.listFiles()!!.isEmpty())
+    tracks.forEach { assertEquals(1, it.releases) }
+  }
+
+  @Test fun nonAvviaIlThreadSeLaNotaNonUsaIlLettore() {
+    player.setSpeed(2f)
+    player.pause()
+    player.stop()
+    player.toggle()
+    player.seek(10)
+    player.close()
+    player.play(note, "prima")
+    drain()
+    assertEquals(Playback(), state)
+    assertEquals(0, startups)
+  }
+
+  @Test fun changingSpeedKeepsSourceTimesForTextInkBookmarksAndFollowOverAnHour() {
+    val text = AudioAnchor("prima", 100)
+    val ink = AudioAnchor("prima", 1_800_000)
+    val mark = Bookmark(label = "", audio = AudioAnchor("prima", 3_599_900))
+    val page = NotePage("page", text = PageText("a", anchors = listOf(TextAnchor(0, 1, text))),
+      strokes = listOf(PenStroke("ink", width = 2f, audio = ink,
+        points = InkPoints.Builder(1).apply { add(10f, 10f, 0) }.build())))
+    val part = note.recordings.first().parts.first().copy(durationMs = 3_600_000)
+    val recording = Recording(parts = listOf(part), bookmarks = listOf(mark))
+    val document = note.copy(pages = listOf(page), recordings = listOf(recording))
+    val index = ListeningIndex(document)
+    fun jump(anchor: AudioAnchor) {
+      player.play(document, anchor.partId, anchor.startMs)
+      drain()
+    }
+    jump(index.hit("page", 0f, 0f, 0f, 0).single())
+    val track = tracks.single()
+    track.ready(part.durationMs)
+    track.sought()
+    assertEquals(1f, state.speed)
+    assertTrue(track.speedWrites.isEmpty())
+    player.setSpeed(2f)
+    drain()
+    assertEquals(2f, track.speed)
+    assertEquals(1, track.starts)
+    assertEquals(0, track.pauses)
+    assertEquals(text, index.at(state.partId!!, state.positionMs)?.anchor)
+    track.positionMs = 1_800_075
+    clock.advanceTimeBy(500)
+    assertEquals(1_800_075L, state.positionMs)
+    assertEquals(ink, index.at(state.partId!!, state.positionMs)?.anchor)
+    player.setSpeed(0.75f)
+    drain()
+    assertEquals(1_800_075L, state.positionMs)
+    assertEquals(3_600_000L, state.durationMs)
+    jump(index.hit("page", 10f, 10f, 0f).single())
+    track.sought()
+    jump(recording.bookmarks.single().audio)
+    track.sought()
+    assertEquals(listOf(100L, 1_800_000L, 3_599_900L), track.seeks)
+    assertEquals(3_599_900L, state.positionMs)
+    assertEquals(0.75f, track.speed)
+  }
+
+  @Test fun onlyTheLastChoiceReachesTheDecoderAfterPreparationSerialSeeksAndPause() {
+    player.play(note, "prima", 200)
+    player.setSpeed(1.25f)
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.setSpeed(2f)
+    player.seek(600)
+    drain()
+    track.sought()
+    assertTrue(track.speedWrites.isEmpty())
+    player.pause()
+    player.setSpeed(0.75f)
+    drain()
+    track.sought()
+    assertEquals(Playback("prima", 600, 1000, speed = 0.75f), state)
+    assertEquals(0, track.starts)
+    assertTrue(track.speedWrites.isEmpty())
+    assertNull(route.lost)
+    player.toggle()
+    drain()
+    assertEquals(listOf(0.75f), track.speedWrites)
+    player.pause()
+    player.setSpeed(1f)
+    drain()
+    assertEquals(1, track.starts)
+    assertEquals(listOf(0.75f), track.speedWrites)
+    player.toggle()
+    drain()
+    assertEquals(1f, track.speed)
+    assertEquals(600L, state.positionMs)
+  }
+
+  @Test fun speedNeverResumesAfterAnInterruptionEvenIfSeekFinishesBeforeTheQueuedPause() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.seek(350)
+    player.setSpeed(2f)
+    drain()
+    val interrupted = requireNotNull(route.lost)
+    interrupted()
+    track.sought()
+    drain()
+    player.setSpeed(1.5f)
+    drain()
+    assertEquals(1, track.starts)
+    assertTrue(track.speedWrites.isEmpty())
+    assertEquals(Playback("prima", 350, 1000, speed = 1.5f), state)
+    player.toggle()
+    drain()
+    assertEquals(listOf(1.5f), track.speedWrites)
+    interrupted()
+    drain()
+    assertTrue(state.playing)
+    player.setSpeed(2f)
+    requireNotNull(route.lost).invoke()
+    drain()
+    assertFalse(state.playing)
+    assertEquals(listOf(1.5f), track.speedWrites)
+    assertNull(route.lost)
+  }
+
+  @Test fun aDecoderLosingItsRateDuringSeekIsCorrectedOnlyAfterTheConfirmedRestart() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.setSpeed(1.5f)
+    player.seek(350)
+    drain()
+    track.reportedSpeed = 1f
+    assertEquals(listOf(1.5f), track.speedWrites)
+    track.sought()
+    assertEquals(listOf(1.5f, 1.5f), track.speedWrites)
+    assertEquals(Playback("prima", 350, 1000, playing = true, speed = 1.5f), state)
+  }
+
+  @Test fun theChoiceSurvivesPartChangesAndReopeningInTheSamePlayer() {
+    player.play(note, "prima")
+    drain()
+    val first = tracks.single()
+    first.ready(1000)
+    player.setSpeed(1.25f)
+    drain()
+    first.listener.completed()
+    drain()
+    val second = tracks.last()
+    assertTrue(second.speedWrites.isEmpty())
+    second.ready(800)
+    assertEquals(Playback("seconda", 0, 800, playing = true, speed = 1.25f), state)
+    assertEquals(1.25f, second.speed)
+    second.listener.completed()
+    player.setSpeed(2f)
+    drain()
+    assertEquals(1, second.starts)
+    assertEquals(listOf(1.25f), second.speedWrites)
+    player.stop()
+    player.play(note, "altra")
+    drain()
+    tracks.last().ready(400)
+    assertEquals(2f, tracks.last().speed)
+  }
+
+  @Test fun refusedOrAdjustedSpeedReportsTheRealRateWithoutSeekingOrFailingPlayback() {
+    player.play(note, "prima", 450)
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    track.sought()
+    player.setSpeed(1.5f)
+    drain()
+    track.acceptSpeed = { throw IllegalArgumentException() }
+    track.canReadSpeed = false
+    player.setSpeed(2f)
+    drain()
+    assertEquals(Playback("prima", 450, 1000, playing = true, speed = 1.5f, speedUnavailable = true), state)
+    track.canReadSpeed = true
+    track.acceptSpeed = { 1.25f }
+    player.setSpeed(2f)
+    drain()
+    assertEquals(1.25f, state.speed)
+    assertTrue(state.speedUnavailable)
+    track.acceptSpeed = { it }
+    player.setSpeed(1f)
+    drain()
+    assertEquals(Playback("prima", 450, 1000, playing = true), state)
+    assertEquals(listOf(450L), track.seeks)
+    assertEquals(1, track.starts)
+    assertEquals(0, track.pauses)
+  }
+
+  @Test fun anUnverifiableSpeedChangeCannotSuppressAnExplicitReturnToNormal() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    track.canReadSpeed = false
+    player.setSpeed(2f)
+    drain()
+    assertEquals(listOf(2f), track.speedWrites)
+    assertTrue(state.speedUnavailable)
+    player.setSpeed(1f)
+    drain()
+    assertEquals(listOf(2f, 1f), track.speedWrites)
+    assertTrue(state.speedUnavailable)
+    track.canReadSpeed = true
+    player.setSpeed(1f)
+    drain()
+    assertEquals(1f, track.speed)
+    assertFalse(state.speedUnavailable)
+  }
+
+  @Test fun invalidSpeedsNeverReachTheDecoder() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    for (invalid in listOf(0f, -1f, 20f, Float.NaN, Float.POSITIVE_INFINITY)) player.setSpeed(invalid)
+    drain()
+    assertTrue(track.speedWrites.isEmpty())
+    assertEquals(Playback("prima", 0, 1000, playing = true), state)
+  }
+
+  @Test fun copiaSoloLaPartePrivataEAttendeUltimoSaltoEPausaPrimaDiSuonare() {
+    assertEquals(Playback(), state)
+    player.play(note, "prima", 200)
+    player.seek(1200)
+    player.pause()
+    beforeCopy()
+    drain()
+    val track = tracks.single()
+    assertEquals("prima", track.content)
+    assertTrue(cache.listFiles()!!.isEmpty())
+    track.ready(1500)
+    assertEquals(listOf(1200L), track.seeks)
+    assertEquals(0, track.starts)
+    track.sought()
+    assertEquals(Playback("prima", 1200, 1500), state)
+    player.toggle()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(1, track.starts)
+    assertEquals(1, track.seeks.size)
+  }
+
+  @Test fun serializzaISaltiEIgnoraCompletamentiSuperatiDuranteLaRicerca() {
+    player.play(note, "prima", 100)
+    drain()
+    val track = tracks.single()
+    track.ready(900)
+    player.seek(500)
+    player.seek(Long.MAX_VALUE)
+    player.seek(900)
+    drain()
+    assertEquals(listOf(100L), track.seeks)
+    track.listener.completed()
+    track.sought()
+    assertEquals(listOf(100L, 900L), track.seeks)
+    assertEquals(0, track.starts)
+    assertEquals(900L, state.positionMs)
+    track.sought()
+    assertEquals(1, track.starts)
+    player.seek(-8)
+    player.pause()
+    drain()
+    assertEquals(0L, track.seeks.last())
+    track.sought()
+    assertEquals(Playback("prima", 0, 900), state)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun dueRichiesteSullaStessaParteRiutilizzanoIlLettoreESaltanoUnaVoltaSola() {
+    player.play(note, "prima", 80)
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.play(note, "prima", 250)
+    player.seek(250)
+    drain()
+    track.sought()
+    track.sought()
+    assertEquals(listOf(80L, 250L), track.seeks)
+    assertEquals(1, track.starts)
+    assertEquals(1, tracks.size)
+    assertEquals(Playback("prima", 250, 1000, playing = true), state)
+    player.play(note, "prima", 550)
+    drain()
+    assertEquals(1, track.pauses)
+    track.sought()
+    assertEquals(2, track.starts)
+    assertEquals(Playback("prima", 550, 1000, playing = true), state)
+  }
+
+  @Test fun leggeIlTempoDellaParteAncheSenzaDurataEPausaFermaLAggiornamento() {
+    player.play(note, "altra", 300)
+    drain()
+    val track = tracks.single()
+    track.ready(-1)
+    assertEquals(listOf(300L), track.seeks)
+    track.sought()
+    track.positionMs = 410
+    clock.advanceTimeBy(500)
+    assertEquals(Playback("altra", 410, playing = true), state)
+    track.positionMs = 525
+    player.pause()
+    drain()
+    track.positionMs = 700
+    clock.advanceTimeBy(500)
+    assertEquals(Playback("altra", 525), state)
+    track.listener.completed()
+    assertFalse(state.playing)
+    player.toggle()
+    drain()
+    assertEquals(2, track.starts)
+  }
+
+  @Test fun continuaDaZeroSoloNellaStessaRegistrazioneERilasciaAllaFine() {
+    player.play(note, "prima")
+    drain()
+    val first = tracks.single()
+    first.ready(-1)
+    assertEquals(Playback("prima", 0, 1000, playing = true), state)
+    assertTrue(first.seeks.isEmpty())
+    first.listener.completed()
+    drain()
+    assertEquals(1, first.releases)
+    val second = tracks.last()
+    assertEquals("seconda", second.content)
+    second.ready(800)
+    assertEquals(Playback("seconda", 0, 800, playing = true), state)
+    second.listener.completed()
+    drain()
+    assertEquals(Playback("seconda", 800, 800), state)
+    assertEquals(1, second.releases)
+    assertEquals(2, tracks.size)
+  }
+
+  @Test fun cambiaSessioneDuranteLaCopiaEIgnoraAncheLeCallbackDellaStessaParteRiavviata() {
+    player.play(note, "prima")
+    beforeCopy()
+    player.play(note, "altra")
+    drain()
+    val stale = tracks.single()
+    assertEquals("altra", stale.content)
+    player.stop()
+    player.play(note, "altra")
+    drain()
+    val active = tracks.last()
+    active.ready(600)
+    stale.ready(1500)
+    stale.listener.sought()
+    stale.listener.completed()
+    stale.listener.failed()
+    drain()
+    assertEquals(0, stale.starts)
+    assertEquals(1, stale.releases)
+    assertEquals(Playback("altra", 0, 600, playing = true), state)
+    player.stop()
+    drain()
+    assertEquals(Playback(), state)
+    assertEquals(1, active.releases)
+  }
+
+  @Test fun chiudeAncheDuranteLaConsegnaDelDescrittoreEScartaNuoviComandi() {
+    player.play(note, "prima")
+    beforeCopy()
+    player.close()
+    copies.runCurrent()
+    player.play(note, "altra")
+    drain()
+    assertEquals(Playback(), state)
+    assertTrue(tracks.isEmpty())
+  }
+
+  @Test fun parteAssenteArchivioAssenteODimensioneErrataNonArrivanoAlLettore() {
+    player.play(note, "inesistente")
+    drain()
+    assertTrue(state.failed)
+    player.play(note.copy(info = note.info.copy(id = "assente")), "prima")
+    drain()
+    assertTrue(state.failed)
+    val first = note.recordings.first().parts.first()
+    val wrong = first.copy(asset = first.asset.copy(bytes = first.asset.bytes - 1))
+    player.play(note.copy(recordings = listOf(Recording(parts = listOf(wrong)))), "prima")
+    drain()
+    assertEquals("prima", state.partId)
+    assertTrue(state.failed)
+    assertFalse(state.loading)
+    assertFalse(state.playing)
+    assertTrue(tracks.isEmpty())
+  }
+
+  @Test fun unErroreNonPassaAllaParteSuccessivaEPuoRiprovare() {
+    player.play(note, "prima")
+    drain()
+    val first = tracks.single()
+    first.listener.failed()
+    first.listener.completed()
+    drain()
+    assertTrue(state.failed)
+    assertEquals(1, first.releases)
+    player.play(note, "prima")
+    drain()
+    tracks.last().ready(1000)
+    assertEquals(Playback("prima", 0, 1000, playing = true), state)
+  }
+
+  @Test fun adottaLaDurataEffettivaQuandoDiventaDisponibileDopoLaPreparazione() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(-1)
+    assertEquals(1000L, state.durationMs)
+    track.durationMs = 1800
+    track.positionMs = 1210
+    clock.advanceTimeBy(500)
+    assertEquals(Playback("prima", 1210, 1800, playing = true), state)
+    player.seek(5000)
+    drain()
+    assertEquals(listOf(1800L), track.seeks)
+  }
+
+  @Test fun chiudeConUnSaltoInCorsoENonRiparteAllaConferma() {
+    player.play(note, "prima", 400)
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.close()
+    drain()
+    track.sought()
+    track.listener.completed()
+    player.toggle()
+    drain()
+    assertEquals(0, track.starts)
+    assertEquals(Playback(), state)
+  }
+
+  @Test fun erroreSincronoDelDecoderRilasciaIlLettoreSenzaBloccareIlComandoSuccessivo() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.failStart = true
+    track.ready(1000)
+    assertTrue(state.failed)
+    assertEquals(1, track.releases)
+    player.toggle()
+    drain()
+    tracks.last().ready(1000)
+    assertTrue(state.playing)
+  }
+
+  private class FakeRoute : ListeningRoute {
+    var permitted = true
+    var lost: (() -> Unit)? = null
+    override fun acquire(onLoss: () -> Unit): Boolean {
+      if (permitted) lost = onLoss
+      return permitted
+    }
+    override fun release() { lost = null }
+  }
+
+  @Test fun losingHeadphonesDuringPreparationNeverAutoplaysThroughTheSpeaker() {
+    player.play(note, "prima")
+    beforeCopy()
+    requireNotNull(route.lost).invoke()
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    assertFalse(state.playing)
+    assertEquals(0, track.starts)
+    player.toggle()
+    drain()
+    assertTrue(state.playing)
+    requireNotNull(route.lost).invoke()
+    drain()
+    assertFalse(state.playing)
+    assertEquals(1, track.pauses)
+    assertNull(route.lost)
+  }
+
+  @Test fun deniedFocusNeverStartsPlaybackAndOldInterruptionsCannotPauseANewRecording() {
+    route.permitted = false
+    player.play(note, "prima")
+    drain()
+    assertTrue(state.failed)
+    assertTrue(tracks.isEmpty())
+    route.permitted = true
+    player.play(note, "prima")
+    drain()
+    val first = requireNotNull(route.lost)
+    player.play(note, "altra")
+    drain()
+    tracks.last().ready(1000)
+    first()
+    drain()
+    assertTrue(state.playing)
+    player.stop()
+    drain()
+    assertNull(route.lost)
+  }
+
+  private class FakeTrack : LocalTrack {
+    lateinit var listener: LocalTrack.Listener
+    lateinit var content: String
+    override var positionMs = 0L
+    override var durationMs = -1L
+    var failStart = false
+    var starts = 0
+    var pauses = 0
+    var releases = 0
+    val seeks = mutableListOf<Long>()
+    val speedWrites = mutableListOf<Float>()
+    var acceptSpeed: (Float) -> Float = { it }
+    var reportedSpeed = 1f
+    var canReadSpeed = true
+    override var speed: Float
+      get() {
+        check(canReadSpeed)
+        return reportedSpeed
+      }
+      set(value) {
+        assertTrue("A positive speed can start a paused MediaPlayer", starts > pauses && releases == 0)
+        speedWrites += value
+        reportedSpeed = acceptSpeed(value)
+      }
+
+    override fun prepare(fd: FileDescriptor, listener: LocalTrack.Listener) {
+      this.listener = listener
+      content = FileInputStream(fd).use { it.readBytes().decodeToString() }
+    }
+
+    fun ready(duration: Long) {
+      durationMs = duration
+      listener.prepared()
+    }
+    fun sought() {
+      positionMs = seeks.last()
+      listener.sought()
+    }
+
+    override fun seek(positionMs: Long) { seeks += positionMs }
+    override fun start() {
+      check(!failStart)
+      starts++
+    }
+    override fun pause() { pauses++ }
+    override fun close() { releases++ }
+  }
+}

@@ -1,0 +1,309 @@
+package dev.pampa.pampanotes.quaderno.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.annotation.WorkerThread
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.IntSize
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageSource
+import dev.antigravity.fluidengine.viewer.FluidViewerException
+import dev.antigravity.fluidengine.viewer.FluidViewerFailure
+import dev.antigravity.fluidengine.viewer.pdf.FluidPdfDocument
+import dev.antigravity.fluidengine.viewer.pdf.FluidPdfIsolation
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PageImage
+import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
+import dev.pampa.pampanotes.core.quaderno.output.RasterPdf
+import dev.pampa.pampanotes.core.quaderno.storage.ImageProjection
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.File
+import java.io.OutputStream
+import java.nio.file.Files
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class NotebookMedia internal constructor(
+  context: Context,
+  private val store: NotebookStore,
+  private val openPdf: suspend (Context, File) -> NotebookPdf,
+) : ImageProjection {
+  constructor(context: Context, store: NotebookStore) : this(context, store, ::openIsolatedPdf)
+
+  private val app = context.applicationContext ?: context
+
+  suspend fun imageNote(source: File, title: String, folderId: String): NotebookDocument {
+    val page = NotePage()
+    val image = placeImage(source, page, SheetPoint(page.width / 2.0, page.height / 2.0))
+    return NotebookDocument(
+      info = NoteInfo(title = title, folderId = folderId),
+      pages = listOf(page.copy(images = listOf(image))),
+    ).also { it.validate() }
+  }
+
+  suspend fun placeImage(source: File, page: NotePage, center: SheetPoint): PageImage = withContext(Dispatchers.IO) {
+    require(page.width in 1f..100_000f && page.height in 1f..10_000_000f) { "Misure del foglio non valide" }
+    val image = NotebookImages.inspect(source)
+    val availableHeight = minOf(page.height, page.width * 1.5f, 100_000f)
+    val scale = 0.8f * minOf(page.width / image.width, availableHeight / image.height)
+    val width = image.width * scale
+    val height = image.height * scale
+    require(width >= 0.01f && height >= 0.01f) { "Immagine troppo sottile per questo foglio" }
+    PageImage(
+      asset = source.asset(image.mime),
+      left = (center.x - width / 2).coerceIn(0.0, (page.width - width).toDouble()).toFloat(),
+      top = (center.y - height / 2).coerceIn(0.0, (page.height - height).toDouble()).toFloat(),
+      width = width,
+      height = height,
+    )
+  }
+
+  suspend fun pdfNote(source: File, title: String, folderId: String): NotebookDocument = withContext(Dispatchers.IO) {
+    withPdf(source) { pdf ->
+      val asset = source.asset(PDF)
+      val pages = List(pdf.count) { index ->
+        currentCoroutineContext().ensureActive()
+        val size = pdf.checkedSize(index)
+        NotePage(width = size.width.toFloat(), height = size.height.toFloat(), pdf = PdfBackground(asset, index))
+      }
+      NotebookDocument(
+        info = NoteInfo(title = title, folderId = folderId),
+        pages = pages,
+        paginated = true,
+      ).also { it.validate() }
+    }
+  }
+
+  suspend fun bitmap(noteId: String, asset: Asset, maxEdge: Int, pdfIndex: Int? = null): Bitmap =
+    withContext(Dispatchers.IO) {
+      if (pdfIndex != null) return@withContext pdfPages().use { it.render(noteId, asset, pdfIndex, maxEdge) {} }
+      require(maxEdge > 0) { "Dimensione di resa non valida" }
+      require(asset.mime.startsWith("image/") && asset.bytes in 1..NotebookImages.MAX_BYTES) { "Immagine non valida" }
+      mediaLock.withLock {
+        val temp = File(app.cacheDir, "quaderno-media.tmp")
+        Files.deleteIfExists(temp.toPath())
+        try {
+          temp.outputStream().use { store.copyAsset(noteId, asset, it) }
+          currentCoroutineContext().ensureActive()
+          NotebookImages.bitmap(temp, asset.mime, minOf(maxEdge, MAX_EDGE))
+        } finally {
+          Files.deleteIfExists(temp.toPath())
+        }
+      }
+    }
+
+  internal fun pdfPages(): PdfPages = object : PdfPages {
+    private var current: PdfCopy? = null
+    private var closed = false
+
+    override suspend fun render(
+      noteId: String, asset: Asset, index: Int, maxEdge: Int, onRead: (Long) -> Unit,
+    ): Bitmap {
+      var result: Bitmap? = null
+      try {
+        return withContext(Dispatchers.IO) {
+          check(!closed) { "Sessione PDF chiusa" }
+          require(maxEdge > 0) { "Dimensione di resa non valida" }
+          require(asset.mime == PDF && asset.bytes in 1..MAX_PDF_BYTES && index in 0 until NotebookDocument.MAX_PAGES) {
+            "Pagina PDF non valida"
+          }
+          val previous = current
+          if (previous?.noteId != noteId || previous.asset != asset) {
+            release()
+            onRead(asset.bytes)
+          }
+          mediaLock.withLock {
+            currentCoroutineContext().ensureActive()
+            val pdf = current?.document ?: openCopy(noteId, asset)
+            val target = pdf.checkedSize(index).fit(minOf(maxEdge, MAX_EDGE))
+            val rendered = pdf.render(index, target).asAndroidBitmap()
+            rendered.checkSize(target)
+            currentCoroutineContext().ensureActive()
+            checkNotNull(rendered.copy(Bitmap.Config.ARGB_8888, true)) {
+              "Impossibile copiare la pagina PDF"
+            }.also { result = it }
+          }
+        }
+      } catch (failure: Throwable) {
+        // Cancellation can also arrive on dispatch back to the caller.
+        result?.recycle()
+        try {
+          release()
+        } catch (closing: Throwable) {
+          failure.addSuppressed(closing)
+        }
+        throw failure
+      }
+    }
+
+    private suspend fun openCopy(noteId: String, asset: Asset): NotebookPdf {
+      val copy = PdfCopy(noteId, asset, File.createTempFile("qn-pages-", ".pdf", app.cacheDir))
+      current = copy
+      copy.file.outputStream().use { store.copyAsset(noteId, asset, it) }
+      currentCoroutineContext().ensureActive()
+      val pdf = openDocument(copy.file)
+      copy.document = pdf
+      pdf.checkDocument()
+      return pdf
+    }
+
+    private fun release() {
+      val copy = current ?: return
+      current = null
+      try {
+        copy.document?.close()
+      } finally {
+        Files.deleteIfExists(copy.file.toPath())
+      }
+    }
+
+    override fun close() {
+      closed = true
+      release()
+    }
+  }
+
+  private class PdfCopy(val noteId: String, val asset: Asset, val file: File) {
+    var document: NotebookPdf? = null
+  }
+
+  @WorkerThread
+  override fun writePng(image: PageImage, source: File, output: OutputStream) {
+    check(Looper.myLooper() != Looper.getMainLooper()) { "Esportare il quaderno fuori dal thread principale" }
+    NotebookImages.writePng(image, source, output)
+  }
+
+  internal suspend fun croppedBitmap(noteId: String, image: PageImage, fullResolution: Boolean = false): Bitmap =
+    withContext(Dispatchers.IO) {
+    require(image.asset.bytes in 1..NotebookImages.MAX_BYTES)
+    mediaLock.withLock {
+      val temp = File.createTempFile("qn-crop-", ".image", app.cacheDir)
+      try {
+        temp.outputStream().use { store.copyAsset(noteId, image.asset, it) }
+        currentCoroutineContext().ensureActive()
+        val crop = NotebookImages.cleanCrop(image, temp)
+        if (fullResolution) return@withLock crop
+        val size = IntSize(crop.width, crop.height).fit(minOf(MAX_EDGE, maxOf(crop.width, crop.height)))
+        if (size.width == crop.width && size.height == crop.height) crop else {
+          try {
+            Bitmap.createScaledBitmap(crop, size.width, size.height, true)
+          } finally {
+            crop.recycle()
+          }
+        }
+      } finally {
+        temp.delete()
+      }
+    }
+  }
+
+  internal suspend fun writeBackgrounds(source: File, indices: List<Int>, writer: RasterPdf) =
+    withContext(Dispatchers.IO) {
+      require(indices.size in 1..RasterPdf.MAX_PAGES && indices.distinct().size == indices.size)
+      val task = currentCoroutineContext()
+      mediaLock.withLock {
+        withPdf(source) { pdf ->
+          for (index in indices) {
+            task.ensureActive()
+            val size = pdf.checkedSize(index)
+            val target = size.fit(MAX_EDGE)
+            val bitmap = pdf.render(index, target).asAndroidBitmap()
+            bitmap.checkSize(target)
+            require(bitmap.width * bitmap.height >= minOf(384_000, target.width * target.height)) {
+              "Resa del fondale insufficiente"
+            }
+            writer.page(size.width, size.height, bitmap.width, bitmap.height) { row, pixels ->
+              if (row % 64 == 0) task.ensureActive()
+              bitmap.getPixels(pixels, 0, pixels.size, 0, row, pixels.size, 1)
+            }
+          }
+        }
+      }
+    }
+
+  private fun Bitmap.checkSize(target: IntSize) {
+    // Fluid may reduce the requested resolution to fit its current memory budget.
+    require(width in 1..target.width && height in 1..target.height) { "Resa PDF fuori misura" }
+    val error = kotlin.math.abs(width.toLong() * target.height - height.toLong() * target.width)
+    require(error <= target.width + target.height) { "Proporzioni della resa PDF non valide" }
+  }
+
+  private suspend fun <T> withPdf(source: File, block: suspend (NotebookPdf) -> T): T =
+    openDocument(source).use { pdf ->
+      pdf.checkDocument()
+      block(pdf)
+    }
+
+  private suspend fun openDocument(source: File): NotebookPdf {
+    require(source.isFile && source.length() in 5..MAX_PDF_BYTES) { "Dimensioni del PDF non valide" }
+    val signature = ByteArray(5)
+    DataInputStream(source.inputStream()).use { it.readFully(signature) }
+    require(signature.contentEquals("%PDF-".toByteArray())) { "Il file non è un PDF" }
+    return try {
+      openPdf(app, source)
+    } catch (failure: FluidViewerException) {
+      // On R36 an unsupported bind without a codec cause precedes any document read.
+      if (failure.failure != FluidViewerFailure.Unsupported || failure.cause != null || failure.notice != null) {
+        throw failure
+      }
+      currentCoroutineContext().ensureActive()
+      openPdf(app, source)
+    }
+  }
+
+  private fun NotebookPdf.checkDocument() {
+    require(!locked) { "PDF protetto da password" }
+    require(count in 1..NotebookDocument.MAX_PAGES) { "Numero di pagine PDF non valido" }
+  }
+
+  private suspend fun NotebookPdf.checkedSize(index: Int): IntSize {
+    require(index in 0 until count) { "Indice PDF fuori intervallo" }
+    val size = this.size(index)
+    require(size.width in 1..100_000 && size.height in 1..10_000_000) { "Misure della pagina PDF non valide" }
+    return size
+  }
+
+  private fun File.asset(mime: String) = Asset(NotebookArchive.sha256(this), length(), mime)
+
+  private companion object {
+    const val PDF = "application/pdf"
+    const val MAX_PDF_BYTES = 512L * 1024 * 1024
+    const val MAX_EDGE = 2048
+    val mediaLock = Mutex()
+  }
+}
+
+internal fun IntSize.fit(edge: Int): IntSize {
+  val factor = edge.toDouble() / maxOf(width, height)
+  return IntSize((width * factor).roundToInt().coerceAtLeast(1), (height * factor).roundToInt().coerceAtLeast(1))
+}
+
+/** Use serially for one delivery. The caller owns each returned bitmap. */
+internal interface PdfPages : Closeable {
+  /** Charges [onRead] before copying a new note/asset pair, once even if the isolated service needs a second start. */
+  suspend fun render(noteId: String, asset: Asset, index: Int, maxEdge: Int, onRead: (Long) -> Unit): Bitmap
+}
+
+internal interface NotebookPdf : FluidPageSource, Closeable {
+  val locked: Boolean
+}
+
+private suspend fun openIsolatedPdf(context: Context, source: File): NotebookPdf {
+  check(FluidPdfIsolation.enabled) { "Lettore PDF isolato non disponibile" }
+  val document = FluidPdfDocument.open(context, source)
+  return object : NotebookPdf, FluidPageSource by document, Closeable by document {
+    override val locked get() = document.locked
+  }
+}

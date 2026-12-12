@@ -50,6 +50,9 @@ if (!hasReleaseKey && keyStorePath != null) {
 android {
   namespace 'dev.pampa.pampanotes'
   compileSdk 36
+  if (providers.gradleProperty('quadernoInstrumented').getOrElse('false').toBoolean()) {
+    testBuildType 'quaderno'
+  }
 
   defaultConfig {
     applicationId 'dev.pampa.pampanotes'
@@ -87,6 +90,12 @@ android {
       // Un suffisso, cosi' una build di lavoro convive sul telefono con quella dello store.
       applicationIdSuffix '.debug'
       versionNameSuffix '-debug'
+    }
+    quaderno {
+      initWith debug
+      applicationIdSuffix '.quaderno'
+      versionNameSuffix '-quaderno'
+      matchingFallbacks = ['debug']
     }
     release {
       minifyEnabled true
@@ -168,6 +177,10 @@ dependencies {
   implementation project(':engine-viewer-office')
   implementation project(':engine-viewer-data')
   implementation project(':engine-ink')
+  implementation libs.androidx.exifinterface
+  implementation libs.androidx.ink.brush
+  implementation libs.androidx.ink.strokes
+  implementation libs.androidx.ink.rendering
   implementation project(':engine-scan')
   implementation project(':engine-account')
   implementation project(':engine-account-ui')

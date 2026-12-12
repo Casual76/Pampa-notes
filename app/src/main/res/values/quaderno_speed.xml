@@ -1,0 +1,4 @@
+<resources>
+  <string name="qn_listen_speed">Velocità di riproduzione, %1$s</string>
+  <string name="qn_listen_speed_unavailable">Velocità non disponibile. In uso %1$s.</string>
+</resources>

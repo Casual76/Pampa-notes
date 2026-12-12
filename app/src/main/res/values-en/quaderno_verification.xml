@@ -1,0 +1,12 @@
+<resources>
+  <string name="qn_speed_unconfirmed">The player could not verify the actual speed.</string>
+  <string name="qn_conversion_without_source">Check the appearance and layout. The original Samsung file is unavailable in this copy.</string>
+  <string name="qn_import_already_saved">The copies are already being published. Reopen the library to check their status before importing again.</string>
+  <string name="qn_import_route_changed">The transcription destination changed. Check the new setting before confirming.</string>
+  <string name="qn_import_voice_count">Selected recordings %1$d · %2$s</string>
+  <string name="qn_import_voice_pc">Paired computer</string>
+  <string name="qn_import_voice_local">On this device</string>
+  <string name="qn_import_voice_charging">On this device while charging</string>
+  <string name="qn_import_voice_both">Paired computer. If unavailable, first on this device and then on the computer.</string>
+  <string name="qn_import_voice_dual_charging">Paired computer. If unavailable, first on this device while charging and then on the computer.</string>
+</resources>

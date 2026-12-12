@@ -1,0 +1,7 @@
+<resources>
+  <string name="qn_listen_links">Listening points on the page</string>
+  <string name="qn_listen_location">Page %1$d · %2$s</string>
+  <string name="qn_listen_stroke">Stroke %1$d</string>
+  <string name="qn_listen_text">Typed text</string>
+  <string name="qn_listen_points">Show listening points</string>
+</resources>

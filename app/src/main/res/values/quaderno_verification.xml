@@ -1,0 +1,12 @@
+<resources>
+  <string name="qn_speed_unconfirmed">Il lettore non conferma la velocità effettiva.</string>
+  <string name="qn_conversion_without_source">Aspetto e impaginazione da verificare. L’originale Samsung non è disponibile in questa copia.</string>
+  <string name="qn_import_already_saved">La pubblicazione delle copie è già iniziata. Riapri la biblioteca per verificarne lo stato prima di ripetere l’importazione.</string>
+  <string name="qn_import_route_changed">È cambiata la destinazione delle trascrizioni. Controlla la nuova impostazione prima di confermare.</string>
+  <string name="qn_import_voice_count">Registrazioni selezionate %1$d · %2$s</string>
+  <string name="qn_import_voice_pc">Computer associato</string>
+  <string name="qn_import_voice_local">Su questo dispositivo</string>
+  <string name="qn_import_voice_charging">Su questo dispositivo solo in carica</string>
+  <string name="qn_import_voice_both">Computer associato. Se assente, prima sul dispositivo e poi sul computer.</string>
+  <string name="qn_import_voice_dual_charging">Computer associato. Se assente, prima sul dispositivo in carica e poi sul computer.</string>
+</resources>

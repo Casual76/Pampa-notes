@@ -1,0 +1,5 @@
+<resources>
+  <string name="qn_print">Print</string>
+  <string name="qn_print_failed">Could not open the print preview. Check that printing is available and try again.</string>
+  <string name="qn_print_incomplete">Some items in this note still need review. The print preview will only include reconstructed content.</string>
+</resources>

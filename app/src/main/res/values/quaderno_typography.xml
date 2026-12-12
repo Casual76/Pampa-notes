@@ -1,0 +1,24 @@
+<resources>
+  <string name="qtype_styles">Stili del testo</string>
+  <string name="qtype_title">Titolo</string>
+  <string name="qtype_subtitle">Sottotitolo</string>
+  <string name="qtype_body">Corpo</string>
+  <string name="qtype_size">Dimensione del carattere</string>
+  <string name="qtype_size_value">Dimensione del carattere, %1$s</string>
+  <string name="qtype_size_range">Inserisci un valore da 8 a 144</string>
+  <string name="qtype_superscript">Apice</string>
+  <string name="qtype_subscript">Pedice</string>
+  <string name="qtype_paragraph">Paragrafo</string>
+  <string name="qtype_start">Allinea a inizio riga</string>
+  <string name="qtype_center">Centra</string>
+  <string name="qtype_end">Allinea a fine riga</string>
+  <string name="qtype_indent">Rientro</string>
+  <string name="qtype_increase">Aumenta rientro</string>
+  <string name="qtype_decrease">Riduci rientro</string>
+  <string name="qtype_plain">Nessun elenco</string>
+  <string name="qtype_bullets">Elenco puntato</string>
+  <string name="qtype_numbers">Elenco numerato</string>
+  <string name="qtype_checklist">Elenco da spuntare</string>
+  <string name="qtype_checked">Spuntato</string>
+  <string name="qtype_mixed">Valori diversi</string>
+</resources>

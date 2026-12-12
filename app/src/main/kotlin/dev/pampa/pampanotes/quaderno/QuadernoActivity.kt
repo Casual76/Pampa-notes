@@ -1,0 +1,287 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.booleanResource
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
+import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
+import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
+import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
+import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
+import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
+import dev.pampa.pampanotes.ui.theme.PampaTheme
+
+class QuadernoActivity : ComponentActivity() {
+  private val model: QuadernoViewModel by viewModels()
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    setContent {
+      QuadernoApp(model)
+      PrintFromActivity(model)
+    }
+  }
+}
+
+@Composable
+internal fun QuadernoApp(model: QuadernoViewModel) {
+  val english = booleanResource(R.bool.fluid_labels_english)
+  PampaTheme(EngineSettings()) {
+    val host = rememberFluidGlassModalHostState()
+    val backdrop = rememberGlassBackdrop()
+    CompositionLocalProvider(
+      LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
+      LocalFluidLabels provides if (english) FluidLabels.english() else FluidLabels(),
+      LocalFluidGlassModalHostState provides host,
+    ) {
+      Box(Modifier.fillMaxSize()) {
+        val review by model.aria.state.collectAsStateWithLifecycle()
+        Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) { NotebookPages(model, review != null) }
+        if (model.busy) {
+          val loading = stringResource(R.string.qn_working)
+          LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
+            .semantics { contentDescription = loading })
+        }
+        NotebookDialogs(model)
+        review?.let {
+          NotebookAriaPanel(it, model.aria::select, model.aria::search, model::openAriaResult,
+            model.aria::toggleImage, model.aria::dismiss)
+        }
+        FluidGlassModalHost(state = host, backdrop = backdrop)
+      }
+    }
+  }
+}
+
+@Composable
+private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
+  val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
+  val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
+  val context = LocalContext.current
+  val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+  var allowed by rememberSaveable { mutableStateOf(false) }
+  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+    if (result[Manifest.permission.RECORD_AUDIO] == true) allowed = true
+    else model.permissionResult(false)
+  }
+  LaunchedEffect(lifecycle, allowed) {
+    if (allowed && lifecycle == Lifecycle.State.RESUMED) {
+      allowed = false
+      model.permissionResult(true)
+    }
+  }
+  val active = model.session
+  val id = active?.noteId
+  val stack = if (id == null) listOf("library") else listOf("library", "editor:$id")
+  FluidPageHost(stack = stack, onBack = model::close, modifier = Modifier.fillMaxSize(),
+    backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled) { key ->
+    if (key == "library") {
+      val catalog = model.catalog
+      val index = remember(catalog) { catalog.notes.associateBy { it.id } }
+      NotebookLibrary(
+        catalog = catalog,
+        onNew = model::create, onOpen = model::open, onCover = model::cover, onExport = model::startExport,
+        onNewPaged = model::createPaged, onManage = model::manage, search = model::search,
+        onAria = model::ariaFromLibrary,
+        onImport = { folder ->
+          model.importFolder = folder
+          select.launch(arrayOf("*/*"))
+        },
+        preview = { noteId -> index[noteId]?.let { NoteThumbnail(it, model.store, model.media) } },
+      )
+    } else {
+      (active ?: model.closing)?.let { session ->
+        NotebookEditor(
+          session = session,
+          media = model.media,
+          player = model.player,
+          onRecord = {
+            model.requestRecordingPermission()
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+              allowed = true
+            } else {
+              val requested = if (Build.VERSION.SDK_INT >= 33)
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+              else arrayOf(Manifest.permission.RECORD_AUDIO)
+              permission.launch(requested)
+            }
+          },
+          onRecover = model::recoverRecording,
+          onKeepLocal = model::keepLocalCopy,
+          onBack = model::close,
+          onPaper = model::paper,
+          onImage = { center ->
+            model.expectImage(center)
+            image.launch(arrayOf("image/*"))
+          },
+          onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
+          onPrint = model::preparePrint,
+          onAria = model::ariaFromPage,
+          ariaVisible = ariaVisible,
+          onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
+        )
+      }
+    }
+  }
+  BackHandler(model.busy) {}
+}
+
+@Composable
+internal fun conversionMessage(notice: ConversionNotice, hasSource: Boolean): String {
+  val lines = mutableListOf(stringResource(if (hasSource) R.string.qn_uncertain else R.string.qn_conversion_without_source))
+  if (notice.missingImages > 0 || notice.skippedObjects > 0) {
+    lines += stringResource(R.string.qn_skipped, notice.missingImages, notice.skippedObjects)
+  }
+  if (notice.uncertainTiming) lines += stringResource(R.string.qn_times_unconfirmed)
+  return lines.joinToString("\n\n")
+}
+
+@Composable
+private fun NotebookDialogs(model: QuadernoViewModel) {
+  val createPn = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PN.mime), model::write)
+  val createPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PDF.mime), model::write)
+  val createWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.WORD.mime), model::write)
+  val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::write)
+  val message = model.message
+  val group = model.batch
+  val progress = model.importProgress
+  val route = model.transcriptionRoute
+  val importing = model.preview
+  val pending = model.savingIds
+  val cancel = stringResource(R.string.qn_cancel)
+  when {
+    message != null -> FluidAlert(
+      onDismissRequest = model::dismissMessage,
+      title = if (model.retryDelivery == null) message else stringResource(R.string.qn_save_as),
+      message = message.takeIf { model.retryDelivery != null },
+      actions = buildList {
+        if (model.retryDelivery != null) {
+          add(FluidAlertAction(stringResource(R.string.qn_retry_files), model::tryDeliveryAgain))
+        }
+        add(FluidAlertAction(if (model.retryDelivery == null) stringResource(R.string.qn_ok) else cancel, model::dismissMessage))
+      },
+    )
+    progress != null -> FluidAlert(
+      onDismissRequest = model::stopPreparing,
+      title = stringResource(R.string.qn_batch_check),
+      message = stringResource(R.string.qn_batch_progress, progress.first, progress.second),
+      actions = listOf(FluidAlertAction(cancel, model::stopPreparing)),
+    )
+    group != null && !model.busy ->
+      BatchReviewPanel(group, route != null, model::cancelBatch, { model.confirmBatch(it, route) }, route)
+    importing != null && !model.busy -> {
+      val warnings = importing.legacyWarnings
+      val details = if (importing.samsung) conversionMessage(requireNotNull(importing.documents.single().info.conversion),
+        hasSource = importing.documents.single().originals.any { it.mime == "application/sdocx" }) else {
+        val lines = mutableListOf(stringResource(R.string.qn_legacy_count, importing.documents.size),
+          stringResource(R.string.qn_legacy_warning))
+        if (LegacyWarning.SECTION_UNKNOWN in warnings) lines += stringResource(R.string.qn_legacy_unknown)
+        if (LegacyWarning.SOURCES_MISSING in warnings) lines += stringResource(R.string.qn_legacy_sources)
+        if (LegacyWarning.AUDIO_DURATION_UNKNOWN in warnings || LegacyWarning.TIMINGS_PRIVATE_ONLY in warnings) {
+          lines += stringResource(R.string.qn_legacy_audio)
+        }
+        lines.joinToString("\n\n")
+      }
+      val title = stringResource(if (importing.samsung) R.string.qn_import_samsung else R.string.qn_import_legacy)
+      val count = importing.documents.sumOf { note ->
+        note.recordings.count { it.parts.isNotEmpty() }
+      }
+      if (route != null && count > 0) FluidGlassSheet(visible = true, onDismissRequest = model::cancelImport, paneTitle = title) {
+        var consent by remember(importing, route) { mutableStateOf(false) }
+        FluidSheetScaffold(title = title, message = details) {
+          TranscriptionDestination(count, route)
+          FluidToggleRow(title = stringResource(R.string.qn_batch_transcribe), checked = consent,
+            onCheckedChange = { consent = it })
+          FluidButton(stringResource(R.string.qn_copy), { model.confirmImport(consent, route) }, fillWidth = true)
+          FluidButton(cancel, model::cancelImport, style = FluidButtonStyle.Plain, fillWidth = true)
+        }
+      } else FluidAlert(
+        onDismissRequest = model::cancelImport,
+        title = title,
+        message = details,
+        actions = listOf(
+          FluidAlertAction(cancel, model::cancelImport),
+          FluidAlertAction(stringResource(R.string.qn_copy), { model.confirmImport() }, FluidAlertAction.Emphasis.Preferred),
+        ),
+      )
+    }
+    pending != null -> {
+      val multiple = pending.size > 1
+      val dismiss = { model.savingIds = null }
+      var format by rememberSaveable(pending) { mutableStateOf<NotebookFormat?>(null) }
+      var order by rememberSaveable(pending) { mutableStateOf(false) }
+      val selected = format
+      val uncertain = model.catalog.notes.any { it.id in pending && it.conversion != null }
+      fun save(type: NotebookFormat, separate: Boolean) {
+        val name = model.prepareExport(type, separate)
+        if (separate) folder.launch(null)
+        else when (type) {
+          NotebookFormat.PN -> createPn.launch(name)
+          NotebookFormat.PDF -> createPdf.launch(name)
+          NotebookFormat.WORD -> createWord.launch(name)
+        }
+      }
+      if (selected == null) {
+        FluidAlert(
+          onDismissRequest = dismiss, title = stringResource(R.string.qn_save_as),
+          message = if (uncertain) stringResource(R.string.qn_delivery_incomplete) else null,
+          actions = NotebookFormat.entries.map { type ->
+            FluidAlertAction(stringResource(type.label), { format = type })
+          } + FluidAlertAction(cancel, dismiss),
+        )
+      } else if (order) {
+        DeliveryOrder(pending, model.catalog.notes, { order = false }) {
+          model.orderExport(it)
+          save(selected, false)
+        }
+      } else {
+        val previous = { format = null }
+        FluidAlert(
+          onDismissRequest = previous, title = stringResource(selected.label),
+          message = stringResource(selected.description),
+          actions = buildList {
+            add(FluidAlertAction(stringResource(if (multiple) R.string.qn_separate else R.string.qn_save_as), {
+              save(selected, multiple)
+            }, FluidAlertAction.Emphasis.Preferred))
+            if (multiple && selected != NotebookFormat.WORD) {
+              add(FluidAlertAction(stringResource(R.string.qn_join), { order = true }))
+            }
+            add(FluidAlertAction(cancel, previous))
+          },
+        )
+      }
+    }
+  }
+}

@@ -1,0 +1,133 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import android.view.inputmethod.EditorInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class NotebookInputDeviceTest {
+  private val runner = InstrumentationRegistry.getInstrumentation()
+  private val context = runner.targetContext
+  @get:Rule val folder = TemporaryFolder(context.cacheDir)
+
+  private fun onMain(block: () -> Unit) {
+    var failure: Throwable? = null
+    runner.runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+    failure?.let { throw it }
+  }
+
+  private fun view(page: NotePage, tools: NotebookTools) = NotebookSheet(context).apply {
+    bind(page, tools, dark = false, paginated = true)
+    measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    layout(0, 0, 1080, 780)
+  }
+
+  @Test fun hardwareKeysAndLastImeBatchReachOnlyTheEditedPage() = runBlocking {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    val store = NotebookStore(folder.newFolder())
+    val note = store.save(NotebookDocument(pages = listOf(NotePage(), NotePage(text = PageText("Altra"))), paginated = true))
+    val session = NotebookSession(note, store::save)
+    val tools = NotebookTools(selected = EditorTool.TEXT)
+    val typed = "abcdefghijklmnopqrstuvwxyz0123456789"
+    lateinit var sheet: NotebookSheet
+    onMain {
+      sheet = view(session.state.value.page, tools)
+      sheet.commitPage = { before, edit -> session.editFrom(before, edit) }
+    }
+    val keyboard = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    typed.chunked(4).forEach { group ->
+      val keys = requireNotNull(keyboard.getEvents(group.toCharArray()))
+      onMain {
+        keys.forEach { sheet.editor.dispatchKeyEvent(it) }
+        sheet.bind(session.state.value.page, tools, false, true)
+      }
+    }
+    onMain {
+      assertEquals(typed, sheet.editor.text.toString())
+      val input = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      input.beginBatchEdit()
+      input.commitText(" à", 1)
+      session.showPage(1)
+      sheet.bind(session.state.value.page, tools, false, true)
+      input.endBatchEdit()
+      assertEquals(0, sheet.editor.selectionEnd)
+      assertEquals("Altra", sheet.editor.text.toString())
+      input.closeConnection()
+    }
+    assertTrue(withTimeout(30_000) { session.flush() })
+    val saved = store.load(note.info.id)
+    assertEquals(listOf(typed + " à", "Altra"), saved.pages.map { it.text.value })
+    assertTrue(session.finishIfSaved(saved.revision))
+  }
+
+  @Test fun syntheticStylusReleaseMovesTheWheelAndContactOnlyErases() {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    onMain {
+      val sheet = view(NotePage(), NotebookTools())
+      val wheels = mutableListOf<Double>()
+      sheet.onWheel = { if (it != null) wheels.add(it.anchor.x) }
+      fun send(action: Int, x: Float, down: Boolean = false) {
+        val pen = MotionEvent.PointerProperties().apply {
+          id = 4
+          toolType = MotionEvent.TOOL_TYPE_STYLUS
+        }
+        val point = MotionEvent.PointerCoords().also {
+          it.x = x
+          it.y = 325f
+          it.pressure = .54f
+          it.setAxisValue(MotionEvent.AXIS_TILT, .3f)
+        }
+        val event = MotionEvent.obtain(100L, 114L, action, 1, arrayOf(pen), arrayOf(point), 0,
+          if (down) MotionEvent.BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+        try {
+          if (action == MotionEvent.ACTION_HOVER_MOVE) sheet.dispatchGenericMotionEvent(event)
+          else sheet.dispatchTouchEvent(event)
+        } finally { event.recycle() }
+      }
+      send(MotionEvent.ACTION_HOVER_MOVE, 380f)
+      repeat(30) { step ->
+        val x = if (step % 2 == 0) 330f else 740f
+        send(MotionEvent.ACTION_HOVER_MOVE, x, true)
+        assertEquals(step, wheels.size)
+        send(MotionEvent.ACTION_HOVER_MOVE, x)
+        assertEquals(x.toDouble(), wheels.last(), 0.01)
+        send(MotionEvent.ACTION_DOWN, x)
+        send(MotionEvent.ACTION_UP, x)
+        val normal = sheet.page.strokes.single()
+        sheet.restore(SheetPoint(540.0, 390.0), 3.0)
+        send(MotionEvent.ACTION_DOWN, 600f)
+        send(MotionEvent.ACTION_UP, 600f)
+        assertEquals(normal.width, sheet.page.strokes.last().width, 0f)
+        send(MotionEvent.ACTION_HOVER_MOVE, 600f, true)
+        send(MotionEvent.ACTION_DOWN, 600f, true)
+        send(MotionEvent.ACTION_UP, 600f)
+        send(MotionEvent.ACTION_HOVER_MOVE, 600f)
+        assertEquals(listOf(normal), sheet.page.strokes)
+        sheet.restore(SheetPoint(540.0, 390.0), 1.0)
+        send(MotionEvent.ACTION_DOWN, x, true)
+        send(MotionEvent.ACTION_UP, x)
+        send(MotionEvent.ACTION_HOVER_MOVE, x)
+        assertTrue(sheet.page.strokes.isEmpty())
+        assertEquals(step + 1, wheels.size)
+      }
+    }
+  }
+}
