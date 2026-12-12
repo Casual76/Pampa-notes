@@ -4,7 +4,6 @@ import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
-import dev.pampa.pampanotes.core.quaderno.model.TapeFit
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import java.io.ByteArrayOutputStream
@@ -18,7 +17,6 @@ internal object InkBlocks {
   private const val VERSION_ATTRIBUTES = 2
   private const val MAX_ATTRIBUTES = 32
   private const val TAPE_PATTERN = "tape.pattern"
-  private const val TAPE_FIT = "tape.fit"
   private const val MAX_STROKES = 128
   private const val TARGET_POINTS = 32_768
   private const val STANDALONE_POINTS = TARGET_POINTS / 4
@@ -95,9 +93,12 @@ internal object InkBlocks {
       val attributes = if (version == VERSION_ATTRIBUTES) {
         val size = input.readUnsignedShort()
         require(size <= MAX_ATTRIBUTES)
-        List(size) { input.readUTF() to input.readUTF() }.toMap()
-      } else emptyMap()
-      PenStroke(id, brush, color, width, points, audio, tapeStyle(brush, attributes))
+        List(size) { input.readUTF() to input.readUTF() }
+      } else emptyList()
+      val style = tapeStyle(brush, attributes)
+      // Keep what this version would not have written itself, so an untouched stroke goes back as it came.
+      val stored = if (attributes == canonical(brush, style)) emptyList() else attributes
+      PenStroke(id, brush, color, width, points, audio, style, stored)
     }
     require(input.read() == -1)
     strokes
@@ -105,22 +106,26 @@ internal object InkBlocks {
 
   class Budget(var strokes: Int, var points: Int)
 
+  private fun canonical(brush: Brush, style: TapeStyle?): List<Pair<String, String>> {
+    val pattern = style?.pattern?.takeIf { brush == Brush.TAPE && it != TapePattern.PLAIN } ?: return emptyList()
+    return listOf(TAPE_PATTERN to pattern.name)
+  }
+
   private fun PenStroke.attributes(): List<Pair<String, String>> {
-    val style = tape?.takeIf { brush == Brush.TAPE && !it.isDefault } ?: return emptyList()
-    return listOfNotNull(
-      if (style.pattern != TapePattern.PLAIN) TAPE_PATTERN to style.pattern.name else null,
-      style.fit?.let { TAPE_FIT to it.name },
-    )
+    val style = tape?.takeUnless { it.isDefault }
+    val known = canonical(brush, style)
+    if (storedAttributes.isEmpty()) return known
+    // Unchanged since it was read: exactly the same pairs, in the same order.
+    if (tapeStyle(brush, storedAttributes) == style.takeIf { brush == Brush.TAPE }) return storedAttributes
+    return known + storedAttributes.filter { it.first != TAPE_PATTERN }
   }
 
   // Una chiave o un valore sconosciuti vengono da uno scrittore piu' nuovo: la nota si apre lo
   // stesso, con la tinta piena al posto di un motivo che questo lettore non sa disegnare.
-  private fun tapeStyle(brush: Brush, attributes: Map<String, String>): TapeStyle? {
+  private fun tapeStyle(brush: Brush, attributes: List<Pair<String, String>>): TapeStyle? {
     if (brush != Brush.TAPE || attributes.isEmpty()) return null
-    val style = TapeStyle(
-      pattern = TapePattern.entries.firstOrNull { it.name == attributes[TAPE_PATTERN] } ?: TapePattern.PLAIN,
-      fit = TapeFit.entries.firstOrNull { it.name == attributes[TAPE_FIT] },
-    )
+    val name = attributes.lastOrNull { it.first == TAPE_PATTERN }?.second
+    val style = TapeStyle(TapePattern.entries.firstOrNull { it.name == name } ?: TapePattern.PLAIN)
     return style.takeUnless { it.isDefault }
   }
 }

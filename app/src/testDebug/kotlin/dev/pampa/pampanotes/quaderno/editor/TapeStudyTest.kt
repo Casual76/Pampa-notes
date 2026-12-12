@@ -322,7 +322,7 @@ class TapeStudyTest {
     send(MotionEvent.ACTION_MOVE, 120f, middle + 6f, true)
     send(MotionEvent.ACTION_UP, 200f, middle + 4f, true)
     val typed = sheet.page.strokes.single()
-    assertEquals(TapeStyle(TapePattern.DOTS, TapeFit.FULL), typed.tape)
+    assertEquals(TapeStyle(TapePattern.DOTS), typed.tape)
     assertEquals((bottom - top) * 1.24f, typed.width, .5f)
     assertEquals(middle, typed.points.y(0), .5f)
     assertEquals(typed.points.y(0), typed.points.y(1), 0f)
@@ -336,7 +336,7 @@ class TapeStudyTest {
     send(MotionEvent.ACTION_DOWN, 390f, 431f, true)
     send(MotionEvent.ACTION_UP, 520f, 433f, true)
     val written = sheet.page.strokes.last()
-    assertEquals(TapeStyle(fit = TapeFit.MIDDLE), written.tape)
+    assertNull(written.tape)
     assertEquals(420f, written.points.y(0), .5f)
     assertEquals(40f * .56f, written.width, .5f)
     // Away from any text the strip keeps the chosen width and place.

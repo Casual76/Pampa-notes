@@ -55,7 +55,7 @@ class TapeFittingTest {
     assertEquals(120f, fitted.points.y(1), .01f)
     assertEquals(60f, fitted.points.x(0), 0f)
     assertEquals(TapeFitting.band(TapeBand(100f, 140f), TapeFit.FULL).height, fitted.width, .01f)
-    assertEquals(TapeStyle(TapePattern.DOTS, TapeFit.FULL), fitted.tape)
+    assertEquals(TapeStyle(TapePattern.DOTS), fitted.tape)
     assertEquals(strip.color, fitted.color)
     assertEquals(strip.id, fitted.id)
   }

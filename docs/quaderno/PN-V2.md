@@ -22,16 +22,11 @@ Questo documento descrive la prima implementazione sul ramo `t3/notes-quaderno`.
 
 ## Attributi dei tratti e nastro
 
-I blocchi di grafia possono avere la **versione 2**: dopo i campioni di ogni tratto c'è un `short` senza segno col numero di attributi (al massimo 32), poi le coppie «chiave, valore» scritte con `writeUTF`. Un blocco passa alla versione 2 solo se almeno uno dei suoi tratti ha un attributo. Altrimenti resta versione 1, identico byte per byte a prima, e la sua impronta non cambia: le note già salvate non vengono riscritte. Il [lettore](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkBlocks.kt) accetta le due versioni.
+I blocchi di grafia possono avere la **versione 2**: dopo i campioni di ogni tratto c'è un `short` senza segno col numero di attributi (al massimo 32), poi le coppie «chiave, valore» scritte con `writeUTF`. Un blocco di riferimento della versione 1, prodotto senza l'encoder, sta in `core/src/test/resources/quaderno/ink-block-v1.bin`. Un blocco passa alla versione 2 solo se almeno uno dei suoi tratti ha un attributo. Altrimenti resta versione 1, identico byte per byte a prima, e la sua impronta non cambia: le note già salvate non vengono riscritte. Il [lettore](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkBlocks.kt) accetta le due versioni.
 
-Oggi gli attributi esistono solo per il nastro (`TAPE`). Su un altro pennello non si scrivono.
+Oggi questa versione scrive un solo attributo, e solo per il nastro (`TAPE`): `tape.pattern`, con valori `DOTS`, `CROSSES`, `STRIPES`, `CHECKS`, `WAVES`, `GRID`, `ZIGZAG`, `CONFETTI`. Se manca, il nastro è in tinta unita (`PLAIN`). L'adattamento al testo non si salva: sposta e ridimensiona la striscia, e posizione e spessore sono già nei campioni e in `width`. Un nastro adattato in tinta unita resta quindi in un blocco versione 1.
 
-| Chiave | Valori | Se manca |
-|---|---|---|
-| `tape.pattern` | `DOTS`, `CROSSES`, `STRIPES`, `CHECKS`, `WAVES`, `GRID`, `ZIGZAG`, `CONFETTI` | tinta unita (`PLAIN`) |
-| `tape.fit` | `TOP`, `MIDDLE`, `FULL` | spessore scelto a mano |
-
-`tape.fit` ricorda quale parte della riga copriva il nastro quando lo spessore si è adattato al testo. Posizione e spessore sono già nei campioni e in `width`: la resa non dipende dall'attributo. Una chiave o un valore sconosciuti si ignorano e la nota si apre con la tinta piena. Riscrivere con questo lettore una nota prodotta da uno scrittore più recente perde gli attributi che non conosce. Un lettore sperimentale precedente, che accetta solo la versione 1, rifiuta i blocchi con un nastro decorato o adattato al testo.
+Una chiave o un valore che questo lettore non conosce non ferma niente: la nota si apre, il nastro in tinta unita, e il tratto conserva gli attributi così come li ha letti, nell'ordine. Un tratto che non cambia li riscrive identici, anche se nel frattempo si è modificato soltanto il testo della pagina: il blocco mantiene la stessa impronta. Se il motivo cambia, si scrive la forma di questa versione seguita dalle chiavi sconosciute. Un lettore sperimentale precedente, che accetta solo la versione 1, rifiuta i blocchi con un nastro decorato.
 
 La sagoma del nastro appartiene alla resa, non al formato: giunzioni tonde, estremità con gli angoli arrotondati e un bordo leggermente irregolare ricavato dall'identità del tratto, quindi uguale a schermo, nelle miniature, nel PDF e in Word. I nastri scritti prima e i nove `TapePen` importati da Samsung (campione S03) non hanno attributi e si disegnano con la stessa sagoma in tinta unita. Il colore resta un ARGB di cui si ignora l'alfa: un nastro coperto è sempre opaco. Lo stato «scoperto» rimane fuori dal documento (D37).
 

@@ -4,7 +4,6 @@ import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.TapeFit
-import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -82,10 +81,7 @@ object TapeFitting {
     for (i in 0 until p.size) sum += p.y(i)
     val dy = band.center - (sum / p.size).toFloat()
     val points = if (dy == 0f) p else p.translated(0f, dy)
-    return stroke.copy(
-      width = band.height.coerceIn(MIN_WIDTH, MAX_WIDTH), points = points,
-      tape = (stroke.tape ?: TapeStyle()).copy(fit = fit),
-    )
+    return stroke.copy(width = band.height.coerceIn(MIN_WIDTH, MAX_WIDTH), points = points)
   }
 
   /** The horizontal extent and mean height of a strip. */
