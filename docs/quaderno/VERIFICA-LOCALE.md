@@ -15,6 +15,12 @@ La prova riguarda il ramo separato `t3/notes-quaderno`. L'applicazione di svilup
 7. Torna nella biblioteca. Cambia la copertina, cerca una parola del corpo, chiudi l'app e riapri la stessa nota. La copertina non deve diventare una pagina.
 8. Seleziona più note e usa **Altro → Salva come**. Di serie si crea un file per nota. Per PDF e PN prova anche **Unisci** e modifica l'ordine. In un PN unito i documenti rimangono distinti. Riapri la copia. In Word verifica che una parola si possa ancora correggere.
 
+## Guida alla scrittura
+
+Scrivi alcune lettere su una pagina bianca. Dopo il primo tratto verticale o la prima curva compare una riga sottile. Prova a scrivere una parola in corsivo con lettere alte e discendenti, aggiungi un accento e vai a capo. La riga si sposta quando inizi quella nuova. Il riconoscimento si basa sulla posizione dei tratti e può sbagliare con grafie molto irregolari o formule.
+
+Nella barra in basso scegli **Guida alla scrittura**. Puoi regolare **Intensità**, scegliere **Lasciala visibile nelle pause** o spegnere **Mostra la riga**. La scelta vale sul dispositivo. Quando sollevi la penna, di serie la riga si attenua dopo poco più di tre secondi. Il riferimento si conserva per riprendere la stessa riga. Per verificare che sia un aiuto temporaneo, prova anche lo zoom, Annulla, la riapertura del PN e la stampa.
+
 ## Paragrafi e tag
 
 Con la tastiera attiva seleziona una frase e apri **¶ Paragrafo**. Prova **Citazione** e un'interlinea singola, 1,15, 1,5 o doppia. Puoi usare gli stessi comandi anche con gli elenchi. Aggiungendo una foto fra due righe, lo spazio dell'immagine rimane distinto dall'interlinea del testo. Riprova in PDF e in Word.

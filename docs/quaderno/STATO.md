@@ -4,6 +4,14 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Una riga sotto la grafia
+
+**Q4, `75c8631` · D36.** La [guida alla scrittura](VERIFICA-LOCALE.md#guida-alla-scrittura) rileva la base delle prime lettere in coordinate del foglio. Rimane ferma per la riga, anche per un segno aggiunto più indietro. Usa solo il gesto corrente e poche misure della riga precedente. Si può cambiare intensità, lasciarla visibile nelle pause o spegnerla. La guida vive nella vista, separata dai dati della penna, dalla cronologia e dalle esportazioni.
+
+Le [16 prove geometriche](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/input/WritingGuideTest.kt) includono corsivo che comincia dal basso, lettere discendenti, testo piccolo sotto un titolo, puntini, rientri, scrittura nei due sensi e coordinate elevate. La revisione ha fatto correggere anche il ritorno alla scrittura dopo la gomma temporanea, lo zoom col disegno a dito attivo e la scadenza della riga dopo il cambio di preferenza. [Controllati i pixel](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/editor/WritingLineTest.kt) e il comportamento del [pannello](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/tools/NotebookToolPanelTest.kt) con tastiera, schermo stretto, caratteri grandi e RTL. Il gruppo di prove Gradle del 12 dicembre ha superato 147 test core e 74 app, contando anche le prove parallele di migrazione ed esportazione.
+
+Il [test Android](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/NotebookWritingDeviceTest.kt) ha misurato una sola riga sotto il corsivo e il ritorno a capo alle scale 1× e 3× su due emulatori, API 26 e 30. L’APK verificato ha impronta SHA-256 `00c54df8472ae3f000e058466af81db8bd1e5fab47c74c64ef7f63bcc751526c`. I contatti erano sintetici. Restano da calibrare la risposta alla grafia personale e la latenza con la S Pen reale. Si torna alla scrittura senza assistenza spegnendo **Mostra la riga**.
+
 ## Ripresa della voce fra due installazioni Android
 
 **Q9b, `873f0f3`.** Il 12 dicembre è riuscita la [prova nelle due direzioni](SYNC.md#11-riapertura-del-collegamento-fra-android-8-e-11) fra Android 8 e 11. Un nuovo processo ha ripreso l'audio dal secondo blocco e conservato le modifiche locali. Il collegamento passa per ADB nel banco isolato. Restano da verificare reti reali, associazione Account e gestione in background.

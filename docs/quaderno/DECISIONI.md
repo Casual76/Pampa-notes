@@ -43,6 +43,9 @@
 | D33 | Dal foglio continuo un PDF crea sempre una nuova nota a pagine nella stessa cartella. Il foglio di partenza rimane continuo. | Q5 · T01, T06, T17 |
 | D34 | Una foto incollata mentre si scrive a tastiera segue il testo. Un comando consente di fissarla al foglio. La grafia resta alle sue coordinate. | Q5, Q8 · T01, T04, T05, T06, T14 |
 | D35 | Al tocco di una parola o di un tratto il riascolto parte due secondi prima. L'anticipo è regolabile. I riferimenti memorizzati non cambiano. | Q7 · T08 |
+| D36 | Priorità alla guida visiva. Una sola riga compare sotto la grafia, resta ferma mentre si scrive e segue il ritorno a capo. La correzione della forma delle lettere e il riallineamento automatico sono secondari. | Q4 · T02, T03, T14, T16 |
+| D37 | Integrare il nastro per coprire e scoprire parti della pagina durante il ripasso. Valgono anche i nastri delle note Samsung già scritte. | Q4, Q6, Q8 · T03, T04, T07, T14, T18 |
+| D38 | Lo smartphone come barra strumenti e il risolutore matematico non sono prioritari. | Q4, Q10 |
 
 ## Scelte affidate al progetto
 
@@ -51,12 +54,12 @@
 
 ## Scelte di prodotto ancora aperte
 
-Non serve rispondere a tutto insieme. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24. D33–D34 risolvono U08 e D35 fissa l'anticipo di U10. Per U02 la direzione è fissata in D32, resta da valutare l'uso mancino, non da ripetere la scelta tra le tavole.
+Non serve rispondere a tutto insieme. U01, U03, U04, U07, U11 e U12 sono chiuse da D19–D24. D33–D34 risolvono U08 e D35 fissa l'anticipo di U10. D37 risolve la parte di U05 sul nastro. Per U02 la direzione è fissata in D32, resta da valutare l'uso mancino, non da ripetere la scelta tra le tavole.
 
 | Quando | Domanda per Alessio | Proposta da valutare, non approvata |
 |---|---|---|
 | Alla prima prova di penna | U02 · Ti serve un assetto mancino? | Verificare che ruota e pannello lascino libera la punta con entrambe le mani. |
-| Alla prima prova di penna | U05 · Quali preferiti vuoi al primo accesso? Il nastro copri/mostra e il righello sono strumenti quotidiani? | Stilografica nera, rossa e blu; evidenziatori; salvare rapidamente una combinazione propria. |
+| Alla prima prova di penna | U05 · Quali preferiti vuoi al primo accesso? Usi il righello ogni giorno? | Stilografica nera, rossa e blu; evidenziatori; salvare rapidamente una combinazione propria. |
 | Alla prima prova di penna | U06 · Copertura parziale del lazo: prendi anche ciò che attraversa il contorno o solo ciò che è racchiuso? Cosa fa il primo passaggio della gomma? | Due modalità; partire con lazo libero su penna e gomma a tratto, impostazioni separabili dal tasto. |
 | Prima del collaudo Samsung | U09 · Riesci a fornire pochi confronti di resa mirati, senza dover esportare di nuovo tutte le note? | Iniziare dai riferimenti mancanti indicati nel [registro](CAMPIONI.md). In alternativa usare piccoli documenti di prova vuoti di dati personali. |
 | Alla prova della voce | U10 · Durante il ripasso vuoi vedere la scrittura corrente illuminata o vederla comparire? | «Segui» illumina il passaggio corrente ed è disattivabile. |

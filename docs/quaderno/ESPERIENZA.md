@@ -72,8 +72,11 @@ Il testo automatico segue il contrasto della carta. Non applicare un negativo al
 
 ## 4. Scrittura a mano
 
+Nei riferimenti del 12 dicembre il foglio in orizzontale occupa quasi tutto lo schermo. La barra inferiore porta gli strumenti di scrittura. In modalità tastiera si aggiunge una seconda fila per il testo. I controlli della punta si aprono accanto al tasto scelto e lasciano visibile il resto della pagina. A schermo intero restano la voce e l’uscita in alto, insieme agli strumenti in basso. Si applicano i componenti Pampa e gli adattamenti per tastiera, schermi stretti e caratteri grandi. Gli esempi personali restano fuori dal progetto.
+
 | Strumento | Comportamento proposto | Prova determinante |
 |---|---|---|
+| Guida visiva | Una sola riga sotto alle prime lettere. Rimane ferma fino al cambio di riga e segue la carta durante lo zoom. Intensità regolabile, con la possibilità di tenerla visibile nelle pause. | Corsivo anche con partenza dal basso, lettere con la coda, accenti, righe brevi, rientri, scrittura da destra. Nessuna modifica alle coordinate, ai tempi o all’esportazione. |
 | Stilografica | Punta modulata da pressione e direzione, curva leggera/normale/decisa, estremità curate, spessore e colore. Prima famiglia da calibrare con Alessio. | Lettere piccole e segni matematici a due zoom, punta lenta e veloce, puntini isolati. |
 | Penna uniforme, penna a pressione, matita e pennello | Monolinea prevedibile, variazione della punta con la pressione, ombreggiatura della matita con inclinazione, pennello morbido. Orientamento quando il dispositivo lo fornisce. | Stesso campione dopo riapertura, zoom e PDF. Assenza di sensore distinta da valore zero. |
 | Evidenziatore | Opacità, punta piatta, libero o diritto, passata continua senza macchia sui propri incroci. Seconda passata deliberata distinguibile. | Evidenziare sul testo stampato e togliere il solo giallo, senza intaccare formule e parole. |
@@ -81,7 +84,7 @@ Il testo automatico segue il contrasto della carta. Non applicare un negativo al
 | Lazo | Libero o rettangolo; filtri per tratti, evidenziazioni, forme e immagini; tutto dentro o intercettato. Anteprima, sposta, ridimensiona, ruota, duplica, copia, cancella, cambia stile compatibile. | Selezione a cavallo fra zone, immagine con penna sopra; nessuna foto spostata se esclusa. Testo corrente selezionato col cursore, non trascinato dal lazo. |
 | Forme | A mano libera, fermo alla fine → anteprima della figura regolare. Linea regolabile, cerchio/ellisse, rettangolo, triangolo, poi frecce e poligoni. Possibilità di disattivare e tornare al tratto originale. | Una pausa mentre scrivo non deve «correggere» una lettera. Verificare formule, grafici e circuiti; annulla e tempi originari. |
 | Laser | Punto o scia colorata che svanisce, utile durante una spiegazione. Nessun tratto permanente. | Dopo rotazione, annulla, stampa, replay e passaggio a un secondo dispositivo non rimane nulla. |
-| Nastro | Distinto da evidenziatore e laser. Conservare il senso dei nove tratti di S03 e verificare se servono copertura e rivelazione per ripasso. | Una copertura per studiare non va presentata come cancellazione sicura del contenuto. |
+| Nastro | Coprire una risposta e scoprirla al tocco per il ripasso. Distinto da evidenziatore e laser, il nastro passa anche sopra al testo digitato. Provare i nove tratti di S03. | Una copertura per studiare non va presentata come cancellazione sicura del contenuto. |
 
 **Deciso: lo zoom è una lente.** A parità di penna, pressione, inclinazione e gesto sul foglio, due linee tracciate al 100% e al 300% hanno la stessa larghezza dopo il ritorno al 100%. La punta appare più grande a schermo mentre si ingrandisce. La curva di velocità, se usata, si calcola in unità foglio e non sui pixel attraversati. Vale anche per l'evidenziatore. Cambiare larghezza richiede una scelta esplicita, non un pizzico.
 
