@@ -21,6 +21,15 @@ Scrivi alcune lettere su una pagina bianca. Dopo il primo tratto verticale o la 
 
 Nella barra in basso scegli **Guida alla scrittura**. Puoi regolare **Intensità**, scegliere **Lasciala visibile nelle pause** o spegnere **Mostra la riga**. La scelta vale sul dispositivo. Quando sollevi la penna, di serie la riga si attenua dopo poco più di tre secondi. Il riferimento si conserva per riprendere la stessa riga. Per verificare che sia un aiuto temporaneo, prova anche lo zoom, Annulla, la riapertura del PN e la stampa.
 
+## Ripasso con il nastro
+
+1. Scegli **Nastro** nella barra della penna e trascina sopra una risposta. Un secondo tocco sullo strumento apre colore, spessore e **Nastro diritto**. Spegni quest'ultimo per seguire un contorno a mano libera.
+2. Tocca la copertura con un dito per leggere, poi toccala ancora per ricoprire. Con **Nastro** selezionato puoi fare lo stesso con la punta. Se stai usando la tastiera o il disegno col dito, seleziona prima **Nastro**. Se ne hai sovrapposti due, il primo tocco solleva quello sopra e il secondo scopre la risposta.
+3. Dal pannello puoi scegliere **Scopri il prossimo**, **Scopri tutti** o **Ricopri tutti**. Lo stato di ripasso vale per la pagina aperta. Al cambio pagina le risposte tornano coperte. Scoprire una risposta lascia invariata la cronologia.
+4. Per togliere il nastro dalla nota, scegli **Gomma → Solo nastro**. Con entrambi i filtri attivi si rimuovono nastri ed evidenziazioni. Il comando in fondo cancella solo dalla pagina corrente, chiede conferma e si annulla con un unico passo. Il lazo ha un filtro separato per i nastri.
+
+**Il nastro è un aiuto allo studio.** Nel PN rimane un oggetto modificabile. La miniatura, il PDF e il documento Word sono prodotti con le risposte coperte anche se le hai scoperte per ripassare. In questi file il testo sottostante può ancora essere letto, copiato o recuperato. In Word, dopo una modifica, il testo può scorrere sotto le coperture ancorate alla pagina. Per escludere davvero un contenuto da una copia occorre rimuoverlo prima di esportare.
+
 ## Paragrafi e tag
 
 Con la tastiera attiva seleziona una frase e apri **¶ Paragrafo**. Prova **Citazione** e un'interlinea singola, 1,15, 1,5 o doppia. Puoi usare gli stessi comandi anche con gli elenchi. Aggiungendo una foto fra due righe, lo spazio dell'immagine rimane distinto dall'interlinea del testo. Riprova in PDF e in Word.

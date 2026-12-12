@@ -4,6 +4,14 @@
 
 **Punto di ripresa · 12/12/2026.** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
 
+## Nastro di ripasso
+
+**Q4, Q6, Q8 · D37 · `e1465d5` e `27ad2d4`.** Il nastro copre anche il testo. La [prova guidata](VERIFICA-LOCALE.md#ripasso-con-il-nastro) descrive i comandi e il limite delle coperture. Le risposte scoperte sono uno stato temporaneo della pagina. Un tratto di nastro vero, invece, partecipa alla cronologia, al lazo, alla gomma e alle copie PN. La revisione ha fatto correggere i contatti simultanei di dito e stilo, le estremità quadrate, il salto al prossimo nastro curvo e l'interazione con il riascolto. La verifica del tocco riusa i blocchi di grafia già individuati dal disegno.
+
+Su Gradle il 12 dicembre sono passati 170 test core e 124 app. Il [controllo aggregato](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/conversion/SamsungImportSamplesTest.kt) conferma i nove nastri raggiungibili al tocco dopo riapertura di S03. Togliendo i soli nastri si conservano gli altri tratti, il testo e le figure. La corrispondenza visiva con Samsung resta da verificare. Nei [test di resa](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/output/TapeOutputTest.kt) la copertura è opaca anche se il valore alfa di partenza è zero, la miniatura taglia al bordo della pagina e Word riceve due livelli distinti quando la carta, la grafia o gli allegati lo richiedono.
+
+In un DOCX sintetico un primo valore coperto e un secondo visibile sono rimasti rispettivamente coperto e modificabile dopo l’apertura, la modifica e il risalvataggio con LibreOffice. Nella resa PDF del lettore i 390 pixel del campione coperto mostravano la tinta del nastro sia prima sia dopo la modifica. Non è stato eseguito Microsoft Word. Per tornare alla nota senza coperture si può annullare la posa oppure usare la gomma filtrata.
+
 ## Riapertura di un’esportazione PN v1
 
 **T09, `ee195e3`.** Il 12 dicembre tre casi di [prova Android](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/legacy/LegacyRoomDeviceTest.kt) hanno verificato l’importazione di copie, il ripristino di voci e tempi sulla versione grezza, la conservazione privata della versione alternativa e il rifiuto dell’intero lotto se una cartella è protetta. Alla riapertura nessun ordine di trascrizione. Il PN esportato dalla copia contiene solo la versione scelta. L’identificatore della registrazione è nuovo a ogni importazione. La mappa privata delle sessioni conserva l'identità di preparazione, con riferimenti alle parti e alle versioni.
