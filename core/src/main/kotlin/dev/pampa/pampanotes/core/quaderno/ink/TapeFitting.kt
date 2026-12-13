@@ -28,6 +28,8 @@ data class TapeBand(val top: Float, val bottom: Float) {
  */
 object TapeFitting {
   private const val OUTLIER = 3f
+  /** An accent, an i-dot or a full stop: lower than this share of the usual height is not text. */
+  private const val TINY = .4f
   private const val REACH = .25f
   private const val SAME_LINE = .6f
   private const val MIN_WIDTH = 2f
@@ -62,36 +64,54 @@ object TapeFitting {
     // stroke (an arrow, a drawing) is left out instead of stretching the line.
     val typical = median(across.map { it.height })
     val slack = typical * reach
-    val near = across.filter { it.height <= typical * OUTLIER && y in it.top - slack..it.bottom + slack }
+    val near = across.filter {
+      it.height <= typical * OUTLIER && it.height >= typical * TINY && y in it.top - slack..it.bottom + slack
+    }
     val nearest = near.minByOrNull { abs(it.center - y) } ?: return null
     val line = near.filter { abs(it.center - nearest.center) <= typical * SAME_LINE }
     return TapeBand(lower(line.map { it.top }), upper(line.map { it.bottom }))
   }
 
-  /** The text under a strip: a typed line if there is one, otherwise the handwriting its centreline crosses. */
+  /**
+   * The text under a strip: what its centreline crosses, a typed line first and then the
+   * handwriting; with nothing crossed, a typed line just above or below it.
+   */
   fun text(typed: List<TextBox>, ink: List<TextBox>, left: Float, right: Float, y: Float): TapeBand? =
-    line(typed, left, right, y) ?: line(ink, left, right, y, reach = 0f)
+    line(typed, left, right, y, reach = 0f) ?: line(ink, left, right, y, reach = 0f) ?: line(typed, left, right, y)
 
   /**
-   * As thick as [text], centred on it, never thicker than [maxWidth]. No text, or a strip that is
-   * slanted or crosses several lines (its centreline wanders more than half the thickness): the
-   * strip stays exactly as drawn.
+   * As thick as [text] plus the strip's own drift, so that every vertex covers the whole text, and
+   * never thicker than [maxWidth]. Text taller than [maxWidth]: the chosen thickness where it was
+   * drawn, kept inside the text. Otherwise, when covering would need more than [maxWidth] (a
+   * slanted or trembling strip), or with no text, or across several lines: exactly as drawn.
    */
   fun fit(stroke: PenStroke, text: TapeBand?, maxWidth: Float): PenStroke {
     if (text == null) return stroke
     val p = stroke.points
     var top = p.y(0)
     var bottom = top
-    var sum = 0.0
-    for (i in 0 until p.size) {
+    for (i in 1 until p.size) {
       top = minOf(top, p.y(i))
       bottom = maxOf(bottom, p.y(i))
-      sum += p.y(i)
     }
-    if (bottom - top > maxWidth * ONE_LINE) return stroke
-    val dy = text.center - (sum / p.size).toFloat()
+    val drift = bottom - top
+    if (drift > maxWidth * ONE_LINE) return stroke
+    val needed = text.height + drift
+    val (width, dy) = when {
+      // Centre the middle of the drift on the text: the thinnest strip that covers it everywhere.
+      needed <= maxWidth -> needed to text.center - (top + bottom) / 2
+      // Taller than the strip can be: stay where drawn, but on the text, not half off it.
+      text.height > maxWidth -> {
+        val half = (maxWidth + drift) / 2
+        val low = text.top + half
+        val high = text.bottom - half
+        val middle = (top + bottom) / 2
+        maxWidth to (if (low <= high) middle.coerceIn(low, high) else text.center) - middle
+      }
+      else -> return stroke
+    }
     val points = if (dy == 0f) p else p.translated(0f, dy)
-    return stroke.copy(width = minOf(text.height, maxWidth).coerceAtLeast(MIN_WIDTH), points = points)
+    return stroke.copy(width = width.coerceAtLeast(MIN_WIDTH), points = points)
   }
 
   /** The horizontal extent and mean height of a strip. */
@@ -113,7 +133,16 @@ object TapeFitting {
     return if (sorted.size % 2 == 1) sorted[middle] else (sorted[middle - 1] + sorted[middle]) / 2
   }
 
-  // Ascenders and descenders count, a stray hook from the line above does not.
-  private fun lower(values: List<Float>) = values.sorted()[floor(.1 * (values.size - 1)).toInt()]
-  private fun upper(values: List<Float>) = values.sorted()[ceil(.9 * (values.size - 1)).toInt()]
+  // Ascenders and descenders count when several letters have them; a single one (an «l» in «il
+  // uno», a circle around the word, a hook from the line above) does not lift the band of a
+  // short line. From twelve strokes on, the tenth and ninetieth percentiles.
+  private fun lower(values: List<Float>): Float {
+    val sorted = values.sorted()
+    return sorted[if (sorted.size in 3 until 12) 1 else floor(.1 * (sorted.size - 1)).toInt()]
+  }
+
+  private fun upper(values: List<Float>): Float {
+    val sorted = values.sorted()
+    return sorted[if (sorted.size in 3 until 12) sorted.size - 2 else ceil(.9 * (sorted.size - 1)).toInt()]
+  }
 }

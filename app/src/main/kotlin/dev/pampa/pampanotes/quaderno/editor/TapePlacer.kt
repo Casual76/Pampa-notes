@@ -2,6 +2,8 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.graphics.Paint
 import android.text.Layout
+import dev.pampa.pampanotes.core.quaderno.ink.TapeBand
+import dev.pampa.pampanotes.core.quaderno.ink.TapeBoxes
 import dev.pampa.pampanotes.core.quaderno.ink.TapeFitting
 import dev.pampa.pampanotes.core.quaderno.ink.TapePlacement
 import dev.pampa.pampanotes.core.quaderno.ink.TextBox
@@ -19,8 +21,29 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 internal class TapePlacer(private val sheet: NotebookSheet) {
   private var measuredPage: NotePage? = null
   private var measuredLayout: Layout? = null
-  private var typed: List<TextBox> = emptyList()
-  private var ink: List<TextBox> = emptyList()
+  private var typed = TapeBoxes(emptyList())
+  private var ink = TapeBoxes(emptyList())
+  private val lastQuery = FloatArray(4)
+  private var lastText: TapeBand? = null
+  private var hasLast = false
+
+  /**
+   * The text under the strip. Only the boxes near its height take part, and a sample that does
+   * not move the strip's span asks nothing at all.
+   */
+  private fun text(left: Float, right: Float, y: Float, width: Float): TapeBand? {
+    if (measure() || !hasLast || lastQuery[0] != left || lastQuery[1] != right || lastQuery[2] != y ||
+      lastQuery[3] != width) {
+      val reach = maxOf(width * WINDOW, MIN_WINDOW)
+      lastText = TapeFitting.text(typed.near(y, reach), ink.near(y, reach), left, right, y)
+      lastQuery[0] = left
+      lastQuery[1] = right
+      lastQuery[2] = y
+      lastQuery[3] = width
+      hasLast = true
+    }
+    return lastText
+  }
 
   fun place(drawn: PenStroke, tools: NotebookTools): PenStroke {
     val points = if (tools.tapeStraight) TapePlacement.straighten(drawn.points)
@@ -28,18 +51,18 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
     val style = TapeStyle(tools.tapePattern)
     var stroke = drawn.copy(points = points, tape = style.takeUnless { it.isDefault })
     if (tools.tapeFitText) {
-      // D59: only ever thinner than the chosen thickness, centred on the text under the strip.
+      // D59: never thicker than chosen; a fitted strip covers its text at every vertex.
       val (left, right, y) = TapeFitting.span(points)
-      measure()
-      stroke = TapeFitting.fit(stroke, TapeFitting.text(typed, ink, left, right, y), drawn.width)
+      stroke = TapeFitting.fit(stroke, text(left, right, y, drawn.width), drawn.width)
     }
     return stroke
   }
 
-  private fun measure() {
+  /** True when the page or its layout changed since the boxes were measured. */
+  private fun measure(): Boolean {
     val page = sheet.page
     val layout = sheet.editor.layout
-    if (page === measuredPage && layout === measuredLayout) return
+    if (page === measuredPage && layout === measuredLayout) return false
     measuredPage = page
     measuredLayout = layout
     val typed = ArrayList<TextBox>()
@@ -60,7 +83,14 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
           left + layout.getLineRight(line), top + baseline + font.descent))
       }
     }
-    this.typed = typed
-    ink = TapeFitting.inkBoxes(page.strokes)
+    this.typed = TapeBoxes(typed)
+    ink = TapeBoxes(TapeFitting.inkBoxes(page.strokes))
+    return true
+  }
+
+  private companion object {
+    /** How far above and below the strip a box may lie to count, in thicknesses: lines of large writing fit. */
+    const val WINDOW = 4f
+    const val MIN_WINDOW = 120f
   }
 }

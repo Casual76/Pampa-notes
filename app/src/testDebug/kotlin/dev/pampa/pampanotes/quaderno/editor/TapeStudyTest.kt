@@ -335,9 +335,11 @@ class TapeStudyTest {
     bind(original.copy(strokes = emptyList()), thick.copy(tape = thick.tape.copy(width = TapeThickness.THIN.width)))
     send(MotionEvent.ACTION_DOWN, 30f, middle + 3f, true)
     send(MotionEvent.ACTION_UP, 200f, middle + 3f, true)
+    // Text taller than the thin tape: it stays where it was drawn, inside the text's band.
     val thin = sheet.page.strokes.single()
     assertEquals(TapeThickness.THIN.width, thin.width, 0f)
-    assertEquals(middle, thin.points.y(0), 1f)
+    assertEquals(middle + 3f, thin.points.y(0), .5f)
+    assertTrue(thin.points.y(0) - thin.width / 2 >= top - .5f && thin.points.y(0) + thin.width / 2 <= bottom + .5f)
     // Away from any text the strip keeps the chosen thickness and place.
     send(MotionEvent.ACTION_DOWN, 600f, 650f, true)
     send(MotionEvent.ACTION_UP, 800f, 650f, true)
@@ -362,12 +364,12 @@ class TapeStudyTest {
     assertNull(small.tape)
     assertEquals(20f, small.width, .5f)
     assertEquals(418f, small.points.y(0), .5f)
-    // Letters 40 high are taller than the medium tape: it stays medium, centred on them.
+    // Letters 40 high are taller than the medium tape: it stays medium where it was drawn, on them.
     send(MotionEvent.ACTION_DOWN, 390f, 623f, true)
     send(MotionEvent.ACTION_UP, 520f, 623f, true)
     val tall = sheet.page.strokes.last()
     assertEquals(TapeThickness.MEDIUM.width, tall.width, 0f)
-    assertEquals(620f, tall.points.y(0), .5f)
+    assertEquals(623f, tall.points.y(0), .5f)
   }
 
   // H1: a strip out of view never reaches reveal(): its fade must still end, and the sheet stop redrawing.
