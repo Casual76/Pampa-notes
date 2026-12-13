@@ -100,7 +100,10 @@ class ContinuousPagesDeviceTest {
         val thumb = requireNotNull(sheet.scroll.thumb())
         val now = SystemClock.uptimeMillis()
         fun finger(action: Int, x: Float, y: Float, t: Long) {
-          val e = MotionEvent.obtain(now, t, action, x, y, 0)
+          val props = MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER }
+          val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f }
+          val e = MotionEvent.obtain(now, t, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0)
           try { sheet.dispatchTouchEvent(e) } finally { e.recycle() }
         }
         finger(MotionEvent.ACTION_DOWN, thumb.centerX(), thumb.centerY(), now)
