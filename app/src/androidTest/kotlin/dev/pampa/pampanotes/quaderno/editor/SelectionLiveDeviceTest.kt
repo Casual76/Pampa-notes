@@ -53,11 +53,13 @@ class SelectionLiveDeviceTest {
     ActivityScenario.launch(QuadernoActivity::class.java).use { scenario ->
       lateinit var sheet: NotebookSheet
       var recording = false
+      var still = false
       var expected = 0f
       var startLeft = 0f
       var edits = 0
       val lags = Collections.synchronizedList(ArrayList<Float>())
       val frames = Collections.synchronizedList(ArrayList<Long>())
+      val stillFrames = Collections.synchronizedList(ArrayList<Long>())
       val strokes = List(200) { i ->
         PenStroke("s$i", Brush.MONOLINE, Color.BLACK, 4f, InkPoints.Builder().apply {
           add(100f + (i % 20) * 20f, 100f + (i / 20) * 20f, 0, .5f)
@@ -81,6 +83,7 @@ class SelectionLiveDeviceTest {
         })
         activity.window.addOnFrameMetricsAvailableListener(Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
           if (recording) frames += metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+          if (still) stillFrames += metrics.getMetric(FrameMetrics.TOTAL_DURATION)
         }, Handler(Looper.getMainLooper()))
       }
       val deadline = SystemClock.uptimeMillis() + 60_000
@@ -123,6 +126,22 @@ class SelectionLiveDeviceTest {
         scale = requireNotNull(sheet.transform).scale
         startLeft = requireNotNull(sheet.selectionOutline()).left
       }
+      // Il riferimento: la stessa pagina ridisegnata ferma, un fotogramma alla volta.
+      val baseline = CountDownLatch(1)
+      runner.runOnMainSync {
+        still = true
+        Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+          var step = 0
+          override fun doFrame(frameTimeNanos: Long) {
+            step++
+            sheet.invalidate()
+            if (step < 30) Choreographer.getInstance().postFrameCallback(this) else baseline.countDown()
+          }
+        })
+      }
+      assertTrue(baseline.await(120, TimeUnit.SECONDS))
+      SystemClock.sleep(500)
+      runner.runOnMainSync { still = false }
       val steps = 60
       val finished = CountDownLatch(1)
       runner.runOnMainSync {
@@ -154,8 +173,9 @@ class SelectionLiveDeviceTest {
       val moving = windowPixels(scenario, sheet)
       save(moving, "n1-selection-moving.png")
       fun at(x: Double, y: Double) = intArrayOf((origin.x + x * scale).roundToInt(), (origin.y + y * scale).roundToInt())
-      val moved = at(106.0 + steps * 5, 100.0 + steps * 2)
-      val left = at(106.0, 100.0)
+      // Un tratto in mezzo alla selezione (s105): agli angoli le maniglie coprono la carta.
+      val moved = at(206.0 + steps * 5, 200.0 + steps * 2)
+      val left = at(206.0, 200.0)
       assertTrue("Il tratto spostato non c'è", dark(moving, moved[0], moved[1], 3))
       assertFalse("Il tratto è rimasto anche al suo posto", dark(moving, left[0], left[1], 1))
 
@@ -172,9 +192,12 @@ class SelectionLiveDeviceTest {
       val drawn = synchronized(lags) { lags.toList() }
       val behind = drawn.count { it > 5 * scale * 1.01 }
       val totals = synchronized(frames) { frames.toList() }.map { it / 1e6 }.sorted()
-      val report = "N1 lazo, 200 tratti: disegni %d, indietro di più di un evento %d; fotogrammi %d p50=%.1f p95=%.1f max=%.1f ms"
+      val idle = synchronized(stillFrames) { stillFrames.toList() }.map { it / 1e6 }.sorted()
+      val report = ("N1 lazo, 200 tratti: disegni %d, indietro di più di un evento %d; fotogrammi in movimento %d " +
+        "p50=%.1f p95=%.1f max=%.1f ms; ferma %d p50=%.1f p95=%.1f ms")
         .format(drawn.size, behind, totals.size, totals.getOrElse(totals.size / 2) { -1.0 },
-          totals.getOrElse(totals.size * 95 / 100) { -1.0 }, totals.lastOrNull() ?: -1.0)
+          totals.getOrElse(totals.size * 95 / 100) { -1.0 }, totals.lastOrNull() ?: -1.0, idle.size,
+          idle.getOrElse(idle.size / 2) { -1.0 }, idle.getOrElse(idle.size * 95 / 100) { -1.0 })
       Log.i("QuadernoSelection", report)
       runner.sendStatus(0, android.os.Bundle().apply { putString("selectionLive", report) })
       assertTrue("Nessun disegno durante lo spostamento", drawn.isNotEmpty())
