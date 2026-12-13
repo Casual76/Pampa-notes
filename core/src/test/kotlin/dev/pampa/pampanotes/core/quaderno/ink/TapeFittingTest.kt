@@ -31,32 +31,54 @@ class TapeFittingTest {
     assertNull(TapeFitting.line(boxes, 90f, 300f, 480f))
   }
 
-  @Test fun aTypedLineIsCoveredWholeOnTopOrInTheMiddle() {
+  @Test fun aTypedLineIsFoundUnderOrJustBelowTheStrip() {
     val typed = listOf(TextBox(40f, 100f, 520f, 140f), TextBox(40f, 140f, 300f, 180f))
-    val line = requireNotNull(TapeFitting.line(typed, 60f, 300f, 118f))
-    assertEquals(TapeBand(100f, 140f), line)
-    val full = TapeFitting.band(line, TapeFit.FULL)
-    assertTrue(full.top < 100f && full.bottom > 140f && full.height < 52f)
-    val middle = TapeFitting.band(line, TapeFit.MIDDLE)
-    assertEquals(120f, middle.center, .01f)
-    assertTrue(middle.height in 16f..28f)
-    val top = TapeFitting.band(line, TapeFit.TOP)
-    assertTrue(top.top <= 100f && top.bottom in 118f..122f)
+    assertEquals(TapeBand(100f, 140f), TapeFitting.line(typed, 60f, 300f, 118f))
     // A strip drawn just below the text still finds it, a strip far away does not.
     assertEquals(TapeBand(140f, 180f), TapeFitting.line(typed, 60f, 200f, 186f))
     assertNull(TapeFitting.line(typed, 60f, 200f, 230f))
   }
 
-  @Test fun fittingMovesTheStripOntoTheBandAndKeepsItsOtherAttributes() {
-    val strip = stroke(Brush.TAPE, 60f, 130f, 300f, 130f, width = 12f)
+  // D59: typed text first; where there is none, the handwriting the centreline crosses.
+  @Test fun theTextUnderAStripIsTypedFirstThenTheHandwritingItCrosses() {
+    val typed = listOf(TextBox(40f, 100f, 520f, 140f))
+    val ink = TapeFitting.inkBoxes(letters)
+    assertEquals(TapeBand(100f, 140f), TapeFitting.text(typed, ink, 60f, 300f, 120f))
+    assertEquals(TapeBand(198.5f, 253.5f), TapeFitting.text(typed, ink, 90f, 300f, 226f))
+    // The handwriting must be crossed: a centreline just above the letters finds nothing.
+    assertNull(TapeFitting.text(emptyList(), ink, 90f, 300f, 196f))
+    assertNull(TapeFitting.text(typed, ink, 400f, 600f, 226f))
+  }
+
+  // D59: fitting only reduces. As thick as the text, centred on it, never more than chosen.
+  @Test fun fittingShrinksTheStripToTheTextAndNeverGrowsIt() {
+    val strip = stroke(Brush.TAPE, 60f, 130f, 300f, 130f, width = 36f)
       .copy(color = 0xffcdeedd.toInt(), tape = TapeStyle(TapePattern.DOTS))
-    val fitted = TapeFitting.fit(strip, TapeBand(100f, 140f), TapeFit.FULL)
+    val fitted = TapeFitting.fit(strip, TapeBand(105f, 135f), 36f)
+    assertEquals(30f, fitted.width, .01f)
     assertEquals(120f, fitted.points.y(0), .01f)
     assertEquals(120f, fitted.points.y(1), .01f)
     assertEquals(60f, fitted.points.x(0), 0f)
-    assertEquals(TapeFitting.band(TapeBand(100f, 140f), TapeFit.FULL).height, fitted.width, .01f)
     assertEquals(TapeStyle(TapePattern.DOTS), fitted.tape)
     assertEquals(strip.color, fitted.color)
     assertEquals(strip.id, fitted.id)
+    // Text taller than the chosen thickness: the chosen thickness, centred on the text.
+    val capped = TapeFitting.fit(strip.copy(width = 15f), TapeBand(100f, 140f), 15f)
+    assertEquals(15f, capped.width, 0f)
+    assertEquals(120f, capped.points.y(0), .01f)
+    // No text under it: exactly as drawn.
+    assertSame(strip, TapeFitting.fit(strip, null, 36f))
+  }
+
+  // A slanted or multi-line strip has no single line to fit: it keeps the chosen thickness.
+  @Test fun anAmbiguousStripKeepsTheChosenThickness() {
+    val slanted = stroke(Brush.TAPE, 60f, 100f, 300f, 160f, width = 36f)
+    assertSame(slanted, TapeFitting.fit(slanted, TapeBand(105f, 135f), 36f))
+    val zigzag = stroke(Brush.TAPE, 60f, 120f, 300f, 122f, 60f, 170f, 300f, 172f, width = 22.5f)
+    assertSame(zigzag, TapeFitting.fit(zigzag, TapeBand(105f, 135f), 22.5f))
+    // A hand-drawn level strip with a little tremor is still one line.
+    val level = TapeFitting.fit(stroke(Brush.TAPE, 60f, 118f, 150f, 124f, 300f, 119f, width = 36f), TapeBand(105f, 135f), 36f)
+    assertEquals(30f, level.width, .01f)
+    assertEquals(120f, (level.points.y(0) + level.points.y(1) + level.points.y(2)) / 3, .01f)
   }
 }

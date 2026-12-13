@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -50,7 +51,6 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
-import dev.pampa.pampanotes.core.quaderno.model.TapeFit
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
@@ -92,9 +92,8 @@ internal fun TapeOptions(
   close: () -> Unit,
 ) {
   TapePreview(tools)
+  TapeThicknessChoices(tools, onTools)
   FluidListGroup {
-    TipSlider(tools, onTools)
-    FluidListDivider()
     FluidToggleRow(
       title = stringResource(R.string.qtools_tape_straight), checked = tools.tapeStraight,
       onCheckedChange = { onTools(tools.copy(tapeStraight = it)) },
@@ -106,7 +105,6 @@ internal fun TapeOptions(
       onCheckedChange = { onTools(tools.copy(tapeFitText = it)) },
     )
   }
-  if (tools.tapeFitText) TapeFitChoices(tools, onTools)
   var tab by rememberSaveable { mutableStateOf(if (tools.tapePattern == TapePattern.PLAIN) TapeTab.COLOR else TapeTab.PATTERN) }
   val colorTab = stringResource(R.string.qtools_color)
   val patternTab = stringResource(R.string.qtools_tape_patterns)
@@ -192,24 +190,27 @@ private fun TapePreview(tools: NotebookTools) {
   }
 }
 
+/** D59: the three thicknesses, always in view; fitting to the text can only make a strip thinner. */
 @Composable
-private fun TapeFitChoices(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
+private fun TapeThicknessChoices(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
+  val inUse = stringResource(R.string.qtools_tape_thickness_chosen)
   Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
-    for (fit in listOf(TapeFit.TOP, TapeFit.MIDDLE, TapeFit.FULL)) {
-      val chosen = tools.tapeFit == fit
+    for (thickness in TapeThickness.entries) {
+      val chosen = tools.tape.width == thickness.width
       val scheme = MaterialTheme.colorScheme
-      val label = stringResource(when (fit) {
-        TapeFit.TOP -> R.string.qtools_tape_fit_top
-        TapeFit.MIDDLE -> R.string.qtools_tape_fit_middle
-        TapeFit.FULL -> R.string.qtools_tape_fit_full
+      val label = stringResource(when (thickness) {
+        TapeThickness.THIN -> R.string.qtools_tape_thin
+        TapeThickness.MEDIUM -> R.string.qtools_tape_medium
+        TapeThickness.THICK -> R.string.qtools_tape_thick
       })
       FluidCapsuleAction(
-        icon = InkSymbols.tapeFit(fit), contentDescription = label,
-        onClick = { onTools(tools.copy(tapeFit = fit)) },
-        // Three exclusive modes: radio semantics, like the tools of the dock.
+        icon = InkSymbols.tapeThickness(thickness), contentDescription = label,
+        onClick = { onTools(tools.copy(tape = tools.tape.copy(width = thickness.width))) },
+        // Three exclusive choices: radio semantics, like the tools of the dock.
         modifier = Modifier.semantics {
           role = Role.RadioButton
           selected = chosen
+          if (chosen) stateDescription = inUse
         }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier),
         tint = if (chosen) scheme.onPrimaryContainer else scheme.onSurface,
         grip = FluidPressGrip.YieldsToScroll,

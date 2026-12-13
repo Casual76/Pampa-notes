@@ -19,7 +19,8 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 internal class TapePlacer(private val sheet: NotebookSheet) {
   private var measuredPage: NotePage? = null
   private var measuredLayout: Layout? = null
-  private var boxes: List<TextBox> = emptyList()
+  private var typed: List<TextBox> = emptyList()
+  private var ink: List<TextBox> = emptyList()
 
   fun place(drawn: PenStroke, tools: NotebookTools): PenStroke {
     val points = if (tools.tapeStraight) TapePlacement.straighten(drawn.points)
@@ -27,16 +28,18 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
     val style = TapeStyle(tools.tapePattern)
     var stroke = drawn.copy(points = points, tape = style.takeUnless { it.isDefault })
     if (tools.tapeFitText) {
+      // D59: only ever thinner than the chosen thickness, centred on the text under the strip.
       val (left, right, y) = TapeFitting.span(points)
-      TapeFitting.line(textBoxes(), left, right, y)?.let { stroke = TapeFitting.fit(stroke, it, tools.tapeFit) }
+      measure()
+      stroke = TapeFitting.fit(stroke, TapeFitting.text(typed, ink, left, right, y), drawn.width)
     }
     return stroke
   }
 
-  private fun textBoxes(): List<TextBox> {
+  private fun measure() {
     val page = sheet.page
     val layout = sheet.editor.layout
-    if (page === measuredPage && layout === measuredLayout) return boxes
+    if (page === measuredPage && layout === measuredLayout) return
     measuredPage = page
     measuredLayout = layout
     val typed = ArrayList<TextBox>()
@@ -57,7 +60,7 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
           left + layout.getLineRight(line), top + baseline + font.descent))
       }
     }
-    boxes = typed + TapeFitting.inkBoxes(page.strokes)
-    return boxes
+    this.typed = typed
+    ink = TapeFitting.inkBoxes(page.strokes)
   }
 }

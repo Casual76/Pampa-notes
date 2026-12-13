@@ -1,7 +1,6 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import dev.pampa.pampanotes.core.quaderno.model.Brush
-import dev.pampa.pampanotes.core.quaderno.model.TapeFit
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import dev.pampa.pampanotes.quaderno.ink.LaserStyle
 import androidx.compose.runtime.saveable.Saver
@@ -32,11 +31,11 @@ data class NotebookTools(
   val writingGuide: Boolean = true,
   val guideStrength: Int = 58,
   val keepGuide: Boolean = false,
-  val tape: PenPreset = PenPreset(Brush.TAPE, 0xffdccff3.toInt(), 40f),
+  /** One of the three [TapeThickness] widths. */
+  val tape: PenPreset = PenPreset(Brush.TAPE, 0xffdccff3.toInt(), TapeThickness.THICK.width),
   val tapeStraight: Boolean = true,
   val tapePattern: TapePattern = TapePattern.PLAIN,
   val tapeFitText: Boolean = false,
-  val tapeFit: TapeFit = TapeFit.FULL,
   val eraseTapeOnly: Boolean = false,
   val lassoTapes: Boolean = lassoPens,
   val laserStyle: LaserStyle = LaserStyle.OUTLINE,
@@ -50,7 +49,10 @@ data class NotebookTools(
   }
 }
 
+/** Saved tools may come from an older build: unknown fields (such as the old tapeFit) are skipped. */
+internal val toolsJson = Json { ignoreUnknownKeys = true }
+
 internal val notebookToolsSaver = Saver<NotebookTools, String>(
   save = { Json.encodeToString(it) },
-  restore = { runCatching { Json.decodeFromString<NotebookTools>(it) }.getOrNull() },
+  restore = { runCatching { toolsJson.decodeFromString<NotebookTools>(it) }.getOrNull() },
 )

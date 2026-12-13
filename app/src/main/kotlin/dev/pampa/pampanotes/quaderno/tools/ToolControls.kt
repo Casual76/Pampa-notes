@@ -97,7 +97,7 @@ internal val NotebookTools.tipSize: Float
 internal val NotebookTools.tipSizes: List<Float>
   get() = when {
     selected == EditorTool.ERASER -> FluidInkDefaults.EraserWidths.map { it.value / 2 }
-    selected == EditorTool.TAPE -> listOf(8f, 16f, 24f, 32f, 40f, 64f, 96f, 144f)
+    selected == EditorTool.TAPE -> TapeThickness.entries.map { it.width }
     selected == EditorTool.HIGHLIGHTER -> FluidInkDefaults.HighlighterWidths.map { it.value }
     pen.brush == Brush.PENCIL -> FluidInkDefaults.PencilWidths.map { it.value }
     else -> FluidInkDefaults.PenWidths.map { it.value }

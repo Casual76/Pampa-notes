@@ -180,9 +180,6 @@ data class PenStroke(
 /** Il motivo stampato sul nastro di ripasso. [PLAIN] e' la tinta piena dei nastri di prima. */
 enum class TapePattern { PLAIN, DOTS, CROSSES, STRIPES, CHECKS, WAVES, GRID, ZIGZAG, CONFETTI }
 
-/** Quale parte della riga copre il nastro quando lo spessore si adatta al testo. Non si salva: posizione e spessore bastano. */
-enum class TapeFit { TOP, MIDDLE, FULL }
-
 /** Gli attributi del nastro oltre a colore e spessore. Il valore di serie non aggiunge niente al documento. */
 data class TapeStyle(val pattern: TapePattern = TapePattern.PLAIN) {
   val isDefault get() = pattern == TapePattern.PLAIN

@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import dev.pampa.pampanotes.quaderno.tools.TapeThickness
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -310,44 +311,63 @@ class TapeStudyTest {
     assertEquals(0, changes)
   }
 
-  @Test fun fittingToTheTextCoversTheTypedLineOrTheHandwritingUnderTheStrip() {
-    // The band of a typed line is its font's box, measured from the baseline.
+  // D59: fitting only reduces. A typed line: the strip becomes its glyph box, centred on it.
+  @Test fun fittingShrinksTheStripToTheTypedLineAndCapsItAtTheChosenThickness() {
     val layout = requireNotNull(sheet.editor.layout)
     val baseline = sheet.editor.totalPaddingTop + layout.getLineBaseline(0).toFloat()
     val font = sheet.editor.paint.fontMetricsInt
     val top = baseline + font.ascent
     val bottom = baseline + font.descent
-    val fit = settings.copy(tapeFitText = true, tapePattern = TapePattern.DOTS)
-    bind(original.copy(strokes = emptyList()), fit)
     val middle = (top + bottom) / 2
+    val thick = settings.copy(tapeFitText = true, tapePattern = TapePattern.DOTS,
+      tape = settings.tape.copy(width = TapeThickness.THICK.width))
+    assertTrue("The thick tape covers a typed line", bottom - top < TapeThickness.THICK.width)
+    bind(original.copy(strokes = emptyList()), thick)
     send(MotionEvent.ACTION_DOWN, 30f, middle + 3f, true)
     send(MotionEvent.ACTION_MOVE, 120f, middle + 6f, true)
     send(MotionEvent.ACTION_UP, 200f, middle + 4f, true)
     val typed = sheet.page.strokes.single()
     assertEquals(TapeStyle(TapePattern.DOTS), typed.tape)
-    assertEquals((bottom - top) * 1.24f, typed.width, .5f)
-    assertEquals(middle, typed.points.y(0), .5f)
+    assertEquals(bottom - top, typed.width, 1f)
+    assertEquals(middle, typed.points.y(0), 1f)
     assertEquals(typed.points.y(0), typed.points.y(1), 0f)
-    // Handwriting on blank paper, covered in the middle only.
-    val letters = List(4) { i ->
-      PenStroke(id = "l$i", brush = Brush.FOUNTAIN, width = 4f, points = InkPoints.Builder().apply {
-        add(400f + i * 30f, 402f, 0); add(412f + i * 30f, 438f, 20)
-      }.build())
-    }
-    bind(NotePage(strokes = letters), fit.copy(tapeFit = TapeFit.MIDDLE, tapePattern = TapePattern.PLAIN))
-    send(MotionEvent.ACTION_DOWN, 390f, 431f, true)
-    send(MotionEvent.ACTION_UP, 520f, 433f, true)
-    val written = sheet.page.strokes.last()
-    assertNull(written.tape)
-    assertEquals(420f, written.points.y(0), .5f)
-    assertEquals(40f * .56f, written.width, .5f)
-    // Away from any text the strip keeps the chosen width and place.
+    // The thin tape stays thin over the same line, centred on it.
+    bind(original.copy(strokes = emptyList()), thick.copy(tape = thick.tape.copy(width = TapeThickness.THIN.width)))
+    send(MotionEvent.ACTION_DOWN, 30f, middle + 3f, true)
+    send(MotionEvent.ACTION_UP, 200f, middle + 3f, true)
+    val thin = sheet.page.strokes.single()
+    assertEquals(TapeThickness.THIN.width, thin.width, 0f)
+    assertEquals(middle, thin.points.y(0), 1f)
+    // Away from any text the strip keeps the chosen thickness and place.
     send(MotionEvent.ACTION_DOWN, 600f, 650f, true)
     send(MotionEvent.ACTION_UP, 800f, 650f, true)
     val free = sheet.page.strokes.last()
-    assertEquals(settings.tape.width, free.width, 0f)
+    assertEquals(TapeThickness.THIN.width, free.width, 0f)
     assertEquals(650f, free.points.y(0), 0f)
-    assertNull(free.tape)
+  }
+
+  // D59: with no typed line under it, the strip fits the handwriting its centreline crosses.
+  @Test fun fittingToHandwritingAloneCoversTheLettersButNeverGrowsTheTape() {
+    fun letters(top: Float, height: Float) = List(4) { i ->
+      PenStroke(id = "l$top$i", brush = Brush.FOUNTAIN, width = 4f, points = InkPoints.Builder().apply {
+        add(400f + i * 30f, top + 2f, 0); add(412f + i * 30f, top + height - 2f, 20)
+      }.build())
+    }
+    // Small letters 20 high: the medium tape shrinks to them.
+    val medium = settings.copy(tapeFitText = true, tape = settings.tape.copy(width = TapeThickness.MEDIUM.width))
+    bind(NotePage(strokes = letters(408f, 20f) + letters(600f, 40f)), medium)
+    send(MotionEvent.ACTION_DOWN, 390f, 421f, true)
+    send(MotionEvent.ACTION_UP, 520f, 421f, true)
+    val small = sheet.page.strokes.last()
+    assertNull(small.tape)
+    assertEquals(20f, small.width, .5f)
+    assertEquals(418f, small.points.y(0), .5f)
+    // Letters 40 high are taller than the medium tape: it stays medium, centred on them.
+    send(MotionEvent.ACTION_DOWN, 390f, 623f, true)
+    send(MotionEvent.ACTION_UP, 520f, 623f, true)
+    val tall = sheet.page.strokes.last()
+    assertEquals(TapeThickness.MEDIUM.width, tall.width, 0f)
+    assertEquals(620f, tall.points.y(0), .5f)
   }
 
   // H1: a strip out of view never reaches reveal(): its fade must still end, and the sheet stop redrawing.
@@ -372,7 +392,7 @@ class TapeStudyTest {
     val photoAt = value.indexOf('\n', 11)
     val page = NotePage(text = PageText(value, paragraphs = listOf(ParagraphSpan(0, ParagraphStyle(lineSpacing = 150))),
       figures = listOf(TextFigure(photoAt, 300))))
-    bind(page, settings.copy(tapeFitText = true))
+    bind(page, settings.copy(tapeFitText = true, tape = settings.tape.copy(width = TapeThickness.THICK.width)))
     val layout = requireNotNull(sheet.editor.layout)
     val font = sheet.editor.paint.fontMetricsInt
     for (line in 0..1) {
@@ -382,7 +402,7 @@ class TapeStudyTest {
       send(MotionEvent.ACTION_UP, 160f, middle + 2f, true)
       val strip = sheet.page.strokes.last()
       assertEquals("Line $line", middle, strip.points.y(0), 1f)
-      assertEquals("Line $line", (font.descent - font.ascent) * 1.24f, strip.width, 1f)
+      assertEquals("Line $line", (font.descent - font.ascent).toFloat(), strip.width, 1f)
     }
   }
 }
