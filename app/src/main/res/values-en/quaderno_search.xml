@@ -1,0 +1,32 @@
+<resources>
+  <!-- N5 · Fast local search, highlighted excerpts, folder filter, and jump to match -->
+  <string name="qsearch_scope_all">All notes</string>
+  <string name="qsearch_scope_folder">In this folder</string>
+  <string name="qsearch_section_notes">Notes</string>
+  <string name="qsearch_section_transcripts">Transcripts</string>
+  <string name="qsearch_all_notes">Search all notes</string>
+  <string name="qsearch_badge_title">Title</string>
+  <string name="qsearch_badge_tag">Tag</string>
+  <string name="qsearch_badge_page">Page %1$d</string>
+  <string name="qsearch_badge_pdf_page">PDF · Page %1$d</string>
+  <string name="qsearch_badge_bookmark">Bookmark</string>
+  <string name="qsearch_badge_transcript">Transcript</string>
+  <string name="qsearch_jump_banner">Find: “%1$s”</string>
+  <string name="qsearch_jump_open_find">Find</string>
+  <string name="qsearch_jump_clear">Clear highlight</string>
+
+  <!-- D54 · Per-note biometric / PIN lock -->
+  <string name="qlock_lock_note">Lock note</string>
+  <string name="qlock_unlock_note">Remove lock</string>
+  <string name="qlock_badge">Locked note</string>
+  <string name="qlock_hidden">Content hidden</string>
+  <string name="qlock_prompt_open">Unlock note</string>
+  <string name="qlock_prompt_lock">Confirm to lock</string>
+  <string name="qlock_prompt_unlock">Confirm to remove lock</string>
+  <string name="qlock_requires_security">Set up a screen lock or fingerprint on this device first.</string>
+  <string name="qlock_action_blocked">Unlock the locked note first.</string>
+  <string name="qlock_folder_blocked">This folder contains a locked note.</string>
+  <string name="qlock_failed">Authentication failed.</string>
+  <string name="qlock_locked_done">Note locked.</string>
+  <string name="qlock_unlocked_done">Lock removed.</string>
+</resources>

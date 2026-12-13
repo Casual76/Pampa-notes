@@ -48,6 +48,8 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var onIncomingPhoto: ((IncomingPhoto) -> Boolean)? = null
   internal var endTypingGroup: () -> Unit = {}
   internal var clipboardError: () -> Unit = {}
+  /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
+  internal var sensitiveClipboard: Boolean = false
   private val clipboard = NotebookClipboard(this)
 
   private var editor = PageTextEditor()

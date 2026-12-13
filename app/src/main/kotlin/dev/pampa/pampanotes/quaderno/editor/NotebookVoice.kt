@@ -225,7 +225,12 @@ internal fun VoicePanel(
         key(recording.id) {
           val name = recording.title.ifBlank { stringResource(R.string.qn_record_name, order + 1) }
           val version = recording.versions.firstOrNull { it.id == recording.currentVersion }
-          var showTranscript by rememberSaveable { mutableStateOf(false) }
+          var showTranscript by rememberSaveable(recording.id) {
+            mutableStateOf(correction.expandedTranscriptId == recording.id)
+          }
+          LaunchedEffect(correction.expandedTranscriptId, recording.id) {
+            if (correction.expandedTranscriptId == recording.id) showTranscript = true
+          }
           FluidListGroup {
             recording.parts.forEachIndexed { index, part ->
               val duration = elapsedLabel(part.durationMs)
@@ -302,6 +307,8 @@ private fun ListeningLeadSetting() {
 internal class VoiceEditing(private val editing: () -> Unit = {}) {
   var visible by mutableStateOf(false)
   var recordingId by mutableStateOf<String?>(null)
+  /** L5 · Trascrizione da aprire subito nel pannello voce dopo un salto dalla ricerca globale N5. */
+  var expandedTranscriptId by mutableStateOf<String?>(null)
   var source by mutableStateOf<RecordingVersion?>(null)
   var closeRequest by mutableIntStateOf(0)
   var saving by mutableStateOf(false)
@@ -330,6 +337,7 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
     }
     visible = false
     recordingId = null
+    expandedTranscriptId = null
     saved = null
   }
 }

@@ -9,6 +9,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import android.icu.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -105,6 +106,41 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     check(!closed)
     require(note.info.id == id && note.info.trashedAt == null)
     return note.pages.mapIndexedNotNull { index, p -> p.pdf?.let { PdfNotePage(id, p.id, index, it) } }
+  }
+
+  /** M9 · Percorso rapido su una sola pagina PDF (usato dal salto dalla ricerca globale N5 senza scansionare tutto il libro). */
+  suspend fun findOnPage(
+    note: NotebookDocument,
+    pageIndex: Int,
+    query: String,
+    limit: Int = MAX_RESULTS,
+  ): PdfMatches = reading { ticket ->
+    require(limit in 1..MAX_RESULTS && query.length <= MAX_TERM)
+    val page = references(note).firstOrNull { it.index == pageIndex } ?: return@reading PdfMatches(emptyList())
+    val term = query.trim().replace(WHITESPACE, " ")
+    if (term.isEmpty() || !page.matches(note)) return@reading PdfMatches(emptyList())
+    val source = page.source
+    var copied = 0L
+    val layout = try {
+      read(ticket) { pagesReader ->
+        pagesReader.read(id, source.asset, source.index, onRead = { bytes ->
+          copied += bytes
+          if (copied > COPY_LIMIT) throw PdfScanLimit()
+        }) { pdf ->
+          checkCurrent(ticket)
+          (pdf as FluidPageText).pageText(source.index).also { checkCurrent(ticket) }
+        }
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: PdfScanLimit) {
+      return@reading PdfMatches(emptyList(), truncated = true)
+    } catch (_: Exception) {
+      return@reading PdfMatches(emptyList(), unavailable = 1)
+    }
+    val hasText = !layout.isBlank
+    val matches = layout.findOnPage(page, term, limit)
+    PdfMatches(matches, truncated = matches.size >= limit, unavailable = 0, hasText = hasText)
   }
 
   suspend fun find(note: NotebookDocument, query: String, limit: Int = MAX_RESULTS): PdfMatches =
@@ -263,6 +299,33 @@ private suspend fun FluidPageTextLayout.findOnPage(
     }.map { it.intersect(Rect(0f, 0f, 1f, 1f)) }.filter { it.width > 0f && it.height > 0f }.take(64).toList()
     found.add(PdfMatch(page, snippet, boxes))
     start = to
+  }
+  if (found.isNotEmpty()) return found
+  // M9 · Ripiego senza accenti e con scomposizione delle legature PDF (es. «gravita» -> «gravità», «fisica» -> «ﬁsica»).
+  val normTerm = SearchText.normalizeQuery(term)
+  if (normTerm.length < 2) return found
+  val normalized = SearchText.normalizeWithMap(flat)
+  val normVal = normalized.value
+  var normCursor = 0
+  while (normCursor < normVal.length && found.size < limit) {
+    task.ensureActive()
+    val hit = normVal.indexOf(normTerm, normCursor)
+    if (hit < 0) break
+    val from = normalized.starts[hit]
+    val to = normalized.ends[hit + normTerm.length - 1]
+    if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to)) {
+      val left = (from - 32).coerceAtLeast(0)
+      val right = minOf(to + 48, flat.length)
+      val snippet = flat.substring(
+        if (boundaries.isBoundary(left)) left else boundaries.following(left),
+        if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
+      ).trim()
+      val boxes = rects(positions[from] until positions[to]).asSequence().filter {
+        it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite()
+      }.map { it.intersect(Rect(0f, 0f, 1f, 1f)) }.filter { it.width > 0f && it.height > 0f }.take(64).toList()
+      found.add(PdfMatch(page, snippet, boxes))
+    }
+    normCursor = hit + normTerm.length
   }
   return found
 }

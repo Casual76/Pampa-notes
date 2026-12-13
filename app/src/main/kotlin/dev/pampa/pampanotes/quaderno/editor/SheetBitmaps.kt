@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.icons.Description
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Lock
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
@@ -319,6 +320,15 @@ private val previewSlots = Semaphore(1)
 internal fun NoteThumbnail(info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia) {
   val context = LocalContext.current
   val title = info.title.ifBlank { stringResource(R.string.note_untitled) }
+  // D54 · Una nota bloccata non legge né mostra mai miniature o anteprime del contenuto.
+  if (info.locked) {
+    FluidIcon(
+      FluidIcons.Lock,
+      contentDescription = stringResource(R.string.qlock_badge),
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    return
+  }
   val thumbnail by key(info, revision) {
     produceState<Bitmap?>(null) {
       try {
@@ -349,7 +359,7 @@ internal suspend fun renderThumbnail(
 ) = previewSlots.withPermit {
   withContext(Dispatchers.IO) {
     val task = currentCoroutineContext()
-    if (info.trashedAt != null || !allowed()) throw SecurityException()
+    if (info.trashedAt != null || info.locked || !allowed()) throw SecurityException()
     val expected = mapOf(info.id to revision)
     if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
     val preview = store.previewWithMedia(info) { task.ensureActive() }

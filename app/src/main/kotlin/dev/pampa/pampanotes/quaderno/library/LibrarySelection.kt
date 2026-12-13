@@ -111,7 +111,7 @@ internal fun librarySelectionToolbar(
           button("trash", FluidIcons.Delete, trash, caption = trash, role = FluidButtonRole.Destructive,
             placement = FluidToolbarPlacement.BottomBar, enabled = count > 0, onClick = { confirming = true })
         }
-        if (count == 1) {
+        if (count == 1 && !chosen.single().locked) {
           button("cover", FluidIcons.PhotoAlbum, cover, onClick = { onCover(chosen.single().id) })
         }
         action("more", FluidIcons.MoreHoriz, more) {

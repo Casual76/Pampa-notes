@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -38,9 +39,12 @@ import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ReadingPositions
+import dev.pampa.pampanotes.quaderno.SearchJump
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
@@ -86,6 +90,15 @@ internal fun NotebookEditor(
   initialDark: Boolean? = null,
   /** N4b · Disegno col dito di serie dalle Impostazioni (D22: falso di serie). */
   defaultDrawWithFinger: Boolean = false,
+  /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
+  searchJump: SearchJump? = null,
+  onConsumeSearchJump: () -> Unit = {},
+  /** N5 · «Cerca in tutte le note» dal menu dell'editor o da Trova. */
+  onSearchAllNotes: ((String) -> Unit)? = null,
+  /** D54 · Blocca o sblocca la nota aperta con impronta o PIN. */
+  onToggleLock: (() -> Unit)? = null,
+  /** H11 · Segnala una copia di tratti/foto negli appunti interni così da svuotarli allo sfondo/chiusura se bloccata. */
+  onCopiedInk: () -> Unit = {},
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -169,6 +182,9 @@ internal fun NotebookEditor(
   var readPdf by rememberSaveable { mutableStateOf(false) }
   var pdfDestination by remember { mutableStateOf<PdfJump?>(null) }
   var destination by remember { mutableStateOf<TextMatch?>(null) }
+  var prefillFindQuery by rememberSaveable(info.id) { mutableStateOf("") }
+  var prefillFindPdf by rememberSaveable(info.id) { mutableStateOf<Boolean?>(null) }
+  var searchBannerQuery by remember(info.id) { mutableStateOf<String?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
   var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
@@ -318,6 +334,78 @@ internal fun NotebookEditor(
     }
   }
   LaunchedEffect(listening) { if (!listening) follow = false }
+  // N5 · Applica il salto da ricerca globale: apre la pagina trovata, evidenzia la parola e precompila Trova.
+  LaunchedEffect(searchJump, info.id) {
+    val jump = searchJump ?: return@LaunchedEffect
+    if (jump.noteId != info.id) return@LaunchedEffect
+    onConsumeSearchJump()
+    val q = jump.query.trim()
+    if (q.isNotEmpty()) {
+      prefillFindQuery = q
+      prefillFindPdf = if (jump.field == SearchFieldKind.PDF) true else if (jump.field == SearchFieldKind.TEXT) false else null
+      searchBannerQuery = q
+    }
+    val currentDoc = session.state.value.document
+    val targetIdx = jump.pageId?.let { pid -> currentDoc.pages.indexOfFirst { it.id == pid }.takeIf { it >= 0 } }
+      ?: jump.pageIndex?.takeIf { it in currentDoc.pages.indices }
+    if (targetIdx != null) {
+      session.showPage(targetIdx)
+      canvas?.scrollToPage(targetIdx)
+    }
+    when (jump.field) {
+      SearchFieldKind.TEXT -> {
+        val idx = targetIdx ?: session.state.value.index
+        val targetPage = currentDoc.pages.getOrNull(idx)
+        val hit = if (targetPage != null && jump.matchStart != null && jump.matchEnd != null) {
+          targetPage.textMatchAt(idx, jump.matchStart, jump.matchEnd)
+        } else {
+          currentDoc.findTyped(q).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
+            ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
+              currentDoc.findTyped(word).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
+            }
+        }
+        if (hit != null) {
+          if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
+          destination = hit
+        }
+      }
+      SearchFieldKind.PDF -> {
+        if (q.isNotEmpty()) {
+          // M9 · Cerca prima sulla sola pagina di destinazione (senza scansionare l'intero PDF), con ripiego per parole.
+          val hit = if (targetIdx != null) {
+            runCatching { cache.pdf.findOnPage(currentDoc, targetIdx, q) }.getOrNull()?.matches?.firstOrNull()
+              ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
+                runCatching { cache.pdf.findOnPage(currentDoc, targetIdx, word) }.getOrNull()?.matches?.firstOrNull()
+              }
+          } else {
+            runCatching { cache.pdf.find(currentDoc, q) }.getOrNull()?.matches?.firstOrNull()
+          }
+          if (hit != null) {
+            if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+            session.showPage(hit.page.index)
+            pdfDestination = PdfJump(hit.page, hit.bounds)
+          }
+        }
+      }
+      SearchFieldKind.BOOKMARK -> {
+        // L5 · Riproduce il segnalibro trovato se l'audio è disponibile; altrimenti apre il pannello voce sulla registrazione.
+        val targetRec = jump.recordingId?.let { rid -> currentDoc.recordings.firstOrNull { it.id == rid } }
+        val mark = jump.timeMs?.let { ms -> targetRec?.bookmarks?.firstOrNull { it.audio.startMs == ms } }
+        val part = mark?.let { m -> targetRec?.parts?.firstOrNull { it.id == m.audio.partId } }
+        if (mark != null && part != null && part.playbackIssue(currentDoc) == null) {
+          play(mark.audio)
+        } else {
+          voiceEdits.expandedTranscriptId = jump.recordingId
+          voices = true
+        }
+      }
+      SearchFieldKind.TRANSCRIPT -> {
+        voiceEdits.expandedTranscriptId = jump.recordingId
+        voices = true
+      }
+      else -> Unit
+    }
+  }
   LaunchedEffect(destination, page.id, canvas) {
     val target = destination ?: return@LaunchedEffect
     val current = canvas ?: return@LaunchedEffect
@@ -336,11 +424,12 @@ internal fun NotebookEditor(
   LaunchedEffect(pdfDestination, page.id, canvas) {
     val target = pdfDestination ?: return@LaunchedEffect
     val current = canvas ?: return@LaunchedEffect
+    // M9 · Consuma `pdfDestination` solo quando la pagina di destinazione è davvero attiva, evitando di perdere il salto.
     if (target.page.id == page.id) {
       withFrameNanos { }
       if (target.page.matches(session.state.value.document)) current.pdfNavigation.visit(target, accent)
+      pdfDestination = null
     }
-    pdfDestination = null
   }
 
   val undo: () -> Unit = {
@@ -450,6 +539,39 @@ internal fun NotebookEditor(
       }
     }
     note.draft?.let { RecordingBar(session, it, ::finish, onRecover, readingOnly) }
+    searchBannerQuery?.let { term ->
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(MaterialTheme.colorScheme.secondaryContainer)
+          .padding(horizontal = FluidScreenDefaults.HorizontalPadding, vertical = FluidMetrics.GlassSpacing / 2),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      ) {
+        Text(
+          text = stringResource(R.string.qsearch_jump_banner, term),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        FluidButton(
+          text = stringResource(R.string.qsearch_jump_open_find),
+          onClick = ::openSearch,
+          style = FluidButtonStyle.Tinted,
+        )
+        FluidBarAction(
+          icon = FluidIcons.Close,
+          contentDescription = stringResource(R.string.qsearch_jump_clear),
+          onClick = {
+            searchBannerQuery = null
+            prefillFindQuery = ""
+            prefillFindPdf = null
+          },
+        )
+      }
+    }
     if (playback.partId != null) PlaybackBar(player, playback, follow, { follow = !follow })
     if (note.paginated) {
       PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
@@ -539,11 +661,15 @@ internal fun NotebookEditor(
                   onNoticeText(resources.getQuantityString(R.plurals.qn_cut_photos_kept, kept, kept))
                 }
                 sheet.onCopied = { entry ->
+                  onCopiedInk()
                   InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
                 }
                 sheet.savedSelectionPageId = page.id
                 sheet.savedSelection = savedSelection
                 sheet.readingOnly = readingOnly
+                // D54 / H11 · Una nota bloccata non mette PNG negli appunti e segna il testo copiato come sensibile.
+                sheet.offersPicture = !info.locked
+                sheet.editor.sensitiveClipboard = info.locked
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
                 sheet.bind(latest.document.pages, latest.index, activeTools, dark, latest.document.paginated)
                 sheet.missingMedia = latest.document.missingMedia
@@ -643,7 +769,18 @@ internal fun NotebookEditor(
     }
   }
 
-  NotebookFindPanel(note, session, find && foreground, { find = false }, cache.pdf, ::visitPdf, readingOnly) { hit ->
+  NotebookFindPanel(
+    note = note,
+    session = session,
+    visible = find && foreground,
+    close = { find = false },
+    pdfReader = cache.pdf,
+    visitPdf = ::visitPdf,
+    readingOnly = readingOnly,
+    initialQuery = prefillFindQuery,
+    initialPdf = prefillFindPdf,
+    onSearchAllNotes = onSearchAllNotes,
+  ) { hit ->
     if (!find) return@NotebookFindPanel
     find = false
     finish()
@@ -660,7 +797,7 @@ internal fun NotebookEditor(
     onJump = { index -> canvas?.scrollToPage(index) }) {
     pageList = false
   }
-  if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
+  if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)
   VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked,
     voiceEdits, readingOnly)
   JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
@@ -680,6 +817,12 @@ internal fun NotebookEditor(
     else listOf(
       buildList {
         add(NoteCommand(R.string.qn_find, FluidIcons.Search, ::openSearch))
+        if (onSearchAllNotes != null) {
+          add(NoteCommand(R.string.qsearch_all_notes, FluidIcons.Search) {
+            finish()
+            onSearchAllNotes(prefillFindQuery)
+          })
+        }
         if (!wide) {
           add(NoteCommand(R.string.qn_fullscreen, InkSymbols.expand, ::toggleFullScreen))
           if (!readingOnly) add(NoteCommand(R.string.qn_reading, FluidIcons.MenuBook, ::toggleReading))
@@ -709,6 +852,15 @@ internal fun NotebookEditor(
             if (info.pinned) FluidIcons.Filled.Star else FluidIcons.Star) {
             session.favorite(!info.pinned)
           })
+          if (onToggleLock != null) {
+            add(NoteCommand(
+              if (info.locked) R.string.qlock_unlock_note else R.string.qlock_lock_note,
+              if (info.locked) FluidIcons.LockOpen else FluidIcons.Lock,
+            ) {
+              finish()
+              onToggleLock()
+            })
+          }
         }
       },
       buildList {
@@ -722,13 +874,16 @@ internal fun NotebookEditor(
           setTools(tools.copy(drawWithFinger = !tools.drawWithFinger))
         })
       },
-      listOf(
-        NoteCommand(R.string.qn_save_as, FluidIcons.Save, onExport),
-        NoteCommand(R.string.qn_print, FluidIcons.Print) {
-          finish()
-          if (info.conversion == null) onPrint() else confirmPrint = true
-        },
-      ),
+      buildList {
+        // H7 / D54 · Una nota bloccata non esce in chiaro (export/stampa): prima va rimosso il blocco.
+        if (!info.locked) {
+          add(NoteCommand(R.string.qn_save_as, FluidIcons.Save, onExport))
+          add(NoteCommand(R.string.qn_print, FluidIcons.Print) {
+            finish()
+            if (info.conversion == null) onPrint() else confirmPrint = true
+          })
+        }
+      },
       add,
     )
   }

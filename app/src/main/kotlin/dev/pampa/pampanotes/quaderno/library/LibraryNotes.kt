@@ -76,10 +76,12 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
     fun permitted(note: NoteInfo) = note.folderId == NoteInfo.ROOT || note.folderId in available.folders
     val readable = active.filter { permitted(it) && type.accepts(it) }
     if (query.isNotBlank()) {
-      val titles = available.visibleNotes(readable, query)
+      // D54 · Le note bloccate non compaiono mai nei risultati di ricerca.
+      val searchable = readable.filterNot { it.locked }
+      val titles = available.visibleNotes(searchable, query)
       if (matches.isEmpty()) return titles
       val ids = titles.mapTo(hashSetOf()) { it.id }
-      return readable.filter { it.id in ids || it.id in matches }
+      return searchable.filter { it.id in ids || it.id in matches }
     }
     return when (view) {
       LibraryView.Folder -> readable.filter { it.folderId == available.currentId }
@@ -89,8 +91,9 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
       LibraryView.Recordings -> readable.filter { it.id in recordings }
       LibraryView.Tag -> {
         val wanted = activeTag?.let(::canonicalTagKey).orEmpty()
+        // M1 · D54: una nota bloccata non compare mai nelle viste per tag condivisi.
         if (wanted.isEmpty()) emptyList()
-        else readable.filter { note -> note.tags.any { canonicalTagKey(it) == wanted } }
+        else readable.filter { note -> !note.locked && note.tags.any { canonicalTagKey(it) == wanted } }
       }
       LibraryView.Trash -> all.filter {
         it.trashedAt != null && type.accepts(it) && (it.folderId == NoteInfo.ROOT || library.classified(it.folderId))
@@ -104,6 +107,7 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
     val labels = linkedMapOf<String, String>()
     val totals = linkedMapOf<String, Int>()
     for (note in active) {
+      if (note.locked) continue
       if (note.folderId != NoteInfo.ROOT && note.folderId !in available.folders) continue
       if (!type.accepts(note)) continue
       val seenInNote = hashSetOf<String>()

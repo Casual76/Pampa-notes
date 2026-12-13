@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.text
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.text.Editable
 import android.view.KeyEvent
 import android.view.View
@@ -67,7 +68,11 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
         val copy = TextClipboard.decode(encoded)
         if (copy.value != clip.value || copy.spans != PageTextEditor(clip).runs) return false
       }
-      service.setPrimaryClip(ClipData.newPlainText("", encoded))
+      val data = ClipData.newPlainText("", encoded)
+      if (view.sensitiveClipboard) {
+        data.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+      }
+      service.setPrimaryClip(data)
     } catch (_: RuntimeException) {
       return false
     }
@@ -95,5 +100,9 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     if (content.isEmpty()) return false
     val fragment = if (plain) PageText(content.toString()) else TextClipboard.decode(content)
     return view.replaceSelection(fragment)
+  }
+
+  private companion object {
+    const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
   }
 }
