@@ -126,11 +126,11 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Titoli, testo, tag | Sì, istantanea | Titolo, tag, testo digitato, trascrizione corrente e segnalibri (`C/storage/NotebookArchive.kt:519-545`). Apre e decomprime **ogni** archivio a ogni ricerca (`C/storage/NotebookStore.kt:204-229`) | Con centinaia di note sarà lenta. Serve un indice aggiornato al salvataggio | P1 (P0 prima della biblioteca vera) | M |
-| Risultato in contesto | Estratto evidenziato, apertura nel punto | L'elenco mostra solo le note (`A/library/LibraryNotes.kt:90-111`). Aprire riporta all'ultima posizione letta, non al punto trovato | Servono estratto e salto al punto | P1 | M |
-| Testo del PDF | Sì | Solo dentro la nota (Trova → PDF), non dalla biblioteca | Va aggiunto all'indice | P1 | S |
-| Grafia | Samsung e OneNote cercano anche nello scritto a mano | No (D06 esclude la conversione) | Vedi domanda Q4 | P2 | L |
-| Dove si cerca | Barra in alto e da qualunque punto | Barra della biblioteca e Ctrl+F (`A/library/NotebookLibrary.kt:292,302`). Dalla nota solo Trova nel testo | Dalla nota manca «cerca in tutte le note» | P1 | S |
+| Titoli, testo, tag | Sì, istantanea | Indice binario invertito a trigrammi (`C/search/NotebookSearchIndex.kt`, `index-v2.bin`) aggiornato al salvataggio; 500 note sintetiche `< 300 ms` a freddo; esclude cestino, cartelle non classificate e note bloccate (D54); separazione Note / Trascrizioni | **Chiuso in N5** | — | — |
+| Risultato in contesto | Estratto evidenziato, apertura nel punto | Estratti evidenziati con normalizzazione NFKD/accenti/NBSP/legature (`SearchText`), badge campo/pagina e salto diretto a pagina/parola/segnalibro/trascrizione con banner Trova precompilato (`A/library/LibrarySearchPanel.kt`, `NotebookEditor.kt`) | **Chiuso in N5** | — | — |
+| Testo del PDF | Sì | Indicizzazione progressiva in sottofondo (`pdf-text-v2.bin`) e fast path per singola pagina PDF con ripiego accent-folded (`NotebookPdfReader.findOnPage`) | **Chiuso in N5** | — | — |
+| Grafia | Samsung e OneNote cercano anche nello scritto a mano | Esclusa per scelta (D06, D53) | Fuori perimetro per scelta | — | — |
+| Dove si cerca | Barra in alto e da qualunque punto | Barra biblioteca + Ctrl+F + filtro «Tutte le note» / «In questa cartella» (inclusa la radice) + «Cerca in tutte le note» dal menu dell'editor e da Trova | **Chiuso in N5** | — | — |
 
 ### 1.7 Navigazione dell'app intera
 
@@ -179,7 +179,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Blocco della nota | Samsung blocca con password o biometria | Nessuno in Quaderno. Le «cartelle protette» esistono solo come vincolo di accesso (`A/NotebookAccess.kt`) | U16 aperta | P1 | M |
+| Blocco della nota | Samsung blocca con password o biometria | **D54 (13/12):** blocco per singola nota con impronta/PIN (`FluidSystemAuthenticator`, `FluidLockedContent`, `FLAG_SECURE`), nascosta da miniature, tag, ricerca, Aria, trascrizioni, export, stampa e `InkClipboard` | **Chiuso in D54 + N5.** Da provare con impronta reale sul Tab S9 | — | — |
 | Condividi | Come PDF o immagine, direttamente | Solo «Salva come» verso un file e Stampa. Nessun `ACTION_SEND` | Manca «Condividi → app» senza passare da un file | P1 | S |
 | Stampa | Sì | Sì, sempre in chiaro (`A/output/NotebookPrint.kt`) | Nessuno | — | — |
 | Modelli di nota | Samsung e OneNote | Solo le quattro carte | P2 | P2 | M |
@@ -290,6 +290,7 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
   - una nota nel cestino o in una cartella non classificata non compare mai.
 - **Dipende da:** N4 per gli ingressi. Il formato dell'indice va scelto pensando a Q4.
 - **Sul tablet:** tempo con la biblioteca di prova più grande disponibile.
+- **Stato (13/12).** Fatto e unito su `t3/notes-quaderno` (`a0fe8ec`, insieme a **D54** blocco per singola nota), con revisione indipendente e 2 giri di re-check chiusi (0 bloccanti), benchmark 500 note `< 300 ms` e prove su Android 8 e Android 11 verdi: vedi [STATO](STATO.md). Resta la prova sul Tab S9.
 
 ### N6 · Testo, foto e condivisione
 - **Obiettivo.** Le cose di tutti i giorni che oggi costringono a uscire dall'app.
