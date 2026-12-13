@@ -97,7 +97,7 @@ internal val NotebookTools.tipSize: Float
 internal val NotebookTools.tipSizes: List<Float>
   get() = when {
     selected == EditorTool.ERASER -> FluidInkDefaults.EraserWidths.map { it.value / 2 }
-    selected == EditorTool.TAPE -> listOf(8f, 16f, 24f, 32f, 40f, 64f, 96f, 144f)
+    selected == EditorTool.TAPE -> TapeThickness.entries.map { it.width }
     selected == EditorTool.HIGHLIGHTER -> FluidInkDefaults.HighlighterWidths.map { it.value }
     pen.brush == Brush.PENCIL -> FluidInkDefaults.PencilWidths.map { it.value }
     else -> FluidInkDefaults.PenWidths.map { it.value }
@@ -115,12 +115,16 @@ internal fun sizeText(value: Float): String {
 }
 
 @Composable
-internal fun PenPreset.description(dark: Boolean): String = stringResource(
-  R.string.qtools_preset,
-  stringResource(if (brush == Brush.TAPE) R.string.qtools_tape else penStyles[brush] ?: R.string.qtools_highlighter),
-  fluidColorName(displayColor(dark), fluidLanguage()),
-  sizeText(width),
-)
+internal fun PenPreset.description(dark: Boolean): String =
+  // The tape by its thickness, as the panel names it: «Nastro spesso, giallo».
+  if (brush == Brush.TAPE) stringResource(R.string.qtools_size_value,
+    stringResource(TapeThickness.nearest(width).label), fluidColorName(displayColor(dark), fluidLanguage()))
+  else stringResource(
+    R.string.qtools_preset,
+    stringResource(penStyles[brush] ?: R.string.qtools_highlighter),
+    fluidColorName(displayColor(dark), fluidLanguage()),
+    sizeText(width),
+  )
 
 @Composable
 internal fun Modifier.inkSample(preset: PenPreset, dark: Boolean): Modifier {

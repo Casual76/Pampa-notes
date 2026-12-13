@@ -276,21 +276,23 @@ class TapeOutputTest {
   // L4: handwriting right at the corners of a strip fitted to it stays hidden on the sheet, in
   // the thumbnail and under Word's tape layer.
   @Test fun handwritingAtTheCornersOfAFittedStripStaysCovered() = runBlocking(Dispatchers.IO) {
-    val letters = listOf(26f, 120f, 210f, 300f, 386f).map { x ->
+    val letters = listOf(38f, 120f, 210f, 300f, 374f).map { x ->
       PenStroke(brush = Brush.MONOLINE, color = Color.RED, width = 3f, points = InkPoints.Builder().apply {
-        add(x, 60f, 0)
-        add(x + 2f, 100f, 10)
+        add(x, 66f, 0)
+        add(x + 2f, 94f, 10)
       }.build())
     }
     val boxes = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.inkBoxes(letters)
-    val drawn = PenStroke(brush = Brush.TAPE, color = Color.GREEN, width = 30f, points = InkPoints.Builder().apply {
+    // The thick tape (36) over letters 31 high: fitted to exactly their height.
+    val drawn = PenStroke(brush = Brush.TAPE, color = Color.GREEN, width = 36f, points = InkPoints.Builder().apply {
       add(52f, 80f, 0)
       add(362f, 80f, 10)
     }.build())
-    val line = requireNotNull(dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.line(boxes, 30f, 386f, 80f))
-    val strip = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.fit(drawn, line, TapeFit.FULL)
-    // The letters at both ends reach into the square ends of the strip.
-    assertTrue(26f > 52f - strip.width / 2 && 388f < 362f + strip.width / 2)
+    val text = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.text(emptyList(), boxes, 52f, 362f, 80f)
+    val strip = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.fit(drawn, text, drawn.width)
+    assertEquals(31f, strip.width, .01f)
+    // The letters at both ends reach into the square ends of the strip, and up to its edges.
+    assertTrue(38f > 52f - strip.width / 2 && 376f < 362f + strip.width / 2)
     val page = NotePage(width = 512f, height = 512f, text = PageText("Titolo"), strokes = letters + strip)
     val probes = letters.flatMap { stroke -> listOf(0f, .5f, 1f).map { t ->
       stroke.points.x(0) + (stroke.points.x(1) - stroke.points.x(0)) * t to

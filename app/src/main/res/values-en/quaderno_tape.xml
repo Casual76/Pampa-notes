@@ -16,10 +16,7 @@
   <string name="qtools_clear_keep">Text, images and recordings stay in the note. Use Undo to restore the strokes.</string>
   <string name="qtools_clear_now">Remove</string>
   <string name="qtools_tape_fit">Fit thickness to text</string>
-  <string name="qtools_tape_fit_note">Where there is no text underneath, the tape keeps the chosen thickness.</string>
-  <string name="qtools_tape_fit_top">Cover the top half of the line</string>
-  <string name="qtools_tape_fit_middle">Cover the middle of the line</string>
-  <string name="qtools_tape_fit_full">Cover the whole line</string>
+  <string name="qtools_tape_fit_note">The tape shrinks to the text under it, never thicker than the chosen thickness. With no text underneath it keeps the chosen thickness.</string>
   <string name="qtools_tape_patterns">Pattern</string>
   <string name="qtools_tape_preview">Tape preview</string>
   <string name="qtools_tape_other_color">Other color</string>
@@ -33,4 +30,8 @@
   <string name="qtools_tape_grid">Grid</string>
   <string name="qtools_tape_zigzag">Zigzag</string>
   <string name="qtools_tape_confetti">Confetti</string>
+  <string name="qtools_tape_thin">Thin tape</string>
+  <string name="qtools_tape_medium">Medium tape</string>
+  <string name="qtools_tape_thick">Thick tape</string>
+  <string name="qtools_tape_thickness_chosen">Thickness in use</string>
 </resources>

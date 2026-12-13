@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -181,5 +183,21 @@ class NotebookToolsTest {
     assertEquals(listOf(tool.marker, tool.pen), reopened.favorites(emptyList()))
     reopened.saveFavorites(emptyList())
     assertTrue(ToolPreferences(context).favorites(listOf(tool.marker)).isEmpty())
+  }
+
+  // The wheel says what the panel says: the tape's three thicknesses by name, not as numbers.
+  @Test fun theWheelNamesTheTapeThicknessesLikeThePanel() {
+    tools = NotebookTools(EditorTool.TAPE)
+    showWheel()
+    val thick = context.getString(R.string.qtools_tape_thick)
+    rule.onNode(SemanticsMatcher("tip state") {
+      it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.StateDescription)?.startsWith(thick) == true
+    }).assertExists()
+    button(R.string.qtools_width).performClick()
+    for (name in listOf(R.string.qtools_tape_thin, R.string.qtools_tape_medium, R.string.qtools_tape_thick)) {
+      button(name).assertExists()
+    }
+    button(R.string.qtools_tape_medium).performClick()
+    rule.runOnIdle { assertEquals(TapeThickness.MEDIUM.width, tools.tape.width, 0f) }
   }
 }

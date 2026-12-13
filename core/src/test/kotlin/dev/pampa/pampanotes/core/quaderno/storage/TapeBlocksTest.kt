@@ -88,7 +88,7 @@ class TapeBlocksTest {
   // L6: fitting only moves and resizes a strip; a plain fitted tape stays a v1 block.
   @Test fun aFittedPlainTapeStaysInTheFirstVersion() {
     val fitted = dev.pampa.pampanotes.core.quaderno.ink.TapeFitting.fit(plain,
-      dev.pampa.pampanotes.core.quaderno.ink.TapeBand(10f, 30f), TapeFit.FULL)
+      dev.pampa.pampanotes.core.quaderno.ink.TapeBand(10f, 30f), plain.width)
     assertEquals(1, version(InkBlocks.encode(listOf(fitted))))
   }
 
