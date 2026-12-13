@@ -111,16 +111,16 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Cartelle annidate | Samsung: cartelle colorate con sottocartelle. OneNote: blocchi, sezioni, pagine | Annidate: crea, rinomina, sposta (`A/library/LibraryFolderSheet.kt:34-37`). Icona e tinta dedotte dal nome (`LibraryFolderSheet.kt:47-58`) | **Non si eliminano.** Il colore non si sceglie (P2) | **P0** | S |
-| Preferiti | Fissa in alto o preferiti | Vista «Preferiti» (`A/library/LibraryNotes.kt:27`) | È nel menu Altro (vedi 1.7) | — | — |
-| Tag | Samsung ha i tag | Tag sulla nota, trovati dalla ricerca (`A/editor/NotebookTags.kt`) | Non c'è un elenco dei tag da cui filtrare | P2 | S |
-| Ordinamento e vista | Per modifica, creazione o titolo. Griglia o elenco | Solo per ultima modifica, raggruppata per mese (`LibraryNotes.kt:77`). Solo griglia | Mancano l'ordinamento e la vista a elenco | P1 | S |
-| Recenti | Sì | Vista «Recenti» fra tutte le cartelle | È nel menu Altro | — | — |
-| Cestino | Samsung lo svuota dopo 30 giorni, si svuota a mano, eliminazione definitiva | Sposta e ripristina (`A/QuadernoViewModel.kt:440-441`). Niente eliminazione definitiva, niente scadenza, niente «Annulla» dopo lo spostamento | Lo spazio non torna mai libero | P1 | S |
+| Cartelle annidate | Samsung: cartelle colorate con sottocartelle. OneNote: blocchi, sezioni, pagine | Annidate: crea, rinomina, sposta, elimina nel cestino con conferma e «Annulla» (`A/library/LibraryFolderSheet.kt`, `LibraryNavigation.kt`), albero ripiegabile nel cassetto/barra laterale (N4b). Icona e tinta dedotte dal nome | **Chiuso in N3 + N4b.** Il colore manuale resta P2 | — | — |
+| Preferiti | Fissa in alto o preferiti | Voce fissa nel cassetto e nella barra laterale (N3/N4) | **Chiuso in N3/N4** | — | — |
+| Tag | Samsung ha i tag | Tag sulla nota (`A/editor/NotebookTags.kt`) ed elenco Tag nel cassetto/barra laterale con filtro canonico NFC + `Locale.ROOT` (N4b) | **Chiuso in N4b** | — | — |
+| Ordinamento e vista | Per modifica, creazione o titolo. Griglia o elenco | Ordinamento per creazione (di serie D55), modifica o titolo ricordato per cartella (`C/library/LibraryOrder.kt`, `LibraryPreferences.kt`); vista griglia o elenco ricordata su dispositivo (`LibraryTiles.kt`, `DevicePreferences.kt`) | **Chiuso in N4b** | — | — |
+| Recenti | Sì | «Tutte le note» per ultima apertura (D55) e selettore ⇄ dentro l'editor con schede Recenti e «In questa cartella» (`RecentNotesSheet.kt`) | **Chiuso in N3 + N4b** | — | — |
+| Cestino | Samsung lo svuota dopo 30 giorni, si svuota a mano, eliminazione definitiva | Elimina cartelle e note con «Annulla», ripristino cartelle/note, «Elimina definitivamente», «Svuota cestino» e scadenza automatica a 30 giorni su `TrashClock` (N3, D52) | **Chiuso in N3** | — | — |
 | Copertine e miniature | Copertine per i quaderni, miniature | Anteprima automatica della prima zona utile oppure quattro illustrazioni (`C/model/NotebookDocument.kt:14`, `A/library/LibraryCovers.kt`) | La raccolta è piccola, ma è un tema della fase grafica | P2 | S |
 | Selezione multipla | Sì | Sì, anche per mese: sposta, duplica, preferiti, cestino, Salva come (`A/library/LibrarySelection.kt`) | Nessuno | — | — |
 | Sposta e copia | Sì | Sposta. Copia = Duplica e poi Sposta | Accettabile | — | — |
-| Titolo automatico | Samsung usa la data o la prima riga | «Senza titolo» | Usare prima riga o data | P2 | S |
+| Titolo automatico | Samsung usa la data o la prima riga | `AutoTitle` alla chiusura dalla prima riga del testo digitato per le note nuove (`C/library/LibraryOrder.kt`, sopravvive a morte del processo senza toccare titoli espliciti né note esistenti) | **Chiuso in N4b** | — | — |
 
 ### 1.6 Ricerca
 
@@ -142,14 +142,14 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 |---|---|---|---|---|---|
 | Aprire l'app | Samsung: tutte le note o l'ultima cartella. OneNote: le ultime note o l'ultima sezione | Ultima cartella visitata (D19, `C/library/LibraryPreferences.kt:39-49`) | Nessuno in Quaderno. **La Home della release è un cruscotto, e T17 la farebbe fallire** | — | — |
 | Percorso e risalita | Samsung: menu laterale. OneNote: riquadro di navigazione | Percorso toccabile (`A/library/LibraryTiles.kt:55`, `NotebookLibrary.kt:361`) | Nessuno | — | — |
-| Recenti, Preferiti, Cestino | Sempre visibili nel menu laterale | Nel menu Altro, due tocchi ciascuno (`NotebookLibrary.kt:329-344`) | Vanno portati in superficie: righe fisse sul telefono, barra laterale sul tablet | P1 | S |
-| Barra laterale sul tablet | Samsung la tiene aperta sul tablet. OneNote ha colonne di blocchi, sezioni e pagine | Nessuna in Quaderno. La release ce l'ha | Riusare `fluidPaneLayout` e `FluidSidebar` | P1 | M |
-| Passare a un'altra nota | GoodNotes ha le schede delle note aperte. Samsung usa il multi-finestra. OneNote ha l'elenco delle pagine accanto | Solo tornando alla biblioteca | Serve un selettore di note recenti o aperte dentro l'editor | P1 | M |
-| Indietro | Prevedibile | Prima la ruota o il pannello, poi la selezione, poi la nota (ESPERIENZA §1). Lo swipe di pagina è spento (`QuadernoActivity.kt:131`). Indietro di sistema attivo | Va provato sul tablet con il gesto di sistema dal bordo mentre si scrive vicino al bordo | P1 | S |
-| Impostazioni | Pagina impostazioni | Nessuna. Le preferenze degli strumenti stanno nei pannelli degli strumenti | Mancano i valori di serie: penna, dito, tema, carta, comportamento del tasto | P1 | M |
-| Rotazione e morte del processo | Riprende dov'era | Riprende nota, pagina, punto e zoom (`A/QuadernoViewModel.kt:385-395`, `A/ReadingPositions.kt:11`, 48 posizioni) | Nessuno | — | — |
-| Creare una nota | Un tocco ovunque, anche da widget e scorciatoia | Un tocco nella cartella (`NotebookLibrary.kt:327`) | Manca la scorciatoia dell'icona «Nuova nota». Il widget è P2 | P2 | S |
-| Ricevere da altre app | «Condividi → Samsung Notes» | Il manifest di Quaderno ha solo `MAIN` (`app/src/quaderno/AndroidManifest.xml:30-33`) | Manca la condivisione di foto e PDF verso la nota | P1 | S |
+| Recenti, Preferiti, Cestino | Sempre visibili nel menu laterale | Righe fisse nel cassetto ☰ sul telefono/verticale e nella `FluidSidebar` sul tablet in orizzontale (D55) | **Chiuso in N3/N4** | — | — |
+| Barra laterale sul tablet | Samsung la tiene aperta sul tablet. OneNote ha colonne di blocchi, sezioni e pagine | `fluidPaneLayout` + `FluidSidebar` sul tablet in orizzontale, nota a tutto schermo (D50), albero cartelle ripiegabile e sezione Tag | **Chiuso in N4 + N4b** | — | — |
+| Passare a un'altra nota | GoodNotes ha le schede delle note aperte. Samsung usa il multi-finestra. OneNote ha l'elenco delle pagine accanto | Selettore ⇄ dentro l'editor con schede **Recenti** e **In questa cartella** (`RecentNotesSheet.kt`) e ritorno con Indietro | **Chiuso in N4 + N4b** | — | — |
+| Indietro | Prevedibile | Regola provata: cassetto → selezione → ricerca → vista → cartella sopra → uscita; dalla nota → nota di prima (⇄) → biblioteca (`QuadernoNavigationTest`) | **Chiuso in N4.** Da provare il gesto di sistema dal bordo sul tablet | — | — |
+| Impostazioni | Pagina impostazioni | `QuadernoSettingsPage`: penna, disegna col dito D22, tasto laterale, gomma, guida, carta e passo D65, tema Sistema/Chiaro/Scuro, anticipo riascolto D35, cestino D52, azzera recenti/posizioni | **Chiuso in N4b** | — | — |
+| Rotazione e morte del processo | Riprende dov'era | Riprende nota, pagina, punto e zoom (`A/QuadernoViewModel.kt`, `A/ReadingPositions.kt`, 48 posizioni) | Nessuno | — | — |
+| Creare una nota | Un tocco ovunque, anche da widget e scorciatoia | Un tocco nella cartella + scorciatoia statica `quaderno_new_note` sull'icona dell'app (`shortcuts.xml`) | **Chiuso in N4b.** Il widget resta P2 | — | — |
+| Ricevere da altre app | «Condividi → Samsung Notes» | `ACTION_SEND` e `ACTION_SEND_MULTIPLE` per foto (`image/*`) e PDF (`application/pdf`) con scelta destinazione (`IncomingShareSheet.kt`) | **Chiuso in N4b** | — | — |
 | Telefono e tablet | Samsung, sul telefono: elenco e nota a tutta pagina | Stesso stack ovunque, adattato a larghezza e caratteri | Il tablet non sfrutta lo spazio (vedi barra laterale) | P1 | — |
 | Scaletta della nota | OneNote ha l'elenco delle pagine | Nessuna, per una nota continua lunga | Un indice dai titoli digitati | P2 | M |
 | Due note affiancate | Multi-finestra, pop-up | Non verificato | Da provare | P2 | S |
@@ -255,6 +255,7 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
   - l'ordinamento scelto sopravvive al riavvio.
 - **Dipende da:** niente. Può partire subito in parallelo a N1, perché tocca solo `library/` e `QuadernoViewModel`.
 - **Sul tablet:** nessuna prova speciale. Basta un giro di 10 minuti.
+- **Stato (13/12).** Fatto e unito su `t3/notes-quaderno` (`N3` `2c7db5c` + completamento `N4b` `bc169b3`): vedi [STATO](STATO.md).
 
 ### N4 · Navigazione dell'app intera
 - **Obiettivo.** Muoversi fra note e cartelle in uno o due tocchi, sul telefono e sul tablet.
@@ -273,6 +274,7 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
   - una foto condivisa dalla Galleria finisce nella nota scelta.
 - **Dipende da:** N3 per il cestino nella barra laterale. Decisioni Q2 e Q3.
 - **Sul tablet:** gesto Indietro dal bordo mentre si scrive vicino al bordo, multi-finestra, testo al 200% nella barra laterale.
+- **Stato (13/12).** Fatto e unito su `t3/notes-quaderno` (`N4` `2c7db5c` + completamento `N4b` `bc169b3`), con revisione indipendente chiusa, prove JVM e prove su Android 8 e Android 11: vedi [STATO](STATO.md). Resta la prova sul Tab S9.
 
 ### N5 · Ritrovare
 - **Obiettivo.** Una parola scritta a tastiera, in un titolo, in un tag o in un PDF si ritrova subito, e si arriva al punto.
