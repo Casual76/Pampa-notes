@@ -1,0 +1,29 @@
+<resources>
+  <!-- N6 · Collegamenti, tabelle semplici, fotocamera/scanner e condivisione verso altre app -->
+  <string name="qn6_link_open_failed">Impossibile aprire il collegamento.</string>
+  <string name="qn6_table_insert">Tabella</string>
+  <string name="qn6_table_new_title">Nuova tabella</string>
+  <string name="qn6_table_edit_title">Modifica tabella</string>
+  <string name="qn6_table_rows">Righe: %1$d</string>
+  <string name="qn6_table_cols">Colonne: %1$d</string>
+  <string name="qn6_table_header_row">Riga di intestazione</string>
+  <string name="qn6_table_add_row">Aggiungi riga</string>
+  <string name="qn6_table_remove_row">Rimuovi riga</string>
+  <string name="qn6_table_add_col">Aggiungi colonna</string>
+  <string name="qn6_table_remove_col">Rimuovi colonna</string>
+  <string name="qn6_table_delete">Elimina tabella</string>
+  <string name="qn6_table_cell_label">Riga %1$d, colonna %2$d</string>
+  <string name="qn6_table_insert_action">Inserisci tabella</string>
+  <string name="qn6_table_limit">Limite di tabelle raggiunto in questa pagina.</string>
+  <string name="qn6_scan_document">Scansiona documento</string>
+  <string name="qn6_scan_choose_format">Come vuoi inserire le pagine scansionate?</string>
+  <string name="qn6_scan_as_photos">Inserisci come foto</string>
+  <string name="qn6_scan_as_pdf">Importa come PDF</string>
+  <string name="qn6_scan_failed">Impossibile importare la scansione.</string>
+  <string name="qn6_share">Condividi</string>
+  <string name="qn6_share_title">Condividi con altre app</string>
+  <string name="qn6_share_pdf">PDF della nota</string>
+  <string name="qn6_share_page">Immagine di questa pagina</string>
+  <string name="qn6_share_selection">Condividi selezione</string>
+  <string name="qn6_share_failed">Impossibile preparare il file da condividere.</string>
+</resources>

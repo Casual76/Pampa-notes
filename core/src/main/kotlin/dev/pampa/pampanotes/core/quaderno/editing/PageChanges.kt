@@ -31,12 +31,19 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
         if (audio === range.audio) range else range.copy(audio = audio)
       }
       val result = edited.text.copy(anchors = links)
-      if (current.text.figures == before.text.figures || before.images != edited.images) result
+      val rebaseFigures = current.text.figures != before.text.figures && before.images == edited.images
+      val rebaseTables = current.text.tables != before.text.tables
+      if (!rebaseFigures && !rebaseTables) result
       else {
-        // The layout can have been pinned, resized, or restored without changing a
-        // single character. Rebase typing on that layout in both directions.
-        val figures = current.text.afterHistory(before.text, edited.text) { it.active() }.figures
-        if (result.figures == figures) result else result.copy(figures = figures)
+        // H4 · Riusa un unico rebase `afterHistory` per figure e tabelle così modifiche/eliminazioni/Undo in `current`
+        // sopravvivono e traslano i propri offset rispetto a eventuali callback IME ritardate.
+        val rebased = current.text.afterHistory(before.text, edited.text) { it.active() }
+        val nextFigures = if (rebaseFigures) rebased.figures else result.figures
+        val figureOffsets = if (nextFigures.isEmpty()) null else nextFigures.mapTo(hashSetOf()) { it.offset }
+        val rawTables = if (rebaseTables) rebased.tables else result.tables
+        val nextTables = if (figureOffsets == null) rawTables else rawTables.filterNot { it.offset in figureOffsets }
+        if (result.figures == nextFigures && result.tables == nextTables) result
+        else result.copy(figures = nextFigures, tables = nextTables)
       }
     }
     else -> current.text.afterHistory(before.text, edited.text) { it.active() }
@@ -68,6 +75,7 @@ private fun NotebookDocument.avoidFragmentCollisions(page: NotePage, fragments: 
     if (other.id == page.id) continue
     other.strokes.forEach { check(it.id) }
     other.images.forEach { check(it.id) }
+    other.text.tables.forEach { check(it.id) }
   }
   draft?.let { active ->
     check(active.recordingId)
@@ -112,12 +120,23 @@ private fun <T> List<T>.applyChanges(
 
 private fun PageText.afterHistory(before: PageText, edited: PageText, normalize: (AudioAnchor) -> AudioAnchor?): PageText {
   val original = before.value
-  if (original == edited.value) return this
+  if (original == edited.value) {
+    // H4 · Modifica o eliminazione di sola tabella mentre il testo è cambiato in `this`: applica per id sugli offset attuali.
+    if (before.tables == edited.tables) return this
+    val beforeById = before.tables.associateBy { it.id }
+    val editedById = edited.tables.associateBy { it.id }
+    val updated = tables.mapNotNull { tbl ->
+      val old = beforeById[tbl.id]
+      if (old == null || old == editedById[tbl.id]) tbl
+      else editedById[tbl.id]?.copy(offset = tbl.offset)
+    }
+    return if (updated == tables) this else copy(tables = updated)
+  }
   val start = original.commonPrefixWith(edited.value).length
   val suffix = original.substring(start).commonSuffixWith(edited.value.substring(start)).length
   val end = original.length - suffix
   val inserted = edited.value.substring(start, edited.value.length - suffix)
-  val left = insertedPhotoOffset(before) ?: original.commonPrefixWith(value).length
+  val left = insertedBlockOffset(before) ?: original.commonPrefixWith(value).length
   val right = original.length - original.substring(left).commonSuffixWith(value.substring(left)).length
   val delta = value.length - original.length
   // At the same insertion point keep the restored text first. An overlapping deletion
@@ -147,11 +166,19 @@ private fun PageText.afterHistory(before: PageText, edited: PageText, normalize:
 }
 
 /** When the inserted LF is next to other LFs the text alone cannot tell which was new. */
-private fun PageText.insertedPhotoOffset(before: PageText): Int? {
-  if (value.length != before.value.length + 1 || figures.size != before.figures.size + 1) return null
-  val known = before.figures.mapNotNullTo(hashSetOf()) { it.imageId }
-  val added = figures.singleOrNull { it.imageId != null && it.imageId !in known } ?: return null
-  val at = added.offset
+private fun PageText.insertedBlockOffset(before: PageText): Int? {
+  if (value.length != before.value.length + 1) return null
+  val at = when {
+    figures.size == before.figures.size + 1 -> {
+      val known = before.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+      figures.singleOrNull { it.imageId != null && it.imageId !in known }?.offset
+    }
+    tables.size == before.tables.size + 1 -> {
+      val known = before.tables.mapTo(hashSetOf()) { it.id }
+      tables.singleOrNull { it.id !in known }?.offset
+    }
+    else -> null
+  } ?: return null
   return at.takeIf {
     value.regionMatches(0, before.value, 0, at) &&
       value.regionMatches(at + 1, before.value, at, before.value.length - at)

@@ -26,11 +26,12 @@ internal fun PageText.paperLayout(context: Context, pageWidth: Float, dark: Bool
   val width = pageWidth.roundToInt() - 2 * MARGIN
   require(width > 0) { "Margini più grandi del foglio" }
   val body = SpannableStringBuilder(value)
+  val regular = context.resources.getFont(EngineR.font.inter_regular)
   val bold = context.resources.getFont(EngineR.font.inter_bold)
-  body.applyPageSpans(PageTextEditor(this), width, bold, dark = dark)
+  body.applyPageSpans(PageTextEditor(this), width, bold, dark = dark, regular = regular)
   val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = if (dark) Color.WHITE else Color.BLACK
-    typeface = context.resources.getFont(EngineR.font.inter_regular)
+    typeface = regular
     textSize = NotebookTextView.BASE_SIZE
   }
   return StaticLayout.Builder.obtain(body, 0, body.length, paint, width)

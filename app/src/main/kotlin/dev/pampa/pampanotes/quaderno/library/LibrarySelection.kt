@@ -36,6 +36,7 @@ internal fun librarySelectionToolbar(
   onTranscribe: (() -> Unit)?,
   onAria: (() -> Unit)?,
   onManage: ((LibraryAction) -> Unit)?,
+  onShare: ((String) -> Unit)? = null,
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
   // Lo snapshot di un mese può essere completo senza comprendere l'intera vista.
@@ -55,6 +56,7 @@ internal fun librarySelectionToolbar(
   val cover = stringResource(R.string.qlibrary_cover)
   val more = stringResource(R.string.qlibrary_more)
   val export = stringResource(R.string.qlibrary_save_as)
+  val share = stringResource(R.string.qn6_share)
   val transcribe = stringResource(R.string.qn_transcribe_all)
   val aria = stringResource(R.string.qn_aria_open)
   val duplicate = stringResource(R.string.qlibrary_duplicate)
@@ -116,6 +118,9 @@ internal fun librarySelectionToolbar(
         }
         action("more", FluidIcons.MoreHoriz, more) {
           buildList {
+            if (count == 1 && !chosen.single().locked && onShare != null) {
+              add(FluidContextAction(share, icon = FluidIcons.Share) { onShare(chosen.single().id) })
+            }
             add(FluidContextAction(export, icon = FluidIcons.Save, enabled = count > 0, onClick = onExport))
             if (onTranscribe != null) {
               add(FluidContextAction(transcribe, icon = FluidIcons.GraphicEq, onClick = onTranscribe))

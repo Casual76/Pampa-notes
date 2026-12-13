@@ -48,6 +48,11 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     val pdfPageKeys = linkedSetOf<String>()
     document.pages.forEachIndexed { index, page ->
       addSegment(SearchFieldKind.TEXT, page.text.value, pageIndex = index, pageId = page.id)
+      // N6 · Indicizza anche il testo delle tabelle semplici nel corpo della pagina.
+      for (table in page.text.tables) {
+        val flat = table.rows.joinToString("\n") { row -> row.filter { it.isNotBlank() }.joinToString(" · ") }
+        if (flat.isNotBlank()) addSegment(SearchFieldKind.TEXT, flat, pageIndex = index, pageId = page.id)
+      }
       val pdf = page.pdf
       if (pdf != null && pdf.asset.sha256 !in document.missingMedia) {
         if (pdfAssets.size < MAX_ASSETS_PER_DOC) pdfAssets += pdf.asset.sha256

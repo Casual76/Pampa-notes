@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.content.ContentResolver
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -10,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import dev.antigravity.fluidengine.scan.FluidScanResult
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
@@ -54,6 +56,9 @@ import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
+import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
+import dev.pampa.pampanotes.quaderno.output.NotebookShare
+import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -105,6 +110,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi. */
   val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
+  /** N6 · Condivisione verso altre app (PDF, pagina PNG, selezione PNG), sempre in chiaro e vietata sulle note bloccate. */
+  val share = NotebookShare(application, media, pdfWriter = printWriter)
   val player = NotebookPlayer(application, store)
   var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
     private set
@@ -155,6 +162,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** N4b · Foto ricevute da «Condividi» in attesa che l'utente scelga la nota di destinazione. */
   var incomingShare by mutableStateOf<IncomingPhotoShare?>(null)
+    private set
+  /** N6 · Destinazione attiva dello scanner documenti (`engine-scan`). */
+  sealed interface ScanTarget {
+    data class IntoOpenNote(val noteId: String, val pageId: String, val center: SheetPoint) : ScanTarget
+    data class NewNoteInFolder(val folderId: String) : ScanTarget
+  }
+  var scanTarget by mutableStateOf<ScanTarget?>(null)
+    private set
+  /** L5 · Scelta Foto vs PDF su scansione multipagina tenuta nel ViewModel per sopravvivere alle rotazioni. */
+  var pendingScanChoice by mutableStateOf<FluidScanResult?>(null)
+    private set
+  /** N6 · File pronto per essere consegnato a `ACTION_SEND` (consumato da `QuadernoApp`). */
+  var pendingShare by mutableStateOf<PreparedShare?>(null)
     private set
   /** N5 · Incrementa quando l'indice o il testo PDF in background si aggiorna, così la ricerca aperta si rinfresca. */
   var searchRevision by mutableIntStateOf(0)
@@ -308,7 +328,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_open_failed) {
       media.cleanAbandonedCopies()
       InkClipboard.sweepOnce(context)
-      withContext(Dispatchers.IO) { deleteShareTree(File(context.cacheDir, SHARE_DIR)) }
+      withContext(Dispatchers.IO) {
+        deleteShareTree(File(context.cacheDir, SHARE_DIR))
+        deleteShareTree(File(context.cacheDir, SCAN_STAGING_DIR))
+        deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR))
+        NotebookShare.sweepOnce(context)
+      }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
       // ferma mai.
@@ -413,6 +438,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     searchIndex.close()
     aria.dismiss()
     printPreview?.file?.delete()
+    val pendingFile = pendingShare?.file
+    pendingShare = null
+    scanTarget = null
+    pendingScanChoice = null
+    if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
     val group = batch?.pending
     val single = preview?.directory
     val sharedDir = incomingShare?.batchDir
@@ -1102,6 +1132,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           InkClipboard.clearAsync(context)
           lockedClipboardNoteId = null
         }
+        // D54 / H1 / H2 · Rimuove sempre (su IO) eventuali file condivisi in chiaro e cache scanner al blocco nota.
+        val pendingFile = pendingShare?.file
+        pendingShare = null
+        if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
+        NotebookShare.clearAllAsync(context)
+        if (scanTarget is ScanTarget.IntoOpenNote) {
+          scanTarget = null
+          pendingScanChoice = null
+          clearScanCachesAsync()
+        }
       } else {
         unlockedNoteIds = unlockedNoteIds - active.noteId
         relocked = false
@@ -1138,10 +1178,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     unlockedNoteIds = emptySet()
     if (activeLocked) {
       relocked = true
-      // H7 · Chiude eventuali modali/anteprime sensibili sopra la nota bloccata (export, stampa, trascrizione, Aria).
+      // H7 / H1 / H2 · Chiude modali/anteprime sensibili e rimuove eventuali cache in chiaro sopra la nota bloccata.
       savingIds = null
       transcriptionReview = null
       printPreview?.let { printFinished(it) }
+      val pendingFile = pendingShare?.file
+      pendingShare = null
+      if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
+      NotebookShare.clearAllAsync(context)
+      if (scanTarget is ScanTarget.IntoOpenNote) {
+        scanTarget = null
+        pendingScanChoice = null
+        clearScanCachesAsync()
+      }
       aria.dismiss()
     }
     if ((lockedClipboardNoteId != null && InkClipboard.entry?.noteId == lockedClipboardNoteId) ||
@@ -1241,6 +1290,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     transcriptionReview = null
     savingIds = null
     pagedRequest = null
+    scanTarget = null
+    pendingScanChoice = null
     if (!keepIncomingShare) dismissIncomingShare()
   }
 
@@ -1709,6 +1760,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     activeLocked = false
     relocked = false
     pendingSearchJump = null
+    if (scanTarget is ScanTarget.IntoOpenNote) {
+      scanTarget = null
+      pendingScanChoice = null
+      clearScanCachesAsync()
+    }
     closing = active
     session = null
   }
@@ -2191,6 +2247,437 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     dismissMessage()
     startExport(retry)
   }
+
+  // ── N6 · Fotocamera e scanner documenti (`engine-scan`) ────────────────────────────────────────────────
+
+  fun startScanInEditor(center: SheetPoint) {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    val active = session ?: return
+    val state = active.state.value
+    if (state.save == SaveState.CONFLICT) {
+      message = context.getString(R.string.qn_failed)
+      return
+    }
+    if (state.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return
+    }
+    scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center)
+  }
+
+  fun startScanInFolder(folderId: String) {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    if (session != null) return
+    scanTarget = ScanTarget.NewNoteInFolder(folderId)
+  }
+
+  fun offerScanChoice(result: FluidScanResult?) {
+    if (!busy) pendingScanChoice = result
+  }
+
+  fun dismissScan() {
+    if (!busy) {
+      pendingScanChoice = null
+      scanTarget = null
+    }
+  }
+
+  private fun clearScanCachesAsync() {
+    val cache = context.cacheDir
+    CoroutineScope(Dispatchers.IO).launch {
+      deleteShareTree(File(cache, FLUID_SCAN_DIR))
+      deleteShareTree(File(cache, SCAN_STAGING_DIR))
+    }
+  }
+
+  fun applyScanResult(
+    result: FluidScanResult,
+    format: QuadernoScanFormat,
+    onClearScanner: () -> Unit = {},
+  ) {
+    val target = scanTarget ?: return
+    pendingScanChoice = null
+    operation(R.string.qn6_scan_failed) {
+      val scanTitle = result.title.trim().take(200).ifBlank { context.getString(R.string.qn6_scan_document) }
+      try {
+        when (target) {
+          is ScanTarget.IntoOpenNote -> when (format) {
+            QuadernoScanFormat.PHOTOS -> {
+              val active = session ?: return@operation
+              val state = active.state.value
+              check(active.noteId == target.noteId && state.save != SaveState.CONFLICT && state.document.draft == null)
+              val info = state.document.info
+              if (info.locked && (relocked || info.id !in unlockedNoteIds)) throw LockedNoteActionBlocked()
+              val page = state.document.pages.firstOrNull { it.id == target.pageId } ?: state.page
+              val paginated = state.document.paginated
+              val copies = withContext(Dispatchers.IO) { stageScanImages(result) }
+              if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
+              // H2 · Libera subito i file sorgente di `engine-scan` una volta copiati in staging privato.
+              onClearScanner()
+              withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
+              val owned = hashSetOf<File>()
+              try {
+                val (placed, neededHeight) = withContext(Dispatchers.IO) {
+                  stagePlacementsFrom(page, copies, target.center, paginated)
+                }
+                if (active.state.value.document.info.locked && (relocked || active.noteId !in unlockedNoteIds)) {
+                  throw LockedNoteActionBlocked()
+                }
+                if (session !== active || active.state.value.save == SaveState.CONFLICT) {
+                  message = context.getString(R.string.qn_failed)
+                  return@operation
+                }
+                val pageIndex = active.state.value.document.pages.indexOfFirst { it.id == page.id }
+                if (pageIndex >= 0) active.showPage(pageIndex)
+                // M8 · Su nota continua con più foto scansionate, estende il foglio così non si sovrappongono al bordo inferiore.
+                val livePage = active.state.value.document.pages.firstOrNull { it.id == page.id } ?: page
+                if (!paginated && neededHeight > livePage.height) {
+                  active.editFrom(livePage, livePage.copy(height = neededHeight.coerceAtMost(10_000_000f)))
+                }
+                for ((img, copy) in placed) {
+                  val latest = active.state.value
+                  if (latest.save == SaveState.CONFLICT ||
+                    (latest.document.info.locked && (relocked || active.noteId !in unlockedNoteIds))
+                  ) break
+                  if (active.addImage(page.id, img, copy) { copy.delete() }) owned += copy
+                }
+                if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
+                if (!active.flush()) message = context.getString(R.string.qn_failed)
+                refresh()
+              } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                  copies.forEach { if (it !in owned) it.delete() }
+                }
+              }
+            }
+            QuadernoScanFormat.PDF -> {
+              val active = session ?: return@operation
+              check(active.noteId == target.noteId && active.state.value.document.draft == null)
+              val folder = active.state.value.document.info.folderId
+              context.notebookFolders().requireFolder(folder)
+              if (!active.flush()) {
+                message = context.getString(R.string.qn_failed)
+                return@operation
+              }
+              val beforeRevision = active.state.value.document.revision
+              val pdfCopy = withContext(Dispatchers.IO) {
+                stageScanPdf(result) ?: throw IllegalStateException("PDF di scansione assente")
+              }
+              onClearScanner()
+              withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
+              val imported = try {
+                withContext(Dispatchers.IO) {
+                  val fresh = media.pdfNote(pdfCopy, scanTitle, folder)
+                  context.notebookFolders().requireFolder(folder)
+                  ensureActive()
+                  store.save(fresh, mapOf(fresh.assets().single().sha256 to pdfCopy))
+                }
+              } finally {
+                withContext(NonCancellable + Dispatchers.IO) { pdfCopy.delete() }
+              }
+              refresh()
+              if (session === active && active.finishIfSaved(beforeRevision)) {
+                player.stop()
+                val path = previousNotes
+                leaveEditor(active)
+                activate(imported, returnTo = path + target.noteId)
+              } else {
+                addedPdf = imported.info.id
+              }
+            }
+          }
+          is ScanTarget.NewNoteInFolder -> when (format) {
+            QuadernoScanFormat.PDF -> {
+              check(session == null)
+              context.notebookFolders().requireFolder(target.folderId)
+              val pdfCopy = withContext(Dispatchers.IO) {
+                stageScanPdf(result) ?: throw IllegalStateException("PDF di scansione assente")
+              }
+              onClearScanner()
+              withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
+              val imported = try {
+                withContext(Dispatchers.IO) {
+                  val fresh = media.pdfNote(pdfCopy, scanTitle, target.folderId)
+                  context.notebookFolders().requireFolder(target.folderId)
+                  ensureActive()
+                  store.save(fresh, mapOf(fresh.assets().single().sha256 to pdfCopy))
+                }
+              } finally {
+                withContext(NonCancellable + Dispatchers.IO) { pdfCopy.delete() }
+              }
+              refresh()
+              activate(imported)
+            }
+            QuadernoScanFormat.PHOTOS -> {
+              check(session == null)
+              val folders = context.notebookFolders()
+              folders.requireFolder(target.folderId)
+              val paper = folders.paper(target.folderId, device.defaultPaper)
+              val spacing = folders.spacing(target.folderId, device.defaultSpacing)
+              val template = NotePage(paper = paper).withPaperSpacing(spacing)
+              val copies = withContext(Dispatchers.IO) { stageScanImages(result) }
+              if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
+              onClearScanner()
+              withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
+              val owned = hashSetOf<File>()
+              try {
+                val (placed, neededHeight) = withContext(Dispatchers.IO) {
+                  stagePlacementsFrom(template, copies, SheetPoint(template.width / 2.0, 240.0), paginated = false)
+                }
+                val sizedTemplate = if (neededHeight > template.height) {
+                  template.copy(height = neededHeight.coerceAtMost(10_000_000f))
+                } else template
+                val note = NotebookDocument(
+                  info = NoteInfo(title = scanTitle, folderId = target.folderId),
+                  pages = listOf(sizedTemplate),
+                  paginated = false,
+                )
+                val savedDoc = withContext(Dispatchers.IO) { store.save(note) }
+                activate(savedDoc)
+                val active = requireNotNull(session)
+                val targetPageId = active.state.value.page.id
+                for ((img, copy) in placed) {
+                  if (active.state.value.save == SaveState.CONFLICT) break
+                  if (active.addImage(targetPageId, img, copy) { copy.delete() }) owned += copy
+                }
+                if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
+                if (!active.flush()) message = context.getString(R.string.qn_failed)
+                refresh()
+              } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                  copies.forEach { if (it !in owned) it.delete() }
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        onClearScanner()
+        pendingScanChoice = null
+        scanTarget = null
+      }
+    }
+  }
+
+  private suspend fun stageScanImages(result: FluidScanResult): List<File> {
+    val stagingDir = File(context.cacheDir, SCAN_STAGING_DIR).apply { mkdirs() }
+    val out = mutableListOf<File>()
+    var remaining = MAX_SHARE_TOTAL_BYTES
+    try {
+      if (result.imageFiles.isNotEmpty()) {
+        require(result.imageFiles.size <= MAX_SHARED_FILES) { "Troppe pagine scansionate" }
+        for (src in result.imageFiles) {
+          currentCoroutineContext().ensureActive()
+          val len = src.length()
+          require(src.isFile && len in 1L..MAX_SHARE_IMAGE_BYTES) { "Immagine scansionata non valida" }
+          if (len > remaining) throw NoImportSpace()
+          val copy = File.createTempFile("qn-scan-img-", ".tmp", stagingDir)
+          try {
+            src.inputStream().use { input -> copy.outputStream().use { input.copyTo(it) } }
+            NotebookImages.inspect(copy)
+            remaining -= copy.length()
+            out += copy
+          } catch (error: Throwable) {
+            copy.delete()
+            throw error
+          }
+        }
+      } else {
+        require(result.images.size <= MAX_SHARED_FILES) { "Troppe pagine scansionate" }
+        for (uri in result.images) {
+          currentCoroutineContext().ensureActive()
+          val cap = minOf(MAX_SHARE_IMAGE_BYTES, remaining)
+          if (cap <= 0L) throw NoImportSpace()
+          val copy = File.createTempFile("qn-scan-img-", ".tmp", stagingDir)
+          try {
+            files.receive(uri, copy, cap)
+            NotebookImages.inspect(copy)
+            remaining -= copy.length()
+            out += copy
+          } catch (error: Throwable) {
+            copy.delete()
+            throw error
+          }
+        }
+      }
+      return out
+    } catch (error: Throwable) {
+      out.forEach { it.delete() }
+      throw error
+    }
+  }
+
+  private suspend fun stageScanPdf(result: FluidScanResult): File? {
+    val stagingDir = File(context.cacheDir, SCAN_STAGING_DIR).apply { mkdirs() }
+    val direct = result.pdfFile?.takeIf { it.isFile && it.length() in 5L..MAX_SHARE_PDF_BYTES }
+    val copy = File.createTempFile("qn-scan-pdf-", ".tmp", stagingDir)
+    try {
+      when {
+        direct != null -> direct.inputStream().use { input -> copy.outputStream().use { input.copyTo(it) } }
+        result.pdf != null -> files.receive(result.pdf!!, copy, MAX_SHARE_PDF_BYTES)
+        else -> {
+          copy.delete()
+          return null
+        }
+      }
+      if (!isPdfFile(copy)) {
+        copy.delete()
+        return null
+      }
+      return copy
+    } catch (error: Throwable) {
+      copy.delete()
+      throw error
+    }
+  }
+
+  private suspend fun stagePlacementsFrom(
+    page: NotePage,
+    staged: List<File>,
+    firstCenter: SheetPoint,
+    paginated: Boolean,
+  ): Pair<List<Pair<PageImage, File>>, Float> {
+    val out = mutableListOf<Pair<PageImage, File>>()
+    var workingPage = page
+    var nextTop = 0.0
+    var maxBottom = page.height
+    for ((index, file) in staged.withIndex()) {
+      val probe = media.placeImage(file, workingPage, firstCenter)
+      val placed = if (index == 0) {
+        val center = SheetPoint(
+          firstCenter.x.coerceIn(60.0, (workingPage.width - 60.0).coerceAtLeast(60.0)),
+          firstCenter.y.coerceIn(60.0, (workingPage.height - 60.0).coerceAtLeast(60.0)),
+        )
+        media.placeImage(file, workingPage, center)
+      } else {
+        val targetTop = nextTop.toFloat()
+        val needed = targetTop + probe.height + 120f
+        if (!paginated && needed > workingPage.height) {
+          workingPage = workingPage.copy(height = needed.coerceAtMost(10_000_000f))
+        }
+        val clampedTop = if (paginated) {
+          targetTop.coerceIn(0f, (workingPage.height - probe.height).coerceAtLeast(0f))
+        } else {
+          targetTop.coerceIn(0f, (10_000_000f - probe.height).coerceAtLeast(0f))
+        }
+        probe.copy(left = (workingPage.width - probe.width) / 2f, top = clampedTop)
+      }
+      out += placed to file
+      nextTop = (placed.top + placed.height + 40f).toDouble()
+      maxBottom = maxOf(maxBottom, placed.top + placed.height + 120f)
+    }
+    return out to maxBottom
+  }
+
+  // ── N6 · Condivisione verso altre app (`ACTION_SEND`, sempre in chiaro, mai su note bloccate D54) ───────
+
+  fun consumeShare(): PreparedShare? = pendingShare.also { pendingShare = null }
+
+  private suspend fun requireShareableOnDisk(id: String) {
+    try {
+      context.noteRevisions(store, listOf(id), ::isExportAuthorized)
+    } catch (denied: SecurityException) {
+      if (denied is UnclassifiedFolder) throw denied
+      throw LockedNoteActionBlocked()
+    }
+  }
+
+  private fun publishShare(prepared: PreparedShare) {
+    val old = pendingShare?.file
+    pendingShare = prepared
+    if (old != null) CoroutineScope(Dispatchers.IO).launch { old.delete() }
+  }
+
+  fun shareActivePdf() = operation(R.string.qn6_share_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    requireShareableOnDisk(note.info.id)
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+    val prepared = share.preparePdf(note, title)
+    if (session !== active || activeLocked || relocked) {
+      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      throw LockedNoteActionBlocked()
+    }
+    publishShare(prepared)
+  }
+
+  fun shareActivePage() = operation(R.string.qn6_share_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val state = active.state.value
+    val note = state.document
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    requireShareableOnDisk(note.info.id)
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+    val prepared = share.preparePageImage(note, state.index, title)
+    if (session !== active || activeLocked || relocked) {
+      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      throw LockedNoteActionBlocked()
+    }
+    publishShare(prepared)
+  }
+
+  fun shareSelection(render: () -> Bitmap?): Boolean {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return false
+    }
+    val active = session ?: return false
+    if (active.state.value.document.info.locked) {
+      message = context.getString(R.string.qlock_action_blocked)
+      return false
+    }
+    operation(R.string.qn6_share_failed) {
+      val current = session ?: return@operation
+      val note = current.state.value.document
+      if (note.info.locked) throw LockedNoteActionBlocked()
+      requireShareableOnDisk(note.info.id)
+      val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+      val prepared = share.prepareSelectionImage(note, title, render)
+      if (session !== current || activeLocked || relocked) {
+        withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+        throw LockedNoteActionBlocked()
+      }
+      publishShare(prepared)
+    }
+    return true
+  }
+
+  fun shareNotePdf(id: String) = operation(R.string.qn6_share_failed) {
+    check(session == null)
+    requireShareableOnDisk(id)
+    val note = loadVisible(id)
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    if (note.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+    val prepared = share.preparePdf(note, title)
+    publishShare(prepared)
+  }
 }
 
 /** Un'eliminazione appena fatta e il modo di disfarla, finché la notifica è in scena. */
@@ -2206,6 +2693,8 @@ private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20
 private const val MAX_SHARE_PDF_BYTES = 512L shl 20
 private const val MAX_SHARE_TOTAL_BYTES = 512L shl 20
 private const val SHARE_DIR = "incoming-share"
+private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
+private const val FLUID_SCAN_DIR = "fluid-scan"
 
 /** H1 · Accetta solo URI `content://` esterni: rifiuta `file://`, `android.resource://`, prefissi `userId@` vuoti e authority di questa app. */
 internal fun isAllowedShareUri(uri: Uri, ownPackageName: String): Boolean {

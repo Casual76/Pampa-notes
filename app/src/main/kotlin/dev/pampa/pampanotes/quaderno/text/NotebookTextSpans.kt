@@ -11,6 +11,7 @@ import android.text.Spanned
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.AlignmentSpan
+import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
@@ -25,6 +26,7 @@ import dev.pampa.pampanotes.core.quaderno.model.TextStyle
 import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.RenderedParagraph
+import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.isRtlParagraph
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
@@ -49,6 +51,13 @@ internal class RunSpan(val style: TextStyle, private val boldFace: Typeface, var
     if (style.strike) paint.isStrikeThruText = true
     style.color?.let { paint.color = visibleTextColor(it, dark) }
     style.highlight?.let { paint.bgColor = visibleTextColor(it, dark) }
+  }
+}
+
+internal class LinkStyleSpan(val url: String, var dark: Boolean) : CharacterStyle(), NoCopySpan {
+  override fun updateDrawState(paint: TextPaint) {
+    paint.isUnderlineText = true
+    paint.color = if (dark) 0xFF60A5FA.toInt() else 0xFF1D4ED8.toInt()
   }
 }
 
@@ -111,7 +120,7 @@ private open class ParagraphDecoration(line: RenderedParagraph, private val marg
 private class SpacedParagraph(line: RenderedParagraph, margin: Int, reversed: Boolean) :
   ParagraphDecoration(line, margin, reversed), LineHeightSpan.WithDensity by LineSpacing(line.style.lineSpacing)
 
-private open class LineSpacing(private val percent: Int) : LineHeightSpan.WithDensity {
+internal open class LineSpacing(private val percent: Int) : LineHeightSpan.WithDensity {
   private var previousStart = 0
   private var previousEnd = -1
   private var previousExtra = 0
@@ -195,22 +204,42 @@ internal fun Spanned.checkboxAt(layout: Layout, x: Float, y: Int): Int? {
   }
 }
 
+internal fun Spanned.linkAt(layout: Layout, x: Float, y: Int): String? {
+  if (y !in 0 until layout.height) return null
+  val line = layout.getLineForVertical(y)
+  if (y >= layout.textBottom(line)) return null
+  if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
+  val rawOffset = layout.getOffsetForHorizontal(line, x)
+  val lineStart = layout.getLineStart(line)
+  val lineEnd = layout.getLineEnd(line)
+  for (candidate in intArrayOf(rawOffset, rawOffset - 1)) {
+    if (candidate !in lineStart until lineEnd) continue
+    val hit = getSpans(candidate, candidate + 1, LinkStyleSpan::class.java).firstOrNull { span ->
+      candidate in getSpanStart(span) until getSpanEnd(span)
+    }
+    if (hit != null) return hit.url
+  }
+  return null
+}
+
 // Even at 100%, the presence of a LineHeightSpan can carry metrics over a wrap.
-// If a SpacedParagraph already handled the text, this span only adds the photo.
-private class PhotoSpace(val height: Int) : LineSpacing(100), UpdateLayout, NoCopySpan {
+// If a SpacedParagraph already handled the text, this span only adds the block below LF (photo or table).
+internal open class BlockHeightSpan(val blockHeight: Int) : LineSpacing(100), UpdateLayout, NoCopySpan {
   override fun chooseHeight(
     text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt,
   ) {
     // Android calls this for every wrapped line of the paragraph. Follow the live LF
     // during IME edits, and leave the ascent (and thus the baseline) untouched.
     if (end > start && text[end - 1] == '\n' && (text as? Spanned)?.getSpanStart(this) == end - 1) {
-      fm.descent += height
+      fm.descent += blockHeight
       // Older StaticLayout versions also pad the LF before a final empty line.
       // Only that empty line should get the font's bottom padding, as in EditText.
       fm.bottom = fm.descent
     }
   }
 }
+
+private class PhotoSpace(val height: Int) : BlockHeightSpan(height)
 
 /**
  * The font box of a line, from its baseline: what its glyphs use, without the extra spacing of
@@ -229,9 +258,9 @@ internal fun Layout.textBottom(line: Int): Int {
   val body = text as? Spanned ?: return bottom
   val lf = getLineEnd(line) - 1
   if (lf < getLineStart(line) || body.getOrNull(lf) != '\n') return bottom
-  val space = body.getSpans(lf, lf + 1, PhotoSpace::class.java).firstOrNull { body.getSpanStart(it) == lf }
+  val space = body.getSpans(lf, lf + 1, BlockHeightSpan::class.java).firstOrNull { body.getSpanStart(it) == lf }
     ?: return bottom
-  return bottom - space.height
+  return bottom - space.blockHeight
 }
 
 /** Layout paints highlights, the selection and the cursor across the entire line box. */
@@ -241,11 +270,11 @@ internal fun Layout.clipPhotoSpaces(canvas: Canvas, paddingTop: Int = 0) {
   val start = getLineStart(getLineForVertical(clip.top - paddingTop))
   val end = getLineEnd(getLineForVertical(clip.bottom - paddingTop))
   if (start == end) return
-  for (space in body.getSpans(start, end, PhotoSpace::class.java)) {
+  for (space in body.getSpans(start, end, BlockHeightSpan::class.java)) {
     val lf = body.getSpanStart(space)
     if (body.getOrNull(lf) != '\n') continue
     val bottom = getLineBottom(getLineForOffset(lf)) + paddingTop
-    canvas.clipOutRect(clip.left, bottom - space.height, clip.right, bottom)
+    canvas.clipOutRect(clip.left, bottom - space.blockHeight, clip.right, bottom)
   }
 }
 
@@ -257,13 +286,37 @@ private inline fun <reified T : Any> Spannable.indexSpans(): MutableMap<Int, T> 
   return existing
 }
 
-internal fun Spannable.applyPageSpans(editor: PageTextEditor, width: Int, bold: Typeface, dark: Boolean) {
+internal fun Spannable.applyPageSpans(
+  editor: PageTextEditor,
+  width: Int,
+  bold: Typeface,
+  dark: Boolean,
+  regular: Typeface? = null,
+) {
   applyRuns(editor.runs, bold, dark)
+  applyLinks(editor.page.value, dark)
   applyParagraphs(editor.page, width)
-  applyFigures(editor.page.figures)
+  applyFigures(editor.page.figures, editor.page.tables)
+  if (regular != null) applyTables(editor.page.tables, width, regular, bold)
 }
 
-private fun Spannable.applyFigures(figures: List<TextFigure>) {
+private fun Spannable.applyLinks(value: String, dark: Boolean) {
+  val existing = indexSpans<LinkStyleSpan>()
+  for (link in TextLinks.find(value)) {
+    val old = existing.remove(link.start)
+    if (old != null) {
+      if (getSpanEnd(old) == link.end && old.url == link.url) {
+        old.dark = dark
+        continue
+      }
+      removeSpan(old)
+    }
+    setSpan(LinkStyleSpan(link.url, dark), link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+  }
+  existing.values.forEach { removeSpan(it) }
+}
+
+private fun Spannable.applyFigures(figures: List<TextFigure>, tables: List<dev.pampa.pampanotes.core.quaderno.model.TextTable> = emptyList()) {
   val existing = indexSpans<PhotoSpace>()
   fun reserve(start: Int, height: Int) {
     val old = existing.remove(start)
@@ -274,9 +327,11 @@ private fun Spannable.applyFigures(figures: List<TextFigure>) {
     setSpan(PhotoSpace(height), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
   }
   for (figure in figures) reserve(figure.offset, figure.height)
-  // API 26–27 also need the LF padding correction without a photo, including
+  // API 26–27 also need the LF padding correction without a photo/table, including
   // when spacing is reset to single and there is no longer a paragraph span.
-  if (Build.VERSION.SDK_INT < 28 && lastOrNull() == '\n' && figures.lastOrNull()?.offset != lastIndex) {
+  if (Build.VERSION.SDK_INT < 28 && lastOrNull() == '\n' &&
+    figures.lastOrNull()?.offset != lastIndex && tables.lastOrNull()?.offset != lastIndex
+  ) {
     reserve(lastIndex, 0)
   }
   existing.values.forEach { removeSpan(it) }

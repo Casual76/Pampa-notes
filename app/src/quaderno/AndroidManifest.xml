@@ -10,7 +10,10 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-permission android:name="android.permission.USE_FINGERPRINT" android:maxSdkVersion="28" />
+  <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.any" android:required="false" />
   <queries tools:node="removeAll" />
 
   <application
@@ -58,5 +61,32 @@
       android:exported="false"
       android:isolatedProcess="true"
       android:process=":fluid_pdf" />
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+    </provider>
+    <provider
+      android:name="dev.antigravity.fluidengine.scan.FluidScanFileProvider"
+      android:authorities="${applicationId}.fluidscan"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/fluid_scan_paths" />
+    </provider>
+    <service
+      android:name="androidx.camera.core.impl.MetadataHolderService"
+      android:enabled="false"
+      android:exported="false"
+      tools:ignore="MissingClass">
+      <meta-data
+        android:name="androidx.camera.core.impl.MetadataHolderService.DEFAULT_CONFIG_PROVIDER"
+        android:value="androidx.camera.camera2.Camera2Config$DefaultProvider" />
+    </service>
   </application>
 </manifest>

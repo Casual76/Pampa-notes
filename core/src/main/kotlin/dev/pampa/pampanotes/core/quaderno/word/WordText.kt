@@ -5,8 +5,10 @@ import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.RenderedParagraph
+import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.isRtlParagraph
 import java.io.Writer
@@ -26,6 +28,7 @@ internal fun Writer.pageText(
   paper: WordPaper,
   slices: List<WordSheet>,
   lastSection: Boolean,
+  hyperlinks: Map<String, String> = emptyMap(),
 ) {
   val text = page.text.value
   for (span in page.text.spans) {
@@ -35,9 +38,14 @@ internal fun Writer.pageText(
     span.style.fontSize?.let { require(it in 1f..512f) }
   }
   val spans = PageTextEditor(page.text).runs
+  val links = if (hyperlinks.isEmpty()) emptyList() else TextLinks.find(text)
   val paragraphs = page.text.paragraphsForLayout().associateBy { it.start }
+  val tablesByBreak = page.text.tables.associateBy { it.offset + 1 }
   // Both LF and CRLF end just after the figure's LF. Pinning only removes the image link.
-  val gaps = page.text.figures.associate { it.offset + 1 to it.height }
+  val gaps = buildMap {
+    for (figure in page.text.figures) put(figure.offset + 1, figure.height)
+    for (table in page.text.tables) put(table.offset + 1, table.rows.size * 52 + 24)
+  }
   val width = (page.width - 2 * MARGIN).coerceAtLeast(page.width / 2)
   val lastPicture = slices.indexOfLast { it.hasGraphics }
   val starts = if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
@@ -45,6 +53,7 @@ internal fun Writer.pageText(
   } else listOf(SliceStart(0))
   var slice = 0
   var span = 0
+  var linkIndex = 0
   var cursor = 0
   var paragraphStart = 0
 
@@ -133,7 +142,7 @@ internal fun Writer.pageText(
       line = line,
       rtl = line?.span?.rtl ?: text.isRtlParagraph(cursor, end),
       before = start?.before ?: 0f,
-      after = nextParagraph?.let { gaps[it] } ?: 0,
+      after = nextParagraph?.takeUnless { it in tablesByBreak }?.let { gaps[it] } ?: 0,
     )
     if (start != null) draw()
     val marker = line?.marker.orEmpty()
@@ -147,18 +156,80 @@ internal fun Writer.pageText(
         draw()
       }
       while (span < spans.size && spans[span].end <= cursor) span++
+      while (linkIndex < links.size && links[linkIndex].end <= cursor) linkIndex++
       val next = spans.getOrNull(span)
       val style = next?.takeIf { it.start <= cursor }?.style
       val boundary = if (style != null) next.end else next?.start ?: end
-      val limit = minOf(end, boundary, starts.getOrNull(slice)?.offset ?: end)
-      run(text, cursor, limit, style, paper)
+      val nextLink = links.getOrNull(linkIndex)
+      val activeLink = nextLink?.takeIf { it.start <= cursor }
+      val linkBoundary = if (activeLink != null) activeLink.end else nextLink?.start ?: end
+      val limit = minOf(end, boundary, linkBoundary, starts.getOrNull(slice)?.offset ?: end)
+      val relId = activeLink?.let { hyperlinks[it.url] }
+      if (relId != null) {
+        val linkStyle = (style ?: TextStyle()).copy(underline = true, color = style?.color ?: 0xFF1D4ED8.toInt())
+        write("""<w:hyperlink r:id="$relId">""")
+        run(text, cursor, limit, linkStyle, paper)
+        write("</w:hyperlink>")
+      } else {
+        run(text, cursor, limit, style, paper)
+      }
       cursor = limit
     }
     if (cursor == starts.getOrNull(slice)?.offset && text.getOrNull(cursor - 1) == '\u000C') draw()
     write("</w:p>")
+    if (nextParagraph != null) {
+      tablesByBreak[nextParagraph]?.let { table -> writeWordTable(table, paper) }
+    }
     cursor = nextParagraph ?: break
   }
   while (slice <= lastPicture) graphicsOnly()
+}
+
+/** N6 · Emette una vera tabella OOXML (`<w:tbl>`) con bordi, colonne uniformi e intestazione opzionale. */
+private fun Writer.writeWordTable(table: TextTable, paper: WordPaper) {
+  val cols = table.columnCount
+  val contentTwips = (paper.width - 2 * (MARGIN * paper.scale).roundToInt()).coerceAtLeast(1440)
+  val colTwips = (contentTwips / cols).coerceAtLeast(360)
+  write("""<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>""")
+  write("""<w:tblBorders>""")
+  for (edge in listOf("top", "left", "bottom", "right", "insideH", "insideV")) {
+    write("""<w:$edge w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>""")
+  }
+  write("""</w:tblBorders><w:tblCellMar>""")
+  write("""<w:top w:w="80" w:type="dxa"/><w:left w:w="120" w:type="dxa"/>""")
+  write("""<w:bottom w:w="80" w:type="dxa"/><w:right w:w="120" w:type="dxa"/>""")
+  write("""</w:tblCellMar></w:tblPr><w:tblGrid>""")
+  repeat(cols) { write("""<w:gridCol w:w="$colTwips"/>""") }
+  write("</w:tblGrid>")
+  val bodySize = paper.size(FONT_SIZE * 0.9f)
+  table.rows.forEachIndexed { rIndex, row ->
+    checkpoint()
+    val header = table.headerRow && rIndex == 0
+    write("<w:tr>")
+    if (header) write("<w:trPr><w:tblHeader/></w:trPr>")
+    for (cell in row) {
+      write("<w:tc><w:tcPr>")
+      write("""<w:tcW w:w="$colTwips" w:type="dxa"/>""")
+      if (header) write("""<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>""")
+      write("</w:tcPr>")
+      val lines = cell.split('\n')
+      for (line in lines) {
+        write("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>")
+        if (line.isNotEmpty()) {
+          write("<w:r><w:rPr>")
+          if (header) write("<w:b/><w:bCs/>")
+          size(bodySize)
+          write("""</w:rPr><w:t xml:space="preserve">""")
+          escaped(line)
+          write("</w:t></w:r>")
+        }
+        write("</w:p>")
+      }
+      write("</w:tc>")
+    }
+    write("</w:tr>")
+  }
+  write("</w:tbl>")
 }
 
 private fun Writer.run(text: String, start: Int, end: Int, style: TextStyle?, paper: WordPaper) {

@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -26,6 +27,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
@@ -50,11 +52,16 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var clipboardError: () -> Unit = {}
   /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
   internal var sensitiveClipboard: Boolean = false
+  /** N6 · Invocato al tocco su un collegamento esterno sicuro (`https://`, `http://`, `mailto:`). */
+  internal var onOpenLink: ((String) -> Unit)? = null
+  /** N6 · Invocato al tocco su una tabella nel testo per aprire il foglio di modifica. */
+  internal var onEditTable: ((TextTable) -> Unit)? = null
   private val clipboard = NotebookClipboard(this)
 
   private var editor = PageTextEditor()
   private val edits = PendingTextEdits()
   private val afterBatch = ArrayDeque<PageTextEditor.() -> Unit>()
+  private val regularFace = resources.getFont(EngineR.font.inter_regular)
   private val boldFace = resources.getFont(EngineR.font.inter_bold)
   private var ready = false
   private var updating = false
@@ -63,6 +70,13 @@ class NotebookTextView(context: Context) : EditText(context) {
   private var dark = false
   private var paragraphWidth = Int.MAX_VALUE
   private var pressedCheckbox: Int? = null
+  private var pressedTable: TextTable? = null
+  private var pressedLink: String? = null
+  private var pressX = 0f
+  private var pressY = 0f
+  private var pressDownTime = 0L
+  private var pressMoved = false
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
   private var lastStart = -1
   private var lastEnd = -1
   private var lastFormatting: TextFormatting? = null
@@ -119,6 +133,7 @@ class NotebookTextView(context: Context) : EditText(context) {
       this.dark = dark
       setTextColor(visibleTextColor(Color.BLACK, dark))
       text.getSpans(0, length(), RunSpan::class.java).forEach { it.dark = dark }
+      text.getSpans(0, length(), LinkStyleSpan::class.java).forEach { it.dark = dark }
       invalidate()
     }
     if (changed) {
@@ -250,27 +265,31 @@ class NotebookTextView(context: Context) : EditText(context) {
     if (ready && width != paragraphWidth && !changing && !edits.pending && !isComposingText) {
       paragraphWidth = width
       if (editor.page.paragraphs.isNotEmpty()) text.applyParagraphs(editor.page, width)
+      if (editor.page.tables.isNotEmpty()) text.applyTables(editor.page.tables, width, regularFace, boldFace)
     }
     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
   }
 
+  private val drawClip = android.graphics.Rect()
+
   override fun onDraw(canvas: Canvas) {
     val lines = layout ?: return super.onDraw(canvas)
     val styled = editor.page.paragraphs.isNotEmpty()
-    if (!styled && editor.page.figures.isEmpty()) return super.onDraw(canvas)
+    val hasTables = editor.page.tables.isNotEmpty()
+    if (!styled && editor.page.figures.isEmpty() && !hasTables) return super.onDraw(canvas)
     canvas.withSave {
-      if (editor.page.figures.isNotEmpty()) lines.clipPhotoSpaces(canvas, totalPaddingTop)
+      if (editor.page.figures.isNotEmpty() || hasTables) lines.clipPhotoSpaces(canvas, totalPaddingTop)
       val atEnd = isFocused && isCursorVisible && selectionStart == lines.text.length && selectionEnd == selectionStart
       val shift = if (styled && atEnd) lines.caretHorizontal(selectionEnd) - lines.getPrimaryHorizontal(selectionEnd) else 0f
-      val clip = canvas.clipBounds
+      canvas.getClipBounds(drawClip)
       val y = totalPaddingTop + lines.getLineTop(lines.lineCount - 1)
-      if (shift == 0f || y >= clip.bottom) {
+      if (shift == 0f || y >= drawClip.bottom) {
         super.onDraw(canvas)
       } else {
         // Keep the native blinking caret on the empty list row. No sentinel
         // character is inserted into the text or exposed to the IME.
-        canvas.withClip(clip.left, clip.top, clip.right, y) { super.onDraw(canvas) }
-        canvas.withClip(clip.left, y, clip.right, clip.bottom) {
+        canvas.withClip(drawClip.left, drawClip.top, drawClip.right, y) { super.onDraw(canvas) }
+        canvas.withClip(drawClip.left, y, drawClip.right, drawClip.bottom) {
           translate(shift, 0f)
           super.onDraw(canvas)
         }
@@ -278,6 +297,12 @@ class NotebookTextView(context: Context) : EditText(context) {
       if (styled) canvas.withTranslation(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat()) {
         lines.drawExtraMargins(canvas)
       }
+    }
+    if (hasTables) {
+      val avail = paragraphWidth.takeIf { it < Int.MAX_VALUE } ?: (width - paddingLeft - paddingRight)
+      lines.drawTables(
+        canvas, editor.page.tables, avail, regularFace, boldFace, dark, totalPaddingLeft, totalPaddingTop, drawClip,
+      )
     }
   }
 
@@ -298,19 +323,83 @@ class NotebookTextView(context: Context) : EditText(context) {
   /** N1 · Spunta o toglie la spunta della casella di [offset], come il tocco nello strumento testo. */
   fun toggleCheckbox(offset: Int) = command { toggleCheckedAt(offset) }
 
+  /** N6 · Trova un URL sicuro sotto [point] in coordinate foglio. */
+  fun linkAt(point: dev.pampa.pampanotes.core.quaderno.input.SheetPoint): String? =
+    linkAt(point.x.toFloat(), point.y.toFloat())
+
+  private fun linkAt(x: Float, y: Float): String? {
+    if (isComposingText || edits.pending || batching) return null
+    val lines = layout ?: return null
+    if (!x.isFinite() || !y.isFinite()) return null
+    return text.linkAt(lines, x + scrollX - totalPaddingLeft, y.toInt() + scrollY - totalPaddingTop)
+  }
+
+  /** N6 · Trova una tabella nel testo sotto [point] in coordinate foglio. */
+  fun tableAt(point: dev.pampa.pampanotes.core.quaderno.input.SheetPoint): TextTable? =
+    tableAt(point.x.toFloat(), point.y.toFloat())
+
+  private fun tableAt(x: Float, y: Float): TextTable? {
+    if (editor.page.tables.isEmpty() || isComposingText || edits.pending || batching) return null
+    val lines = layout ?: return null
+    if (!x.isFinite() || !y.isFinite()) return null
+    val avail = paragraphWidth.takeIf { it < Int.MAX_VALUE } ?: (width - paddingLeft - paddingRight)
+    return lines.tableAt(editor.page.tables, avail, x + scrollX - totalPaddingLeft, y + scrollY - totalPaddingTop)
+  }
+
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(event: MotionEvent): Boolean {
     fun checkbox(): Int? = checkboxAt(event.x, event.y)
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) pressedCheckbox = checkbox()
-    val pressed = pressedCheckbox ?: return super.onTouchEvent(event)
     when (event.actionMasked) {
-      MotionEvent.ACTION_UP -> {
+      MotionEvent.ACTION_DOWN -> {
+        pressedCheckbox = checkbox()
+        pressedTable = if (pressedCheckbox == null && onEditTable != null) tableAt(event.x, event.y) else null
+        pressedLink = if (pressedCheckbox == null && pressedTable == null && onOpenLink != null) linkAt(event.x, event.y) else null
+        pressX = event.x
+        pressY = event.y
+        pressDownTime = event.eventTime
+        pressMoved = false
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!pressMoved && kotlin.math.hypot((event.x - pressX).toDouble(), (event.y - pressY).toDouble()) > touchSlop) {
+          pressMoved = true
+        }
+      }
+      MotionEvent.ACTION_CANCEL -> {
+        pressedCheckbox = null
+        pressedTable = null
+        pressedLink = null
+      }
+    }
+    val pressed = pressedCheckbox
+    if (pressed != null) {
+      if (event.actionMasked == MotionEvent.ACTION_UP) {
         pressedCheckbox = null
         if (checkbox() == pressed) command { toggleCheckedAt(pressed) }
       }
-      MotionEvent.ACTION_CANCEL -> pressedCheckbox = null
+      return true
     }
-    return true
+    val table = pressedTable
+    if (table != null) {
+      if (event.actionMasked == MotionEvent.ACTION_UP) {
+        pressedTable = null
+        if (!pressMoved && event.eventTime - pressDownTime <= 350L && tableAt(event.x, event.y)?.id == table.id) {
+          finishEditing()
+          onEditTable?.invoke(table)
+        }
+      }
+      return true
+    }
+    val handled = super.onTouchEvent(event)
+    if (event.actionMasked == MotionEvent.ACTION_UP) {
+      val url = pressedLink
+      pressedLink = null
+      if (url != null && !pressMoved && event.eventTime - pressDownTime <= 350L &&
+        selectionStart == selectionEnd && linkAt(event.x, event.y) == url
+      ) {
+        onOpenLink?.invoke(url)
+      }
+    }
+    return handled
   }
 
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
@@ -449,7 +538,8 @@ class NotebookTextView(context: Context) : EditText(context) {
         editor.select(start, end)
         setSelection(editor.selectionStart, editor.selectionEnd)
       }
-      text.applyPageSpans(editor, paragraphWidth, boldFace, dark)
+      val spanWidth = paragraphWidth.takeIf { it < Int.MAX_VALUE } ?: 952
+      text.applyPageSpans(editor, spanWidth, boldFace, dark, regularFace)
     } finally {
       updating = false
     }

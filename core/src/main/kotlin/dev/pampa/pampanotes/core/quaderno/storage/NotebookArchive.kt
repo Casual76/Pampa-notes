@@ -351,7 +351,7 @@ object NotebookArchive {
   @Serializable private class WrittenBody(val paginated: Boolean, val pages: List<WrittenPage>)
   @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
-  @Serializable private class WrittenText(val value: String)
+  @Serializable private class WrittenText(val value: String, val tables: List<TextTable> = emptyList())
   @Serializable private class VersionRef(val id: String)
   @Serializable private class VoiceRef(
     val id: String, val parts: List<RecordingPart>, val versions: List<VersionRef> = emptyList(),
@@ -459,7 +459,9 @@ object NotebookArchive {
     val entry = zip.getEntry(blob(record.content)) ?: return false
     if (entry.size !in 0..limit) return false
     val body = textReader.decodeFromString<VisibleBody>(PampaNoteContainer.utf8(verified(zip, record.content, limit) {}))
-    return body.pages.all { it.ink.isEmpty() && it.images.isEmpty() && it.pdf == null && it.text.value.isBlank() }
+    return body.pages.all {
+      it.ink.isEmpty() && it.images.isEmpty() && it.pdf == null && it.text.value.isBlank() && it.text.tables.isEmpty()
+    }
   }
 
   private fun writtenBody(zip: ZipFile, index: Index): WrittenBody {
@@ -552,12 +554,16 @@ object NotebookArchive {
       return false
     }
     if (match(index.info.title) || index.info.tags.any(match)) return true
-    if (writtenOnly) return writtenBody(zip, index).pages.any { match(it.text.value) }
+    if (writtenOnly) return writtenBody(zip, index).pages.any { page ->
+      match(page.text.value) || page.text.tables.any { tbl -> tbl.rows.any { row -> row.any(match) } }
+    }
     require(index.content.matches(PampaNoteContainer.hashPattern))
     val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), {})
     require(hash(raw) == index.content)
     val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(raw))
-    if (body.pages.any { match(it.text.value) }) return true
+    if (body.pages.any { page ->
+      match(page.text.value) || page.text.tables.any { tbl -> tbl.rows.any { row -> row.any(match) } }
+    }) return true
     val recordings = recordings(body) { key ->
       val data = PampaNoteContainer.readEntry(zip, blob(key), MAX_METADATA.toLong() - raw.size, {})
       require(hash(data) == key)
@@ -598,7 +604,7 @@ object NotebookArchive {
         width = page.width,
         height = page.height,
         paper = page.paper,
-        text = PageText(page.text.value),
+        text = PageText(page.text.value, tables = page.text.tables),
         pdf = page.pdf,
         attributes = page.attributes,
       )

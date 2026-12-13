@@ -124,6 +124,9 @@ internal class LibraryExtras(
   /** N5 · Richiesta «Cerca in tutte le note» arrivata dall'editor. */
   val initialSearchQuery: String? = null,
   val onConsumeInitialSearch: (() -> Unit)? = null,
+  /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
+  val onScan: ((String) -> Unit)? = null,
+  val onShare: ((String) -> Unit)? = null,
 )
 
 @Composable
@@ -326,6 +329,7 @@ private fun LibraryBrowser(
   val moveLabel = stringResource(R.string.qlibrary_move)
   val deleteFolderLabel = stringResource(R.string.qnav_delete_folder)
   val importLabel = stringResource(R.string.qlibrary_import)
+  val scanLabel = stringResource(R.string.qn6_scan_document)
   val transcribeLabel = stringResource(R.string.qn_transcribe_all)
   val ariaLabel = stringResource(R.string.qn_aria_open)
   val moreLabel = stringResource(R.string.qlibrary_more)
@@ -451,6 +455,12 @@ private fun LibraryBrowser(
     }),
     onAria = onAria?.let { ask -> { withSelection(false, ask) } },
     onManage = if (onManage == null) null else ::manage,
+    onShare = extras.onShare?.let { share ->
+      { id ->
+        choice.exit()
+        share(id)
+      }
+    },
   )
 
   // Indietro (ESPERIENZA §1, D55): il cassetto si chiude da sé; poi ricerca, vista, cartella sopra; dalla radice esce.
@@ -626,6 +636,9 @@ private fun LibraryBrowser(
               }
               if (onNewPaged != null && writes) {
                 button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, folderPaper) })
+              }
+              if (extras.onScan != null && writes) {
+                button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })
               }
               if (writes) button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
               if (transcribe != null && folderNotes.isNotEmpty()) {

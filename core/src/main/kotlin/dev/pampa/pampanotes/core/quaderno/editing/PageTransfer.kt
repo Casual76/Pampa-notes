@@ -35,7 +35,8 @@ private fun NotePage.duplicated(): NotePage {
   return copy(
     id = newId(),
     text = text.copy(anchors = emptyList(),
-      figures = text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
+      figures = text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) },
+      tables = text.tables.map { it.copy(id = newId()) }),
     strokes = strokes.map { it.copy(id = newId(), audio = null) },
     images = images.map { it.copy(id = photos.getValue(it.id)) },
   )
@@ -147,8 +148,10 @@ private fun NotebookDocument.smallMetadata(): Boolean {
   var ink = 0L
   for (page in pages) {
     records += page.images.size.toLong() + page.text.spans.size + page.text.anchors.size + page.text.paragraphs.size +
-      page.text.figures.size
-    chars += page.text.value.length
+      page.text.figures.size + page.text.tables.size
+    chars += page.text.value.length + page.text.tables.sumOf { table ->
+      table.rows.sumOf { row -> row.sumOf { it.length.toLong() } }
+    }
     ink += page.strokes.size
   }
   draft?.let {

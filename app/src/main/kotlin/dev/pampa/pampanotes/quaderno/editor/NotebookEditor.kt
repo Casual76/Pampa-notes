@@ -41,6 +41,7 @@ import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ReadingPositions
@@ -52,6 +53,9 @@ import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.recordingTime
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
+import dev.pampa.pampanotes.quaderno.text.openExternalLink
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +103,14 @@ internal fun NotebookEditor(
   onToggleLock: (() -> Unit)? = null,
   /** H11 · Segnala una copia di tratti/foto negli appunti interni così da svuotarli allo sfondo/chiusura se bloccata. */
   onCopiedInk: () -> Unit = {},
+  /** N6 · Fotocamera e scanner documenti (`engine-scan`) al punto visibile della pagina. */
+  onScan: ((SheetPoint) -> Unit)? = null,
+  /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
+  onSharePdf: (() -> Unit)? = null,
+  onSharePage: (() -> Unit)? = null,
+  onShareSelection: ((() -> android.graphics.Bitmap?) -> Boolean)? = null,
+  /** N6 · Intercettazione opzionale dell'apertura URL (per prove); di serie apre `ACTION_VIEW` sicuro. */
+  onOpenLink: ((String) -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -187,6 +199,9 @@ internal fun NotebookEditor(
   var searchBannerQuery by remember(info.id) { mutableStateOf<String?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
+  var createTable by remember(info.id) { mutableStateOf(false) }
+  var editingTable by remember(info.id) { mutableStateOf<Pair<String, String>?>(null) }
+  var shareSheet by remember(info.id) { mutableStateOf(false) }
   var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
   var image by remember(info.id) { mutableStateOf<Pair<String, PageImage>?>(null) }
   LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
@@ -356,14 +371,35 @@ internal fun NotebookEditor(
       SearchFieldKind.TEXT -> {
         val idx = targetIdx ?: session.state.value.index
         val targetPage = currentDoc.pages.getOrNull(idx)
-        val hit = if (targetPage != null && jump.matchStart != null && jump.matchEnd != null) {
-          targetPage.textMatchAt(idx, jump.matchStart, jump.matchEnd)
-        } else {
-          currentDoc.findTyped(q).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
-            ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
-              currentDoc.findTyped(word).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
+        // M3 · Gli offset da ricerca in una tabella puntano al testo appiattito della tabella, non a `page.text.value`.
+        val directHit = if (targetPage != null && jump.matchStart != null && jump.matchEnd != null) {
+          val rawText = targetPage.text.value
+          val s = jump.matchStart
+          val e = jump.matchEnd
+          val safeRange = s in 0 until e && e <= rawText.length &&
+            rawText.getOrNull(s)?.isLowSurrogate() != true &&
+            rawText.getOrNull(e)?.isLowSurrogate() != true
+          if (safeRange) {
+            val sliceNorm = SearchText.normalizeQuery(rawText.substring(s, e))
+            val queryWords = SearchText.queryWords(SearchText.normalizeQuery(q))
+            if (queryWords.isEmpty() || queryWords.any { it in sliceNorm }) {
+              targetPage.textMatchAt(idx, s, e)
+            } else null
+          } else null
+        } else null
+        val hit = directHit
+          ?: currentDoc.findTyped(q).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
+          ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
+            currentDoc.findTyped(word).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
+          }
+          ?: targetPage?.let { p ->
+            val words = SearchText.queryWords(SearchText.normalizeQuery(q))
+            val matchingTable = p.text.tables.firstOrNull { tbl ->
+              val flat = SearchText.normalizeQuery(tbl.rows.flatten().joinToString(" "))
+              words.isNotEmpty() && words.all { it in flat }
             }
-        }
+            matchingTable?.let { p.textMatchAt(idx, it.offset, it.offset + 1) }
+          }
         if (hit != null) {
           if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
           destination = hit
@@ -415,7 +451,11 @@ internal fun NotebookEditor(
         if (readingOnly) current.readingMark.visit(target, accent)
         else {
           current.editor.focusForTyping(false)
-          current.editor.setSelection(target.start, target.end)
+          // M3 · Se il salto punta al `\n` ancora di una tabella, collassa il cursore così il primo tasto non elimina la tabella.
+          val isTableAnchor = target.end == target.start + 1 &&
+            current.page.text.tables.any { it.offset == target.start }
+          if (isTableAnchor) current.editor.setSelection(target.start, target.start)
+          else current.editor.setSelection(target.start, target.end)
         }
       }
       destination = null
@@ -482,7 +522,8 @@ internal fun NotebookEditor(
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
-        pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint) {
+        pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint ||
+        createTable || editingTable != null || shareSheet) {
         return@onPreviewKeyEvent false
       }
       if (event.action == android.view.KeyEvent.ACTION_DOWN && !event.isAltPressed &&
@@ -651,6 +692,17 @@ internal fun NotebookEditor(
                   focus.clearFocus()
                   image = session.state.value.page.id to selected
                 }
+                sheet.onOpenLink = { url ->
+                  if (onOpenLink != null) onOpenLink(url)
+                  else if (!openExternalLink(context, url)) onNotice(R.string.qn6_link_open_failed)
+                }
+                sheet.onEditTable = { pageId, tableId ->
+                  if (!readingOnly) {
+                    finish()
+                    focus.clearFocus()
+                    editingTable = pageId to tableId
+                  }
+                }
                 sheet.lastViewPageId = page.id
                 sheet.lastView = lastView
                 sheet.surround = surround.toArgb()
@@ -717,6 +769,13 @@ internal fun NotebookEditor(
             },
             onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
             onCopy = { cut -> canvas?.copySelection(cut) },
+            onShare = if (!info.locked && onShareSelection != null) ({
+              val render = canvas?.captureSelectionBitmap()
+              // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
+              if (render != null && onShareSelection(render)) {
+                canvas?.clearSelection()
+              }
+            }) else null,
             onTransfer = { requested, target, copy ->
               val latest = session.state.value
               if (latest.page !== page || latest.document.pages !== note.pages ||
@@ -805,6 +864,18 @@ internal fun NotebookEditor(
     val add = buildList {
       if (!readingOnly) {
         add(NoteCommand(R.string.qn_photo, FluidIcons.Image, ::addPhoto))
+        if (onScan != null) {
+          add(NoteCommand(R.string.qn6_scan_document, FluidIcons.DocumentScanner) {
+            finish()
+            focus.clearFocus()
+            canvas?.visibleCenter()?.let(onScan)
+          })
+        }
+        add(NoteCommand(R.string.qn6_table_insert, FluidIcons.TableChart) {
+          finish()
+          focus.clearFocus()
+          createTable = true
+        })
         if (InkClipboard.entry != null) add(NoteCommand(R.string.qn_paste_ink, FluidIcons.Inbox) { pasteInk(null) })
         add(NoteCommand(R.string.qn_paste_photo, FluidIcons.ContentCopy) {
           if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
@@ -875,8 +946,14 @@ internal fun NotebookEditor(
         })
       },
       buildList {
-        // H7 / D54 · Una nota bloccata non esce in chiaro (export/stampa): prima va rimosso il blocco.
+        // H7 / D54 · Una nota bloccata non esce in chiaro (export/stampa/condivisione): prima va rimosso il blocco.
         if (!info.locked) {
+          if (onSharePdf != null || onSharePage != null) {
+            add(NoteCommand(R.string.qn6_share, FluidIcons.Share) {
+              finish()
+              shareSheet = true
+            })
+          }
           add(NoteCommand(R.string.qn_save_as, FluidIcons.Save, onExport))
           add(NoteCommand(R.string.qn_print, FluidIcons.Print) {
             finish()
@@ -937,6 +1014,126 @@ internal fun NotebookEditor(
       image = null
     }
   }
+  TableCreateSheet(
+    visible = createTable && !readingOnly,
+    onDismiss = { createTable = false },
+    onCreate = { rows, cols, headerRow ->
+      val currentDoc = session.state.value.document
+      val currentPage = session.state.value.page
+      if (currentPage.text.tables.size >= TextTable.MAX_TABLES_PER_PAGE) {
+        createTable = false
+        onNotice(R.string.qn6_table_limit)
+      } else {
+        val raw = currentPage.text.value
+        val candidate = canvas?.editor?.selectionEnd?.takeIf {
+          (canvas?.editor?.hasFocus() == true || tools.selected == EditorTool.TEXT) &&
+            it in 0..raw.length && raw.getOrNull(it)?.isLowSurrogate() != true
+        }
+        val offset = candidate ?: raw.length
+        val textEditor = PageTextEditor(currentPage.text)
+        textEditor.select(offset, offset)
+        val created = textEditor.insertTable(rows, cols, headerRow)
+        // M10 · Su nota a pagine fisse verifica che la singola tabella entri fisicamente nella pagina.
+        val fitsPaginated = !currentDoc.paginated || run {
+          val regularFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
+          val boldFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
+          val availW = (currentPage.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
+          val maxH = (currentPage.height - 2f * NotebookTextView.MARGIN).toInt()
+          TextTableRenderer.measure(created, availW, regularFace, boldFace, dark = false).totalHeight <= maxH
+        }
+        if (!fitsPaginated) {
+          createTable = false
+          onNotice(R.string.qn_figure_too_tall)
+        } else {
+          // M7 · Separa l'inserimento tabella dal gruppo Undo della digitazione precedente.
+          session.endTypingGroup()
+          val committed = session.editFrom(currentPage, currentPage.copy(text = textEditor.page))
+          session.endTypingGroup()
+          createTable = false
+          if (committed != null) editingTable = currentPage.id to created.id
+        }
+      }
+    },
+  )
+  val activeTableEdit = editingTable?.let { (pid, tid) ->
+    val targetPage = note.pages.firstOrNull { it.id == pid } ?: return@let null
+    val targetTable = targetPage.text.tables.firstOrNull { it.id == tid } ?: return@let null
+    targetPage to targetTable
+  }
+  // M5 · Pulisce sempre `editingTable` se la tabella/pagina sparisce (Undo/conflitto) o si entra in sola lettura.
+  LaunchedEffect(activeTableEdit, readingOnly) {
+    if (editingTable != null && (activeTableEdit == null || readingOnly)) editingTable = null
+  }
+  TableEditSheet(
+    table = activeTableEdit?.second?.takeUnless { readingOnly },
+    onDismiss = { editingTable = null },
+    onSave = { rows, headerRow ->
+      val ids = editingTable
+      if (ids != null) {
+        // H4 · Rilegge sempre pagina e tabella live da `session.state.value`, mai da uno snapshot Compose stantio.
+        val liveDoc = session.state.value.document
+        val livePage = liveDoc.pages.firstOrNull { it.id == ids.first }
+        val liveTable = livePage?.text?.tables?.firstOrNull { it.id == ids.second }
+        if (livePage != null && liveTable != null) {
+          val outcome = runCatching {
+            val textEditor = PageTextEditor(livePage.text)
+            if (!textEditor.updateTable(liveTable.id, rows, headerRow)) return@runCatching true
+            val updatedTable = textEditor.page.tables.firstOrNull { it.id == liveTable.id }
+            if (liveDoc.paginated && updatedTable != null) {
+              val regularFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
+              val boldFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
+              val availW = (livePage.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
+              val maxH = (livePage.height - 2f * NotebookTextView.MARGIN).toInt()
+              if (TextTableRenderer.measure(updatedTable, availW, regularFace, boldFace, dark = false).totalHeight > maxH) {
+                onNotice(R.string.qn_figure_too_tall)
+                return@runCatching false
+              }
+            }
+            session.endTypingGroup()
+            session.editFrom(livePage, livePage.copy(text = textEditor.page))
+            session.endTypingGroup()
+            true
+          }
+          if (outcome.isFailure) onNotice(R.string.qn_write_failed)
+        }
+      }
+      editingTable = null
+    },
+    onDelete = {
+      val ids = editingTable
+      if (ids != null) {
+        val livePage = session.state.value.document.pages.firstOrNull { it.id == ids.first }
+        if (livePage != null) {
+          val textEditor = PageTextEditor(livePage.text)
+          if (textEditor.deleteTable(ids.second)) {
+            session.endTypingGroup()
+            session.editFrom(livePage, livePage.copy(text = textEditor.page))
+            session.endTypingGroup()
+          }
+        }
+      }
+      editingTable = null
+    },
+  )
+  FluidConfirmationDialog(
+    visible = shareSheet && !info.locked,
+    onDismissRequest = { shareSheet = false },
+    title = stringResource(R.string.qn6_share_title),
+    actions = buildList {
+      if (onSharePdf != null) {
+        add(FluidAlertAction(stringResource(R.string.qn6_share_pdf), onClick = {
+          shareSheet = false
+          onSharePdf()
+        }))
+      }
+      if (onSharePage != null) {
+        add(FluidAlertAction(stringResource(R.string.qn6_share_page), onClick = {
+          shareSheet = false
+          onSharePage()
+        }))
+      }
+    },
+  )
 }
 
 @Composable

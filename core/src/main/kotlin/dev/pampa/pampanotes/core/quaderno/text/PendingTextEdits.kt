@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 
 class PendingTextEdits {
   private data class Edit(var start: Int, val before: Int, val count: Int) {
@@ -93,8 +94,10 @@ class PendingTextEdits {
       val paragraphs = editor.page.paragraphs.filterNot { it.start in retained } + retained.values.filterNotNull()
       editor.updateParagraphs(paragraphs.sortedBy { it.start })
     }
-    if (original.figures.isNotEmpty() && groups.size < edits.size) {
-      editor.updateFigures(remapFigures(original, text))
+    if ((original.figures.isNotEmpty() || original.tables.isNotEmpty()) && groups.size < edits.size) {
+      val nextFigures = if (original.figures.isNotEmpty()) remapFigures(original, text) else editor.page.figures
+      val nextTables = if (original.tables.isNotEmpty()) remapTables(original, text) else editor.page.tables
+      editor.updateBlocks(nextFigures, nextTables)
     }
     edits.clear()
     return true
@@ -102,6 +105,19 @@ class PendingTextEdits {
 
   private fun remapFigures(original: PageText, text: CharSequence): List<TextFigure> {
     val offsets = FigureOffsets(original.figures)
+    for (edit in edits) {
+      val start = edit.start - offsets.delta
+      val removed = original.value.substring(start, start + edit.before)
+      val inserted = text.substring(edit.start, edit.end)
+      val prefix = removed.commonPrefixWith(inserted).length
+      val suffix = removed.substring(prefix).commonSuffixWith(inserted.substring(prefix)).length
+      offsets.replace(start + prefix, start + edit.before - suffix, edit.count - prefix - suffix)
+    }
+    return offsets.finish()
+  }
+
+  private fun remapTables(original: PageText, text: CharSequence): List<TextTable> {
+    val offsets = TableOffsets(original.tables)
     for (edit in edits) {
       val start = edit.start - offsets.delta
       val removed = original.value.substring(start, start + edit.before)

@@ -10,4 +10,6 @@
   <cache-path name="ai-bridge" path="ai-bridge/" />
   <!-- N1 · L'immagine dei tratti copiati, negli appunti per le altre app. -->
   <cache-path name="clipboard" path="clipboard/" />
+  <!-- N6 · PDF e immagini temporanee preparate per «Condividi» verso altre app. -->
+  <cache-path name="quaderno_share" path="quaderno-share/" />
 </paths>
