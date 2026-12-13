@@ -65,6 +65,12 @@
 | D55 | **Navigazione: proposta A** ([le tre proposte](NAVIGAZIONE.md)). Cassetto ☰ e biblioteca come Samsung Notes; sul tablet in orizzontale il cassetto diventa una barra laterale fissa; la nota sempre a tutto schermo (D50). La **pillola in basso serve solo a passare fra Documenti, Fogli e Presentazioni**. Dentro una cartella le note sono **in ordine di creazione**; una sezione **«Tutte le note»** le ordina per **ultima apertura**. Le recenti (⇄ dalla nota) sono una piccola aggiunta, non una parte portante. | N3, N4 |
 | D56 | Una nota che è solo una registrazione (nessun appunto) compare in **«Registrazioni»** e nella cartella in cui è stata importata, ma **non** in «Tutte le note». | N3, N4 |
 | D57 | Nella biblioteca **Aria resta accanto al ☰**, nello stesso vetro; con la barra laterale del tablet in orizzontale torna a destra. | N4 |
+| D58 | Sul tablet il foglio ha la fascia grigia ai lati **anche al 100%**, non solo sotto. | D43 |
+| D59 | Nastro: le tre icone sono i **tre spessori massimi**, sempre visibili. «Adatta spessore al testo» non sceglie una parte della riga: **riduce** lo spessore per coprire solo il testo (digitato o scritto a mano) sotto il nastro, mai oltre lo spessore scelto. Senza testo sotto resta lo spessore scelto. | D45 |
+| D60 | «Rimuovi tutto il nastro» chiede conferma, come oggi. | D45 |
+| D61 | Il nastro nasce **giallo pastello**, poi ricorda l'ultimo colore. Si aggiungono motivi unici, disegnati da noi nello spirito di Samsung: fiori e foglie; cuori, stelle e lune; tessuti; cancelleria. Possono aspettare la fase grafica. | D45, D46 |
+| D62 | L'evidenziatore **resta fuori** dallo strato del tratto istantaneo. | D40 |
+| D63 | Il nastro disegnato resta circa l'8% più largo dello spessore nominale, così gli angoli arrotondati coprono tutto. | D45 |
 
 ## Scelte affidate al progetto
 
