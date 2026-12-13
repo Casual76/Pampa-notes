@@ -78,6 +78,9 @@ internal fun LibraryFolderSheet(
   onMoveNotes: (String) -> Unit,
   /** N2a · Il passo delle righe per le note nuove della cartella. */
   onSpacing: (Int) -> Unit = {},
+  /** N4b · Carta e passo di serie delle Impostazioni per le cartelle senza scelta propria. */
+  defaultPaper: Paper = Paper.PLAIN,
+  defaultSpacing: Int = PaperSpacing.DEFAULT,
 ) {
   FluidGlassModalPortal(
     item = sheet,
@@ -172,13 +175,15 @@ internal fun LibraryFolderSheet(
             FluidButton(text = stringResource(R.string.qpage_done), fillWidth = true, onClick = onDismiss)
           },
         ) {
-          PaperChoices(library, current, sheet == mode, onPaper)
-          if (library.paper(current) != Paper.PLAIN) {
+          val effectivePaper = library.paper(current, defaultPaper)
+          val effectiveSpacing = library.spacing(current, defaultSpacing)
+          PaperChoices(effectivePaper, sheet == mode, onPaper)
+          if (effectivePaper != Paper.PLAIN) {
             FluidSectionHeader(stringResource(R.string.qpage_spacing))
             FluidListGroup {
               PaperSpacing.STEPS.forEachIndexed { index, step ->
                 if (index > 0) FluidListDivider()
-                val chosen = library.spacing(current) == step
+                val chosen = effectiveSpacing == step
                 FluidListRow(
                   title = stringResource(spacingLabel(step)),
                   subtitle = "",
@@ -197,11 +202,11 @@ internal fun LibraryFolderSheet(
 }
 
 @Composable
-private fun PaperChoices(library: LibraryPreferences, current: String, active: Boolean, onPaper: (Paper) -> Unit) {
+private fun PaperChoices(effectivePaper: Paper, active: Boolean, onPaper: (Paper) -> Unit) {
   FluidListGroup {
     Paper.entries.forEachIndexed { index, paper ->
       if (index > 0) FluidListDivider()
-      val chosen = library.paper(current) == paper
+      val chosen = effectivePaper == paper
       val label = when (paper) {
         Paper.PLAIN -> R.string.qlibrary_plain
         Paper.RULED -> R.string.qlibrary_ruled

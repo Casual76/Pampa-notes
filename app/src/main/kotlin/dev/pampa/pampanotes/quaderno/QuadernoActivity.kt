@@ -1,7 +1,9 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -51,6 +53,8 @@ import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 
+internal const val ACTION_QUADERNO_NEW_NOTE = "dev.pampa.pampanotes.quaderno.action.NEW_NOTE"
+
 class QuadernoActivity : ComponentActivity() {
   private val model: QuadernoViewModel by viewModels()
 
@@ -62,13 +66,85 @@ class QuadernoActivity : ComponentActivity() {
       QuadernoApp(model)
       PrintFromActivity(model)
     }
+    if (savedInstanceState == null) handleIncomingIntent(intent)
   }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingIntent(intent)
+  }
+
+  private fun handleIncomingIntent(intent: Intent?) {
+    if (intent == null) return
+    // M7 · Non ripete mai una scorciatoia o una condivisione alla riapertura da Recenti di Android.
+    if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+    val action = intent.action ?: return
+    when (action) {
+      ACTION_QUADERNO_NEW_NOTE -> {
+        intent.action = Intent.ACTION_MAIN
+        model.createFromShortcut()
+      }
+      Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+        val uris = extractSharedUris(intent, packageName)
+        intent.action = Intent.ACTION_MAIN
+        // H1-a · replaceExtras(null) evita BaseBundle.unparcel() su extra malformati su API 26–32.
+        runCatching { intent.replaceExtras(null as Bundle?) }
+        intent.clipData = null
+        if (uris.isNotEmpty()) model.receiveShare(uris)
+      }
+    }
+  }
+}
+
+/**
+ * H1 · Estrae in sicurezza solo URI `content://` esterni da `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, senza mai crashare
+ * su `BadParcelableException` / `ClassCastException` da intent malformati su API 26–32.
+ */
+@Suppress("DEPRECATION")
+internal fun extractSharedUris(intent: Intent, ownPackageName: String = ""): List<Uri> {
+  val found = linkedSetOf<Uri>()
+  fun addIfAllowed(uri: Uri?) {
+    if (uri == null || found.size >= MAX_SHARED_FILES) return
+    if (isAllowedShareUri(uri, ownPackageName)) found += uri
+  }
+  runCatching {
+    when (intent.action) {
+      Intent.ACTION_SEND -> {
+        val extra: Any? = if (Build.VERSION.SDK_INT >= 33) {
+          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
+        }
+        addIfAllowed(extra as? Uri)
+      }
+      Intent.ACTION_SEND_MULTIPLE -> {
+        val extras: List<*>? = if (Build.VERSION.SDK_INT >= 33) {
+          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
+        }
+        extras?.forEach { item ->
+          if (found.size >= MAX_SHARED_FILES) return@forEach
+          addIfAllowed(item as? Uri)
+        }
+      }
+    }
+  }
+  val clip = runCatching { intent.clipData }.getOrNull()
+  if (found.isEmpty() && clip != null) {
+    val limit = minOf(clip.itemCount, MAX_SHARED_FILES)
+    for (i in 0 until limit) {
+      addIfAllowed(runCatching { clip.getItemAt(i)?.uri }.getOrNull())
+    }
+  }
+  return found.toList()
 }
 
 @Composable
 internal fun QuadernoApp(model: QuadernoViewModel) {
   val english = booleanResource(R.bool.fluid_labels_english)
-  PampaTheme(EngineSettings()) {
+  PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode())) {
     val host = rememberFluidGlassModalHostState()
     val notices = rememberFluidNotificationHostState()
     val backdrop = rememberGlassBackdrop()
@@ -149,17 +225,27 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val id = active?.noteId
   val stack = quadernoStack(id, model.settingsOpen)
   var switching by rememberSaveable { mutableStateOf(false) }
+  // M9 · Se cambia la nota attiva (es. scorciatoia o PDF condiviso), chiude il selettore ⇄.
+  LaunchedEffect(id) { switching = false }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
   PageFormatDialog(visible = model.pagedRequest != null, current = null,
     onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
   RecentNotesSheet(
     visible = switching && id != null,
     load = model::recentNotes,
+    loadFolder = model::folderNotes,
+    activeNoteId = id,
     onPick = { picked ->
       switching = false
       model.switchTo(picked)
     },
     onDismiss = { switching = false },
+  )
+  IncomingShareSheet(
+    share = model.incomingShare,
+    onNewNote = model::applyIncomingShareToNewNote,
+    onPickNote = model::applyIncomingShareToNote,
+    onDismiss = model::dismissIncomingShare,
   )
   // Indietro (D55): la nota torna a chi l'ha aperta, le Impostazioni alla biblioteca; la biblioteca risale da sé.
   FluidPageHost(stack = stack, onBack = { if (model.session != null) model.close() else model.closeSettings() },
@@ -169,6 +255,15 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
         previewTypes = model.device.previewTypes,
         onPreviewTypes = model.device::showPreviewTypes,
         onClose = model::closeSettings,
+        theme = model.device.theme,
+        onTheme = model.device::chooseTheme,
+        defaultDrawWithFinger = model.device.defaultDrawWithFinger,
+        onDefaultDrawWithFinger = model.device::chooseDrawWithFinger,
+        defaultPaper = model.device.defaultPaper,
+        onDefaultPaper = model.device::chooseDefaultPaper,
+        defaultSpacing = model.device.defaultSpacing,
+        onDefaultSpacing = model.device::chooseDefaultSpacing,
+        onClearRecentsAndPositions = model::clearRecentsAndPositions,
       )
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
@@ -197,6 +292,13 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onRestoreFolder = model::restoreFolder,
           onEmptyTrash = model::emptyTrash,
           trashDaysLeft = model.trashDaysLeft,
+          layout = model.device.layout,
+          onLayout = model.device::chooseLayout,
+          collapsedFolders = model.device.collapsedFolders,
+          onToggleCollapse = model.device::toggleFolderCollapsed,
+          onExpandAncestors = model.device::expandAncestors,
+          defaultPaper = model.device.defaultPaper,
+          defaultSpacing = model.device.defaultSpacing,
         ),
       )
     } else {
@@ -247,6 +349,12 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           ariaVisible = ariaVisible,
           onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
           onSwitch = { switching = true },
+          initialDark = when (model.device.theme) {
+            ThemeChoice.SYSTEM -> null
+            ThemeChoice.LIGHT -> false
+            ThemeChoice.DARK -> true
+          },
+          defaultDrawWithFinger = model.device.defaultDrawWithFinger,
         )
       }
     }

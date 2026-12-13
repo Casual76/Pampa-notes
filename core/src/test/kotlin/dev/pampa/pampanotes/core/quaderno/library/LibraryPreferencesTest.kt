@@ -152,4 +152,37 @@ class LibraryPreferencesTest {
       LibrarySerializer.writeTo(wide, it) }.toByteArray().inputStream()))
     assertThrows(IllegalArgumentException::class.java) { tree.withSpacing("b", 90) }
   }
+
+  /** N3/N4b · L'ordinamento si ricorda per cartella, non si scrive finché resta creazione (D55), e sparisce con il cestino. */
+  @Test fun folderSortIsRememberedPerFolderAndCleanedUpOnPurge() = runBlocking<Unit> {
+    assertEquals(NoteSort.CREATED, tree.sort("b"))
+    val byTitle = tree.withSort("b", NoteSort.TITLE)
+    assertEquals(NoteSort.TITLE, byTitle.sort("b"))
+    assertEquals(NoteSort.CREATED, byTitle.sort("a"))
+    assertEquals(tree, byTitle.withSort("b", NoteSort.CREATED))
+    val defaultBytes = java.io.ByteArrayOutputStream().also { LibrarySerializer.writeTo(tree, it) }.toString()
+    assertFalse("sorts" in defaultBytes)
+    val saved = java.io.ByteArrayOutputStream().also { LibrarySerializer.writeTo(byTitle, it) }.toByteArray()
+    assertEquals(byTitle, LibrarySerializer.readFrom(saved.inputStream()))
+    val purged = byTitle.trashFolder("b", 10L).purgeFolders(emptyList()) { _, _ -> true }
+    assertEquals(NoteSort.CREATED, purged.sort("b"))
+    assertFalse("b" in purged.sorts)
+  }
+
+  /** N4b · Quando le Impostazioni usano una carta/passo diversi da Bianca/100, la singola cartella può comunque scegliere Bianca/100. */
+  @Test fun folderCanExplicitlyOverrideBackToPlainAndDefaultSpacingAgainstSettingsFallback() {
+    assertEquals(Paper.GRID, tree.paper("b", fallback = Paper.GRID))
+    assertEquals(125, tree.spacing("b", fallback = 125))
+    val overridden = tree
+      .withPaper("b", Paper.PLAIN, fallback = Paper.GRID)
+      .withSpacing("b", 100, fallback = 125)
+    assertEquals(Paper.PLAIN, overridden.paper("b", fallback = Paper.GRID))
+    assertEquals(100, overridden.spacing("b", fallback = 125))
+    // Tornare alla scelta delle Impostazioni rimuove la sovrascrittura della cartella.
+    val inherited = overridden
+      .withPaper("b", Paper.GRID, fallback = Paper.GRID)
+      .withSpacing("b", 125, fallback = 125)
+    assertFalse("b" in inherited.papers)
+    assertFalse("b" in inherited.spacings)
+  }
 }

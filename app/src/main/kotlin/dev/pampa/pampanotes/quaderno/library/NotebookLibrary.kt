@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -36,14 +37,19 @@ import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPriority
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
+import dev.antigravity.fluidengine.ui.theme.FluidListGroup
+import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.TrashPolicy
 import dev.pampa.pampanotes.core.quaderno.model.Cover
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
+import dev.pampa.pampanotes.quaderno.LibraryLayout
 import dev.pampa.pampanotes.ui.common.rememberSelection
 import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 
@@ -98,6 +104,16 @@ internal class LibraryExtras(
   /** I giorni che restano a ogni nota nel cestino, contati su questo dispositivo (M1). Senza, dal momento nella nota. */
   val trashDaysLeft: Map<String, Int> = emptyMap(),
   val now: () -> Long = System::currentTimeMillis,
+  /** N3/N4b · Vista griglia o elenco ricordata sul dispositivo. */
+  val layout: LibraryLayout = LibraryLayout.GRID,
+  val onLayout: ((LibraryLayout) -> Unit)? = null,
+  /** N4b · Cartelle con sottocartelle ripiegate nel cassetto/barra laterale. */
+  val collapsedFolders: Set<String> = emptySet(),
+  val onToggleCollapse: ((String) -> Unit)? = null,
+  val onExpandAncestors: ((List<String>) -> Unit)? = null,
+  /** M8 · Carta e passo di serie dalle Impostazioni per le cartelle che non hanno una scelta propria (D24). */
+  val defaultPaper: Paper = Paper.PLAIN,
+  val defaultSpacing: Int = dev.pampa.pampanotes.core.quaderno.model.PaperSpacing.DEFAULT,
 )
 
 @Composable
@@ -149,15 +165,24 @@ private fun LibraryBrowser(
   val focus = LocalFocusManager.current
   val host = LocalFluidGlassModalHostState.current
   var savedView by rememberSaveable { mutableStateOf(LibraryView.Folder) }
+  // L5 · I nomi dei tag non finiscono in savedInstanceState (come NotebookTags.kt:94).
+  var activeTag by remember { mutableStateOf<String?>(null) }
   // Preferiti e cestino cambiano le note: chi non passa le azioni ha solo le viste di lettura.
-  val view = if (onManage == null && (savedView == LibraryView.Favorites || savedView == LibraryView.Trash)) {
-    LibraryView.Folder
-  } else savedView
+  val view = when {
+    onManage == null && (savedView == LibraryView.Favorites || savedView == LibraryView.Trash) -> LibraryView.Folder
+    savedView == LibraryView.Tag && activeTag == null -> LibraryView.Folder
+    else -> savedView
+  }
   var typeKey by rememberSaveable { mutableStateOf<String?>(null) }
   val type = DocumentTypes.pick(extras.types, typeKey)
+  var localLayout by rememberSaveable { mutableStateOf(extras.layout) }
+  val effectiveLayout = if (extras.onLayout != null) extras.layout else localLayout
+  var localCollapsed by remember { mutableStateOf(extras.collapsedFolders) }
+  val effectiveCollapsed = if (extras.onToggleCollapse != null) extras.collapsedFolders else localCollapsed
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var sheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
+  var sorting by rememberSaveable { mutableStateOf(false) }
   var coverId by rememberSaveable { mutableStateOf<String?>(null) }
   var deleting by rememberSaveable { mutableStateOf<String?>(null) }
   var restoring by rememberSaveable { mutableStateOf<String?>(null) }
@@ -166,6 +191,8 @@ private fun LibraryBrowser(
   val filtered = query.isNotBlank()
   val inFolder = !filtered && view == LibraryView.Folder
   val inTrash = !filtered && view == LibraryView.Trash
+  val folderSort = library.sort(current)
+  val locale = fluidFormatLocale()
   val children = remember(library.folders, names, current, inFolder) {
     if (!inFolder) emptyList() else library.folders.keys.filter { library.folders.getValue(it).parentId == current }
       .sortedBy { names.getValue(it).lowercase() }
@@ -173,8 +200,9 @@ private fun LibraryBrowser(
   val canMove = parent != null && (parent != NoteInfo.ROOT ||
     library.folders.any { (id, folder) -> id != current && folder.parentId == NoteInfo.ROOT })
   val counts = remember(collection, library.folders) { collection.counts(library) }
-  val notes = remember(raw, collection, view, query, results.matches, extras.recordings, type) {
-    collection.visible(raw, view, query, results.matches, extras.recordings, type)
+  val drawerTags = remember(raw, collection, type) { collection.tags(raw, type) }
+  val notes = remember(raw, collection, view, query, results.matches, extras.recordings, type, activeTag) {
+    collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag)
   }
   val trashedFolders = remember(raw, collection, inTrash) {
     if (inTrash && onManage != null) collection.trashedFolders(raw) else emptyList()
@@ -185,9 +213,9 @@ private fun LibraryBrowser(
     }
   }
   val calendar = rememberLibraryCalendar()
-  // D55 · Solo la cartella va per mesi, quelli di creazione; le viste fra le cartelle sono una fila sola.
-  val sections = remember(notes, view, extras.opened, calendar.zone, filtered) {
-    librarySections(view, notes, extras.opened, calendar.zone, filtered)
+  // D55 / N3 · Nella cartella di serie mesi di creazione; supportati anche modifica e titolo, ricordati per cartella.
+  val sections = remember(notes, view, extras.opened, calendar.zone, filtered, folderSort, locale) {
+    librarySections(view, notes, extras.opened, calendar.zone, filtered, folderSort, locale)
   }
   val coverNote = remember(coverId, notes) {
     coverId?.let { id -> notes.firstOrNull { it.id == id && it.trashedAt == null } }
@@ -233,11 +261,25 @@ private fun LibraryBrowser(
   val ariaLabel = stringResource(R.string.qn_aria_open)
   val moreLabel = stringResource(R.string.qlibrary_more)
   val paperLabel = stringResource(R.string.qlibrary_paper)
+  val sortLabel = stringResource(R.string.qnav_sort)
+  val viewToggleLabel = stringResource(
+    if (effectiveLayout == LibraryLayout.GRID) R.string.qnav_view_list else R.string.qnav_view_grid,
+  )
   val drawerLabel = stringResource(R.string.qnav_open_drawer)
   val emptyTrashLabel = stringResource(R.string.qnav_empty_trash)
   val prompt = stringResource(R.string.qlibrary_search)
   val writes = type.creates
-  val create = { onNew(current, library.paper(current)) }
+  val folderPaper = library.paper(current, extras.defaultPaper)
+  val create = { onNew(current, folderPaper) }
+
+  // L1 · Anche all'avvio a freddo su una cartella annidata, gli antenati nel cassetto si espandono.
+  LaunchedEffect(current, library.folders) {
+    val ancestors = runCatching { library.pathTo(current).dropLast(1) }.getOrDefault(emptyList())
+    if (ancestors.isNotEmpty()) {
+      if (extras.onExpandAncestors != null) extras.onExpandAncestors.invoke(ancestors)
+      else localCollapsed = localCollapsed - ancestors.toSet()
+    }
+  }
 
   fun startSelection(id: String?) {
     focus.clearFocus()
@@ -268,11 +310,31 @@ private fun LibraryBrowser(
     query = ""
     searching = false
     focus.clearFocus()
+    if (next != LibraryView.Tag) activeTag = null
     savedView = next
+  }
+
+  fun browseTag(tag: String) {
+    activeTag = tag
+    browse(LibraryView.Tag)
+  }
+
+  fun toggleCollapse(id: String) {
+    if (extras.onToggleCollapse != null) extras.onToggleCollapse.invoke(id)
+    else localCollapsed = if (id in localCollapsed) localCollapsed - id else localCollapsed + id
+  }
+
+  fun setLayout(next: LibraryLayout) {
+    if (extras.onLayout != null) extras.onLayout.invoke(next) else localLayout = next
   }
 
   fun visit(id: String) {
     browse(LibraryView.Folder)
+    val ancestors = runCatching { library.pathTo(id).dropLast(1) }.getOrDefault(emptyList())
+    if (ancestors.isNotEmpty()) {
+      if (extras.onExpandAncestors != null) extras.onExpandAncestors.invoke(ancestors)
+      else localCollapsed = localCollapsed - ancestors.toSet()
+    }
     storage.update { it.visit(id) }
   }
 
@@ -352,6 +414,9 @@ private fun LibraryBrowser(
     recordings = totals.getValue(LibraryView.Recordings),
     trash = if (onManage == null) null else totals.getValue(LibraryView.Trash),
     canEditFolders = !storage.readFailed,
+    tags = drawerTags,
+    activeTag = activeTag,
+    collapsed = effectiveCollapsed,
   )
   BoxWithConstraints(Modifier.fillMaxSize()) {
     // Sul tablet in orizzontale il cassetto è una barra laterale fissa (D55); la nota aperta la copre comunque (D50).
@@ -375,6 +440,8 @@ private fun LibraryBrowser(
         onCommand = ::command,
         onNewFolder = if (storage.readFailed) null else ({ sheet = LibrarySheet.Create }),
         onImport = if (writes) ({ onImport(current) }) else null,
+        onTag = ::browseTag,
+        onToggleCollapse = ::toggleCollapse,
       )
     }
     val settingsFooter: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? =
@@ -402,6 +469,7 @@ private fun LibraryBrowser(
         inTrash -> trashLabel
         view == LibraryView.All -> allLabel
         view == LibraryView.Recordings -> recordingsLabel
+        view == LibraryView.Tag -> activeTag.orEmpty().ifBlank { stringResource(R.string.qnav_tags) }
         else -> favoritesLabel
       },
       listState = when {
@@ -471,13 +539,24 @@ private fun LibraryBrowser(
             if (notes.isNotEmpty()) {
               button("select", FluidIcons.CheckCircle, selectLabel, onClick = { startSelection(null) })
             }
+            if (inFolder && !storage.readFailed) {
+              button("sort", FluidIcons.FilterList, sortLabel, onClick = { sorting = true })
+            }
+            button(
+              "layout",
+              if (effectiveLayout == LibraryLayout.GRID) FluidIcons.FormatListBulleted else FluidIcons.GridView,
+              viewToggleLabel,
+              onClick = {
+                setLayout(if (effectiveLayout == LibraryLayout.GRID) LibraryLayout.LIST else LibraryLayout.GRID)
+              },
+            )
             if (inFolder) {
               // Con il ☰ in testa la nuova cartella sta qui e nel cassetto: Aria resta a un tocco (D16).
               if (!storage.readFailed) {
                 button("folder", FluidIcons.Folder, folderLabel, onClick = { sheet = LibrarySheet.Create })
               }
               if (onNewPaged != null && writes) {
-                button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, library.paper(current)) })
+                button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, folderPaper) })
               }
               if (writes) button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
               if (transcribe != null && folderNotes.isNotEmpty()) {
@@ -569,30 +648,67 @@ private fun LibraryBrowser(
             )
           }
         }
-        fluidGridItems(group, columns, key = { "note-${it.id}" }) { note ->
-          key(note.id, calendar.zone) {
-            LibraryNoteTile(
-              note = note,
-              durationMs = catalog.durations[note.id],
-              location = when {
-                inTrash -> trashLocation(allNames[note.folderId] ?: rootTitle,
-                  extras.trashDaysLeft[note.id] ?: note.trashedAt?.let { TrashPolicy.daysLeft(it, extras.now()) })
-                inFolder -> null
-                else -> names[note.folderId] ?: rootTitle
-              },
-              selected = if (selecting) note.id in choice else null,
-              onClick = {
-                when {
-                  selecting -> toggleNote(note.id)
-                  inTrash -> startSelection(note.id)
-                  else -> onOpen(note.id)
-                }
-              },
-              onSelect = { if (selecting) toggleNote(note.id) else startSelection(note.id) },
-              onCover = if (inTrash) null else ({ coverId = note.id }),
-              preview = preview,
-              dateMillis = if (inFolder) note.createdAt else note.updatedAt,
-            )
+        val noteDate: (NoteInfo) -> Long = { note ->
+          when {
+            inFolder && folderSort == NoteSort.MODIFIED -> note.updatedAt
+            inFolder -> note.createdAt
+            else -> note.updatedAt
+          }
+        }
+        if (effectiveLayout == LibraryLayout.LIST) {
+          items(group.size, key = { "note-${group[it].id}" }) { index ->
+            val note = group[index]
+            key(note.id, calendar.zone) {
+              LibraryNoteListRow(
+                note = note,
+                durationMs = catalog.durations[note.id],
+                location = when {
+                  inTrash -> trashLocation(allNames[note.folderId] ?: rootTitle,
+                    extras.trashDaysLeft[note.id] ?: note.trashedAt?.let { TrashPolicy.daysLeft(it, extras.now()) })
+                  inFolder -> null
+                  else -> names[note.folderId] ?: rootTitle
+                },
+                selected = if (selecting) note.id in choice else null,
+                onClick = {
+                  when {
+                    selecting -> toggleNote(note.id)
+                    inTrash -> startSelection(note.id)
+                    else -> onOpen(note.id)
+                  }
+                },
+                onSelect = { if (selecting) toggleNote(note.id) else startSelection(note.id) },
+                onCover = if (inTrash) null else ({ coverId = note.id }),
+                preview = preview,
+                dateMillis = noteDate(note),
+              )
+            }
+          }
+        } else {
+          fluidGridItems(group, columns, key = { "note-${it.id}" }) { note ->
+            key(note.id, calendar.zone) {
+              LibraryNoteTile(
+                note = note,
+                durationMs = catalog.durations[note.id],
+                location = when {
+                  inTrash -> trashLocation(allNames[note.folderId] ?: rootTitle,
+                    extras.trashDaysLeft[note.id] ?: note.trashedAt?.let { TrashPolicy.daysLeft(it, extras.now()) })
+                  inFolder -> null
+                  else -> names[note.folderId] ?: rootTitle
+                },
+                selected = if (selecting) note.id in choice else null,
+                onClick = {
+                  when {
+                    selecting -> toggleNote(note.id)
+                    inTrash -> startSelection(note.id)
+                    else -> onOpen(note.id)
+                  }
+                },
+                onSelect = { if (selecting) toggleNote(note.id) else startSelection(note.id) },
+                onCover = if (inTrash) null else ({ coverId = note.id }),
+                preview = preview,
+                dateMillis = noteDate(note),
+              )
+            }
           }
         }
       }
@@ -620,6 +736,10 @@ private fun LibraryBrowser(
             view == LibraryView.Recordings -> FluidEmptyState(
               title = stringResource(R.string.qnav_recordings_empty),
               detail = stringResource(R.string.qnav_recordings_empty_detail),
+            )
+            view == LibraryView.Tag -> FluidEmptyState(
+              title = stringResource(R.string.qnav_tag_empty),
+              detail = stringResource(R.string.qlibrary_try_another),
             )
             view == LibraryView.All -> FluidEmptyState(
               title = stringResource(R.string.qlibrary_empty),
@@ -669,7 +789,7 @@ private fun LibraryBrowser(
     names = names,
     onDismiss = { sheet = null },
     // D65 · Il foglio della carta resta aperto: carta e passo delle righe si scelgono insieme, e lo chiude chi sceglie.
-    onPaper = { paper -> storage.update { it.withPaper(current, paper) } },
+    onPaper = { paper -> storage.update { it.withPaper(current, paper, extras.defaultPaper) } },
     onFolder = { folder ->
       val id = when (sheet) {
         LibrarySheet.Create -> newId()
@@ -679,10 +799,17 @@ private fun LibraryBrowser(
       sheet = null
       // Una cartella nuova si apre anche se la si è creata dal cassetto, fuori da una cartella.
       browse(LibraryView.Folder)
+      val ancestors = runCatching { library.pathTo(folder.parentId) }.getOrDefault(emptyList())
+      if (ancestors.isNotEmpty()) {
+        if (extras.onExpandAncestors != null) extras.onExpandAncestors.invoke(ancestors)
+        else localCollapsed = localCollapsed - ancestors.toSet()
+      }
       storage.update { it.put(id, folder).visit(id) }
     },
     selectedFolders = chosen.mapTo(mutableSetOf()) { it.folderId },
-    onSpacing = { spacing -> storage.update { it.withSpacing(current, spacing) } },
+    onSpacing = { spacing -> storage.update { it.withSpacing(current, spacing, extras.defaultSpacing) } },
+    defaultPaper = extras.defaultPaper,
+    defaultSpacing = extras.defaultSpacing,
     onMoveNotes = { destination ->
       if (sheet == LibrarySheet.MoveNotes) {
         sheet = null
@@ -724,6 +851,36 @@ private fun LibraryBrowser(
       extras.onEmptyTrash?.invoke(notes.map { it.id })
     },
   )
+  FluidGlassSheet(
+    visible = sorting && inFolder,
+    onDismissRequest = { sorting = false },
+    paneTitle = sortLabel,
+  ) {
+    FluidSheetScaffold(title = sortLabel) {
+      FluidListGroup {
+        NoteSort.entries.forEachIndexed { index, mode ->
+          if (index > 0) FluidListDivider()
+          val chosen = folderSort == mode
+          val labelRes = when (mode) {
+            NoteSort.CREATED -> R.string.qnav_sort_created
+            NoteSort.MODIFIED -> R.string.qnav_sort_modified
+            NoteSort.TITLE -> R.string.qnav_sort_title
+          }
+          FluidListRow(
+            title = stringResource(labelRes),
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              sorting = false
+              storage.update { it.withSort(current, mode) }
+            },
+          )
+        }
+      }
+    }
+  }
 }
 
 /** Nel cestino la riga sotto il titolo dice da dove viene la nota e quanto resta (D52). */

@@ -195,7 +195,9 @@ class QuadernoNavigationTest {
     row(application.getString(R.string.qnav_settings)).performClick()
     await()
     assertTrue(model.settingsOpen)
-    rule.onNodeWithText(application.getString(R.string.qnav_settings_types)).performClick()
+    val typesLabel = application.getString(R.string.qnav_settings_types)
+    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(typesLabel))
+    rule.onNodeWithText(typesLabel).performClick()
     rule.runOnIdle { assertTrue(model.device.previewTypes) }
     rule.runOnIdle { back.onBackPressed() }
     await()

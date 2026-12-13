@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.antigravity.fluidengine.ui.theme.FluidCard
@@ -281,6 +282,145 @@ internal fun LibraryNoteTile(
             modifier = Modifier.size(FluidMetrics.MenuIconSize),
           )
         }
+      }
+    }
+  }
+}
+
+/** N3/N4b · Riga orizzontale della nota nella vista elenco della biblioteca, con le stesse azioni della tessera. */
+@Composable
+internal fun LibraryNoteListRow(
+  note: NoteInfo,
+  durationMs: Long?,
+  location: String?,
+  selected: Boolean?,
+  onClick: () -> Unit,
+  onSelect: () -> Unit,
+  onCover: (() -> Unit)?,
+  preview: @Composable (String) -> Unit,
+  dateMillis: Long = note.updatedAt,
+) {
+  val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
+  val locale = fluidFormatLocale()
+  val date = remember(locale, dateMillis) {
+    DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(dateMillis))
+  }
+  val selectLabel = stringResource(R.string.qlibrary_select)
+  val thumbShape = ContinuousCornerShape(FluidRadius.Control)
+  val rowShape = ContinuousCornerShape(FluidRadius.Card)
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .semantics {
+        if (selected == null) onLongClick(label = selectLabel, action = null)
+        else toggleableState = ToggleableState(selected)
+      }
+      .fluidPressable(
+        onClick = onClick,
+        onLongClick = if (selected == null) onSelect else null,
+        role = if (selected == null) Role.Button else Role.Checkbox,
+        focusShape = rowShape,
+      )
+      .background(MaterialTheme.colorScheme.surfaceContainerLow, rowShape)
+      .padding(FluidMetrics.GlassSpacing),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+  ) {
+    Box(
+      Modifier
+        .size(60.dp)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, thumbShape)
+        .fluidClip(thumbShape),
+    ) {
+      Box(Modifier.matchParentSize().clearAndSetSemantics {}) {
+        val cover = note.cover
+        if (cover == null) preview(note.id) else CoverArt(cover)
+      }
+      if (note.pinned && note.trashedAt == null) {
+        Icon(
+          FluidIcons.Filled.Star,
+          contentDescription = stringResource(R.string.qlibrary_favorite),
+          tint = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.align(Alignment.TopStart).padding(2.dp)
+            .background(MaterialTheme.colorScheme.surface, FluidCapsuleShape)
+            .padding(2.dp).size(14.dp),
+        )
+      }
+    }
+    Column(Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (note.tags.isNotEmpty() && note.trashedAt == null) {
+        Text(
+          text = remember(note.tags) { note.tags.joinToString(" · ", limit = 2, truncated = "…") },
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      val meta = remember(location, date) {
+        if (location != null) "$location · $date" else date
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      ) {
+        Text(
+          text = meta,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        if (durationMs != null) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Icon(
+              FluidIcons.Mic,
+              contentDescription = stringResource(R.string.qlibrary_audio),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = remember(durationMs, locale) { Formats.duration(durationMs) },
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+    if (selected != null) {
+      FluidSelectionMark(selected = selected, onPhoto = false, contentDescription = null)
+    } else if (onCover != null) {
+      Box(
+        modifier = Modifier
+          .size(FluidMetrics.TouchTarget)
+          .fluidPressable(
+            onClick = onCover,
+            role = Role.Button,
+            grip = FluidPressGrip.YieldsToScroll,
+            feedback = FluidPressFeedback.Expand,
+            focusShape = FluidCapsuleShape,
+          ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          FluidIcons.PhotoAlbum,
+          contentDescription = stringResource(R.string.qlibrary_cover_for, title),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(FluidMetrics.MenuIconSize),
+        )
       }
     }
   }

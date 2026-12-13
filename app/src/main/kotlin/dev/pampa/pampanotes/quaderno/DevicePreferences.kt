@@ -2,15 +2,49 @@ package dev.pampa.pampanotes.quaderno
 
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
+import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+
+/** N4b · Scelta del tema su questo dispositivo (Sistema di serie, Chiaro o Scuro). */
+internal enum class ThemeChoice {
+  SYSTEM,
+  LIGHT,
+  DARK,
+  ;
+
+  fun toEngineMode(): ThemeMode = when (this) {
+    SYSTEM -> ThemeMode.SYSTEM
+    LIGHT -> ThemeMode.LIGHT
+    DARK -> ThemeMode.DARK
+  }
+
+  companion object {
+    fun decode(raw: String?): ThemeChoice = entries.firstOrNull { it.name == raw } ?: SYSTEM
+  }
+}
+
+/** N3/N4b · Disposizione delle note nella biblioteca su questo dispositivo (griglia di serie o elenco). */
+internal enum class LibraryLayout {
+  GRID,
+  LIST,
+  ;
+
+  companion object {
+    fun decode(raw: String?): LibraryLayout = entries.firstOrNull { it.name == raw } ?: GRID
+  }
+}
 
 /**
  * Quello che questo dispositivo ricorda della biblioteca e non entra nelle note: quando è stata aperta ogni nota
- * («Tutte le note» e le recenti, D55) e le anteprime accese dalle Impostazioni. Tenuto dal thread principale.
+ * («Tutte le note» e le recenti, D55), la vista griglia/elenco, le cartelle ripiegate nel cassetto, il tema, il
+ * disegno col dito di serie e le anteprime accese dalle Impostazioni. Tenuto dal thread principale.
  */
 internal class DevicePreferences(private val preferences: SharedPreferences) {
   var opened by mutableStateOf(OpenedNotes.decode(preferences.getString(OPENED, null)))
@@ -30,9 +64,40 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   var previewTypes by mutableStateOf(preferences.getBoolean(PREVIEW_TYPES, false))
     private set
 
+  /** N4b · Tema dell'app e del foglio su questo dispositivo (di serie segue il sistema). */
+  var theme by mutableStateOf(ThemeChoice.decode(preferences.getString(THEME, null)))
+    private set
+
+  /** N4b · Disegno col dito all'apertura di una nota (D22: spento di serie sul tablet con stilo). */
+  var defaultDrawWithFinger by mutableStateOf(preferences.getBoolean(FINGER_DEFAULT, false))
+    private set
+
+  /** N3/N4b · Griglia (di serie) o elenco nella biblioteca. */
+  var layout by mutableStateOf(LibraryLayout.decode(preferences.getString(LAYOUT, null)))
+    private set
+
+  /** N4b · Cartelle con sottocartelle ripiegate nel cassetto/barra laterale. */
+  var collapsedFolders by mutableStateOf(preferences.getStringSet(COLLAPSED_FOLDERS, null)?.toSet().orEmpty())
+    private set
+
+  /** N4b · Carta e passo di serie dalle Impostazioni (valgono in ogni cartella senza una scelta propria D24). */
+  var defaultPaper by mutableStateOf(Paper.entries.firstOrNull { it.name == preferences.getString(DEFAULT_PAPER, null) } ?: Paper.PLAIN)
+    private set
+
+  var defaultSpacing by mutableIntStateOf(
+    preferences.getInt(DEFAULT_SPACING, PaperSpacing.DEFAULT).takeIf { it in PaperSpacing.STEPS } ?: PaperSpacing.DEFAULT,
+  )
+    private set
+
   fun open(id: String, now: Long = System.currentTimeMillis()) {
     opened = opened.record(id, now)
     preferences.edit { putString(OPENED, opened.encode()) }
+  }
+
+  /** N4b · Dimentica l'ordine delle note recenti su questo dispositivo. */
+  fun clearRecent() {
+    opened = OpenedNotes()
+    preferences.edit { remove(OPENED) }
   }
 
   /** Dimentica le note che non ci sono più (eliminate per sempre, arrivate e poi tolte). */
@@ -48,9 +113,68 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putBoolean(PREVIEW_TYPES, enabled) }
   }
 
+  fun chooseTheme(choice: ThemeChoice) {
+    if (theme == choice) return
+    theme = choice
+    preferences.edit { putString(THEME, choice.name) }
+  }
+
+  fun chooseDrawWithFinger(enabled: Boolean) {
+    if (defaultDrawWithFinger == enabled) return
+    defaultDrawWithFinger = enabled
+    preferences.edit { putBoolean(FINGER_DEFAULT, enabled) }
+  }
+
+  fun chooseLayout(next: LibraryLayout) {
+    if (layout == next) return
+    layout = next
+    preferences.edit { putString(LAYOUT, next.name) }
+  }
+
+  fun toggleFolderCollapsed(id: String) {
+    val next = if (id in collapsedFolders) collapsedFolders - id else collapsedFolders + id
+    collapsedFolders = next
+    preferences.edit { putStringSet(COLLAPSED_FOLDERS, next) }
+  }
+
+  /** Assicura che gli antenati della cartella visitata siano espansi nel cassetto. */
+  fun expandAncestors(ancestors: Iterable<String>) {
+    val next = collapsedFolders - ancestors.toSet()
+    if (next == collapsedFolders) return
+    collapsedFolders = next
+    preferences.edit { putStringSet(COLLAPSED_FOLDERS, next) }
+  }
+
+  /** L1 · Dimentica cartelle eliminate definitivamente dall'insieme ripiegato. */
+  fun retainCollapsed(validFolderIds: Set<String>) {
+    val next = collapsedFolders.intersect(validFolderIds)
+    if (next == collapsedFolders) return
+    collapsedFolders = next
+    preferences.edit { putStringSet(COLLAPSED_FOLDERS, next) }
+  }
+
+  fun chooseDefaultPaper(paper: Paper) {
+    if (defaultPaper == paper) return
+    defaultPaper = paper
+    preferences.edit { putString(DEFAULT_PAPER, paper.name) }
+  }
+
+  fun chooseDefaultSpacing(spacing: Int) {
+    require(spacing in PaperSpacing.STEPS)
+    if (defaultSpacing == spacing) return
+    defaultSpacing = spacing
+    preferences.edit { putInt(DEFAULT_SPACING, spacing) }
+  }
+
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
     const val TRASH_CLOCK = "trash_clock"
+    const val THEME = "theme"
+    const val FINGER_DEFAULT = "finger_default"
+    const val LAYOUT = "layout"
+    const val COLLAPSED_FOLDERS = "collapsed_folders"
+    const val DEFAULT_PAPER = "default_paper"
+    const val DEFAULT_SPACING = "default_spacing"
   }
 }

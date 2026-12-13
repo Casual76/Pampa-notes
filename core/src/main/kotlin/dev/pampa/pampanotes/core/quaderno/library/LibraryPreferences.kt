@@ -32,21 +32,31 @@ data class LibraryPreferences(
   val papers: Map<String, Paper> = emptyMap(),
   /** N2a · Il passo delle righe ricordato per cartella, come la carta. Quello di serie non si scrive. */
   val spacings: Map<String, Int> = emptyMap(),
+  /** N3/N4b · Ordinamento ricordato per cartella. Quello di serie (CREATED, D55) non si scrive. */
+  val sorts: Map<String, NoteSort> = emptyMap(),
 ) {
   val currentId: String get() = lastPath.lastOrNull() ?: ROOT
 
-  fun paper(id: String): Paper = papers[id] ?: Paper.PLAIN
+  fun paper(id: String, fallback: Paper = Paper.PLAIN): Paper = papers[id] ?: fallback
 
-  fun withPaper(id: String, paper: Paper): LibraryPreferences {
+  fun withPaper(id: String, paper: Paper, fallback: Paper = Paper.PLAIN): LibraryPreferences {
     require(NotebookDocument.validId(id))
-    return copy(papers = if (paper == Paper.PLAIN) papers - id else papers + (id to paper))
+    return copy(papers = if (paper == fallback) papers - id else papers + (id to paper))
   }
 
-  fun spacing(id: String): Int = spacings[id]?.takeIf { it in PaperSpacing.STEPS } ?: PaperSpacing.DEFAULT
+  fun spacing(id: String, fallback: Int = PaperSpacing.DEFAULT): Int =
+    spacings[id]?.takeIf { it in PaperSpacing.STEPS } ?: fallback
 
-  fun withSpacing(id: String, spacing: Int): LibraryPreferences {
+  fun withSpacing(id: String, spacing: Int, fallback: Int = PaperSpacing.DEFAULT): LibraryPreferences {
     require(NotebookDocument.validId(id) && spacing in PaperSpacing.STEPS)
-    return copy(spacings = if (spacing == PaperSpacing.DEFAULT) spacings - id else spacings + (id to spacing))
+    return copy(spacings = if (spacing == fallback) spacings - id else spacings + (id to spacing))
+  }
+
+  fun sort(id: String): NoteSort = sorts[id] ?: NoteSort.CREATED
+
+  fun withSort(id: String, sort: NoteSort): LibraryPreferences {
+    require(NotebookDocument.validId(id))
+    return copy(sorts = if (sort == NoteSort.CREATED) sorts - id else sorts + (id to sort))
   }
 
   fun pathTo(id: String): List<String> {
@@ -180,7 +190,8 @@ data class LibraryPreferences(
     if (folders.values.none { it.trashedAt != null }) return this
     val kept = folders.filterKeys { !inTrash(it) }
     return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept },
-      spacings = spacings.filterKeys { it == ROOT || it in kept })
+      spacings = spacings.filterKeys { it == ROOT || it in kept },
+      sorts = sorts.filterKeys { it == ROOT || it in kept })
   }
 
   /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (cartella e momento della sua eliminazione),
@@ -195,7 +206,7 @@ data class LibraryPreferences(
     }
     if (removed.isEmpty()) return this
     return copy(folders = folders - removed, papers = papers - removed, spacings = spacings - removed,
-      lastPath = lastPath.filterNot { it in removed })
+      sorts = sorts - removed, lastPath = lastPath.filterNot { it in removed })
   }
 
   fun visibleNotes(notes: List<NoteInfo>, query: String): List<NoteInfo> {
