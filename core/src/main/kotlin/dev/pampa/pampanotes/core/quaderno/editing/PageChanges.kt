@@ -53,6 +53,7 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
     images = current.images.applyChanges(before.images, edited.images, PageImage::id),
     height = maxOf(edited.height, current.height),
     paper = if (edited.paper != before.paper) edited.paper else current.paper,
+    attributes = if (edited.attributes != before.attributes) edited.attributes else current.attributes,
   ), fragments)
 }
 

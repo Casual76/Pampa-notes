@@ -30,7 +30,8 @@ internal data class BackupLayout(val preferences: LibraryPreferences, val protec
   private val root get() = NoteInfo.ROOT
 
   fun snapshot() = BackupLayout(preferences.copy(folders = preferences.folders.toMap(),
-    lastPath = preferences.lastPath.toList(), papers = preferences.papers.toMap()), protectedRoots.toSet())
+    lastPath = preferences.lastPath.toList(), papers = preferences.papers.toMap(),
+    spacings = preferences.spacings.toMap()), protectedRoots.toSet())
 
   fun validate() {
     val folders = preferences.folders
@@ -42,6 +43,7 @@ internal data class BackupLayout(val preferences: LibraryPreferences, val protec
     require(protectedRoots.all { folders[it]?.parentId == root })
     require(preferences.lastPath == preferences.pathTo(preferences.currentId))
     require(preferences.papers.keys.all { it == root || it in folders })
+    require(preferences.spacings.keys.all { it == root || it in folders })
   }
 
   fun isProtected(id: String): Boolean {
@@ -52,8 +54,9 @@ internal data class BackupLayout(val preferences: LibraryPreferences, val protec
   fun section(restricted: Boolean): LibraryPreferences {
     val folders = preferences.folders.filterKeys { isProtected(it) == restricted }
     val papers = preferences.papers.filterKeys { it in folders || it == root && !restricted }
+    val spacings = preferences.spacings.filterKeys { it in folders || it == root && !restricted }
     val path = preferences.lastPath.takeIf { it.last() in folders } ?: listOf(root)
-    return LibraryPreferences(folders, path, papers)
+    return LibraryPreferences(folders, path, papers, spacings)
   }
 }
 

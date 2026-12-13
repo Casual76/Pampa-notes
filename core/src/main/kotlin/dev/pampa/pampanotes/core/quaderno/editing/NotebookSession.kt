@@ -361,9 +361,51 @@ class NotebookSession private constructor(
     if (pages.size >= NotebookDocument.MAX_PAGES) return
     val next = previous.index + 1
     val page = previous.page
-    pages.add(next, NotePage(width = page.width, height = page.width * 1.4142f, paper = page.paper))
+    pages.add(next, NotePage(width = page.width, height = page.width * 1.4142f, paper = page.paper).sameRuling(page))
     replace(previous.document.copy(paginated = true, pages = pages), index = next)
   }
+
+  /** N2a · Una pagina nuova del formato scelto dopo quella mostrata, con la sua carta e il suo passo delle righe. */
+  @Synchronized fun insertPage(size: PageSize): Boolean {
+    val previous = current.value
+    val pages = previous.document.pages.toMutableList()
+    if (finished || pages.size >= NotebookDocument.MAX_PAGES ||
+      size.width !in 1f..100_000f || size.height !in 1f..100_000f) return false
+    val next = previous.index + 1
+    val page = previous.page
+    pages.add(next, NotePage(width = size.width, height = size.height, paper = page.paper).sameRuling(page))
+    replace(previous.document.copy(paginated = true, pages = pages), index = next)
+    return true
+  }
+
+  /**
+   * N2a · Sposta [ids] nel loro ordine perché la prima finisca in [target] nell'elenco risultante: un trascinamento
+   * dalla griglia o «Sposta in posizione». Un solo passo di Annulla; resta mostrata la stessa pagina.
+   */
+  @Synchronized fun movePages(ids: Set<String>, target: Int): Boolean {
+    val old = current.value
+    if (finished || !old.document.paginated) return false
+    val pages = old.document.pages.movingPages(ids, target) ?: return false
+    val shown = old.page.id
+    replace(old.document.copy(pages = pages), index = pages.indexOfFirst { it.id == shown })
+    return true
+  }
+
+  /** N2a · Elimina più pagine insieme, mai tutte. Si resta sulla pagina che prende il posto di quella mostrata. */
+  @Synchronized fun removePages(ids: Set<String>): Boolean {
+    val old = current.value
+    val pages = old.document.pages
+    if (finished || !old.document.paginated) return false
+    val kept = pages.filterNot { it.id in ids }
+    if (kept.isEmpty() || kept.size == pages.size) return false
+    val shown = kept.indexOfFirst { it.id == old.page.id }
+    val index = if (shown >= 0) shown else pages.take(old.index).count { it.id !in ids }.coerceAtMost(kept.lastIndex)
+    replace(old.document.copy(pages = kept), index = index)
+    return true
+  }
+
+  /** N2a · Duplica più pagine, ognuna subito dopo l'originale. Calcolato fuori dal thread della UI. */
+  suspend fun duplicatePagesAsync(ids: List<String>): Boolean = prepareTransfer { it.prepareDuplicates(ids) }
 
   /** Synchronous entry point. Use [duplicatePageAsync] from the editor. */
   @Synchronized fun duplicatePage(expected: NotePage): Boolean =
@@ -438,7 +480,7 @@ class NotebookSession private constructor(
     }
     pages[previous.index] = position(original.copy(text = head, images = fixed), true)
     val next = NotePage(width = original.width, height = maxOf(original.height, original.width * 1.4142f),
-      paper = original.paper, text = tail, images = following)
+      paper = original.paper, text = tail, images = following).sameRuling(original)
     if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
     pages.add(previous.index + 1, position(next, true))
     replace(previous.document.copy(pages = pages), index = previous.index + 1)
@@ -587,3 +629,6 @@ class NotebookSession private constructor(
     const val MAX_HISTORY = 64
   }
 }
+
+/** La pagina nuova ha il passo delle righe di quella da cui nasce; gli altri attributi restano a lei. */
+private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)

@@ -138,4 +138,18 @@ class LibraryPreferencesTest {
     assertFalse(fixed.classified("b"))
     assertTrue(fixed.classified("c"))
   }
+
+  /** N2a · Il passo delle righe si ricorda per cartella come la carta, e non si scrive finché resta quello di serie. */
+  @Test fun theLineSpacingIsRememberedPerFolderAndWrittenOnlyWhenChosen() = runBlocking<Unit> {
+    assertEquals(100, tree.spacing("b"))
+    val wide = tree.withSpacing("b", 150)
+    assertEquals(150, wide.spacing("b"))
+    assertEquals(100, wide.spacing("a"))
+    assertEquals(tree, wide.withSpacing("b", 100))
+    val bytes = java.io.ByteArrayOutputStream().also { LibrarySerializer.writeTo(tree, it) }.toString()
+    assertFalse("spacings" in bytes)
+    assertEquals(wide, LibrarySerializer.readFrom(java.io.ByteArrayOutputStream().also {
+      LibrarySerializer.writeTo(wide, it) }.toByteArray().inputStream()))
+    assertThrows(IllegalArgumentException::class.java) { tree.withSpacing("b", 90) }
+  }
 }

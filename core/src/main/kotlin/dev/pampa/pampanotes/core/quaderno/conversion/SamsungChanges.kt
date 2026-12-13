@@ -195,6 +195,8 @@ private class Comparison {
     return incoming.copy(
       width = size.first, height = size.second,
       paper = paper, pdf = pdf, text = text, strokes = ink, images = images,
+      // N2a · Samsung non scrive attributi di pagina: restano quelli scelti qui (il passo delle righe).
+      attributes = mine.attributes,
     )
   }
 }
