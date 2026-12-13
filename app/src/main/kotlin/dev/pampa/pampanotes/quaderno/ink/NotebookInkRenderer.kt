@@ -22,6 +22,13 @@ import kotlin.math.PI
 
 internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
 
+/**
+ * N1 · Una selezione che si sta muovendo: i tratti [ids] non si disegnano al loro posto ma come [strokes], sopra gli
+ * altri. Con [matrix] sono gli stessi tratti della pagina e la stessa geometria in cache, solo spostata, scalata o
+ * ruotata; senza, sono tratti nuovi (un allungamento cambia la forma) e la geometria si rifà.
+ */
+internal class Lifted(val ids: Set<String>, val strokes: List<PenStroke>, val matrix: Matrix?)
+
 class NotebookInkRenderer internal constructor(private val index: InkIndex, private val cachePaths: Boolean) {
   constructor() : this(InkIndex(), true)
   private val clip = Rect()
@@ -68,16 +75,16 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   internal fun drawSnapshot(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
     uncovered: ((String) -> Float)? = null, skip: Set<String> = emptySet(),
-    pieces: ((PenStroke) -> List<PenStroke>?)? = null,
+    pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
   ) {
     drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL,
-      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces)
+      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces, lifted = lifted)
   }
 
   internal fun drawLayer(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
     layer: InkLayer, snapshot: Boolean = false, uncovered: ((String) -> Float)? = null,
-    skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
+    skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
   ) {
     onSheet(canvas, toScreen) {
       // I pezzi della gomma che l'ultimo fotogramma non ha usato non servono più.
@@ -92,7 +99,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
           val replaced = pieces?.invoke(stroke)
           when {
             replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, 0f) }
-            stroke.id in skip -> Unit
+            stroke.id in skip || lifted?.ids?.contains(stroke.id) == true -> Unit
             else -> render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal)
           }
         } else if (cachePaths && tape) {
@@ -101,7 +108,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       }
       val wash = if (uncovered == null || layer == InkLayer.TAPE) null else { stroke: PenStroke, window: InkWindow ->
         val reveal = uncovered(stroke.id)
-        if (reveal > 0f) {
+        if (reveal > 0f && lifted?.ids?.contains(stroke.id) != true) {
           val replaced = pieces?.invoke(stroke)
           if (replaced != null) replaced.forEach {
             tapeLook.drawUnder(canvas, tapePath(it, keptGeometry(it)), displayColor(it, dark), reveal)
@@ -114,6 +121,14 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       }
       if (snapshot) index.visitSnapshot(strokes, clip, wash, drawStroke)
       else index.visit(strokes, clip, wash, drawStroke)
+      if (lifted != null) for (stroke in lifted.strokes) {
+        val tape = stroke.brush == Brush.TAPE
+        if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, 0f)
+        } else if (cachePaths && tape && lifted.matrix != null) {
+          cache[index.fullWindow(stroke)]?.lastFrame = frame
+        }
+      }
       cache.entries.removeAll {
         val expired = it.value.lastFrame != frame
         if (expired) cachedPoints -= it.key.pointCount
@@ -128,10 +143,11 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
    */
   internal fun foreground(
     canvas: Canvas, toScreen: Matrix, dark: Boolean, uncovered: ((String) -> Float)? = null, unit: Float = 0f,
-    pieces: ((PenStroke) -> List<PenStroke>?)? = null,
+    pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
   ) {
     onSheet(canvas, toScreen) {
       index.visitTapes { stroke, window ->
+        if (lifted?.ids?.contains(stroke.id) == true) return@visitTapes
         val geometry = if (cachePaths) cache[window] ?: admit(window) else null
         geometry?.lastFrame = frame
         val reveal = uncovered?.invoke(stroke.id) ?: 0f
@@ -139,6 +155,33 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, unit) }
         else render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal, unit)
       }
+      if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
+        drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, unit)
+      }
+    }
+  }
+
+  private val liftedScreen = Matrix()
+
+  /** N1 · Un tratto di una selezione in movimento, sul foglio già trasformato da [onSheet]. */
+  private fun drawLifted(
+    canvas: Canvas, stroke: PenStroke, matrix: Matrix?, toScreen: Matrix, dark: Boolean, reveal: Float, unit: Float,
+  ) {
+    if (matrix == null) {
+      renderKept(canvas, stroke, toScreen, dark, reveal, unit)
+      return
+    }
+    val window = index.fullWindow(stroke)
+    val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+    geometry?.lastFrame = frame
+    liftedScreen.set(toScreen)
+    liftedScreen.preConcat(matrix)
+    val saved = canvas.save()
+    try {
+      canvas.concat(matrix)
+      render(canvas, stroke, window.runs, liftedScreen, dark, geometry, reveal, unit)
+    } finally {
+      canvas.restoreToCount(saved)
     }
   }
 

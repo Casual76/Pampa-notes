@@ -43,8 +43,10 @@ internal class PaperRenderer {
   fun draw(canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap) =
     draw(canvas, page, matrix, dark, bitmap, emptySet())
 
+  /** [hidden] are photos another pass draws: N1, a selection that moves draws them with [drawImages]. */
   fun draw(
     canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap, missingMedia: Set<String>,
+    hidden: Set<String> = emptySet(),
   ) {
     val saved = canvas.save()
     try {
@@ -64,25 +66,48 @@ internal class PaperRenderer {
           else missing(canvas, dark = false)
         }
       }
-      for (image in page.images) {
-        val centerX = image.left + image.width / 2f
-        val centerY = image.top + image.height / 2f
-        val radius = hypot(image.width, image.height) / 2f
-        if (centerX + radius < clip.left || centerY + radius < clip.top ||
-          centerX - radius > clip.right || centerY - radius > clip.bottom) continue
-        canvas.withRotation(image.rotation, centerX, centerY) {
-          area.set(image.left, image.top, image.left + image.width, image.top + image.height)
-          if (!canvas.quickRejectCompat(area)) {
-            if (image.asset.sha256 in missingMedia) waiting(canvas, page.width, themed)
-            else {
-              val original = bitmap(image.asset, null)
-              if (original != null) drawImage(canvas, image, original) else missing(canvas, themed)
-            }
-          }
-        }
-      }
+      for (image in page.images) if (image.id !in hidden) place(canvas, image, page.width, themed, bitmap, missingMedia)
     } finally {
       canvas.restoreToCount(saved)
+    }
+  }
+
+  /** N1 · Le foto di una selezione in movimento, sopra la carta e sotto l'inchiostro, portate da [extra]. */
+  fun drawImages(
+    canvas: Canvas, page: NotePage, images: List<PageImage>, matrix: Matrix, extra: Matrix?, dark: Boolean,
+    bitmap: AssetBitmap, missingMedia: Set<String>,
+  ) {
+    if (images.isEmpty()) return
+    val saved = canvas.save()
+    try {
+      canvas.concat(matrix)
+      if (!canvas.clipRect(0f, 0f, page.width, page.height)) return
+      if (extra != null) canvas.concat(extra)
+      if (!canvas.getClipBounds(clip)) return
+      val themed = dark && page.paperFollowsTheme
+      for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia)
+    } finally {
+      canvas.restoreToCount(saved)
+    }
+  }
+
+  private fun place(
+    canvas: Canvas, image: PageImage, pageWidth: Float, themed: Boolean, bitmap: AssetBitmap, missingMedia: Set<String>,
+  ) {
+    val centerX = image.left + image.width / 2f
+    val centerY = image.top + image.height / 2f
+    val radius = hypot(image.width, image.height) / 2f
+    if (centerX + radius < clip.left || centerY + radius < clip.top ||
+      centerX - radius > clip.right || centerY - radius > clip.bottom) return
+    canvas.withRotation(image.rotation, centerX, centerY) {
+      area.set(image.left, image.top, image.left + image.width, image.top + image.height)
+      if (!canvas.quickRejectCompat(area)) {
+        if (image.asset.sha256 in missingMedia) waiting(canvas, pageWidth, themed)
+        else {
+          val original = bitmap(image.asset, null)
+          if (original != null) drawImage(canvas, image, original) else missing(canvas, themed)
+        }
+      }
     }
   }
 
