@@ -76,8 +76,8 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Titoli | Stili di paragrafo | Titolo, sottotitolo, corpo | Un livello in più (H3) se servono le scalette | P2 | S |
 | Elenchi e checklist | Puntati, numerati, da spuntare | Tutti e tre, con rientri e Tab (`A/text/NotebookTextView.kt:308`). Un tocco sulla casella la spunta con penna, evidenziatore, gomma e lazo (fermo entro la soglia di sistema, al più 300 ms); un tratto che parte da lì disegna (`SheetTouch.kt`, `NotebookTextView.checkboxAt`) | **Chiuso in N1.** Da provare con la S Pen | — | — |
 | Paragrafo | Allineamento, rientro, interlinea | Allineamento, rientro fino a 6, quattro interlinee, citazione | Nessuno | — | — |
-| Collegamenti | URL toccabili | Nessuno: niente `URLSpan` né riconoscimento automatico | Un indirizzo incollato non si apre | P1 | S |
-| Tabelle | OneNote e Apple Notes sì, Samsung sì | Nessuna | Mancano anche quelle semplici (righe e colonne di testo) | P1 | L |
+| Collegamenti | URL toccabili | **N6 (13/12):** rilevamento sicuro `https://`, `http://`, `mailto:` (`C/text/TextLinks.kt`), apertura con un tocco in modifica/sola lettura/pagine non attive e `<w:hyperlink>` esterno in Word | **Chiuso in N6** | — | — |
+| Tabelle | OneNote e Apple Notes sì, Samsung sì | **N6 (13/12):** `TextTable` ancorate su `\n` (`PageTextEditor`, `TableCreateSheet`/`TableEditSheet`, resa condivisa 120 Hz con cache LRU `TextTableRenderer`, stampa/PDF, ricerca N5 e `<w:tbl>` OOXML) | **Chiuso in N6** | — | — |
 | Testo e penna insieme | OneNote: inchiostro libero sopra il testo | Il testo scorre sopra l'inchiostro, che non si sposta mai (D04) | È una scelta. Va solo ripetuta nelle prove N7 | — | — |
 | Cursore e selezione | Standard | `EditText` nativo con maniglie, Ctrl+A/B/I/U/C/X/V/Z/Y (`NotebookTextView.kt:39,319-321`) | Nessuno | — | — |
 | Trova e sostituisci | Samsung trova. OneNote trova (sostituisce su desktop) | Trova e sostituisci nel testo digitato, Trova nel PDF, Ctrl+F (`A/editor/NotebookFindPanel.kt`, `C/editing/NotebookFind.kt`) | Nessuno | — | — |
@@ -100,7 +100,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
 | Foto dalla galleria | Sì | Selettore di sistema, incolla, trascinamento (`A/QuadernoActivity.kt:110`, `A/media/IncomingPhoto.kt`) | Nessuno | — | — |
-| Fotocamera e scansione | Fotocamera e scanner di documenti integrati | Nessuno nella variante Quaderno. La release ha già `S/scan/DocumentScanScreen.kt` con `engine-scan` | Si riusa | P1 | M |
+| Fotocamera e scansione | Fotocamera e scanner di documenti integrati | **N6 (13/12):** `QuadernoScanOverlay` riusa direttamente `FluidDocumentScanner` (`engine-scan`) con `CAMERA`, `FluidScanFileProvider` e CameraX; 1 pagina → foto ritagliata nel punto scelto, multipagina → scelta Foto/PDF | **Chiuso in N6.** Da provare con luce scarsa sul Tab S9 | — | — |
 | Ritaglio, rotazione, dimensione | Sì | Pressione lunga per ritagliare e ruotare, Riduci, Ingrandisci, Ripristina (`A/editor/ImageEditorDialog.kt:69-129`). Foto che seguono il testo o fisse (D34) | Nessuno | — | — |
 | Annotare un PDF | Sì | Il PDF diventa una nota nuova a pagine (D33) con il testo consultabile (`A/media/NotebookPdfReader.kt`) | Lo sfoglio a pagine singole pesa soprattutto qui: vedi la riga in 1.3 | — | — |
 | PDF dalla biblioteca | Importa | Importa accetta tutti i tipi, compreso il PDF (`QuadernoActivity.kt:143`, `A/NotebookFiles.kt:176`) | Nessuno | — | — |
@@ -180,7 +180,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
 | Blocco della nota | Samsung blocca con password o biometria | **D54 (13/12):** blocco per singola nota con impronta/PIN (`FluidSystemAuthenticator`, `FluidLockedContent`, `FLAG_SECURE`), nascosta da miniature, tag, ricerca, Aria, trascrizioni, export, stampa e `InkClipboard` | **Chiuso in D54 + N5.** Da provare con impronta reale sul Tab S9 | — | — |
-| Condividi | Come PDF o immagine, direttamente | Solo «Salva come» verso un file e Stampa. Nessun `ACTION_SEND` | Manca «Condividi → app» senza passare da un file | P1 | S |
+| Condividi | Come PDF o immagine, direttamente | **N6 (13/12):** `NotebookShare` (`ACTION_SEND` + `FileProvider` `quaderno-share/`): PDF della nota, PNG della pagina o PNG della selezione sempre in chiaro anche dalla vista scura; bloccato su note protette D54 | **Chiuso in N6.** Da provare verso app reali sul Tab S9 | — | — |
 | Stampa | Sì | Sì, sempre in chiaro (`A/output/NotebookPrint.kt`) | Nessuno | — | — |
 | Modelli di nota | Samsung e OneNote | Solo le quattro carte | P2 | P2 | M |
 | Grafia in testo su richiesta | Sì | Escluso (D06) | Fuori perimetro | — | — |
@@ -307,6 +307,7 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
   - «Condividi → Telegram» invia un PDF in chiaro dalla vista scura.
 - **Dipende da:** N4 (condivisione e impostazioni). Le tabelle toccano `PageTextEditor`: vedi §5.
 - **Sul tablet:** scanner con luce scarsa, condivisione verso due app reali.
+- **Stato (13/12).** Fatto e unito su `t3/notes-quaderno` (`d4d92b0`), con revisione indipendente + 2 giri di re-check chiusi (0 bloccanti), prove JVM (`N6LinksAndTablesCoreTest`, `N6TextScanShareTest`) e prove su Android 8 e Android 11 verdi (incluso `N6PdfAndShareDeviceTest` su `PdfDocument` + `PdfRenderer` + `FileProvider` reali): vedi [STATO](STATO.md). Resta la prova sul Tab S9 (N7).
 
 ### N7 · Una settimana vera
 - **Obiettivo.** Dichiarare il nucleo pronto con numeri, non con impressioni.
