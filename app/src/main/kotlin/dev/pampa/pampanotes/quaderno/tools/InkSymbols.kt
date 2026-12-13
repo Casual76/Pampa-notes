@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
-import dev.pampa.pampanotes.core.quaderno.model.TapeFit
 
 internal object InkSymbols {
   private fun outline(name: String, line: PathBuilder.() -> Unit): ImageVector =
@@ -86,37 +85,42 @@ internal object InkSymbols {
     }
   }
 
-  // A capital T and the part of the line that the tape covers, behind it.
-  private fun fitSymbol(name: String, top: Float, bottom: Float): ImageVector =
+  // Two ruled lines, 10 apart, and a band as thick as the tape against them: half a line, three
+  // quarters, a line and a bit (D59). Filled, so the three read apart even at icon size.
+  private fun thicknessSymbol(name: String, band: Float): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-      path(fill = SolidColor(Color.Black), fillAlpha = .38f) {
-        moveTo(4f, top + 1f)
-        quadTo(4f, top, 5f, top)
-        horizontalLineTo(19f)
-        quadTo(20f, top, 20f, top + 1f)
-        verticalLineTo(bottom - 1f)
-        quadTo(20f, bottom, 19f, bottom)
-        horizontalLineTo(5f)
-        quadTo(4f, bottom, 4f, bottom - 1f)
-        close()
+      path(fill = null, stroke = SolidColor(Color.Black), strokeAlpha = .45f, strokeLineWidth = 1.2f,
+        strokeLineCap = StrokeCap.Round) {
+        moveTo(2.5f, 7f)
+        horizontalLineTo(21.5f)
+        moveTo(2.5f, 17f)
+        horizontalLineTo(21.5f)
       }
-      path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 2.1f,
-        strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-        moveTo(6.5f, 5f)
-        horizontalLineTo(17.5f)
-        moveTo(12f, 5f)
-        verticalLineTo(19f)
+      val top = 12f - band / 2
+      val bottom = 12f + band / 2
+      val r = minOf(2f, band / 2)
+      path(fill = SolidColor(Color.Black)) {
+        moveTo(4f + r, top)
+        horizontalLineTo(20f - r)
+        quadTo(20f, top, 20f, top + r)
+        verticalLineTo(bottom - r)
+        quadTo(20f, bottom, 20f - r, bottom)
+        horizontalLineTo(4f + r)
+        quadTo(4f, bottom, 4f, bottom - r)
+        verticalLineTo(top + r)
+        quadTo(4f, top, 4f + r, top)
+        close()
       }
     }.build()
 
-  private val fitTop by lazy { fitSymbol("Quaderno.TapeFitTop", 2.5f, 12f) }
-  private val fitMiddle by lazy { fitSymbol("Quaderno.TapeFitMiddle", 8.5f, 15.5f) }
-  private val fitFull by lazy { fitSymbol("Quaderno.TapeFitFull", 2.5f, 21.5f) }
+  private val thin by lazy { thicknessSymbol("Quaderno.TapeThin", 5f) }
+  private val medium by lazy { thicknessSymbol("Quaderno.TapeMedium", 7.5f) }
+  private val thick by lazy { thicknessSymbol("Quaderno.TapeThick", 12f) }
 
-  fun tapeFit(fit: TapeFit): ImageVector = when (fit) {
-    TapeFit.TOP -> fitTop
-    TapeFit.MIDDLE -> fitMiddle
-    TapeFit.FULL -> fitFull
+  fun tapeThickness(thickness: TapeThickness): ImageVector = when (thickness) {
+    TapeThickness.THIN -> thin
+    TapeThickness.MEDIUM -> medium
+    TapeThickness.THICK -> thick
   }
 
   val minus by lazy {

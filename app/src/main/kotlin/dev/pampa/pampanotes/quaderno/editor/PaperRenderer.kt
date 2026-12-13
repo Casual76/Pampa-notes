@@ -120,7 +120,7 @@ internal class PaperRenderer {
 
   private fun ruling(canvas: Canvas, page: NotePage, dark: Boolean) {
     if (page.paper == Paper.PLAIN) return
-    val pitch = page.width / 36f
+    val pitch = page.width / RULES_ACROSS
     paint.color = if (dark) Color.WHITE else Color.BLACK
     paint.alpha = if (page.paper == Paper.DOTS) 56 else 28
     paint.strokeWidth = pitch / 38f
@@ -139,3 +139,6 @@ internal class PaperRenderer {
     paint.alpha = 255
   }
 }
+
+/** Lines of ruled paper across the width of a sheet: also the measure of the tape's thicknesses. */
+internal const val RULES_ACROSS = 36f

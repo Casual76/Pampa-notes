@@ -5,13 +5,20 @@ import androidx.core.content.edit
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 
 internal class ToolPreferences(context: Context) {
   private val preferences = context.applicationContext.getSharedPreferences("quaderno.ink", Context.MODE_PRIVATE)
 
   fun load(): NotebookTools = runCatching {
     val saved = preferences.getString("tools", null) ?: return NotebookTools()
-    val settings = Json.decodeFromString<NotebookTools>(saved)
+    val raw = toolsJson.parseToJsonElement(saved).jsonObject
+    val settings = toolsJson.decodeFromJsonElement<NotebookTools>(raw).migrateTape(raw)
     require(settings.laserColor ushr 24 == 255 && settings.guideStrength in 25..100 && settings.eraserRadius in 1f..1024f && settings.pen.brush != Brush.HIGHLIGHTER &&
       settings.tape.brush == Brush.TAPE && settings.tape.color ushr 24 == 255 && settings.tape.width in .01f..1024f &&
       settings.marker.brush == Brush.HIGHLIGHTER && settings.pen.valid() && settings.marker.valid())
@@ -35,4 +42,22 @@ internal class ToolPreferences(context: Context) {
   private fun PenPreset.valid() = width in .01f..1024f && brush != Brush.TAPE
 
   private fun NotebookTools.forNewNote() = copy(selected = EditorTool.PEN, drawWithFinger = false)
+
+  /**
+   * D59: older builds saved a free tape width and, with fitting on, how much of the line to cover.
+   * Both become one of the three thicknesses: the old mode when fitting was on (the whole line is
+   * the thick tape, its top part the medium, its middle the thin), otherwise the nearest width.
+   */
+  private fun NotebookTools.migrateTape(raw: JsonObject): NotebookTools {
+    val fitOn = (raw["tapeFitText"] as? JsonPrimitive)?.booleanOrNull == true
+    val mode = (raw["tapeFit"] as? JsonPrimitive)?.contentOrNull
+    val thickness = when {
+      // FULL was the default and was never written: fitting on with no mode is FULL.
+      fitOn && (mode == null || mode == "FULL") -> TapeThickness.THICK
+      fitOn && mode == "TOP" -> TapeThickness.MEDIUM
+      fitOn && mode == "MIDDLE" -> TapeThickness.THIN
+      else -> TapeThickness.nearest(tape.width)
+    }
+    return if (tape.width == thickness.width) this else copy(tape = tape.copy(width = thickness.width))
+  }
 }

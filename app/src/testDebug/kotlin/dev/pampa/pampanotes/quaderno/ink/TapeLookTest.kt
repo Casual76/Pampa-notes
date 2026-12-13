@@ -19,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = Application::class)
 class TapeLookTest {
-  private val lavender = TapePalette.colors[0]
+  private val lavender = 0xffdccff3.toInt()
   private fun strip(id: String = "nastro", color: Int = lavender, pattern: TapePattern = TapePattern.PLAIN,
     width: Float = 60f, vararg xy: Float = floatArrayOf(60f, 100f, 340f, 100f)) =
     PenStroke(id, Brush.TAPE, color, width, InkPoints.Builder().apply {

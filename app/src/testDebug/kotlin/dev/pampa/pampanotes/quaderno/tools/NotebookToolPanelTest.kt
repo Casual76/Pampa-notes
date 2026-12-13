@@ -228,25 +228,29 @@ class NotebookToolPanelTest {
     assertEquals(start, tools.marker.color ushr 24)
   }
 
-  @Test fun theTapePanelPreviewsFitsAndPatternsAndRemovesAllTapeAtOnce() {
+  // D59: three thicknesses always in view, the one in use announced; fitting is a switch.
+  @Test fun theTapePanelOffersThreeThicknessesFitPatternsAndRemovesAllTape() {
     tools = NotebookTools(EditorTool.TAPE)
     compose(removable = true)
     button(R.string.qtools_tape).performScrollTo().performClick()
     button(R.string.qtools_tape_preview).assertExists()
     row(R.string.qtools_tape_straight).performScrollTo().assertIsOn()
-    button(R.string.qtools_tape_fit_middle).assertDoesNotExist()
+    val chosen = context.getString(R.string.qtools_tape_thickness_chosen)
+    button(R.string.qtools_tape_thick).performScrollTo().assertIsSelected()
+      .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, chosen))
+    button(R.string.qtools_tape_thin).assertIsNotSelected()
+    button(R.string.qtools_tape_medium).assertIsNotSelected().performClick()
+    button(R.string.qtools_tape_medium).assertIsSelected()
+    row(R.string.qtools_width).assertDoesNotExist()
     row(R.string.qtools_tape_fit).performScrollTo().performClick()
-    button(R.string.qtools_tape_fit_full).performScrollTo().assertIsSelected()
-    button(R.string.qtools_tape_fit_middle).performClick()
     rule.onNodeWithText(context.getString(R.string.qtools_tape_patterns)).performScrollTo().performClick()
     button(R.string.qtools_tape_waves).performScrollTo().performClick()
     val waves = dev.pampa.pampanotes.quaderno.ink.TapePalette.presets
       .first { it.first == dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES }.second
     rule.runOnIdle {
       assertEquals(NotebookTools(EditorTool.TAPE, tapeFitText = true,
-        tapeFit = dev.pampa.pampanotes.core.quaderno.model.TapeFit.MIDDLE,
         tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.WAVES,
-        tape = NotebookTools().tape.copy(color = waves)), tools)
+        tape = NotebookTools().tape.copy(color = waves, width = TapeThickness.MEDIUM.width)), tools)
     }
     button(R.string.qtools_tape_waves).assertIsSelected()
     rule.onNodeWithText(context.getString(R.string.qtools_tape_remove_all)).performScrollTo().performClick()
@@ -270,7 +274,7 @@ class NotebookToolPanelTest {
   @Test fun theTapePanelPaintsItsPreviewInTheTapeColour() {
     tools = NotebookTools(EditorTool.TAPE, tapeFitText = true,
       tapePattern = dev.pampa.pampanotes.core.quaderno.model.TapePattern.DOTS,
-      tape = NotebookTools().tape.copy(color = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]))
+      tape = NotebookTools().tape.copy(color = 0xffffd6c2.toInt()))
     compose(removable = true)
     button(R.string.qtools_tape).performScrollTo().performClick()
     val preview = button(R.string.qtools_tape_preview).getUnclippedBoundsInRoot()
@@ -285,7 +289,7 @@ class NotebookToolPanelTest {
       return bitmap
     }
     val first = shot("pannello-1")
-    val peach = dev.pampa.pampanotes.quaderno.ink.TapePalette.colors[2]
+    val peach = 0xffffd6c2.toInt()
     var tinted = 0
     for (y in preview.top.value.toInt() until preview.bottom.value.toInt()) {
       for (x in preview.left.value.toInt() until preview.right.value.toInt()) if (first.getPixel(x, y) == peach) tinted++

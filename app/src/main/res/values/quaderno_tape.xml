@@ -16,10 +16,7 @@
   <string name="qtools_clear_keep">Il testo, le immagini e le registrazioni restano nella nota. Puoi usare Annulla per ripristinare i tratti.</string>
   <string name="qtools_clear_now">Rimuovi</string>
   <string name="qtools_tape_fit">Adatta spessore al testo</string>
-  <string name="qtools_tape_fit_note">Dove sotto non c\'è testo il nastro usa lo spessore scelto.</string>
-  <string name="qtools_tape_fit_top">Copri la metà alta della riga</string>
-  <string name="qtools_tape_fit_middle">Copri il centro della riga</string>
-  <string name="qtools_tape_fit_full">Copri tutta la riga</string>
+  <string name="qtools_tape_fit_note">Il nastro si riduce all\'altezza del testo sotto, mai oltre lo spessore scelto. Senza testo sotto resta lo spessore scelto.</string>
   <string name="qtools_tape_patterns">Schema</string>
   <string name="qtools_tape_preview">Anteprima del nastro</string>
   <string name="qtools_tape_other_color">Altro colore</string>
@@ -33,4 +30,8 @@
   <string name="qtools_tape_grid">Griglia</string>
   <string name="qtools_tape_zigzag">Zigzag</string>
   <string name="qtools_tape_confetti">Coriandoli</string>
+  <string name="qtools_tape_thin">Nastro sottile</string>
+  <string name="qtools_tape_medium">Nastro medio</string>
+  <string name="qtools_tape_thick">Nastro spesso</string>
+  <string name="qtools_tape_thickness_chosen">Spessore in uso</string>
 </resources>
