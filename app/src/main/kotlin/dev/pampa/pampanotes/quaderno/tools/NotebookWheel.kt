@@ -138,7 +138,9 @@ internal fun NotebookWheel(
             color = LocalContentColor.current,
             size = FluidMetrics.CapsuleIconSize * (width / sizes.last()),
             selected = width == tools.tipSize,
-            label = stringResource(R.string.qtools_size_value, stringResource(sizeLabel), sizeText(width)),
+            // The tape's three widths go by the names the panel gives them.
+            label = if (tools.selected == EditorTool.TAPE) stringResource(TapeThickness.nearest(width).label)
+              else stringResource(R.string.qtools_size_value, stringResource(sizeLabel), sizeText(width)),
             onClick = {
               onTools(tools.withTipSize(width))
               back()

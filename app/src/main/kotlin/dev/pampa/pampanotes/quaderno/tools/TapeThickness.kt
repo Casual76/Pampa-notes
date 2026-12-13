@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.tools
 
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.quaderno.editor.RULES_ACROSS
 import kotlin.math.abs
@@ -14,6 +15,14 @@ enum class TapeThickness(val width: Float) {
   THIN(LINE * .5f),
   MEDIUM(LINE * .75f),
   THICK(LINE * 1.2f);
+
+  /** What the panel and the wheel call it, for the eye and for TalkBack. */
+  val label: Int
+    get() = when (this) {
+      THIN -> R.string.qtools_tape_thin
+      MEDIUM -> R.string.qtools_tape_medium
+      THICK -> R.string.qtools_tape_thick
+    }
 
   companion object {
     fun nearest(width: Float): TapeThickness = entries.minBy { abs(it.width - width) }

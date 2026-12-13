@@ -198,11 +198,7 @@ private fun TapeThicknessChoices(tools: NotebookTools, onTools: (NotebookTools) 
     for (thickness in TapeThickness.entries) {
       val chosen = tools.tape.width == thickness.width
       val scheme = MaterialTheme.colorScheme
-      val label = stringResource(when (thickness) {
-        TapeThickness.THIN -> R.string.qtools_tape_thin
-        TapeThickness.MEDIUM -> R.string.qtools_tape_medium
-        TapeThickness.THICK -> R.string.qtools_tape_thick
-      })
+      val label = stringResource(thickness.label)
       FluidCapsuleAction(
         icon = InkSymbols.tapeThickness(thickness), contentDescription = label,
         onClick = { onTools(tools.copy(tape = tools.tape.copy(width = thickness.width))) },
