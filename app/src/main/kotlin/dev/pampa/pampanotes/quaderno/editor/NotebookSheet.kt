@@ -93,6 +93,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onVisiblePages: (List<NotePage>, List<NotePage>) -> Unit = { _, _ -> }
   /** N2b (M1) · Aggiorna la posizione di lettura direttamente per l'id della pagina, senza corrompere la precedente. */
   var onReadingView: ((String, Double, Double, Double) -> Unit)? = null
+  /** N6 · Invocato al tocco su un URL sicuro nel testo (anche in sola lettura o con la penna). */
+  var onOpenLink: (String) -> Unit = {}
+  /** N6 · Invocato al tocco su una tabella nel testo (`pageId`, `tableId`) per modificarla. */
+  var onEditTable: (String, String) -> Unit = { _, _ -> }
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   val writing = WritingLine(this)
   val study = TapeStudy(this)
@@ -196,6 +200,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.onChange = { text ->
       if (text != page.text) change(page.copy(text = text))
     }
+    editor.onOpenLink = { url -> onOpenLink(url) }
+    editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
     editor.onCursorChange = { start, end ->
       if (!switchingPage && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)) {
         savedSelection?.let {
@@ -224,7 +230,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   private fun pageTextFor(target: NotePage, darkInk: Boolean): PrintText? {
-    if ((target.text.value.isBlank() && target.text.paragraphs.isEmpty()) ||
+    if ((target.text.value.isBlank() && target.text.paragraphs.isEmpty() && target.text.tables.isEmpty()) ||
       target.width.roundToInt() <= 2 * NotebookTextView.MARGIN) return null
     val cached = pageTexts[target.id]
     if (cached != null && cached.width == target.width && cached.dark == darkInk &&
@@ -240,6 +246,18 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   internal fun checkboxAtOnPage(pageIndex: Int, point: SheetPoint): Int? {
     val target = pages.getOrNull(pageIndex) ?: return null
     return pageTextFor(target, dark && target.paperFollowsTheme)?.checkboxAt(point.x.toFloat(), point.y.toFloat())
+  }
+
+  /** N6 · Trova un URL sicuro su una pagina visibile non attiva. */
+  internal fun linkAtOnPage(pageIndex: Int, point: SheetPoint): String? {
+    val target = pages.getOrNull(pageIndex) ?: return null
+    return pageTextFor(target, dark && target.paperFollowsTheme)?.linkAt(point.x.toFloat(), point.y.toFloat())
+  }
+
+  /** N6 · Trova una tabella su una pagina visibile non attiva. */
+  internal fun tableAtOnPage(pageIndex: Int, point: SheetPoint): dev.pampa.pampanotes.core.quaderno.model.TextTable? {
+    val target = pages.getOrNull(pageIndex) ?: return null
+    return pageTextFor(target, dark && target.paperFollowsTheme)?.tableAt(point.x.toFloat(), point.y.toFloat())
   }
 
   /** N2b (M9) · Layout statico della pagina per toccare parole legate all'audio anche fuori dalla pagina attiva. */
@@ -1139,6 +1157,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   internal fun gripCenter(grip: Grip): ScreenPoint? = transform?.let { selection.center(grip, it) }
 
   internal fun gripAt(point: ScreenPoint): Grip? = transform?.let { selection.gripAt(point, it) }
+
+  /** N6 · Cattura un renderer fuori dal thread principale della selezione corrente in chiaro (per «Condividi selezione»). */
+  internal fun captureSelectionBitmap(): (() -> Bitmap?)? {
+    val ids = selection.ids
+    if (ids.isEmpty()) return null
+    val content = InkClip.capture(page, ids) ?: return null
+    return picture(content)
+  }
 
   /**
    * N1 · Copia (o taglia, in un passo di storia) la selezione negli appunti dell'app, con un'immagine PNG in quelli di

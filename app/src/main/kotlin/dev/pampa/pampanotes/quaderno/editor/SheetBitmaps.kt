@@ -305,7 +305,7 @@ internal fun visibleEdge(count: Int, bytes: Int): Int =
 
 internal fun NotePage.previewText(): NotePage {
   val value = text.value
-  val start = if (pdf == null && images.isEmpty() && strokes.isEmpty() && text.paragraphs.isEmpty()) {
+  val start = if (pdf == null && images.isEmpty() && strokes.isEmpty() && text.paragraphs.isEmpty() && text.tables.isEmpty()) {
     value.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
   } else 0
   var end = minOf(value.length, start + 4096)
@@ -366,13 +366,17 @@ internal suspend fun renderThumbnail(
     val page = preview.page.previewText()
     val size = 384
     val scale = size / page.width
-    val typed = if (page.text.value.isNotBlank() && page.width > 128f) PrintText(context, page) else null
+    val typed = if ((page.text.value.isNotBlank() || page.text.tables.isNotEmpty()) && page.width > 128f) PrintText(context, page) else null
     val contentTop = if (page.pdf != null) 0f else {
       val firstMark = page.strokes.minOfOrNull { it.points.y(0) } ?: Float.MAX_VALUE
       val firstImage = page.images.minOfOrNull { it.top } ?: Float.MAX_VALUE
       val firstWord = page.text.value.lineSequence().indexOfFirst { it.isNotBlank() }
-      val firstLine = typed?.lines?.getOrNull(firstWord)?.top ?: Float.MAX_VALUE
-      val top = minOf(firstMark, firstImage, firstLine)
+      val firstTextLine = typed?.lines?.getOrNull(firstWord)?.top ?: Float.MAX_VALUE
+      val firstTableLine = if (firstTextLine == Float.MAX_VALUE && page.text.tables.isNotEmpty() && typed != null) {
+        val tblLine = typed.staticLayout.getLineForOffset(page.text.tables.first().offset)
+        typed.lines.getOrNull(tblLine)?.top ?: Float.MAX_VALUE
+      } else Float.MAX_VALUE
+      val top = minOf(firstMark, firstImage, firstTextLine, firstTableLine)
       if (top == Float.MAX_VALUE) 0f else (top - page.width / 16).coerceAtLeast(0f)
     }
     val bitmaps = mutableMapOf<BitmapKey, Bitmap>()

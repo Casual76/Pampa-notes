@@ -44,6 +44,8 @@ internal fun SelectionDock(
   onTransfer: ((Set<String>, String, Boolean) -> Unit)? = null,
   /** N1 · Copia (`false`) o taglia (`true`) negli appunti dei tratti. */
   onCopy: ((Boolean) -> Unit)? = null,
+  /** N6 · Condivide la selezione corrente come immagine PNG in chiaro verso altre app (nascosto se bloccata). */
+  onShare: (() -> Unit)? = null,
 ) = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
@@ -72,6 +74,10 @@ internal fun SelectionDock(
       FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
         enabled = !working)
       FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
+        enabled = !working)
+    }
+    if (onShare != null) {
+      FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
         enabled = !working)
     }
     FluidCapsuleAction(FluidIcons.Layers, stringResource(R.string.qn_duplicate), {

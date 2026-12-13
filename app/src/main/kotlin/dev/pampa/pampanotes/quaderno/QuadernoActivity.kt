@@ -21,7 +21,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.scan.FluidScanCamera
 import dev.antigravity.fluidengine.security.FluidLockedContent
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
@@ -54,6 +57,8 @@ import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
+import dev.pampa.pampanotes.quaderno.media.QuadernoScanOverlay
+import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 
 internal const val ACTION_QUADERNO_NEW_NOTE = "dev.pampa.pampanotes.quaderno.action.NEW_NOTE"
@@ -148,9 +153,32 @@ internal fun extractSharedUris(intent: Intent, ownPackageName: String = ""): Lis
 internal fun QuadernoApp(
   model: QuadernoViewModel,
   authenticator: NoteAuthenticator = rememberNoteAuthenticator(),
+  scanCamera: FluidScanCamera? = null,
+  onShareIntent: ((Intent) -> Unit)? = null,
+  onOpenLink: ((String) -> Unit)? = null,
 ) {
   val english = booleanResource(R.bool.fluid_labels_english)
   val context = LocalContext.current
+  val resources = LocalResources.current
+  // N6 · Consegna i file preparati in chiaro tramite `ACTION_SEND` (PDF, pagina PNG, selezione PNG).
+  LaunchedEffect(model.pendingShare) {
+    val prepared = model.consumeShare() ?: return@LaunchedEffect
+    val intent = try {
+      NotebookShare.buildChooserIntent(context, prepared, resources.getString(R.string.qn6_share_title))
+    } catch (_: Exception) {
+      withContext(Dispatchers.IO) { prepared.file.delete() }
+      model.message = resources.getString(R.string.qn6_share_failed)
+      return@LaunchedEffect
+    }
+    if (onShareIntent != null) {
+      onShareIntent(intent)
+    } else {
+      runCatching { context.startActivity(intent) }.onFailure {
+        withContext(Dispatchers.IO) { prepared.file.delete() }
+        model.message = resources.getString(R.string.qn6_share_failed)
+      }
+    }
+  }
   // D54 / H1 / H2 · Protegge le note bloccate (anche durante la chiusura animata) da catture schermo e Recenti Android.
   val secure = model.secureScreen
   DisposableEffect(secure) {
@@ -182,7 +210,18 @@ internal fun QuadernoApp(
     ) {
       Box(Modifier.fillMaxSize()) {
         val review by model.aria.state.collectAsStateWithLifecycle()
-        Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) { NotebookPages(model, review != null, authenticator) }
+        Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) {
+          NotebookPages(model, review != null, authenticator, onOpenLink)
+          QuadernoScanOverlay(
+            visible = model.scanTarget != null,
+            busy = model.busy,
+            pendingChoice = model.pendingScanChoice,
+            onOfferChoice = model::offerScanChoice,
+            onCancel = model::dismissScan,
+            onAccept = model::applyScanResult,
+            camera = scanCamera,
+          )
+        }
         if (model.busy) {
           val loading = stringResource(R.string.qn_working)
           LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
@@ -232,6 +271,7 @@ private fun NotebookPages(
   model: QuadernoViewModel,
   ariaVisible: Boolean,
   authenticator: NoteAuthenticator,
+  onOpenLink: ((String) -> Unit)? = null,
 ) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
@@ -339,6 +379,8 @@ private fun NotebookPages(
           onOpenSearchHit = { jump -> model.openFromSearch(jump, authenticator) },
           initialSearchQuery = model.pendingLibrarySearch,
           onConsumeInitialSearch = { model.consumeLibrarySearch() },
+          onScan = model::startScanInFolder,
+          onShare = model::shareNotePdf,
         ),
       )
     } else {
@@ -410,6 +452,11 @@ private fun NotebookPages(
           onSearchAllNotes = model::searchAllNotesFromEditor,
           onToggleLock = { model.toggleActiveNoteLock(authenticator) },
           onCopiedInk = { model.noteCopiedInk(session.noteId) },
+          onScan = model::startScanInEditor,
+          onSharePdf = model::shareActivePdf,
+          onSharePage = model::shareActivePage,
+          onShareSelection = model::shareSelection,
+          onOpenLink = onOpenLink,
         )
         }
       }

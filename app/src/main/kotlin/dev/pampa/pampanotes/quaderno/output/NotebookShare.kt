@@ -1,0 +1,154 @@
+package dev.pampa.pampanotes.quaderno.output
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.core.content.FileProvider
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class PreparedShare(
+  val file: File,
+  val mime: String,
+  val title: String,
+)
+
+/**
+ * N6 · Prepara file temporanei in chiaro (PDF della nota, PNG della pagina o PNG della selezione) dentro
+ * `cacheDir/quaderno-share/` e li espone tramite `FileProvider` per `ACTION_SEND` verso le altre app.
+ * Rifiuta sempre le note bloccate (D54).
+ */
+internal class NotebookShare(
+  private val context: Context,
+  private val media: NotebookMedia,
+  private val printer: NotebookPrint = NotebookPrint(context, media),
+  private val pdfWriter: (suspend (NotebookDocument, File) -> Unit)? = null,
+) {
+  private val app = context.applicationContext ?: context
+
+  suspend fun preparePdf(note: NotebookDocument, title: String): PreparedShare = withContext(Dispatchers.IO) {
+    require(!note.info.locked && note.info.trashedAt == null)
+    val dir = shareDir(app).apply { mkdirs() }
+    pruneOldFiles(dir)
+    val file = File(dir, "${safeStem(title)}-${shortId()}.pdf")
+    try {
+      val custom = pdfWriter
+      if (custom != null) {
+        custom(note, file)
+      } else {
+        file.outputStream().buffered().use { out ->
+          // NotebookPrint.writePdf dipinge sempre carta bianca (Color.WHITE) e PrintText in chiaro anche dalla vista scura.
+          printer.writePdf(listOf(note), out)
+        }
+      }
+      PreparedShare(file, "application/pdf", title)
+    } catch (error: Throwable) {
+      file.delete()
+      throw error
+    }
+  }
+
+  suspend fun preparePageImage(note: NotebookDocument, pageIndex: Int, title: String): PreparedShare =
+    withContext(Dispatchers.IO) {
+      require(!note.info.locked && note.info.trashedAt == null)
+      require(pageIndex in note.pages.indices)
+      val dir = shareDir(app).apply { mkdirs() }
+      pruneOldFiles(dir)
+      val file = File(dir, "${safeStem(title)}-p${pageIndex + 1}-${shortId()}.png")
+      try {
+        file.outputStream().buffered().use { out ->
+          printer.writePageImage(note, pageIndex, out)
+        }
+        PreparedShare(file, "image/png", title)
+      } catch (error: Throwable) {
+        file.delete()
+        throw error
+      }
+    }
+
+  suspend fun prepareSelectionImage(
+    note: NotebookDocument,
+    title: String,
+    render: () -> Bitmap?,
+  ): PreparedShare =
+    withContext(Dispatchers.IO) {
+      // L5 · Guardia D54 anche a livello di NotebookShare (come preparePdf e preparePageImage).
+      require(!note.info.locked && note.info.trashedAt == null)
+      val dir = shareDir(app).apply { mkdirs() }
+      pruneOldFiles(dir)
+      val file = File(dir, "${safeStem(title)}-sel-${shortId()}.png")
+      val bitmap = render() ?: throw IOException("Selezione vuota")
+      try {
+        file.outputStream().buffered().use { out ->
+          if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw IOException("Scrittura PNG non riuscita")
+        }
+        PreparedShare(file, "image/png", title)
+      } catch (error: Throwable) {
+        file.delete()
+        throw error
+      } finally {
+        bitmap.recycle()
+      }
+    }
+
+  companion object {
+    private const val DIRECTORY = "quaderno-share"
+    private const val MAX_KEPT_FILES = 12
+    private val swept = AtomicBoolean(false)
+
+    fun shareDir(context: Context): File = File(context.cacheDir, DIRECTORY)
+
+    fun sweepOnce(context: Context) {
+      if (!swept.compareAndSet(false, true)) return
+      clearAll(context)
+    }
+
+    /** H1 · Rimuove tutti i file temporanei condivisi in chiaro da `cacheDir/quaderno-share/`. */
+    fun clearAll(context: Context) {
+      val dir = shareDir(context.applicationContext ?: context)
+      dir.listFiles()?.forEach { it.delete() }
+    }
+
+    fun clearAllAsync(context: Context) {
+      val app = context.applicationContext ?: context
+      CoroutineScope(Dispatchers.IO).launch { clearAll(app) }
+    }
+
+    fun buildChooserIntent(context: Context, share: PreparedShare, chooserTitle: String): Intent {
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", share.file)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = share.mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, share.title)
+        clipData = ClipData.newRawUri(share.title, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      return Intent.createChooser(send, chooserTitle).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    }
+
+    private fun pruneOldFiles(dir: File) {
+      val files = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+      if (files.size >= MAX_KEPT_FILES) {
+        files.drop(MAX_KEPT_FILES - 1).forEach { it.delete() }
+      }
+    }
+
+    private fun safeStem(raw: String): String {
+      val cleaned = raw.trim().replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_').take(48)
+      return cleaned.ifEmpty { "nota" }
+    }
+
+    private fun shortId(): String = UUID.randomUUID().toString().substring(0, 8)
+  }
+}

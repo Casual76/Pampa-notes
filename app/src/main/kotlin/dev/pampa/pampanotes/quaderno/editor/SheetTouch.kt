@@ -50,6 +50,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var tapBox: Int? = null
   /** N2b (H3) · Indice della pagina che contiene [tapBox], se toccata col dito mentre era visibile ma non attiva. */
   private var tapBoxPage: Int = -1
+  /** N6 · URL sicuro toccato: un tocco breve e fermo lo apre senza lasciare segni sul foglio. */
+  private var tapLink: String? = null
+  /** N6 · Tabella toccata (`pageId`, `tableId`): un tocco breve e fermo apre il foglio di modifica. */
+  private var tapTable: Pair<String, String>? = null
   private var down = ScreenPoint(0.0, 0.0)
   private var travelled = 0.0
   /** N1 · La velocità del dito che trascina la carta, per il lancio. Un pizzico nel gesto lo esclude. */
@@ -241,18 +245,39 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     latest = first
     tapBox = null
     tapBoxPage = -1
-    if (!sheet.readingOnly && !stoppedFling && current.selected in TAP_TOOLS) {
-      val hitSlot = if (sheet.strip.continuous && panning) sheet.slotAtScreen(last!!) else sheet.activeSlot()
+    tapLink = null
+    tapTable = null
+    if (!stoppedFling) {
+      val hitSlot = if (sheet.strip.continuous && (panning || sheet.readingOnly)) sheet.slotAtScreen(last!!) else sheet.activeSlot()
       if (hitSlot != null) {
-        if (hitSlot.index == sheet.activeIndex) {
-          tapBox = sheet.editor.checkboxAt(first)
-          tapBoxPage = sheet.activeIndex
-        } else {
-          val hitPage = sheet.pages[hitSlot.index]
-          if (hitPage.text.paragraphs.any { it.style.list == ParagraphList.CHECKLIST }) {
+        if (!sheet.readingOnly && current.selected in TAP_TOOLS) {
+          if (hitSlot.index == sheet.activeIndex) {
+            tapBox = sheet.editor.checkboxAt(first)
+            tapBoxPage = sheet.activeIndex
+          } else {
+            val hitPage = sheet.pages[hitSlot.index]
+            if (hitPage.text.paragraphs.any { it.style.list == ParagraphList.CHECKLIST }) {
+              val at = sheet.screenToPage(last!!, hitSlot)
+              tapBox = sheet.checkboxAtOnPage(hitSlot.index, at)
+              if (tapBox != null) tapBoxPage = hitSlot.index
+            }
+          }
+        }
+        if (tapBox == null && (sheet.readingOnly || current.selected in TAP_TOOLS)) {
+          // L4 · Non apre TableEditSheet su tocchi rapidi con stilo (punti penna/gomma sopra una tabella): solo dito/panning o lazo.
+          val allowTableTap = !sheet.readingOnly && (!stylus || panning || current.selected == EditorTool.LASSO)
+          if (hitSlot.index == sheet.activeIndex) {
+            tapLink = sheet.editor.linkAt(first)
+            if (tapLink == null && allowTableTap) {
+              sheet.editor.tableAt(first)?.let { tapTable = sheet.page.id to it.id }
+            }
+          } else {
+            val hitPage = sheet.pages[hitSlot.index]
             val at = sheet.screenToPage(last!!, hitSlot)
-            tapBox = sheet.checkboxAtOnPage(hitSlot.index, at)
-            if (tapBox != null) tapBoxPage = hitSlot.index
+            tapLink = sheet.linkAtOnPage(hitSlot.index, at)
+            if (tapLink == null && allowTableTap && hitPage.text.tables.isNotEmpty()) {
+              sheet.tableAtOnPage(hitSlot.index, at)?.let { tapTable = hitPage.id to it.id }
+            }
           }
         }
       }
@@ -529,6 +554,22 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.invalidate()
       return
     }
+    val tappedUrl = tapLink?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
+    if (tappedUrl != null) {
+      sheet.writing.cancel()
+      stopGesture()
+      sheet.onOpenLink(tappedUrl)
+      sheet.invalidate()
+      return
+    }
+    val tappedTbl = tapTable?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
+    if (tappedTbl != null) {
+      sheet.writing.cancel()
+      stopGesture()
+      sheet.onEditTable(tappedTbl.first, tappedTbl.second)
+      sheet.invalidate()
+      return
+    }
     val waiting = pendingGrip
     if (waiting != null) {
       pendingGrip = null
@@ -669,6 +710,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     palm = false
     tapBox = null
     tapBoxPage = -1
+    tapLink = null
+    tapTable = null
     if (drawing != null) sheet.writing.interrupt()
     if (wet) sheet.wet.drop()
     wet = false

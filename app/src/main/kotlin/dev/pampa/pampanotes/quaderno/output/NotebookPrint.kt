@@ -2,9 +2,11 @@ package dev.pampa.pampanotes.quaderno.output
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
+import androidx.core.graphics.createBitmap
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
@@ -52,7 +54,7 @@ class NotebookPrint internal constructor(
     var count = 0
     for (note in notes) for (original in note.pages) {
       currentCoroutineContext().ensureActive()
-      val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty()) null
+      val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
         else PrintText(app, original)
       val page = text?.forPrint(original, note.paginated) ?: original
       val slices = printSlices(page, note.paginated, text?.lines.orEmpty())
@@ -93,6 +95,45 @@ class NotebookPrint internal constructor(
       document.writeTo(destination)
     } finally {
       document.close()
+    }
+  }
+
+  /**
+   * N6 · Esporta una singola pagina come PNG in chiaro (carta bianca, sfondo PDF, foto, tratti, testo/tabelle e nastri)
+   * pronta per la condivisione verso altre app, anche se l'editor è in vista scura.
+   */
+  suspend fun writePageImage(note: NotebookDocument, pageIndex: Int, output: OutputStream) = write(output) { destination ->
+    require(pageIndex in note.pages.indices) { "Pagina non disponibile" }
+    note.validate()
+    val original = note.pages[pageIndex]
+    val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
+      else PrintText(app, original, dark = false)
+    val page = text?.forPrint(original, note.paginated) ?: original
+    val budget = pdfBudget()
+    budget.include(page, text = text != null)
+    val maxEdge = 2048f
+    val scale = minOf(2f, maxEdge / maxOf(page.width, page.height))
+    val w = (page.width * scale).toInt().coerceIn(1, maxEdge.toInt())
+    val h = (page.height * scale).toInt().coerceIn(1, maxEdge.toInt())
+    val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+      bitmap.eraseColor(Color.WHITE)
+      val canvas = Canvas(bitmap)
+      canvas.scale(w / page.width, h / page.height)
+      media.pdfPages().use { backgrounds ->
+        val graphics = PrintGraphics(media, note.info.id, page, budget, backgrounds)
+        val slice = PrintSlice(0f, page.height, w, h)
+        val layers = budget.plan(page, listOf(slice), text)
+        budget.allocate(layers)
+        val layer = layers.single()
+        graphics.drawPdf(canvas, layer)
+        text?.draw(canvas)
+        layer.foreground?.let { graphics.drawTape(canvas, it) }
+      }
+      currentCoroutineContext().ensureActive()
+      if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, destination)) throw IOException("Scrittura PNG non riuscita")
+    } finally {
+      bitmap.recycle()
     }
   }
 

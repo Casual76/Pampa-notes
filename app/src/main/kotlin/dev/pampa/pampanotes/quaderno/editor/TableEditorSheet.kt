@@ -1,0 +1,292 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
+
+/** N6 · Foglio per creare una nuova tabella semplice scegliendo righe, colonne e riga di intestazione. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TableCreateSheet(
+  visible: Boolean,
+  onDismiss: () -> Unit,
+  onCreate: (rows: Int, cols: Int, headerRow: Boolean) -> Unit,
+) {
+  val title = stringResource(R.string.qn6_table_new_title)
+  FluidGlassModalPortal(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    presentation = FluidGlassModalPresentation.Sheet,
+    paneTitle = title,
+  ) {
+    var rows by rememberSaveable { mutableIntStateOf(3) }
+    var cols by rememberSaveable { mutableIntStateOf(4) }
+    var headerRow by rememberSaveable { mutableStateOf(true) }
+    FluidSheetScaffold(
+      title = title,
+      modifier = Modifier.dismissPageSheetOnEscape(onDismiss),
+      actions = {
+        FluidButton(
+          text = stringResource(R.string.qn6_table_insert_action),
+          onClick = { onCreate(rows, cols, headerRow) },
+          fillWidth = true,
+        )
+        FluidButton(
+          text = stringResource(R.string.qn_cancel),
+          onClick = onDismiss,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+        )
+      },
+    ) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      ) {
+        for ((r, c) in listOf(2 to 2, 3 to 3, 3 to 4, 4 to 4)) {
+          FluidChip(
+            label = "${r}×${c}",
+            selected = rows == r && cols == c,
+            onClick = { rows = r; cols = c },
+          )
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(stringResource(R.string.qn6_table_rows, rows), style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+          FluidBarAction(
+            icon = FluidIcons.ChevronLeft,
+            contentDescription = stringResource(R.string.qn6_table_remove_row),
+            onClick = { if (rows > 1) rows-- },
+            enabled = rows > 1,
+          )
+          FluidBarAction(
+            icon = FluidIcons.ChevronRight,
+            contentDescription = stringResource(R.string.qn6_table_add_row),
+            onClick = { if (rows < CREATE_MAX_ROWS) rows++ },
+            enabled = rows < CREATE_MAX_ROWS,
+          )
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(stringResource(R.string.qn6_table_cols, cols), style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+          FluidBarAction(
+            icon = FluidIcons.ChevronLeft,
+            contentDescription = stringResource(R.string.qn6_table_remove_col),
+            onClick = { if (cols > 1) cols-- },
+            enabled = cols > 1,
+          )
+          FluidBarAction(
+            icon = FluidIcons.ChevronRight,
+            contentDescription = stringResource(R.string.qn6_table_add_col),
+            onClick = { if (cols < CREATE_MAX_COLS) cols++ },
+            enabled = cols < CREATE_MAX_COLS,
+          )
+        }
+      }
+      // L2 · FluidToggleRow espone etichetta e stato switch uniti per TalkBack.
+      FluidToggleRow(
+        title = stringResource(R.string.qn6_table_header_row),
+        checked = headerRow,
+        onCheckedChange = { headerRow = it },
+      )
+    }
+  }
+}
+
+private val tableRowsSaver: Saver<List<List<String>>, ArrayList<ArrayList<String>>> = Saver(
+  save = { rows -> ArrayList(rows.map { ArrayList(it) }) },
+  restore = { saved -> saved.map { it.toList() } },
+)
+
+/** N6 · Foglio per modificare celle, righe, colonne e intestazione di una [TextTable] in un solo passo Annulla. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TableEditSheet(
+  table: TextTable?,
+  onDismiss: () -> Unit,
+  onSave: (rows: List<List<String>>, headerRow: Boolean) -> Unit,
+  onDelete: () -> Unit,
+) {
+  val title = stringResource(R.string.qn6_table_edit_title)
+  // M6 · FluidGlassModalPortal(item = ...) mantiene il contenuto durante l'animazione di uscita senza lampi vuoti.
+  FluidGlassModalPortal(
+    item = table,
+    onDismissRequest = onDismiss,
+    presentation = FluidGlassModalPresentation.Sheet,
+    paneTitle = title,
+  ) { active ->
+    // M6 · Key su `active` (id + contenuto + headerRow) e `rememberSaveable`: sopravvive alla rotazione e si riallinea su Undo/riapertura.
+    var rows by rememberSaveable(active, stateSaver = tableRowsSaver) { mutableStateOf(active.rows) }
+    var headerRow by rememberSaveable(active) { mutableStateOf(active.headerRow) }
+    val cols = rows.firstOrNull()?.size ?: 1
+    FluidSheetScaffold(
+      title = title,
+      modifier = Modifier.dismissPageSheetOnEscape(onDismiss),
+      actions = {
+        FluidButton(
+          text = stringResource(R.string.qn_apply),
+          onClick = { onSave(sanitizeTableRows(rows), headerRow) },
+          fillWidth = true,
+        )
+        FluidButton(
+          text = stringResource(R.string.qn6_table_delete),
+          onClick = onDelete,
+          style = FluidButtonStyle.Destructive,
+          fillWidth = true,
+        )
+        FluidButton(
+          text = stringResource(R.string.qn_cancel),
+          onClick = onDismiss,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+        )
+      },
+    ) {
+      Text(
+        "${stringResource(R.string.qn6_table_rows, rows.size)} · ${stringResource(R.string.qn6_table_cols, cols)}",
+        style = MaterialTheme.typography.labelLarge,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      ) {
+        FluidChip(
+          label = stringResource(R.string.qn6_table_add_row),
+          selected = false,
+          enabled = rows.size < TextTable.MAX_ROWS,
+          onClick = { if (rows.size < TextTable.MAX_ROWS) rows = rows + listOf(List(cols) { "" }) },
+        )
+        FluidChip(
+          label = stringResource(R.string.qn6_table_remove_row),
+          selected = false,
+          enabled = rows.size > 1,
+          onClick = { if (rows.size > 1) rows = rows.dropLast(1) },
+        )
+        FluidChip(
+          label = stringResource(R.string.qn6_table_add_col),
+          selected = false,
+          enabled = cols < TextTable.MAX_COLS,
+          onClick = { if (cols < TextTable.MAX_COLS) rows = rows.map { it + "" } },
+        )
+        FluidChip(
+          label = stringResource(R.string.qn6_table_remove_col),
+          selected = false,
+          enabled = cols > 1,
+          onClick = { if (cols > 1) rows = rows.map { it.dropLast(1) } },
+        )
+      }
+      FluidToggleRow(
+        title = stringResource(R.string.qn6_table_header_row),
+        checked = headerRow,
+        onCheckedChange = { headerRow = it },
+      )
+      val hScroll = rememberScrollState()
+      Column(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(hScroll),
+        verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      ) {
+        rows.forEachIndexed { rIdx, row ->
+          Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+            row.forEachIndexed { cIdx, cell ->
+              val cellLabel = stringResource(R.string.qn6_table_cell_label, rIdx + 1, cIdx + 1)
+              FluidTextField(
+                value = cell,
+                onValueChange = { updated ->
+                  // H5 · Rispetta sia il limite per cella sia il tetto totale MAX_TABLE_CHARS prima di salvare.
+                  val clean = sanitizeUtf16(updated)
+                  val totalWithoutCell = rows.sumOf { r -> r.sumOf { it.length } } - cell.length
+                  if (clean.length <= TextTable.MAX_CELL_CHARS &&
+                    totalWithoutCell + clean.length <= TextTable.MAX_TABLE_CHARS
+                  ) {
+                    rows = rows.mapIndexed { ri, r ->
+                      if (ri != rIdx) r else r.mapIndexed { ci, c -> if (ci == cIdx) clean else c }
+                    }
+                  }
+                },
+                placeholder = cellLabel,
+                modifier = Modifier.width(148.dp).semantics { contentDescription = cellLabel },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun sanitizeTableRows(rows: List<List<String>>): List<List<String>> {
+  var remaining = TextTable.MAX_TABLE_CHARS
+  return rows.map { row ->
+    row.map { raw ->
+      val limit = minOf(TextTable.MAX_CELL_CHARS.toLong(), remaining.coerceAtLeast(0L)).toInt()
+      val clean = sanitizeUtf16(raw).take(limit).trimEnd { it.isHighSurrogate() }
+      remaining -= clean.length
+      clean
+    }
+  }
+}
+
+private fun sanitizeUtf16(value: String): String {
+  var i = 0
+  var needsClean = false
+  while (i < value.length) {
+    val c = value[i]
+    if (c.isHighSurrogate()) {
+      if (i + 1 < value.length && value[i + 1].isLowSurrogate()) {
+        i += 2
+        continue
+      }
+      needsClean = true
+      break
+    }
+    if (c.isLowSurrogate()) {
+      needsClean = true
+      break
+    }
+    i++
+  }
+  if (!needsClean) return value
+  val out = StringBuilder(value.length)
+  var idx = 0
+  while (idx < value.length) {
+    val c = value[idx]
+    if (c.isHighSurrogate() && idx + 1 < value.length && value[idx + 1].isLowSurrogate()) {
+      out.append(c).append(value[idx + 1])
+      idx += 2
+    } else if (!c.isSurrogate()) {
+      out.append(c)
+      idx++
+    } else {
+      idx++
+    }
+  }
+  return out.toString()
+}
+
+private const val CREATE_MAX_ROWS = 20
+private const val CREATE_MAX_COLS = 10

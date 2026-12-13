@@ -183,7 +183,7 @@ internal suspend fun renderPageThumbnail(
       PaperRenderer().draw(canvas, page, matrix, false, { asset, index -> bitmaps[asset.sha256 to index] }, missingMedia)
       val ink = NotebookInkRenderer()
       ink.drawLayer(canvas, page.strokes, matrix, false, InkLayer.BEHIND_TEXT)
-      if (page.text.value.isNotBlank() && page.width > 128f) {
+      if ((page.text.value.isNotBlank() || page.text.tables.isNotEmpty()) && page.width > 128f) {
         canvas.withMatrix(matrix) { PrintText(context, page.previewText()).draw(this) }
       }
       ink.foreground(canvas, matrix, false)

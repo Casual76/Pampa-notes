@@ -1,0 +1,29 @@
+<resources>
+  <!-- N6 · Links, simple tables, camera/scanner, and outbound sharing -->
+  <string name="qn6_link_open_failed">Could not open the link.</string>
+  <string name="qn6_table_insert">Table</string>
+  <string name="qn6_table_new_title">New table</string>
+  <string name="qn6_table_edit_title">Edit table</string>
+  <string name="qn6_table_rows">Rows: %1$d</string>
+  <string name="qn6_table_cols">Columns: %1$d</string>
+  <string name="qn6_table_header_row">Header row</string>
+  <string name="qn6_table_add_row">Add row</string>
+  <string name="qn6_table_remove_row">Remove row</string>
+  <string name="qn6_table_add_col">Add column</string>
+  <string name="qn6_table_remove_col">Remove column</string>
+  <string name="qn6_table_delete">Delete table</string>
+  <string name="qn6_table_cell_label">Row %1$d, column %2$d</string>
+  <string name="qn6_table_insert_action">Insert table</string>
+  <string name="qn6_table_limit">Table limit reached on this page.</string>
+  <string name="qn6_scan_document">Scan document</string>
+  <string name="qn6_scan_choose_format">How do you want to insert the scanned pages?</string>
+  <string name="qn6_scan_as_photos">Insert as photos</string>
+  <string name="qn6_scan_as_pdf">Import as PDF</string>
+  <string name="qn6_scan_failed">Could not import the scan.</string>
+  <string name="qn6_share">Share</string>
+  <string name="qn6_share_title">Share with other apps</string>
+  <string name="qn6_share_pdf">Note PDF</string>
+  <string name="qn6_share_page">Image of this page</string>
+  <string name="qn6_share_selection">Share selection</string>
+  <string name="qn6_share_failed">Could not prepare the file to share.</string>
+</resources>
