@@ -1,0 +1,32 @@
+<resources>
+  <!-- N5 · Ricerca locale veloce, estratti evidenziati, filtro cartella e salto al punto -->
+  <string name="qsearch_scope_all">Tutte le note</string>
+  <string name="qsearch_scope_folder">In questa cartella</string>
+  <string name="qsearch_section_notes">Note</string>
+  <string name="qsearch_section_transcripts">Trascrizioni</string>
+  <string name="qsearch_all_notes">Cerca in tutte le note</string>
+  <string name="qsearch_badge_title">Titolo</string>
+  <string name="qsearch_badge_tag">Tag</string>
+  <string name="qsearch_badge_page">Pagina %1$d</string>
+  <string name="qsearch_badge_pdf_page">PDF · Pagina %1$d</string>
+  <string name="qsearch_badge_bookmark">Segnalibro</string>
+  <string name="qsearch_badge_transcript">Trascrizione</string>
+  <string name="qsearch_jump_banner">Trova: «%1$s»</string>
+  <string name="qsearch_jump_open_find">Trova</string>
+  <string name="qsearch_jump_clear">Chiudi evidenziazione</string>
+
+  <!-- D54 · Blocco per singola nota con impronta o PIN -->
+  <string name="qlock_lock_note">Blocca nota</string>
+  <string name="qlock_unlock_note">Rimuovi blocco</string>
+  <string name="qlock_badge">Nota bloccata</string>
+  <string name="qlock_hidden">Contenuto nascosto</string>
+  <string name="qlock_prompt_open">Sblocca nota</string>
+  <string name="qlock_prompt_lock">Conferma per bloccare</string>
+  <string name="qlock_prompt_unlock">Conferma per rimuovere il blocco</string>
+  <string name="qlock_requires_security">Imposta prima un blocco schermo o un\'impronta sul dispositivo.</string>
+  <string name="qlock_action_blocked">Sblocca prima la nota bloccata.</string>
+  <string name="qlock_folder_blocked">La cartella contiene una nota bloccata.</string>
+  <string name="qlock_failed">Verifica non riuscita.</string>
+  <string name="qlock_locked_done">Nota bloccata.</string>
+  <string name="qlock_unlocked_done">Blocco rimosso.</string>
+</resources>

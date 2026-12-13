@@ -25,6 +25,8 @@ data class NoteInfo(
   val cover: Cover? = null,
   val conversion: ConversionNotice? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val trashedAt: Long? = null,
+  /** D54 · Nota bloccata con impronta o PIN: nascosta da anteprime, miniature, ricerca, Aria e appunti di sistema. */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val locked: Boolean = false,
 ) {
   companion object {
     const val ROOT = "root"

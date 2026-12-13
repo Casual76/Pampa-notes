@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.editor
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.icu.text.BreakIterator
+import android.os.PersistableBundle
 import java.util.Locale
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -98,6 +99,7 @@ private enum class PdfTab(val label: Int) {
 internal fun PdfPagePanel(
   note: NotebookDocument, page: NotePage, reader: NotebookPdfReader,
   visible: Boolean, close: () -> Unit, visit: (PdfJump) -> Unit,
+  sensitive: Boolean = false,
 ) {
   val number = remember(note.pages, page.id) { note.pages.indexOfFirst { it.id == page.id } + 1 }
   val title = stringResource(R.string.qn_pdf_page_title, number)
@@ -129,7 +131,7 @@ internal fun PdfPagePanel(
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
       }
     } else {
-      PdfPageContent(title, ready, close, visit, placement)
+      PdfPageContent(title, ready, close, visit, placement, sensitive)
     }
   }
 }
@@ -137,6 +139,7 @@ internal fun PdfPagePanel(
 @Composable
 private fun PdfPageContent(
   title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
+  sensitive: Boolean,
 ) {
   val options = buildList {
     add(PdfTab.Text)
@@ -157,7 +160,7 @@ private fun PdfPageContent(
         if (tab == PdfTab.Text) {
           item {
             if (ready.textFailed) Text(stringResource(R.string.qn_pdf_text_failed))
-            else SelectablePdfText(ready.text)
+            else SelectablePdfText(ready.text, sensitive)
           }
         } else {
           val targets = if (tab == PdfTab.Outline) ready.outline else ready.links
@@ -178,7 +181,7 @@ private fun PdfPageContent(
 }
 
 @Composable
-private fun SelectablePdfText(text: String) {
+private fun SelectablePdfText(text: String, sensitive: Boolean) {
   if (text.isBlank()) {
     Text(stringResource(R.string.qn_pdf_missing_text))
     return
@@ -192,7 +195,11 @@ private fun SelectablePdfText(text: String) {
     FluidButton(stringResource(R.string.qn_pdf_copy_page), {
       copied = try {
         val service = checkNotNull(context.getSystemService(ClipboardManager::class.java))
-        service.setPrimaryClip(ClipData.newPlainText(null, text))
+        val data = ClipData.newPlainText(null, text)
+        if (sensitive) {
+          data.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        }
+        service.setPrimaryClip(data)
         true
       } catch (_: RuntimeException) { false }
     }, fillWidth = true)

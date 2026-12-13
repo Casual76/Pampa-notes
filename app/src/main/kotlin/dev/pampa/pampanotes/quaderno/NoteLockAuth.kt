@@ -1,0 +1,80 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import dev.antigravity.fluidengine.security.FluidSystemAuthenticator
+import dev.antigravity.fluidengine.vault.VaultAuthResult
+import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
+import dev.pampa.pampanotes.core.quaderno.search.SearchHit
+
+/** Esito della verifica biometrica o PIN per una nota bloccata (D54). */
+internal enum class NoteAuthOutcome {
+  SUCCESS,
+  CANCELLED,
+  UNAVAILABLE,
+  FAILED,
+}
+
+/**
+ * D54 · Cucitura di autenticazione per singola nota: in produzione usa [FluidSystemAuthenticator] di `engine-security`
+ * (impronta, volto o blocco schermo su Android 8–16); nelle prove accetta un finto deterministico.
+ */
+internal fun interface NoteAuthenticator {
+  suspend fun authenticate(title: String, subtitle: String?): NoteAuthOutcome
+}
+
+internal fun Context.findActivity(): Activity? {
+  var cursor: Context? = this
+  while (cursor is ContextWrapper) {
+    if (cursor is Activity) return cursor
+    cursor = cursor.baseContext
+  }
+  return cursor as? Activity
+}
+
+@Composable
+internal fun rememberNoteAuthenticator(): NoteAuthenticator {
+  val context = LocalContext.current
+  return remember(context) {
+    NoteAuthenticator { title, subtitle ->
+      val activity = context.findActivity() ?: return@NoteAuthenticator NoteAuthOutcome.UNAVAILABLE
+      when (FluidSystemAuthenticator(activity).authenticateUser(title, subtitle)) {
+        VaultAuthResult.Success -> NoteAuthOutcome.SUCCESS
+        VaultAuthResult.Cancelled, VaultAuthResult.Fallback -> NoteAuthOutcome.CANCELLED
+        is VaultAuthResult.Unavailable -> NoteAuthOutcome.UNAVAILABLE
+        is VaultAuthResult.Failed -> NoteAuthOutcome.FAILED
+      }
+    }
+  }
+}
+
+/** N5 · Salto diretto a una nota, pagina e punto trovati dalla ricerca, con «Trova» precompilato. */
+internal data class SearchJump(
+  val noteId: String,
+  val query: String,
+  val field: SearchFieldKind,
+  val pageIndex: Int? = null,
+  val pageId: String? = null,
+  val matchStart: Int? = null,
+  val matchEnd: Int? = null,
+  val recordingId: String? = null,
+  val timeMs: Long? = null,
+) {
+  companion object {
+    fun fromHit(hit: SearchHit, query: String): SearchJump = SearchJump(
+      noteId = hit.noteId,
+      query = query.trim(),
+      field = hit.field,
+      pageIndex = hit.pageIndex,
+      pageId = hit.pageId,
+      matchStart = hit.matchStart,
+      matchEnd = hit.matchEnd,
+      recordingId = hit.recordingId,
+      timeMs = hit.timeMs,
+    )
+  }
+}

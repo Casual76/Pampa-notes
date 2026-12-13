@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.booleanResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.security.FluidLockedContent
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
@@ -142,8 +145,31 @@ internal fun extractSharedUris(intent: Intent, ownPackageName: String = ""): Lis
 }
 
 @Composable
-internal fun QuadernoApp(model: QuadernoViewModel) {
+internal fun QuadernoApp(
+  model: QuadernoViewModel,
+  authenticator: NoteAuthenticator = rememberNoteAuthenticator(),
+) {
   val english = booleanResource(R.bool.fluid_labels_english)
+  val context = LocalContext.current
+  // D54 / H1 / H2 · Protegge le note bloccate (anche durante la chiusura animata) da catture schermo e Recenti Android.
+  val secure = model.secureScreen
+  DisposableEffect(secure) {
+    val window = context.findActivity()?.window
+    if (window != null && secure) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    onDispose {
+      if (window != null && secure) {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
+    }
+  }
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    model.onAppBackground()
+  }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    model.onAppResume()
+  }
   PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode())) {
     val host = rememberFluidGlassModalHostState()
     val notices = rememberFluidNotificationHostState()
@@ -156,7 +182,7 @@ internal fun QuadernoApp(model: QuadernoViewModel) {
     ) {
       Box(Modifier.fillMaxSize()) {
         val review by model.aria.state.collectAsStateWithLifecycle()
-        Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) { NotebookPages(model, review != null) }
+        Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) { NotebookPages(model, review != null, authenticator) }
         if (model.busy) {
           val loading = stringResource(R.string.qn_working)
           LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
@@ -202,7 +228,11 @@ private fun UndoNotice(model: QuadernoViewModel, notices: FluidNotificationHostS
 private const val UNDO_SECONDS = 8
 
 @Composable
-private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
+private fun NotebookPages(
+  model: QuadernoViewModel,
+  ariaVisible: Boolean,
+  authenticator: NoteAuthenticator,
+) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
   val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::addPdf)
@@ -225,19 +255,19 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val id = active?.noteId
   val stack = quadernoStack(id, model.settingsOpen)
   var switching by rememberSaveable { mutableStateOf(false) }
-  // M9 · Se cambia la nota attiva (es. scorciatoia o PDF condiviso), chiude il selettore ⇄.
-  LaunchedEffect(id) { switching = false }
+  // M9 / H7 · Se cambia la nota attiva o viene ribloccata allo sfondo, chiude il selettore ⇄.
+  LaunchedEffect(id, model.relocked) { switching = false }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
   PageFormatDialog(visible = model.pagedRequest != null, current = null,
     onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
   RecentNotesSheet(
-    visible = switching && id != null,
+    visible = switching && id != null && !model.relocked,
     load = model::recentNotes,
     loadFolder = model::folderNotes,
     activeNoteId = id,
     onPick = { picked ->
       switching = false
-      model.switchTo(picked)
+      model.switchTo(picked, authenticator)
     },
     onDismiss = { switching = false },
   )
@@ -270,8 +300,13 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
       val index = remember(catalog) { catalog.notes.associateBy { it.id } }
       NotebookLibrary(
         catalog = catalog,
-        onNew = model::create, onOpen = model::open, onCover = model::cover, onExport = model::startExport,
-        onNewPaged = model::requestPaged, onManage = model::manage, search = model::search,
+        onNew = model::create,
+        onOpen = { noteId -> model.open(noteId, authenticator) },
+        onCover = model::cover,
+        onExport = model::startExport,
+        onNewPaged = model::requestPaged,
+        onManage = model::manage,
+        search = model::search,
         onAria = model::ariaFromLibrary,
         onTranscribe = if (model.canTranscribe) model::reviewTranscription else null,
         onImport = { folder ->
@@ -299,10 +334,25 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           onExpandAncestors = model.device::expandAncestors,
           defaultPaper = model.device.defaultPaper,
           defaultSpacing = model.device.defaultSpacing,
+          searchDetailed = model::searchDetailed,
+          searchRevision = model.searchRevision,
+          onOpenSearchHit = { jump -> model.openFromSearch(jump, authenticator) },
+          initialSearchQuery = model.pendingLibrarySearch,
+          onConsumeInitialSearch = { model.consumeLibrarySearch() },
         ),
       )
     } else {
       (active?.takeIf { key == "editor:${it.noteId}" } ?: model.closing?.takeIf { key == "editor:${it.noteId}" })?.let { session ->
+        val editorState by session.state.collectAsStateWithLifecycle()
+        // H2 · Copre la nota bloccata sia da ribloccata sia durante tutta l'animazione di chiusura (`session !== active`).
+        val lockedNow = editorState.document.info.locked && (model.relocked || session !== active)
+        val lockedTitle = editorState.document.info.title.ifBlank { stringResource(R.string.note_untitled) }
+        FluidLockedContent(
+          unlocked = !lockedNow,
+          title = lockedTitle,
+          onView = { model.unlockActiveNote(authenticator) },
+          modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        ) {
         NotebookEditor(
           session = session,
           reading = model.reading,
@@ -355,7 +405,13 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
             ThemeChoice.DARK -> true
           },
           defaultDrawWithFinger = model.device.defaultDrawWithFinger,
+          searchJump = model.pendingSearchJump,
+          onConsumeSearchJump = { model.consumeSearchJump() },
+          onSearchAllNotes = model::searchAllNotesFromEditor,
+          onToggleLock = { model.toggleActiveNoteLock(authenticator) },
+          onCopiedInk = { model.noteCopiedInk(session.noteId) },
         )
+        }
       }
     }
   }

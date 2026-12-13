@@ -56,6 +56,10 @@ class NotebookStore internal constructor(
     this(transcriptions.library(directory), {}, transcriptions)
 
   private var lastBlocks: Map<String, NotebookArchive.Block> = emptyMap()
+  /** N5 · Callback facoltativi invocati FUORI da `monitor` dopo il commit su disco. */
+  @Volatile var onNoteChanged: ((NotebookDocument) -> Unit)? = null
+  @Volatile var onNotePurged: ((String) -> Unit)? = null
+  @Volatile var onBatchPublished: ((Set<String>) -> Unit)? = null
 
   init {
     require(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
@@ -131,28 +135,33 @@ class NotebookStore internal constructor(
       transcriptionUnavailable = !transcriptionReady, revisions = revisions)
   }
 
-  fun duplicate(id: String, title: String): NotebookDocument = synchronized(monitor) {
-    val note = load(id)
-    require(note.missingMedia.isEmpty())
-    saveLocalCopy(note, emptyMap(), title)
-  }
+  fun duplicate(id: String, title: String): NotebookDocument =
+    synchronized(monitor) {
+      val note = load(id)
+      require(note.missingMedia.isEmpty())
+      saveLocalCopyLocked(note, emptyMap(), title)
+    }.also { stored -> notifyChanged(stored) }
 
   fun saveLocalCopy(document: NotebookDocument, files: Map<String, File>, title: String): NotebookDocument =
     synchronized(monitor) {
-      val copy = document.duplicateContent(title)
-      val original = source(document.info.id)
-      original.takeIf { it.isFile }?.let(::ZipFile).use { zip ->
-        val missing = copy.assets().filter {
-          it.sha256 !in files && zip?.getEntry(NotebookArchive.blob(it.sha256)) == null
-        }.mapTo(mutableSetOf()) { it.sha256 }
-        val prepared = copy.copy(missingMedia = missing)
-        importCopies(listOf(prepared), copy.info.folderId) { asset ->
-          files[asset.sha256]?.inputStream() ?: requireNotNull(zip).run {
-            getInputStream(requireNotNull(getEntry(NotebookArchive.blob(asset.sha256))))
-          }
-        }.single()
-      }
+      saveLocalCopyLocked(document, files, title)
+    }.also { stored -> notifyChanged(stored) }
+
+  private fun saveLocalCopyLocked(document: NotebookDocument, files: Map<String, File>, title: String): NotebookDocument {
+    val copy = document.duplicateContent(title)
+    val original = source(document.info.id)
+    return original.takeIf { it.isFile }?.let(::ZipFile).use { zip ->
+      val missing = copy.assets().filter {
+        it.sha256 !in files && zip?.getEntry(NotebookArchive.blob(it.sha256)) == null
+      }.mapTo(mutableSetOf()) { it.sha256 }
+      val prepared = copy.copy(missingMedia = missing)
+      importCopiesLocked(listOf(prepared), copy.info.folderId) { asset ->
+        files[asset.sha256]?.inputStream() ?: requireNotNull(zip).run {
+          getInputStream(requireNotNull(getEntry(NotebookArchive.blob(asset.sha256))))
+        }
+      }.single()
     }
+  }
 
   fun search(query: String, checkCancelled: () -> Unit = {}): Set<String> =
     search(query, false, { true }, checkCancelled)
@@ -210,7 +219,7 @@ class NotebookStore internal constructor(
     var incomplete = catalog.unreadable > 0
     for (info in catalog.notes) {
       checkCancelled()
-      if (info.trashedAt != null || !allowed(info)) continue
+      if (info.trashedAt != null || info.locked || !allowed(info)) continue
       try {
         val matched = synchronized(monitor) { ZipFile(source(info.id)) }.use { zip ->
           NotebookArchive.matches(zip, info.id, writtenOnly, allowed) { text ->
@@ -227,6 +236,23 @@ class NotebookStore internal constructor(
     }
     if (incomplete) throw IncompleteSearch(result)
     return result
+  }
+
+  /**
+   * N5 · Carica la sola vista indicizzabile di una nota (titolo, tag, testo digitato, riferimenti PDF e trascrizioni
+   * correnti) senza decodificare blocchi di inchiostro né leggere allegati binari. Restituisce null se nel cestino,
+   * bloccata (D54) o non autorizzata.
+   */
+  fun loadSearchable(
+    id: String,
+    allowed: (NoteInfo) -> Boolean = { true },
+    checkCancelled: () -> Unit = {},
+  ): NotebookDocument? = synchronized(monitor) {
+    checkCancelled()
+    resumeImport()
+    val file = source(id)
+    if (!file.isFile) return@synchronized null
+    ZipFile(file).use { zip -> NotebookArchive.searchableDocument(zip, id, allowed, checkCancelled) }
   }
 
   fun load(id: String): NotebookDocument = loadSelection(listOf(id)).single()
@@ -256,7 +282,7 @@ class NotebookStore internal constructor(
 
   fun previewWithMedia(expected: NoteInfo, checkCancelled: () -> Unit = {}): SheetPreview {
     checkCancelled()
-    if (expected.trashedAt != null) throw SecurityException()
+    if (expected.trashedAt != null || expected.locked) throw SecurityException()
     val file = File(directory, "${expected.id}.pn")
     return DocumentLocks.pin(directory, expected.id) {
       synchronized(monitor) {
@@ -287,7 +313,8 @@ class NotebookStore internal constructor(
       work.ledger.read().jobs[key]?.pending?.noteId ?: return cancelled
     }
     return DocumentLocks.hold(directory, listOf(id)) {
-      synchronized(monitor) {
+      var savedByTranscription: NotebookDocument? = null
+      val outcome = synchronized(monitor) {
         if (!resumePublications()) return@synchronized deferred
         val queue = if (pcRevoked) work.ledger.update { it.revokeUnsentPc(key) } else work.ledger.read()
         val job = queue.jobs[key] ?: return@synchronized cancelled
@@ -312,13 +339,15 @@ class NotebookStore internal constructor(
         if (!job.finished && !job.matches(input)) return@synchronized revoke()
         block(TranscriptionWork(job, input, work, queue, capturing) { candidate, marker, check ->
           try {
-            saveLocked(candidate, emptyMap(), allowed = check, result = marker)
+            saveLocked(candidate, emptyMap(), allowed = check, result = marker).also { savedByTranscription = it }
           } catch (uncertain: UnconfirmedPublication) {
             work.rememberResult(id)
             throw uncertain
           }
         })
       }
+      savedByTranscription?.let(::notifyChanged)
+      outcome
     }
   }
 
@@ -444,13 +473,19 @@ class NotebookStore internal constructor(
     snapshot.use { zip -> NotebookArchive.copyAsset(zip, asset, output) }
   }
 
-  internal fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument =
-    DocumentLocks.hold(directory, listOf(id)) {
+  internal fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument {
+    var saved: NotebookDocument? = null
+    val result = DocumentLocks.hold(directory, listOf(id)) {
       val current = load(id)
       require(current.info.trashedAt == null && current.draft == null && asset in current.assets())
       if (asset.sha256 !in current.missingMedia) return@hold current
-      saveLocked(current.copy(missingMedia = current.missingMedia - asset.sha256), mapOf(asset.sha256 to file))
+      synchronized(monitor) {
+        saveLocked(current.copy(missingMedia = current.missingMedia - asset.sha256), mapOf(asset.sha256 to file))
+      }.also { saved = it }
     }
+    saved?.let(::notifyChanged)
+    return result
+  }
 
   fun revisions(ids: List<String>): Map<String, Long> = revisions(ids) { true }
 
@@ -524,6 +559,7 @@ class NotebookStore internal constructor(
         Files.delete(target.toPath())
         syncDirectory()
       }
+      runCatching { onNotePurged?.invoke(id) }
     }
 
   /** L5 · Le note tolte per sempre da questo dispositivo, nell'ordine in cui se ne sono andate. */
@@ -548,7 +584,8 @@ class NotebookStore internal constructor(
           ZipFile(file).use { zip ->
             var audio = false
             val (info, _) = NotebookArchive.privateIndex(zip, { _, ms -> audio = ms > 0 })
-            if (info.id == id && audio && allowed(info) && NotebookArchive.nothingWritten(zip)) add(id)
+            // M2 · Una nota bloccata (D54) non viene mai letta per distinguere audio/scritto nella sezione Registrazioni.
+            if (info.id == id && !info.locked && audio && allowed(info) && NotebookArchive.nothingWritten(zip)) add(id)
           }
         }
       } catch (_: IOException) {
@@ -560,8 +597,8 @@ class NotebookStore internal constructor(
 
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
     DocumentLocks.hold(directory, listOf(document.info.id)) {
-      saveLocked(document, assets)
-    }
+      synchronized(monitor) { saveLocked(document, assets) }
+    }.also(::notifyChanged)
 
   /** The incoming operation becomes durable with its PN. Later local edits preserve the
    * receipt, including edits made before the replica journal can acknowledge the operation. */
@@ -571,14 +608,17 @@ class NotebookStore internal constructor(
     allowed: (NoteInfo) -> Boolean,
   ): NotebookDocument = DocumentLocks.hold(directory, listOf(document.info.id)) {
     require(document.draft == null)
-    saveLocked(document, emptyMap(), receipt, allowed)
+    synchronized(monitor) { saveLocked(document, emptyMap(), receipt, allowed) }
+  }.also(::notifyChanged)
+
+  private fun notifyChanged(stored: NotebookDocument) {
+    runCatching { onNoteChanged?.invoke(stored) }
   }
 
   private fun saveLocked(
     document: NotebookDocument, assets: Map<String, File>, arrival: String? = null,
     allowed: (NoteInfo) -> Boolean = { true }, result: String? = null,
-  ): NotebookDocument =
-    synchronized(monitor) {
+  ): NotebookDocument {
       val transcriptionReady = resumePublications()
       val target = source(document.info.id)
       var hadDraft = false
@@ -601,7 +641,7 @@ class NotebookStore internal constructor(
       if (document.revision != (current?.second ?: 0L)) {
         if (next.revision == current?.second && (arrival == null || lastReceipt == arrival) && load(next.info.id) == next) {
           syncDirectory()
-          return@synchronized next
+          return next
         }
         throw StaleRevision()
       }
@@ -626,7 +666,7 @@ class NotebookStore internal constructor(
       publish(target, next, plan, keep, ::checkAccess) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
       lastBlocks = plan.blocks
       if (marker != null && result == null) transcriptions!!.confirm(marker, listOf(next))
-      next
+      return next
     }
 
   fun export(
@@ -729,8 +769,8 @@ class NotebookStore internal constructor(
     } catch (unknown: SamsungCheckUnavailable) {
       if (!allowUnverifiedCopy) throw unknown
     }
-    importCopies(listOf(note), folderId, transcribe, consentPath, open).single()
-  }
+    importCopiesLocked(listOf(note), folderId, transcribe, consentPath, open).single()
+  }.also(::notifyChanged)
 
   /** The returned handle pins the same ZIP bytes even if an atomic replacement follows. */
   internal fun samsungSnapshot(info: NoteInfo, revision: Long, allowed: (NoteInfo) -> Boolean): ZipFile =
@@ -740,7 +780,8 @@ class NotebookStore internal constructor(
       try {
         val (current, actual) = NotebookArchive.privateIndex(zip)
         if (revision != actual || current != info) throw StaleRevision()
-        if (current.trashedAt != null || !allowed(current)) throw SecurityException()
+        // H5 · Una nota bloccata (D54) non può mai essere confrontata o aggiornata da un .sdocx senza sblocco.
+        if (current.trashedAt != null || current.locked || !allowed(current)) throw SecurityException()
         zip
       } catch (failure: Throwable) {
         zip.close()
@@ -843,6 +884,7 @@ class NotebookStore internal constructor(
       publishGroup(staging, expected)
       confirmImportOrder(marker, speech)
     }
+    runCatching { onBatchPublished?.invoke(expected.keys.toSet()) }
   }
 
   fun importCopies(
@@ -852,6 +894,16 @@ class NotebookStore internal constructor(
     consentPath: TranscriptionPreferences? = null,
     open: (Asset) -> InputStream,
   ): List<NotebookDocument> = synchronized(monitor) {
+    importCopiesLocked(notes, folderId, transcribe, consentPath, open)
+  }.also { list -> list.forEach(::notifyChanged) }
+
+  private fun importCopiesLocked(
+    notes: List<NotebookDocument>,
+    folderId: String,
+    transcribe: Boolean = false,
+    consentPath: TranscriptionPreferences? = null,
+    open: (Asset) -> InputStream,
+  ): List<NotebookDocument> {
     val transcriptionReady = resumePublications()
     check(!transcribe || transcriptionReady)
     require(notes.size in 1..NotebookArchive.MAX_NOTES)
@@ -872,7 +924,7 @@ class NotebookStore internal constructor(
       if (transcribe) transcriptions!!.checkRoute(consentPath)
       publishGroup(staging, imported.associate { it.info.id to it.revision })
       confirmImportOrder(marker, imported)
-      imported
+      return imported
     } finally {
       staging.deleteRecursively()
     }

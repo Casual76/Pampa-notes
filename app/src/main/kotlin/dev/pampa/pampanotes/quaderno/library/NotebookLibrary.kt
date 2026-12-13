@@ -48,8 +48,11 @@ import dev.pampa.pampanotes.core.quaderno.model.Cover
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.newId
+import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.quaderno.LibraryLayout
+import dev.pampa.pampanotes.quaderno.SearchJump
+import kotlinx.coroutines.CancellationException
 import dev.pampa.pampanotes.ui.common.rememberSelection
 import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 
@@ -114,6 +117,13 @@ internal class LibraryExtras(
   /** M8 · Carta e passo di serie dalle Impostazioni per le cartelle che non hanno una scelta propria (D24). */
   val defaultPaper: Paper = Paper.PLAIN,
   val defaultSpacing: Int = dev.pampa.pampanotes.core.quaderno.model.PaperSpacing.DEFAULT,
+  /** N5 · Ricerca locale veloce con estratti evidenziati, filtro cartella e trascrizioni separate. */
+  val searchDetailed: (suspend (query: String, folderScope: Set<String>?) -> SearchResponse)? = null,
+  val searchRevision: Int = 0,
+  val onOpenSearchHit: ((SearchJump) -> Unit)? = null,
+  /** N5 · Richiesta «Cerca in tutte le note» arrivata dall'editor. */
+  val initialSearchQuery: String? = null,
+  val onConsumeInitialSearch: (() -> Unit)? = null,
 )
 
 @Composable
@@ -181,14 +191,71 @@ private fun LibraryBrowser(
   val effectiveCollapsed = if (extras.onToggleCollapse != null) extras.collapsedFolders else localCollapsed
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
+  var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
+  LaunchedEffect(extras.initialSearchQuery) {
+    val incoming = extras.initialSearchQuery ?: return@LaunchedEffect
+    query = incoming
+    searching = true
+    searchScope = LibrarySearchScope.ALL
+    extras.onConsumeInitialSearch?.invoke()
+  }
+  LaunchedEffect(query.isBlank(), view) {
+    if (query.isBlank() || view != LibraryView.Folder) searchScope = LibrarySearchScope.ALL
+  }
   var sheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
   var sorting by rememberSaveable { mutableStateOf(false) }
   var coverId by rememberSaveable { mutableStateOf<String?>(null) }
   var deleting by rememberSaveable { mutableStateOf<String?>(null) }
   var restoring by rememberSaveable { mutableStateOf<String?>(null) }
   var emptying by rememberSaveable { mutableStateOf(false) }
-  val results = rememberLibrarySearch(query, available, search)
+  val detailedEnabled = extras.searchDetailed != null
+  // H12 · Usa `library` (albero mostrato senza cestino/orfani) e include `current` così anche ROOT trova le sue note.
+  val folderScopeIds = remember(searchScope, library, current, view) {
+    if (view == LibraryView.Folder && searchScope == LibrarySearchScope.CURRENT_FOLDER) {
+      library.subtree(current) + current
+    } else null
+  }
+  // H13 · Conserva i risultati precedenti durante la digitazione e applica un breve debounce evitando sfarfallii e scansioni per tasto.
+  var detailedState by remember(detailedEnabled) {
+    mutableStateOf(Triple(SearchResponse(), false, false))
+  }
+  var lastSearchedTerm by remember(detailedEnabled) { mutableStateOf("") }
+  LaunchedEffect(query.trim(), folderScopeIds, extras.searchRevision, available, detailedEnabled) {
+    val runner = extras.searchDetailed ?: return@LaunchedEffect
+    val term = query.trim()
+    if (term.isEmpty()) {
+      lastSearchedTerm = ""
+      detailedState = Triple(SearchResponse(), false, false)
+      return@LaunchedEffect
+    }
+    val typingDelta = lastSearchedTerm.isNotEmpty() && lastSearchedTerm != term
+    detailedState = Triple(detailedState.first, true, false)
+    if (typingDelta) kotlinx.coroutines.delay(90L)
+    lastSearchedTerm = term
+    detailedState = try {
+      val response = runner(term, folderScopeIds)
+      Triple(response, false, response.incomplete)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      Triple(SearchResponse(incomplete = true), false, true)
+    }
+  }
+  val results = if (detailedEnabled) {
+    val (resp, pending, failed) = detailedState
+    LibrarySearch(matches = resp.allNoteIds(), pending = pending, failed = failed)
+  } else {
+    rememberLibrarySearch(query, available, search)
+  }
+  val noteById = remember(available) { available.associateBy { it.id } }
   val filtered = query.isNotBlank()
+  val detailedResponse = detailedState.first
+  val detailedNoteHits = remember(detailedResponse.noteHits, noteById, type) {
+    detailedResponse.noteHits.filter { hit -> noteById[hit.noteId]?.let { !it.locked && type.accepts(it) } == true }
+  }
+  val detailedTranscriptHits = remember(detailedResponse.transcriptHits, noteById, type) {
+    detailedResponse.transcriptHits.filter { hit -> noteById[hit.noteId]?.let { !it.locked && type.accepts(it) } == true }
+  }
   val inFolder = !filtered && view == LibraryView.Folder
   val inTrash = !filtered && view == LibraryView.Trash
   val folderSort = library.sort(current)
@@ -201,8 +268,9 @@ private fun LibraryBrowser(
     library.folders.any { (id, folder) -> id != current && folder.parentId == NoteInfo.ROOT })
   val counts = remember(collection, library.folders) { collection.counts(library) }
   val drawerTags = remember(raw, collection, type) { collection.tags(raw, type) }
-  val notes = remember(raw, collection, view, query, results.matches, extras.recordings, type, activeTag) {
-    collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag)
+  val notes = remember(raw, collection, view, query, results.matches, folderScopeIds, extras.recordings, type, activeTag) {
+    val base = collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag)
+    if (query.isNotBlank() && folderScopeIds != null) base.filter { it.folderId in folderScopeIds } else base
   }
   val trashedFolders = remember(raw, collection, inTrash) {
     if (inTrash && onManage != null) collection.trashedFolders(raw) else emptyList()
@@ -227,6 +295,7 @@ private fun LibraryBrowser(
   val ids = remember(notes) { notes.map { it.id } }
   val choice = rememberSelection()
   val selecting = choice.active
+  val richSearch = filtered && detailedEnabled && !selecting
   val chosen = if (selecting) notes.filter { it.id in choice } else emptyList()
   val currentSelection by rememberUpdatedState(chosen)
   // Il menu può restare aperto durante un aggiornamento. Il pannello verificherà l'audio, anche senza durata.
@@ -636,6 +705,51 @@ private fun LibraryBrowser(
           )
         }
       }
+      if (richSearch) {
+        if (view == LibraryView.Folder && library.folders.isNotEmpty()) {
+          item("search-scope") {
+            LibrarySearchScopeBar(scope = searchScope, onScope = { searchScope = it })
+          }
+        }
+        if (detailedNoteHits.isNotEmpty()) {
+          if (detailedTranscriptHits.isNotEmpty()) {
+            item("search-notes-header") {
+              FluidSectionHeader(stringResource(R.string.qsearch_section_notes))
+            }
+          }
+          items(detailedNoteHits.size, key = { "hit-note-${detailedNoteHits[it].noteId}-${detailedNoteHits[it].pageId ?: it}" }) { index ->
+            val hit = detailedNoteHits[index]
+            val note = noteById[hit.noteId] ?: return@items
+            LibrarySearchHitRow(
+              hit = hit,
+              note = note,
+              location = names[note.folderId] ?: rootTitle,
+              onClick = {
+                val jump = SearchJump.fromHit(hit, query)
+                if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
+              },
+            )
+          }
+        }
+        if (detailedTranscriptHits.isNotEmpty()) {
+          item("search-transcripts-header") {
+            FluidSectionHeader(stringResource(R.string.qsearch_section_transcripts))
+          }
+          items(detailedTranscriptHits.size, key = { "hit-voice-${detailedTranscriptHits[it].noteId}-${detailedTranscriptHits[it].recordingId ?: it}" }) { index ->
+            val hit = detailedTranscriptHits[index]
+            val note = noteById[hit.noteId] ?: return@items
+            LibrarySearchHitRow(
+              hit = hit,
+              note = note,
+              location = names[note.folderId] ?: rootTitle,
+              onClick = {
+                val jump = SearchJump.fromHit(hit, query)
+                if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
+              },
+            )
+          }
+        }
+      } else {
       sections.forEach { (month, group) ->
         if (month != null) {
           item("month-$month") {
@@ -712,7 +826,13 @@ private fun LibraryBrowser(
           }
         }
       }
-      if (children.isEmpty() && notes.isEmpty() && trashedFolders.isEmpty() &&
+      }
+      val noDisplayedResults = if (richSearch) {
+        detailedNoteHits.isEmpty() && detailedTranscriptHits.isEmpty()
+      } else {
+        notes.isEmpty()
+      }
+      if (children.isEmpty() && noDisplayedResults && trashedFolders.isEmpty() &&
         (!inFolder || parent != null || catalog.unreadable == 0)) {
         item("empty") {
           when {

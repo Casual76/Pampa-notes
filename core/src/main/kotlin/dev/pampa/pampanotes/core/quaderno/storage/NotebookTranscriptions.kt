@@ -69,7 +69,7 @@ class NotebookTranscriptions internal constructor(
     return TranscriptionOrder(ledger.owner, newId(), origin, policy.paired, policy.pc, policy.local, consent)
   }
 
-  internal fun permits(info: NoteInfo) = info.trashedAt == null && authorized(info)
+  internal fun permits(info: NoteInfo) = info.trashedAt == null && !info.locked && authorized(info)
 
   internal fun source(note: NotebookDocument, recording: Recording): TranscriptionSource {
     val waiting = recording.parts.any { it.asset.sha256 in note.missingMedia }

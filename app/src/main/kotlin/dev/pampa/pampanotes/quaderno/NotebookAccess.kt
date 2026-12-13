@@ -38,10 +38,15 @@ internal suspend fun Context.publishSamsung(staged: StagedSamsung): NotebookDocu
   published
 }
 
-internal suspend fun Context.noteRevisions(store: NotebookStore, ids: List<String>) = withContext(Dispatchers.IO) {
+internal suspend fun Context.noteRevisions(
+  store: NotebookStore,
+  ids: List<String>,
+  extraCheck: (dev.pampa.pampanotes.core.quaderno.model.NoteInfo) -> Boolean = { true },
+) = withContext(Dispatchers.IO) {
   val folders = notebookFolders()
   store.revisions(ids) { info ->
     folders.requireFolder(info.folderId)
+    if (!extraCheck(info)) throw SecurityException("Note unavailable")
     true
   }
 }

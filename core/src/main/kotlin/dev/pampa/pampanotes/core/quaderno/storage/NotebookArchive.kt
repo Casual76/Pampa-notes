@@ -374,7 +374,7 @@ object NotebookArchive {
     header(zip, Profile.PRIVATE, checkCancelled)
     val record = index(zip, 0, checkCancelled)
     if (record.info != expected) throw StaleRevision()
-    if (record.info.trashedAt != null) throw SecurityException()
+    if (record.info.trashedAt != null || record.info.locked) throw SecurityException()
     val budget = ReadBudget()
     val body = textReader.decodeFromString(NotebookPreview(checkCancelled),
       sheetMetadata(zip, record, budget, checkCancelled))
@@ -429,7 +429,9 @@ object NotebookArchive {
     header(zip, Profile.PRIVATE)
     val record = index(zip, 0)
     if (record.info.id != reference.id || record.revision != reference.revision) throw StaleRevision()
-    if (record.info.trashedAt != null || record.activePart != null || !allowed(record.info)) throw SecurityException()
+    if (record.info.trashedAt != null || record.info.locked || record.activePart != null || !allowed(record.info)) {
+      throw SecurityException()
+    }
     val body = textReader.decodeFromString<VisibleBody>(sheetMetadata(zip, record, budget) {})
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val missing = mutableSetOf<String>()
@@ -471,7 +473,11 @@ object NotebookArchive {
   ): NotebookDocument {
     header(zip, Profile.PRIVATE)
     val record = index(zip, 0)
-    if (record.info.id != id || record.info.trashedAt != null || !allowed(record.info)) throw SecurityException()
+    // H6 · Le note bloccate (D54) non espongono riepiloghi né ordini di trascrizione.
+    // Valuta prima `allowed` (che può segnalare `LockedNoteActionBlocked` in UI) ma rifiuta comunque sempre `locked`.
+    if (record.info.id != id || record.info.trashedAt != null) throw SecurityException()
+    if (!allowed(record.info)) throw SecurityException()
+    if (record.info.locked) throw SecurityException()
     if (record.activePart != null && !includeWhileRecording) throw ChangedTranscriptionReview()
     val payload = verified(zip, record.content, MAX_METADATA.toLong()) {}
     val refs = textReader.decodeFromString<VoiceRefs>(PampaNoteContainer.utf8(payload))
@@ -523,7 +529,9 @@ object NotebookArchive {
     header(zip, Profile.PRIVATE)
     val index = index(zip, 0)
     if (index.info.id != selection.note.id || selection.note.revision != index.revision) throw StaleRevision()
-    if (index.info.trashedAt != null || index.activePart != null || !allowed(index.info)) throw SecurityException()
+    if (index.info.trashedAt != null || index.info.locked || index.activePart != null || !allowed(index.info)) {
+      throw SecurityException()
+    }
     val body = writtenBody(zip, index)
     val document = NotebookDocument(index.info, index.revision,
       body.pages.map { NotePage(id = it.id, text = PageText(it.text.value)) }, body.paginated)
@@ -540,7 +548,9 @@ object NotebookArchive {
     header(zip, Profile.PRIVATE)
     val index = index(zip, 0)
     require(index.info.id == id)
-    if (index.info.trashedAt != null || writtenOnly && index.activePart != null || !allowed(index.info)) return false
+    if (index.info.trashedAt != null || index.info.locked || writtenOnly && index.activePart != null || !allowed(index.info)) {
+      return false
+    }
     if (match(index.info.title) || index.info.tags.any(match)) return true
     if (writtenOnly) return writtenBody(zip, index).pages.any { match(it.text.value) }
     require(index.content.matches(PampaNoteContainer.hashPattern))
@@ -557,6 +567,50 @@ object NotebookArchive {
       match(recording.title) || recording.bookmarks.any { match(it.label) } ||
         recording.versions.any { it.id == recording.currentVersion && match(it.text) }
     }
+  }
+
+  /**
+   * N5 · Legge solo i metadati, il testo digitato, i riferimenti PDF e le trascrizioni correnti di una nota
+   * indicizzabile (mai blocchi di inchiostro né blob media, mai cestino né note bloccate D54).
+   */
+  internal fun searchableDocument(
+    zip: ZipFile,
+    id: String,
+    allowed: (NoteInfo) -> Boolean = { true },
+    checkCancelled: () -> Unit = {},
+  ): NotebookDocument? {
+    header(zip, Profile.PRIVATE, checkCancelled)
+    val index = index(zip, 0, checkCancelled)
+    require(index.info.id == id)
+    if (index.info.trashedAt != null || index.info.locked || !allowed(index.info)) return null
+    require(index.content.matches(PampaNoteContainer.hashPattern))
+    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
+    require(hash(raw) == index.content)
+    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(raw))
+    val recordings = recordings(body) { key ->
+      val data = PampaNoteContainer.readEntry(zip, blob(key), MAX_METADATA.toLong() - raw.size, checkCancelled)
+      require(hash(data) == key)
+      data
+    }
+    val pages = body.pages.map { page ->
+      NotePage(
+        id = page.id,
+        width = page.width,
+        height = page.height,
+        paper = page.paper,
+        text = PageText(page.text.value),
+        pdf = page.pdf,
+        attributes = page.attributes,
+      )
+    }
+    return NotebookDocument(
+      info = index.info,
+      revision = index.revision,
+      pages = pages,
+      paginated = body.paginated,
+      recordings = recordings,
+      missingMedia = body.missingMedia,
+    )
   }
 
   internal class ReadBudget {

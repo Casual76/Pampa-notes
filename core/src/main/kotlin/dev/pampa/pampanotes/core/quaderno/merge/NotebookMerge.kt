@@ -137,6 +137,7 @@ private class Reconciliation(private val preferFirst: Boolean?) {
     cover = choose("info/cover", base.cover, a.cover, b.cover),
     conversion = choose("info/conversion", base.conversion, a.conversion, b.conversion),
     trashedAt = choose("info/trashedAt", base.trashedAt, a.trashedAt, b.trashedAt),
+    locked = choose("info/locked", base.locked, a.locked, b.locked),
   )
 
   private fun tags(base: Set<String>, a: Set<String>, b: Set<String>): Set<String> {

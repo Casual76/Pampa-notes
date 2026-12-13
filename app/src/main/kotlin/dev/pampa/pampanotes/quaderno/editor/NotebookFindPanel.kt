@@ -30,15 +30,22 @@ internal fun NotebookFindPanel(
   pdfReader: NotebookPdfReader,
   visitPdf: (PdfJump) -> Unit,
   readingOnly: Boolean = false,
+  initialQuery: String = "",
+  initialPdf: Boolean? = null,
+  onSearchAllNotes: ((String) -> Unit)? = null,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
   FluidGlassModalPortal(visible = visible, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(note.info.id) { mutableStateOf(initialQuery) }
     val hasPdf = remember(note.pages) { note.pages.any { it.pdf != null } }
     var pdf by rememberSaveable(note.info.id, hasPdf) {
-      mutableStateOf(hasPdf && note.pages.none { it.text.value.isNotBlank() })
+      mutableStateOf(initialPdf ?: (hasPdf && note.pages.none { it.text.value.isNotBlank() }))
+    }
+    LaunchedEffect(initialQuery, initialPdf) {
+      if (initialQuery.isNotBlank()) query = initialQuery
+      if (initialPdf != null && hasPdf) pdf = initialPdf
     }
     var replacement by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable(query) { mutableIntStateOf(0) }
@@ -71,6 +78,18 @@ internal fun NotebookFindPanel(
       )
       if (pdf) {
         if (visible) PdfResults(note, query, pdfReader, visitPdf)
+        if (onSearchAllNotes != null) {
+          FluidButton(
+            text = stringResource(R.string.qsearch_all_notes),
+            onClick = {
+              val term = query
+              close()
+              onSearchAllNotes(term)
+            },
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+          )
+        }
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
         return@FluidSheetScaffold
       }
@@ -105,6 +124,18 @@ internal fun NotebookFindPanel(
             }, style = FluidButtonStyle.Tinted, fillWidth = true)
           }
         }
+      }
+      if (onSearchAllNotes != null) {
+        FluidButton(
+          text = stringResource(R.string.qsearch_all_notes),
+          onClick = {
+            val term = query
+            close()
+            onSearchAllNotes(term)
+          },
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+        )
       }
       FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
     }

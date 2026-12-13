@@ -214,9 +214,19 @@ internal object InkClipboard {
           try {
             directory.mkdirs()
             copy(asset, partial)
+            if (this.entry !== entry) {
+              partial.delete()
+              entry.markLost(asset.sha256)
+              continue
+            }
             val done = File(directory, asset.sha256)
-            if (partial.renameTo(done)) entry.files[asset.sha256] = done
-            else {
+            if (partial.renameTo(done)) {
+              if (this.entry === entry) entry.files[asset.sha256] = done
+              else {
+                done.delete()
+                entry.markLost(asset.sha256)
+              }
+            } else {
               partial.delete()
               entry.markLost(asset.sha256)
             }
@@ -257,6 +267,20 @@ internal object InkClipboard {
   /** Chi esce dall'account, o cambia account: niente resta negli appunti dell'app, né la nostra immagine in quelli di sistema. */
   fun clear(context: Context) {
     val app = context.applicationContext ?: context
+    clearMemoryAndSystem(app)
+    deleteQuietly(directory(app))
+  }
+
+  /** L3 · Variante non bloccante per il thread principale: svuota subito memoria e appunti di sistema, e ripulisce i file su `serial`. */
+  fun clearAsync(context: Context) {
+    val app = context.applicationContext ?: context
+    clearMemoryAndSystem(app)
+    launch(serial) {
+      if (this.entry == null) deleteQuietly(directory(app))
+    }
+  }
+
+  private fun clearMemoryAndSystem(app: Context) {
     val last = entry
     entry = null
     last?.settle()
@@ -274,7 +298,6 @@ internal object InkClipboard {
     } catch (_: Exception) {
       // Gli appunti di sistema non si leggono da qui: restano quelli che sono.
     }
-    deleteQuietly(directory(app))
   }
 
   /** Elimina file o cartella senza `FileTreeWalk` (che lancia `AssertionError` se un altro thread cancella intanto). */
