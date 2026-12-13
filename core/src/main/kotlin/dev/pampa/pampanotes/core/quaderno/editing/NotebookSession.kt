@@ -174,6 +174,35 @@ class NotebookSession private constructor(
     return true
   }
 
+  /**
+   * N1 · Incolla tratti e foto in un passo solo di storia. Le foto il cui contenuto questa nota non ha ancora arrivano
+   * da [files] (gli appunti dell'app li tengono): restano dove sono, [onSaved] decide se toglierle.
+   */
+  @Synchronized fun paste(
+    pageId: String, strokes: List<PenStroke>, images: List<PageImage>, files: Map<String, File>,
+    onSaved: () -> Unit = {},
+  ): Boolean {
+    if (finished || (strokes.isEmpty() && images.isEmpty())) return false
+    val state = current.value
+    val index = state.document.pages.indexOfFirst { it.id == pageId }
+    val page = state.document.pages.getOrNull(index) ?: return false
+    val missing = images.map { it.asset }.distinctBy { it.sha256 }.filter { it.sha256 !in retained }
+    if (missing.any { files[it.sha256]?.isFile != true }) return false
+    val next = page.copy(strokes = page.strokes + strokes, images = page.images + images)
+    try {
+      state.document.copy(pages = state.document.pages.toMutableList().apply { set(index, next) }).validate()
+    } catch (_: IllegalArgumentException) {
+      return false
+    }
+    for (asset in missing) {
+      pendingFiles[asset.sha256] = files.getValue(asset.sha256)
+      retained[asset.sha256] = asset
+    }
+    images.firstOrNull()?.let { pendingCleanup[it.id] = onSaved }
+    lastGroup = null
+    return editFrom(page, next) != null
+  }
+
   @Synchronized fun addTextPhoto(
     pageId: String,
     image: PageImage,
