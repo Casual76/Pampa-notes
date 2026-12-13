@@ -52,7 +52,8 @@ internal class ToolPreferences(context: Context) {
     val fitOn = (raw["tapeFitText"] as? JsonPrimitive)?.booleanOrNull == true
     val mode = (raw["tapeFit"] as? JsonPrimitive)?.contentOrNull
     val thickness = when {
-      fitOn && mode == "FULL" -> TapeThickness.THICK
+      // FULL was the default and was never written: fitting on with no mode is FULL.
+      fitOn && (mode == null || mode == "FULL") -> TapeThickness.THICK
       fitOn && mode == "TOP" -> TapeThickness.MEDIUM
       fitOn && mode == "MIDDLE" -> TapeThickness.THIN
       else -> TapeThickness.nearest(tape.width)

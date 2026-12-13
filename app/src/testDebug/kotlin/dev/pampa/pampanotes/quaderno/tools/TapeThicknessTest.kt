@@ -64,4 +64,20 @@ class TapeThicknessTest {
     ToolPreferences(context).save(tools)
     assertEquals(lavender, ToolPreferences(context).load().tape.color)
   }
+
+  // Review M4: FULL was the default, so old builds never wrote it. Fitting on with no mode is FULL.
+  @Test fun theRealPayloadOfAFittedFullTapeBecomesThick() {
+    val peach = 0xffffd6c2.toInt()
+    val tools = saved("""{"tapeFitText":true,"tape":{"brush":"TAPE","color":$peach,"width":16.0}}""")
+    assertEquals(TapeThickness.THICK.width, tools.tape.width, 0f)
+    assertTrue(tools.tapeFitText)
+    assertEquals(peach, tools.tape.color)
+  }
+
+  // The tape is always written, so a future change of the default never repaints a chosen tape.
+  @Test fun theTapeIsSavedEvenWhenItIsTheDefault() {
+    ToolPreferences(context).save(NotebookTools())
+    val json = requireNotNull(context.getSharedPreferences("quaderno.ink", Context.MODE_PRIVATE).getString("tools", null))
+    assertTrue(json, "\"tape\"" in json)
+  }
 }
