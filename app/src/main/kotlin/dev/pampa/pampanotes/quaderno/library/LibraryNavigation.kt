@@ -1,32 +1,46 @@
 package dev.pampa.pampanotes.quaderno.library
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarScrollConnection
+import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidSidebarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidSidebarRow
 import dev.antigravity.fluidengine.ui.fluid.FluidSidebarSection
 import dev.antigravity.fluidengine.ui.fluid.FluidTabItem
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
 import dev.antigravity.fluidengine.ui.fluid.icons.Description
 import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.DriveFileMove
 import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Folder
+import dev.antigravity.fluidengine.ui.fluid.icons.Label
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
@@ -35,19 +49,30 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.ui.common.folderAccent
 
-/** Una riga dell'albero delle cartelle nel cassetto: la cartella e quanto è annidata (0 = sotto «Note»). */
-internal data class FolderRow(val id: String, val level: Int)
+/** Una riga dell'albero delle cartelle nel cassetto: la cartella, la profondità e se è espansa o ripiegata (N4b). */
+internal data class FolderRow(
+  val id: String,
+  val level: Int,
+  val hasChildren: Boolean = false,
+  val expanded: Boolean = true,
+)
 
-/** L'albero intero, in profondità, con le sorelle in ordine di nome. Solo le cartelle mostrabili (`forDisplay`). */
-internal fun folderRows(library: LibraryPreferences, names: Map<String, String>): List<FolderRow> {
+/** L'albero intero, in profondità, con le sorelle in ordine di nome. Le cartelle in [collapsed] nascondono i figli. */
+internal fun folderRows(
+  library: LibraryPreferences,
+  names: Map<String, String>,
+  collapsed: Set<String> = emptySet(),
+): List<FolderRow> {
   val children = library.folders.entries.groupBy({ it.value.parentId }, { it.key })
   val rows = mutableListOf<FolderRow>()
   val visited = hashSetOf(NoteInfo.ROOT)
   fun visit(parent: String, level: Int) {
     for (id in children[parent].orEmpty().sortedBy { names[it].orEmpty().lowercase() }) {
       if (!visited.add(id)) continue
-      rows += FolderRow(id, level)
-      visit(id, level + 1)
+      val hasKids = children[id].orEmpty().any { it !in visited }
+      val expanded = !hasKids || id !in collapsed
+      rows += FolderRow(id, level, hasChildren = hasKids, expanded = expanded)
+      if (expanded) visit(id, level + 1)
     }
   }
   visit(NoteInfo.ROOT, 1)
@@ -73,6 +98,9 @@ internal class LibraryPlaces(
   val recordings: Int,
   val trash: Int?,
   val canEditFolders: Boolean,
+  val tags: List<Pair<String, Int>> = emptyList(),
+  val activeTag: String? = null,
+  val collapsed: Set<String> = emptySet(),
 )
 
 /** Le righe del cassetto. [go] chiude il cassetto prima di eseguire. */
@@ -84,6 +112,8 @@ internal fun LazyListScope.libraryPlaces(
   onCommand: (String, FolderCommand) -> Unit,
   onNewFolder: (() -> Unit)?,
   onImport: (() -> Unit)?,
+  onTag: ((String) -> Unit)? = null,
+  onToggleCollapse: ((String) -> Unit)? = null,
 ) {
   val comfortable = FluidSidebarDefaults.ComfortableRowHeight
   fun selected(view: LibraryView) = !places.filtered && places.view == view
@@ -120,7 +150,7 @@ internal fun LazyListScope.libraryPlaces(
       minHeight = comfortable,
     )
   }
-  val rows = folderRows(places.library, places.names)
+  val rows = folderRows(places.library, places.names, places.collapsed)
   items(rows.size, key = { "folder-${rows[it].id}" }) { index ->
     val row = rows[index]
     val name = places.names.getValue(row.id)
@@ -128,6 +158,32 @@ internal fun LazyListScope.libraryPlaces(
     val rename = stringResource(R.string.qlibrary_rename)
     val move = stringResource(R.string.qlibrary_move)
     val delete = stringResource(R.string.qnav_delete_folder)
+    val toggleLabel = stringResource(
+      if (row.expanded) R.string.qnav_folder_collapse else R.string.qnav_folder_expand,
+      name,
+    )
+    val collapseToggle: (@Composable () -> Unit)? = if (!row.hasChildren || onToggleCollapse == null) null else ({
+      // L1 · 32dp interni + 16dp padding verticale di FluidSidebarRow = 48dp esatti come le righe foglia.
+      Box(
+        modifier = Modifier
+          .width(44.dp)
+          .height(32.dp)
+          .semantics(mergeDescendants = true) { contentDescription = toggleLabel }
+          .fluidPressable(
+            onClick = { onToggleCollapse(row.id) },
+            role = Role.Button,
+            focusShape = FluidCapsuleShape,
+          ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          if (row.expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(FluidMetrics.MenuIconSize),
+        )
+      }
+    })
     FluidSidebarRow(
       label = name,
       selected = selected(LibraryView.Folder) && places.current == row.id,
@@ -136,6 +192,7 @@ internal fun LazyListScope.libraryPlaces(
       tint = folderAccent(subject.tone()),
       detail = (places.counts[row.id] ?: 0).toString(),
       level = row.level,
+      trailing = collapseToggle,
       minHeight = comfortable,
       contextActions = if (!places.canEditFolders) null else ({
         listOf(
@@ -155,6 +212,21 @@ internal fun LazyListScope.libraryPlaces(
         selected = false,
         onClick = { go(onNewFolder) },
         icon = FluidIcons.Add,
+        minHeight = comfortable,
+      )
+    }
+  }
+  if (places.tags.isNotEmpty() && onTag != null) {
+    item("tags-section") { FluidSidebarSection(stringResource(R.string.qnav_tags)) }
+    val activeKey = places.activeTag?.let(::canonicalTagKey)
+    items(places.tags.size, key = { "tag-${canonicalTagKey(places.tags[it].first)}" }) { index ->
+      val (tag, count) = places.tags[index]
+      FluidSidebarRow(
+        label = tag,
+        selected = selected(LibraryView.Tag) && activeKey == canonicalTagKey(tag),
+        onClick = { go { onTag(tag) } },
+        icon = FluidIcons.Label,
+        detail = count.toString(),
         minHeight = comfortable,
       )
     }

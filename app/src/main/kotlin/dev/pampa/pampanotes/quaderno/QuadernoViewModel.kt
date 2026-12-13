@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,8 @@ import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
+import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
@@ -37,10 +40,12 @@ import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
@@ -50,6 +55,7 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
 import dev.pampa.pampanotes.quaderno.text.layoutFigures
 import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -120,11 +126,23 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var retryDelivery by mutableStateOf<List<String>?>(null)
     private set
+  /** N4b · Foto ricevute da «Condividi» in attesa che l'utente scelga la nota di destinazione. */
+  var incomingShare by mutableStateOf<IncomingPhotoShare?>(null)
+    private set
   var importFolder: String
     get() = saved["folder"] ?: NoteInfo.ROOT
     set(value) { saved["folder"] = value }
   private val deferredActions = ArrayDeque<() -> Unit>()
   private var pageObserver: Job? = null
+  private var openedWithoutTitle: Boolean
+    get() = saved.get<Boolean>("openedUntitled") == true
+    set(value) { saved["openedUntitled"] = value }
+  private var openedFirstLine: String
+    get() = saved.get<String>("openedFirstLine").orEmpty()
+    set(value) { saved["openedFirstLine"] = value }
+  private var titleExplicitlyEdited: Boolean
+    get() = saved.get<Boolean>("titleEdited") == true
+    set(value) { saved["titleEdited"] = value }
 
   fun expectImage(point: SheetPoint) {
     val current = session?.state?.value ?: return
@@ -229,6 +247,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_open_failed) {
       media.cleanAbandonedCopies()
       InkClipboard.sweepOnce(context)
+      withContext(Dispatchers.IO) { deleteShareTree(File(context.cacheDir, SHARE_DIR)) }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
       // ferma mai.
@@ -255,6 +274,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun recoverAndResume() {
     val folders = context.notebookFolders()
+    device.retainCollapsed(folders.folders.keys)
     val known = catalog.notes.filter { folders.classified(it.folderId) }.mapTo(hashSetOf()) { it.id }
     val recovery = recording.recover(catalog.copy(
       recordingDrafts = catalog.recordingDrafts.intersect(known),
@@ -328,9 +348,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     printPreview?.file?.delete()
     val group = batch?.pending
     val single = preview?.directory
-    if (group != null || single != null) CoroutineScope(Dispatchers.IO).launch {
+    val sharedDir = incomingShare?.batchDir
+    incomingShare = null
+    if (group != null || single != null || sharedDir != null) CoroutineScope(Dispatchers.IO).launch {
       group?.close()
-      single?.deleteRecursively()
+      single?.let(::deleteShareTree)
+      sharedDir?.let(::deleteShareTree)
     }
     player.close()
     super.onCleared()
@@ -437,8 +460,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private suspend fun loadVisible(id: String): NotebookDocument {
     context.noteRevisions(store, listOf(id))
     val note = withContext(Dispatchers.IO) { store.load(id) }
-    context.notebookFolders().requireFolder(note.info.folderId)
-    if (note.info.trashedAt != null) throw UnclassifiedFolder()
+    val folders = context.notebookFolders()
+    folders.requireFolder(note.info.folderId)
+    if (folders.inTrash(note.info.folderId) || note.info.trashedAt != null) throw UnclassifiedFolder()
     return note
   }
 
@@ -486,6 +510,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun activate(document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList()) {
     check(document.info.trashedAt == null && session == null)
     previousNotes = returnTo
+    // M5-a · Chiave dedicata (`autoTitleNote`, mai rimossa da `recoverAndResume`) per sopravvivere alla morte del processo.
+    if (saved.get<String>("autoTitleNote") != document.info.id) {
+      saved["autoTitleNote"] = document.info.id
+      openedWithoutTitle = document.info.title.isBlank()
+      openedFirstLine = AutoTitle.derive(document)
+      titleExplicitlyEdited = document.info.title.isNotBlank()
+    }
     val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, store::save)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
@@ -496,6 +527,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pageObserver = viewModelScope.launch {
       active.state.collect { state ->
         if (saved.get<String>("page") != state.page.id) saved["page"] = state.page.id
+        if (state.document.info.title.isNotBlank() && !titleExplicitlyEdited) titleExplicitlyEdited = true
       }
     }
   }
@@ -524,10 +556,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_write_failed) {
       val folders = context.notebookFolders()
       folders.requireFolder(folder)
-      // N2a · Il passo delle righe ricordato per la cartella, come la carta.
+      // N2a / M8 · Il passo delle righe ricordato per la cartella (o quello di serie dalle Impostazioni).
       // Un formato orizzontale misura le righe dal lato corto, come la sua verticale.
+      val spacing = folders.spacing(folder, device.defaultSpacing)
       val first = (if (size == null) NotePage(paper = paper) else NotePage(width = size.width, height = size.height,
-        paper = paper).withShortSideRuling()).withPaperSpacing(folders.spacing(folder))
+        paper = paper).withShortSideRuling()).withPaperSpacing(spacing)
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
     }
@@ -786,6 +819,390 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       .take(MAX_RECENT)
   }
 
+  /** N4b · ⇄ «In questa cartella»: le altre note nella stessa cartella della nota aperta, per creazione (D55). */
+  suspend fun folderNotes(): List<NoteInfo> {
+    val active = session ?: return emptyList()
+    val folderId = active.state.value.document.info.folderId
+    val folders = context.notebookFolders()
+    if (!folders.classified(folderId) || folders.inTrash(folderId)) return emptyList()
+    return LibraryOrder.byCreation(
+      catalog.notes.filter {
+        it.id != active.noteId && it.trashedAt == null && it.folderId == folderId
+      },
+    ).take(MAX_RECENT)
+  }
+
+  /** N4b · Azzera ordine delle recenti e posizioni di lettura su questo dispositivo (Impostazioni → Biblioteca). */
+  fun clearRecentsAndPositions() {
+    device.clearRecent()
+    reading.clear()
+    message = context.getString(R.string.qnav_settings_clear_recents_done)
+  }
+
+  private fun isActiveRecording(): Boolean {
+    val active = session ?: return false
+    val draft = active.state.value.document.draft ?: return false
+    return NotebookCapture.state.value.partId == draft.partId
+  }
+
+  /** H3 · Chiude eventuali modali/import in corso prima di attivare una nota da scorciatoia o condivisione. */
+  private fun dismissCompetingModals(keepIncomingShare: Boolean = false) {
+    aria.dismiss()
+    cancelImport()
+    cancelBatch()
+    transcriptionReview = null
+    savingIds = null
+    pagedRequest = null
+    if (!keepIncomingShare) dismissIncomingShare()
+  }
+
+  /** N4b · Scorciatoia «Nuova nota» sull'icona dell'app: crea e apre una nota nell'ultima cartella visibile. */
+  fun createFromShortcut() = whenReady {
+    operation(R.string.qn_write_failed) {
+      if (isActiveRecording()) {
+        message = context.getString(R.string.qn_record_block)
+        return@operation
+      }
+      dismissCompetingModals()
+      closeSettings()
+      if (session != null && !flushAndCloseActive()) return@operation
+      val folders = context.notebookFolders().forDisplay()
+      val folder = folders.currentId
+      folders.requireFolder(folder)
+      val paper = folders.paper(folder, device.defaultPaper)
+      val spacing = folders.spacing(folder, device.defaultSpacing)
+      val first = NotePage(paper = paper).withPaperSpacing(spacing)
+      val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
+      activate(withContext(Dispatchers.IO) { store.save(note) })
+      refresh()
+    }
+  }
+
+  /**
+   * N4b · Ricezione di foto e PDF da «Condividi» (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`).
+   * - H1: accetta solo URI `content://` con authority esterna (mai `file://` né authority di questa app).
+   * - H2: convalida le foto con `NotebookImages.inspect` prima di mostrare `IncomingShareSheet`.
+   * - M6: budget cumulativo 512 MiB, PDF fino a 512 MiB, errori spazio/sicurezza distinti, PDF parziali senza perdere foto.
+   */
+  fun receiveShare(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    val selected = uris.distinct().take(MAX_SHARED_FILES).filter { isAllowedShareUri(it, context.packageName) }
+    if (selected.isEmpty()) {
+      message = context.getString(R.string.qnav_share_unsupported)
+      return
+    }
+    whenReady {
+      operation(R.string.qn_import_failed) {
+        val folders = context.notebookFolders().forDisplay()
+        val folder = folders.currentId
+        folders.requireFolder(folder)
+        val batchDir = File(File(context.cacheDir, SHARE_DIR), newId())
+        val stagedPdfs = mutableListOf<Pair<File, String>>()
+        val stagedPhotos = mutableListOf<File>()
+        var keepBatch = false
+        var spaceError = false
+        var securityError = false
+        try {
+          withContext(Dispatchers.IO) {
+            batchDir.mkdirs()
+            var remaining = MAX_SHARE_TOTAL_BYTES
+            for ((index, uri) in selected.withIndex()) {
+              ensureActive()
+              if (remaining <= 0L) break
+              val dest = File(batchDir, "item-$index.bin")
+              try {
+                val cap = minOf(MAX_SHARE_PDF_BYTES, remaining)
+                files.receive(uri, dest, cap)
+                val size = dest.length()
+                when {
+                  isPdfFile(dest) -> {
+                    remaining -= size
+                    stagedPdfs += dest to files.title(uri)
+                  }
+                  size <= MAX_SHARE_IMAGE_BYTES && runCatching { NotebookImages.inspect(dest) }.isSuccess -> {
+                    remaining -= size
+                    stagedPhotos += dest
+                  }
+                  else -> dest.delete()
+                }
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: NoImportSpace) {
+                dest.delete()
+                spaceError = true
+                break
+              } catch (_: SecurityException) {
+                dest.delete()
+                securityError = true
+              } catch (_: Exception) {
+                dest.delete()
+              }
+            }
+          }
+          if (stagedPdfs.isEmpty() && stagedPhotos.isEmpty()) {
+            when {
+              spaceError -> throw NoImportSpace()
+              securityError -> throw SecurityException("Share URI denied")
+              else -> message = context.getString(R.string.qnav_share_unsupported)
+            }
+            return@operation
+          }
+          if (stagedPdfs.isNotEmpty()) {
+            // D33 / M6 · PDF condivisi: nuove note a pagine; un PDF danneggiato non distrugge gli altri né le foto.
+            var lastImported: NotebookDocument? = null
+            var pdfFailed = false
+            withContext(Dispatchers.IO) {
+              for ((pdfFile, title) in stagedPdfs) {
+                ensureActive()
+                try {
+                  val fresh = media.pdfNote(pdfFile, title, folder)
+                  context.notebookFolders().requireFolder(folder)
+                  lastImported = store.save(fresh, mapOf(fresh.assets().single().sha256 to pdfFile))
+                } catch (cancelled: CancellationException) {
+                  throw cancelled
+                } catch (_: Exception) {
+                  pdfFailed = true
+                } finally {
+                  pdfFile.delete()
+                }
+              }
+            }
+            if (lastImported != null) refresh()
+            if (stagedPhotos.isEmpty()) {
+              val opened = lastImported
+              if (opened == null) {
+                message = context.getString(R.string.qn_import_failed)
+                return@operation
+              }
+              // H3 · Chiude eventuali vecchi sheet/modali prima di aprire il PDF.
+              dismissCompetingModals()
+              if (session == null) {
+                closeSettings()
+                activate(opened)
+              } else if (isActiveRecording()) {
+                // M6 · Durante una registrazione non si mostra un blocco modale: basta il banner discreto.
+                addedPdf = opened.info.id
+              } else if (flushAndCloseActive()) {
+                activate(opened)
+              } else {
+                addedPdf = opened.info.id
+              }
+              return@operation
+            } else if (pdfFailed && message == null) {
+              message = context.getString(R.string.qn_import_failed)
+            }
+          }
+          // H3 · Foto condivise: espone `openNote` solo se classificata, non nel cestino e non in conflitto.
+          val activeState = session?.state?.value
+          val openInfo = activeState?.document?.info?.takeIf { info ->
+            activeState.save != SaveState.CONFLICT &&
+              info.trashedAt == null &&
+              folders.classified(info.folderId) &&
+              !folders.inTrash(info.folderId)
+          }
+          val readable = catalog.notes.filter {
+            it.trashedAt == null && it.id != session?.noteId &&
+              folders.classified(it.folderId) && !folders.inTrash(it.folderId)
+          }
+          val targets = LibraryOrder.byLastOpened(readable, device.opened.at).take(MAX_SHARE_TARGETS)
+          val oldDir = incomingShare?.batchDir
+          incomingShare = IncomingPhotoShare(batchDir, stagedPhotos.toList(), openInfo, targets)
+          keepBatch = true
+          if (oldDir != null) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(oldDir) }
+        } finally {
+          if (!keepBatch) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(batchDir) }
+        }
+      }
+    }
+  }
+
+  fun dismissIncomingShare() {
+    val share = incomingShare ?: return
+    incomingShare = null
+    // L2 · Pulizia indipendente da viewModelScope così non viene annullata alla chiusura dell'Activity.
+    CoroutineScope(Dispatchers.IO).launch { deleteShareTree(share.batchDir) }
+  }
+
+  fun applyIncomingShareToNewNote() {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    val share = incomingShare ?: return
+    // H3 · Se è in corso una registrazione, lascia aperto il foglio così l'utente può ancora scegliere «Nota aperta».
+    if (isActiveRecording()) {
+      message = context.getString(R.string.qn_record_block)
+      return
+    }
+    operation(R.string.qn_photo_failed) {
+      val folders = context.notebookFolders().forDisplay()
+      val folder = folders.currentId
+      folders.requireFolder(folder)
+      val paper = folders.paper(folder, device.defaultPaper)
+      val spacing = folders.spacing(folder, device.defaultSpacing)
+      val template = NotePage(paper = paper).withPaperSpacing(spacing)
+      // H2 · Convalida e dispone tutte le foto PRIMA di creare la nota, così non resta mai una nota vuota orfana.
+      val placed = withContext(Dispatchers.IO) { stagePlacements(template, share.files) }
+      if (placed.isEmpty()) {
+        incomingShare = null
+        withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(share.batchDir) }
+        message = context.getString(R.string.qnav_share_unsupported)
+        return@operation
+      }
+      incomingShare = null
+      var handedOff = false
+      try {
+        dismissCompetingModals(keepIncomingShare = true)
+        closeSettings()
+        if (session != null && !flushAndCloseActive()) return@operation
+        val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(template), paginated = false)
+        val savedDoc = withContext(Dispatchers.IO) { store.save(note) }
+        activate(savedDoc)
+        val active = requireNotNull(session)
+        handedOff = true
+        commitStagedPlacements(active, placed, share.batchDir)
+        refresh()
+      } finally {
+        if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(share.batchDir) }
+      }
+    }
+  }
+
+  fun applyIncomingShareToNote(noteId: String) {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    val share = incomingShare ?: return
+    val sameOpen = session?.noteId == noteId
+    // H3 · Non chiude la registrazione e non scarta le foto se l'utente sceglie un'altra nota mentre registra.
+    if (!sameOpen && isActiveRecording()) {
+      message = context.getString(R.string.qn_record_block)
+      return
+    }
+    operation(R.string.qn_photo_failed) {
+      val folders = context.notebookFolders()
+      if (sameOpen) {
+        val active = requireNotNull(session)
+        val state = active.state.value
+        val info = state.document.info
+        if (state.save == SaveState.CONFLICT || info.trashedAt != null ||
+          !folders.classified(info.folderId) || folders.inTrash(info.folderId)) {
+          message = context.getString(R.string.qn_failed)
+          return@operation
+        }
+        val placed = withContext(Dispatchers.IO) { stagePlacements(state.page, share.files) }
+        incomingShare = null
+        dismissCompetingModals(keepIncomingShare = true)
+        commitStagedPlacements(active, placed, share.batchDir)
+        refresh()
+      } else {
+        // H3 · Convalida la nota di destinazione PRIMA di chiudere la nota aperta o svuotare `incomingShare`.
+        val doc = loadVisible(noteId)
+        check(doc.draft == null)
+        incomingShare = null
+        var handedOff = false
+        try {
+          dismissCompetingModals(keepIncomingShare = true)
+          closeSettings()
+          if (session != null && !flushAndCloseActive()) return@operation
+          activate(doc)
+          val active = requireNotNull(session)
+          val placed = withContext(Dispatchers.IO) { stagePlacements(active.state.value.page, share.files) }
+          handedOff = true
+          commitStagedPlacements(active, placed, share.batchDir)
+          refresh()
+        } finally {
+          if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(share.batchDir) }
+        }
+      }
+    }
+  }
+
+  private suspend fun stagePlacements(page: NotePage, staged: List<File>): List<Pair<PageImage, File>> {
+    var offsetY = 240.0
+    val out = mutableListOf<Pair<PageImage, File>>()
+    for (file in staged) {
+      val center = SheetPoint(page.width / 2.0, offsetY.coerceAtMost(page.height - 120.0).coerceAtLeast(120.0))
+      val image = media.placeImage(file, page, center)
+      out += image to file
+      offsetY += image.height + 40.0
+    }
+    return out
+  }
+
+  /**
+   * H2 · Trasferisce la proprietà dei file accettati a `NotebookSession.addImage` (`onSaved` cancella il file e la
+   * cartella solo quando vuota), così un errore transitorio o `SaveState.FAILED` non lascia mai `pendingFiles` su un
+   * percorso già cancellato. Solo i file non accettati vengono rimossi subito nel `finally`.
+   */
+  private suspend fun commitStagedPlacements(
+    active: NotebookSession,
+    placed: List<Pair<PageImage, File>>,
+    batchDir: File,
+  ) {
+    val ownedBySession = hashSetOf<File>()
+    var added = 0
+    try {
+      // H2-b · Ricontrolla CONFLICT subito prima di mutare (può sopraggiungere durante la decodifica IO).
+      if (active.state.value.save == SaveState.CONFLICT) {
+        message = context.getString(R.string.qn_failed)
+        return
+      }
+      for ((image, file) in placed) {
+        if (active.state.value.save == SaveState.CONFLICT) break
+        val page = active.state.value.page
+        if (active.addImage(page.id, image, file) {
+            file.delete()
+            batchDir.delete()
+          }) {
+          ownedBySession += file
+          added++
+        }
+      }
+      if (!active.flush()) message = context.getString(R.string.qn_failed)
+      else if (added > 0 && message == null) {
+        message = context.resources.getQuantityString(R.plurals.qnav_share_added, added, added)
+      }
+    } finally {
+      withContext(NonCancellable + Dispatchers.IO) {
+        batchDir.listFiles()?.forEach { f -> if (f !in ownedBySession) deleteShareTree(f) }
+        batchDir.delete()
+      }
+    }
+  }
+
+  private suspend fun flushAndCloseActive(): Boolean {
+    val active = session ?: return true
+    if (isActiveRecording()) {
+      message = context.getString(R.string.qn_record_block)
+      return false
+    }
+    val draft = active.state.value.document.draft
+    applyAutoTitleIfNeeded(active)
+    player.stop()
+    do {
+      if (!active.flush()) {
+        message = context.getString(R.string.qn_failed)
+        return false
+      }
+      val revision = active.state.value.document.revision
+      refresh()
+    } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+    leaveEditor(active)
+    return true
+  }
+
+  private fun applyAutoTitleIfNeeded(active: NotebookSession) {
+    val state = active.state.value
+    if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return
+    val doc = state.document
+    if (openedWithoutTitle && !titleExplicitlyEdited && doc.info.title.isBlank()) {
+      val derived = AutoTitle.derive(doc)
+      if (derived.isNotEmpty() && derived != openedFirstLine) active.rename(derived)
+    }
+  }
+
   /** ⇄ · Passa a un'altra nota: questa si chiude come con Indietro, e Indietro dall'altra la riapre. */
   fun switchTo(id: String) {
     if (session?.noteId == id) return
@@ -809,6 +1226,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(R.string.qn_record_block)
       return@operation
     }
+    applyAutoTitleIfNeeded(active)
     player.stop()
     do {
       if (!active.flush()) {
@@ -862,6 +1280,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pageObserver = null
     saved.remove<String>("page")
     saved.remove<String>("note")
+    saved.remove<String>("autoTitleNote")
+    saved.remove<Boolean>("openedUntitled")
+    saved.remove<String>("openedFirstLine")
+    saved.remove<Boolean>("titleEdited")
     closing = active
     session = null
   }
@@ -1325,3 +1747,37 @@ internal class UndoOffer(val title: String, val action: () -> Unit)
 
 private const val MAX_PREVIOUS = 16
 private const val MAX_RECENT = 12
+internal const val MAX_SHARED_FILES = 20
+private const val MAX_SHARE_TARGETS = 30
+private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20
+private const val MAX_SHARE_PDF_BYTES = 512L shl 20
+private const val MAX_SHARE_TOTAL_BYTES = 512L shl 20
+private const val SHARE_DIR = "incoming-share"
+
+/** H1 · Accetta solo URI `content://` esterni: rifiuta `file://`, `android.resource://`, prefissi `userId@` vuoti e authority di questa app. */
+internal fun isAllowedShareUri(uri: Uri, ownPackageName: String): Boolean {
+  if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+  val rawAuthority = uri.authority ?: return false
+  val host = rawAuthority.substringAfterLast('@')
+  if (host.isBlank()) return false
+  if (ownPackageName.isNotBlank() && (host == ownPackageName || host.startsWith("$ownPackageName."))) {
+    return false
+  }
+  return true
+}
+
+private fun isPdfFile(file: File): Boolean {
+  if (!file.isFile || file.length() < 5) return false
+  val head = ByteArray(5)
+  file.inputStream().use { if (it.read(head) < 5) return false }
+  return head[0] == '%'.code.toByte() && head[1] == 'P'.code.toByte() && head[2] == 'D'.code.toByte() &&
+    head[3] == 'F'.code.toByte() && head[4] == '-'.code.toByte()
+}
+
+private fun deleteShareTree(file: File) {
+  if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return
+  if (!Files.isSymbolicLink(file.toPath())) {
+    file.listFiles()?.forEach(::deleteShareTree)
+  }
+  file.delete()
+}

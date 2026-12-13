@@ -8,8 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
+import java.text.Normalizer
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -31,7 +33,7 @@ internal sealed interface LibraryAction {
  * D55 · Dove sta la biblioteca. [Folder] è l'ultima cartella (D19), da cui l'app riparte; le altre sono le viste del
  * cassetto, fra tutte le cartelle. [Recordings] tiene le registrazioni senza appunti (D51).
  */
-internal enum class LibraryView { Folder, All, Favorites, Recordings, Trash }
+internal enum class LibraryView { Folder, All, Favorites, Recordings, Trash, Tag }
 
 /** Only paths connected to the known root can be presented as ordinary folders.
  * The stored tree is left intact for a later sync of the parent. */
@@ -68,6 +70,7 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
     matches: Set<String> = emptySet(),
     recordings: Set<String> = emptySet(),
     type: DocumentType = DocumentTypes.Documents,
+    activeTag: String? = null,
   ): List<NoteInfo> {
     val available = library.forDisplay()
     fun permitted(note: NoteInfo) = note.folderId == NoteInfo.ROOT || note.folderId in available.folders
@@ -84,10 +87,38 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
       LibraryView.All -> readable.filter { it.id !in recordings }
       LibraryView.Favorites -> readable.filter { it.pinned }
       LibraryView.Recordings -> readable.filter { it.id in recordings }
+      LibraryView.Tag -> {
+        val wanted = activeTag?.let(::canonicalTagKey).orEmpty()
+        if (wanted.isEmpty()) emptyList()
+        else readable.filter { note -> note.tags.any { canonicalTagKey(it) == wanted } }
+      }
       LibraryView.Trash -> all.filter {
         it.trashedAt != null && type.accepts(it) && (it.folderId == NoteInfo.ROOT || library.classified(it.folderId))
       }
     }
+  }
+
+  /** N4b · Tutti i tag delle note visibili (mai cestino né cartelle non classificate), per frequenza poi nome. */
+  fun tags(library: LibraryPreferences, type: DocumentType = DocumentTypes.Documents): List<Pair<String, Int>> {
+    val available = library.forDisplay()
+    val labels = linkedMapOf<String, String>()
+    val totals = linkedMapOf<String, Int>()
+    for (note in active) {
+      if (note.folderId != NoteInfo.ROOT && note.folderId !in available.folders) continue
+      if (!type.accepts(note)) continue
+      val seenInNote = hashSetOf<String>()
+      for (raw in note.tags) {
+        val clean = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC)
+        if (clean.isEmpty()) continue
+        val key = clean.lowercase(Locale.ROOT)
+        if (!seenInNote.add(key)) continue
+        labels.putIfAbsent(key, clean)
+        totals[key] = (totals[key] ?: 0) + 1
+      }
+    }
+    return totals.entries
+      .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+      .map { labels.getValue(it.key) to it.value }
   }
 
   /** Le cartelle eliminate da mostrare nel cestino, con quante note sono andate via con loro. */
@@ -110,9 +141,15 @@ internal fun librarySections(
   opened: Map<String, Long>,
   zone: ZoneId,
   filtered: Boolean,
+  sort: NoteSort = NoteSort.CREATED,
+  locale: Locale = Locale.getDefault(),
 ): List<Pair<YearMonth?, List<NoteInfo>>> = when {
   filtered -> listOf(null to notes)
-  view == LibraryView.Folder -> libraryMonths(notes, zone).toList()
+  view == LibraryView.Folder -> when (sort) {
+    NoteSort.CREATED -> libraryMonths(notes, zone).toList()
+    NoteSort.MODIFIED -> libraryModifiedMonths(notes, zone).toList()
+    NoteSort.TITLE -> listOf(null to LibraryOrder.byTitle(notes, locale))
+  }
   view == LibraryView.Trash -> listOf(null to notes.sortedByDescending { it.trashedAt })
   else -> listOf(null to LibraryOrder.byLastOpened(notes, opened))
 }
@@ -124,9 +161,18 @@ internal fun libraryMonths(notes: List<NoteInfo>, zone: ZoneId): Map<YearMonth, 
     YearMonth.from(Instant.ofEpochMilli(it.createdAt).atZone(zone))
   }
 
+internal fun libraryModifiedMonths(notes: List<NoteInfo>, zone: ZoneId): Map<YearMonth, List<NoteInfo>> =
+  LibraryOrder.byModified(notes).groupBy {
+    YearMonth.from(Instant.ofEpochMilli(it.updatedAt).atZone(zone))
+  }
+
 internal fun libraryMonthTitle(month: YearMonth, current: YearMonth, locale: Locale, thisMonth: String): String =
   if (month == current) thisMonth
   else month.format(DateTimeFormatter.ofPattern("LLLL uuuu", locale)).replaceFirstChar { it.titlecase(locale) }
+
+/** H4 · Chiave canonica NFC + `Locale.ROOT` condivisa da raggruppamento, filtro e chiavi `LazyColumn`. */
+internal fun canonicalTagKey(raw: String): String =
+  Normalizer.normalize(raw.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
 
 internal data class LibrarySearch(
   val matches: Set<String> = emptySet(),

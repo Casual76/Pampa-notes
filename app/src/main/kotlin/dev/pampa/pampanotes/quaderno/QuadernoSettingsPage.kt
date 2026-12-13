@@ -1,39 +1,164 @@
 package dev.pampa.pampanotes.quaderno
 
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import dev.antigravity.fluidengine.ui.fluid.FluidScreen
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.quaderno.editor.spacingLabel
+import dev.pampa.pampanotes.quaderno.playback.ListeningLead
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
+import dev.pampa.pampanotes.quaderno.tools.penStyles
+
+private enum class SettingsPicker { Pen, Paper, Theme, Lead }
+
+private val LEAD_CHOICES = listOf(0, 1, 2, 3, 5, 10)
 
 /**
- * D55 · Le Impostazioni dal piede del cassetto. Oggi tengono solo quello che esiste: la regola del cestino (D52), le
- * anteprime (la pillola dei tipi di documento) e la versione. Penna, carta e tasto laterale di serie restano nei
- * pannelli degli strumenti finché N4 non le porta qui.
+ * N4 / D55 · Le Impostazioni dal piede del cassetto e della barra laterale: scrittura (penna di serie, dito,
+ * tasto laterale/gomma, guida), carta di serie per tutte le cartelle senza scelta propria (M8) e tema, anticipo
+ * di riascolto (D35), biblioteca (regola cestino D52, azzeramento recenti e posizioni), anteprima pillola e versione.
  */
 @Composable
 internal fun QuadernoSettingsPage(
   previewTypes: Boolean,
   onPreviewTypes: (Boolean) -> Unit,
   onClose: () -> Unit,
+  theme: ThemeChoice = ThemeChoice.SYSTEM,
+  onTheme: (ThemeChoice) -> Unit = {},
+  defaultDrawWithFinger: Boolean = false,
+  onDefaultDrawWithFinger: (Boolean) -> Unit = {},
+  defaultPaper: Paper = Paper.PLAIN,
+  onDefaultPaper: (Paper) -> Unit = {},
+  defaultSpacing: Int = PaperSpacing.DEFAULT,
+  onDefaultSpacing: (Int) -> Unit = {},
+  onClearRecentsAndPositions: () -> Unit = {},
 ) {
+  val context = LocalContext.current
+  val toolPrefs = remember(context) { ToolPreferences(context) }
+  val leadPrefs = remember(context) { ListeningLead(context) }
+  var tools by remember(toolPrefs) { mutableStateOf(toolPrefs.load(defaultDrawWithFinger)) }
+  var leadSeconds by remember(leadPrefs) { mutableIntStateOf(leadPrefs.seconds) }
+  // M8 · Ricarica preferenze al rientro così le modifiche fatte nell'editor restano sempre sincronizzate.
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    tools = toolPrefs.load(defaultDrawWithFinger)
+    leadSeconds = leadPrefs.seconds
+  }
+  var picker by rememberSaveable { mutableStateOf<SettingsPicker?>(null) }
+  var confirmClear by rememberSaveable { mutableStateOf(false) }
+
+  fun updateTools(edit: (NotebookTools) -> NotebookTools) {
+    val updated = edit(tools)
+    tools = updated
+    toolPrefs.save(updated)
+  }
+
+  val writingSection = stringResource(R.string.qnav_settings_writing)
+  val penTitle = stringResource(R.string.qnav_settings_pen)
+  val penSubtitle = stringResource(penStyles[tools.pen.brush] ?: R.string.qtools_pressure)
+  val fingerTitle = stringResource(R.string.qnav_settings_finger)
+  val fingerDetail = stringResource(R.string.qnav_settings_finger_detail)
+  val sideButtonTitle = stringResource(R.string.qnav_settings_side_button)
+  val sideButtonDetail = stringResource(R.string.qnav_settings_side_button_detail)
+  val eraserHlTitle = stringResource(R.string.qnav_settings_eraser_hl)
+  val eraserHlDetail = stringResource(R.string.qnav_settings_eraser_hl_detail)
+  val guideTitle = stringResource(R.string.qnav_settings_guide)
+  val guideDetail = stringResource(R.string.qnav_settings_guide_detail)
+
+  val paperAppearanceSection = stringResource(R.string.qnav_settings_paper_appearance)
+  val paperTitle = stringResource(R.string.qnav_settings_paper)
+  val paperLabel = stringResource(paperLabelRes(defaultPaper))
+  val paperSubtitle = if (defaultPaper == Paper.PLAIN) paperLabel
+  else "$paperLabel · ${stringResource(spacingLabel(defaultSpacing))}"
+  val themeTitle = stringResource(R.string.qnav_settings_theme)
+  val themeSubtitle = stringResource(themeLabelRes(theme))
+
+  val playbackSection = stringResource(R.string.qnav_settings_playback)
+  val leadTitle = stringResource(R.string.qnav_settings_lead)
+  val leadSubtitle = if (leadSeconds == 0) stringResource(R.string.qnav_settings_lead_zero)
+  else pluralStringResource(R.plurals.qnav_settings_lead_seconds, leadSeconds, leadSeconds)
+
+  val librarySection = stringResource(R.string.qnav_settings_library)
   val trash = stringResource(R.string.qnav_settings_trash)
   val trashRule = stringResource(R.string.qnav_settings_trash_detail)
+  val clearRecents = stringResource(R.string.qnav_settings_clear_recents)
+  val clearRecentsDetail = stringResource(R.string.qnav_settings_clear_recents_detail)
+
+  val preview = stringResource(R.string.qnav_settings_preview)
   val types = stringResource(R.string.qnav_settings_types)
   val typesDetail = stringResource(R.string.qnav_settings_types_detail)
-  val version = stringResource(R.string.qnav_settings_version)
-  val library = stringResource(R.string.qnav_settings_library)
-  val preview = stringResource(R.string.qnav_settings_preview)
   val about = stringResource(R.string.qnav_settings_about)
+  val version = stringResource(R.string.qnav_settings_version)
+
   FluidScreen(title = stringResource(R.string.qnav_settings), onBack = onClose) {
-    item("library-title") { FluidSectionHeader(library) }
+    item("writing-title") { FluidSectionHeader(writingSection) }
+    item("writing") {
+      FluidListGroup {
+        FluidListRow(title = penTitle, subtitle = penSubtitle, onClick = { picker = SettingsPicker.Pen })
+        FluidListDivider()
+        FluidToggleRow(
+          title = fingerTitle,
+          subtitle = fingerDetail,
+          checked = defaultDrawWithFinger,
+          onCheckedChange = onDefaultDrawWithFinger,
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = sideButtonTitle,
+          subtitle = sideButtonDetail,
+          checked = tools.wholeStroke,
+          onCheckedChange = { whole -> updateTools { it.copy(wholeStroke = whole) } },
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = eraserHlTitle,
+          subtitle = eraserHlDetail,
+          checked = tools.eraseHighlighterOnly,
+          onCheckedChange = { only -> updateTools { it.copy(eraseHighlighterOnly = only) } },
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = guideTitle,
+          subtitle = guideDetail,
+          checked = tools.writingGuide,
+          onCheckedChange = { guide -> updateTools { it.copy(writingGuide = guide) } },
+        )
+      }
+    }
+    item("paper-appearance-title") { FluidSectionHeader(paperAppearanceSection) }
+    item("paper-appearance") {
+      FluidListGroup {
+        FluidListRow(title = paperTitle, subtitle = paperSubtitle, onClick = { picker = SettingsPicker.Paper })
+        FluidListDivider()
+        FluidListRow(title = themeTitle, subtitle = themeSubtitle, onClick = { picker = SettingsPicker.Theme })
+      }
+    }
+    item("playback-title") { FluidSectionHeader(playbackSection) }
+    item("playback") {
+      FluidListGroup {
+        FluidListRow(title = leadTitle, subtitle = leadSubtitle, onClick = { picker = SettingsPicker.Lead })
+      }
+    }
+    item("library-title") { FluidSectionHeader(librarySection) }
     item("library") {
       FluidListGroup {
         FluidListRow(title = trash, subtitle = trashRule, disclosure = false)
+        FluidListDivider()
+        FluidListRow(title = clearRecents, subtitle = clearRecentsDetail, onClick = { confirmClear = true })
       }
     }
     item("preview-title") { FluidSectionHeader(preview) }
@@ -49,4 +174,170 @@ internal fun QuadernoSettingsPage(
       }
     }
   }
+
+  FluidGlassSheet(
+    visible = picker == SettingsPicker.Pen,
+    onDismissRequest = { picker = null },
+    paneTitle = penTitle,
+  ) {
+    FluidSheetScaffold(title = penTitle) {
+      FluidListGroup {
+        val entries = penStyles.entries.toList()
+        entries.forEachIndexed { index, (brush, labelRes) ->
+          if (index > 0) FluidListDivider()
+          val chosen = tools.pen.brush == brush
+          FluidListRow(
+            title = stringResource(labelRes),
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              if (picker == SettingsPicker.Pen) {
+                updateTools { it.copy(pen = it.pen.copy(brush = brush)) }
+                picker = null
+              }
+            },
+          )
+        }
+      }
+    }
+  }
+
+  FluidGlassSheet(
+    visible = picker == SettingsPicker.Paper,
+    onDismissRequest = { picker = null },
+    paneTitle = paperTitle,
+  ) {
+    // D65 · Resta aperto dopo la scelta della carta così carta e passo delle righe si scelgono insieme.
+    FluidSheetScaffold(
+      title = paperTitle,
+      actions = {
+        FluidButton(text = stringResource(R.string.qpage_done), fillWidth = true, onClick = { picker = null })
+      },
+    ) {
+      FluidListGroup {
+        Paper.entries.forEachIndexed { index, paper ->
+          if (index > 0) FluidListDivider()
+          val chosen = defaultPaper == paper
+          FluidListRow(
+            title = stringResource(paperLabelRes(paper)),
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = { if (picker == SettingsPicker.Paper) onDefaultPaper(paper) },
+          )
+        }
+      }
+      if (defaultPaper != Paper.PLAIN) {
+        FluidSectionHeader(stringResource(R.string.qpage_spacing))
+        FluidListGroup {
+          PaperSpacing.STEPS.forEachIndexed { index, step ->
+            if (index > 0) FluidListDivider()
+            val chosen = defaultSpacing == step
+            FluidListRow(
+              title = stringResource(spacingLabel(step)),
+              subtitle = "",
+              selected = chosen,
+              disclosure = false,
+              badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+              onClick = { if (picker == SettingsPicker.Paper) onDefaultSpacing(step) },
+            )
+          }
+        }
+      }
+    }
+  }
+
+  FluidGlassSheet(
+    visible = picker == SettingsPicker.Theme,
+    onDismissRequest = { picker = null },
+    paneTitle = themeTitle,
+  ) {
+    FluidSheetScaffold(title = themeTitle) {
+      FluidListGroup {
+        ThemeChoice.entries.forEachIndexed { index, choice ->
+          if (index > 0) FluidListDivider()
+          val chosen = theme == choice
+          FluidListRow(
+            title = stringResource(themeLabelRes(choice)),
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              if (picker == SettingsPicker.Theme) {
+                onTheme(choice)
+                picker = null
+              }
+            },
+          )
+        }
+      }
+    }
+  }
+
+  FluidGlassSheet(
+    visible = picker == SettingsPicker.Lead,
+    onDismissRequest = { picker = null },
+    paneTitle = leadTitle,
+  ) {
+    FluidSheetScaffold(title = leadTitle) {
+      FluidListGroup {
+        LEAD_CHOICES.forEachIndexed { index, seconds ->
+          if (index > 0) FluidListDivider()
+          val chosen = leadSeconds == seconds
+          val label = if (seconds == 0) stringResource(R.string.qnav_settings_lead_zero)
+          else pluralStringResource(R.plurals.qnav_settings_lead_seconds, seconds, seconds)
+          FluidListRow(
+            title = label,
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              if (picker == SettingsPicker.Lead) {
+                leadSeconds = seconds
+                leadPrefs.seconds = seconds
+                picker = null
+              }
+            },
+          )
+        }
+      }
+    }
+  }
+
+  if (confirmClear) {
+    FluidAlert(
+      onDismissRequest = { confirmClear = false },
+      title = stringResource(R.string.qnav_settings_clear_recents_title),
+      message = clearRecentsDetail,
+      actions = listOf(
+        FluidAlertAction(
+          clearRecents,
+          {
+            confirmClear = false
+            onClearRecentsAndPositions()
+          },
+          emphasis = FluidAlertAction.Emphasis.Destructive,
+        ),
+        FluidAlertAction(stringResource(R.string.qn_cancel), { confirmClear = false }),
+      ),
+    )
+  }
+}
+
+private fun paperLabelRes(paper: Paper): Int = when (paper) {
+  Paper.PLAIN -> R.string.qlibrary_plain
+  Paper.RULED -> R.string.qlibrary_ruled
+  Paper.GRID -> R.string.qlibrary_grid
+  Paper.DOTS -> R.string.qlibrary_dots
+}
+
+private fun themeLabelRes(theme: ThemeChoice): Int = when (theme) {
+  ThemeChoice.SYSTEM -> R.string.qnav_theme_system
+  ThemeChoice.LIGHT -> R.string.qnav_theme_light
+  ThemeChoice.DARK -> R.string.qnav_theme_dark
 }

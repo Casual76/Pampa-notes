@@ -82,6 +82,10 @@ internal fun NotebookEditor(
   onSwitch: (() -> Unit)? = null,
   /** N2a · Il passo delle righe della pagina aperta. */
   onSpacing: (Int) -> Unit = {},
+  /** N4b · Tema di partenza del foglio scelto dalle Impostazioni (null = segue il tema di sistema; resta reversibile D09). */
+  initialDark: Boolean? = null,
+  /** N4b · Disegno col dito di serie dalle Impostazioni (D22: falso di serie). */
+  defaultDrawWithFinger: Boolean = false,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -119,15 +123,27 @@ internal fun NotebookEditor(
   val wide = windowWidth >= 600.dp
   val gutter = if (wide) minOf(56.dp, windowWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
-  var dark by rememberSaveable { mutableStateOf(systemDark) }
+  var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
   val context = LocalContext.current
   val resources = LocalResources.current
   val paster = remember(context) { InkPaster(context.cacheDir) }
   val listeningLead = remember(context) { ListeningLead(context) }
   val settings = remember(context) { ToolPreferences(context) }
-  var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(settings.load()) }
+  val initialTools = remember(info.id, defaultDrawWithFinger) { settings.load(defaultDrawWithFinger) }
+  var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(initialTools) }
+  var lastSavedTools by remember(info.id) { mutableStateOf(initialTools) }
+  // M8-a · Salva solo quando cambia davvero rispetto all'ultimo salvataggio: l'uscita animata non sovrascrive mai le Impostazioni.
+  LaunchedEffect(info.id, tools) {
+    if (tools != lastSavedTools) {
+      settings.save(tools)
+      lastSavedTools = tools
+    }
+  }
   val latestTools by rememberUpdatedState(tools)
-  DisposableEffect(settings) { onDispose { settings.save(latestTools) } }
+  val latestSavedTools by rememberUpdatedState(lastSavedTools)
+  DisposableEffect(settings) {
+    onDispose { if (latestTools != latestSavedTools) settings.save(latestTools) }
+  }
   val lastView = remember(info.id, page.id) { reading.view(info.id, page.id) }
   val savedSelection = key(info.id, page.id) { rememberSaveable { intArrayOf(-1, -1) } }
   var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
@@ -367,7 +383,10 @@ internal fun NotebookEditor(
     canvas?.editor?.finishEditing()
     reading.save(info.id, session.state.value.page.id)
     player.pause()
-    settings.save(latestTools)
+    if (latestTools != latestSavedTools) {
+      settings.save(latestTools)
+      lastSavedTools = latestTools
+    }
   }
 
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)

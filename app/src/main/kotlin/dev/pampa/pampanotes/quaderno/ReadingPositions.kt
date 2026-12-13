@@ -59,6 +59,12 @@ internal class ReadingPositions(
     preferences.edit { putString(KEY, entries.toString()) }
   }
 
+  /** N4b · Dimentica tutte le posizioni di lettura salvate su questo dispositivo. */
+  fun clear() {
+    positions.clear()
+    preferences.edit { remove(KEY) }
+  }
+
   private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= SheetTransform.MIN_ZOOM) &&
     this[1] in -10_000_000.0..10_000_000.0 && this[2] in -10_000_000.0..10_000_000.0
 

@@ -79,4 +79,62 @@
   <string name="qnav_purge_final">Non si può annullare.</string>
   <string name="qnav_unreadable_folder">Alcune note non si leggono adesso: la cartella resta dov’è finché non tornano leggibili.</string>
   <string name="qnav_unreadable_trash">Alcune note non si leggono adesso: le cartelle eliminate restano nel cestino finché non tornano leggibili.</string>
+  <!-- N4b · Scorciatoia e condivisione in ingresso -->
+  <string name="qnav_shortcut_new_note">Nuova nota</string>
+  <string name="qnav_shortcut_new_note_long">Crea una nuova nota</string>
+  <string name="qnav_share_title">Aggiungi a una nota</string>
+  <string name="qnav_share_new_note">Nuova nota</string>
+  <string name="qnav_share_new_note_detail">Crea una nota nella cartella corrente</string>
+  <string name="qnav_share_current_note">Nota aperta</string>
+  <string name="qnav_share_other_notes">Altre note</string>
+  <string name="qnav_share_unsupported">Questo file non si può aggiungere a una nota.</string>
+  <plurals name="qnav_share_added">
+    <item quantity="one">%1$d foto aggiunta alla nota.</item>
+    <item quantity="many">%1$d foto aggiunte alla nota.</item>
+    <item quantity="other">%1$d foto aggiunte alla nota.</item>
+  </plurals>
+  <!-- N4b · Schede selettore ⇄ -->
+  <string name="qnav_switch_recent">Recenti</string>
+  <string name="qnav_switch_folder">In questa cartella</string>
+  <string name="qnav_switch_folder_empty">Nessun’altra nota in questa cartella.</string>
+  <!-- N4b · Tag, albero ripiegabile, ordinamento e vista -->
+  <string name="qnav_tags">Tag</string>
+  <string name="qnav_tag_empty">Nessuna nota con questo tag.</string>
+  <string name="qnav_folder_expand">Mostra sottocartelle di %1$s</string>
+  <string name="qnav_folder_collapse">Nascondi sottocartelle di %1$s</string>
+  <string name="qnav_sort">Ordina per</string>
+  <string name="qnav_sort_created">Data di creazione</string>
+  <string name="qnav_sort_modified">Ultima modifica</string>
+  <string name="qnav_sort_title">Titolo</string>
+  <string name="qnav_view_list">Vista elenco</string>
+  <string name="qnav_view_grid">Vista griglia</string>
+  <!-- N4b · Impostazioni complete -->
+  <string name="qnav_settings_writing">Scrittura</string>
+  <string name="qnav_settings_pen">Penna di serie</string>
+  <string name="qnav_settings_finger">Disegna col dito di serie</string>
+  <string name="qnav_settings_finger_detail">Spento: un dito scorre la pagina e la penna scrive. Utile su un telefono senza stilo.</string>
+  <string name="qnav_settings_side_button">Tasto laterale: cancella intero tratto</string>
+  <string name="qnav_settings_side_button_detail">Tenendo premuto il tasto della penna sulla pagina cancella il tratto intero invece di una parte.</string>
+  <string name="qnav_settings_eraser_hl">Gomma: solo evidenziatore</string>
+  <string name="qnav_settings_eraser_hl_detail">La gomma toglie solo le evidenziazioni e lascia intatta la grafia.</string>
+  <string name="qnav_settings_guide">Guida sotto la grafia</string>
+  <string name="qnav_settings_guide_detail">Mostra una riga sottile sotto la penna mentre scrivi a mano.</string>
+  <string name="qnav_settings_paper_appearance">Carta e aspetto</string>
+  <string name="qnav_settings_paper">Carta di serie</string>
+  <string name="qnav_settings_theme">Tema</string>
+  <string name="qnav_theme_system">Sistema</string>
+  <string name="qnav_theme_light">Chiaro</string>
+  <string name="qnav_theme_dark">Scuro</string>
+  <string name="qnav_settings_playback">Riascolto</string>
+  <string name="qnav_settings_lead">Anticipo al tocco</string>
+  <string name="qnav_settings_lead_zero">Nessun anticipo</string>
+  <plurals name="qnav_settings_lead_seconds">
+    <item quantity="one">%1$d secondo prima</item>
+    <item quantity="many">%1$d secondi prima</item>
+    <item quantity="other">%1$d secondi prima</item>
+  </plurals>
+  <string name="qnav_settings_clear_recents">Azzera recenti e posizioni</string>
+  <string name="qnav_settings_clear_recents_detail">Dimentica l’ordine di apertura e la pagina in cui avevi lasciato ogni nota.</string>
+  <string name="qnav_settings_clear_recents_title">Azzerare recenti e posizioni?</string>
+  <string name="qnav_settings_clear_recents_done">Recenti e posizioni azzerati.</string>
 </resources>

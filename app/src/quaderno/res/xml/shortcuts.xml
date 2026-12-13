@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:shortcutId="quaderno_new_note"
+    android:enabled="true"
+    android:icon="@drawable/ic_shortcut_new_note"
+    android:shortcutShortLabel="@string/qnav_shortcut_new_note"
+    android:shortcutLongLabel="@string/qnav_shortcut_new_note_long">
+    <intent
+      android:action="dev.pampa.pampanotes.quaderno.action.NEW_NOTE"
+      android:targetPackage="dev.pampa.pampanotes.quaderno"
+      android:targetClass="dev.pampa.pampanotes.quaderno.QuadernoActivity" />
+  </shortcut>
+</shortcuts>
