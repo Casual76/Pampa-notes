@@ -161,6 +161,7 @@ private fun areaNames(areas: Set<SamsungArea>): String {
       SamsungArea.IMAGES -> R.string.qn_samsung_images
       SamsungArea.PDF -> R.string.qn_pdf_label
       SamsungArea.AUDIO -> R.string.qn_voice
+      SamsungArea.PAGES -> R.string.qn_samsung_page_order
       SamsungArea.UNRESOLVED -> R.string.qn_samsung_unresolved
     })
   }.joinToString(", ")

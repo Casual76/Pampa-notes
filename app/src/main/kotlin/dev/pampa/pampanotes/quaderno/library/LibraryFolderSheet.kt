@@ -165,7 +165,13 @@ internal fun LibraryFolderSheet(
         }
       }
       LibrarySheet.Paper -> {
-        FluidSheetScaffold(title = title) {
+        // D65 · Resta aperto dopo ogni scelta: carta e passo delle righe insieme, poi «Fine».
+        FluidSheetScaffold(
+          title = title,
+          actions = {
+            FluidButton(text = stringResource(R.string.qpage_done), fillWidth = true, onClick = onDismiss)
+          },
+        ) {
           PaperChoices(library, current, sheet == mode, onPaper)
           if (library.paper(current) != Paper.PLAIN) {
             FluidSectionHeader(stringResource(R.string.qpage_spacing))

@@ -644,7 +644,9 @@ class QuadernoFlowTest {
       session.state.value.document.pages.size == 2
     }
     await()
-    rule.runOnIdle { session.showPage(1) }
+    // D64 · Duplicare dalla griglia apre la copia: il foglio delle pagine si chiude sulla copia.
+    rule.onNodeWithContentDescription(application.getString(R.string.qpage_duplicate)).assertDoesNotExist()
+    assertEquals(1, session.state.value.index)
     val duplicate = session.state.value.page
     assertNotEquals(original.id, duplicate.id)
     assertEquals("Velocità", duplicate.text.value)

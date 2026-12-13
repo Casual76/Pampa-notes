@@ -108,8 +108,10 @@ class PageTransferPanelTest {
       .forEach { action(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
     action(R.string.qpage_duplicate).enter()
     rule.waitUntil(5_000) { session.state.value.document.pages.size == 4 }
-    assertEquals(source.id, session.state.value.page.id)
-    assertTrue(visible)
+    // D64 · La copia si apre: subito dopo l'originale, e il foglio delle pagine si chiude.
+    assertEquals(2, session.state.value.index)
+    assertNotEquals(source.id, session.state.value.page.id)
+    rule.runOnIdle { assertFalse(visible) }
   }
 
   @Test fun optionalCommandsStayHiddenWhenNoHandlerIsAvailable() {

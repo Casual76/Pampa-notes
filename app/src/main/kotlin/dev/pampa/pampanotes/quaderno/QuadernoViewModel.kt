@@ -524,8 +524,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val folders = context.notebookFolders()
       folders.requireFolder(folder)
       // N2a · Il passo delle righe ricordato per la cartella, come la carta.
+      // Un formato orizzontale misura le righe dal lato corto, come la sua verticale.
       val first = (if (size == null) NotePage(paper = paper) else NotePage(width = size.width, height = size.height,
-        paper = paper)).withPaperSpacing(folders.spacing(folder))
+        paper = paper).withShortSideRuling()).withPaperSpacing(folders.spacing(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
     }

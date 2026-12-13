@@ -14,12 +14,20 @@ import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.output.PrintText
+import dev.pampa.pampanotes.quaderno.media.PdfPages
+import java.io.Closeable
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -45,6 +53,9 @@ internal class PageThumbnails(
 
   fun cached(page: NotePage): Bitmap? = cache.get(page.id)?.takeIf { it.page === page }?.bitmap
 
+  /** Chiuso il foglio: i riquadri ancora a schermo tengono la loro immagine, la cache si svuota. */
+  fun clear() = cache.evictAll()
+
   suspend fun load(page: NotePage, edge: Int): Bitmap {
     cached(page)?.let { return it }
     return slots.withPermit {
@@ -60,27 +71,89 @@ internal class PageThumbnails(
 }
 
 /**
+ * Recensione N2a · Da dove le miniature di una griglia leggono gli allegati. Un PDF si copia e si verifica **una volta**
+ * per griglia (una sessione [PdfPages] per allegato, al più [MAX_PDFS] aperte), non una per miniatura: con sessanta
+ * pagine erano sessanta copie del file intero, una dopo l'altra sotto il lucchetto comune dei media. Le sessioni si
+ * chiudono con [release] quando il foglio si chiude e con [close] quando la griglia se ne va.
+ */
+internal class ThumbnailSources(private val noteId: String, private val media: NotebookMedia) : Closeable {
+  private val gate = Mutex()
+  private val sessions = LinkedHashMap<Asset, PdfPages>()
+  @Volatile private var paused = false
+  @Volatile private var closed = false
+
+  suspend fun pdf(asset: Asset, index: Int, edge: Int): Bitmap = gate.withLock {
+    if (closed || paused) throw CancellationException("Griglia chiusa")
+    val pages = sessions.remove(asset) ?: media.pdfPages()
+    sessions[asset] = pages
+    while (sessions.size > MAX_PDFS) sessions.remove(sessions.keys.first())?.close()
+    try {
+      // Un riquadro uscito dallo schermo finisce la sua pagina: interromperla butterebbe la copia del PDF.
+      withContext(NonCancellable) { pages.render(noteId, asset, index, edge) {} }
+    } finally {
+      if (closed || paused) closeAll()
+    }
+  }
+
+  suspend fun image(asset: Asset, edge: Int): Bitmap = media.bitmap(noteId, asset, edge)
+
+  /** Riapre la lettura quando il foglio torna visibile. */
+  fun resume() {
+    paused = false
+  }
+
+  /** Chiude le copie aperte; la prossima miniatura ne apre una nuova. */
+  suspend fun release() = gate.withLock { closeAll() }
+
+  /** Chiude le copie e impedisce che le miniature ancora in uscita durante l'animazione del foglio ne riaprano una. */
+  suspend fun pause() {
+    paused = true
+    gate.withLock { if (paused || closed) closeAll() }
+  }
+
+  override fun close() {
+    closed = true
+    // Se una pagina è a metà, la chiude chi la sta leggendo.
+    if (gate.tryLock()) try { closeAll() } finally { gate.unlock() }
+  }
+
+  /** Chiudere una copia temporanea che non si chiude non deve far cadere il foglio: la cache la ripulisce dopo. */
+  private fun closeAll() {
+    val open = sessions.values.toList()
+    sessions.clear()
+    for (pages in open) runCatching { pages.close() }
+  }
+
+  private companion object {
+    const val MAX_PDFS = 2
+  }
+}
+
+/**
  * Disegna una pagina come la sessione la tiene in memoria: carta, sfondo PDF, foto, inchiostro, testo e nastri coperti,
  * con lo stesso renderer della carta e dell'inchiostro del foglio. In chiaro, come la stampa.
+ *
+ * Recensione N2a · Tutte le foto, ognuna alla misura in cui si vede nella miniatura (il doppio, per la nitidezza) e
+ * tutte insieme entro [IMAGE_BYTES]: se non bastano si rimpiccioliscono tutte, nessuna diventa il riquadro grigio di un
+ * allegato mancante.
  */
 internal suspend fun renderPageThumbnail(
   context: Context,
-  noteId: String,
   page: NotePage,
   missingMedia: Set<String>,
-  media: NotebookMedia,
+  sources: ThumbnailSources,
   edge: Int,
 ): Bitmap = withContext(Dispatchers.Default) {
   val task = currentCoroutineContext()
   val scale = edge / page.width
   val height = (page.height * scale).roundToInt().coerceIn(1, edge * 4)
   val bitmaps = mutableMapOf<Pair<String, Int?>, Bitmap>()
-  suspend fun load(asset: Asset, index: Int?) {
+  suspend fun load(asset: Asset, index: Int?, read: suspend () -> Bitmap) {
     task.ensureActive()
     val key = asset.sha256 to index
     if (key in bitmaps || asset.sha256 in missingMedia) return
     try {
-      bitmaps[key] = media.bitmap(noteId, asset, edge * 2, index)
+      bitmaps[key] = read()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -88,8 +161,19 @@ internal suspend fun renderPageThumbnail(
     }
   }
   try {
-    page.pdf?.let { load(it.asset, it.index) }
-    for (image in page.images.take(MAX_IMAGES)) load(image.asset, null)
+    page.pdf?.let { pdf -> load(pdf.asset, pdf.index) { sources.pdf(pdf.asset, pdf.index, edge * 2) } }
+    val wanted = LinkedHashMap<Asset, Int>()
+    for (image in page.images) {
+      if (image.asset.sha256 in missingMedia) continue
+      val shown = ceil(max(image.width, image.height) * scale * 2).toInt().coerceIn(MIN_IMAGE_EDGE, edge * 2)
+      wanted[image.asset] = max(wanted[image.asset] ?: 0, shown)
+    }
+    val total = wanted.values.sumOf { it.toLong() * it * 4 }
+    val shrink = if (total <= IMAGE_BYTES) 1.0 else sqrt(IMAGE_BYTES.toDouble() / total)
+    for ((asset, want) in wanted) {
+      val target = (want * shrink).toInt().coerceAtLeast(MIN_IMAGE_EDGE)
+      load(asset, null) { sources.image(asset, target) }
+    }
     task.ensureActive()
     val result = createBitmap(edge, height, Bitmap.Config.ARGB_8888)
     try {
@@ -114,4 +198,6 @@ internal suspend fun renderPageThumbnail(
   }
 }
 
-private const val MAX_IMAGES = 9
+/** Tutte le foto di una miniatura insieme: una manciata di miniature intere. */
+private const val IMAGE_BYTES = 8L * 1024 * 1024
+private const val MIN_IMAGE_EDGE = 16

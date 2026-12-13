@@ -668,10 +668,8 @@ private fun LibraryBrowser(
     library = library,
     names = names,
     onDismiss = { sheet = null },
-    onPaper = { paper ->
-      sheet = null
-      storage.update { it.withPaper(current, paper) }
-    },
+    // D65 · Il foglio della carta resta aperto: carta e passo delle righe si scelgono insieme, e lo chiude chi sceglie.
+    onPaper = { paper -> storage.update { it.withPaper(current, paper) } },
     onFolder = { folder ->
       val id = when (sheet) {
         LibrarySheet.Create -> newId()
@@ -684,10 +682,7 @@ private fun LibraryBrowser(
       storage.update { it.put(id, folder).visit(id) }
     },
     selectedFolders = chosen.mapTo(mutableSetOf()) { it.folderId },
-    onSpacing = { spacing ->
-      sheet = null
-      storage.update { it.withSpacing(current, spacing) }
-    },
+    onSpacing = { spacing -> storage.update { it.withSpacing(current, spacing) } },
     onMoveNotes = { destination ->
       if (sheet == LibrarySheet.MoveNotes) {
         sheet = null

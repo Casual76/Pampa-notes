@@ -24,12 +24,17 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * N2a · La panoramica delle pagine: una griglia di miniature. Un tocco porta alla pagina; tenendo premuto e
  * trascinando la si sposta (un passo di Annulla); tenendo premuto senza trascinare si scelgono più pagine da eliminare,
- * duplicare o spostare in un punto. Con TalkBack ogni pagina ha «Sposta prima», «Sposta dopo» e «Vai alla pagina».
+ * duplicare (si apre la prima copia, D64) o spostare in un punto. Scegliendo, tenere premuto aggiunge una pagina e
+ * trascinarne una scelta sposta tutto il gruppo. Con TalkBack ogni pagina ha «Sposta prima», «Sposta dopo» e «Vai alla
+ * pagina»; da tastiera Tab arriva alle pagine, Invio o Spazio aprono, Ctrl+frecce spostano.
  */
 @Composable
 internal fun PageList(
@@ -46,8 +51,20 @@ internal fun PageList(
   val title = stringResource(R.string.qn_pages)
   val context = LocalContext.current
   val missing by rememberUpdatedState(state.document.missingMedia)
-  val pictures = thumbnails ?: remember(session, media) {
-    PageThumbnails { page, edge -> renderPageThumbnail(context, session.noteId, page, missing, media, edge) }
+  // Recensione N2a · Una copia verificata di ogni PDF per griglia, non una per miniatura.
+  val sources = remember(session, media) { ThumbnailSources(session.noteId, media) }
+  DisposableEffect(sources) { onDispose { sources.close() } }
+  val pictures = thumbnails ?: remember(sources) {
+    PageThumbnails { page, edge -> renderPageThumbnail(context, page, missing, sources, edge) }
+  }
+  if (visible) sources.resume()
+  LaunchedEffect(visible, sources) {
+    if (visible) {
+      sources.resume()
+    } else {
+      pictures.clear()
+      withContext(NonCancellable + Dispatchers.IO) { sources.pause() }
+    }
   }
   var selecting by rememberSaveable { mutableStateOf(false) }
   var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -84,7 +101,11 @@ internal fun PageList(
               } finally {
                 busy = false
               }
-              if (done) leaveSelection() else onNotice(R.string.qn_page_duplicate_refused)
+              if (done) {
+                // D64 · Duplicare apre la copia (con più pagine, la prima): il foglio si chiude su di lei.
+                leaveSelection()
+                close()
+              } else onNotice(R.string.qn_page_duplicate_refused)
             }
           }, enabled = chosen.isNotEmpty() && !busy)
           FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), { moving = true },
@@ -100,19 +121,20 @@ internal fun PageList(
         thumbnails = pictures,
         selecting = selecting,
         chosen = chosen,
-        canReorder = !readingOnly,
+        editable = !readingOnly,
         onOpen = { index ->
           session.showPage(index)
           close()
         },
         onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id },
+        // Tenere premuto: comincia a scegliere, o aggiunge una pagina alla scelta (mai la sostituisce).
         onStartSelection = { id ->
           if (!readingOnly) {
+            if (!selecting) chosen = listOf(id) else if (id !in chosen) chosen = chosen + id
             selecting = true
-            chosen = listOf(id)
           }
         },
-        onMove = { id, target -> session.movePages(setOf(id), target) },
+        onMove = { ids, target -> session.movePages(ids, target) },
       )
     }
   }

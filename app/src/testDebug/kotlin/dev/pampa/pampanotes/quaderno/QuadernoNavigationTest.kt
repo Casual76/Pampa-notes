@@ -399,6 +399,8 @@ class QuadernoNavigationTest {
     await()
     val page = requireNotNull(model.session).state.value.page
     assertEquals(PageSize(1528f, 1080f), PageSize(page.width, page.height))
+    // Recensione N2a · L'orizzontale nata dal formato misura le righe dal lato corto, come la verticale.
+    assertEquals(1080f / 36f, page.rulingPitch, 0.001f)
     assertEquals(Paper.GRID, page.paper)
     assertTrue(model.session!!.state.value.document.paginated)
   }

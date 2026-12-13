@@ -18,6 +18,7 @@
   <string name="qn_samsung_ink">Handwriting and drawings</string>
   <string name="qn_samsung_images">Images</string>
   <string name="qn_samsung_unresolved">Content to check</string>
+  <string name="qn_samsung_page_order">Page order and count</string>
   <string name="qn_samsung_copy_detail">The new note will include changes from both versions. The previous note will stay intact. Recordings won’t be transcribed.</string>
   <string name="qn_samsung_create">Create updated copy</string>
   <string name="qn_samsung_separate">You can go back and import the file as a separate note.</string>

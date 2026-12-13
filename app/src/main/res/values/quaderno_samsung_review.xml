@@ -18,6 +18,7 @@
   <string name="qn_samsung_ink">Scrittura a mano e disegni</string>
   <string name="qn_samsung_images">Immagini</string>
   <string name="qn_samsung_unresolved">Contenuti da verificare</string>
+  <string name="qn_samsung_page_order">Ordine e numero delle pagine</string>
   <string name="qn_samsung_copy_detail">La nuova nota riunirà le modifiche delle due versioni. La nota precedente resterà intatta. Le registrazioni non verranno trascritte.</string>
   <string name="qn_samsung_create">Crea copia aggiornata</string>
   <string name="qn_samsung_separate">Puoi tornare indietro e importare il file come nota separata.</string>

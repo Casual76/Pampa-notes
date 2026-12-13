@@ -28,14 +28,16 @@ class PageIndicatorTest {
   @get:Rule val rule = createComposeRule()
   private val app = ApplicationProvider.getApplicationContext<Application>()
 
-  @Test fun theIndicatorAnnouncesTheNewPageAndThenLeaves() {
+  @Test fun theIndicatorAnnouncesTheNewPageAndThenFadesKeepingItsLiveRegion() {
     var index by mutableIntStateOf(0)
     rule.mainClock.autoAdvance = false
     rule.setContent { PampaTheme(EngineSettings()) { PageIndicator(index, 5) } }
     rule.mainClock.advanceTimeBy(300)
     rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 1, 5)).assertExists()
     rule.mainClock.advanceTimeBy(VISIBLE_MS + 2_000)
-    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 1, 5)).assertDoesNotExist()
+    // Recensione N2a · Il nodo resta: svanisce solo la trasparenza, e la regione viva non si ricrea a ogni cambio.
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 1, 5))
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     rule.runOnUiThread {
       index = 1
       Snapshot.sendApplyNotifications()
@@ -43,7 +45,8 @@ class PageIndicatorTest {
     rule.mainClock.advanceTimeBy(300)
     rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 2, 5))
       .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 1, 5)).assertDoesNotExist()
     rule.mainClock.advanceTimeBy(VISIBLE_MS + 2_000)
-    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 2, 5)).assertDoesNotExist()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 2, 5)).assertExists()
   }
 }
