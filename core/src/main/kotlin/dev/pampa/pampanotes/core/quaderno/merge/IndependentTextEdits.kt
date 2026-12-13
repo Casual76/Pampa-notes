@@ -12,7 +12,7 @@ import java.util.Locale
  * Replaying both orders also checks the editor's remapping of every style, anchor and line. */
 internal fun mergeIndependentText(base: PageText, first: PageText, second: PageText): PageText? {
   for (page in listOf(base, first, second)) {
-    if (!page.value.isValidUtf16() || page.figures.size != base.figures.size) return null
+    if (!page.value.isValidUtf16() || page.figures.size != base.figures.size || page.tables != base.tables) return null
     // Overlapping runs would involve the editor's more expensive style normalization.
     var end = 0
     for (span in page.spans) {

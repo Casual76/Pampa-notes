@@ -111,6 +111,54 @@ data class TextAnchor(val start: Int, val end: Int, val audio: AudioAnchor)
 @Serializable
 data class TextFigure(val offset: Int, val height: Int, val imageId: String? = null)
 
+/**
+ * N6 / NUCLEO §5.5 · Tabella semplice come blocco del testo, ancorata al ritorno a capo [offset] (come [TextFigure]).
+ * Resta testo puro a righe e colonne (non un foglio di calcolo) e sopravvive a riapertura, PDF, Word, ricerca e undo.
+ */
+@Serializable
+data class TextTable(
+  val id: String = newId(),
+  val offset: Int,
+  val rows: List<List<String>>,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val headerRow: Boolean = true,
+) {
+  init {
+    require(NotebookDocument.validId(id))
+    require(offset >= 0)
+    require(rows.size in 1..MAX_ROWS)
+    val cols = rows.first().size
+    require(cols in 1..MAX_COLS)
+    var total = 0L
+    for (row in rows) {
+      require(row.size == cols)
+      for (cell in row) {
+        require(cell.length <= MAX_CELL_CHARS && validTableUtf16(cell))
+        total += cell.length
+      }
+    }
+    require(total <= MAX_TABLE_CHARS)
+  }
+
+  val columnCount: Int get() = rows.first().size
+
+  companion object {
+    const val MAX_ROWS = 50
+    const val MAX_COLS = 12
+    const val MAX_CELL_CHARS = 2_000
+    const val MAX_TABLE_CHARS = 100_000L
+    const val MAX_TABLES_PER_PAGE = 100
+  }
+}
+
+private fun validTableUtf16(text: String): Boolean {
+  for (i in text.indices) {
+    val c = text[i]
+    if (c.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() != true) return false
+    if (c.isLowSurrogate() && (i == 0 || !text[i - 1].isHighSurrogate())) return false
+  }
+  return true
+}
+
 @Serializable
 data class PageText(
   val value: String = "",
@@ -118,6 +166,7 @@ data class PageText(
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val paragraphs: List<ParagraphSpan> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val figures: List<TextFigure> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val tables: List<TextTable> = emptyList(),
 ) {
   init {
     var previous = -1
@@ -126,6 +175,7 @@ data class PageText(
       require(start > previous && start <= value.length && (start == 0 || value[start - 1] == '\n'))
       previous = start
     }
+    val figureOffsets = if (figures.isNotEmpty()) hashSetOf<Int>() else null
     if (figures.isNotEmpty()) {
       require(figures.size <= 10_000)
       var last = -1
@@ -137,8 +187,20 @@ data class PageText(
         if (figure.imageId != null) require(NotebookDocument.validId(figure.imageId) && assigned.add(figure.imageId))
         total += figure.height
         last = figure.offset
+        figureOffsets?.add(figure.offset)
       }
       require(total <= 10_000_000L)
+    }
+    if (tables.isNotEmpty()) {
+      require(tables.size <= TextTable.MAX_TABLES_PER_PAGE)
+      var last = -1
+      val ids = hashSetOf<String>()
+      for (table in tables) {
+        require(table.offset > last && value.getOrNull(table.offset) == '\n')
+        require(figureOffsets == null || table.offset !in figureOffsets)
+        require(ids.add(table.id))
+        last = table.offset
+      }
     }
   }
 }
@@ -344,6 +406,7 @@ data class NotebookDocument(
         val images = page.images.mapTo(hashSetOf()) { it.id }
         require(text.figures.all { it.imageId == null || it.imageId in images })
       }
+      text.tables.forEach { identity(it.id) }
       text.spans.forEach { span ->
         checkRange(text.value, span.start, span.end)
         span.style.fontSize?.let { require(it in 1f..512f) }

@@ -176,5 +176,6 @@ fun PageText.slice(start: Int, end: Int): PageText {
     },
     lines,
     figures.filter { it.offset in start until end }.map { it.copy(offset = it.offset - start) },
+    tables.filter { it.offset in start until end }.map { it.copy(offset = it.offset - start) },
   )
 }

@@ -164,9 +164,10 @@ class NotebookSession private constructor(
       apply(Snapshot(updated, old.index))
       return page
     }
-    // Reflowing existing photos is part of typing; adding a new one is its own undo step.
+    // Reflowing existing photos is part of typing; adding a new one (or adding/removing a table) is its own undo step.
     val textOnly = page.text.value != previous.text.value && page.strokes === previous.strokes &&
-      page.images.size == previous.images.size && page.paper == previous.paper
+      page.images.size == previous.images.size && page.paper == previous.paper &&
+      page.text.tables.size == previous.text.tables.size
     replace(updated, if (textOnly) page.id else null, now)
     return page
   }
@@ -538,7 +539,8 @@ class NotebookSession private constructor(
       PageText(paragraphs = listOf(item))
     } else body.slice(offset, length)
     val cut = if (offset > 0 && body.value[offset - 1] == '\n' &&
-      body.figures.none { it.offset == offset - 1 }) offset - 1 else offset
+      body.figures.none { it.offset == offset - 1 } &&
+      body.tables.none { it.offset == offset - 1 }) offset - 1 else offset
     val pages = previous.document.pages.toMutableList()
     val moved = tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
     val (following, fixed) = original.images.partition { it.id in moved }

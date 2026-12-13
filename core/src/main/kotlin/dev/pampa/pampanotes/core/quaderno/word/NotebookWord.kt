@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.io.Writer
@@ -46,6 +47,12 @@ object NotebookWord {
     renderTape: ((Int, Float, Float, OutputStream) -> Unit)?,
   ) {
     val regions = pageRegions(note, separateTape = renderTape != null)
+    val hyperlinks = linkedMapOf<String, String>()
+    for (page in note.pages) {
+      for (link in TextLinks.find(page.text.value)) {
+        hyperlinks.putIfAbsent(link.url, "link${hyperlinks.size + 1}")
+      }
+    }
     ZipOutputStream(BorrowedStream(output).buffered(32 * 1024)).use { zip ->
       zip.setLevel(Deflater.BEST_SPEED)
       zip.xml("[Content_Types].xml") {
@@ -79,10 +86,16 @@ object NotebookWord {
             write("""<Relationship Id="image$id" Type="$REL/image" Target="media/image$id.png"/>""")
           }
         }
+        for ((url, relId) in hyperlinks) {
+          checkpoint()
+          write("""<Relationship Id="$relId" Type="$REL/hyperlink" Target="""")
+          escapedAttr(url)
+          write("""" TargetMode="External"/>""")
+        }
         write("</Relationships>")
       }
       zip.xml("word/styles.xml") { styles() }
-      zip.xml("word/document.xml") { document(note, regions) }
+      zip.xml("word/document.xml") { document(note, regions, hyperlinks) }
       zip.setLevel(Deflater.NO_COMPRESSION)
       for (region in regions) {
         region.forEachImage { id, tape ->
@@ -182,4 +195,28 @@ internal fun Writer.escaped(value: String, start: Int = 0, end: Int = value.leng
     i++
   }
   if (from < end) write(value, from, end - from)
+}
+
+internal fun Writer.escapedAttr(value: String) {
+  var i = 0
+  while (i < value.length) {
+    when (val c = value[i]) {
+      '&' -> write("&amp;")
+      '<' -> write("&lt;")
+      '>' -> write("&gt;")
+      '"' -> write("&quot;")
+      '\'' -> write("&apos;")
+      else -> when {
+        c.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate() -> {
+          write(c.code)
+          write(value[i + 1].code)
+          i++
+        }
+        c.isSurrogate() || c == '\uFFFE' || c == '\uFFFF' ||
+          (c < ' ' && c != '\n' && c != '\r' && c != '\t') -> write("\uFFFD")
+        else -> write(c.code)
+      }
+    }
+    i++
+  }
 }

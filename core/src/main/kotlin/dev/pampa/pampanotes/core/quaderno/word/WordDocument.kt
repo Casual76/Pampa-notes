@@ -41,7 +41,11 @@ internal fun Writer.styles() {
   write("</w:style></w:styles>")
 }
 
-internal fun Writer.document(note: NotebookDocument, regions: List<WordSheet>) {
+internal fun Writer.document(
+  note: NotebookDocument,
+  regions: List<WordSheet>,
+  hyperlinks: Map<String, String> = emptyMap(),
+) {
   write("""<w:document xmlns:w="$W" xmlns:r="$REL" xmlns:wp="$WP" xmlns:a="$DRAWING" xmlns:pic="$PICTURE">""")
   write("""<w:background w:color="FFFFFF"/><w:body>""")
   note.pages.forEachIndexed { index, page ->
@@ -50,7 +54,7 @@ internal fun Writer.document(note: NotebookDocument, regions: List<WordSheet>) {
     val paper = WordPaper(page, fixed)
     val slices = if (fixed) regions.subList(index, index + 1) else regions
     val last = index == note.pages.lastIndex
-    pageText(page, paper, slices, last)
+    pageText(page, paper, slices, last, hyperlinks)
     if (last) paper.section(this)
   }
   write("</w:body></w:document>")

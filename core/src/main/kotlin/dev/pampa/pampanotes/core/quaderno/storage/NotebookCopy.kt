@@ -31,7 +31,8 @@ internal fun NotebookDocument.duplicateContent(title: String): NotebookDocument 
     page.copy(
       id = newId(),
       text = page.text.copy(anchors = page.text.anchors.map(::range),
-        figures = page.text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
+        figures = page.text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) },
+        tables = page.text.tables.map { it.copy(id = newId()) }),
       strokes = page.strokes.map { it.copy(id = newId(), audio = it.audio?.let(::audio)) },
       images = page.images.map { it.copy(id = photos.getValue(it.id)) },
     )

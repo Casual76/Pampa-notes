@@ -11,6 +11,8 @@ import dev.pampa.pampanotes.core.quaderno.model.TextFigure
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
+import dev.pampa.pampanotes.core.quaderno.model.newId
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.TreeMap
@@ -104,6 +106,17 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (figures != page.figures) page = page.copy(figures = figures)
   }
 
+  internal fun updateTables(tables: List<TextTable>) {
+    if (tables != page.tables) page = page.copy(tables = tables)
+  }
+
+  /** B2 · Aggiorna figure e tabelle in un unico `copy` così `PageText.init` non vede mai collisioni transitorie. */
+  internal fun updateBlocks(figures: List<TextFigure>, tables: List<TextTable>) {
+    if (figures != page.figures || tables != page.tables) {
+      page = page.copy(figures = figures, tables = tables)
+    }
+  }
+
   internal fun updateParagraphs(paragraphs: List<ParagraphSpan>) {
     if (paragraphs != page.paragraphs) page = page.copy(paragraphs = paragraphs)
   }
@@ -172,6 +185,43 @@ class PageTextEditor(initial: PageText = PageText()) {
     page = page.formatParagraphs(left, right) { ParagraphStyle() }
   }
 
+  /**
+   * N6 · Inserisce una tabella [rows]×[cols] come blocco del testo al cursore corrente (inserendo un `\n` dedicato
+   * così da non collidere mai con `TextFigure` o altre `TextTable`).
+   */
+  fun insertTable(rows: Int, cols: Int, headerRow: Boolean = true): TextTable {
+    require(rows in 1..TextTable.MAX_ROWS && cols in 1..TextTable.MAX_COLS)
+    require(page.tables.size < TextTable.MAX_TABLES_PER_PAGE)
+    val anchorPos = right
+    replace(anchorPos, anchorPos, "\n")
+    val tableOffset = anchorPos
+    val emptyRows = List(rows) { List(cols) { "" } }
+    val created = TextTable(id = newId(), offset = tableOffset, rows = emptyRows, headerRow = headerRow)
+    val merged = (page.tables + created).sortedBy { it.offset }
+    page = page.copy(tables = merged)
+    return created
+  }
+
+  /** N6 · Aggiorna celle e intestazione di una tabella esistente preservandone posizione e ordine. */
+  fun updateTable(id: String, rows: List<List<String>>, headerRow: Boolean): Boolean {
+    val index = page.tables.indexOfFirst { it.id == id }
+    if (index < 0) return false
+    val current = page.tables[index]
+    val updated = current.copy(rows = rows, headerRow = headerRow)
+    if (updated == current) return true
+    val next = page.tables.toMutableList().apply { this[index] = updated }
+    page = page.copy(tables = next)
+    return true
+  }
+
+  /** N6 · Rimuove una tabella esistente dal testo. */
+  fun deleteTable(id: String): Boolean {
+    val next = page.tables.filterNot { it.id == id }
+    if (next.size == page.tables.size) return false
+    page = page.copy(tables = next)
+    return true
+  }
+
   private fun toggle(attribute: TextAttribute, set: TextStyle.(Boolean) -> TextStyle) {
     val state = formatting
     val enabled = attribute in state.mixed || attribute.read(state.style) != true
@@ -211,7 +261,8 @@ class PageTextEditor(initial: PageText = PageText()) {
       else for (span in normalized(clip.spans)) addRun(start + span.start, start + span.end, span.style)
     }
     val figures = page.remapFigures(start, end, inserted.length)
-    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs, figures)
+    val tables = page.remapTables(start, end, inserted.length)
+    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs, figures, tables)
     selectionStart = cursor
     selectionEnd = cursor
     typingStyle = null
@@ -237,7 +288,8 @@ class PageTextEditor(initial: PageText = PageText()) {
       val timed = timedReplacement(from, to, count, recordedAt)
       val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
       val figures = page.remapFigures(from, to, count)
-      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs, figures)
+      val tables = page.remapTables(from, to, count)
+      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs, figures, tables)
     }
     selectionStart = cursor
     selectionEnd = cursor
