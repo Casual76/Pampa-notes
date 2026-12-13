@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -31,11 +32,14 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
+import dev.pampa.pampanotes.core.quaderno.ink.InkClip
 import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
+import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
@@ -45,8 +49,13 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
 
@@ -96,6 +105,8 @@ internal fun NotebookEditor(
   val accent = MaterialTheme.colorScheme.primary.toArgb()
   // D43: fuori dal foglio, anche sotto il 100%, un grigio chiaro del tema (scuro in tema scuro).
   val surround = MaterialTheme.colorScheme.surfaceContainerHigh
+  // N1: la barra di scorrimento ha il colore dei contorni del tema.
+  val scrollColor = MaterialTheme.colorScheme.outline
   val scope = rememberCoroutineScope()
   val cache = remember(info.id) { SheetBitmaps(info.id, media, scope) }
   LaunchedEffect(cache) {
@@ -121,6 +132,8 @@ internal fun NotebookEditor(
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
   var selection by remember { mutableStateOf(emptySet<String>()) }
+  /** N1 · «Incolla» offerto dove il lazo si è fermato. */
+  var pasteOffer by remember(page.id) { mutableStateOf<Pair<SheetPoint, ScreenPoint>?>(null) }
   val selectionWork = remember(session) { SelectionWork() }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   val namespace = rememberFluidGlassNamespace()
@@ -217,6 +230,59 @@ internal fun NotebookEditor(
     canvas?.visibleCenter()?.let(onImage)
   }
 
+  /**
+   * N1 · Incolla i tratti e le foto copiati, al centro di quello che si vede o dove il lazo si è fermato ([at]), in un
+   * solo passo di storia, e li lascia scelti per spostarli. Le foto di un'altra nota arrivano coi loro file: ognuna in
+   * una copia sua, che la nota toglie dopo averla salvata.
+   */
+  fun pasteInk(at: SheetPoint?): Boolean {
+    pasteOffer = null
+    val entry = InkClipboard.entry
+    if (entry == null) {
+      onNotice(R.string.qn_paste_ink_empty)
+      return false
+    }
+    val sheet = canvas ?: return false
+    if (readingOnly) return false
+    val target = session.state.value.page
+    val placed = InkClip.place(entry.content, target, at ?: sheet.visibleCenter())
+    if (placed == null) {
+      onNotice(R.string.qn_paste_ink_failed)
+      return true
+    }
+    val ids = buildSet {
+      placed.strokes.forEach { add(it.id) }
+      placed.images.forEach { add(it.id) }
+    }
+    if (placed.images.isEmpty()) {
+      if (session.paste(target.id, placed.strokes, emptyList(), emptyMap())) sheet.selectWhenShown(ids)
+      else onNotice(R.string.qn_paste_ink_failed)
+      return true
+    }
+    if (entry.noteId != info.id && !entry.ready) {
+      onNotice(R.string.qn_paste_ink_waiting)
+      return true
+    }
+    scope.launch {
+      val folder = File(sheet.context.cacheDir, "clipboard-paste/${UUID.randomUUID()}")
+      val files = withContext(Dispatchers.IO) {
+        try {
+          folder.mkdirs()
+          entry.files.mapValues { (digest, file) -> File(folder, digest).also { file.copyTo(it, overwrite = true) } }
+        } catch (_: IOException) {
+          emptyMap()
+        }
+      }
+      val pasted = session.paste(target.id, placed.strokes, placed.images, files) { folder.deleteRecursively() }
+      if (pasted) canvas?.selectWhenShown(ids)
+      else {
+        withContext(Dispatchers.IO) { folder.deleteRecursively() }
+        onNotice(if (entry.ready) R.string.qn_paste_ink_failed else R.string.qn_paste_ink_waiting)
+      }
+    }
+    return true
+  }
+
   LaunchedEffect(ariaVisible) {
     if (!ariaVisible && returnToText) {
       returnToText = false
@@ -293,6 +359,7 @@ internal fun NotebookEditor(
     else if (selectionWork.cancel()) Unit
     else if (voices) voiceEdits.close()
     else if (hits.isNotEmpty()) hits = emptyList()
+    else if (pasteOffer != null) pasteOffer = null
     else if (selection.isNotEmpty()) canvas?.clearSelection()
     else if (fullScreen) toggleFullScreen()
     else if (readingOnly) toggleReading()
@@ -413,7 +480,7 @@ internal fun NotebookEditor(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
-                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel() }
+                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
                 sheet.onSelection = {
@@ -427,6 +494,7 @@ internal fun NotebookEditor(
                 sheet.editor.onRedo = redo
                 sheet.commitPage = { before, edited -> session.editFrom(before, edited) }
                 sheet.recordingTime = { session.recordingTime() }
+                sheet.onPasteHere = { at, screen -> pasteOffer = at to screen }
               } },
               update = { sheet ->
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
@@ -442,6 +510,12 @@ internal fun NotebookEditor(
                 }
                 sheet.lastView = lastView
                 sheet.surround = surround.toArgb()
+                sheet.scroll.color = scrollColor.toArgb()
+                sheet.noteId = info.id
+                sheet.onPasteInk = { pasteInk(null) }
+                sheet.onCopied = { entry ->
+                  InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
+                }
                 sheet.savedSelection = savedSelection
                 sheet.readingOnly = readingOnly
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
@@ -459,6 +533,17 @@ internal fun NotebookEditor(
               onReset = null,
               onRelease = { it.editor.finishEditing(); canvas = null },
             )
+            pasteOffer?.let { (at, screen) ->
+              // N1 · Sopra il punto in cui il lazo si è fermato (sotto, se in cima non c'è posto).
+              val lift = with(density) { 72.dp.roundToPx() }
+              val half = with(density) { 24.dp.roundToPx() }
+              FluidGlassContainer(Modifier.offset {
+                val y = screen.y.roundToInt() - lift
+                IntOffset((screen.x.roundToInt() - half).coerceAtLeast(0), if (y >= 0) y else screen.y.roundToInt() + half)
+              }) {
+                FluidCapsuleAction(FluidIcons.Inbox, stringResource(R.string.qn_paste_ink), { pasteInk(at) })
+              }
+            }
           }
         }
         if (fullScreen && !reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.TopEnd))
@@ -485,6 +570,7 @@ internal fun NotebookEditor(
               }
             },
             onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
+            onCopy = { cut -> canvas?.copySelection(cut) },
             onTransfer = { requested, target, copy ->
               val latest = session.state.value
               if (latest.page !== page || latest.document.pages !== note.pages ||
@@ -565,6 +651,7 @@ internal fun NotebookEditor(
     val add = buildList {
       if (!readingOnly) {
         add(NoteCommand(R.string.qn_photo, FluidIcons.Image, ::addPhoto))
+        if (InkClipboard.entry != null) add(NoteCommand(R.string.qn_paste_ink, FluidIcons.Inbox) { pasteInk(null) })
         add(NoteCommand(R.string.qn_paste_photo, FluidIcons.ContentCopy) {
           if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
         })

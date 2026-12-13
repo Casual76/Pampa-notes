@@ -8,4 +8,6 @@
   <files-path name="sources" path="sources/" />
   <!-- Parti consegnate tramite engine-ai-bridge (AiToolHostProvider). -->
   <cache-path name="ai-bridge" path="ai-bridge/" />
+  <!-- N1 · L'immagine dei tratti copiati, negli appunti per le altre app. -->
+  <cache-path name="clipboard" path="clipboard/" />
 </paths>

@@ -59,6 +59,11 @@ class NotebookMedia internal constructor(
     }
   }
 
+  /** N1 · Il file di una foto copiata coi tratti, verificato, in [file]: per incollarla in un'altra nota. */
+  internal suspend fun copyAsset(noteId: String, asset: Asset, file: File) = withContext(Dispatchers.IO) {
+    copyVerified(noteId, asset, file)
+  }
+
   private suspend fun copyVerified(noteId: String, asset: Asset, file: File) {
     val task = currentCoroutineContext()
     file.outputStream().use { output ->

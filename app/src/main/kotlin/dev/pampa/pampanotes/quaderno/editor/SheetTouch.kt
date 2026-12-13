@@ -8,12 +8,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.ink.EraseGesture
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlin.math.*
@@ -37,7 +39,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var anchor: AudioAnchor? = null
   private var suppressed = false
   private var panning = false
-  private var moving = false
+  /** N1 · Il gesto tiene una maniglia della selezione (o il suo interno, per spostarla). */
+  private var manipulating = false
+  /** N1 · La casella di una lista sotto il primo punto: un tocco la spunta, con qualunque strumento ([TAP_TOOLS]). */
+  private var tapBox: Int? = null
+  private var down = ScreenPoint(0.0, 0.0)
+  private var travelled = 0.0
+  /** N1 · La velocità del dito che trascina la carta, per il lancio. Un pizzico nel gesto lo esclude. */
+  private var velocity: VelocityTracker? = null
+  private var pinched = false
   private val trace = mutableListOf<SheetPoint>()
   /** D41 · La gomma in corso, e i punti del gesto che non ha ancora fatto passare. */
   private var erasing: EraseGesture? = null
@@ -47,8 +57,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var wet = false
   /** Una forma riconosciuta è stata lasciata (la penna si è mossa ancora): lo strato ridisegna tutto. */
   private var shapeDropped = false
-  private val selectionArea = RectF()
-  private var selected = emptySet<String>()
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
   private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
   private val contour = Path()
@@ -72,6 +80,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.invalidate()
     sheet.writing.cancel()
     sheet.onImage(image)
+  }
+  /** N1 · Col lazo, tenere fermo sulla carta offre di incollare lì quello che si è copiato. */
+  private val pasteHere = Runnable {
+    if (InkClipboard.entry == null || drawing != null) return@Runnable
+    val at = last ?: return@Runnable
+    suppressed = true
+    trace.clear()
+    sheet.invalidate()
+    sheet.onPasteHere(first, at)
   }
 
   fun generic(event: MotionEvent): Boolean {
@@ -106,6 +123,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   fun consume(event: MotionEvent): Boolean {
     if (sheet.transform == null) return false
     val index = event.actionIndex
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      velocity?.clear()
+      pinched = false
+    }
+    if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) pinched = true
+    (velocity ?: VelocityTracker.obtain().also { velocity = it }).addMovement(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_CANCEL -> cancel()
       MotionEvent.ACTION_DOWN -> begin(event, index)
@@ -146,6 +169,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     pointer = event.getPointerId(index)
     stylus = event.isStylus(index)
     last = event.screen(index)
+    down = last!!
+    travelled = 0.0
     first = view.toSheet(last!!)
     latest = first
     downTime = event.eventTime
@@ -157,6 +182,23 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (current.selected != EditorTool.LASER) current = current.copy(selected = EditorTool.ERASER)
       } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
       sheet.requestUnbufferedDispatch(event)
+    }
+    tapBox = if (!sheet.readingOnly && current.selected in TAP_TOOLS) sheet.editor.checkboxAt(first) else null
+    // N1 · Una maniglia (o l'interno) della selezione si prende con la penna o col dito; fuori, la penna scrive (o
+    // ripassa il lazo) e la selezione finisce. La gomma resta una gomma anche sopra la selezione.
+    val selection = sheet.selection
+    if (!sheet.readingOnly && selection.ids.isNotEmpty() && current.selected != EditorTool.ERASER &&
+      current.selected != EditorTool.LASER) {
+      val grip = selection.gripAt(last!!, view)
+      if (grip != null) {
+        manipulating = true
+        sheet.wet.handoff()
+        sheet.writing.cancel()
+        sheet.editor.finishEditing()
+        selection.begin(grip, first)
+        sheet.invalidate()
+        return
+      }
     }
     panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
       fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
@@ -183,10 +225,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     }
     if (current.selected == EditorTool.LASSO) first = first.onSheet(view)
-    moving = current.selected == EditorTool.LASSO && selected.isNotEmpty() &&
-      selectionArea.contains(first.x.toFloat(), first.y.toFloat())
-    if (moving) return
     clearSelection()
+    if (current.selected == EditorTool.LASSO && InkClipboard.entry != null &&
+      sheet.page.images.none { it.contains(first) }) {
+      sheet.postDelayed(pasteHere, ViewConfiguration.getLongPressTimeout().toLong())
+    }
     if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
       trace.add(first)
       traced = first
@@ -216,6 +259,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun pinch(event: MotionEvent) {
+    sheet.scroll.stop()
     val first = event.screen(0)
     val second = event.screen(1)
     val center = ScreenPoint((first.x + second.x) / 2, (first.y + second.y) / 2)
@@ -236,9 +280,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val previous = last ?: return
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
     last = target
+    travelled = max(travelled, hypot(target.x - down.x, target.y - down.y))
+    if (manipulating) {
+      latest = view.toSheet(target)
+      sheet.selection.drag(latest)
+      sheet.invalidate()
+      return
+    }
     if (panning) {
       if (target != previous && !sheet.study.pending) {
         sheet.removeCallbacks(inspect)
+        sheet.removeCallbacks(pasteHere)
         val moved = view.panBy(target.x - previous.x, target.y - previous.y)
         if (!sheet.readingOnly && current.selected != EditorTool.LASER && moved.origin == view.origin &&
           target.y < previous.y && !sheet.paginated &&
@@ -247,23 +299,25 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           if (next != sheet.page) sheet.change(next)
         }
         sheet.display(moved)
+        if (moved !== view) sheet.scroll.shown()
       }
       return
     }
     latest = view.toSheet(target)
-    if (current.selected == EditorTool.LASSO && !moving) latest = latest.onSheet(view)
-    if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) sheet.removeCallbacks(inspect)
-    if (!moving) {
-      if (drawing != null || pointerLight?.drawing == true) {
-        sample(event, index)
-        if (wet) live()?.let {
-          if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
-          shapeDropped = false
-        }
-      } else {
-        sampleTrace(event, index, view)
-        erase()
+    if (current.selected == EditorTool.LASSO) latest = latest.onSheet(view)
+    if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) {
+      sheet.removeCallbacks(inspect)
+      sheet.removeCallbacks(pasteHere)
+    }
+    if (drawing != null || pointerLight?.drawing == true) {
+      sample(event, index)
+      if (wet) live()?.let {
+        if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
+        shapeDropped = false
       }
+    } else {
+      sampleTrace(event, index, view)
+      erase()
     }
     sheet.invalidate()
   }
@@ -372,22 +426,37 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun end(event: MotionEvent, index: Int) {
     val previous = sheet.page
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+    travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
     if (!suppressed && sheet.study.finish(event, index)) {
       stopGesture()
       return
     }
-    if (!suppressed && !panning) {
+    // N1 · Un tocco fermo e breve su una casella la spunta, con la penna, l'evidenziatore, la gomma o il lazo: il punto,
+    // la cancellatura o il lazo del tocco non restano. Un tratto che parte da lì si è mosso oltre la soglia e disegna.
+    val tapped = tapBox?.takeIf { !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
+    if (tapped != null) {
+      sheet.writing.cancel()
+      stopGesture()
+      sheet.editor.toggleCheckbox(tapped)
+      sheet.invalidate()
+      return
+    }
+    if (manipulating) {
+      sheet.transform?.let { sheet.selection.drag(it.toSheet(event.screen(index))) }
+      sheet.selection.finish()?.let { sheet.change(it) }
+      sheet.selection.refresh(sheet.page)
+    } else if (!suppressed && panning && !pinched) {
+      velocity?.let {
+        it.computeCurrentVelocity(1000)
+        sheet.scroll.fling(it.getXVelocity(pointer), it.getYVelocity(pointer))
+      }
+    }
+    if (!suppressed && !panning && !manipulating) {
       latest = sheet.transform!!.toSheet(event.screen(index))
-      if (current.selected == EditorTool.LASSO && !moving) latest = latest.onSheet(sheet.transform!!)
-      if (!moving && drawing == null && current.selected != EditorTool.LASER) sampleTrace(event, index, sheet.transform!!)
+      if (current.selected == EditorTool.LASSO) latest = latest.onSheet(sheet.transform!!)
+      if (drawing == null && current.selected != EditorTool.LASER) sampleTrace(event, index, sheet.transform!!)
       when {
         suppressed -> Unit
-        moving -> {
-          val dx = (latest.x - first.x).toFloat().coerceIn(min(0f, -selectionArea.left), max(0f, previous.width - selectionArea.right))
-          val dy = (latest.y - first.y).toFloat().coerceIn(min(0f, -selectionArea.top), max(0f, previous.height - selectionArea.bottom))
-          sheet.change(InkEdits.move(previous, selected, dx, dy))
-          selectionArea.offset(dx, dy)
-        }
         current.selected == EditorTool.LASER -> {
           sample(event, index)
           pointerLight?.finish()
@@ -402,7 +471,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val polygon = if (current.rectangle) corners() else trace
           val ids = InkEdits.select(previous, polygon, current.lassoPens, current.lassoHighlighters,
             current.lassoImages, current.lassoPartial, current.lassoTapes)
-          if (ids.isNotEmpty()) select(ids)
+          if (ids.isNotEmpty()) sheet.selection.select(ids)
         }
         else -> {
           sample(event, index)
@@ -432,43 +501,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun corners() = listOf(first, SheetPoint(latest.x, first.y), latest, SheetPoint(first.x, latest.y))
 
-  private fun select(ids: Set<String>) {
-    selected = ids
-    selectionArea.setEmpty()
-    val page = sheet.page
-    for (image in page.images) if (image.id in ids) {
-      val angle = Math.toRadians(image.rotation.toDouble() % 360.0)
-      val halfX = ((abs(cos(angle)) * image.width + abs(sin(angle)) * image.height) / 2).toFloat()
-      val halfY = ((abs(sin(angle)) * image.width + abs(cos(angle)) * image.height) / 2).toFloat()
-      val cx = image.left + image.width * .5f
-      val cy = image.top + image.height * .5f
-      selectionArea.union(cx - halfX, cy - halfY, cx + halfX, cy + halfY)
-    }
-    for (stroke in page.strokes) if (stroke.id in ids) {
-      val points = stroke.points
-      val flat = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
-      for (index in 0 until points.size) {
-        val half = if (flat && (index == 0 || index == points.size - 1)) stroke.transferRadius(index).toFloat()
-          else stroke.width / 2
-        val posX = points.x(index)
-        val posY = points.y(index)
-        selectionArea.union(posX - half, posY - half, posX + half, posY + half)
-      }
-    }
-    sheet.onSelection(ids)
-  }
-
-  fun selectionForReview(): Pair<Set<String>, RectF>? =
-    if (selected.isEmpty()) null else selected.toSet() to RectF(selectionArea)
-
-  fun clearSelection() {
-    if (selected.isNotEmpty()) {
-      selected = emptySet()
-      selectionArea.setEmpty()
-      sheet.onSelection(selected)
-      sheet.invalidate()
-    }
-  }
+  fun clearSelection() = sheet.selection.clear()
 
   fun drawOverlay(canvas: Canvas, matrix: Matrix) {
     val light = pointerLight
@@ -482,7 +515,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         light.draw(canvas, matrix)
       } finally { canvas.restoreToCount(save) }
     }
-    if (trace.isEmpty() && selected.isEmpty()) return
+    if (trace.isEmpty()) return
     val saved = canvas.save()
     try {
       val scale = sheet.transform?.scale?.toFloat() ?: return
@@ -496,18 +529,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         return
       }
       overlay.pathEffect = DashPathEffect(floatArrayOf(resourcesPx(5f) / scale, resourcesPx(4f) / scale), 0f)
-      if (selected.isNotEmpty()) {
-        val rect = RectF(selectionArea)
-        if (moving) rect.offset((latest.x - first.x).toFloat(), (latest.y - first.y).toFloat())
-        canvas.drawRect(rect, overlay)
-      } else if (trace.isNotEmpty()) {
-        contour.rewind()
-        contour.moveTo(first.x.toFloat(), first.y.toFloat())
-        val vertices = if (current.rectangle) corners() else trace
-        vertices.forEach { contour.lineTo(it.x.toFloat(), it.y.toFloat()) }
-        contour.close()
-        canvas.drawPath(contour, overlay)
-      }
+      contour.rewind()
+      contour.moveTo(first.x.toFloat(), first.y.toFloat())
+      val vertices = if (current.rectangle) corners() else trace
+      vertices.forEach { contour.lineTo(it.x.toFloat(), it.y.toFloat()) }
+      contour.close()
+      canvas.drawPath(contour, overlay)
     } finally { canvas.restoreToCount(saved) }
   }
 
@@ -526,7 +553,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (pointerLight?.drawing == true) pointerLight?.abandon()
     sheet.study.cancel()
     sheet.removeCallbacks(inspect)
+    sheet.removeCallbacks(pasteHere)
     sheet.removeCallbacks(align)
+    if (manipulating) sheet.selection.cancel()
+    manipulating = false
+    tapBox = null
     if (drawing != null) sheet.writing.interrupt()
     if (wet) sheet.wet.drop()
     wet = false
@@ -544,7 +575,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     last = null
     focus = null
     suppressed = false
-    moving = false
     panning = false
   }
 
@@ -564,7 +594,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     clearSelection()
   }
 
+  fun release() {
+    velocity?.recycle()
+    velocity = null
+  }
+
   private companion object {
     const val MAX_GESTURE_POINTS = 8192
+    /** N1 · Un tocco su una casella: fermo entro la soglia del sistema e non più lungo di così. */
+    const val TAP_MS = 300L
+    val TAP_TOOLS = setOf(EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.ERASER, EditorTool.LASSO)
   }
 }

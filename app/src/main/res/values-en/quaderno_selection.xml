@@ -10,4 +10,14 @@
   <string name="qn_selection_original">Original size and rotation</string>
   <string name="qn_selection_limit">This change exceeds the sheet limits. Try a smaller selection.</string>
   <string name="qn_selection_changed">The selection has changed. Select the objects again on the sheet.</string>
+  <string name="qn_selection_enlarge">Enlarge selection</string>
+  <string name="qn_selection_shrink">Shrink selection</string>
+  <string name="qn_selection_turn">Rotate selection a quarter turn</string>
+  <string name="qn_copy_selection">Copy</string>
+  <string name="qn_cut_selection">Cut</string>
+  <string name="qn_paste_ink">Paste</string>
+  <string name="qn_paste_ink_empty">Nothing to paste. Copy a lasso selection first.</string>
+  <string name="qn_paste_ink_failed">Can\'t paste here: the copied selection does not fit on this sheet.</string>
+  <string name="qn_paste_ink_waiting">The copied photos are not ready yet. Try again in a moment.</string>
+  <string name="qn_scroll_bar">Note scroll bar</string>
 </resources>

@@ -279,13 +279,26 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
   }
 
+  /**
+   * N1 · La casella di una lista di controllo sotto un punto del foglio, con qualunque strumento: le coordinate del testo
+   * sono quelle del foglio (il campo è largo quanto la pagina e la segue scalato dall'angolo).
+   */
+  fun checkboxAt(point: dev.pampa.pampanotes.core.quaderno.input.SheetPoint): Int? =
+    checkboxAt(point.x.toFloat(), point.y.toFloat())
+
+  private fun checkboxAt(x: Float, y: Float): Int? {
+    if (isComposingText || edits.pending || batching || !isEnabled) return null
+    val lines = layout ?: return null
+    if (!x.isFinite() || !y.isFinite()) return null
+    return text.checkboxAt(lines, x + scrollX - totalPaddingLeft, y.toInt() + scrollY - totalPaddingTop)
+  }
+
+  /** N1 · Spunta o toglie la spunta della casella di [offset], come il tocco nello strumento testo. */
+  fun toggleCheckbox(offset: Int) = command { toggleCheckedAt(offset) }
+
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    fun checkbox(): Int? {
-      if (isComposingText || edits.pending || batching || !isEnabled) return null
-      val lines = layout ?: return null
-      return text.checkboxAt(lines, event.x + scrollX - totalPaddingLeft, event.y.toInt() + scrollY - totalPaddingTop)
-    }
+    fun checkbox(): Int? = checkboxAt(event.x, event.y)
     if (event.actionMasked == MotionEvent.ACTION_DOWN) pressedCheckbox = checkbox()
     val pressed = pressedCheckbox ?: return super.onTouchEvent(event)
     when (event.actionMasked) {

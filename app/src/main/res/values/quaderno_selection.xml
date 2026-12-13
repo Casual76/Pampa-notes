@@ -10,4 +10,14 @@
   <string name="qn_selection_original">Dimensione e rotazione iniziali</string>
   <string name="qn_selection_limit">Questa modifica supera i limiti del foglio. Prova con una selezione più piccola.</string>
   <string name="qn_selection_changed">La selezione è cambiata. Seleziona di nuovo gli elementi sul foglio.</string>
+  <string name="qn_selection_enlarge">Ingrandisci la selezione</string>
+  <string name="qn_selection_shrink">Riduci la selezione</string>
+  <string name="qn_selection_turn">Ruota la selezione di un quarto di giro</string>
+  <string name="qn_copy_selection">Copia</string>
+  <string name="qn_cut_selection">Taglia</string>
+  <string name="qn_paste_ink">Incolla</string>
+  <string name="qn_paste_ink_empty">Non c\'è niente da incollare. Copia prima una selezione col lazo.</string>
+  <string name="qn_paste_ink_failed">Non riesco a incollare qui: la selezione copiata non entra in questo foglio.</string>
+  <string name="qn_paste_ink_waiting">Le foto copiate non sono ancora pronte. Riprova tra un istante.</string>
+  <string name="qn_scroll_bar">Barra di scorrimento della nota</string>
 </resources>

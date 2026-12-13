@@ -42,6 +42,8 @@ internal fun SelectionDock(
   modifier: Modifier,
   work: SelectionWork = remember { SelectionWork() },
   onTransfer: ((Set<String>, String, Boolean) -> Unit)? = null,
+  /** N1 · Copia (`false`) o taglia (`true`) negli appunti dei tratti. */
+  onCopy: ((Boolean) -> Unit)? = null,
 ) = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
@@ -66,7 +68,13 @@ internal fun SelectionDock(
     FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
       adjusting = true
     }, enabled = !working && frame != null)
-    FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_duplicate), {
+    if (onCopy != null) {
+      FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
+        enabled = !working)
+      FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
+        enabled = !working)
+    }
+    FluidCapsuleAction(FluidIcons.Layers, stringResource(R.string.qn_duplicate), {
       submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
     }, enabled = !working)
     if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {

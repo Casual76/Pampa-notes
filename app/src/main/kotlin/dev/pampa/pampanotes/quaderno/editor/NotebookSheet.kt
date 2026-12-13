@@ -1,22 +1,30 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
+import android.os.Bundle
 import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
+import dev.pampa.pampanotes.core.quaderno.ink.InkClip
+import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
@@ -60,6 +68,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onImage: (PageImage) -> Unit = {}
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
   var onOverflow: (Int?) -> Unit = {}
+  /** N1 · Col lazo, tenendo fermo sulla carta con qualcosa negli appunti: dove offrire «Incolla». */
+  var onPasteHere: (SheetPoint, ScreenPoint) -> Unit = { _, _ -> }
+  /** N1 · Ctrl+V con i tratti negli appunti: incollali al centro di quello che si vede. `false` se non si può. */
+  var onPasteInk: () -> Boolean = { false }
+  /** N1 · Una copia nuova negli appunti: chi conosce l'archivio della nota ci aggiunge i file delle foto. */
+  var onCopied: (InkClipboard.Entry) -> Unit = {}
+  /** La nota del foglio, per gli appunti. */
+  var noteId: String = ""
   val writing = WritingLine(this)
   val study = TapeStudy(this)
   val placer = TapePlacer(this)
@@ -84,6 +100,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private val ink = NotebookInkRenderer(inkIndex, cachePaths = true)
   private val paper = PaperRenderer()
   private val touch = SheetTouch(this)
+  /** N1 · La selezione del lazo, con le maniglie e il disegno dal vivo. */
+  val selection = SheetSelection(this)
+  /** N1 · Inerzia, barra di scorrimento, rotellina e tasti. */
+  val scroll = SheetScroll(this)
+  private var pendingSelection: Set<String>? = null
   /** D40 · Lo strato a bassa latenza del tratto in corso. */
   val wet = SheetWetInk(this)
   private var wetView: android.view.View? = null
@@ -163,6 +184,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (replaced || switched) {
       touch.reset()
       study.cancel()
+      if (replaced) scroll.reset()
     }
     if (replaced || switched || !tools.writingGuide || page.strokes !== this.page.strokes) writing.reset()
     if (tools != this.tools) invalidate()
@@ -177,6 +199,13 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (editor.bind(page.text, dark && page.paperFollowsTheme)) {
         study.bind(this.page, page)
         this.page = page
+        if (!replaced) selection.refresh(page)
+        pendingSelection?.let { ids ->
+          if (ids.all { id -> page.strokes.any { it.id == id } || page.images.any { it.id == id } }) {
+            pendingSelection = null
+            selection.select(ids, page)
+          }
+        }
       } else if (!replaced) {
         // The current IME batch might be empty. In that case onChange will never
         // fire, so install the deferred model once it is safe to replace the text.
@@ -222,15 +251,29 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.onSettled = null
     study.bind(page, accepted)
     page = accepted
+    selection.refresh(accepted)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     requestLayout()
     invalidate()
     onChange(accepted)
   }
 
-  fun clearSelection() = touch.clearSelection()
+  fun clearSelection() {
+    pendingSelection = null
+    selection.clear()
+  }
 
-  fun selectedObjects() = touch.selectionForReview()
+  fun selectedObjects(): Pair<Set<String>, RectF>? =
+    if (selection.ids.isEmpty()) null else selection.ids.toSet() to RectF(selection.area)
+
+  /** N1 · Sceglie gli oggetti appena incollati, anche se la pagina che li contiene non è ancora arrivata al foglio. */
+  fun selectWhenShown(ids: Set<String>) {
+    if (ids.isEmpty()) return
+    if (ids.all { id -> page.strokes.any { it.id == id } || page.images.any { it.id == id } }) {
+      pendingSelection = null
+      selection.select(ids)
+    } else pendingSelection = ids
+  }
 
   fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
     if (readingOnly) return
@@ -352,7 +395,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       canvas.drawRect(view.origin.x.toFloat(), view.origin.y.toFloat(), (view.origin.x + page.width * view.scale).toFloat(),
         (view.origin.y + view.sheetHeight * view.scale).toFloat(), paperFill)
     }
-    paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia)
+    val lifted = selection.live()
+    paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
+    if (lifted != null) paper.drawImages(canvas, page, lifted.images, toScreen, lifted.matrix, dark, bitmap, missingMedia)
     pdfNavigation.draw(canvas, toScreen)
     readingMark.draw(canvas, toScreen)
     canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
@@ -365,7 +410,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
       ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true,
         uncovered = if (study.count > 0) study::reveal else null,
-        skip = if (onScreen) wet.pending else emptySet(), pieces = erasedPieces())
+        skip = if (onScreen) wet.pending else emptySet(), pieces = erasedPieces(), lifted = lifted?.lifted)
       study.frame = inkIndex
       if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
         ink.drawLive(canvas, live, toScreen, darkInk)
@@ -384,25 +429,40 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     listening.draw(canvas, toScreen)
     transform?.let { view ->
       val live = touch.live()
-      if (study.count > 0 || live?.brush == Brush.TAPE) {
+      val lifted = selection.live()?.lifted
+      if (study.count > 0 || live?.brush == Brush.TAPE || lifted?.strokes?.any { it.brush == Brush.TAPE } == true) {
         canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
           (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
           val darkInk = dark && page.paperFollowsTheme
           ink.foreground(canvas, toScreen, darkInk, study::reveal, resources.displayMetrics.density / view.scale.toFloat(),
-            erasedPieces())
+            erasedPieces(), lifted)
           if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
         }
         if (study.animating) postInvalidateOnAnimation()
       }
     }
     touch.drawOverlay(canvas, toScreen)
+    transform?.let { selection.drawOverlay(canvas, it, dark && page.paperFollowsTheme) }
+    scroll.draw(canvas)
   }
 
   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-    (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
+    scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) onGestureStart()
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      onGestureStart()
+      scroll.stop()
+    }
+    // N1 · La barra di scorrimento visibile prende il dito (o il mouse) prima del foglio.
+    if (scroll.touch(event)) {
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        textTouch = false
+        touch.cancel()
+      }
+      return true
+    }
     if (event.actionMasked == MotionEvent.ACTION_DOWN) listening.cancelTap()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       pdfNavigation.clear()
@@ -454,10 +514,22 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // N1 · Pag↓, Pag↑, Inizio e Fine scorrono la nota quando non si sta scrivendo testo (anche in lettura).
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && !event.isAltPressed && scroll.key(event.keyCode)) {
+      return true
+    }
     if (readingOnly) return super.dispatchKeyEvent(event)
-    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V &&
-      !event.isAltPressed && (event.isCtrlPressed || event.isMetaPressed)) {
-      if (event.repeatCount == 0 && !editor.pastePhoto()) editor.clipboardError()
+    val command = !event.isAltPressed && (event.isCtrlPressed || event.isMetaPressed)
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && command && selection.ids.isNotEmpty() &&
+      (event.keyCode == KeyEvent.KEYCODE_C || event.keyCode == KeyEvent.KEYCODE_X)) {
+      if (event.repeatCount == 0) copySelection(cut = event.keyCode == KeyEvent.KEYCODE_X)
+      return true
+    }
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V && command) {
+      // N1 · Se gli appunti di sistema hanno ancora i nostri tratti, si incollano quelli; altrimenti una foto, come prima.
+      if (event.repeatCount == 0 && !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto()) {
+        editor.clipboardError()
+      }
       return true
     }
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.isPrintingKey &&
@@ -512,7 +584,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onDetachedFromWindow() {
     wet.detach()
+    scroll.reset()
     touch.reset()
+    touch.release()
     study.cancel()
     study.coverAll()
     dragTarget = null
@@ -540,6 +614,90 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return found
   }
 
+  /** N1 · Il riquadro della selezione sullo schermo, come si vede adesso (anche durante un gesto). */
+  internal fun selectionOutline(): RectF? = transform?.let { selection.outline(it) }
+
+  internal fun gripCenter(grip: Grip): ScreenPoint? = transform?.let { selection.center(grip, it) }
+
+  internal fun gripAt(point: ScreenPoint): Grip? = transform?.let { selection.gripAt(point, it) }
+
+  /**
+   * N1 · Copia (o taglia, in un passo di storia) la selezione negli appunti dell'app, con un'immagine PNG in quelli di
+   * sistema per le altre app.
+   */
+  internal fun copySelection(cut: Boolean): Boolean {
+    val ids = selection.ids
+    if (ids.isEmpty()) return false
+    val content = InkClip.capture(page, ids) ?: return false
+    val entry = InkClipboard.copy(context, noteId, content, picture(content))
+    onCopied(entry)
+    if (cut && !readingOnly) {
+      val before = page
+      change(page.copy(strokes = page.strokes.filterNot { it.id in ids },
+        images = page.images.filterNot { it.id in ids && !it.locked }))
+      if (page !== before) clearSelection()
+    }
+    return true
+  }
+
+  /** La selezione disegnata su carta bianca, al più [CLIP_PIXELS] di lato: quello che un'altra app riceve. */
+  private fun picture(content: InkClip.Content): Bitmap? {
+    if (content.width <= 0f || content.height <= 0f) return null
+    val margin = 8f
+    val scale = minOf(2f, CLIP_PIXELS / (maxOf(content.width, content.height) + 2 * margin))
+    val width = ((content.width + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
+    val height = ((content.height + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
+    return try {
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      canvas.drawColor(Color.WHITE)
+      val matrix = Matrix().apply {
+        setTranslate(margin - content.left, margin - content.top)
+        postScale(scale, scale)
+      }
+      PaperRenderer().drawImages(canvas, NotePage(width = page.width, height = page.height), content.images, matrix,
+        null, false, bitmap = this.bitmap, missingMedia = missingMedia)
+      NotebookInkRenderer().draw(canvas, content.strokes, matrix, dark = false)
+      bitmap
+    } catch (_: OutOfMemoryError) {
+      null
+    } catch (_: IllegalArgumentException) {
+      null
+    }
+  }
+
+  /** N1 · TalkBack, Switch Access e tastiere: ingrandisci, riduci, ruota la selezione; avanti e indietro di uno schermo. */
+  private fun transformSelection(scale: Float, degrees: Float): Boolean {
+    val ids = selection.ids
+    if (ids.isEmpty() || readingOnly) return false
+    val next = SelectionEdits.adjust(page, ids, scale, degrees, null) ?: return false
+    change(next)
+    return true
+  }
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    val forward = scroll.canScroll(true)
+    val backward = scroll.canScroll(false)
+    info.isScrollable = forward || backward
+    if (forward) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    if (backward) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    if (selection.ids.isNotEmpty() && !readingOnly) for (action in SELECTION_ACTIONS) {
+      info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
+    }
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
+    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> scroll.page(true)
+    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> scroll.page(false)
+    R.string.qn_selection_enlarge -> transformSelection(ENLARGE, 0f)
+    R.string.qn_selection_shrink -> transformSelection(1f / ENLARGE, 0f)
+    R.string.qn_selection_turn -> transformSelection(1f, 90f)
+    R.string.qn_copy_selection -> copySelection(cut = false)
+    R.string.qn_cut_selection -> copySelection(cut = true)
+    else -> super.performAccessibilityAction(action, arguments)
+  }
+
   internal fun screenMatrix(): Matrix = toScreen
 
   /** Per le prove: quante geometrie d'inchiostro il foglio ha costruito finora. */
@@ -563,6 +721,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return page.copy(height = max(page.height, (position + page.width * .75).toFloat()).coerceAtMost(10_000_000f))
   }
 }
+
+private const val CLIP_PIXELS = 2048f
+private const val ENLARGE = 1.1f
+private val SELECTION_ACTIONS = intArrayOf(R.string.qn_selection_enlarge, R.string.qn_selection_shrink,
+  R.string.qn_selection_turn, R.string.qn_copy_selection, R.string.qn_cut_selection)
 
 internal fun MotionEvent.isStylus(index: Int) =
   getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
