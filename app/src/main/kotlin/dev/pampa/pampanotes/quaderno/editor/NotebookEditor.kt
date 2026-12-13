@@ -13,12 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -32,7 +33,6 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
-import dev.pampa.pampanotes.core.quaderno.ink.InkClip
 import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -49,9 +49,6 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
-import java.io.File
-import java.io.IOException
-import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -76,6 +73,7 @@ internal fun NotebookEditor(
   onImage: (SheetPoint) -> Unit,
   onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
   onNotice: (Int) -> Unit,
+  onNoticeText: (String) -> Unit = {},
   onExport: () -> Unit,
   onPrint: () -> Unit,
   onAria: (AriaFocus) -> Unit,
@@ -121,6 +119,8 @@ internal fun NotebookEditor(
   val systemDark = isSystemInDarkTheme()
   var dark by rememberSaveable { mutableStateOf(systemDark) }
   val context = LocalContext.current
+  val resources = LocalResources.current
+  val paster = remember(context) { InkPaster(context.cacheDir) }
   val listeningLead = remember(context) { ListeningLead(context) }
   val settings = remember(context) { ToolPreferences(context) }
   var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(settings.load()) }
@@ -232,8 +232,8 @@ internal fun NotebookEditor(
 
   /**
    * N1 · Incolla i tratti e le foto copiati, al centro di quello che si vede o dove il lazo si è fermato ([at]), in un
-   * solo passo di storia, e li lascia scelti per spostarli. Le foto di un'altra nota arrivano coi loro file: ognuna in
-   * una copia sua, che la nota toglie dopo averla salvata.
+   * solo passo di storia, e li lascia scelti per spostarli. Le foto già nella nota (o nella sua storia) non chiedono
+   * file; quelle perse restano fuori e i tratti arrivano lo stesso ([InkPaster]).
    */
   fun pasteInk(at: SheetPoint?): Boolean {
     pasteOffer = null
@@ -244,40 +244,23 @@ internal fun NotebookEditor(
     }
     val sheet = canvas ?: return false
     if (readingOnly) return false
-    val target = session.state.value.page
-    val placed = InkClip.place(entry.content, target, at ?: sheet.visibleCenter())
-    if (placed == null) {
-      onNotice(R.string.qn_paste_ink_failed)
-      return true
-    }
-    val ids = buildSet {
-      placed.strokes.forEach { add(it.id) }
-      placed.images.forEach { add(it.id) }
-    }
-    if (placed.images.isEmpty()) {
-      if (session.paste(target.id, placed.strokes, emptyList(), emptyMap())) sheet.selectWhenShown(ids)
-      else onNotice(R.string.qn_paste_ink_failed)
-      return true
-    }
-    if (entry.noteId != info.id && !entry.ready) {
-      onNotice(R.string.qn_paste_ink_waiting)
-      return true
-    }
+    val targetId = session.state.value.page.id
+    val point = at ?: sheet.visibleCenter()
     scope.launch {
-      val folder = File(sheet.context.cacheDir, "clipboard-paste/${UUID.randomUUID()}")
-      val files = withContext(Dispatchers.IO) {
-        try {
-          folder.mkdirs()
-          entry.files.mapValues { (digest, file) -> File(folder, digest).also { file.copyTo(it, overwrite = true) } }
-        } catch (_: IOException) {
-          emptyMap()
+      when (val outcome = paster.paste(entry, session, targetId, point)) {
+        InkPaster.Outcome.Empty -> onNotice(R.string.qn_paste_ink_empty)
+        InkPaster.Outcome.Waiting -> onNotice(R.string.qn_paste_ink_waiting)
+        InkPaster.Outcome.TooLarge -> onNotice(R.string.qn_paste_ink_failed)
+        InkPaster.Outcome.Limit -> onNotice(R.string.qn_paste_ink_limit)
+        InkPaster.Outcome.Refused -> onNotice(R.string.qn_paste_ink_error)
+        is InkPaster.Outcome.Pasted -> {
+          if (outcome.ids.isNotEmpty()) canvas?.selectWhenShown(outcome.ids)
+          if (outcome.missingPhotos > 0) {
+            val plural = if (outcome.ids.isEmpty()) R.plurals.qn_paste_ink_photos_lost
+              else R.plurals.qn_paste_ink_partial
+            onNoticeText(resources.getQuantityString(plural, outcome.missingPhotos, outcome.missingPhotos))
+          }
         }
-      }
-      val pasted = session.paste(target.id, placed.strokes, placed.images, files) { folder.deleteRecursively() }
-      if (pasted) canvas?.selectWhenShown(ids)
-      else {
-        withContext(Dispatchers.IO) { folder.deleteRecursively() }
-        onNotice(if (entry.ready) R.string.qn_paste_ink_failed else R.string.qn_paste_ink_waiting)
       }
     }
     return true
@@ -513,6 +496,9 @@ internal fun NotebookEditor(
                 sheet.scroll.color = scrollColor.toArgb()
                 sheet.noteId = info.id
                 sheet.onPasteInk = { pasteInk(null) }
+                sheet.onCutKept = { kept ->
+                  onNoticeText(resources.getQuantityString(R.plurals.qn_cut_photos_kept, kept, kept))
+                }
                 sheet.onCopied = { entry ->
                   InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
                 }
@@ -534,15 +520,7 @@ internal fun NotebookEditor(
               onRelease = { it.editor.finishEditing(); canvas = null },
             )
             pasteOffer?.let { (at, screen) ->
-              // N1 · Sopra il punto in cui il lazo si è fermato (sotto, se in cima non c'è posto).
-              val lift = with(density) { 72.dp.roundToPx() }
-              val half = with(density) { 24.dp.roundToPx() }
-              FluidGlassContainer(Modifier.offset {
-                val y = screen.y.roundToInt() - lift
-                IntOffset((screen.x.roundToInt() - half).coerceAtLeast(0), if (y >= 0) y else screen.y.roundToInt() + half)
-              }) {
-                FluidCapsuleAction(FluidIcons.Inbox, stringResource(R.string.qn_paste_ink), { pasteInk(at) })
-              }
+              PasteOfferCapsule(screen, onPaste = { pasteInk(at) })
             }
           }
         }
@@ -757,6 +735,37 @@ internal fun NotebookEditor(
       onDismiss = { image = null }) { replacement, pin ->
       if (!session.reframePicture(page.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
       image = null
+    }
+  }
+}
+
+@Composable
+internal fun PasteOfferCapsule(at: ScreenPoint, onPaste: () -> Unit, modifier: Modifier = Modifier) {
+  // N1, L10 · Sopra il punto in cui il lazo si è fermato (sotto se in cima non c'è posto), dentro i bordi, in misure
+  // dell'engine e con coordinate fisiche perché `at` arriva da MotionEvent (sempre dal bordo sinistro, anche in RTL).
+  val gap = FluidMetrics.ScreenEdgeMargin
+  val margin = FluidMetrics.CapsuleSideMargin
+  Layout(
+    modifier = modifier.fillMaxSize(),
+    content = {
+      FluidGlassContainer {
+        FluidCapsuleAction(FluidIcons.Inbox, stringResource(R.string.qn_paste_ink), onPaste)
+      }
+    },
+  ) { measurables, constraints ->
+    val capsule = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+    val maxW = constraints.maxWidth
+    val maxH = constraints.maxHeight
+    val gapPx = gap.roundToPx()
+    val marginPx = minOf(margin.roundToPx(), ((maxW - capsule.width) / 2).coerceAtLeast(0))
+    val x = (at.x.roundToInt() - capsule.width / 2)
+      .coerceIn(marginPx, (maxW - capsule.width - marginPx).coerceAtLeast(marginPx))
+    val above = at.y.roundToInt() - capsule.height - gapPx
+    val below = at.y.roundToInt() + gapPx
+    val maxY = (maxH - capsule.height).coerceAtLeast(0)
+    val y = (if (above >= 0) above else below).coerceIn(0, maxY)
+    layout(maxW, maxH) {
+      capsule.place(x, y)
     }
   }
 }

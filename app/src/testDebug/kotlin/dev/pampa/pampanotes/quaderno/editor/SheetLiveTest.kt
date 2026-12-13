@@ -26,6 +26,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -51,8 +52,25 @@ class SheetLiveTest {
     sheet.onChange = { edits.add(it) }
   }
 
+  @Before fun setupClipboard() {
+    resetFileProviderCache()
+  }
+
   @After fun close() {
     activity.pause().stop().destroy()
+    InkClipboard.clear(context)
+    val deadline = System.currentTimeMillis() + 5_000
+    while (!InkClipboard.idle && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    resetFileProviderCache()
+  }
+
+  private fun resetFileProviderCache() {
+    // Robolectric crea un nuovo cacheDir per ogni test, ma FileProvider.sCache resta statico nel sandbox.
+    runCatching {
+      val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+      cache.isAccessible = true
+      (cache.get(null) as? MutableMap<*, *>)?.clear()
+    }
   }
 
   private fun open(page: NotePage, tools: NotebookTools = lasso) {
@@ -231,6 +249,12 @@ class SheetLiveTest {
     assertTrue(sheet.copySelection(cut = false))
     val entry = requireNotNull(InkClipboard.entry)
     assertEquals(listOf(a.storedAttributes), entry.content.strokes.map { it.storedAttributes })
+    val deadline = System.currentTimeMillis() + 10_000
+    while (!InkClipboard.idle) {
+      assertTrue("in attesa degli appunti di sistema", System.currentTimeMillis() < deadline)
+      Thread.sleep(5)
+      idle(5)
+    }
     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
     assertEquals("image/png", clip?.description?.getMimeType(0))
     assertTrue(sheet.copySelection(cut = true))

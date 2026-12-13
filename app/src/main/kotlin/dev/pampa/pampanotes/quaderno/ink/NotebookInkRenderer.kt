@@ -23,9 +23,9 @@ import kotlin.math.PI
 internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
 
 /**
- * N1 · Una selezione che si sta muovendo: i tratti [ids] non si disegnano al loro posto ma come [strokes], sopra gli
- * altri. Con [matrix] sono gli stessi tratti della pagina e la stessa geometria in cache, solo spostata, scalata o
- * ruotata; senza, sono tratti nuovi (un allungamento cambia la forma) e la geometria si rifà.
+ * N1 · Una selezione che si sta muovendo: i tratti [ids] non si disegnano al loro posto ma come [strokes], ciascuno nel
+ * proprio piano (velatura del nastro, evidenziatore sotto l'inchiostro, penna, nastro sopra il testo: L9). Con [matrix]
+ * sono gli stessi tratti della pagina e la stessa geometria in cache, solo spostata, scalata, allungata o ruotata (M5).
  */
 internal class Lifted(val ids: Set<String>, val strokes: List<PenStroke>, val matrix: Matrix?)
 
@@ -119,13 +119,30 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
           }
         }
       }
-      if (snapshot) index.visitSnapshot(strokes, clip, wash, drawStroke)
-      else index.visit(strokes, clip, wash, drawStroke)
-      if (lifted != null) for (stroke in lifted.strokes) {
-        val tape = stroke.brush == Brush.TAPE
-        if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
+      if (snapshot) index.prepareSnapshot(strokes, clip) else index.prepare(strokes, clip)
+      // L9 · Ogni tratto sollevato resta nel proprio piano: velature, evidenziatori, penne, nastri.
+      if (wash != null) {
+        index.visitTapes(wash)
+        if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
+          val reveal = uncovered?.invoke(stroke.id) ?: 0f
+          if (reveal > 0f) drawLiftedWash(canvas, stroke, lifted.matrix, dark, reveal)
+        }
+      }
+      if (layer != InkLayer.TAPE) {
+        index.visitMarkers(drawStroke)
+        if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.HIGHLIGHTER) {
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f)
+        }
+        index.visitPens(drawStroke)
+        if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush != Brush.HIGHLIGHTER && stroke.brush != Brush.TAPE) {
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f)
+        }
+      }
+      index.visitTapes(drawStroke)
+      if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
+        if (layer == InkLayer.ALL || layer == InkLayer.TAPE) {
           drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, 0f)
-        } else if (cachePaths && tape && lifted.matrix != null) {
+        } else if (cachePaths && lifted.matrix != null) {
           cache[index.fullWindow(stroke)]?.lastFrame = frame
         }
       }
@@ -180,6 +197,22 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     try {
       canvas.concat(matrix)
       render(canvas, stroke, window.runs, liftedScreen, dark, geometry, reveal, unit)
+    } finally {
+      canvas.restoreToCount(saved)
+    }
+  }
+
+  private fun drawLiftedWash(canvas: Canvas, stroke: PenStroke, matrix: Matrix?, dark: Boolean, reveal: Float) {
+    val geometry = if (matrix == null) keptGeometry(stroke)
+      else if (cachePaths) {
+        val window = index.fullWindow(stroke)
+        cache[window] ?: admit(window)
+      } else null
+    geometry?.lastFrame = frame
+    val saved = canvas.save()
+    try {
+      if (matrix != null) canvas.concat(matrix)
+      tapeLook.drawUnder(canvas, tapePath(stroke, geometry), displayColor(stroke, dark), reveal)
     } finally {
       canvas.restoreToCount(saved)
     }

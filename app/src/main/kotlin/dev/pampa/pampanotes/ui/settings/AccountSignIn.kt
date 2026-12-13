@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.sync.SyncException
 import dev.pampa.pampanotes.core.sync.SyncReport
 import dev.pampa.pampanotes.core.sync.SyncRepository
 import dev.pampa.pampanotes.core.transcription.ComputerAuth
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.work.AlignmentScheduler
 import dev.pampa.pampanotes.work.CloudRelayScheduler
 import dev.pampa.pampanotes.work.WorkScheduler
@@ -71,12 +72,14 @@ class AccountSignIn private constructor(
   private val isOfficialUrl: (String) -> Boolean,
   private val defaultSyncUrl: String,
   private val computerAuth: ComputerAuth?,
+  private val onSessionWiped: () -> Unit = {},
 ) {
   /** Serializza la sezione critica locale (verifica stato Store + commit/wipe) evitando corse al primo accesso. */
   private val sessionMutex = Mutex()
 
   @Inject
   constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext appContext: Context,
     settingsStore: PampaSettingsStore,
     api: SyncApi,
     repository: SyncRepository,
@@ -98,6 +101,7 @@ class AccountSignIn private constructor(
     isOfficialUrl = { url -> isOfficialSyncUrl(url, BuildConfig.DEFAULT_SYNC_URL) },
     defaultSyncUrl = BuildConfig.DEFAULT_SYNC_URL,
     computerAuth = computerAuth,
+    onSessionWiped = { InkClipboard.clear(appContext) },
   )
 
   @VisibleForTesting
@@ -303,6 +307,7 @@ class AccountSignIn private constructor(
   private suspend fun wipeAccountLocalLocked(): RemoteWipeResult {
     val result = settingsStore.wipeAccountSession()
     computerAuth?.invalidateAll()
+    runCatching { onSessionWiped() }
     if (result.clearedSyncSession) {
       runCatching { alignment?.stopAll() }
       scheduler.setPeriodicSync(false)
@@ -441,6 +446,7 @@ class AccountSignIn private constructor(
     if (change.serverChanged && !removed.isNullOrBlank() && removed != previousToken) {
       revokeQuietly(change.removedServerUrl, removed)
     }
+    if (change.serverChanged) runCatching { onSessionWiped() }
     if (change.serverChanged || !token.isNullOrBlank()) computerAuth?.invalidateAll()
     val after = settingsStore.current()
     if (after.syncEnabled && after.syncHasToken) {

@@ -41,6 +41,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var panning = false
   /** N1 · Il gesto tiene una maniglia della selezione (o il suo interno, per spostarla). */
   private var manipulating = false
+  /** M3 · Maniglia (o interno) toccata ma ancora entro la soglia di sistema: un tocco fermo non modifica niente. */
+  private var pendingGrip: Grip? = null
+  /** L1/L2 · Contatto largo (palmo): non spunta caselle, non prende maniglie, non sposta. */
+  private var palm = false
   /** N1 · La casella di una lista sotto il primo punto: un tocco la spunta, con qualunque strumento ([TAP_TOOLS]). */
   private var tapBox: Int? = null
   private var down = ScreenPoint(0.0, 0.0)
@@ -120,22 +124,23 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return page.text.figures.any { it.imageId == image.id }
   }
 
-  fun consume(event: MotionEvent): Boolean {
+  fun consume(event: MotionEvent, stoppedFling: Boolean = false): Boolean {
     if (sheet.transform == null) return false
     val index = event.actionIndex
+    val tracker = velocity ?: VelocityTracker.obtain().also { velocity = it }
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-      velocity?.clear()
+      tracker.clear()
       pinched = false
     }
     if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) pinched = true
-    (velocity ?: VelocityTracker.obtain().also { velocity = it }).addMovement(event)
+    tracker.addMovement(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_CANCEL -> cancel()
-      MotionEvent.ACTION_DOWN -> begin(event, index)
+      MotionEvent.ACTION_DOWN -> begin(event, index, stoppedFling)
       MotionEvent.ACTION_POINTER_DOWN -> {
         if (stylus) return true
         stopGesture()
-        if (event.isStylus(index)) begin(event, index) else pinch(event)
+        if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
       }
       MotionEvent.ACTION_MOVE -> {
         if (!stylus && event.pointerCount >= 2) pinch(event)
@@ -160,7 +165,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return true
   }
 
-  private fun begin(event: MotionEvent, index: Int) {
+  private fun isPalm(event: MotionEvent, index: Int): Boolean {
+    if (event.isStylus(index) || event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE) return false
+    val major = event.getTouchMajor(index)
+    return major.isFinite() && major >= resourcesPx(PALM_DP)
+  }
+
+  private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean) {
     stopGesture()
     val view = sheet.transform ?: return
     // A presenter's earlier marks stay while the laser keeps pointing (D42).
@@ -168,6 +179,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     live = null
     pointer = event.getPointerId(index)
     stylus = event.isStylus(index)
+    palm = isPalm(event, index)
     last = event.screen(index)
     down = last!!
     travelled = 0.0
@@ -175,6 +187,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     latest = first
     downTime = event.eventTime
     current = sheet.tools
+    if (palm) {
+      suppressed = true
+      return
+    }
     if (stylus && !sheet.readingOnly) {
       val effect = button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
       if (effect == StylusButton.Effect.TEMPORARY_ERASER || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
@@ -183,25 +199,23 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
       sheet.requestUnbufferedDispatch(event)
     }
-    tapBox = if (!sheet.readingOnly && current.selected in TAP_TOOLS) sheet.editor.checkboxAt(first) else null
-    // N1 · Una maniglia (o l'interno) della selezione si prende con la penna o col dito; fuori, la penna scrive (o
-    // ripassa il lazo) e la selezione finisce. La gomma resta una gomma anche sopra la selezione.
+    tapBox = if (!sheet.readingOnly && !stoppedFling && current.selected in TAP_TOOLS) sheet.editor.checkboxAt(first) else null
+    // L2 · Prima la regola del dito: senza «disegna col dito», un dito dentro la selezione scorre la nota invece di
+    // spostarla; sulle maniglie le prende (mai un palmo, già fermato sopra).
+    panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
+      fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
     val selection = sheet.selection
     if (!sheet.readingOnly && selection.ids.isNotEmpty() && current.selected != EditorTool.ERASER &&
       current.selected != EditorTool.LASER) {
       val grip = selection.gripAt(last!!, view)
-      if (grip != null) {
-        manipulating = true
-        sheet.wet.handoff()
-        sheet.writing.cancel()
-        sheet.editor.finishEditing()
-        selection.begin(grip, first)
-        sheet.invalidate()
+      if (grip != null && (grip != Grip.MOVE || !panning)) {
+        // M3 · Aspetta la soglia del sistema prima di iniziare il gesto sulla selezione: un tocco fermo non cambia niente.
+        pendingGrip = grip
+        tapBox = null
+        panning = false
         return
       }
     }
-    panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
-      fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
     if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
       sheet.study.start(last!!, first, stylus)
     }
@@ -276,11 +290,30 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (suppressed) return
     val view = sheet.transform ?: return
     val target = event.screen(index)
+    if (isPalm(event, index)) {
+      palm = true
+      tapBox = null
+      if (pendingGrip != null) {
+        pendingGrip = null
+        suppressed = true
+        return
+      }
+    }
     sheet.study.update(event, index)
     val previous = last ?: return
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
     last = target
     travelled = max(travelled, hypot(target.x - down.x, target.y - down.y))
+    val waiting = pendingGrip
+    if (waiting != null) {
+      if (travelled <= gripSlop()) return
+      pendingGrip = null
+      manipulating = true
+      sheet.wet.handoff()
+      sheet.writing.cancel()
+      sheet.editor.finishEditing()
+      sheet.selection.begin(waiting, first)
+    }
     if (manipulating) {
       latest = view.toSheet(target)
       sheet.selection.drag(latest)
@@ -426,6 +459,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun end(event: MotionEvent, index: Int) {
     val previous = sheet.page
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+    if (isPalm(event, index)) palm = true
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
     if (!suppressed && sheet.study.finish(event, index)) {
       stopGesture()
@@ -433,7 +467,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     // N1 · Un tocco fermo e breve su una casella la spunta, con la penna, l'evidenziatore, la gomma o il lazo: il punto,
     // la cancellatura o il lazo del tocco non restano. Un tratto che parte da lì si è mosso oltre la soglia e disegna.
-    val tapped = tapBox?.takeIf { !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
+    val tapped = tapBox?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     if (tapped != null) {
       sheet.writing.cancel()
       stopGesture()
@@ -441,11 +475,25 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.invalidate()
       return
     }
+    val waiting = pendingGrip
+    if (waiting != null) {
+      pendingGrip = null
+      if (!palm && !suppressed && travelled > gripSlop()) {
+        manipulating = true
+        sheet.wet.handoff()
+        sheet.writing.cancel()
+        sheet.editor.finishEditing()
+        sheet.selection.begin(waiting, first)
+      } else {
+        stopGesture()
+        return
+      }
+    }
     if (manipulating) {
       sheet.transform?.let { sheet.selection.drag(it.toSheet(event.screen(index))) }
       sheet.selection.finish()?.let { sheet.change(it) }
       sheet.selection.refresh(sheet.page)
-    } else if (!suppressed && panning && !pinched) {
+    } else if (!suppressed && panning && !pinched && travelled > slop) {
       velocity?.let {
         it.computeCurrentVelocity(1000)
         sheet.scroll.fling(it.getXVelocity(pointer), it.getYVelocity(pointer))
@@ -538,6 +586,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     } finally { canvas.restoreToCount(saved) }
   }
 
+  /** M3 · Col dito vale la soglia di sistema; con la punta della penna bastano pochi dp per distinguere un tocco fermo da un trascinamento. */
+  private fun gripSlop(): Double =
+    if (stylus) minOf(slop.toDouble(), resourcesPx(STYLUS_SLOP_DP).toDouble()) else slop.toDouble()
+
   private fun resourcesPx(value: Float) = sheet.resources.displayMetrics.density * value
 
   private fun PageImage.contains(point: SheetPoint): Boolean {
@@ -557,6 +609,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(align)
     if (manipulating) sheet.selection.cancel()
     manipulating = false
+    pendingGrip = null
+    palm = false
     tapBox = null
     if (drawing != null) sheet.writing.interrupt()
     if (wet) sheet.wet.drop()
@@ -595,6 +649,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   fun release() {
+    velocity?.clear()
     velocity?.recycle()
     velocity = null
   }
@@ -603,6 +658,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val MAX_GESTURE_POINTS = 8192
     /** N1 · Un tocco su una casella: fermo entro la soglia del sistema e non più lungo di così. */
     const val TAP_MS = 300L
+    /** L1/L2 · Oltre un pollice di impronta non è un dito ma il palmo della mano. */
+    const val PALM_DP = 160f
+    /** M3 · Un tocco fermo della penna su una maniglia (col suo tremolio) sta sotto questa soglia. */
+    const val STYLUS_SLOP_DP = 4f
     val TAP_TOOLS = setOf(EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.ERASER, EditorTool.LASSO)
   }
 }

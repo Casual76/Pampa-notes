@@ -30,11 +30,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
     draw: (PenStroke, InkWindow) -> Unit,
   ) {
-    // A List may be edited in place, even when its size and stroke IDs stay the same.
-    snapshot = null
-    spatial = null
-    resetLayers()
-    scan(strokes) { select(it, clip) }
+    prepare(strokes, clip)
     drawLayers(draw, under)
   }
 
@@ -43,8 +39,22 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
     draw: (PenStroke, InkWindow) -> Unit,
   ): Int {
+    val checks = prepareSnapshot(strokes, clip)
+    drawLayers(draw, under)
+    return checks
+  }
+
+  internal fun prepare(strokes: List<PenStroke>, clip: Rect) {
+    // A List may be edited in place, even when its size and stroke IDs stay the same.
+    snapshot = null
+    spatial = null
+    resetLayers()
+    scan(strokes) { select(it, clip) }
+  }
+
+  internal fun prepareSnapshot(strokes: List<PenStroke>, clip: Rect): Int {
     if (strokes.size < MIN_INDEX_SIZE) {
-      visit(strokes, clip, under, draw)
+      prepare(strokes, clip)
       return strokes.size
     }
     resetLayers()
@@ -65,9 +75,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       rebuilds++
       snapshot = strokes
     }
-    val checks = tree.visit(clip) { select(it, clip) }
-    drawLayers(draw, under)
-    return checks
+    return tree.visit(clip) { select(it, clip) }
   }
 
   private inline fun scan(strokes: List<PenStroke>, accept: (Entry) -> Unit) {
@@ -136,7 +144,15 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   /** The strips the last frame drew, for the low-latency layer that must stay below them (D40). */
   fun visibleTapes(): List<PenStroke> = tapes.map { it.stroke }
 
-  /** Replay the foreground of the last visit without rescanning the sheet. */
+  /** Replay each z-order layer of the last visit without rescanning the sheet. */
+  fun visitMarkers(draw: (PenStroke, InkWindow) -> Unit) {
+    markers.forEach { draw(it.stroke, it.window) }
+  }
+
+  fun visitPens(draw: (PenStroke, InkWindow) -> Unit) {
+    pens.forEach { draw(it.stroke, it.window) }
+  }
+
   fun visitTapes(draw: (PenStroke, InkWindow) -> Unit) {
     tapes.forEach { draw(it.stroke, it.window) }
   }

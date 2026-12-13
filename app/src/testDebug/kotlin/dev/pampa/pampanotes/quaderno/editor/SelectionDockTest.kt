@@ -17,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import org.junit.Assert.*
@@ -102,5 +103,27 @@ class SelectionDockTest {
     rule.onNodeWithContentDescription(expected).assertExists()
     rule.onNodeWithText(app.getString(R.string.qn_cancel)).performScrollTo().performClick()
     assertTrue(results.isEmpty())
+  }
+
+  // L10 · La capsula «Incolla» resta dentro il bordo destro e usa coordinate fisiche anche in RTL.
+  @Test fun pasteOfferCapsuleStaysWithinEdgesInRtl() {
+    var pasted = 0
+    rule.setContent {
+      PampaTheme(EngineSettings()) {
+        CompositionLocalProvider(LocalDensity provides Density(1f, 1f), LocalLayoutDirection provides LayoutDirection.Rtl) {
+          Box(Modifier.fillMaxSize()) {
+            PasteOfferCapsule(ScreenPoint(355.0, 200.0), onPaste = { pasted++ })
+          }
+        }
+      }
+    }
+    val node = action(R.string.qn_paste_ink)
+    val bounds = node.fetchSemanticsNode().boundsInRoot
+    assertTrue("dentro il bordo sinistro: $bounds", bounds.left >= 0f)
+    assertTrue("dentro il bordo destro (360): $bounds", bounds.right <= 360f)
+    assertTrue("vicino al punto destro anche in RTL: $bounds", bounds.left > 200f)
+    assertTrue("sopra il tocco (y=200): $bounds", bounds.bottom < 200f)
+    node.performClick()
+    assertEquals(1, pasted)
   }
 }

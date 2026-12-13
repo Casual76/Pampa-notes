@@ -36,6 +36,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   private val fade = Runnable { sheet.invalidate() }
   private var shownUntil = 0L
   private var grabbed = false
+  private var pointer = -1
   private var grabOffset = 0f
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val drawn = RectF()
@@ -81,7 +82,10 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     sheet.invalidate()
   }
 
-  /** Le dita e il mouse sulla barra visibile la prendono. Restituisce `true` se l'evento è della barra. */
+  /**
+   * Le dita e il mouse sulla barra visibile la prendono. Segue solo il puntatore che l'ha afferrata; se arriva una
+   * penna lascia subito la barra e l'evento passa al foglio (M4). Restituisce `true` se l'evento è della barra.
+   */
   fun touch(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
@@ -89,28 +93,53 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_MOUSE) return false
         if (!visible) return false
         val thumb = thumb() ?: return false
-        if (!thumb.contains(event.x, event.y)) return false
+        if (!thumb.contains(event.getX(0), event.getY(0))) return false
         stop()
         grabbed = true
-        grabOffset = event.y - thumb.top
+        pointer = event.getPointerId(0)
+        grabOffset = event.getY(0) - thumb.top
         sheet.invalidate()
+        return true
+      }
+      MotionEvent.ACTION_POINTER_DOWN -> {
+        if (!grabbed) return false
+        if (event.isStylus(event.actionIndex)) {
+          release()
+          return false
+        }
         return true
       }
       MotionEvent.ACTION_MOVE -> {
         if (!grabbed) return false
-        drag(event.y)
+        val index = event.findPointerIndex(pointer)
+        if (index < 0) release() else drag(event.getY(index))
+        return true
+      }
+      MotionEvent.ACTION_POINTER_UP -> {
+        if (!grabbed) return false
+        val index = event.actionIndex
+        if (event.getPointerId(index) == pointer) {
+          if (event.flags and MotionEvent.FLAG_CANCELED == 0) drag(event.getY(index))
+          release()
+        }
         return true
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         if (!grabbed) return false
-        if (event.actionMasked == MotionEvent.ACTION_UP) drag(event.y)
-        grabbed = false
-        shown()
+        if (event.actionMasked == MotionEvent.ACTION_UP && event.flags and MotionEvent.FLAG_CANCELED == 0) {
+          event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { drag(event.getY(it)) }
+        }
+        release()
         return true
       }
-      MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> return grabbed
     }
     return false
+  }
+
+  private fun release() {
+    grabbed = false
+    pointer = -1
+    shown()
   }
 
   private fun drag(y: Float) {
@@ -268,6 +297,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   fun reset() {
     stop()
     grabbed = false
+    pointer = -1
     shownUntil = 0L
     sheet.removeCallbacks(fade)
   }

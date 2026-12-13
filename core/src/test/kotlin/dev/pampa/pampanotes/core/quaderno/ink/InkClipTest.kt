@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.ink
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.PasteResult
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import java.io.File
@@ -73,7 +74,9 @@ class InkClipTest {
     val placed = requireNotNull(InkClip.place(clip, page, SheetPoint(540.0, 700.0)))
     val file = Files.createTempFile("clip", ".png").toFile().apply { writeBytes(ByteArray(1000)) }
     try {
-      assertTrue(session.paste(page.id, placed.strokes, placed.images, mapOf(photo.asset.sha256 to file)))
+      assertFalse(session.retains(photo.asset.sha256))
+      assertEquals(PasteResult.PASTED, session.paste(page.id, placed.strokes, placed.images, mapOf(photo.asset.sha256 to file)))
+      assertTrue(session.retains(photo.asset.sha256))
       val after = session.state.value.page
       assertEquals(1, after.strokes.size)
       assertEquals(1, after.images.size)
@@ -85,6 +88,39 @@ class InkClipTest {
     } finally {
       file.delete()
     }
-    assertFalse(session.paste("altra pagina", placed.strokes, emptyList(), emptyMap()))
+    assertEquals(PasteResult.NO_PAGE, session.paste("altra pagina", placed.strokes, emptyList(), emptyMap()))
+  }
+
+  // Revisione M7: incollare rispetta il budget di modifica della nota, come duplicare e trasferire.
+  @Test fun aPasteBeyondTheEditBudgetIsRefusedAndChangesNothing() {
+    val clip = requireNotNull(InkClip.capture(source, setOf("arrow", "box", "tape")))
+    val session = NotebookSession(NotebookDocument(pages = listOf(NotePage(strokes = listOf(far.copy(audio = null)))))) { saved, _ -> saved }
+    val page = session.state.value.page
+    val placed = requireNotNull(InkClip.place(clip, page, SheetPoint(540.0, 700.0)))
+    assertEquals(PasteResult.LIMIT, session.paste(page.id, placed.strokes, emptyList(), emptyMap(), maxStrokes = 3))
+    assertEquals(PasteResult.LIMIT, session.paste(page.id, placed.strokes, emptyList(), emptyMap(), maxPoints = 7))
+    assertSame(page, session.state.value.page)
+    assertFalse(session.state.value.canUndo)
+    assertEquals(PasteResult.PASTED, session.paste(page.id, placed.strokes, emptyList(), emptyMap(), maxStrokes = 4,
+      maxPoints = 8))
+  }
+
+  // Revisione L6: una foto senza file non lascia niente nella sessione.
+  @Test fun aRefusedPasteLeavesNoPendingPhoto() {
+    val clip = requireNotNull(InkClip.capture(source, setOf("photo")))
+    val session = NotebookSession(NotebookDocument(pages = listOf(NotePage()))) { saved, _ -> saved }
+    val page = session.state.value.page
+    val placed = requireNotNull(InkClip.place(clip, page, SheetPoint(540.0, 700.0)))
+    assertEquals(PasteResult.MISSING_FILES, session.paste(page.id, emptyList(), placed.images, emptyMap()))
+    assertFalse(session.retains(photo.asset.sha256))
+    val huge = placed.images.single().copy(width = 200_000f)
+    val file = Files.createTempFile("clip", ".png").toFile().apply { writeBytes(ByteArray(1000)) }
+    try {
+      assertEquals(PasteResult.INVALID, session.paste(page.id, emptyList(), listOf(huge), mapOf(photo.asset.sha256 to file)))
+      assertFalse(session.retains(photo.asset.sha256))
+      assertSame(page, session.state.value.page)
+    } finally {
+      file.delete()
+    }
   }
 }

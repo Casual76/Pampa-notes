@@ -5,6 +5,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.config.EngineRemoteConfig
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
@@ -27,6 +28,7 @@ import dev.pampa.pampanotes.core.transcription.GroqWhisperProvider
 import dev.pampa.pampanotes.core.transcription.OpenAiCompatProvider
 import dev.pampa.pampanotes.player.PlaybackCoordinator
 import dev.pampa.pampanotes.player.SessionPlayer
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.work.AppNotifications
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
@@ -122,7 +124,10 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
     AppNotifications.createChannels(this)
     // Uscita da remoto dall'Account Pampa: ferma la sincronizzazione e revoca la sessione locale
     // (solo se autenticata con Account Pampa) senza cancellare le note custodite sul telefono.
-    PampaAccount.onWiped(this) { accountSignIn.wipeRemoteSession() }
+    PampaAccount.onWiped(this) {
+      runCatching { InkClipboard.clear(this) }
+      accountSignIn.wipeRemoteSession()
+    }
     // Osserva i blocchi di sicurezza E l'appartenenza a «Registrazioni» (cartelle e note personali)
     // per ritirare subito le scorciatoie Direct Share protette dal chooser Android anche quando
     // una nota o una cartella viene spostata dentro Registrazioni, e per riallineare la privacy
@@ -142,7 +147,14 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
     }
     // Osserva anche uscite locali o cambi account in Pampa Store per chiudere la sessione precedente.
     applicationScope.launch {
+      var seenAccount: String? = null
       PampaAccount.state(this@PampaNotesApp).collect { state ->
+        val currentAccount = (state as? AccountState.SignedIn)?.profile?.id
+        if (seenAccount != null && currentAccount != seenAccount) {
+          runCatching { InkClipboard.clear(this@PampaNotesApp) }
+        }
+        if (currentAccount != null) seenAccount = currentAccount
+        else if (state is AccountState.SignedOut) seenAccount = null
         runCatching { accountSignIn.reconcileStoreState(state) }
       }
     }
@@ -198,6 +210,7 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
     applicationScope.launch(Dispatchers.IO) {
       runCatching { files.sweepTemp() }
       runCatching { files.sweepCaptureCaches() }
+      runCatching { InkClipboard.sweepOnce(this@PampaNotesApp) }
       // Pulizia `engine-share-in`: 30 giorni nelle cartelle private, preservando sempre `copiesToReview`,
       // e 7 giorni per eventuali `pending-imports` abbandonati.
       runCatching {

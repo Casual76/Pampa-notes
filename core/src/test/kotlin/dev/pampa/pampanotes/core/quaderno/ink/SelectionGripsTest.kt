@@ -58,4 +58,32 @@ class SelectionGripsTest {
     assertNull(SelectionEdits.stretch(page, setOf("a"), 0f, 1f, 0.0, 0.0))
     assertSame(page, SelectionEdits.stretch(page, setOf("a"), 1f, 1f, 0.0, 0.0))
   }
+
+  // Revisione M2: ruotata vicino al bordo, la selezione resta tutta sul foglio (o la rotazione si rifiuta).
+  @Test fun rotatingNearTheTopStaysOnTheSheetOrIsRefused() {
+    val long = line("long", 100f, 20f, 700f, 20f)
+    val photo = PageImage("p", Asset("b".repeat(64), 100, "image/png"), 900f, 10f, 150f, 30f)
+    val near = NotePage(strokes = listOf(long, other), images = listOf(photo))
+    val turned = requireNotNull(SelectionEdits.rotateAround(near, setOf("long", "p"), 90f, 400.0, 20.0))
+    val stroke = turned.strokes.single { it.id == "long" }
+    for (i in 0 until stroke.points.size) {
+      assertTrue(stroke.points.y(i) - stroke.width / 2 >= -1e-3f)
+      assertTrue(stroke.points.y(i) + stroke.width / 2 <= near.height + 1e-3f)
+      assertTrue(stroke.points.x(i) in 0f..near.width)
+    }
+    val image = turned.images.single()
+    assertEquals(90f, image.rotation, 1e-3f)
+    assertTrue(image.top + image.height / 2 - image.width / 2 >= -1e-3f)
+    assertSame(other, turned.strokes.single { it.id == "other" })
+    // L'anteprima sposta come il risultato: lo stesso scarto per tenerla sul foglio.
+    val frame = requireNotNull(SelectionEdits.rotationFrame(near, setOf("long", "p")))
+    val shift = requireNotNull(frame.offset(90f, 400.0, 20.0, near.width, near.height))
+    val plain = requireNotNull(SelectionEdits.transformAround(near, setOf("long", "p"), 1f, 90f, 400.0, 20.0))
+    assertEquals(plain.strokes.single { it.id == "long" }.points.y(0) + shift[1], stroke.points.y(0), 1e-3f)
+    assertEquals(plain.strokes.single { it.id == "long" }.points.x(0) + shift[0], stroke.points.x(0), 1e-3f)
+    // Più lunga del foglio è alto: non si ruota.
+    val short = near.copy(height = 300f)
+    assertNull(SelectionEdits.rotateAround(short, setOf("long"), 90f, 400.0, 20.0))
+    assertNull(SelectionEdits.rotationFrame(short, setOf("long"))?.offset(90f, 400.0, 20.0, short.width, short.height))
+  }
 }

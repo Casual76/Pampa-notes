@@ -14,6 +14,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.graphics.createBitmap
@@ -77,6 +79,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onCopied: (InkClipboard.Entry) -> Unit = {}
   /** La nota del foglio, per gli appunti. */
   var noteId: String = ""
+  /**
+   * N1 · Mettere negli appunti di sistema l'immagine dei tratti copiati. Una nota bloccata (D54, quando ci sarà) la
+   * spegne: i tratti si copiano solo dentro l'app, e gli appunti di sistema si svuotano.
+   */
+  var offersPicture = true
+  /** N1 · Un taglio ha lasciato al loro posto tante foto quante dice il numero: non si sono potute copiare. */
+  var onCutKept: (Int) -> Unit = {}
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
   val writing = WritingLine(this)
   val study = TapeStudy(this)
   val placer = TapePlacer(this)
@@ -202,7 +212,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         this.page = page
         if (!replaced) selection.refresh(page)
         pendingSelection?.let { ids ->
-          if (ids.all { id -> page.strokes.any { it.id == id } || page.images.any { it.id == id } }) {
+          if (page.holds(ids)) {
             pendingSelection = null
             selection.select(ids, page)
           }
@@ -270,10 +280,17 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   /** N1 · Sceglie gli oggetti appena incollati, anche se la pagina che li contiene non è ancora arrivata al foglio. */
   fun selectWhenShown(ids: Set<String>) {
     if (ids.isEmpty()) return
-    if (ids.all { id -> page.strokes.any { it.id == id } || page.images.any { it.id == id } }) {
+    if (page.holds(ids)) {
       pendingSelection = null
       selection.select(ids)
     } else pendingSelection = ids
+  }
+
+  private fun NotePage.holds(ids: Set<String>): Boolean {
+    val present = HashSet<String>(strokes.size + images.size)
+    strokes.forEach { present += it.id }
+    images.forEach { present += it.id }
+    return present.containsAll(ids)
   }
 
   fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
@@ -310,7 +327,30 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       it[1] = view.readingPoint.x
       it[2] = view.readingPoint.y
     }
+    if (before != null && before.origin != view.origin) announceScroll()
     invalidate()
+  }
+
+  private var scrollAnnounced = false
+  private val scrolled = Runnable {
+    scrollAnnounced = false
+    val view = transform ?: return@Runnable
+    @Suppress("DEPRECATION")
+    val event = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+      else AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+    onInitializeAccessibilityEvent(event)
+    event.scrollY = (view.viewport.topPx - view.origin.y).roundToInt().coerceAtLeast(0)
+    event.maxScrollY = (view.sheetHeight * view.scale - view.viewport.heightPx).roundToInt().coerceAtLeast(0)
+    event.scrollX = (view.viewport.leftPx - view.origin.x).roundToInt().coerceAtLeast(0)
+    event.maxScrollX = (view.sheetWidth * view.scale - view.viewport.widthPx).roundToInt().coerceAtLeast(0)
+    sendAccessibilityEventUnchecked(event)
+  }
+
+  /** N1 · TalkBack sente che la nota è scorsa (al più un annuncio ogni 100 ms, come le liste). */
+  private fun announceScroll() {
+    if (scrollAnnounced || context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true) return
+    scrollAnnounced = true
+    postDelayed(scrolled, SCROLL_ANNOUNCE_MS)
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -451,8 +491,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    var stoppedFling = false
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       onGestureStart()
+      stoppedFling = scroll.moving
       scroll.stop()
     }
     // N1 · La barra di scorrimento visibile prende il dito (o il mouse) prima del foglio.
@@ -470,7 +512,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       readingMark.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
-      textTouch = !readingOnly && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
+      textTouch = !readingOnly && !stoppedFling && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
       originalTouch?.recycle()
       originalTouch = if (textTouch) MotionEvent.obtain(event) else null
       selectionStart = editor.selectionStart
@@ -509,7 +551,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         return true
       }
     }
-    val handled = touch.consume(event)
+    val handled = touch.consume(event, stoppedFling)
     if (study.pending) listening.cancelTap() else listening.input(event)
     return handled
   }
@@ -594,6 +636,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     originalTouch?.recycle()
     originalTouch = null
     removeCallbacks(grow)
+    removeCallbacks(scrolled)
+    scrollAnnounced = false
     ink.clear()
     super.onDetachedFromWindow()
   }
@@ -630,25 +674,47 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val ids = selection.ids
     if (ids.isEmpty()) return false
     val content = InkClip.capture(page, ids) ?: return false
-    val entry = InkClipboard.copy(context, noteId, content, picture(content))
+    val entry = InkClipboard.copy(context, noteId, content, if (offersPicture) picture(content) else null)
     onCopied(entry)
     if (cut && !readingOnly) {
-      val before = page
-      change(page.copy(strokes = page.strokes.filterNot { it.id in ids },
-        images = page.images.filterNot { it.id in ids && !it.locked }))
-      if (page !== before) clearSelection()
+      if (content.images.isEmpty()) removeCut(ids, null)
+      else {
+        // Le foto si tolgono solo quando sono negli appunti: una foto che non si copia resta qui, e lo si dice.
+        val pageId = page.id
+        entry.whenSettled(main) { if (isAttachedToWindow && page.id == pageId) removeCut(ids, entry) }
+      }
     }
     return true
   }
 
-  /** La selezione disegnata su carta bianca, al più [CLIP_PIXELS] di lato: quello che un'altra app riceve. */
-  private fun picture(content: InkClip.Content): Bitmap? {
+  private fun removeCut(ids: Set<String>, entry: InkClipboard.Entry?) {
+    val kept = page.images.filter { image ->
+      image.id in ids && !image.locked && entry != null && entry.files[image.asset.sha256]?.isFile != true
+    }.mapTo(HashSet()) { it.id }
+    val before = page
+    change(page.copy(strokes = page.strokes.filterNot { it.id in ids },
+      images = page.images.filterNot { it.id in ids && !it.locked && it.id !in kept }))
+    if (page !== before) {
+      if (kept.isEmpty()) clearSelection() else selection.select(kept)
+    }
+    if (kept.isNotEmpty()) onCutKept(kept.size)
+  }
+
+  /**
+   * La selezione disegnata su carta bianca, al più [CLIP_PIXELS] di lato: quello che un'altra app riceve. Le foto si
+   * prendono adesso dalla cache del foglio; il disegno e la PNG si fanno fuori dal thread principale.
+   */
+  private fun picture(content: InkClip.Content): (() -> Bitmap?)? {
     if (content.width <= 0f || content.height <= 0f) return null
-    val margin = 8f
-    val scale = minOf(2f, CLIP_PIXELS / (maxOf(content.width, content.height) + 2 * margin))
-    val width = ((content.width + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
-    val height = ((content.height + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
-    return try {
+    val photos = HashMap<String, Bitmap?>()
+    for (image in content.images) photos.getOrPut(image.asset.sha256) { bitmap(image.asset, null) }
+    val missing = missingMedia
+    val paper = NotePage(width = page.width, height = page.height)
+    return {
+      val margin = 8f
+      val scale = minOf(2f, CLIP_PIXELS / (maxOf(content.width, content.height) + 2 * margin))
+      val width = ((content.width + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
+      val height = ((content.height + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
       val bitmap = createBitmap(width, height)
       val canvas = Canvas(bitmap)
       canvas.drawColor(Color.WHITE)
@@ -656,14 +722,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         setTranslate(margin - content.left, margin - content.top)
         postScale(scale, scale)
       }
-      PaperRenderer().drawImages(canvas, NotePage(width = page.width, height = page.height), content.images, matrix,
-        null, false, bitmap = this.bitmap, missingMedia = missingMedia)
+      PaperRenderer().drawImages(canvas, paper, content.images, matrix, null, false,
+        bitmap = { asset, _ -> photos[asset.sha256]?.takeUnless { it.isRecycled } }, missingMedia = missing)
       NotebookInkRenderer().draw(canvas, content.strokes, matrix, dark = false)
       bitmap
-    } catch (_: OutOfMemoryError) {
-      null
-    } catch (_: IllegalArgumentException) {
-      null
     }
   }
 
@@ -676,6 +738,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return true
   }
 
+  override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
+    super.onInitializeAccessibilityEvent(event)
+    event.isScrollable = scroll.canScroll(true) || scroll.canScroll(false)
+  }
+
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
     super.onInitializeAccessibilityNodeInfo(info)
     val forward = scroll.canScroll(true)
@@ -686,17 +753,45 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (selection.ids.isNotEmpty() && !readingOnly) for (action in SELECTION_ACTIONS) {
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
     }
+    if (!readingOnly) for ((index, item) in checklist().withIndex()) {
+      val label = context.getString(if (item.second) R.string.qn_uncheck_item else R.string.qn_check_item, item.third)
+      info.addAction(AccessibilityNodeInfo.AccessibilityAction(CHECK_ACTION + index, label))
+    }
   }
 
-  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
-    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> scroll.page(true)
-    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> scroll.page(false)
-    R.string.qn_selection_enlarge -> transformSelection(ENLARGE, 0f)
-    R.string.qn_selection_shrink -> transformSelection(1f / ENLARGE, 0f)
-    R.string.qn_selection_turn -> transformSelection(1f, 90f)
-    R.string.qn_copy_selection -> copySelection(cut = false)
-    R.string.qn_cut_selection -> copySelection(cut = true)
-    else -> super.performAccessibilityAction(action, arguments)
+  /** N1 · Le caselle della pagina per TalkBack: inizio del paragrafo, spuntata, le sue prime parole. */
+  private fun checklist(): List<Triple<Int, Boolean, String>> {
+    val text = page.text
+    val paragraphs = text.paragraphs
+    val items = ArrayList<Triple<Int, Boolean, String>>()
+    for ((index, paragraph) in paragraphs.withIndex()) {
+      if (paragraph.style.list != ParagraphList.CHECKLIST) continue
+      val end = paragraphs.getOrNull(index + 1)?.start ?: text.value.length
+      val words = text.value.substring(paragraph.start.coerceIn(0, text.value.length), end.coerceIn(0, text.value.length))
+        .trim().take(CHECK_LABEL)
+      items += Triple(paragraph.start, paragraph.style.checked, words)
+      if (items.size == CHECK_ACTIONS) break
+    }
+    return items
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+    if (action in CHECK_ACTION until CHECK_ACTION + CHECK_ACTIONS) {
+      if (readingOnly) return false
+      val item = checklist().getOrNull(action - CHECK_ACTION) ?: return false
+      editor.toggleCheckbox(item.first)
+      return true
+    }
+    return when (action) {
+      AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> scroll.page(true)
+      AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> scroll.page(false)
+      R.string.qn_selection_enlarge -> transformSelection(ENLARGE, 0f)
+      R.string.qn_selection_shrink -> transformSelection(1f / ENLARGE, 0f)
+      R.string.qn_selection_turn -> transformSelection(1f, 90f)
+      R.string.qn_copy_selection -> copySelection(cut = false)
+      R.string.qn_cut_selection -> copySelection(cut = true)
+      else -> super.performAccessibilityAction(action, arguments)
+    }
   }
 
   internal fun screenMatrix(): Matrix = toScreen
@@ -724,6 +819,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 }
 
 private const val CLIP_PIXELS = 2048f
+private const val SCROLL_ANNOUNCE_MS = 100L
+/** Le azioni delle caselle: un intervallo che non tocca quelle di Android (bit e `android.R.id`) né le risorse dell'app. */
+private const val CHECK_ACTION = 0x51000000
+private const val CHECK_ACTIONS = 20
+private const val CHECK_LABEL = 40
 private const val ENLARGE = 1.1f
 private val SELECTION_ACTIONS = intArrayOf(R.string.qn_selection_enlarge, R.string.qn_selection_shrink,
   R.string.qn_selection_turn, R.string.qn_copy_selection, R.string.qn_cut_selection)

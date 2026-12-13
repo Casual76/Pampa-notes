@@ -45,7 +45,8 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
 
   /**
    * Quello che il foglio disegna mentre la selezione si muove: i tratti per il renderer e le foto con la loro matrice.
-   * Spostare, scalare e ruotare riusano la geometria in cache sotto [matrix]; allungare ricostruisce oggetti nuovi.
+   * Spostare, scalare, allungare e ruotare riusano la geometria in cache sotto [matrix] e ricostruiscono solo al
+   * sollevamento.
    */
   class Live(val lifted: Lifted, val images: List<PageImage>, val matrix: Matrix?)
 
@@ -66,14 +67,13 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   private var sy = 1f
   private val matrix = Matrix()
   private var picked: Pair<List<PenStroke>, List<PageImage>> = emptyList<PenStroke>() to emptyList()
-  private var stretched: NotePage? = null
+  private var rotationFrame: SelectionEdits.RotationFrame? = null
   private var live: Live? = null
 
   private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
   private val outlinePath = Path()
   private val corners = FloatArray(8)
-  private val stretchMatrix = Matrix()
 
   val active: Boolean get() = grip != null
 
@@ -100,6 +100,10 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     }
     if (present.size != ids.size) {
       ids = present
+      if (active) {
+        picked = picked.first.filter { it.id in present } to picked.second.filter { it.id in present }
+        live = Live(Lifted(ids, picked.first, matrix), picked.second, matrix)
+      }
       sheet.onSelection(ids)
     }
     measure(page)
@@ -151,16 +155,18 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     val midY = (topLeft.y + bottomRight.y) / 2
     val wide = bottomRight.x - topLeft.x >= 2 * dp(TOUCH_DP)
     val tall = bottomRight.y - topLeft.y >= 2 * dp(TOUCH_DP)
+    // M1 · Le maniglie dei lati compaiono solo se entrambi i lati lasciano aria per spostare la selezione dal centro.
+    val room = wide && tall
     return when (grip) {
       Grip.MOVE -> null
       Grip.TOP_LEFT -> topLeft
       Grip.TOP_RIGHT -> ScreenPoint(bottomRight.x, topLeft.y)
       Grip.BOTTOM_LEFT -> ScreenPoint(topLeft.x, bottomRight.y)
       Grip.BOTTOM_RIGHT -> bottomRight
-      Grip.LEFT -> if (tall) ScreenPoint(topLeft.x, midY) else null
-      Grip.RIGHT -> if (tall) ScreenPoint(bottomRight.x, midY) else null
-      Grip.TOP -> if (wide) ScreenPoint(midX, topLeft.y) else null
-      Grip.BOTTOM -> if (wide) ScreenPoint(midX, bottomRight.y) else null
+      Grip.LEFT -> if (room) ScreenPoint(topLeft.x, midY) else null
+      Grip.RIGHT -> if (room) ScreenPoint(bottomRight.x, midY) else null
+      Grip.TOP -> if (room) ScreenPoint(midX, topLeft.y) else null
+      Grip.BOTTOM -> if (room) ScreenPoint(midX, bottomRight.y) else null
       Grip.ROTATE -> {
         val gap = dp(ROTATE_GAP_DP)
         if (topLeft.y - gap >= dp(TOUCH_DP) / 2) ScreenPoint(midX, topLeft.y - gap) else ScreenPoint(midX, bottomRight.y + gap)
@@ -168,11 +174,21 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     }
   }
 
-  /** La maniglia più vicina entro 24 dp, poi l'interno della selezione. */
+  /**
+   * La maniglia più vicina entro 24 dp, poi l'interno della selezione. Dentro una selezione piccola o sottile il raggio
+   * delle maniglie si riduce a un quarto del lato corto, così dal centro si sposta sempre e gli angoli si prendono da fuori.
+   */
   fun gripAt(point: ScreenPoint, view: SheetTransform): Grip? {
     if (ids.isEmpty()) return null
+    val inside = view.toSheet(point)
+    val inArea = area.contains(inside.x.toFloat(), inside.y.toFloat())
+    val reach = dp(TOUCH_DP) / 2.0
+    var distance = if (inArea) {
+      val topLeft = view.toScreen(SheetPoint(area.left.toDouble(), area.top.toDouble()))
+      val bottomRight = view.toScreen(SheetPoint(area.right.toDouble(), area.bottom.toDouble()))
+      minOf(reach, minOf(bottomRight.x - topLeft.x, bottomRight.y - topLeft.y) / 4.0)
+    } else reach
     var best: Grip? = null
-    var distance = dp(TOUCH_DP) / 2.0
     for (candidate in Grip.entries) {
       val at = center(candidate, view) ?: continue
       val d = hypot(at.x - point.x, at.y - point.y)
@@ -182,8 +198,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       }
     }
     if (best != null) return best
-    val inside = view.toSheet(point)
-    return Grip.MOVE.takeIf { area.contains(inside.x.toFloat(), inside.y.toFloat()) }
+    return Grip.MOVE.takeIf { inArea }
   }
 
   fun begin(grip: Grip, at: SheetPoint) {
@@ -198,7 +213,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     angle = 0f
     sx = 1f
     sy = 1f
-    stretched = null
+    rotationFrame = null
     picked = page.strokes.filter { it.id in ids } to page.images.filter { it.id in ids && !it.locked }
     when (grip) {
       Grip.TOP_LEFT -> anchor(origin.right, origin.bottom, origin.left, origin.top)
@@ -213,6 +228,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         pivotX = origin.centerX().toDouble()
         pivotY = origin.centerY().toDouble()
         startAngle = atan2(at.y - pivotY, at.x - pivotX)
+        rotationFrame = SelectionEdits.rotationFrame(page, ids)
       }
       Grip.MOVE -> Unit
     }
@@ -248,12 +264,12 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       Grip.LEFT, Grip.RIGHT -> {
         val span = handleX - pivotX
         sx = if (span == 0.0) 1f else ((at.x - pivotX) / span).coerceIn(minScale(), axisLimit(page.width, pivotX, span)).toFloat()
-        stretch(page)
+        matrix.setScale(sx, 1f, pivotX.toFloat(), pivotY.toFloat())
       }
       Grip.TOP, Grip.BOTTOM -> {
         val span = handleY - pivotY
         sy = if (span == 0.0) 1f else ((at.y - pivotY) / span).coerceIn(minScale(), axisLimit(page.height, pivotY, span)).toFloat()
-        stretch(page)
+        matrix.setScale(1f, sy, pivotX.toFloat(), pivotY.toFloat())
       }
       Grip.ROTATE -> {
         var degrees = Math.toDegrees(atan2(at.y - pivotY, at.x - pivotX) - startAngle)
@@ -261,21 +277,18 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         // Vicino a un angolo retto, si ferma lì: una figura storta di un grado non la vuole nessuno.
         val square = (degrees / 90.0).roundToInt() * 90.0
         if (abs(degrees - square) <= SNAP_DEGREES) degrees = square
-        angle = degrees.toFloat()
+        val candidate = degrees.toFloat()
+        // M2 · La selezione ruotata resta sempre sul foglio: se a questo angolo non ci sta, resta all'ultimo valido.
+        val shift = rotationFrame?.offset(candidate, pivotX, pivotY, page.width, page.height)
+        if (shift != null) {
+          angle = candidate
+          dx = shift[0]
+          dy = shift[1]
+        }
         matrix.setRotate(angle, pivotX.toFloat(), pivotY.toFloat())
+        matrix.postTranslate(dx, dy)
       }
     }
-    if (grip == Grip.LEFT || grip == Grip.RIGHT || grip == Grip.TOP || grip == Grip.BOTTOM) {
-      val result = stretched
-      live = if (result == null) Live(Lifted(ids, picked.first, matrix), picked.second, matrix)
-        else Live(Lifted(ids, result.strokes.filter { it.id in ids }, null),
-          result.images.filter { it.id in ids && !it.locked }, null)
-    }
-  }
-
-  private fun stretch(page: NotePage) {
-    stretched = SelectionEdits.stretch(page, ids, sx, sy, pivotX, pivotY)?.takeUnless { it === page }
-    if (stretched == null) matrix.reset()
   }
 
   // Mai più piccola di qualche unità: una selezione schiacciata a zero non si riprende più.
@@ -292,7 +305,9 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
 
   private fun axisLimit(extent: Float, pivot: Double, span: Double): Double {
     val room = if (span > 0) (extent - pivot) / span else pivot / -span
-    return minOf(room, MAX_SCALE).coerceAtLeast(minScale())
+    val widest = picked.first.maxOfOrNull { it.width } ?: 1f
+    val widthCap = (1024.0 / widest).let { it * it }
+    return minOf(room, MAX_SCALE, widthCap).coerceAtLeast(minScale())
   }
 
   /**
@@ -308,8 +323,8 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       Grip.TOP_LEFT, Grip.TOP_RIGHT, Grip.BOTTOM_LEFT, Grip.BOTTOM_RIGHT ->
         if (scale == 1f) page else SelectionEdits.transformAround(page, ids, scale, 0f, pivotX, pivotY)
       Grip.LEFT, Grip.RIGHT, Grip.TOP, Grip.BOTTOM ->
-        if (page === base) stretched ?: page else SelectionEdits.stretch(page, ids, sx, sy, pivotX, pivotY)
-      Grip.ROTATE -> if (angle == 0f) page else SelectionEdits.transformAround(page, ids, 1f, angle, pivotX, pivotY)
+        if (sx == 1f && sy == 1f) page else SelectionEdits.stretch(page, ids, sx, sy, pivotX, pivotY)
+      Grip.ROTATE -> if (angle == 0f) page else SelectionEdits.rotateAround(page, ids, angle, pivotX, pivotY)
     }
     cancel()
     return result?.takeUnless { it === page }
@@ -319,7 +334,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     grip = null
     base = null
     live = null
-    stretched = null
+    rotationFrame = null
     picked = emptyList<PenStroke>() to emptyList()
   }
 
@@ -338,12 +353,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     corners[2] = rect.right; corners[3] = rect.top
     corners[4] = rect.right; corners[5] = rect.bottom
     corners[6] = rect.left; corners[7] = rect.bottom
-    if (active) {
-      if (grip == Grip.LEFT || grip == Grip.RIGHT || grip == Grip.TOP || grip == Grip.BOTTOM) {
-        stretchMatrix.setScale(sx, sy, pivotX.toFloat(), pivotY.toFloat())
-        stretchMatrix.mapPoints(corners)
-      } else matrix.mapPoints(corners)
-    }
+    if (active) matrix.mapPoints(corners)
     for (i in 0 until 8 step 2) {
       val screen = view.toScreen(SheetPoint(corners[i].toDouble(), corners[i + 1].toDouble()))
       corners[i] = screen.x.toFloat()

@@ -19,4 +19,20 @@
   <string name="qn_paste_ink_empty">Nothing to paste. Copy a lasso selection first.</string>
   <string name="qn_paste_ink_failed">Can\'t paste here: the copied selection does not fit on this sheet.</string>
   <string name="qn_paste_ink_waiting">The copied photos are not ready yet. Try again in a moment.</string>
+  <string name="qn_paste_ink_limit">Can\'t paste here: this note has reached its editable stroke limit.</string>
+  <string name="qn_paste_ink_error">Can\'t paste here.</string>
+  <plurals name="qn_paste_ink_partial">
+    <item quantity="one">Pasted without %1$d unavailable photo.</item>
+    <item quantity="other">Pasted without %1$d unavailable photos.</item>
+  </plurals>
+  <plurals name="qn_paste_ink_photos_lost">
+    <item quantity="one">%1$d copied photo is no longer available on this device.</item>
+    <item quantity="other">%1$d copied photos are no longer available on this device.</item>
+  </plurals>
+  <plurals name="qn_cut_photos_kept">
+    <item quantity="one">%1$d photo could not be copied and stayed in place.</item>
+    <item quantity="other">%1$d photos could not be copied and stayed in place.</item>
+  </plurals>
+  <string name="qn_check_item">Tick “%1$s”</string>
+  <string name="qn_uncheck_item">Untick “%1$s”</string>
 </resources>

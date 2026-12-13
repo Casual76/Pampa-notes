@@ -12,6 +12,7 @@ import dev.antigravity.fluidengine.vault.VaultException
 import dev.pampa.pampanotes.core.db.SyncDao
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.sync.SyncRepository
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.work.SyncWorker
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
@@ -91,7 +92,7 @@ data class SyncUiState(
  * deve finire anche se la pagina si chiude a meta'.
  */
 @HiltViewModel
-class SyncViewModel @Inject constructor(
+class SyncViewModel private constructor(
   private val settingsStore: PampaSettingsStore,
   private val scheduler: WorkScheduler,
   private val alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
@@ -99,7 +100,30 @@ class SyncViewModel @Inject constructor(
   private val accountSignIn: AccountSignIn,
   private val repository: SyncRepository,
   sync: SyncDao,
+  private val appContext: Context?,
 ) : ViewModel() {
+
+  @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext appContext: Context,
+    settingsStore: PampaSettingsStore,
+    scheduler: WorkScheduler,
+    alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
+    api: SyncApi,
+    accountSignIn: AccountSignIn,
+    repository: SyncRepository,
+    sync: SyncDao,
+  ) : this(settingsStore, scheduler, alignment, api, accountSignIn, repository, sync, appContext)
+
+  @androidx.annotation.VisibleForTesting
+  internal constructor(
+    settingsStore: PampaSettingsStore,
+    scheduler: WorkScheduler,
+    alignment: dev.pampa.pampanotes.work.AlignmentScheduler,
+    api: SyncApi,
+    accountSignIn: AccountSignIn,
+    repository: SyncRepository,
+    sync: SyncDao,
+  ) : this(settingsStore, scheduler, alignment, api, accountSignIn, repository, sync, null)
 
   private val _uiState = MutableStateFlow(SyncUiState())
   val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
@@ -256,6 +280,7 @@ class SyncViewModel @Inject constructor(
   /** Chiude la sessione sul server (se ci arriva) e dimentica il token: da qui la sincronizzazione si ferma. */
   fun signOut() {
     viewModelScope.launch {
+      appContext?.let { runCatching { InkClipboard.clear(it) } }
       runCatching { alignment.stopAll() }
       val url = settingsStore.current().syncServerUrl
       val token = settingsStore.syncToken()
