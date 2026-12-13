@@ -36,7 +36,7 @@ internal class PdfNavigation(private val sheet: NotebookSheet) {
     val x = first?.center?.x ?: .5f
     val y = first?.center?.y ?: destination.top
     val point = SheetPoint(sheet.page.width * x.toDouble(), sheet.page.height * y.toDouble())
-    val now = view.toScreen(point)
+    val now = sheet.pageToScreen(point)
     val ratio = if (first == null) .1 else .35
     sheet.display(view.panBy(view.viewport.center.x - now.x, sheet.height * ratio - now.y))
   }

@@ -67,11 +67,11 @@ internal object InkClipboard {
     }
 
     internal fun settle() {
-      val actions = synchronized(waiting) {
+      synchronized(waiting) {
+        waiting.forEach { it() }
+        waiting.clear()
         done.set(true)
-        waiting.toList().also { waiting.clear() }
       }
-      actions.forEach { it() }
     }
 
     /** [action] sul thread di [handler] quando ogni foto è copiata o persa (subito, se lo è già). */
@@ -114,8 +114,8 @@ internal object InkClipboard {
     if (!swept.compareAndSet(false, true)) return
     val app = context.applicationContext ?: context
     launch(serial) {
-      if (entry == null) directory(app).deleteRecursively()
-      pasteDirectory(app).deleteRecursively()
+      if (entry == null) deleteQuietly(directory(app))
+      deleteQuietly(pasteDirectory(app))
     }
   }
 
@@ -140,7 +140,7 @@ internal object InkClipboard {
     this.entry = entry
     launch(serial) {
       val directory = directory(app)
-      directory.listFiles()?.forEach { if (it.name != entryFolder(entry)) it.deleteRecursively() }
+      directory.listFiles()?.forEach { if (it.name != entryFolder(entry)) deleteQuietly(it) }
       val image = try { picture?.invoke() } catch (_: RuntimeException) { null } catch (_: OutOfMemoryError) { null }
       try {
         if (this.entry === entry) {
@@ -274,7 +274,13 @@ internal object InkClipboard {
     } catch (_: Exception) {
       // Gli appunti di sistema non si leggono da qui: restano quelli che sono.
     }
-    directory(app).deleteRecursively()
+    deleteQuietly(directory(app))
+  }
+
+  /** Elimina file o cartella senza `FileTreeWalk` (che lancia `AssertionError` se un altro thread cancella intanto). */
+  private fun deleteQuietly(file: File) {
+    file.listFiles()?.forEach { deleteQuietly(it) }
+    file.delete()
   }
 
   private const val DIRECTORY = "clipboard"

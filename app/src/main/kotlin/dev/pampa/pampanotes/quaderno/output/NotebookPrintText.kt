@@ -2,18 +2,27 @@ package dev.pampa.pampanotes.quaderno.output
 
 import android.content.Context
 import android.graphics.Canvas
+import android.text.StaticLayout
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.text.checkboxAt
 import dev.pampa.pampanotes.quaderno.text.clipPhotoSpaces
 import dev.pampa.pampanotes.quaderno.text.drawExtraMargins
 import dev.pampa.pampanotes.quaderno.text.paperLayout
 
-internal class PrintText(context: Context, page: NotePage) {
+internal class PrintText(context: Context, page: NotePage, dark: Boolean = false) {
   private val margin = NotebookTextView.MARGIN.toFloat()
-  private val layout = page.text.paperLayout(context, page.width)
+  internal val staticLayout: StaticLayout = page.text.paperLayout(context, page.width, dark = dark)
+  private val layout get() = staticLayout
   private val hasFigures = page.text.figures.isNotEmpty()
   val lines: List<PrintBand>
+
+  /** N2b (H3) · Trova la casella di controllo sotto (x, y) in coordinate foglio anche su una pagina visibile non attiva. */
+  fun checkboxAt(x: Float, y: Float): Int? {
+    if (!x.isFinite() || !y.isFinite()) return null
+    return (layout.text as? android.text.Spanned)?.checkboxAt(layout, x - margin, (y - margin).toInt())
+  }
 
   init {
     val lastItem = page.text.paragraphs.lastOrNull {

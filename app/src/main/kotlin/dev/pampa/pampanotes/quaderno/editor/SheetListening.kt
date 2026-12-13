@@ -9,12 +9,14 @@ import android.graphics.Region
 import java.text.BreakIterator
 import java.util.Locale
 import android.graphics.RectF
+import android.text.Layout
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.core.quaderno.timeline.WritingMoment
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import kotlin.math.hypot
 
@@ -54,11 +56,19 @@ internal class SheetListening(private val sheet: NotebookSheet) {
           tap = null
           if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) return
           val view = sheet.transform ?: return
-          val at = view.toSheet(point)
+          val slot = sheet.slotAtScreen(point) ?: return
+          val targetPage = sheet.pages[slot.index]
+          val at = sheet.screenToPage(point, slot)
           val x = at.x.toFloat()
           val y = at.y.toFloat()
-          val radius = (14f * sheet.resources.displayMetrics.density / view.scale).toFloat()
-          val anchors = lookup.hit(sheet.page.id, x, y, radius, textPosition(x, y))
+          val radius = (14f * sheet.resources.displayMetrics.density / sheet.pageScale(slot)).toFloat()
+          val textAt = if (targetPage.id == sheet.page.id) textPosition(x, y)
+            else if (targetPage.text.anchors.isNotEmpty()) {
+              sheet.staticLayoutFor(targetPage)?.let {
+                textPosition(it, NotebookTextView.MARGIN, NotebookTextView.MARGIN, x, y)
+              }
+            } else null
+          val anchors = lookup.hit(targetPage.id, x, y, radius, textAt)
           if (anchors.isNotEmpty()) onJump(anchors)
         }
       }
@@ -68,8 +78,12 @@ internal class SheetListening(private val sheet: NotebookSheet) {
   internal fun textPosition(x: Float, y: Float): Int? {
     val editor = sheet.editor
     val layout = editor.layout ?: return null
-    val localX = x - editor.totalPaddingLeft
-    val localY = y - editor.totalPaddingTop
+    return textPosition(layout, editor.totalPaddingLeft, editor.totalPaddingTop, x, y)
+  }
+
+  private fun textPosition(layout: Layout, padLeft: Int, padTop: Int, x: Float, y: Float): Int? {
+    val localX = x - padLeft
+    val localY = y - padTop
     if (localY < 0f || localY >= layout.height) return null
     val line = layout.getLineForVertical(localY.toInt())
     if (localX < layout.getLineLeft(line) || localX > layout.getLineRight(line)) return null
@@ -129,11 +143,13 @@ internal class SheetListening(private val sheet: NotebookSheet) {
       textHighlight.offset(editor.totalPaddingLeft.toFloat(), editor.totalPaddingTop.toFloat())
       textHighlight.computeBounds(highlight, true)
     }
-    val scale = view.scale
+    val scale = sheet.pageScale()
     val margin = (6 * sheet.resources.displayMetrics.density / scale).toFloat()
     highlight.inset(-margin, -margin)
-    val x = view.origin.x + highlight.centerX() * scale
-    val y = view.origin.y + highlight.top * scale
+    val pos = sheet.pageToScreen(dev.pampa.pampanotes.core.quaderno.input.SheetPoint(
+      highlight.centerX().toDouble(), highlight.top.toDouble()))
+    val x = pos.x
+    val y = pos.y
     val dx = if (x !in sheet.width * .08..sheet.width * .92) sheet.width * .5 - x else 0.0
     val dy = if (y !in sheet.height * .08..sheet.height * .85) sheet.height * .35 - y else 0.0
     if (dx != 0.0 || dy != 0.0) sheet.display(view.panBy(dx, dy))

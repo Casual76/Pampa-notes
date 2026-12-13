@@ -22,20 +22,25 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
   var frame: InkIndex? = null
   private var tap: ScreenPoint? = null
   private var target: String? = null
+  private var targetPageIndex = -1
   val pending get() = target != null
   val count get() = strips.size
   var revealed by mutableStateOf<Set<String>>(emptySet())
     private set
+  /** N2b · Nastrini scoperti sulle altre pagine della stessa nota durante lo scorrimento continuo. */
+  private val otherRevealed = HashMap<String, Set<String>>()
   private val curve = FluidCurve(FluidMotion.snappy())
   private val motions = HashMap<String, Motion>()
 
   private class Motion(val start: Long, val from: Float)
 
-  fun isRevealed(id: String) = id in revealed
+  val hasRevealedAny: Boolean get() = revealed.isNotEmpty() || otherRevealed.values.any { it.isNotEmpty() }
+
+  fun isRevealed(id: String) = id in revealed || otherRevealed.values.any { id in it }
 
   /** How far the strip is uncovered, from 0 to 1, while it crosses between the two states. */
   fun reveal(id: String): Float {
-    val target = if (id in revealed) 1f else 0f
+    val target = if (isRevealed(id)) 1f else 0f
     val motion = motions[id] ?: return target
     val progress = curve.at(SystemClock.uptimeMillis() - motion.start)
     if (progress >= 1f) {
@@ -64,7 +69,7 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     sheet.invalidate()
   }
 
-  fun bind(before: NotePage, after: NotePage) {
+  fun bind(before: NotePage, after: NotePage, sameNote: Boolean = false) {
     val strokes = after.strokes
     if (before.id == after.id && before.strokes === strokes) return
     cancel()
@@ -75,8 +80,16 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     }
     val next = strokes.filter { it.brush == Brush.TAPE }
     if (before.id != after.id) {
-      revealed = emptySet()
-      motions.clear()
+      if (sameNote) {
+        if (revealed.isNotEmpty()) otherRevealed[before.id] = revealed else otherRevealed.remove(before.id)
+        val restored = otherRevealed.remove(after.id).orEmpty()
+        val present = next.mapTo(hashSetOf()) { it.id }
+        revealed = restored.filterTo(mutableSetOf()) { it in present }
+      } else {
+        revealed = emptySet()
+        otherRevealed.clear()
+        motions.clear()
+      }
     } else if (revealed.isNotEmpty()) {
       // Moving, replacing or erasing a strip covers the affected answer again.
       val prior = strips.filter { it.id in revealed }.associateBy { it.id }
@@ -88,7 +101,17 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
 
   fun revealAll() = show(strips.mapTo(mutableSetOf()) { it.id })
 
-  fun coverAll() = show(emptySet())
+  fun coverAll() {
+    val now = SystemClock.uptimeMillis()
+    for (ids in otherRevealed.values) for (id in ids) motions[id] = Motion(now, reveal(id))
+    otherRevealed.clear()
+    show(emptySet())
+  }
+
+  /** N2b · Rimuove le pagine eliminate dalla nota così `otherRevealed` non trattiene id obsoleti. */
+  fun prunePages(validIds: Set<String>) {
+    otherRevealed.keys.retainAll(validIds)
+  }
 
   fun next() {
     val next = strips.asSequence().filterNot { isRevealed(it.id) }
@@ -108,21 +131,44 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
 
   fun cancel() {
     target = null
+    targetPageIndex = -1
     tap = null
   }
 
   /** SheetTouch owns the pointer and decides whether the side button invoked the eraser. */
   fun start(screen: ScreenPoint, at: SheetPoint, pen: Boolean) {
     if (strips.isEmpty()) return
-    val view = sheet.transform ?: return
-    if (at.x !in 0.0..view.sheetWidth || at.y !in 0.0..sheet.page.height.toDouble()) return
-    val tolerance = (if (pen) 2.0 else 6.0) * sheet.resources.displayMetrics.density / view.scale
+    val scale = sheet.pageScale()
+    if (at.x !in 0.0..sheet.page.width.toDouble() || at.y !in 0.0..sheet.page.height.toDouble()) return
+    val tolerance = (if (pen) 2.0 else 6.0) * sheet.resources.displayMetrics.density / scale
     // At overlaps peel the topmost still-covered answer first. The fallback is only
     // for a gesture arriving before the new snapshot has reached the renderer.
     val visible = frame
     target = if (visible != null) visible.tapeAt(at, tolerance, revealed)
       else StudyTape.hit(strips, at, skip = revealed) ?: StudyTape.hit(strips, at, tolerance)
+    targetPageIndex = -1
     if (pending) tap = screen
+  }
+
+  /** N2b (M8) · Prepara un tocco su un nastro di un'altra pagina visibile senza attivarla prima che sia confermato. */
+  fun startOnPage(screen: ScreenPoint, pageIndex: Int, at: SheetPoint, pen: Boolean) {
+    if (pageIndex == sheet.activeIndex) {
+      start(screen, at, pen)
+      return
+    }
+    val hitPage = sheet.pages.getOrNull(pageIndex) ?: return
+    if (at.x !in 0.0..hitPage.width.toDouble() || at.y !in 0.0..hitPage.height.toDouble()) return
+    val tapes = hitPage.strokes.filter { it.brush == Brush.TAPE }
+    if (tapes.isEmpty()) return
+    val scale = sheet.pageScale(sheet.strip.slot(pageIndex))
+    val tolerance = (if (pen) 2.0 else 6.0) * sheet.resources.displayMetrics.density / scale
+    val already = otherRevealed[hitPage.id].orEmpty()
+    val found = StudyTape.hit(tapes, at, skip = already) ?: StudyTape.hit(tapes, at, tolerance)
+    if (found != null) {
+      target = found
+      targetPageIndex = pageIndex
+      tap = screen
+    }
   }
 
   fun update(event: MotionEvent, index: Int) {
@@ -138,8 +184,12 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
   fun finish(event: MotionEvent, index: Int): Boolean {
     update(event, index)
     val id = target ?: return false
+    val switchTo = targetPageIndex
     cancel()
-    show(if (isRevealed(id)) revealed - id else revealed + id)
+    if (switchTo >= 0 && switchTo != sheet.activeIndex) {
+      sheet.activatePage(switchTo, notifySession = true)
+    }
+    show(if (id in revealed) revealed - id else revealed + id)
     return true
   }
 }

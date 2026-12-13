@@ -12,6 +12,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.ink.EraseGesture
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -47,6 +48,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var palm = false
   /** N1 · La casella di una lista sotto il primo punto: un tocco la spunta, con qualunque strumento ([TAP_TOOLS]). */
   private var tapBox: Int? = null
+  /** N2b (H3) · Indice della pagina che contiene [tapBox], se toccata col dito mentre era visibile ma non attiva. */
+  private var tapBoxPage: Int = -1
   private var down = ScreenPoint(0.0, 0.0)
   private var travelled = 0.0
   /** N1 · La velocità del dito che trascina la carta, per il lancio. Un pizzico nel gesto lo esclude. */
@@ -64,6 +67,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
   private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
   private val contour = Path()
+  private val laserClip = RectF()
   private var pointerLight: LaserPointer? = null
   private val align = Runnable {
     val stroke = live() ?: return@Runnable
@@ -75,12 +79,16 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
   }
   private val inspect = Runnable {
-    val image = sheet.page.images.lastOrNull { !it.locked && it.contains(first) } ?: return@Runnable
+    val slot = sheet.slotAtScreen(down) ?: return@Runnable
+    val targetPage = sheet.pages[slot.index]
+    val at = sheet.screenToPage(down, slot)
+    val image = targetPage.images.lastOrNull { !it.locked && it.contains(at) } ?: return@Runnable
     suppressed = true
     drawing = null
     live = null
     if (wet) sheet.wet.drop()
     wet = false
+    if (slot.index != sheet.activeIndex) sheet.activatePage(slot.index, notifySession = true)
     sheet.invalidate()
     sheet.writing.cancel()
     sheet.onImage(image)
@@ -119,7 +127,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   fun onInlineImage(event: MotionEvent): Boolean {
     val page = sheet.page
     if (page.text.figures.isEmpty()) return false
-    val point = sheet.transform?.toSheet(event.screen(0)) ?: return false
+    val point = sheet.screenToPage(event.screen(0))
     val image = page.images.lastOrNull { !it.locked && it.contains(point) } ?: return false
     return page.text.figures.any { it.imageId == image.id }
   }
@@ -183,11 +191,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     last = event.screen(index)
     down = last!!
     travelled = 0.0
-    first = view.toSheet(last!!)
-    latest = first
     downTime = event.eventTime
     current = sheet.tools
     if (palm) {
+      first = sheet.screenToPage(last!!)
+      latest = first
       suppressed = true
       return
     }
@@ -199,7 +207,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       } else if (current.selected == EditorTool.TEXT) current = current.copy(selected = EditorTool.PEN)
       sheet.requestUnbufferedDispatch(event)
     }
-    tapBox = if (!sheet.readingOnly && !stoppedFling && current.selected in TAP_TOOLS) sheet.editor.checkboxAt(first) else null
     // L2 · Prima la regola del dito: senza «disegna col dito», un dito dentro la selezione scorre la nota invece di
     // spostarla; sulle maniglie le prende (mai un palmo, già fermato sopra).
     panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
@@ -210,19 +217,62 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val grip = selection.gripAt(last!!, view)
       if (grip != null && (grip != Grip.MOVE || !panning)) {
         // M3 · Aspetta la soglia del sistema prima di iniziare il gesto sulla selezione: un tocco fermo non cambia niente.
+        first = sheet.screenToPage(last!!)
+        latest = first
         pendingGrip = grip
         tapBox = null
         panning = false
         return
       }
     }
+    // N2b · Nello scorrimento continuo, iniziare a scrivere, cancellare o usare il lazo su un'altra pagina visibile
+    // la attiva subito sul posto, senza spostare la vista.
+    if (sheet.strip.continuous && !panning) {
+      val hitSlot = sheet.slotAtScreen(last!!) ?: if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
+        sheet.nearestSlotAtScreen(last!!)
+      } else null
+      if (hitSlot != null && hitSlot.index != sheet.activeIndex) {
+        val hitPage = sheet.pages[hitSlot.index]
+        val needsText = hitPage.text.value.isNotEmpty() || hitPage.text.paragraphs.isNotEmpty()
+        sheet.activatePage(hitSlot.index, notifySession = true, layoutTextNow = needsText)
+      }
+    }
+    first = sheet.screenToPage(last!!)
+    latest = first
+    tapBox = null
+    tapBoxPage = -1
+    if (!sheet.readingOnly && !stoppedFling && current.selected in TAP_TOOLS) {
+      val hitSlot = if (sheet.strip.continuous && panning) sheet.slotAtScreen(last!!) else sheet.activeSlot()
+      if (hitSlot != null) {
+        if (hitSlot.index == sheet.activeIndex) {
+          tapBox = sheet.editor.checkboxAt(first)
+          tapBoxPage = sheet.activeIndex
+        } else {
+          val hitPage = sheet.pages[hitSlot.index]
+          if (hitPage.text.paragraphs.any { it.style.list == ParagraphList.CHECKLIST }) {
+            val at = sheet.screenToPage(last!!, hitSlot)
+            tapBox = sheet.checkboxAtOnPage(hitSlot.index, at)
+            if (tapBox != null) tapBoxPage = hitSlot.index
+          }
+        }
+      }
+    }
     if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
-      sheet.study.start(last!!, first, stylus)
+      val hitSlot = if (sheet.strip.continuous && panning) sheet.slotAtScreen(last!!) else sheet.activeSlot()
+      if (hitSlot != null && hitSlot.index != sheet.activeIndex) {
+        sheet.study.startOnPage(last!!, hitSlot.index, sheet.screenToPage(last!!, hitSlot), stylus)
+      } else {
+        sheet.study.start(last!!, first, stylus)
+      }
     }
     if (!sheet.readingOnly && current.selected != EditorTool.LASER && !sheet.study.pending &&
-      (panning || current.selected == EditorTool.PEN) &&
-      sheet.page.images.any { it.contains(first) }) {
-      sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
+      (panning || current.selected == EditorTool.PEN)) {
+      val hitSlot = sheet.slotAtScreen(last!!)
+      val hitPage = hitSlot?.let { sheet.pages[it.index] }
+      val hitPoint = hitSlot?.let { sheet.screenToPage(last!!, it) }
+      if (hitPage != null && hitPoint != null && hitPage.images.any { !it.locked && it.contains(hitPoint) }) {
+        sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
+      }
     }
     // D40: solo un tratto di penna resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
     if (panning || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
@@ -232,13 +282,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (current.selected != EditorTool.LASER) sheet.editor.finishEditing()
     // D43: al 75% il margine grigio è largo. Gomma e lazo possono partire da lì: la gomma resta dove passa davvero (sul
     // grigio non trova niente, e non pulisce il bordo per proiezione), il lazo si ferma sul bordo come la penna.
-    if (first.x !in 0.0..view.sheetWidth || first.y !in 0.0..sheet.page.height.toDouble()) {
+    if (first.x !in 0.0..sheet.page.width.toDouble() || first.y !in 0.0..sheet.page.height.toDouble()) {
       if (current.selected != EditorTool.ERASER && current.selected != EditorTool.LASSO) {
         suppressed = true
         return
       }
     }
-    if (current.selected == EditorTool.LASSO) first = first.onSheet(view)
+    if (current.selected == EditorTool.LASSO) first = first.onSheet()
     clearSelection()
     if (current.selected == EditorTool.LASSO && InkClipboard.entry != null &&
       sheet.page.images.none { it.contains(first) }) {
@@ -280,7 +330,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val span = hypot(first.x - second.x, first.y - second.y)
     val prior = focus
     if (prior != null && span > 0.1 && distance > 0.1) {
-      sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center)) }
+      sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center), fromScroll = true) }
     }
     focus = center
     distance = span
@@ -315,7 +365,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.selection.begin(waiting, first)
     }
     if (manipulating) {
-      latest = view.toSheet(target)
+      latest = sheet.screenToPage(target)
       sheet.selection.drag(latest)
       sheet.invalidate()
       return
@@ -331,14 +381,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val next = sheet.extendAt(view.sheetHeight)
           if (next != sheet.page) sheet.change(next)
         }
-        sheet.display(moved)
+        sheet.display(moved, fromScroll = true)
         if (moved !== view) sheet.scroll.shown()
       }
       return
     }
-    latest = view.toSheet(target)
-    if (current.selected == EditorTool.LASSO) latest = latest.onSheet(view)
-    if (hypot(first.x - latest.x, first.y - latest.y) * view.scale > slop) {
+    latest = sheet.screenToPage(target)
+    if (current.selected == EditorTool.LASSO) latest = latest.onSheet()
+    if (hypot(first.x - latest.x, first.y - latest.y) * sheet.pageScale() > slop) {
       sheet.removeCallbacks(inspect)
       sheet.removeCallbacks(pasteHere)
     }
@@ -349,18 +399,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         shapeDropped = false
       }
     } else {
-      sampleTrace(event, index, view)
+      sampleTrace(event, index)
       erase()
     }
     sheet.invalidate()
   }
 
-  private fun sampleTrace(event: MotionEvent, index: Int, view: SheetTransform) {
+  private fun sampleTrace(event: MotionEvent, index: Int) {
     val lasso = current.selected == EditorTool.LASSO
     for (history in 0..event.historySize) {
-      val sampled = if (history == event.historySize) latest else view.toSheet(ScreenPoint(
+      val sampled = if (history == event.historySize) latest else sheet.screenToPage(ScreenPoint(
         event.getHistoricalX(index, history).toDouble(), event.getHistoricalY(index, history).toDouble()))
-      val point = if (lasso) sampled.onSheet(view) else sampled
+      val point = if (lasso) sampled.onSheet() else sampled
       if (point == traced) continue
       traced = point
       // La gomma lavora mentre passa e non ha bisogno del percorso intero (nemmeno per una pagina cambiata).
@@ -377,8 +427,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
   }
 
-  private fun SheetPoint.onSheet(view: SheetTransform) =
-    SheetPoint(x.coerceIn(0.0, view.sheetWidth), y.coerceIn(0.0, sheet.page.height.toDouble()))
+  private fun SheetPoint.onSheet() =
+    SheetPoint(x.coerceIn(0.0, sheet.page.width.toDouble()), y.coerceIn(0.0, sheet.page.height.toDouble()))
 
   /**
    * D41 · Fa passare la gomma sui punti nuovi, solo sui tratti vicini dell'indice spaziale. Se nel frattempo la pagina
@@ -407,8 +457,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (points?.size == InkPoints.MAX_POINTS) break
       val present = history == event.historySize
       fun axis(key: Int) = if (present) event.getAxisValue(key, index) else event.getHistoricalAxisValue(key, index, history)
-      val point = view.toSheet(ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble()))
-      val posX = point.x.coerceIn(0.0, view.sheetWidth).toFloat()
+      val point = sheet.screenToPage(ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble()))
+      val posX = point.x.coerceIn(0.0, sheet.page.width.toDouble()).toFloat()
       val posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
       val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       if (light != null) {
@@ -417,7 +467,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
       if (points == null) return
       if (points.size > 0 && posX == sampleX && posY == sampleY) continue
-      if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * view.scale >= 1f) {
+      if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * sheet.pageScale() >= 1f) {
         if (shape != null) shapeDropped = true
         shape = null
         sheet.removeCallbacks(align)
@@ -468,9 +518,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // N1 · Un tocco fermo e breve su una casella la spunta, con la penna, l'evidenziatore, la gomma o il lazo: il punto,
     // la cancellatura o il lazo del tocco non restano. Un tratto che parte da lì si è mosso oltre la soglia e disegna.
     val tapped = tapBox?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
+    val tappedPage = tapBoxPage
     if (tapped != null) {
       sheet.writing.cancel()
       stopGesture()
+      if (tappedPage >= 0 && tappedPage != sheet.activeIndex) {
+        sheet.activatePage(tappedPage, notifySession = true, layoutTextNow = true)
+      }
       sheet.editor.toggleCheckbox(tapped)
       sheet.invalidate()
       return
@@ -490,7 +544,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     }
     if (manipulating) {
-      sheet.transform?.let { sheet.selection.drag(it.toSheet(event.screen(index))) }
+      if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)))
       sheet.selection.finish()?.let { sheet.change(it) }
       sheet.selection.refresh(sheet.page)
     } else if (!suppressed && panning && !pinched && travelled > slop) {
@@ -500,9 +554,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     }
     if (!suppressed && !panning && !manipulating) {
-      latest = sheet.transform!!.toSheet(event.screen(index))
-      if (current.selected == EditorTool.LASSO) latest = latest.onSheet(sheet.transform!!)
-      if (drawing == null && current.selected != EditorTool.LASER) sampleTrace(event, index, sheet.transform!!)
+      latest = sheet.screenToPage(event.screen(index))
+      if (current.selected == EditorTool.LASSO) latest = latest.onSheet()
+      if (drawing == null && current.selected != EditorTool.LASER) sampleTrace(event, index)
       when {
         suppressed -> Unit
         current.selected == EditorTool.LASER -> {
@@ -551,22 +605,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun clearSelection() = sheet.selection.clear()
 
+  /** N2b (M2) · Cambiare pagina nello scorrimento continuo cancella la scia del laser della pagina precedente. */
+  fun clearLaser() { pointerLight?.cancel() }
+
   fun drawOverlay(canvas: Canvas, matrix: Matrix) {
     val light = pointerLight
     if (light != null && light.retained > 0) {
-      val view = sheet.transform ?: return
+      if (sheet.transform == null) return
       val save = canvas.save()
       try {
-        canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
-          (view.origin.x + sheet.page.width * view.scale).toFloat(),
-          (view.origin.y + sheet.page.height * view.scale).toFloat())
+        canvas.clipRect(sheet.pageScreenRect(out = laserClip))
         light.draw(canvas, matrix)
       } finally { canvas.restoreToCount(save) }
     }
     if (trace.isEmpty()) return
     val saved = canvas.save()
     try {
-      val scale = sheet.transform?.scale?.toFloat() ?: return
+      if (sheet.transform == null) return
+      val scale = sheet.pageScale().toFloat()
       canvas.concat(matrix)
       overlay.color = if (sheet.dark) Color.WHITE else Color.BLACK
       overlay.style = Paint.Style.STROKE
@@ -612,6 +668,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     pendingGrip = null
     palm = false
     tapBox = null
+    tapBoxPage = -1
     if (drawing != null) sheet.writing.interrupt()
     if (wet) sheet.wet.drop()
     wet = false

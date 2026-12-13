@@ -144,6 +144,9 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   /** The strips the last frame drew, for the low-latency layer that must stay below them (D40). */
   fun visibleTapes(): List<PenStroke> = tapes.map { it.stroke }
 
+  /** N2b (M10) · Controllo O(1) senza allocazioni per sapere se questa pagina ha nastri nel fotogramma. */
+  val hasVisibleTapes: Boolean get() = tapes.isNotEmpty()
+
   /** Replay each z-order layer of the last visit without rescanning the sheet. */
   fun visitMarkers(draw: (PenStroke, InkWindow) -> Unit) {
     markers.forEach { draw(it.stroke, it.window) }

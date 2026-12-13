@@ -134,8 +134,9 @@ internal fun NotebookEditor(
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
   var selection by remember { mutableStateOf(emptySet<String>()) }
-  /** N1 · «Incolla» offerto dove il lazo si è fermato. */
-  var pasteOffer by remember(page.id) { mutableStateOf<Pair<SheetPoint, ScreenPoint>?>(null) }
+  /** N1 · «Incolla» offerto dove il lazo si è fermato (H4: legato alla pagina di origine per resistere a switch rapidi). */
+  var pasteOffer by remember(info.id) { mutableStateOf<Triple<String, SheetPoint, ScreenPoint>?>(null) }
+  LaunchedEffect(page.id) { if (pasteOffer != null && pasteOffer?.first != page.id) pasteOffer = null }
   val selectionWork = remember(session) { SelectionWork() }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   val namespace = rememberFluidGlassNamespace()
@@ -155,7 +156,8 @@ internal fun NotebookEditor(
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
   var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
-  var image by remember(page.id) { mutableStateOf<PageImage?>(null) }
+  var image by remember(info.id) { mutableStateOf<Pair<String, PageImage>?>(null) }
+  LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
   var dockHeight by remember { mutableIntStateOf(0) }
@@ -435,6 +437,7 @@ internal fun NotebookEditor(
         finish()
         follow = false
         session.showPage(it)
+        canvas?.scrollToPage(it)
       }
     }
     if (!readingOnly) overflow?.let { at ->
@@ -480,7 +483,20 @@ internal fun NotebookEditor(
                 sheet.editor.onRedo = redo
                 sheet.commitPage = { before, edited -> session.editFrom(before, edited) }
                 sheet.recordingTime = { session.recordingTime() }
-                sheet.onPasteHere = { at, screen -> pasteOffer = at to screen }
+                sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
+                sheet.onActivePage = { target -> session.showPage(target) }
+                sheet.onReadingView = { pageId, zoom, x, y ->
+                  reading.view(info.id, pageId).also {
+                    it[0] = zoom
+                    it[1] = x
+                    it[2] = y
+                  }
+                }
+                sheet.onVisiblePages = { visible, prefetch ->
+                  val latest = session.state.value
+                  cache.bindVisible(visible, prefetch, latest.document.missingMedia, sheet,
+                    allowPrefetch = latest.save == SaveState.SAVED)
+                }
               } },
               update = { sheet ->
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
@@ -492,8 +508,9 @@ internal fun NotebookEditor(
                 sheet.onImage = { selected ->
                   finish()
                   focus.clearFocus()
-                  image = selected
+                  image = session.state.value.page.id to selected
                 }
+                sheet.lastViewPageId = page.id
                 sheet.lastView = lastView
                 sheet.surround = surround.toArgb()
                 sheet.scroll.color = scrollColor.toArgb()
@@ -505,12 +522,14 @@ internal fun NotebookEditor(
                 sheet.onCopied = { entry ->
                   InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
                 }
+                sheet.savedSelectionPageId = page.id
                 sheet.savedSelection = savedSelection
                 sheet.readingOnly = readingOnly
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
-                sheet.bind(latest.page, activeTools, dark, latest.document.paginated)
+                sheet.bind(latest.document.pages, latest.index, activeTools, dark, latest.document.paginated)
                 sheet.missingMedia = latest.document.missingMedia
-                cache.bind(latest.page, latest.document.missingMedia)
+                cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), latest.document.missingMedia, sheet,
+                  allowPrefetch = latest.save == SaveState.SAVED)
                 sheet.listening.index = timeline.takeIf { listening }
                 sheet.listening.onJump = { choices ->
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
@@ -522,7 +541,7 @@ internal fun NotebookEditor(
               onReset = null,
               onRelease = { it.editor.finishEditing(); canvas = null },
             )
-            pasteOffer?.let { (at, screen) ->
+            pasteOffer?.let { (_, at, screen) ->
               PasteOfferCapsule(screen, onPaste = { pasteInk(at) })
             }
           }
@@ -618,7 +637,8 @@ internal fun NotebookEditor(
     if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
-  if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice) {
+  if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
+    onJump = { index -> canvas?.scrollToPage(index) }) {
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
@@ -655,8 +675,9 @@ internal fun NotebookEditor(
           add(NoteCommand(R.string.qn_manage_photos, FluidIcons.PhotoLibrary) {
             finish()
             focus.clearFocus()
-            image = page.images.singleOrNull { !it.locked }
-            pictures = image == null
+            val single = page.images.singleOrNull { !it.locked }
+            image = single?.let { page.id to it }
+            pictures = single == null
           })
         }
         if (!readingOnly) {
@@ -731,13 +752,14 @@ internal fun NotebookEditor(
   }
   if (pictures) PagePictures(page, { pictures = false }) {
     pictures = false
-    image = it
+    image = page.id to it
   }
-  image?.let { selected ->
-    val linked = page.text.figures.any { it.imageId == selected.id }
+  image?.let { (imagePageId, selected) ->
+    val targetPage = note.pages.firstOrNull { it.id == imagePageId } ?: page
+    val linked = targetPage.text.figures.any { it.imageId == selected.id }
     ImageEditorDialog(selected, info.id, media, linked, selected.asset.sha256 in note.missingMedia,
       onDismiss = { image = null }) { replacement, pin ->
-      if (!session.reframePicture(page.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
+      if (!session.reframePicture(targetPage.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
       image = null
     }
   }

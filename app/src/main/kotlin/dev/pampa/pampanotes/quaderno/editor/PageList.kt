@@ -45,6 +45,7 @@ internal fun PageList(
   readingOnly: Boolean = false,
   onNotice: (Int) -> Unit = {},
   thumbnails: PageThumbnails? = null,
+  onJump: (Int) -> Unit = {},
   close: () -> Unit,
 ) {
   val pages = state.document.pages
@@ -124,6 +125,7 @@ internal fun PageList(
         editable = !readingOnly,
         onOpen = { index ->
           session.showPage(index)
+          onJump(index)
           close()
         },
         onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id },
