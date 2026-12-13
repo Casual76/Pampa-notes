@@ -47,7 +47,7 @@ internal class CurrentCopy(
       refs.forEachIndexed { index, ref -> pages[ref] = PdfBackground(clean, index) }
     }
     return note.copy(
-      info = note.info.copy(folderId = NoteInfo.ROOT),
+      info = note.info.copy(folderId = NoteInfo.ROOT, locked = false),
       revision = 0,
       originals = emptyList(),
       missingMedia = emptySet(),

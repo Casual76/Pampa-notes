@@ -107,6 +107,22 @@ class NotebookSession private constructor(
     replace(note.copy(info = note.info.copy(pinned = pinned)), sameAssets = true)
   }
 
+  /** D54 · Blocca o sblocca la nota fuori dalla cronologia di Annulla: Ctrl+Z non deve mai sbloccare una nota. */
+  @Synchronized fun lock(enabled: Boolean): Boolean {
+    val old = current.value
+    if (finished || old.save == SaveState.CONFLICT) return false
+    if (old.document.info.locked == enabled) return true
+    apply(Snapshot(old.document.copy(info = old.document.info.copy(locked = enabled)), old.index), sameAssets = true)
+    return true
+  }
+
+  /** M4 · Ripristina il flag `locked` in memoria senza rilanciare un salvataggio quando `flush()` fallisce. */
+  @Synchronized fun revertLockLocal(previous: Boolean) {
+    val old = current.value
+    if (old.document.info.locked == previous) return
+    current.value = old.copy(document = old.document.copy(info = old.document.info.copy(locked = previous)))
+  }
+
   @Synchronized fun addTag(value: String): Boolean {
     if (finished || value.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return false
     val tag = value.trim()
@@ -561,7 +577,11 @@ class NotebookSession private constructor(
       if (index >= 0) updated.add(minOf(index, updated.size), restored.recordings[index])
       updated
     }
-    apply(previous.copy(document = restored.copy(recordings = voices, draft = latest.draft)))
+    apply(previous.copy(document = restored.copy(
+      info = restored.info.copy(locked = latest.info.locked),
+      recordings = voices,
+      draft = latest.draft,
+    )))
   }
 
   private fun replace(

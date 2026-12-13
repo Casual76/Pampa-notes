@@ -19,7 +19,7 @@ fun NotebookStore.samsungTargets(
   val catalog = catalog(checkCancelled)
   return catalog.notes.mapNotNull { info ->
     checkCancelled()
-    if (info.trashedAt != null || info.folderId != folder || info.conversion == null ||
+    if (info.trashedAt != null || info.locked || info.folderId != folder || info.conversion == null ||
       info.id in catalog.recordingDrafts || !allowed(info)) return@mapNotNull null
     val revision = catalog.revisions.getValue(info.id)
     samsungSnapshot(info, revision, allowed).use { zip ->
