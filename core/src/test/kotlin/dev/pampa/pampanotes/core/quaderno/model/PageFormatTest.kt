@@ -30,9 +30,8 @@ class PageFormatTest {
     assertNull(formatOf(1080f, 40_000f))
   }
 
-  @Test fun theRulingPitchFollowsTheShortSideAndTheChosenSpacing() {
+  @Test fun theRulingPitchFollowsTheChosenSpacing() {
     assertEquals(30f, NotePage().rulingPitch, 0.001f)
-    assertEquals(30f, NotePage(width = 1528f, height = 1080f).rulingPitch, 0.001f)
     assertEquals(45f, NotePage().withPaperSpacing(150).rulingPitch, 0.001f)
     assertEquals(listOf(75, 100, 125, 150), PaperSpacing.STEPS)
   }
@@ -48,5 +47,20 @@ class PageFormatTest {
     val odd = NotePage(attributes = mapOf(PaperSpacing.ATTRIBUTE to "333"))
     assertEquals(PaperSpacing.DEFAULT, odd.paperSpacing)
     assertThrows(IllegalArgumentException::class.java) { page.withPaperSpacing(90) }
+  }
+
+  /** Recensione N2a · Una pagina orizzontale scritta prima di N2a (1528×1080, senza attributi) tiene le sue righe. */
+  @Test fun aLandscapePageSavedBeforeN2aKeepsItsLinePitch() {
+    val old = NotePage(width = 1528f, height = 1080f, paper = Paper.RULED)
+    assertEquals(1528f / 36f, old.rulingPitch, 0.001f)
+    // Il passo scelto dopo scala quello che la pagina aveva: 150% resta più largo di 100%.
+    assertEquals(1528f / 36f * 1.5f, old.withPaperSpacing(150).rulingPitch, 0.001f)
+    // Solo le orizzontali nate dalla scelta del formato misurano dal lato corto, e lo dicono nella pagina.
+    val created = old.withShortSideRuling()
+    assertEquals(1080f / 36f, created.rulingPitch, 0.001f)
+    assertEquals(mapOf(PaperSpacing.BASIS to PaperSpacing.SHORT_SIDE), created.attributes)
+    assertEquals(1080f / 36f * 1.25f, created.withPaperSpacing(125).rulingPitch, 0.001f)
+    val portrait = NotePage()
+    assertSame(portrait, portrait.withShortSideRuling())
   }
 }

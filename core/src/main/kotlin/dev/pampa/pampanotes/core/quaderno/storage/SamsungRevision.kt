@@ -35,8 +35,9 @@ class SamsungTarget internal constructor(
   private val revision: Long,
   private val original: Asset,
 ) {
-  /** Reconvert the verified original privately and compare only the same ordered set of pages.
-   * Older multi-page imports without a binding to the original might have been reordered. */
+  /** Reconvert the verified original privately and compare only the same ordered set of Samsung pages. The note
+   * may have reordered, duplicated or deleted pages since: they pair by ID (N2a review). Older multi-page imports
+   * without a binding to the original share no page ID with it and cannot be compared. */
   fun compare(
     incoming: PreparedSamsung, checkCancelled: () -> Unit = {}, allowed: (NoteInfo) -> Boolean,
   ): SamsungUpdate? {
@@ -58,7 +59,7 @@ class SamsungTarget internal constructor(
           require(NotebookArchive.samsungSource(zip, info.id, ::check) == original)
           snapshot.outputStream().use { NotebookArchive.copyAsset(zip, original, it, ::check) }
           val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, false, budget, ::check).single()
-          if (note.pages.size != pages.size || note.originals.singleOrNull() != original ||
+          if (!note.paginated && note.pages.size != pages.size || note.originals.singleOrNull() != original ||
             note.draft != null || note.missingMedia.isNotEmpty()) return null
           note
         }
@@ -70,10 +71,10 @@ class SamsungTarget internal constructor(
           ImportBudget(maxPoints = minOf(remaining, NotebookDocument.editablePoints)), ::check)
         if (old.pageKeys != pages || old.document.paginated != local.paginated) return null
         val base = when {
-          old.document.pages.indices.all { old.document.pages[it].id == local.pages[it].id } -> old.document
           // The single continuous sheet has no reorder, insert or delete-page operations.
           !local.paginated -> old.document.copy(pages = listOf(old.document.pages.single().copy(id = local.pages.single().id)))
-          else -> return null
+          local.pages.mapTo(hashSetOf()) { it.id }.let { ids -> old.document.pages.none { it.id in ids } } -> return null
+          else -> old.document
         }
         val changes = samsungChanges(base, local, selected, ::check).independentCopy()
         pin.deliver { check() }

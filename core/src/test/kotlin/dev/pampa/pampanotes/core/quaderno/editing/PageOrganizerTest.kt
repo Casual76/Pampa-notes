@@ -78,7 +78,9 @@ class PageOrganizerTest {
     assertNotEquals("s1", copy.strokes.single().id)
     assertNull(copy.strokes.single().audio)
     assertEquals("p2", result[3].id)
-    assertEquals("p2", session.state.value.page.id)
+    // D64 · Duplicare apre la copia: con più pagine scelte, la prima.
+    assertEquals(copy.id, session.state.value.page.id)
+    assertEquals(2, session.state.value.index)
     session.undo()
     assertEquals(15, session.state.value.document.pages.size)
   }
@@ -93,6 +95,8 @@ class PageOrganizerTest {
     assertEquals(landscape, PageSize(page.width, page.height))
     assertEquals(Paper.RULED, page.paper)
     assertEquals(125, page.paperSpacing)
+    // Recensione N2a · La pagina orizzontale scelta col formato misura le righe dal lato corto.
+    assertEquals(1080f / 36f * 1.25f, page.rulingPitch, 0.001f)
     assertFalse(session.insertPage(PageSize(0f, 100f)))
   }
 

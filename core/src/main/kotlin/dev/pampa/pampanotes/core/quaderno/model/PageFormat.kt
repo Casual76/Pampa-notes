@@ -47,6 +47,10 @@ object PaperSpacing {
   const val ATTRIBUTE = "paper.spacing"
   const val DEFAULT = 100
   val STEPS = listOf(75, 100, 125, 150)
+
+  /** Da dove si misura il passo: [SHORT_SIDE] per le pagine orizzontali nate dalla scelta del formato. */
+  const val BASIS = "paper.basis"
+  const val SHORT_SIDE = "short"
 }
 
 /** Un valore che questa versione non conosce si disegna come quello di serie, ma resta scritto. */
@@ -60,5 +64,22 @@ fun NotePage.withPaperSpacing(spacing: Int): NotePage {
   return if (next == attributes) this else copy(attributes = next)
 }
 
-/** La distanza fra due righe sulla carta: un trentaseiesimo del lato corto, per il passo scelto. */
-val NotePage.rulingPitch: Float get() = shortSide / 36f * paperSpacing / PaperSpacing.DEFAULT
+/**
+ * Recensione N2a · Una pagina orizzontale nata dalla scelta del formato misura le righe dal lato corto, come la sua
+ * verticale; si segna nella pagina ([PaperSpacing.BASIS]). Una verticale non ne ha bisogno: lì larghezza e lato corto
+ * coincidono.
+ */
+fun NotePage.withShortSideRuling(): NotePage =
+  if (width <= height || attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) this
+  else copy(attributes = LinkedHashMap(attributes).apply { put(PaperSpacing.BASIS, PaperSpacing.SHORT_SIDE) })
+
+/**
+ * La distanza fra due righe sulla carta: un trentaseiesimo della larghezza, come da sempre, o del lato corto per le
+ * pagine segnate da [withShortSideRuling]; poi il passo scelto. Così una pagina orizzontale scritta prima di N2a tiene
+ * le sue righe, e 150% resta sempre più largo di 100%.
+ */
+val NotePage.rulingPitch: Float
+  get() {
+    val basis = if (attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) shortSide else width
+    return basis / 36f * paperSpacing / PaperSpacing.DEFAULT
+  }

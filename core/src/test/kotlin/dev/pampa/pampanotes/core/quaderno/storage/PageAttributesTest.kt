@@ -50,4 +50,16 @@ class PageAttributesTest {
     assertEquals(150, merged.pages.single().paperSpacing)
     assertEquals(PageText("Appunti"), merged.pages.single().text)
   }
+
+  /** Recensione N2a · Una pagina orizzontale salvata prima di N2a si rilegge con le righe di sempre. */
+  @Test fun aLandscapePageSavedBeforeN2aIsReadWithItsOldPitch() {
+    val record = NotebookArchive.PageRecord("p", 1528f, 1080f, Paper.GRID, PageText(), emptyList(), emptyList(), null)
+    val written = Json { encodeDefaults = true }.encodeToString(record)
+    assertFalse("attributes" in written)
+    val note = store.save(NotebookDocument(paginated = true,
+      pages = listOf(NotePage(id = "p", width = 1528f, height = 1080f, paper = Paper.GRID))))
+    val page = store.load(note.info.id).pages.single()
+    assertTrue(page.attributes.isEmpty())
+    assertEquals(1528f / 36f, page.rulingPitch, 0.001f)
+  }
 }

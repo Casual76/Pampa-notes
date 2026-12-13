@@ -373,7 +373,8 @@ class NotebookSession private constructor(
       size.width !in 1f..100_000f || size.height !in 1f..100_000f) return false
     val next = previous.index + 1
     val page = previous.page
-    pages.add(next, NotePage(width = size.width, height = size.height, paper = page.paper).sameRuling(page))
+    pages.add(next, NotePage(width = size.width, height = size.height, paper = page.paper).sameRuling(page)
+      .withShortSideRuling())
     replace(previous.document.copy(paginated = true, pages = pages), index = next)
     return true
   }
@@ -631,4 +632,6 @@ class NotebookSession private constructor(
 }
 
 /** La pagina nuova ha il passo delle righe di quella da cui nasce; gli altri attributi restano a lei. */
-private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)
+private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing).let {
+  if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
+}
