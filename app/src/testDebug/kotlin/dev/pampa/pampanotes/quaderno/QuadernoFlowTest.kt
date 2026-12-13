@@ -664,13 +664,16 @@ class QuadernoFlowTest {
     assertEquals(duplicate.id, reopened.state.value.page.id)
     rule.runOnIdle {
       val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
-      assertEquals(2.0, requireNotNull(sheet.transform).zoom, .001)
-      assertEquals(770.0, requireNotNull(sheet.transform).readingPoint.y, .01)
+      val view = requireNotNull(sheet.transform)
+      assertEquals(2.0, view.zoom, .001)
+      assertEquals(770.0, sheet.activeSlot().toPage(view.readingPoint).y, .01)
       reopened.showPage(0)
     }
     rule.runOnIdle {
       val sheet = bodyEditor().parent as dev.pampa.pampanotes.quaderno.editor.NotebookSheet
-      assertEquals(1.0, requireNotNull(sheet.transform).zoom, .001)
+      assertEquals(0, sheet.activeIndex)
+      assertEquals(0.0, sheet.pageOrigin(sheet.strip.slot(0)).y, 1.0)
+      assertEquals(2.0, requireNotNull(sheet.transform).zoom, .001)
     }
   }
 
