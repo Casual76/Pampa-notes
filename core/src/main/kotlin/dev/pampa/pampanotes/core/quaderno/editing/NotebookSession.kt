@@ -174,6 +174,58 @@ class NotebookSession private constructor(
     return true
   }
 
+  /**
+   * N1 · Incolla tratti e foto in un passo solo di storia. Le foto il cui contenuto questa nota non ha ancora arrivano
+   * da [files] (gli appunti dell'app li tengono): restano dove sono, [onSaved] decide se toglierle.
+   */
+  @Synchronized fun paste(
+    pageId: String, strokes: List<PenStroke>, images: List<PageImage>, files: Map<String, File>,
+    maxStrokes: Int = NotebookDocument.editableStrokes, maxPoints: Int = NotebookDocument.editablePoints,
+    onSaved: () -> Unit = {},
+  ): PasteResult {
+    if (finished || (strokes.isEmpty() && images.isEmpty())) return PasteResult.INVALID
+    val state = current.value
+    val index = state.document.pages.indexOfFirst { it.id == pageId }
+    val page = state.document.pages.getOrNull(index) ?: return PasteResult.NO_PAGE
+    // Lo stesso budget di modifica di «Duplica» e del trasferimento fra pagine: tutta la nota, più quello che arriva.
+    var strokeCount = strokes.size.toLong()
+    var pointCount = strokes.sumOf { it.points.size.toLong() }
+    for (sheet in state.document.pages) {
+      strokeCount += sheet.strokes.size
+      for (stroke in sheet.strokes) pointCount += stroke.points.size
+    }
+    if (strokeCount > minOf(maxStrokes, NotebookDocument.editableStrokes) ||
+      pointCount > minOf(maxPoints, NotebookDocument.editablePoints)) return PasteResult.LIMIT
+    val missing = images.map { it.asset }.distinctBy { it.sha256 }.filter { it.sha256 !in retained }
+    if (missing.any { files[it.sha256]?.isFile != true }) return PasteResult.MISSING_FILES
+    val next = page.copy(strokes = page.strokes + strokes, images = page.images + images)
+    try {
+      state.document.copy(pages = state.document.pages.toMutableList().apply { set(index, next) }).validate()
+    } catch (_: IllegalArgumentException) {
+      return PasteResult.INVALID
+    }
+    // I file servono già al primo salvataggio che `editFrom` avvia; se la modifica non passa, si tolgono.
+    for (asset in missing) {
+      pendingFiles[asset.sha256] = files.getValue(asset.sha256)
+      retained[asset.sha256] = asset
+    }
+    val cleanup = images.firstOrNull()?.id
+    if (cleanup != null) pendingCleanup[cleanup] = onSaved
+    if (editFrom(page, next) == null) {
+      for (asset in missing) {
+        pendingFiles.remove(asset.sha256)
+        retained.remove(asset.sha256)
+      }
+      if (cleanup != null) pendingCleanup.remove(cleanup)
+      return PasteResult.INVALID
+    }
+    lastGroup = null
+    return PasteResult.PASTED
+  }
+
+  /** N1 · La nota ha già il contenuto di questa foto (nel documento o nella sua storia): incollarla non chiede file. */
+  @Synchronized fun retains(sha256: String): Boolean = sha256 in retained
+
   @Synchronized fun addTextPhoto(
     pageId: String,
     image: PageImage,
@@ -635,3 +687,6 @@ class NotebookSession private constructor(
 private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing).let {
   if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
 }
+
+/** N1 · L'esito di [NotebookSession.paste]. */
+enum class PasteResult { PASTED, NO_PAGE, MISSING_FILES, LIMIT, INVALID }

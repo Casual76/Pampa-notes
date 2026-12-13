@@ -30,11 +30,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
     draw: (PenStroke, InkWindow) -> Unit,
   ) {
-    // A List may be edited in place, even when its size and stroke IDs stay the same.
-    snapshot = null
-    spatial = null
-    resetLayers()
-    scan(strokes) { select(it, clip) }
+    prepare(strokes, clip)
     drawLayers(draw, under)
   }
 
@@ -43,8 +39,22 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
     draw: (PenStroke, InkWindow) -> Unit,
   ): Int {
+    val checks = prepareSnapshot(strokes, clip)
+    drawLayers(draw, under)
+    return checks
+  }
+
+  internal fun prepare(strokes: List<PenStroke>, clip: Rect) {
+    // A List may be edited in place, even when its size and stroke IDs stay the same.
+    snapshot = null
+    spatial = null
+    resetLayers()
+    scan(strokes) { select(it, clip) }
+  }
+
+  internal fun prepareSnapshot(strokes: List<PenStroke>, clip: Rect): Int {
     if (strokes.size < MIN_INDEX_SIZE) {
-      visit(strokes, clip, under, draw)
+      prepare(strokes, clip)
       return strokes.size
     }
     resetLayers()
@@ -65,9 +75,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       rebuilds++
       snapshot = strokes
     }
-    val checks = tree.visit(clip) { select(it, clip) }
-    drawLayers(draw, under)
-    return checks
+    return tree.visit(clip) { select(it, clip) }
   }
 
   private inline fun scan(strokes: List<PenStroke>, accept: (Entry) -> Unit) {
@@ -121,10 +129,30 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     }
   }
 
+  /**
+   * N1 · The whole of [stroke], for a selection that moves: a short stroke gets the window of its frames (and its cached
+   * geometry), a long one a window of its own, kept with its entry.
+   */
+  fun fullWindow(stroke: PenStroke): InkWindow {
+    val entry = entries[stroke] ?: Entry(stroke).also {
+      entries[stroke] = it
+      onIndexed?.invoke()
+    }
+    return entry.full
+  }
+
   /** The strips the last frame drew, for the low-latency layer that must stay below them (D40). */
   fun visibleTapes(): List<PenStroke> = tapes.map { it.stroke }
 
-  /** Replay the foreground of the last visit without rescanning the sheet. */
+  /** Replay each z-order layer of the last visit without rescanning the sheet. */
+  fun visitMarkers(draw: (PenStroke, InkWindow) -> Unit) {
+    markers.forEach { draw(it.stroke, it.window) }
+  }
+
+  fun visitPens(draw: (PenStroke, InkWindow) -> Unit) {
+    pens.forEach { draw(it.stroke, it.window) }
+  }
+
   fun visitTapes(draw: (PenStroke, InkWindow) -> Unit) {
     tapes.forEach { draw(it.stroke, it.window) }
   }
@@ -168,8 +196,13 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     private val visibility = if (blocks > 1) Visibility(blocks) else null
     val top: Float
     val bottom: Float
+    /** Every point of the stroke: the same window as the frames for a stroke of one block. */
+    val full: InkWindow by lazy(LazyThreadSafetyMode.NONE) {
+      if (visibility == null) window else InkWindow(listOf(0..last))
+    }
 
     init {
+      if (visibility == null) window = InkWindow(listOf(0..last))
       val p = stroke.points
       val margin = stroke.width * 2f
       var minY = Float.POSITIVE_INFINITY
@@ -228,11 +261,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     }
 
     fun select(clip: Rect, frame: Long): Boolean {
-      if (visibility == null) {
-        if (!intersects(0, clip)) return false
-        if (!::window.isInitialized) window = InkWindow(listOf(0..last))
-        return true
-      }
+      if (visibility == null) return intersects(0, clip)
       // Skipping a whole stroke is equivalent to clearing all of its visible blocks.
       val visible = visibility.flags
       var changed = frame - visibility.lastCheck > 1

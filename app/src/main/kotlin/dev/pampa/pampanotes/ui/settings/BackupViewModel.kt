@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.backup.BackupService
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.core.transcription.GroqWhisperProvider
 import dev.pampa.pampanotes.core.transcription.OpenAiCompatProvider
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.security.RecordingsLockState
 import dev.pampa.pampanotes.work.WorkScheduler
 import javax.inject.Inject
@@ -210,6 +211,7 @@ class BackupViewModel @Inject constructor(
     }
     running = viewModelScope.launch {
       // La coda scrive sul database che sta per essere sostituito: si ferma prima, non dopo.
+      runCatching { InkClipboard.clear(context) }
       runCatching { alignment.stopAll() }
       work.stopAll()
       try {

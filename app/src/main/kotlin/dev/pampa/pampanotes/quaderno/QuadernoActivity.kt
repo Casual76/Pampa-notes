@@ -240,6 +240,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
           },
           onIncomingPhoto = model::receivePhoto,
           onNotice = { model.message = resources.getString(it) },
+          onNoticeText = { model.message = it },
           onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
           onPrint = model::preparePrint,
           onAria = model::ariaFromPage,

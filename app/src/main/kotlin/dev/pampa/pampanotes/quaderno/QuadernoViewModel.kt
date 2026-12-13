@@ -228,6 +228,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   init {
     operation(R.string.qn_open_failed) {
       media.cleanAbandonedCopies()
+      InkClipboard.sweepOnce(context)
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
       // ferma mai.

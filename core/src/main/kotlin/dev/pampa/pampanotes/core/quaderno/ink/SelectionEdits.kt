@@ -5,6 +5,7 @@ import dev.pampa.pampanotes.core.quaderno.editing.pinPhotos
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 object SelectionEdits {
   fun adjust(page: NotePage, selected: Set<String>, scale: Float, degrees: Float, rgb: Int?): NotePage? {
@@ -53,10 +54,146 @@ object SelectionEdits {
   fun transform(page: NotePage, selected: Set<String>, scale: Float, degrees: Float): NotePage? {
     if (!scale.isFinite() || scale <= 0f || !degrees.isFinite()) return null
     val selection = page.measure(selected, scale, duplicate = false) ?: return null
+    return turnAndScale(page, selected, selection, scale, degrees, selection.bounds.centerX, selection.bounds.centerY)
+  }
+
+  /** N1 · Come [transform], attorno a un punto scelto: l'angolo opposto della maniglia, o il centro per ruotare. */
+  fun transformAround(
+    page: NotePage, selected: Set<String>, scale: Float, degrees: Float, pivotX: Double, pivotY: Double,
+  ): NotePage? {
+    if (!scale.isFinite() || scale <= 0f || !degrees.isFinite() || !pivotX.isFinite() || !pivotY.isFinite()) return null
+    val selection = page.measure(selected, scale, duplicate = false) ?: return null
+    return turnAndScale(page, selected, selection, scale, degrees, pivotX, pivotY)
+  }
+
+  /**
+   * N1 · Ruota attorno a un punto e, se la selezione esce dalla carta, la riporta dentro. `null` se ruotata non ci sta
+   * (più lunga del foglio in quella direzione): l'inchiostro fuori dal foglio non si vede e il lazo non lo raggiunge.
+   */
+  fun rotateAround(page: NotePage, selected: Set<String>, degrees: Float, pivotX: Double, pivotY: Double): NotePage? {
+    val turned = transformAround(page, selected, 1f, degrees, pivotX, pivotY) ?: return null
+    if (turned === page) return page
+    return turned.fit(selected)
+  }
+
+  /**
+   * N1 · L'ingombro di una selezione da ruotare, preparato una volta per gesto: [offset] dice di quanto spostarla dopo la
+   * rotazione perché resti sulla carta, con la stessa misura di [rotateAround] (punti col mezzo spessore, foto col loro
+   * riquadro), così l'anteprima e il risultato coincidono. Oltre [EXACT_POINTS] punti si misura l'ingombro di ogni tratto
+   * invece dei suoi punti: l'anteprima resta dentro, al più un poco più spostata.
+   */
+  class RotationFrame internal constructor(private val circles: DoubleArray, private val boxes: DoubleArray) {
+    fun offset(degrees: Float, pivotX: Double, pivotY: Double, width: Float, height: Float): FloatArray? {
+      val turn = Turn(degrees)
+      val bounds = Bounds()
+      var i = 0
+      while (i < circles.size) {
+        val x = circles[i] - pivotX
+        val y = circles[i + 1] - pivotY
+        val r = circles[i + 2]
+        bounds.include(pivotX + turn.cosine * x - turn.sine * y, pivotY + turn.sine * x + turn.cosine * y, r, r)
+        i += 3
+      }
+      i = 0
+      while (i < boxes.size) {
+        val x = boxes[i] - pivotX
+        val y = boxes[i + 1] - pivotY
+        val image = Turn((boxes[i + 4] + degrees).toFloat())
+        val c = abs(image.cosine)
+        val s = abs(image.sine)
+        val w = boxes[i + 2]
+        val h = boxes[i + 3]
+        bounds.include(pivotX + turn.cosine * x - turn.sine * y, pivotY + turn.sine * x + turn.cosine * y,
+          c * w + s * h, s * w + c * h)
+        i += 5
+      }
+      val dx = bounds.offsetX(width) ?: return null
+      val dy = bounds.offsetY(height) ?: return null
+      return floatArrayOf(dx, dy)
+    }
+  }
+
+  fun rotationFrame(page: NotePage, selected: Set<String>): RotationFrame? {
+    var total = 0L
+    for (stroke in page.strokes) if (stroke.id in selected) total += stroke.points.size
+    val exact = total <= EXACT_POINTS
+    val circles = ArrayList<Double>()
+    for (stroke in page.strokes) if (stroke.id in selected) {
+      val radius = stroke.width * .5
+      val points = stroke.points
+      if (exact) for (i in 0 until points.size) {
+        circles += points.x(i).toDouble(); circles += points.y(i).toDouble(); circles += radius
+      } else {
+        var left = Double.POSITIVE_INFINITY
+        var top = Double.POSITIVE_INFINITY
+        var right = Double.NEGATIVE_INFINITY
+        var bottom = Double.NEGATIVE_INFINITY
+        for (i in 0 until points.size) {
+          left = minOf(left, points.x(i).toDouble()); right = maxOf(right, points.x(i).toDouble())
+          top = minOf(top, points.y(i).toDouble()); bottom = maxOf(bottom, points.y(i).toDouble())
+        }
+        for ((x, y) in listOf(left to top, right to top, left to bottom, right to bottom)) {
+          circles += x; circles += y; circles += radius
+        }
+      }
+    }
+    val boxes = ArrayList<Double>()
+    for (image in page.images) if (!image.locked && image.id in selected) {
+      boxes += image.left + image.width * .5; boxes += image.top + image.height * .5
+      boxes += image.width * .5; boxes += image.height * .5; boxes += image.rotation.toDouble()
+    }
+    if (circles.isEmpty() && boxes.isEmpty()) return null
+    return RotationFrame(circles.toDoubleArray(), boxes.toDoubleArray())
+  }
+
+  private const val EXACT_POINTS = 20_000L
+
+  /**
+   * N1 · Allunga la selezione su un asse (o due) attorno a un punto, come una maniglia di lato. I punti seguono
+   * l'allungamento; lo spessore dei tratti, che è uno solo, prende la media geometrica dei due fattori. Una foto
+   * ruotata allunga i suoi lati secondo la loro direzione (esatto a 0°, 90°, 180°, 270°).
+   */
+  fun stretch(page: NotePage, selected: Set<String>, sx: Float, sy: Float, pivotX: Double, pivotY: Double): NotePage? {
+    if (!sx.isFinite() || !sy.isFinite() || sx <= 0f || sy <= 0f || !pivotX.isFinite() || !pivotY.isFinite()) return null
+    val mean = sqrt(sx.toDouble() * sy).toFloat()
+    val selection = page.measure(selected, mean, duplicate = false) ?: return null
+    if (sx == 1f && sy == 1f) return page
+    fun mapX(x: Double) = pivotX + sx * (x - pivotX)
+    fun mapY(y: Double) = pivotY + sy * (y - pivotY)
+    val images = page.images.edited(selection.images) { image ->
+      if (image.locked || image.id !in selected) return@edited image
+      val turn = Turn(image.rotation)
+      val fw = sqrt((sx * turn.cosine).let { it * it } + (sy * turn.sine).let { it * it })
+      val fh = sqrt((sx * turn.sine).let { it * it } + (sy * turn.cosine).let { it * it })
+      val width = image.width * fw
+      val height = image.height * fh
+      val left = mapX(image.left + image.width * .5) - width * .5
+      val top = mapY(image.top + image.height * .5) - height * .5
+      if (!validOrigin(left, top) || width !in .01..100_000.0 || height !in .01..100_000.0) return null
+      image.copy(left = left.toFloat(), top = top.toFloat(), width = width.toFloat(), height = height.toFloat())
+    }
+    val strokes = page.strokes.edited(selection.strokes) { stroke ->
+      if (stroke.id !in selected) return@edited stroke
+      val points = stroke.points
+      val result = InkPoints.Builder(points.size)
+      for (i in 0 until points.size) {
+        val nextX = mapX(points.x(i).toDouble())
+        val nextY = mapY(points.y(i).toDouble())
+        if (abs(nextX) > 10_000_000.0 || abs(nextY) > 10_000_000.0) return null
+        result.add(nextX.toFloat(), nextY.toFloat(), points.timeMs(i), points.pressure(i), points.tilt(i),
+          points.orientation(i))
+      }
+      stroke.copy(width = stroke.width * mean, points = result.build())
+    }
+    return page.copy(strokes = strokes, images = images,
+      text = if (images === page.images) page.text else page.text.pinPhotos(selected))
+  }
+
+  private fun turnAndScale(
+    page: NotePage, selected: Set<String>, selection: Selection, scale: Float, degrees: Float, cx: Double, cy: Double,
+  ): NotePage? {
     val turn = Turn(degrees)
     if (scale == 1f && turn.degrees == 0.0) return page
-    val cx = selection.bounds.centerX
-    val cy = selection.bounds.centerY
     val u = turn.cosine * scale
     val v = turn.sine * scale
     fun mapX(x: Double, y: Double) = cx + (u * (x - cx) - v * (y - cy))
@@ -202,7 +339,7 @@ object SelectionEdits {
       include(image.left + w, image.top + h, c * w + s * h, s * w + c * h)
     }
 
-    private fun include(x: Double, y: Double, rx: Double, ry: Double) {
+    fun include(x: Double, y: Double, rx: Double, ry: Double) {
       left = minOf(left, x - rx)
       right = maxOf(right, x + rx)
       top = minOf(top, y - ry)
