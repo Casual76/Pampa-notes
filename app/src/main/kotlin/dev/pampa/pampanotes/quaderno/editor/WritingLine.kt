@@ -153,7 +153,9 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       if (enter.running(now - enterStart)) animating = true else entering = false
     }
     if (animating) sheet.postInvalidateOnAnimation()
-    val y = (view.origin.y + line * view.scale).toFloat()
+    val origin = sheet.pageOrigin()
+    val scale = sheet.pageScale()
+    val y = (origin.y + line * scale).toFloat()
     if (y < 0 || y > sheet.height || sheet.width <= 0 || grown <= 0f) return
     val density = sheet.resources.displayMetrics.density
     val color = if (sheet.dark && sheet.page.paperFollowsTheme) DARK_PAPER else LIGHT_PAPER
@@ -168,7 +170,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
     paint.alpha = (255 * intensity * grown).roundToInt().coerceIn(0, 255)
     paint.strokeWidth = max(1f, density * .9f)
     // While it appears the rule spreads out from the pen to both edges.
-    val pen = (view.origin.x + enterX * view.scale).toFloat().coerceIn(0f, lastWidth.toFloat())
+    val pen = (origin.x + enterX * scale).toFloat().coerceIn(0f, lastWidth.toFloat())
     val left = if (grown < 1f) pen * (1f - grown) else 0f
     val right = if (grown < 1f) pen + (lastWidth - pen) * grown else lastWidth.toFloat()
     canvas.drawLine(left, y, right, y, paint)

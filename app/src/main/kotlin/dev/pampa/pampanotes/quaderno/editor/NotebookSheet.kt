@@ -31,6 +31,7 @@ import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
+import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -86,6 +87,12 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var offersPicture = true
   /** N1 · Un taglio ha lasciato al loro posto tante foto quante dice il numero: non si sono potute copiare. */
   var onCutKept: (Int) -> Unit = {}
+  /** N2b · Lo scorrimento continuo o un tocco ha portato in primo piano un'altra pagina della nota. */
+  var onActivePage: (Int) -> Unit = {}
+  /** N2b · Le pagine attualmente in vista e quelle subito adiacenti da preparare in memoria (PDF e foto). */
+  var onVisiblePages: (List<NotePage>, List<NotePage>) -> Unit = { _, _ -> }
+  /** N2b (M1) · Aggiorna la posizione di lettura direttamente per l'id della pagina, senza corrompere la precedente. */
+  var onReadingView: ((String, Double, Double, Double) -> Unit)? = null
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   val writing = WritingLine(this)
   val study = TapeStudy(this)
@@ -96,7 +103,12 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var recordingTime: () -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
   var missingMedia: Set<String> = emptySet()
-  var page = NotePage()
+  var pages: List<NotePage> = listOf(NotePage())
+    private set
+  var activeIndex: Int = 0
+    private set
+  val page: NotePage get() = pages[activeIndex]
+  var strip: PageStrip = PageStrip(pages, paginated = false)
     private set
   var tools = NotebookTools()
     private set
@@ -107,8 +119,16 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var transform: SheetTransform? = null
     private set
   private val toScreen = Matrix()
-  private val inkIndex = InkIndex()
-  private val ink = NotebookInkRenderer(inkIndex, cachePaths = true)
+  private val slotMatrix = Matrix()
+  private val slotRect = RectF()
+  private class PageInk(
+    val index: InkIndex = InkIndex(),
+    val renderer: NotebookInkRenderer = NotebookInkRenderer(index, cachePaths = true),
+  )
+  private class CachedText(val width: Float, val text: PageText, val dark: Boolean, val layout: PrintText?)
+  private var evictedInkBuilds = 0
+  private val pageInks = LinkedHashMap<String, PageInk>(8, 0.75f, true)
+  private val pageTexts = LinkedHashMap<String, CachedText>(8, 0.75f, true)
   private val paper = PaperRenderer()
   private val touch = SheetTouch(this)
   /** N1 · La selezione del lazo, con le maniglie e il disegno dal vivo. */
@@ -140,9 +160,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private var overflow: Int? = null
   var lastView: DoubleArray? = null
+  var lastViewPageId: String = ""
   var savedSelection: IntArray? = null
+  var savedSelectionPageId: String = ""
   private var revealCursor = false
   private var pageNeedsLayout = false
+  private var switchingPage = false
+  private var jumpPending: Int? = null
+  private var lastVisibleSignature: List<Any>? = null
   private val grow = Runnable {
     if (!paginated && editor.height > page.height && page.height < 10_000_000f) {
       change(page.copy(height = (editor.height + page.width / 2f).coerceAtMost(10_000_000f)))
@@ -172,9 +197,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (text != page.text) change(page.copy(text = text))
     }
     editor.onCursorChange = { start, end ->
-      savedSelection?.let {
-        it[0] = start
-        it[1] = end
+      if (!switchingPage && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)) {
+        savedSelection?.let {
+          it[0] = start
+          it[1] = end
+        }
       }
       if (editor.hasFocus()) {
         revealCursor = true
@@ -183,33 +210,247 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
   }
 
+  private fun inkFor(pageId: String): PageInk = pageInks.getOrPut(pageId) { PageInk() }
+
+  private fun activeInk(): PageInk = inkFor(page.id)
+
+  private fun clearInkCaches() {
+    for (entry in pageInks.values) {
+      evictedInkBuilds += entry.renderer.geometryBuilds
+      entry.renderer.clear()
+    }
+    pageInks.clear()
+    pageTexts.clear()
+  }
+
+  private fun pageTextFor(target: NotePage, darkInk: Boolean): PrintText? {
+    if ((target.text.value.isBlank() && target.text.paragraphs.isEmpty()) ||
+      target.width.roundToInt() <= 2 * NotebookTextView.MARGIN) return null
+    val cached = pageTexts[target.id]
+    if (cached != null && cached.width == target.width && cached.dark == darkInk &&
+      (cached.text === target.text || cached.text == target.text)) {
+      return cached.layout
+    }
+    val built = runCatching { PrintText(context, target, dark = darkInk) }.getOrNull()
+    pageTexts[target.id] = CachedText(target.width, target.text, darkInk, built)
+    return built
+  }
+
+  /** N2b (H3) · Trova una casella di controllo su una pagina visibile non attiva senza cambiare pagina al tocco giù. */
+  internal fun checkboxAtOnPage(pageIndex: Int, point: SheetPoint): Int? {
+    val target = pages.getOrNull(pageIndex) ?: return null
+    return pageTextFor(target, dark && target.paperFollowsTheme)?.checkboxAt(point.x.toFloat(), point.y.toFloat())
+  }
+
+  /** N2b (M9) · Layout statico della pagina per toccare parole legate all'audio anche fuori dalla pagina attiva. */
+  internal fun staticLayoutFor(target: NotePage): android.text.StaticLayout? =
+    pageTextFor(target, dark && target.paperFollowsTheme)?.staticLayout
+
+  /** N2b (M5) · Mantiene limitati i pool di inchiostro e testo senza sfrattare mai pagine attualmente visibili. */
+  private fun prunePageCaches(visible: IntRange) {
+    val visibleCount = if (visible.isEmpty()) 0 else visible.last - visible.first + 1
+    val inkLimit = maxOf(MAX_CACHED_PAGE_INKS, visibleCount + 2)
+    if (pageInks.size > inkLimit) {
+      val keep = HashSet<String>(visibleCount + 1)
+      keep += page.id
+      for (i in visible) keep += pages[i].id
+      val it = pageInks.entries.iterator()
+      while (it.hasNext() && pageInks.size > inkLimit) {
+        val entry = it.next()
+        if (entry.key !in keep) {
+          evictedInkBuilds += entry.value.renderer.geometryBuilds
+          entry.value.renderer.clear()
+          it.remove()
+        }
+      }
+    }
+    val textLimit = maxOf(MAX_CACHED_PAGE_TEXTS, visibleCount + 2)
+    if (pageTexts.size > textLimit) {
+      val keep = HashSet<String>(visibleCount)
+      for (i in visible) keep += pages[i].id
+      val it = pageTexts.entries.iterator()
+      while (it.hasNext() && pageTexts.size > textLimit) {
+        val entry = it.next()
+        if (entry.key !in keep) it.remove()
+      }
+    }
+  }
+
+  internal fun activeSlot(): PageStrip.Slot = strip.slot(activeIndex)
+
+  internal fun pageScale(slot: PageStrip.Slot = activeSlot()): Double =
+    (transform?.scale ?: 1.0) * slot.scale
+
+  internal fun pageOrigin(slot: PageStrip.Slot = activeSlot()): ScreenPoint {
+    val view = transform ?: return ScreenPoint(0.0, 0.0)
+    return ScreenPoint(view.origin.x, view.origin.y + slot.top * view.scale)
+  }
+
+  internal fun pageToScreen(point: SheetPoint, slot: PageStrip.Slot = activeSlot()): ScreenPoint {
+    val view = transform ?: return ScreenPoint(point.x, point.y)
+    val s = view.scale * slot.scale
+    return ScreenPoint(view.origin.x + point.x * s, view.origin.y + slot.top * view.scale + point.y * s)
+  }
+
+  internal fun screenToPage(point: ScreenPoint, slot: PageStrip.Slot = activeSlot()): SheetPoint {
+    val view = transform ?: return SheetPoint(point.x, point.y)
+    val s = view.scale * slot.scale
+    return SheetPoint((point.x - view.origin.x) / s, (point.y - (view.origin.y + slot.top * view.scale)) / s)
+  }
+
+  internal fun pageMatrix(slot: PageStrip.Slot = activeSlot(), out: Matrix = Matrix()): Matrix {
+    val view = transform
+    if (view == null) {
+      out.reset()
+      return out
+    }
+    val s = (view.scale * slot.scale).toFloat()
+    out.setScale(s, s)
+    out.postTranslate(view.origin.x.toFloat(), (view.origin.y + slot.top * view.scale).toFloat())
+    return out
+  }
+
+  internal fun pageScreenRect(slot: PageStrip.Slot = activeSlot(), out: RectF = RectF()): RectF {
+    val view = transform
+    if (view == null) {
+      out.setEmpty()
+      return out
+    }
+    val s = (view.scale * slot.scale).toFloat()
+    val left = view.origin.x.toFloat()
+    val top = (view.origin.y + slot.top * view.scale).toFloat()
+    out.set(left, top, left + slot.pageWidth * s, top + slot.pageHeight * s)
+    return out
+  }
+
+  internal fun slotAtScreen(point: ScreenPoint): PageStrip.Slot? {
+    val view = transform ?: return null
+    if (!strip.continuous) return strip.slot(0)
+    val pt = view.toSheet(point)
+    // M7 · Al 75% (D43) toccare la fascia grigia a sinistra o destra non colpisce nessuna pagina.
+    if (pt.x !in 0.0..strip.width) return null
+    return strip.pageAt(pt.y)
+  }
+
+  internal fun nearestSlotAtScreen(point: ScreenPoint): PageStrip.Slot {
+    val view = transform ?: return activeSlot()
+    if (!strip.continuous) return strip.slot(0)
+    return strip.nearestPage(view.toSheet(point).y)
+  }
+
+  internal fun pagePointAt(point: ScreenPoint): Pair<NotePage, SheetPoint>? {
+    val slot = slotAtScreen(point) ?: return null
+    return pages[slot.index] to screenToPage(point, slot)
+  }
+
+  internal fun visiblePageRange(): IntRange {
+    val view = transform
+    if (!strip.continuous || view == null) return 0..0
+    val topY = (view.viewport.topPx - view.origin.y) / view.scale
+    val bottomY = (view.viewport.topPx + view.viewport.heightPx - view.origin.y) / view.scale
+    return strip.visibleRange(topY, bottomY)
+  }
+
+  internal fun visiblePages(): List<NotePage> {
+    val range = visiblePageRange()
+    if (range.isEmpty()) return listOf(page)
+    return List(range.last - range.first + 1) { pages[range.first + it] }
+  }
+
+  internal fun prefetchPages(): List<NotePage> {
+    if (!strip.continuous) return emptyList()
+    val range = visiblePageRange()
+    if (range.isEmpty()) return emptyList()
+    val result = ArrayList<NotePage>(2)
+    if (range.first > 0) result += pages[range.first - 1]
+    if (range.last + 1 < pages.size) result += pages[range.last + 1]
+    return result
+  }
+
+  internal fun onScrollSettled() {
+    if (width > 0 && height > 0 && transform != null) notifyVisiblePages(force = true)
+  }
+
+  private fun notifyVisiblePages(force: Boolean = false) {
+    val visible = visiblePages()
+    val prefetch = prefetchPages()
+    val signature = ArrayList<Any>(visible.size * 2 + prefetch.size * 2 + 1)
+    for (p in visible) {
+      signature.add(p.id)
+      p.pdf?.let { signature.add(it) }
+    }
+    signature.add("|")
+    for (p in prefetch) {
+      signature.add(p.id)
+      p.pdf?.let { signature.add(it) }
+    }
+    if (!force && signature == lastVisibleSignature) return
+    lastVisibleSignature = signature
+    onVisiblePages(visible, prefetch)
+  }
+
   fun bind(page: NotePage, tools: NotebookTools, dark: Boolean, paginated: Boolean) {
+    bind(listOf(page), 0, tools, dark, paginated)
+  }
+
+  /**
+   * N2b (D49) · Lega l'intera lista delle pagine e la pagina attiva [index].
+   * Sulle note a più pagine (`paginated && pages.size > 1`), cambiare pagina verso un'altra pagina della stessa nota
+   * conserva lo zoom e scorre la striscia alla pagina chiesta; se la lista cambia attorno alla pagina attiva
+   * (riordino, inserimento, sync) la vista resta ancorata allo stesso punto locale della pagina attiva.
+   */
+  fun bind(pages: List<NotePage>, index: Int, tools: NotebookTools, dark: Boolean, paginated: Boolean) {
+    require(pages.isNotEmpty())
     editor.onSettled = null
-    val replaced = page.id != this.page.id || page.width != this.page.width
+    val safeIndex = index.coerceIn(pages.indices)
+    val page = pages[safeIndex]
+    val oldPage = this.page
+    val oldStrip = this.strip
+    val oldView = this.transform
+    val sameNote = pages.any { oldStrip.slotById(it.id) != null }
+    val replaced = page.id != oldPage.id || page.width != oldPage.width
+    val geometryChanged = !oldStrip.matchesGeometry(pages, paginated)
+    val nextStrip = if (geometryChanged) PageStrip(pages, paginated) else oldStrip
+    val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null
     val cursor = if (replaced) savedSelection?.copyOf() else null
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
-    if (replaced || switched || page.pdf != this.page.pdf) pdfNavigation.clear()
-    if (replaced || switched || page.text != this.page.text) readingMark.clear()
-    if (replaced || switched || dark != this.dark || this.page !== page || tools != this.tools) wet.handoff()
+    if (replaced || switched || page.pdf != oldPage.pdf) pdfNavigation.clear()
+    if (replaced || switched || page.text != oldPage.text) readingMark.clear()
+    if (replaced || switched || dark != this.dark || oldPage !== page || tools != this.tools) wet.handoff()
     if (replaced || switched) {
       touch.reset()
       study.cancel()
       if (replaced) scroll.reset()
     }
-    if (replaced || switched || !tools.writingGuide || page.strokes !== this.page.strokes) writing.reset()
+    if (replaced || switched || !tools.writingGuide || page.strokes !== oldPage.strokes) writing.reset()
     if (tools != this.tools) invalidate()
     if (replaced) {
-      transform = null
-      pageNeedsLayout = true
-      ink.clear()
+      overflow = null
+      if (!continuousJump) {
+        transform = null
+        pageNeedsLayout = true
+        clearInkCaches()
+      } else {
+        jumpPending = safeIndex
+      }
+      clearSelection()
       editor.finishEditing()
       editor.invalidatePageInput()
     }
-    if (this.page !== page || dark != this.dark) {
-      if (editor.bind(page.text, dark && page.paperFollowsTheme)) {
-        study.bind(this.page, page)
-        this.page = page
+    val listChanged = this.pages !== pages || this.activeIndex != safeIndex || geometryChanged
+    if (oldPage !== page || dark != this.dark || listChanged) {
+      val bound = if (replaced) {
+        switchingPage = true
+        try { editor.bind(page.text, dark && page.paperFollowsTheme) } finally { switchingPage = false }
+      } else editor.bind(page.text, dark && page.paperFollowsTheme)
+      if (bound) {
+        study.bind(oldPage, page, sameNote = sameNote && nextStrip.continuous)
+        if (geometryChanged && sameNote) study.prunePages(pages.mapTo(hashSetOf()) { it.id })
+        this.pages = pages
+        this.activeIndex = safeIndex
+        this.strip = nextStrip
+        if (!sameNote) clearInkCaches()
         if (!replaced) selection.refresh(page)
         pendingSelection?.let { ids ->
           if (page.holds(ids)) {
@@ -218,15 +459,17 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
           }
         }
       } else if (!replaced) {
-        // The current IME batch might be empty. In that case onChange will never
-        // fire, so install the deferred model once it is safe to replace the text.
-        editor.onSettled = { bind(page, tools, dark, paginated) }
-      }
-      else {
+        // M6 · Finché il batch IME è aperto non aggiorniamo strip o vista: riproveremo appena il batch finisce.
+        this.paginated = paginated
+        this.dark = dark
+        this.tools = tools
+        editor.onSettled = { bind(pages, safeIndex, tools, dark, paginated) }
+        return
+      } else {
         post { if (this.page.id != page.id) requestLayout() }
         return
       }
-      requestLayout()
+      if (oldPage !== page || geometryChanged || dark != this.dark) requestLayout()
       invalidate()
     }
     this.paginated = paginated
@@ -234,11 +477,27 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val reschedule = tools.keepGuide != this.tools.keepGuide
     this.tools = tools
     if (reschedule) writing.schedule()
-    if (replaced) {
+    if (!replaced && geometryChanged && oldView != null && sameNote && (oldStrip.continuous || nextStrip.continuous)) {
+      val anchored = anchorView(oldStrip, nextStrip, oldView, page.id)
+      if (anchored != null && width > 0 && height > 0) display(anchored)
+    } else if (continuousJump) {
+      if (width > 0 && height > 0) {
+        jumpPending = null
+        display(rebuiltForJump(nextStrip, safeIndex, nextStrip.height, viewport(), oldView!!))
+      }
+    } else if (replaced) {
       val length = editor.length()
       val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
       editor.setSelection(saved?.get(0) ?: 0, saved?.get(1) ?: 0)
-      if (width > 0 && height > 0) display(initialView(page.height.toDouble()))
+      if (width > 0 && height > 0) display(initialView(if (nextStrip.continuous) nextStrip.height else page.height.toDouble()))
+    } else if (listChanged && width > 0 && height > 0) {
+      notifyVisiblePages()
+    }
+    if (!replaced) transform?.let(::writeLastView)
+    if (replaced && continuousJump) {
+      val length = editor.length()
+      val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
+      editor.setSelection(saved?.get(0) ?: 0, saved?.get(1) ?: 0)
     }
     if (switched || replaced) {
       if (tools.selected == EditorTool.TEXT) {
@@ -255,13 +514,104 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
   }
 
+  /** N2b (H5) · Ricostruisce la vista ancorata alla stessa pagina anche al passaggio 2→1 pagine. */
+  private fun anchorView(oldStrip: PageStrip, nextStrip: PageStrip, oldView: SheetTransform, activeId: String): SheetTransform? {
+    val anchored = nextStrip.anchorFrom(oldStrip, oldView, activeId) ?: return null
+    if (nextStrip.continuous) return anchored
+    val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    return if (extent == anchored.sheetHeight) anchored
+      else SheetTransform(nextStrip.width, extent, anchored.viewport, anchored.maxZoom, anchored.zoom, anchored.readingPoint)
+  }
+
+  /** N2b (H5) · Ricostruisce la vista per un salto esplicito calcolando la scala rispetto a [targetStrip]. */
+  private fun rebuiltForJump(
+    targetStrip: PageStrip, targetIndex: Int, extent: Double, vp: Viewport, base: SheetTransform,
+  ): SheetTransform {
+    val nextScale = ((vp.widthPx - 2.0 * vp.marginPx) / targetStrip.width) * base.zoom
+    val targetPoint = targetStrip.readingPointForTop(targetIndex, vp.heightPx / nextScale)
+    return SheetTransform(targetStrip.width, extent, vp, base.maxZoom, base.zoom, targetPoint)
+  }
+
+  private fun rebuiltForWidth(targetStrip: PageStrip, extent: Double, vp: Viewport, base: SheetTransform): SheetTransform =
+    SheetTransform(targetStrip.width, extent, vp, base.maxZoom, base.zoom,
+      SheetPoint(base.readingPoint.x.coerceIn(0.0, targetStrip.width), base.readingPoint.y.coerceIn(0.0, extent)))
+
+  /**
+   * N2b · Attiva una pagina già visibile nella striscia (per scorrimento o per un tocco diretto su di essa)
+   * senza spostare la vista e senza fermare un eventuale lancio o la barra di scorrimento.
+   */
+  internal fun activatePage(targetIndex: Int, notifySession: Boolean = true, layoutTextNow: Boolean = false): Boolean {
+    if (targetIndex !in pages.indices || targetIndex == activeIndex) return false
+    val oldPage = page
+    val target = pages[targetIndex]
+    wet.handoff()
+    touch.clearLaser()
+    pdfNavigation.clear()
+    readingMark.clear()
+    writing.reset()
+    clearSelection()
+    overflow = null
+    editor.finishEditing()
+    editor.invalidatePageInput()
+    switchingPage = true
+    val bound = try {
+      editor.bind(target.text, dark && target.paperFollowsTheme)
+    } finally {
+      switchingPage = false
+    }
+    if (!bound) return false
+    study.bind(oldPage, target, sameNote = strip.continuous)
+    activeIndex = targetIndex
+    val length = editor.length()
+    switchingPage = true
+    try { editor.setSelection(0, 0.coerceAtMost(length)) } finally { switchingPage = false }
+    // H2 · Dopo `invalidatePageInput()` la vecchia `InputConnection` è ritirata: se l'editor ha ancora il fuoco
+    // dobbiamo riaprirla sulla nuova pagina perché la tastiera continui a scrivere.
+    if (editor.isFocused) {
+      context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
+    }
+    if (layoutTextNow) {
+      editor.measure(MeasureSpec.makeMeasureSpec(target.width.roundToInt(), MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+      editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
+    }
+    transform?.let { view ->
+      placeActive(view)
+      writeLastView(view)
+    }
+    if (layoutTextNow || oldPage.width != target.width || oldPage.text != target.text) requestLayout()
+    invalidate()
+    if (notifySession) onActivePage(targetIndex)
+    return true
+  }
+
+  /** N2b · Porta esplicitamente la cima della pagina [index] in cima alla vista (griglia, frecce, salto). */
+  fun scrollToPage(index: Int) {
+    val safe = index.coerceIn(pages.indices)
+    scroll.stop()
+    wet.handoff()
+    if (safe != activeIndex) activatePage(safe, notifySession = true)
+    val view = transform
+    if (width > 0 && height > 0 && view != null) {
+      jumpPending = null
+      display(rebuiltForJump(strip, safe, view.sheetHeight, view.viewport, view))
+    } else {
+      jumpPending = safe
+      requestLayout()
+    }
+  }
+
   internal fun change(next: NotePage) {
     if (readingOnly || next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
+    val before = page
     editor.onSettled = null
-    study.bind(page, accepted)
-    page = accepted
+    study.bind(before, accepted, sameNote = strip.continuous)
+    pages = pages.toMutableList().apply { set(activeIndex, accepted) }
+    if (accepted.width != before.width || accepted.height != before.height) {
+      strip = PageStrip(pages, paginated)
+    }
     selection.refresh(accepted)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     requestLayout()
@@ -300,33 +650,76 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (placement != null) onWheel(placement)
   }
 
-  fun visibleCenter(): SheetPoint = transform?.let { it.toSheet(it.viewport.center) }
-    ?: SheetPoint(page.width / 2.0, page.height / 2.0)
+  fun visibleCenter(): SheetPoint = transform?.let {
+    val point = screenToPage(it.viewport.center)
+    if (strip.continuous) SheetPoint(
+      point.x.coerceIn(0.0, page.width.toDouble()),
+      point.y.coerceIn(0.0, page.height.toDouble()),
+    ) else point
+  } ?: SheetPoint(page.width / 2.0, page.height / 2.0)
 
   fun restore(point: SheetPoint, zoom: Double) {
     if (width <= 0 || height <= 0) return
-    display(SheetTransform(page.width.toDouble(), page.height.toDouble(), viewport(), zoom = zoom, readingPoint = point))
+    val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    display(SheetTransform(strip.width, extent, viewport(), zoom = zoom, readingPoint = activeSlot().toStrip(point)))
   }
 
   private fun viewport() = Viewport(width.toDouble(), height.toDouble())
 
-  internal fun display(view: SheetTransform) {
+  private fun placeActive(view: SheetTransform) {
+    val slot = activeSlot()
+    val scale = (view.scale * slot.scale).toFloat()
+    val originX = view.origin.x.toFloat()
+    val originY = (view.origin.y + slot.top * view.scale).toFloat()
+    toScreen.setScale(scale, scale)
+    toScreen.postTranslate(originX, originY)
+    editor.scaleX = scale
+    editor.scaleY = scale
+    editor.translationX = originX
+    editor.translationY = originY
+  }
+
+  private fun writeLastView(view: SheetTransform) {
+    val local = activeSlot().toPage(view.readingPoint)
+    val x = local.x.coerceIn(-10_000_000.0, 10_000_000.0)
+    val y = local.y.coerceIn(-10_000_000.0, 10_000_000.0)
+    val sink = onReadingView
+    if (sink != null) {
+      sink(page.id, view.zoom, x, y)
+    } else if (lastViewPageId.isEmpty() || lastViewPageId == page.id) {
+      lastView?.let {
+        it[0] = view.zoom
+        it[1] = x
+        it[2] = y
+      }
+    }
+  }
+
+  private fun syncActivePageFromScroll(view: SheetTransform) {
+    val topY = (view.viewport.topPx - view.origin.y) / view.scale
+    val bottomY = (view.viewport.topPx + view.viewport.heightPx - view.origin.y) / view.scale
+    if (editor.hasFocus() && tools.selected == EditorTool.TEXT) {
+      val current = activeSlot()
+      if (current.bottom > topY && current.top < bottomY) return
+      editor.finishEditing()
+      editor.invalidatePageInput()
+      editor.clearFocus()
+      requestFocus()
+      context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+    }
+    val target = strip.activeIndex(topY, bottomY, activeIndex)
+    if (target != activeIndex) activatePage(target, notifySession = true)
+  }
+
+  internal fun display(view: SheetTransform, fromScroll: Boolean = false) {
     if (view !== transform) study.frame = null
     val before = transform
     if (before != null && (before.scale != view.scale || before.origin != view.origin)) wet.handoff()
     transform = view
-    val scale = view.scale.toFloat()
-    toScreen.setScale(scale, scale)
-    toScreen.postTranslate(view.origin.x.toFloat(), view.origin.y.toFloat())
-    editor.scaleX = scale
-    editor.scaleY = scale
-    editor.translationX = view.origin.x.toFloat()
-    editor.translationY = view.origin.y.toFloat()
-    lastView?.let {
-      it[0] = view.zoom
-      it[1] = view.readingPoint.x
-      it[2] = view.readingPoint.y
-    }
+    if (fromScroll && strip.continuous && pages.size > 1) syncActivePageFromScroll(view)
+    placeActive(view)
+    writeLastView(view)
+    notifyVisiblePages()
     if (before != null && before.origin != view.origin) announceScroll()
     invalidate()
   }
@@ -361,15 +754,22 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
   }
 
-  private fun initialView(extent: Double) = lastView?.takeIf { it[0] > 0 }?.let {
-    SheetTransform(page.width.toDouble(), extent, viewport(), zoom = it[0], readingPoint = SheetPoint(it[1], it[2]))
-  } ?: SheetTransform(page.width.toDouble(), extent, viewport())
+  private fun initialView(extent: Double): SheetTransform {
+    lastView?.takeIf { it[0] > 0 }?.let {
+      return SheetTransform(strip.width, extent, viewport(), zoom = it[0],
+        readingPoint = activeSlot().toStrip(SheetPoint(it[1], it[2])))
+    }
+    val base = SheetTransform(strip.width, extent, viewport())
+    if (!strip.continuous || activeIndex == 0) return base
+    val target = strip.readingPointForTop(activeIndex, viewport().heightPx / base.scale)
+    return SheetTransform(strip.width, extent, viewport(), readingPoint = target)
+  }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
     wetView?.layout(0, 0, width, height)
-    val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
     // The true height of overflowing text is only known at this point. Applying the old
     // nominal bottom first would overwrite the user's saved reading point.
     var next = if (pageNeedsLayout) initialView(extent) else transform ?: initialView(extent)
@@ -380,7 +780,15 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       lastWidth = width
       lastHeight = height
     }
-    if (next.sheetHeight != extent) next = next.withSheetHeight(extent)
+    if (next.sheetWidth != strip.width) {
+      next = rebuiltForWidth(strip, extent, viewport(), next)
+    } else if (next.sheetHeight != extent) {
+      next = next.withSheetHeight(extent)
+    }
+    jumpPending?.let { targetIndex ->
+      jumpPending = null
+      next = rebuiltForJump(strip, targetIndex, extent, next.viewport, next)
+    }
     val textEnd = if (paginated && editor.height > page.height && editor.length() > 0) {
       editor.layout?.let { lines ->
         val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
@@ -397,23 +805,30 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (editor.hasFocus() && (revealCursor || resized)) {
       editor.cursorRect()?.let { cursor ->
         val old = transform
+        val slot = activeSlot()
         // Resizing for the dock or immersive mode must not drag a manually scrolled
         // page back to a distant caret. New typing still always reveals the caret.
-        if (!revealCursor && old != null && (old.origin.y + cursor.bottom * old.scale < 0 ||
-            old.origin.y + cursor.top * old.scale > old.viewport.heightPx ||
-            old.origin.x + cursor.right * old.scale < 0 ||
-            old.origin.x + cursor.left * old.scale > old.viewport.widthPx)) return@let
+        if (!revealCursor && old != null) {
+          val oldScale = old.scale * slot.scale
+          val oldOriginX = old.origin.x
+          val oldOriginY = old.origin.y + slot.top * old.scale
+          if (oldOriginY + cursor.bottom * oldScale < 0 ||
+            oldOriginY + cursor.top * oldScale > old.viewport.heightPx ||
+            oldOriginX + cursor.right * oldScale < 0 ||
+            oldOriginX + cursor.left * oldScale > old.viewport.widthPx) return@let
+        }
         val padding = minOf(height / 6.0, width / 12.0)
         fun distance(start: Double, end: Double, size: Int) = when {
           end + padding > size -> size - padding - end
           start < padding -> padding - start
           else -> 0.0
         }
-        val origin = next.origin
-        val scale = next.scale
+        val pageScale = next.scale * slot.scale
+        val pageOriginX = next.origin.x
+        val pageOriginY = next.origin.y + slot.top * next.scale
         next = next.panBy(
-          distance(origin.x + cursor.left * scale, origin.x + cursor.right * scale, width),
-          distance(origin.y + cursor.top * scale, origin.y + cursor.bottom * scale, height),
+          distance(pageOriginX + cursor.left * pageScale, pageOriginX + cursor.right * pageScale, width),
+          distance(pageOriginY + cursor.top * pageScale, pageOriginY + cursor.bottom * pageScale, height),
         )
       }
     }
@@ -429,61 +844,110 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   override fun onDraw(canvas: Canvas) {
     val view = transform ?: return
     val paperColor = if (dark && page.paperFollowsTheme) Color.BLACK else Color.WHITE
-    canvas.drawColor(surround ?: paperColor)
-    if (surround != null) {
+    val gapFallback = if (dark) 0xFF1C1C1E.toInt() else 0xFFE5E5EA.toInt()
+    canvas.drawColor(surround ?: if (strip.continuous) gapFallback else paperColor)
+    if (!strip.continuous && surround != null) {
       // La carta occupa tutta la striscia, anche il testo che scende oltre l'altezza nominale.
       paperFill.color = paperColor
       canvas.drawRect(view.origin.x.toFloat(), view.origin.y.toFloat(), (view.origin.x + page.width * view.scale).toFloat(),
         (view.origin.y + view.sheetHeight * view.scale).toFloat(), paperFill)
     }
-    val lifted = selection.live()
-    paper.draw(canvas, page, toScreen, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
-    if (lifted != null) paper.drawImages(canvas, page, lifted.images, toScreen, lifted.matrix, dark, bitmap, missingMedia)
-    pdfNavigation.draw(canvas, toScreen)
-    readingMark.draw(canvas, toScreen)
-    canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
-      (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
-      writing.draw(canvas, view)
-      val live = touch.live()
-      val darkInk = dark && page.paperFollowsTheme
-      // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
-      val onScreen = canvas.isHardwareAccelerated
-      if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
-      ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true,
-        uncovered = if (study.count > 0) study::reveal else null,
-        skip = if (onScreen) wet.pending else emptySet(), pieces = erasedPieces(), lifted = lifted?.lifted)
-      study.frame = inkIndex
-      if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
-        ink.drawLive(canvas, live, toScreen, darkInk)
+    val visible = visiblePageRange()
+    val onScreen = canvas.isHardwareAccelerated
+    for (i in visible) {
+      val current = pages[i]
+      val slot = strip.slot(i)
+      val isActive = i == activeIndex
+      pageMatrix(slot, slotMatrix)
+      pageScreenRect(slot, slotRect)
+      val pageInk = inkFor(current.id)
+      val lifted = if (isActive) selection.live() else null
+      paper.draw(canvas, current, slotMatrix, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
+      if (lifted != null) paper.drawImages(canvas, current, lifted.images, slotMatrix, lifted.matrix, dark, bitmap, missingMedia)
+      if (isActive) {
+        pdfNavigation.draw(canvas, slotMatrix)
+        readingMark.draw(canvas, slotMatrix)
+      }
+      canvas.withClip(slotRect) {
+        if (isActive) writing.draw(canvas, view)
+        val live = if (isActive) touch.live() else null
+        val darkInk = dark && current.paperFollowsTheme
+        // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
+        if (live?.brush == Brush.HIGHLIGHTER) pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
+        val hasTape = if (isActive) study.count > 0 else study.hasRevealedAny || study.animating
+        pageInk.renderer.drawSnapshot(canvas, current.strokes, slotMatrix, darkInk, deferTape = true,
+          uncovered = if (hasTape) study::reveal else null,
+          skip = if (isActive && onScreen) wet.pending else emptySet(),
+          pieces = if (isActive) erasedPieces() else null, lifted = lifted?.lifted)
+        if (isActive) study.frame = pageInk.index
+        if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
+          pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
+        }
       }
     }
   }
 
   override fun dispatchDraw(canvas: Canvas) {
+    val view = transform
     canvas.withSave {
-      transform?.let { view ->
-        canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
-          (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + view.sheetHeight * view.scale).toFloat())
+      if (view != null) {
+        if (strip.continuous) {
+          canvas.clipRect(pageScreenRect(activeSlot(), slotRect))
+        } else {
+          canvas.clipRect(view.origin.x.toFloat(), view.origin.y.toFloat(),
+            (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + view.sheetHeight * view.scale).toFloat())
+        }
       }
       super.dispatchDraw(canvas)
     }
-    listening.draw(canvas, toScreen)
-    transform?.let { view ->
-      val live = touch.live()
-      val lifted = selection.live()?.lifted
-      if (study.count > 0 || live?.brush == Brush.TAPE || lifted?.strokes?.any { it.brush == Brush.TAPE } == true) {
-        canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
-          (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
-          val darkInk = dark && page.paperFollowsTheme
-          ink.foreground(canvas, toScreen, darkInk, study::reveal, resources.displayMetrics.density / view.scale.toFloat(),
-            erasedPieces(), lifted)
-          if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
+    if (view != null) {
+      val visible = visiblePageRange()
+      if (strip.continuous) {
+        for (i in visible) {
+          if (i == activeIndex) continue
+          val current = pages[i]
+          val printed = pageTextFor(current, dark && current.paperFollowsTheme) ?: continue
+          val slot = strip.slot(i)
+          pageMatrix(slot, slotMatrix)
+          pageScreenRect(slot, slotRect)
+          canvas.withClip(slotRect) {
+            canvas.withSave {
+              canvas.concat(slotMatrix)
+              printed.draw(canvas)
+            }
+          }
         }
-        if (study.animating) postInvalidateOnAnimation()
       }
+      listening.draw(canvas, toScreen)
+      var animatingStudy = false
+      for (i in visible) {
+        val current = pages[i]
+        val isActive = i == activeIndex
+        val live = if (isActive) touch.live() else null
+        val lifted = if (isActive) selection.live()?.lifted else null
+        val pageInk = inkFor(current.id)
+        val hasForeground = (isActive && (study.count > 0 || live?.brush == Brush.TAPE ||
+          lifted?.strokes?.any { it.brush == Brush.TAPE } == true)) ||
+          (!isActive && pageInk.index.hasVisibleTapes)
+        if (hasForeground) {
+          val slot = strip.slot(i)
+          pageMatrix(slot, slotMatrix)
+          pageScreenRect(slot, slotRect)
+          val darkInk = dark && current.paperFollowsTheme
+          val unit = resources.displayMetrics.density / (view.scale * slot.scale).toFloat()
+          canvas.withClip(slotRect) {
+            pageInk.renderer.foreground(canvas, slotMatrix, darkInk, study::reveal, unit,
+              if (isActive) erasedPieces() else null, lifted)
+            if (live?.brush == Brush.TAPE) pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
+          }
+          if (study.animating) animatingStudy = true
+        }
+      }
+      if (animatingStudy) postInvalidateOnAnimation()
+      prunePageCaches(visible)
     }
     touch.drawOverlay(canvas, toScreen)
-    transform?.let { selection.drawOverlay(canvas, it, dark && page.paperFollowsTheme) }
+    if (view != null) selection.drawOverlay(canvas, view, dark && page.paperFollowsTheme)
     scroll.draw(canvas)
   }
 
@@ -512,6 +976,12 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       readingMark.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
+      if (strip.continuous && !readingOnly && !stoppedFling && tools.selected == EditorTool.TEXT && !event.isStylus(0)) {
+        val hit = slotAtScreen(ScreenPoint(event.x.toDouble(), event.y.toDouble()))
+        if (hit != null && hit.index != activeIndex) {
+          activatePage(hit.index, notifySession = true, layoutTextNow = true)
+        }
+      }
       textTouch = !readingOnly && !stoppedFling && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
       originalTouch?.recycle()
       originalTouch = if (textTouch) MotionEvent.obtain(event) else null
@@ -588,13 +1058,17 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val target = dragTarget ?: return super.dispatchDragEvent(event)
     if (event.action == DragEvent.ACTION_DRAG_ENDED) dragTarget = null
     if (event.action != DragEvent.ACTION_DROP) return true
-    if (target != page.id || !event.x.isFinite() || !event.y.isFinite()) return false
-    val point = transform?.toSheet(ScreenPoint(event.x.toDouble(), event.y.toDouble())) ?: return false
-    if (point.x !in 0.0..page.width.toDouble() || point.y !in 0.0..page.height.toDouble()) return false
+    if (!event.x.isFinite() || !event.y.isFinite()) return false
+    val dropScreen = ScreenPoint(event.x.toDouble(), event.y.toDouble())
+    val slot = if (strip.continuous) slotAtScreen(dropScreen) ?: return false else activeSlot()
+    val targetPage = pages[slot.index]
+    if (!strip.continuous && target != targetPage.id) return false
+    val point = screenToPage(dropScreen, slot)
+    if (point.x !in 0.0..targetPage.width.toDouble() || point.y !in 0.0..targetPage.height.toDouble()) return false
     val photo = IncomingPhoto.fromDrop(context, event) ?: return false
     return photo.offer {
       editor.finishEditing()
-      onIncomingPhoto(target, point, it)
+      onIncomingPhoto(targetPage.id, point, it)
     }
   }
 
@@ -638,7 +1112,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     removeCallbacks(grow)
     removeCallbacks(scrolled)
     scrollAnnounced = false
-    ink.clear()
+    clearInkCaches()
     super.onDetachedFromWindow()
   }
 
@@ -655,7 +1129,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   /** D41 · I tratti della pagina vicini a un rettangolo del foglio, dall'indice spaziale del disegno. */
   internal fun strokesNear(left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> {
     val found = ArrayList<PenStroke>()
-    inkIndex.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
+    activeInk().index.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
     return found
   }
 
@@ -797,10 +1271,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   internal fun screenMatrix(): Matrix = toScreen
 
   /** Per le prove: quante geometrie d'inchiostro il foglio ha costruito finora. */
-  internal val inkGeometryBuilds: Int get() = ink.geometryBuilds
+  internal val inkGeometryBuilds: Int get() = evictedInkBuilds + pageInks.values.sumOf { it.renderer.geometryBuilds }
 
   /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
-  internal fun coveringTapes(): List<PenStroke> = inkIndex.visibleTapes().filter { study.reveal(it.id) <= 0f }
+  internal fun coveringTapes(): List<PenStroke> = activeInk().index.visibleTapes().filter { study.reveal(it.id) <= 0f }
 
   internal fun addWetView(view: android.view.View) {
     wetView = view
@@ -820,6 +1294,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
 private const val CLIP_PIXELS = 2048f
 private const val SCROLL_ANNOUNCE_MS = 100L
+private const val MAX_CACHED_PAGE_INKS = 8
+private const val MAX_CACHED_PAGE_TEXTS = 6
 /** Le azioni delle caselle: un intervallo che non tocca quelle di Android (bit e `android.R.id`) né le risorse dell'app. */
 private const val CHECK_ACTION = 0x51000000
 private const val CHECK_ACTIONS = 20

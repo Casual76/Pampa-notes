@@ -37,7 +37,7 @@ internal class ReadingMatch(private val sheet: NotebookSheet) {
     val row = layout.getLineForOffset(hit.start)
     val x = editor.totalPaddingLeft + layout.getPrimaryHorizontal(hit.start).toDouble()
     val y = editor.totalPaddingTop + layout.getLineTop(row).toDouble()
-    val current = view.toScreen(SheetPoint(x, y))
+    val current = sheet.pageToScreen(SheetPoint(x, y))
     sheet.display(view.panBy(view.viewport.center.x - current.x, sheet.height * .35 - current.y))
     sheet.invalidate()
   }

@@ -177,8 +177,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
       WetHandoff.Start.WET -> Unit
     }
     val matrix = Matrix(sheet.screenMatrix())
-    val clip = RectF(view.origin.x.toFloat(), view.origin.y.toFloat(),
-      (view.origin.x + sheet.page.width * view.scale).toFloat(), (view.origin.y + sheet.page.height * view.scale).toFloat())
+    val clip = sheet.pageScreenRect()
     if (!clip.intersect(0f, 0f, sheet.width.toFloat(), sheet.height.toFloat())) {
       handoff.dropped()
       return false
@@ -346,7 +345,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
         val y = if (present) predicted.getY(index) else predicted.getHistoricalY(index, h)
         if (!x.isFinite() || !y.isFinite()) continue
         val time = if (present) predicted.eventTime else predicted.getHistoricalEventTime(h)
-        val point = view.toSheet(ScreenPoint(x.toDouble(), y.toDouble()))
+        val point = sheet.screenToPage(ScreenPoint(x.toDouble(), y.toDouble()))
         val pressure = if (!stylus) null
           else (if (present) predicted.getPressure(index) else predicted.getHistoricalPressure(index, h))
             .takeIf { it.isFinite() && it in 0f..1f }

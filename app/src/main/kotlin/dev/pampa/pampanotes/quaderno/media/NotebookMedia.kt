@@ -176,6 +176,7 @@ class NotebookMedia internal constructor(
     override suspend fun <T> read(
       noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit, block: suspend (NotebookPdf) -> T,
     ): T {
+      var enteredBlock = false
       try {
         return withContext(Dispatchers.IO) {
           check(!closed) { "Sessione PDF chiusa" }
@@ -191,9 +192,15 @@ class NotebookMedia internal constructor(
             currentCoroutineContext().ensureActive()
             val pdf = current?.document ?: openCopy(noteId, asset)
             require(index in 0 until pdf.count)
+            enteredBlock = true
             block(pdf)
           }
         }
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        // N2b (H1): una cancellazione pulita prima di entrare nella chiamata IPC con documento già aperto
+        // (es. pagine saltate durante un lancio veloce) non deve chiudere e ricopiare la sessione PDF sana.
+        if (enteredBlock || current?.document == null) closeAfterFailure(cancelled)
+        throw cancelled
       } catch (failure: Throwable) {
         closeAfterFailure(failure)
         throw failure

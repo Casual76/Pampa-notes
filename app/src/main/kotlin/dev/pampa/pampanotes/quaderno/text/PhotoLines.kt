@@ -22,14 +22,14 @@ import kotlin.math.roundToInt
 private const val MAX_PAGE_Y = 10_000_000f
 
 /** Printing and figure placement must break paragraphs at exactly the same offsets. */
-internal fun PageText.paperLayout(context: Context, pageWidth: Float): StaticLayout {
+internal fun PageText.paperLayout(context: Context, pageWidth: Float, dark: Boolean = false): StaticLayout {
   val width = pageWidth.roundToInt() - 2 * MARGIN
   require(width > 0) { "Margini più grandi del foglio" }
   val body = SpannableStringBuilder(value)
   val bold = context.resources.getFont(EngineR.font.inter_bold)
-  body.applyPageSpans(PageTextEditor(this), width, bold, dark = false)
+  body.applyPageSpans(PageTextEditor(this), width, bold, dark = dark)
   val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.BLACK
+    color = if (dark) Color.WHITE else Color.BLACK
     typeface = context.resources.getFont(EngineR.font.inter_regular)
     textSize = NotebookTextView.BASE_SIZE
   }

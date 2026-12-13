@@ -149,8 +149,8 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     val shiftY = if (this.grip == Grip.MOVE) dy else 0f
     if (active && this.grip != Grip.MOVE) return null
     val rect = if (active) origin else area
-    val topLeft = view.toScreen(SheetPoint((rect.left + shiftX).toDouble(), (rect.top + shiftY).toDouble()))
-    val bottomRight = view.toScreen(SheetPoint((rect.right + shiftX).toDouble(), (rect.bottom + shiftY).toDouble()))
+    val topLeft = sheet.pageToScreen(SheetPoint((rect.left + shiftX).toDouble(), (rect.top + shiftY).toDouble()))
+    val bottomRight = sheet.pageToScreen(SheetPoint((rect.right + shiftX).toDouble(), (rect.bottom + shiftY).toDouble()))
     val midX = (topLeft.x + bottomRight.x) / 2
     val midY = (topLeft.y + bottomRight.y) / 2
     val wide = bottomRight.x - topLeft.x >= 2 * dp(TOUCH_DP)
@@ -180,12 +180,12 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
    */
   fun gripAt(point: ScreenPoint, view: SheetTransform): Grip? {
     if (ids.isEmpty()) return null
-    val inside = view.toSheet(point)
+    val inside = sheet.screenToPage(point)
     val inArea = area.contains(inside.x.toFloat(), inside.y.toFloat())
     val reach = dp(TOUCH_DP) / 2.0
     var distance = if (inArea) {
-      val topLeft = view.toScreen(SheetPoint(area.left.toDouble(), area.top.toDouble()))
-      val bottomRight = view.toScreen(SheetPoint(area.right.toDouble(), area.bottom.toDouble()))
+      val topLeft = sheet.pageToScreen(SheetPoint(area.left.toDouble(), area.top.toDouble()))
+      val bottomRight = sheet.pageToScreen(SheetPoint(area.right.toDouble(), area.bottom.toDouble()))
       minOf(reach, minOf(bottomRight.x - topLeft.x, bottomRight.y - topLeft.y) / 4.0)
     } else reach
     var best: Grip? = null
@@ -355,7 +355,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     corners[6] = rect.left; corners[7] = rect.bottom
     if (active) matrix.mapPoints(corners)
     for (i in 0 until 8 step 2) {
-      val screen = view.toScreen(SheetPoint(corners[i].toDouble(), corners[i + 1].toDouble()))
+      val screen = sheet.pageToScreen(SheetPoint(corners[i].toDouble(), corners[i + 1].toDouble()))
       corners[i] = screen.x.toFloat()
       corners[i + 1] = screen.y.toFloat()
     }

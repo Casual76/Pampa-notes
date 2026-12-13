@@ -140,6 +140,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     grabbed = false
     pointer = -1
     shown()
+    sheet.onScrollSettled()
   }
 
   private fun drag(y: Float) {
@@ -157,7 +158,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
 
   private fun moveTo(view: SheetTransform, next: SheetTransform): Boolean {
     if (next === view || next.origin == view.origin && next.scale == view.scale) return false
-    sheet.display(next)
+    sheet.display(next, fromScroll = true)
     shown()
     return true
   }
@@ -197,6 +198,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     val view = sheet.transform
     if (view == null || !scroller.computeScrollOffset()) {
       flinging = false
+      sheet.onScrollSettled()
       return
     }
     val dx = scroller.currX - lastX
@@ -211,7 +213,10 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         return
       }
     }
-    if (scroller.isFinished) flinging = false else sheet.postOnAnimation(step)
+    if (scroller.isFinished) {
+      flinging = false
+      sheet.onScrollSettled()
+    } else sheet.postOnAnimation(step)
   }
 
   /** Un dito che tocca, uno zoom o un'altra nota fermano il lancio dove si trova. */
@@ -220,6 +225,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     flinging = false
     scroller.forceFinished(true)
     sheet.removeCallbacks(step)
+    sheet.onScrollSettled()
   }
 
   val moving: Boolean get() = flinging
@@ -236,7 +242,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
       if (vertical == 0f) return true
       val focus = ScreenPoint(event.x.toDouble(), event.y.toDouble())
       val next = view.zoomBy(ZOOM_STEP.pow(vertical.toDouble()), focus)
-      if (next !== view) sheet.display(next)
+      if (next !== view) sheet.display(next, fromScroll = true)
       return true
     }
     if (event.metaState and KeyEvent.META_SHIFT_ON != 0 && horizontal == 0f) {
