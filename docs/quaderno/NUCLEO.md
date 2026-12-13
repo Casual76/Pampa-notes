@@ -53,10 +53,10 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Forme | Tenendo ferma la punta: linee, figure e frecce | Linea, poligono o rettangolo, ellisse dopo 500 ms fermi (`SheetTouch.kt:266`, `C/ink/Straighten.kt:37,58,142,162`) | Niente frecce. Manca un modo di tornare al tratto originale subito dopo la conversione (da verificare) | P2 | S |
 | Gomma | A tratto o a zona, «solo evidenziatore», cancella mentre passa | A tratto o a zona, raggio, solo evidenziatore, solo nastro (`C/ink/InkEdits.kt:9`). Si applica solo al sollevamento (`SheetTouch.kt:334`) | **In corso (D41)** | P0 | — |
 | Lazo: selezionare | Libero o rettangolare, filtri | Libero o rettangolare. Filtri per tratti, evidenziazioni, immagini e nastri, più «tocca il contorno» (`InkEdits.kt:21`) | Nessuno. L'aspetto va alla fase grafica (D41) | — | — |
-| Lazo: spostare | Il contenuto segue il dito, con maniglie | Durante il trascinamento si muove solo il rettangolo, il contenuto salta al sollevamento (`SheetTouch.kt:326`; `onDraw` non sposta i selezionati) | Manca l'anteprima dal vivo | **P0** | M |
-| Lazo: ridimensionare e ruotare | Maniglie sul foglio | Finestra con cursori di dimensione e angolo (`A/editor/SelectionDock.kt:100-143`) | Servono maniglie dirette. La finestra può restare come alternativa accessibile | P1 | M |
+| Lazo: spostare | Il contenuto segue il dito, con maniglie | Il contenuto segue il dito a ogni fotogramma con la geometria in cache sotto una matrice, senza salti al sollevamento (`A/editor/SheetSelection.kt`, `Lifted` in `A/ink/NotebookInkRenderer.kt`) | **Chiuso in N1.** Sul Tab S9 resta da sentire il trascinamento a 120 Hz | — | — |
+| Lazo: ridimensionare e ruotare | Maniglie sul foglio | Maniglie sul foglio (48 dp): angoli per scalare attorno all'angolo opposto, lati per allungare su un asse, sopra per ruotare attorno al centro, un passo di storia (`SheetSelection.kt`, `C/ink/SelectionEdits.kt`). La finestra coi cursori resta, e TalkBack ha «Ingrandisci», «Riduci», «Ruota» | **Chiuso in N1.** Da sentire sul tablet: maniglie contro penna | — | — |
 | Lazo: colore, duplica, elimina | Sì, più il cambio di stile | Colore dei tratti, duplica, elimina (`SelectionDock.kt:66-79`, `C/ink/SelectionEdits.kt:10`) | Manca il cambio di spessore o di punta su una selezione | P2 | S |
-| Lazo: copia, taglia, incolla | Anche fra note diverse | Solo «Copia» o «Sposta» verso un'altra pagina della stessa nota (`C/editing/PageTransfer.kt`). Gli appunti di sistema portano solo testo (`A/text/NotebookClipboard.kt`) | Non si porta uno schema da una nota all'altra | P1 | M |
+| Lazo: copia, taglia, incolla | Anche fra note diverse | Appunti interni dell'app per tutto il processo, con spessori, colori, punte, nastri, posizioni e foto (`C/ink/InkClip.kt`, `A/InkClipboard.kt`); un'immagine PNG negli appunti di sistema per le altre app. Copia e Taglia nella capsula, Incolla dal menu Inserisci, con Ctrl+C/X/V e tenendo fermo il lazo, in un passo di storia (`NotebookSession.paste`) | **Chiuso in N1** | — | — |
 | Lazo: converti in testo | Samsung e OneNote lo fanno | Escluso (D06) | Fuori perimetro per scelta | — | — |
 | Annulla e ripristina | Una pila per nota | Una pila sola per penna, testo, foto e pagine, 64 passi più un tetto in byte (`C/editing/NotebookSession.kt:447,587`). Ctrl+Z e Y | Mancano i gesti (tocco a due dita per annullare, a tre per ripristinare, come GoodNotes e Notability) | P2 | S |
 | Palmo | Gestito dal sistema e dall'app | Penna prioritaria, dita ignorate a stilo appoggiato (`SheetTouch.kt:101`, `C/input/FingerGesture.kt`). Alessio: «palmo corretto» | Nessuno | — | — |
@@ -74,7 +74,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 |---|---|---|---|---|---|
 | Formattazione del carattere | Grassetto, corsivo, sottolineato, barrato, colore, evidenzia, dimensione | Tutto questo, più apice, pedice e dimensione numerica da 8 a 144 (`res/values/quaderno_typography.xml`, `A/text/TypographyControls.kt`) | Mancano i tipi di carattere. Accettabile | P2 | S |
 | Titoli | Stili di paragrafo | Titolo, sottotitolo, corpo | Un livello in più (H3) se servono le scalette | P2 | S |
-| Elenchi e checklist | Puntati, numerati, da spuntare | Tutti e tre, con rientri e Tab (`A/text/NotebookTextView.kt:308`) | La spunta si toglie al tocco solo quando è attivo il testo. In modalità penna il dito scorre e la punta disegna (`A/editor/NotebookSheet.kt:375`, `NotebookTextView.kt:289-294`). Da verificare sul dispositivo | P1 | S |
+| Elenchi e checklist | Puntati, numerati, da spuntare | Tutti e tre, con rientri e Tab (`A/text/NotebookTextView.kt:308`). Un tocco sulla casella la spunta con penna, evidenziatore, gomma e lazo (fermo entro la soglia di sistema, al più 300 ms); un tratto che parte da lì disegna (`SheetTouch.kt`, `NotebookTextView.checkboxAt`) | **Chiuso in N1.** Da provare con la S Pen | — | — |
 | Paragrafo | Allineamento, rientro, interlinea | Allineamento, rientro fino a 6, quattro interlinee, citazione | Nessuno | — | — |
 | Collegamenti | URL toccabili | Nessuno: niente `URLSpan` né riconoscimento automatico | Un indirizzo incollato non si apre | P1 | S |
 | Tabelle | OneNote e Apple Notes sì, Samsung sì | Nessuna | Mancano anche quelle semplici (righe e colonne di testo) | P1 | L |
@@ -163,14 +163,14 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Note grandi | — | Indice spaziale, campioni a blocchi, limiti espliciti (`C/model/NotebookDocument.kt:345-350`) | Nessuno nel modello | — | — |
 | Tempo di apertura, fluidità, memoria | Apertura immediata, 120 Hz | Obiettivi in `PROVE.md` («Come misurare»). **Nessuna misura sul Tab S9** | Misurare prima di dichiarare «senza difetti» | **P0** | M |
 | Disegno della pagina | — | Ogni fotogramma ridisegna carta, tratti visibili e tratto in corso (`NotebookSheet.kt:321-338`). I percorsi sono in cache per finestra (`A/ink/NotebookInkRenderer.kt:29-69`) | Rientra in D40. Rimisurare lo scorrimento di S07 dopo | — | — |
-| Inerzia dello scorrimento | Sì | Nessun fling: lo scorrimento segue solo il dito (`SheetTouch.kt:207-218`, nessun `VelocityTracker`) | Una nota lunga si scorre a strappi | **P0** | S |
-| Barra di scorrimento e salto | Sì | No | Su una nota continua lunga ci si perde | P1 | S |
+| Inerzia dello scorrimento | Sì | Lancio col dito con `VelocityTracker` e la frenata di `OverScroller` della piattaforma, fino al bordo; un tocco lo ferma (`A/editor/SheetScroll.kt`) | **Chiuso in N1.** Da tarare sul tablet: né troppa né poca, palmo durante il lancio | — | — |
+| Barra di scorrimento e salto | Sì | Sulle note oltre due schermate: compare mentre scorre, si prende col dito o col mouse su 48 dp, porta dall'inizio alla fine in un trascinamento; TalkBack scorre avanti e indietro (`SheetScroll.kt`) | **Chiuso in N1** | — | — |
 
 ### 1.9 Accessibilità e ingressi
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Scorciatoie da tastiera | Sì | Ctrl+F, Z, Y, B, I, U, C, X, V, A, poi F11 ed Esc (`A/editor/NotebookEditor.kt:322`) | Sul foglio mancano Pag↑/Pag↓ e la rotellina del mouse (ci sono solo negli elenchi) | P2 | S |
+| Scorciatoie da tastiera | Sì | Ctrl+F, Z, Y, B, I, U, C, X, V, A, poi F11 ed Esc (`A/editor/NotebookEditor.kt:322`) | Pag↑/Pag↓, Inizio, Fine e la rotellina (Ctrl per lo zoom, Maiusc in orizzontale) sul foglio dal N1. Nessuno | — | — |
 | TalkBack | Parziale | Barre ed elenchi etichettati. Il foglio espone solo il testo | Accettabile per ora. Annunciare pagina e strumento | P2 | M |
 | Mancini | Samsung ha l'opzione | U02 aperta | Provare la ruota a sinistra | P2 | S |
 | Caratteri al 200% | — | Provato nei test Compose | Nessuno | — | — |
@@ -222,6 +222,7 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
   - la barra porta in fondo con un trascinamento.
 - **Dipende da:** D40 e D41. Toccano `SheetTouch` e `NotebookSheet`: lo strato «in corso» va riusato per la selezione trascinata. Partire dopo il loro merge.
 - **Sul tablet:** sensazione del trascinamento a 120 Hz, inerzia (né troppa né poca), conflitto fra maniglie e penna, palmo durante il lancio.
+- **Stato (13/12).** Fatto sul ramo `t3/quaderno-n1`, con le prove JVM e la prova sull'emulatore: vedi [STATO](STATO.md). Resta la prova sul Tab S9.
 
 ### N2 · Pagine e PDF che scorrono
 - **Obiettivo.** Una nota a pagine e un PDF si leggono e si annotano come in Samsung Notes.
