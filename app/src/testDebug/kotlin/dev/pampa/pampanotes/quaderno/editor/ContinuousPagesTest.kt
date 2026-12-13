@@ -159,23 +159,28 @@ class ContinuousPagesTest {
         null
       }
     }
-    val canvas = Canvas(createBitmap(1080, 1400))
-    sheet.draw(canvas)
-    // At page 0 (height ~1528 px on 1080×1400 viewport), only page 0 is visible and page 1 is prefetched.
-    assertTrue("Solo le prime pagine devono essere visibili: $lastVisible", lastVisible.size <= 2)
-    assertTrue("p0" in lastVisible)
-    assertTrue("Prefetch limitato alle pagine adiacenti: $lastPrefetch", lastPrefetch.size <= 2)
-    assertFalse("p10 non deve mai essere richiesta stando a pagina 1", "p10" in lastVisible || "p10" in lastPrefetch)
-    assertTrue("Il disegno non deve chiedere pagine fuori vista: $requestedDraw", requestedDraw.all { it <= 1 })
+    val bmp = createBitmap(1080, 1400)
+    try {
+      val canvas = Canvas(bmp)
+      sheet.draw(canvas)
+      // At page 0 (height ~1528 px on 1080×1400 viewport), only page 0 is visible and page 1 is prefetched.
+      assertTrue("Solo le prime pagine devono essere visibili: $lastVisible", lastVisible.size <= 2)
+      assertTrue("p0" in lastVisible)
+      assertTrue("Prefetch limitato alle pagine adiacenti: $lastPrefetch", lastPrefetch.size <= 2)
+      assertFalse("p10 non deve mai essere richiesta stando a pagina 1", "p10" in lastVisible || "p10" in lastPrefetch)
+      assertTrue("Il disegno non deve chiedere pagine fuori vista: $requestedDraw", requestedDraw.all { it <= 1 })
 
-    // Jump to page 30 -> visible & draw stay strictly local to the viewport around page 30.
-    requestedDraw.clear()
-    sheet.scrollToPage(30)
-    sheet.draw(canvas)
-    assertTrue("p30" in lastVisible)
-    assertTrue(lastVisible.all { id -> id.removePrefix("p").toInt() in 29..31 })
-    assertTrue(lastPrefetch.all { id -> id.removePrefix("p").toInt() in 28..32 })
-    assertTrue(requestedDraw.all { it in 29..31 })
+      // Jump to page 30 -> visible & draw stay strictly local to the viewport around page 30.
+      requestedDraw.clear()
+      sheet.scrollToPage(30)
+      sheet.draw(canvas)
+      assertTrue("p30" in lastVisible)
+      assertTrue(lastVisible.all { id -> id.removePrefix("p").toInt() in 29..31 })
+      assertTrue(lastPrefetch.all { id -> id.removePrefix("p").toInt() in 28..32 })
+      assertTrue(requestedDraw.all { it in 29..31 })
+    } finally {
+      bmp.recycle()
+    }
   }
 
   @Test fun writingAndLassoOnSecondVisiblePageActivateItWithoutJumpingScroll() {
@@ -553,6 +558,7 @@ class ContinuousPagesTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     // Tight 32 MiB cache (192 MB device tier) while straddling 2 visible A4 PDF pages + 2 prefetch pages.
     val bitmaps = SheetBitmaps(saved.info.id, media, scope, maxBytes = 32 shl 20)
+    val bmp = createBitmap(1080, 1400)
     try {
       val sheet = attach(saved.pages, index = 10) { s ->
         s.bitmap = { a, idx -> bitmaps.get(s, a, idx, allowLoad = true) }
@@ -562,7 +568,7 @@ class ContinuousPagesTest {
       sheet.display(requireNotNull(sheet.transform).panBy(0.0, -600.0), fromScroll = true)
       val visibleIndices = sheet.visiblePages().map { it.pdf!!.index }
       assertEquals(listOf(10, 11), visibleIndices)
-      val canvas = Canvas(createBitmap(1080, 1400))
+      val canvas = Canvas(bmp)
       // Draw several frames, letting background IO + main looper complete fully.
       repeat(8) {
         sheet.draw(canvas)
@@ -585,6 +591,7 @@ class ContinuousPagesTest {
       assertEquals("A pagina ferma le pagine visibili restano in cache senza rilanci", before, renderOrder.size)
       assertEquals("Una sola sessione PDF aperta per tutto il giro", 1, opens)
     } finally {
+      bmp.recycle()
       bitmaps.dispose()
       scope.cancel()
     }
