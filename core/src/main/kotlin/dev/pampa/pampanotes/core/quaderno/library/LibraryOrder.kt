@@ -2,12 +2,23 @@ package dev.pampa.pampanotes.core.quaderno.library
 
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import java.text.Collator
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+
+/** N3/D55 · Ordinamento ricordato per cartella: creazione di serie (D55), oppure modifica o titolo. */
+@Serializable
+enum class NoteSort {
+  CREATED,
+  MODIFIED,
+  TITLE,
+}
 
 /** D55 · In che ordine la biblioteca mostra le note. */
 object LibraryOrder {
@@ -16,10 +27,94 @@ object LibraryOrder {
   fun byCreation(notes: List<NoteInfo>): List<NoteInfo> =
     notes.sortedWith(compareByDescending<NoteInfo> { it.createdAt }.thenBy { it.id })
 
+  /** Per ultima modifica, dalla più recente. A parità decide l'identità. */
+  fun byModified(notes: List<NoteInfo>): List<NoteInfo> =
+    notes.sortedWith(compareByDescending<NoteInfo> { it.updatedAt }.thenBy { it.id })
+
+  /** Per titolo (senza distinzione di maiuscole né accenti; le note senza titolo stanno in fondo). */
+  fun byTitle(notes: List<NoteInfo>, locale: Locale = Locale.getDefault()): List<NoteInfo> {
+    val collator = Collator.getInstance(locale).apply { strength = Collator.PRIMARY }
+    return notes.sortedWith { a, b ->
+      val ta = a.title.trim()
+      val tb = b.title.trim()
+      when {
+        ta.isEmpty() && tb.isEmpty() -> compareValuesBy(b, a) { it.createdAt }.takeIf { it != 0 } ?: a.id.compareTo(b.id)
+        ta.isEmpty() -> 1
+        tb.isEmpty() -> -1
+        else -> collator.compare(ta, tb).takeIf { it != 0 }
+          ?: compareValuesBy(b, a) { it.createdAt }.takeIf { it != 0 }
+          ?: a.id.compareTo(b.id)
+      }
+    }
+  }
+
+  fun sort(notes: List<NoteInfo>, mode: NoteSort, locale: Locale = Locale.getDefault()): List<NoteInfo> = when (mode) {
+    NoteSort.CREATED -> byCreation(notes)
+    NoteSort.MODIFIED -> byModified(notes)
+    NoteSort.TITLE -> byTitle(notes, locale)
+  }
+
   /** «Tutte le note» e le altre viste fra le cartelle: per ultima apertura su questo dispositivo. Una nota mai
    * aperta qui (importata, arrivata da un altro dispositivo) conta dalla sua ultima modifica. */
   fun byLastOpened(notes: List<NoteInfo>, opened: Map<String, Long>): List<NoteInfo> =
     notes.sortedWith(compareByDescending<NoteInfo> { opened[it.id] ?: it.updatedAt }.thenBy { it.id })
+}
+
+/**
+ * N3 · Titolo automatico dalla prima riga digitata di una nota ancora senza titolo. Ignora i segnaposto delle foto
+ * in linea (`\uFFFC`) e i caratteri di controllo, riduce gli spazi e tronca senza spezzare una coppia surrogata UTF-16.
+ */
+object AutoTitle {
+  const val MAX_LENGTH = 80
+
+  fun derive(document: NotebookDocument): String {
+    for (page in document.pages) {
+      val candidate = firstLine(page.text.value)
+      if (candidate.isNotEmpty()) return candidate
+    }
+    return ""
+  }
+
+  private fun isLineBreak(ch: Char): Boolean =
+    ch == '\n' || ch == '\r' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029'
+
+  fun firstLine(text: String): String {
+    if (text.isEmpty()) return ""
+    var i = 0
+    val n = text.length
+    val out = StringBuilder(MAX_LENGTH + 2)
+    while (i < n) {
+      out.setLength(0)
+      var pendingSpace = false
+      while (i < n && !isLineBreak(text[i]) && out.length < MAX_LENGTH) {
+        val ch = text[i++]
+        if (ch == '\uFFFC' || ch.isISOControl() || ch.isWhitespace()) {
+          if (out.isNotEmpty()) pendingSpace = true
+        } else {
+          if (pendingSpace) {
+            if (out.length < MAX_LENGTH) out.append(' ')
+            pendingSpace = false
+          }
+          if (out.length < MAX_LENGTH) {
+            out.append(ch)
+          } else {
+            // Bounded O(1) scan: once MAX_LENGTH chars are collected, stop scanning this line immediately.
+            break
+          }
+        }
+      }
+      if (out.isNotEmpty()) {
+        var end = out.length
+        while (end > 0 && out[end - 1] == ' ') end--
+        if (end > 0 && out[end - 1].isHighSurrogate()) end--
+        while (end > 0 && out[end - 1] == ' ') end--
+        if (end > 0) return out.substring(0, end)
+      }
+      while (i < n && !isLineBreak(text[i])) i++
+      if (i < n) i++
+    }
+    return ""
+  }
 }
 
 /**

@@ -51,4 +51,34 @@ class LibraryOrderTest {
     assertEquals(OpenedNotes(), OpenedNotes.decode(null))
     assertEquals(mapOf("ok" to 3L), OpenedNotes.decode("""[["ok",3],["../x",4],["bad"],[5,6]]""").at)
   }
+
+  @Test fun folderSortSupportsModifiedAndTitleWithBlankTitlesLast() {
+    val titled = listOf(
+      NoteInfo(id = "u1", title = "", createdAt = 50L, updatedAt = 10L),
+      NoteInfo(id = "z", title = "Zolfo", createdAt = 10L, updatedAt = 90L),
+      NoteInfo(id = "a", title = "àncora", createdAt = 20L, updatedAt = 40L),
+      NoteInfo(id = "b", title = "Acqua", createdAt = 30L, updatedAt = 70L),
+      NoteInfo(id = "u2", title = "   ", createdAt = 60L, updatedAt = 80L),
+    )
+    assertEquals(listOf("z", "u2", "b", "a", "u1"), LibraryOrder.sort(titled, NoteSort.MODIFIED).map { it.id })
+    assertEquals(listOf("b", "a", "z", "u2", "u1"), LibraryOrder.sort(titled, NoteSort.TITLE, java.util.Locale.ITALY).map { it.id })
+    assertEquals(listOf("u2", "u1", "b", "a", "z"), LibraryOrder.sort(titled, NoteSort.CREATED).map { it.id })
+  }
+
+  @Test fun autoTitleTakesFirstTypedLineIgnoringInlinePhotosAndRespectingSurrogates() {
+    val blank = dev.pampa.pampanotes.core.quaderno.model.NotebookDocument()
+    assertEquals("", AutoTitle.derive(blank))
+    val withPhoto = dev.pampa.pampanotes.core.quaderno.model.NotebookDocument(
+      pages = listOf(
+        dev.pampa.pampanotes.core.quaderno.model.NotePage(
+          text = dev.pampa.pampanotes.core.quaderno.model.PageText("\n  \uFFFC \n  Lezione   3:\tTermodinamica \nSeconda riga"),
+        ),
+      ),
+    )
+    assertEquals("Lezione 3: Termodinamica", AutoTitle.derive(withPhoto))
+    val emojiPrefix = "A".repeat(AutoTitle.MAX_LENGTH - 1) + "\uD83D\uDE00tail"
+    val truncated = AutoTitle.firstLine(emojiPrefix)
+    assertEquals("A".repeat(AutoTitle.MAX_LENGTH - 1), truncated)
+    assertFalse(truncated.last().isHighSurrogate())
+  }
 }
