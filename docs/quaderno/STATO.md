@@ -2,7 +2,15 @@
 
 [Piano principale](../../PIANO-QUADERNO.md) · [Decisioni](DECISIONI.md) · [Prova locale](VERIFICA-LOCALE.md) · [Criteri di accettazione](PROVE.md)
 
-**Punto di ripresa · 13/12/2026.** N1 fatto sul ramo `t3/quaderno-n1`, in attesa della prova sul Tab S9. **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. Le prove su dispositivi fisici, la migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+**Punto di ripresa · 13/12/2026.** Su `t3/notes-quaderno` (`4b0aef3`) sono uniti e verificati insieme nastro D59/D61, N2a (griglia miniature, formato pagina, passo delle righe, D64/D65) e N1 (lazo dal vivo, maniglie, copia-incolla fra note, scorrimento con inerzia e barra, spunta con un tocco), ciascuno con revisione indipendente chiusa; APK pronto per l'aggiornamento sul Tab S9, poi parte N2b (scorrimento continuo fra pagine e PDF, D49). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+
+## Unione N2a + N1 + nastro D59/D61 (13/12)
+
+Su `t3/notes-quaderno` (`4b0aef3`) sono uniti tutti e tre i lotti dopo D40–D45/N3–N4: spessori e adattamento del nastro (`4420266`, D59/D61), pagine senza toccare il foglio (`5daccc6`, N2a) e scrittura/selezione dal vivo con la sua revisione (`2dc761a`, N1). Parità XML IT/EN a 0 errori, `engine/` intatto.
+
+- **Gradle combinato** (`quaderno-combined-n1-n2a-1`, `-PquadernoInstrumented=true`): **821** prove core Quaderno (817 superate, 4 saltate, 0 fallite), **771** prove app (**720** Quaderno, **15** shell release `ui.nav`/`ui.common`, **36** `Fase1SettingsHardeningTest` e `WaveAFixesTest`, 0 fallite); `assembleQuaderno`, `assembleQuadernoAndroidTest`, `assembleDebug` e `lintQuaderno` verdi (**0 errori**, 0 nuovi avvisi nei file toccati).
+- **APK Quaderno** (`dev.pampa.pampanotes.quaderno`, `1.4.2-quaderno`, `versionCode 25`): `92610724` B, SHA-256 `fa93df90f9289901c0cfaf4aa899e4645e98f85617ff3e167fe8a58192e7b72d`, firma debug `f95bf6c3…ed1fe`, **nessun permesso `INTERNET`** (`aapt2 dump permissions`); APK di prova `1235581` B, SHA-256 `562a9c7a…1e734f2b`.
+- **Emulatori del banco** (sequenziali, zero fallimenti al primo giro): **Android 8 (`quaderno-api26`) 34/35 superate + 1 skip atteso** (`WetInkDeviceTest` sotto API 29, 257 s); **Android 11 (`quaderno-api30`) 35/35 superate** (522 s), comprese `WetInkDeviceTest`, `SelectionLiveDeviceTest`, le prove PDF isolate, `TapeOutputDeviceTest`, `LegacyInkDeviceTest` e `CurrentAudioDeviceTest`. Pacchetti di prova disinstallati e banco spento.
 
 ## N1 · Scrittura e selezione dal vivo (13/12)
 
