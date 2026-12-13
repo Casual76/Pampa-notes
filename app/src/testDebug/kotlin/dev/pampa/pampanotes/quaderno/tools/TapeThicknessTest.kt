@@ -3,7 +3,9 @@ package dev.pampa.pampanotes.quaderno.tools
 import android.app.Application
 import android.content.Context
 import androidx.core.content.edit
+import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.quaderno.ink.TapePalette
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,5 +49,19 @@ class TapeThicknessTest {
     assertEquals(TapeThickness.THICK.width, old(16f, "FULL", fitOn = true).tape.width, 0f)
     assertTrue(old(40f, "MIDDLE", fitOn = true).tapeFitText)
     assertEquals(TapeThickness.MEDIUM.width, old(22.5f, "BOGUS").tape.width, 0f)
+  }
+
+  // D61: the first tape is pastel yellow, first in the palette; a saved colour is kept.
+  @Test fun theFirstTapeIsPastelYellowAndASavedColourStays() {
+    val yellow = NotebookTools().tape.color
+    assertEquals(TapePalette.colors.first(), yellow)
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(yellow, hsl)
+    assertTrue("Hue ${hsl[0]}", hsl[0] in 40f..60f)
+    assertTrue("Lightness ${hsl[2]}", hsl[2] > .78f)
+    val lavender = 0xffdccff3.toInt()
+    val tools = NotebookTools(EditorTool.TAPE, tape = NotebookTools().tape.copy(color = lavender))
+    ToolPreferences(context).save(tools)
+    assertEquals(lavender, ToolPreferences(context).load().tape.color)
   }
 }

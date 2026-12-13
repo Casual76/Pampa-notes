@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.tools
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import dev.pampa.pampanotes.quaderno.ink.LaserStyle
+import dev.pampa.pampanotes.quaderno.ink.TapePalette
 import androidx.compose.runtime.saveable.Saver
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -31,8 +32,8 @@ data class NotebookTools(
   val writingGuide: Boolean = true,
   val guideStrength: Int = 58,
   val keepGuide: Boolean = false,
-  /** One of the three [TapeThickness] widths. */
-  val tape: PenPreset = PenPreset(Brush.TAPE, 0xffdccff3.toInt(), TapeThickness.THICK.width),
+  /** One of the three [TapeThickness] widths; the first tape is pastel yellow (D61). */
+  val tape: PenPreset = PenPreset(Brush.TAPE, TapePalette.LEMON, TapeThickness.THICK.width),
   val tapeStraight: Boolean = true,
   val tapePattern: TapePattern = TapePattern.PLAIN,
   val tapeFitText: Boolean = false,

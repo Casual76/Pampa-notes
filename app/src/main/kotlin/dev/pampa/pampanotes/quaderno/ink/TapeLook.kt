@@ -17,26 +17,30 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** I colori del nastro: tinte pastello, chiare abbastanza da riconoscere la pagina intorno. */
+/**
+ * I colori del nastro: tinte pastello, chiare abbastanza da riconoscere la pagina intorno. Il primo
+ * è quello del primo nastro (D61): un giallo pastello, un po' meno saturo del limone di prima
+ * (#FBE9A4, saturazione 91%) perché accanto all'inchiostro nero e blu non sembri un evidenziatore.
+ */
 internal object TapePalette {
-  val colors = intArrayOf(
-    0xffdccff3.toInt(), // lavanda
-    0xffc8ecd8.toInt(), // menta
-    0xffffd6c2.toInt(), // pesca
-    0xffcae1f6.toInt(), // cielo
-    0xfffbe9a4.toInt(), // limone
-    0xfff7cddb.toInt(), // rosa
-    0xffd8e4c1.toInt(), // salvia
-    0xffe9dcc9.toInt(), // sabbia
-    0xffc9cfdb.toInt(), // ardesia
-    0xff4a557a.toInt(), // notte
-  )
+  val LEMON = 0xfff8e7a6.toInt()
+  private val LAVENDER = 0xffdccff3.toInt()
+  private val MINT = 0xffc8ecd8.toInt()
+  private val PEACH = 0xffffd6c2.toInt()
+  private val SKY = 0xffcae1f6.toInt()
+  private val ROSE = 0xfff7cddb.toInt()
+  private val SAGE = 0xffd8e4c1.toInt()
+  private val SAND = 0xffe9dcc9.toInt()
+  private val SLATE = 0xffc9cfdb.toInt()
+  private val NIGHT = 0xff4a557a.toInt()
+
+  val colors = intArrayOf(LEMON, LAVENDER, MINT, PEACH, SKY, ROSE, SAGE, SAND, SLATE, NIGHT)
 
   /** Ready-made washi tapes for the «Schema» tab: a pattern on its own base. */
   val presets = listOf(
-    TapePattern.DOTS to colors[2], TapePattern.STRIPES to colors[1], TapePattern.CHECKS to colors[3],
-    TapePattern.CROSSES to colors[7], TapePattern.GRID to colors[5], TapePattern.WAVES to colors[0],
-    TapePattern.ZIGZAG to colors[4], TapePattern.CONFETTI to colors[8],
+    TapePattern.DOTS to PEACH, TapePattern.STRIPES to MINT, TapePattern.CHECKS to SKY,
+    TapePattern.CROSSES to SAND, TapePattern.GRID to ROSE, TapePattern.WAVES to LAVENDER,
+    TapePattern.ZIGZAG to LEMON, TapePattern.CONFETTI to SLATE,
   )
 }
 
