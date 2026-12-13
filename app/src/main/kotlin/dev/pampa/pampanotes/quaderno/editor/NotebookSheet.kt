@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.R
@@ -648,7 +649,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val width = ((content.width + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
     val height = ((content.height + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
     return try {
-      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val bitmap = createBitmap(width, height)
       val canvas = Canvas(bitmap)
       canvas.drawColor(Color.WHITE)
       val matrix = Matrix().apply {

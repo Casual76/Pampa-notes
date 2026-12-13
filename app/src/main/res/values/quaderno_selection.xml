@@ -19,5 +19,4 @@
   <string name="qn_paste_ink_empty">Non c\'è niente da incollare. Copia prima una selezione col lazo.</string>
   <string name="qn_paste_ink_failed">Non riesco a incollare qui: la selezione copiata non entra in questo foglio.</string>
   <string name="qn_paste_ink_waiting">Le foto copiate non sono ancora pronte. Riprova tra un istante.</string>
-  <string name="qn_scroll_bar">Barra di scorrimento della nota</string>
 </resources>

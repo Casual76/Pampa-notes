@@ -19,5 +19,4 @@
   <string name="qn_paste_ink_empty">Nothing to paste. Copy a lasso selection first.</string>
   <string name="qn_paste_ink_failed">Can\'t paste here: the copied selection does not fit on this sheet.</string>
   <string name="qn_paste_ink_waiting">The copied photos are not ready yet. Try again in a moment.</string>
-  <string name="qn_scroll_bar">Note scroll bar</string>
 </resources>
