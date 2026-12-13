@@ -73,6 +73,8 @@ internal fun NotebookEditor(
   ariaVisible: Boolean,
   onTranscribe: (() -> Unit)?,
   onSwitch: (() -> Unit)? = null,
+  /** N2a · Il passo delle righe della pagina aperta. */
+  onSpacing: (Int) -> Unit = {},
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -130,6 +132,7 @@ internal fun NotebookEditor(
   var availableHeight by remember { mutableIntStateOf(0) }
   FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
+  var spacings by remember { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
@@ -462,6 +465,7 @@ internal fun NotebookEditor(
           }
         }
         if (fullScreen && !reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.TopEnd))
+        if (note.paginated) PageIndicator(state.index, note.pages.size, Modifier.align(Alignment.TopCenter))
         val busy = selectionWork.busy || slowSave && state.save == SaveState.SAVING
         // D40: la barra di avanzamento sta sopra il foglio, e lo strato bagnato sopra a tutto.
         LaunchedEffect(busy) { if (busy) canvas?.settleInk() }
@@ -550,13 +554,9 @@ internal fun NotebookEditor(
     if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
-  if (note.paginated) PageList(state, session, pageList, readingOnly = readingOnly, onDuplicate = {
-    if (pageList && !selectionWork.busy) {
-      selectionWork.transfer(scope, emptySet(), { session.duplicatePageAsync(page) }) { success ->
-        if (!success) onNotice(R.string.qn_page_duplicate_refused)
-      }
-    }
-  }) { pageList = false }
+  if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice) {
+    pageList = false
+  }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf)
   VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked,
     voiceEdits, readingOnly)
@@ -608,6 +608,9 @@ internal fun NotebookEditor(
       },
       buildList {
         if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn_paper, FluidIcons.GridView) { papers = true })
+        if (!readingOnly && page.pdf == null && page.paper != Paper.PLAIN) {
+          add(NoteCommand(R.string.qpage_spacing, FluidIcons.DragHandle) { spacings = true })
+        }
         add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { dark = !dark })
         if (!readingOnly) add(NoteCommand(
           if (tools.drawWithFinger) R.string.qn_finger_off else R.string.qn_finger_on, FluidIcons.Fingerprint) {
@@ -628,6 +631,7 @@ internal fun NotebookEditor(
     visible = papers, onDismissRequest = { papers = false }, title = stringResource(R.string.qn_paper),
     actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
   )
+  PaperSpacingDialog(spacings, onPick = onSpacing, onDismiss = { spacings = false })
   if (tagsOpen) NotebookTags(info.tags,
     add = { session.addTag(it) }, remove = { session.removeTag(it) }, close = { tagsOpen = false })
   clearInk?.let { (expected, filter) ->

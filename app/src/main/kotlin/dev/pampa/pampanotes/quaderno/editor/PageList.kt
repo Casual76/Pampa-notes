@@ -20,63 +20,146 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import kotlinx.coroutines.launch
 
+/**
+ * N2a · La panoramica delle pagine: una griglia di miniature. Un tocco porta alla pagina; tenendo premuto e
+ * trascinando la si sposta (un passo di Annulla); tenendo premuto senza trascinare si scelgono più pagine da eliminare,
+ * duplicare o spostare in un punto. Con TalkBack ogni pagina ha «Sposta prima», «Sposta dopo» e «Vai alla pagina».
+ */
 @Composable
 internal fun PageList(
   state: EditingState,
   session: NotebookSession,
   visible: Boolean,
-  onDuplicate: (() -> Unit)? = null,
+  media: NotebookMedia,
   readingOnly: Boolean = false,
+  onNotice: (Int) -> Unit = {},
+  thumbnails: PageThumbnails? = null,
   close: () -> Unit,
 ) {
   val pages = state.document.pages
   val title = stringResource(R.string.qn_pages)
-  var confirm by remember { mutableStateOf<String?>(null) }
-  FluidGlassModalPortal(visible = visible, onDismissRequest = close,
+  val context = LocalContext.current
+  val missing by rememberUpdatedState(state.document.missingMedia)
+  val pictures = thumbnails ?: remember(session, media) {
+    PageThumbnails { page, edge -> renderPageThumbnail(context, session.noteId, page, missing, media, edge) }
+  }
+  var selecting by rememberSaveable { mutableStateOf(false) }
+  var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
+  var deleting by remember { mutableStateOf(false) }
+  var formats by remember { mutableStateOf(false) }
+  var moving by remember { mutableStateOf(false) }
+  var busy by remember { mutableStateOf(false) }
+  val scope = rememberCoroutineScope()
+  LaunchedEffect(pages) {
+    val present = pages.mapTo(hashSetOf()) { it.id }
+    if (chosen.any { it !in present }) chosen = chosen.filter { it in present }
+  }
+  fun leaveSelection() {
+    selecting = false
+    chosen = emptyList()
+  }
+  FluidGlassModalPortal(visible = visible && !moving, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = state.index)
-    LaunchedEffect(state.index, pages.size) { list.scrollToItem(state.index) }
-    FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
+    val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
+    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
       if (!readingOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), {
-          session.insertPage()
-          close()
-        })
-        if (onDuplicate != null) {
-          FluidBarAction(FluidIcons.ContentCopy, stringResource(R.string.qn_page_duplicate), {
-            onDuplicate()
-            close()
-          }, enabled = visible)
+        if (!selecting) {
+          FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), { formats = true })
+          FluidBarAction(FluidIcons.CheckCircle, stringResource(R.string.qpage_select), {
+            selecting = true
+            chosen = listOf(state.page.id)
+          })
+        } else {
+          FluidBarAction(FluidIcons.ContentCopy, stringResource(R.string.qpage_duplicate), {
+            busy = true
+            scope.launch {
+              val done = try {
+                session.duplicatePagesAsync(chosen)
+              } finally {
+                busy = false
+              }
+              if (done) leaveSelection() else onNotice(R.string.qn_page_duplicate_refused)
+            }
+          }, enabled = chosen.isNotEmpty() && !busy)
+          FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), { moving = true },
+            enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+          FluidBarAction(FluidIcons.Delete, stringResource(R.string.qpage_delete), { deleting = true },
+            enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+          FluidBarAction(FluidIcons.Check, stringResource(R.string.qpage_done), ::leaveSelection)
         }
-        FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qn_page_before),
-          { session.movePage(state.index - 1) }, enabled = state.index > 0)
-        FluidBarAction(FluidIcons.ArrowDownward, stringResource(R.string.qn_page_after),
-          { session.movePage(state.index + 1) }, enabled = state.index < pages.lastIndex)
-        FluidBarAction(FluidIcons.Delete, stringResource(R.string.qn_page_remove), {
-          confirm = state.page.id
-          close()
-        }, enabled = pages.size > 1)
       }
-      PageRows(pages, list, selectedId = state.page.id) { index ->
-        session.showPage(index)
-        close()
+      PageGrid(
+        pages = pages,
+        current = state.index,
+        thumbnails = pictures,
+        selecting = selecting,
+        chosen = chosen,
+        canReorder = !readingOnly,
+        onOpen = { index ->
+          session.showPage(index)
+          close()
+        },
+        onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id },
+        onStartSelection = { id ->
+          if (!readingOnly) {
+            selecting = true
+            chosen = listOf(id)
+          }
+        },
+        onMove = { id, target -> session.movePages(setOf(id), target) },
+      )
+    }
+  }
+  FluidGlassModalPortal(visible = visible && moving, onDismissRequest = { moving = false },
+    presentation = FluidGlassModalPresentation.Sheet, paneTitle = stringResource(R.string.qpage_move_title)) {
+    FluidSheetScaffold(title = stringResource(R.string.qpage_move_title), scrollable = false) {
+      PagePositions(pages, chosen.toSet()) { target ->
+        session.movePages(chosen.toSet(), target)
+        moving = false
+        leaveSelection()
       }
     }
   }
-  if (confirm != null) {
+  PageFormatDialog(visible && formats, state.page, onPick = { size ->
+    formats = false
+    if (session.insertPage(size)) close()
+  }, onDismiss = { formats = false })
+  if (deleting) {
     FluidAlert(
-      onDismissRequest = { confirm = null }, title = stringResource(R.string.qn_page_remove_title),
+      onDismissRequest = { deleting = false },
+      title = pluralStringResource(R.plurals.qpage_delete_title, chosen.size, chosen.size),
       message = stringResource(R.string.qn_page_remove_detail),
       actions = listOf(
-        FluidAlertAction(stringResource(R.string.qn_cancel), { confirm = null }),
-        FluidAlertAction(stringResource(R.string.qn_page_remove), {
-          if (state.page.id == confirm) session.removePage()
-          confirm = null
+        FluidAlertAction(stringResource(R.string.qn_cancel), { deleting = false }),
+        FluidAlertAction(stringResource(R.string.qpage_delete), {
+          deleting = false
+          if (session.removePages(chosen.toSet())) leaveSelection()
         }, FluidAlertAction.Emphasis.Destructive),
       ),
     )
+  }
+}
+
+/** Dove possono andare le pagine scelte: prima di una delle altre, o in fondo. */
+@Composable
+private fun PagePositions(pages: List<NotePage>, chosen: Set<String>, onTarget: (Int) -> Unit) {
+  val rest = remember(pages, chosen) { pages.withIndex().filter { it.value.id !in chosen } }
+  LazyColumn(Modifier.fillMaxWidth()) {
+    fluidGroupedItems(rest.size + 1, key = { if (it < rest.size) rest[it].value.id else "end" }, animateItems = false) { row ->
+      FluidListRow(
+        title = if (row < rest.size) stringResource(R.string.qpage_before, rest[row].index + 1)
+          else stringResource(R.string.qpage_at_end),
+        subtitle = "",
+        disclosure = false,
+        onClick = { onTarget(row) },
+      )
+    }
   }
 }
 

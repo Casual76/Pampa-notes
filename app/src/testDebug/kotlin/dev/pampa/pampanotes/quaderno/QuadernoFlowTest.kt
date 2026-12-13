@@ -636,12 +636,15 @@ class QuadernoFlowTest {
     }
     await()
     rule.onNodeWithText(application.getString(R.string.qn_page, 1, 1)).performClick()
-    rule.onNodeWithContentDescription(application.getString(R.string.qn_page_duplicate)).performClick()
+    // N2a · Dalla griglia: si sceglie la pagina e la si duplica; la copia segue l'originale.
+    rule.onNodeWithContentDescription(application.getString(R.string.qpage_select)).performClick()
+    rule.onNodeWithContentDescription(application.getString(R.string.qpage_duplicate)).performClick()
     rule.waitUntil(5_000) {
       org.robolectric.shadows.ShadowLooper.idleMainLooper()
       session.state.value.document.pages.size == 2
     }
     await()
+    rule.runOnIdle { session.showPage(1) }
     val duplicate = session.state.value.page
     assertNotEquals(original.id, duplicate.id)
     assertEquals("Velocità", duplicate.text.value)

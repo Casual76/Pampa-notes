@@ -390,4 +390,29 @@ class QuadernoNavigationTest {
     await(revived)
     assertNull(revived.session)
   }
+
+  /** N2a · «Nuova nota a pagine» chiede il formato; A4 orizzontale nasce più larga che alta. */
+  @Test fun aPagedNoteIsCreatedInTheChosenFormat() {
+    launch()
+    rule.runOnIdle { model.requestPaged(NoteInfo.ROOT, Paper.GRID) }
+    rule.onNodeWithText(application.getString(R.string.qpage_a4_landscape)).performClick()
+    await()
+    val page = requireNotNull(model.session).state.value.page
+    assertEquals(PageSize(1528f, 1080f), PageSize(page.width, page.height))
+    assertEquals(Paper.GRID, page.paper)
+    assertTrue(model.session!!.state.value.document.paginated)
+  }
+
+  /** N2a · Il passo delle righe si cambia dalla nota e la cartella lo ricorda per le note nuove. */
+  @Test fun theLineSpacingIsRememberedByTheFolderForNewNotes() {
+    folders { LibraryPreferences().put("subject", LibraryFolder("Storia")).withSpacing("subject", 150) }
+    launch()
+    rule.runOnIdle { model.create("subject", Paper.RULED) }
+    await()
+    assertEquals(150, model.session!!.state.value.page.paperSpacing)
+    rule.runOnIdle { model.spacing(75) }
+    await()
+    assertEquals(75, model.session!!.state.value.page.paperSpacing)
+    rule.waitUntil(5_000) { library().spacing("subject") == 75 }
+  }
 }

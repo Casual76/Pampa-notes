@@ -1,0 +1,372 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
+import dev.antigravity.fluidengine.ui.fluid.FluidRadius
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectionMark
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.fluidClip
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * N2a · L'ordine delle pagine mentre un dito ne trascina una: la pagina segue il dito, le altre si spostano per farle
+ * posto, e solo al rilascio la sessione riceve un solo spostamento (un passo di Annulla). Pura: si prova senza Compose.
+ */
+internal class PageDrag(ids: List<String>) {
+  var order: List<String> = ids
+    private set
+  var dragged: String? = null
+    private set
+  private var from = -1
+
+  fun start(id: String): Boolean {
+    from = order.indexOf(id)
+    if (from < 0) return false
+    dragged = id
+    return true
+  }
+
+  /** La pagina trascinata va al posto di [over]: le altre scorrono di uno. */
+  fun hover(over: String): Boolean {
+    val id = dragged ?: return false
+    val at = order.indexOf(over)
+    val now = order.indexOf(id)
+    if (at < 0 || at == now) return false
+    order = order.toMutableList().apply { add(at, removeAt(now)) }
+    return true
+  }
+
+  /** Al rilascio: la pagina e la posizione in cui deve finire, o null se è tornata dov'era. */
+  fun finish(): Pair<String, Int>? {
+    val id = dragged ?: return null
+    dragged = null
+    val target = order.indexOf(id)
+    return if (target == from) null else id to target
+  }
+
+  fun cancel(ids: List<String>) {
+    dragged = null
+    order = ids
+  }
+}
+
+@Composable
+internal fun PageGrid(
+  pages: List<NotePage>,
+  current: Int,
+  thumbnails: PageThumbnails,
+  selecting: Boolean,
+  chosen: List<String>,
+  canReorder: Boolean,
+  onOpen: (Int) -> Unit,
+  onToggle: (String) -> Unit,
+  onStartSelection: (String) -> Unit,
+  onMove: (String, Int) -> Unit,
+) {
+  val ids = remember(pages) { pages.map { it.id } }
+  val byId = remember(pages) { pages.associateBy { it.id } }
+  val drag = remember(ids) { PageDrag(ids) }
+  var order by remember(ids) { mutableStateOf(ids) }
+  var dragged by remember(ids) { mutableStateOf<String?>(null) }
+  var pointer by remember { mutableStateOf(Offset.Zero) }
+  var grab by remember { mutableStateOf(Offset.Zero) }
+  val grid = rememberLazyGridState(initialFirstVisibleItemIndex = current.coerceAtLeast(0))
+  val scope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  val edge = with(density) { FluidMetrics.TouchTarget.toPx() }
+  val reduced = LocalFluidMotionPolicy.current.reducedMotion
+  val latestOpen by rememberUpdatedState(onOpen)
+  val latestToggle by rememberUpdatedState(onToggle)
+  val latestSelecting by rememberUpdatedState(selecting)
+  val latestStart by rememberUpdatedState(onStartSelection)
+  val latestMove by rememberUpdatedState(onMove)
+  LaunchedEffect(current) { if (current in pages.indices) grid.scrollToItem(current) }
+
+  fun itemAt(at: Offset): LazyGridItemInfo? = grid.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+    at.x >= info.offset.x && at.x < info.offset.x + info.size.width &&
+      at.y >= info.offset.y && at.y < info.offset.y + info.size.height
+  }
+
+  // Il tocco fuori, il trascinamento dentro: nel passaggio principale chi trascina vede per primo il sollevamento
+  // e sa se la pagina si è mossa (senza, si comincia a scegliere).
+  val taps = Modifier.pointerInput(ids) {
+    detectTapGestures(onLongPress = {}, onTap = { at ->
+      val id = itemAt(at)?.key as? String ?: return@detectTapGestures
+      val index = ids.indexOf(id)
+      if (latestSelecting) latestToggle(id) else if (index >= 0) latestOpen(index)
+    })
+  }
+  val gestures = if (!canReorder) taps else taps.pointerInput(ids) {
+    var moved = false
+    var scrolling: Job? = null
+    detectDragGesturesAfterLongPress(
+      onDragStart = { at ->
+        val info = itemAt(at) ?: return@detectDragGesturesAfterLongPress
+        val id = info.key as? String ?: return@detectDragGesturesAfterLongPress
+        if (!drag.start(id)) return@detectDragGesturesAfterLongPress
+        moved = false
+        dragged = id
+        pointer = at
+        grab = at - Offset(info.offset.x.toFloat(), info.offset.y.toFloat())
+        // Ai bordi la griglia scorre da sola finché il dito resta lì.
+        scrolling = scope.launch {
+          while (isActive && dragged != null) {
+            val height = grid.layoutInfo.viewportSize.height
+            val step = when {
+              pointer.y < edge -> -edge / 4
+              pointer.y > height - edge -> edge / 4
+              else -> 0f
+            }
+            if (step != 0f) grid.scrollBy(step)
+            withFrameNanos { }
+          }
+        }
+      },
+      onDrag = { change, amount ->
+        val id = dragged ?: return@detectDragGesturesAfterLongPress
+        change.consume()
+        if (amount != Offset.Zero) moved = true
+        pointer += amount
+        val over = itemAt(pointer)?.key as? String
+        if (over != null && over != id && drag.hover(over)) order = drag.order
+      },
+      onDragEnd = {
+        scrolling?.cancel()
+        val id = dragged
+        dragged = null
+        val result = drag.finish()
+        when {
+          id == null -> Unit
+          !moved -> {
+            drag.cancel(ids)
+            order = ids
+            latestStart(id)
+          }
+          result != null -> latestMove(result.first, result.second)
+          else -> order = ids
+        }
+      },
+      onDragCancel = {
+        scrolling?.cancel()
+        dragged = null
+        drag.cancel(ids)
+        order = ids
+      },
+    )
+  }
+
+  // Il foglio mette il fuoco su un vicino: la griglia lo prende, così Esc chiude e Inizio, Fine, Pagina su e giù
+  // scorrono prima del primo Tab, come faceva l'elenco.
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(focus) { focus.requestFocus() }
+  val keys = Modifier.onKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || ids.isEmpty()) return@onKeyEvent false
+    val height = grid.layoutInfo.viewportSize.height.toFloat()
+    when (event.key) {
+      Key.MoveHome -> scope.launch { grid.scrollToItem(0) }
+      Key.MoveEnd -> scope.launch { grid.scrollToItem(ids.lastIndex) }
+      Key.PageUp -> scope.launch { grid.scrollBy(-height) }
+      Key.PageDown -> scope.launch { grid.scrollBy(height) }
+      else -> return@onKeyEvent false
+    }
+    true
+  }.focusRequester(focus).focusable()
+  LazyVerticalGrid(
+    columns = GridCells.Adaptive(FluidMetrics.TouchTarget * 2),
+    state = grid,
+    modifier = Modifier.fillMaxWidth().then(keys).then(gestures),
+    horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+    verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+  ) {
+    items(order, key = { it }) { id ->
+      val page = byId[id] ?: return@items
+      val position = order.indexOf(id)
+      val lifted = id == dragged
+      val placement = if (reduced || lifted) null else FluidMotion.standard<IntOffset>()
+      PageTile(
+        page = page,
+        number = position + 1,
+        count = order.size,
+        current = position == current && dragged == null,
+        selected = if (selecting) id in chosen else null,
+        thumbnails = thumbnails,
+        modifier = Modifier
+          .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placement)
+          // La posizione si legge nel disegno, non nella composizione: segue il dito senza ricomporre la griglia.
+          .then(if (!lifted) Modifier else Modifier.zIndex(1f).graphicsLayer {
+            val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
+            if (info != null) {
+              translationX = pointer.x - grab.x - info.offset.x
+              translationY = pointer.y - grab.y - info.offset.y
+            }
+            shadowElevation = edge / 4
+          }),
+        onOpen = { onOpen(ids.indexOf(id)) },
+        onToggle = { onToggle(id) },
+        onSelect = { onStartSelection(id) },
+        onEarlier = if (canReorder && position > 0) ({ onMove(id, position - 1) }) else null,
+        onLater = if (canReorder && position < order.lastIndex) ({ onMove(id, position + 1) }) else null,
+      )
+    }
+  }
+}
+
+@Composable
+private fun PageTile(
+  page: NotePage,
+  number: Int,
+  count: Int,
+  current: Boolean,
+  selected: Boolean?,
+  thumbnails: PageThumbnails,
+  modifier: Modifier,
+  onOpen: () -> Unit,
+  onToggle: () -> Unit,
+  onSelect: () -> Unit,
+  onEarlier: (() -> Unit)?,
+  onLater: (() -> Unit)?,
+) {
+  val shape = ContinuousCornerShape(FluidRadius.Card)
+  val label = stringResource(R.string.qn_page, number, count)
+  val open = stringResource(R.string.qpage_go)
+  val earlier = stringResource(R.string.qpage_move_earlier)
+  val later = stringResource(R.string.qpage_move_later)
+  val select = stringResource(R.string.qpage_select)
+  val here = stringResource(R.string.qpage_current)
+  val edge = with(LocalDensity.current) { FluidColumnsDefaults.MinCard.roundToPx() }.coerceAtMost(MAX_EDGE)
+  val bitmap by produceState(thumbnails.cached(page), page) {
+    // Esce dallo schermo: la composizione se ne va e il disegno si annulla con lei.
+    value = try {
+      thumbnails.load(page, edge)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+  }
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .heightIn(min = FluidMetrics.TouchTarget)
+      .clearAndSetSemantics {
+        contentDescription = label
+        if (current) stateDescription = here
+        if (selected == null) {
+          role = Role.Button
+          onClick(open) { onOpen(); true }
+          onLongClick(select) { onSelect(); true }
+          customActions = buildList {
+            onEarlier?.let { add(CustomAccessibilityAction(earlier) { it(); true }) }
+            onLater?.let { add(CustomAccessibilityAction(later) { it(); true }) }
+            add(CustomAccessibilityAction(open) { onOpen(); true })
+          }
+        } else {
+          role = Role.Checkbox
+          toggleableState = ToggleableState(selected)
+          this.selected = selected
+          onClick { onToggle(); true }
+        }
+      },
+    verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    val outline = when {
+      selected == true || current -> MaterialTheme.colorScheme.primary
+      else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    Box(
+      Modifier
+        .fillMaxWidth()
+        .aspectRatio((page.width / page.height).coerceIn(MIN_RATIO, MAX_RATIO))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+        .border(if (selected == true || current) FluidMetrics.GlassSpacing / 4 else FluidMetrics.GlassSpacing / 8,
+          outline, shape)
+        .fluidClip(shape),
+    ) {
+      bitmap?.let { ready ->
+        Image(ready.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+      }
+      if (selected != null) {
+        FluidSelectionMark(selected = selected, onPhoto = true, contentDescription = null,
+          modifier = Modifier.align(Alignment.TopEnd).padding(FluidMetrics.GlassSpacing))
+      }
+    }
+    Text(
+      text = number.toString(),
+      style = MaterialTheme.typography.labelLarge,
+      color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+private const val MAX_EDGE = 256
+private const val MIN_RATIO = 0.25f
+private const val MAX_RATIO = 4f

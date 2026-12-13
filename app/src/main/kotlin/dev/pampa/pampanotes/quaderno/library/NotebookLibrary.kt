@@ -684,6 +684,10 @@ private fun LibraryBrowser(
       storage.update { it.put(id, folder).visit(id) }
     },
     selectedFolders = chosen.mapTo(mutableSetOf()) { it.folderId },
+    onSpacing = { spacing ->
+      sheet = null
+      storage.update { it.withSpacing(current, spacing) }
+    },
     onMoveNotes = { destination ->
       if (sheet == LibrarySheet.MoveNotes) {
         sheet = null

@@ -87,22 +87,29 @@ class PageTransferPanelTest {
   private fun button(id: Int, vararg args: Any) = rule.onNodeWithText(app.getString(id, *args))
   private fun SemanticsNodeInteraction.enter() = requestFocus().performKeyInput { pressKey(Key.Enter) }
 
-  @Test fun duplicateDelegatesTheCurrentPageOnceAndClosesTheList() {
-    val session = NotebookSession(note) { _, _ -> error("The UI must not duplicate by itself") }
+  private val media by lazy {
+    dev.pampa.pampanotes.quaderno.media.NotebookMedia(app,
+      dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(java.io.File(app.filesDir, "transfer-media")))
+  }
+
+  /** N2a · La griglia al posto dell'elenco: da tastiera, al 200% e in RTL, si arriva a scegliere e duplicare. */
+  @Test fun theGridOffersAddAndSelectionCommandsFromTheKeyboard() {
+    val session = NotebookSession(note) { next, _ -> next.copy(revision = next.revision + 1) }
     session.showPage(1)
     var visible by mutableStateOf(true)
-    val duplicates = mutableListOf<String>()
     show {
-      PageList(session.state.value, session, visible,
-        onDuplicate = { duplicates.add(session.state.value.page.id) }) { visible = false }
+      val state by session.state.collectAsState()
+      PageList(state, session, visible, media) { visible = false }
     }
-    listOf(R.string.qn_add_page, R.string.qn_page_duplicate, R.string.qn_page_before,
-      R.string.qn_page_after, R.string.qn_page_remove).forEach { action(it).assertIsDisplayed() }
-    action(R.string.qn_page_duplicate).enter()
+    listOf(R.string.qn_add_page, R.string.qpage_select).forEach { action(it).assertIsDisplayed() }
+    action(R.string.qpage_select).enter()
     rule.waitForIdle()
-    assertEquals(listOf(source.id), duplicates)
-    assertFalse(visible)
-    assertEquals(note, session.state.value.document)
+    listOf(R.string.qpage_duplicate, R.string.qpage_move, R.string.qpage_delete, R.string.qpage_done)
+      .forEach { action(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
+    action(R.string.qpage_duplicate).enter()
+    rule.waitUntil(5_000) { session.state.value.document.pages.size == 4 }
+    assertEquals(source.id, session.state.value.page.id)
+    assertTrue(visible)
   }
 
   @Test fun optionalCommandsStayHiddenWhenNoHandlerIsAvailable() {
@@ -112,7 +119,7 @@ class PageTransferPanelTest {
       SelectionDock(note, source, selection, null, { _, _ -> null }, false,
         onChange = { _, _ -> fail() }, onFailure = { fail() }, dismiss = {},
         modifier = Modifier.align(Alignment.BottomCenter))
-      PageList(session.state.value, session, visible) { visible = false }
+      PageList(session.state.value, session, visible, media) { visible = false }
     }
     action(R.string.qn_page_duplicate).assertDoesNotExist()
     rule.onRoot().performKeyInput { pressKey(Key.Escape) }

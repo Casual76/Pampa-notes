@@ -1,0 +1,38 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="it">
+  <!-- N2a · Griglia delle pagine -->
+  <string name="qpage_select">Seleziona pagine</string>
+  <string name="qpage_done">Fine</string>
+  <string name="qpage_duplicate">Duplica</string>
+  <string name="qpage_move">Sposta in…</string>
+  <string name="qpage_move_title">Dove spostarle?</string>
+  <string name="qpage_before">Prima della pagina %1$d</string>
+  <string name="qpage_at_end">In fondo</string>
+  <string name="qpage_delete">Elimina</string>
+  <string name="qpage_move_earlier">Sposta prima</string>
+  <string name="qpage_move_later">Sposta dopo</string>
+  <string name="qpage_go">Vai alla pagina</string>
+  <string name="qpage_current">pagina aperta</string>
+  <plurals name="qpage_selected">
+    <item quantity="one">%1$d pagina scelta</item>
+    <item quantity="many">%1$d pagine scelte</item>
+    <item quantity="other">%1$d pagine scelte</item>
+  </plurals>
+  <plurals name="qpage_delete_title">
+    <item quantity="one">Eliminare %1$d pagina?</item>
+    <item quantity="many">Eliminare %1$d pagine?</item>
+    <item quantity="other">Eliminare %1$d pagine?</item>
+  </plurals>
+  <!-- N2a · Formato della pagina nuova -->
+  <string name="qpage_format">Formato della pagina</string>
+  <string name="qpage_same">Come questa pagina</string>
+  <string name="qpage_a4_portrait">A4 verticale</string>
+  <string name="qpage_a4_landscape">A4 orizzontale</string>
+  <string name="qpage_letter_portrait">Letter verticale</string>
+  <string name="qpage_letter_landscape">Letter orizzontale</string>
+  <!-- N2a · Passo delle righe -->
+  <string name="qpage_spacing">Passo delle righe</string>
+  <string name="qpage_spacing_75">Stretto</string>
+  <string name="qpage_spacing_100">Normale</string>
+  <string name="qpage_spacing_125">Largo</string>
+  <string name="qpage_spacing_150">Molto largo</string>
+</resources>
