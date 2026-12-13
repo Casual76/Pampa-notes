@@ -14,17 +14,31 @@ internal class PageTransfer(val document: NotebookDocument, val index: Int)
 internal fun EditingState.prepareDuplicate(expected: NotePage): PageTransfer? {
   if (!document.paginated || page !== expected || document.pages.size >= NotebookDocument.MAX_PAGES ||
     !document.hasRoomFor(expected.strokes)) return null
-  val photos = expected.images.associate { it.id to newId() }
-  val duplicate = expected.copy(
-    id = newId(),
-    text = expected.text.copy(anchors = emptyList(),
-      figures = expected.text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
-    strokes = expected.strokes.map { it.copy(id = newId(), audio = null) },
-    images = expected.images.map { it.copy(id = photos.getValue(it.id)) },
-  )
   val pages = document.pages.toMutableList()
-  pages.add(index + 1, duplicate)
+  pages.add(index + 1, expected.duplicated())
   return document.copy(pages = pages).checkedTransfer(index + 1)
+}
+
+/** N2a · Più pagine dalla griglia: ogni copia subito dopo il suo originale. Si apre la prima copia (D64). */
+internal fun EditingState.prepareDuplicates(ids: List<String>): PageTransfer? {
+  val chosen = ids.toSet()
+  val originals = document.pages.filter { it.id in chosen }
+  if (!document.paginated || originals.isEmpty() || originals.size != chosen.size ||
+    document.pages.size + originals.size > NotebookDocument.MAX_PAGES ||
+    !document.hasRoomFor(originals.flatMap { it.strokes })) return null
+  val pages = document.pages.flatMap { if (it.id in chosen) listOf(it, it.duplicated()) else listOf(it) }
+  return document.copy(pages = pages).checkedTransfer(pages.indexOfFirst { it.id == originals.first().id } + 1)
+}
+
+private fun NotePage.duplicated(): NotePage {
+  val photos = images.associate { it.id to newId() }
+  return copy(
+    id = newId(),
+    text = text.copy(anchors = emptyList(),
+      figures = text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) }),
+    strokes = strokes.map { it.copy(id = newId(), audio = null) },
+    images = images.map { it.copy(id = photos.getValue(it.id)) },
+  )
 }
 
 internal fun EditingState.prepareSelection(

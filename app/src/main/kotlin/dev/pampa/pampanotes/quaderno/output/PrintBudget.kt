@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.aria.intersects
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.TapeCost
@@ -78,8 +79,10 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
       val area = SheetArea(0.0, slice.top.toDouble(), page.width.toDouble(), slice.bottom.toDouble())
       val background = page.pdf != null || page.images.any { it.intersects(area) }
       val grid = if (!background && page.paper != Paper.PLAIN) {
-        val rows = (36f * height / page.width).toLong() + 3
-        val marks = if (page.paper == Paper.DOTS) rows * 39 else rows + 39
+        val pitch = page.rulingPitch
+        val rows = (height / pitch).toLong() + 3
+        val columns = (page.width / pitch).toLong() + 3
+        val marks = if (page.paper == Paper.DOTS) rows * columns else rows + columns
         marks * 80L
       } else 0L
       val ideal = minOf(2f, PRINT_EDGE / maxOf(page.width, height))

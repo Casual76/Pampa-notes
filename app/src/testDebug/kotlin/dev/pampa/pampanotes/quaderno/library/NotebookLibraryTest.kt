@@ -68,6 +68,7 @@ import java.time.ZoneId
 import java.util.TimeZone
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
@@ -435,6 +436,24 @@ class NotebookLibraryTest {
     rule.runOnIdle { catalog = catalog.copy(notes = catalog.notes.filterNot { it.id == "b" }) }
     clear.assertExists().performClick()
     rule.onNodeWithText("Spettri").assertIsOff()
+  }
+
+  /** D65 · «Carta per le nuove note» resta aperto: carta e passo delle righe si scelgono insieme, lo chiude l'utente. */
+  @Test fun thePaperSheetStaysOpenSoPaperAndSpacingAreChosenTogether() {
+    show()
+    more(R.string.qlibrary_paper)
+    rule.onNode(hasText(context.getString(R.string.qlibrary_ruled)) and hasClickAction()).performClick()
+    rule.waitUntil(5_000) { runBlocking { context.libraryPreferences.data.first() }.paper("lab") == Paper.RULED }
+    rule.onNode(hasText(context.getString(R.string.qpage_spacing_125)) and hasClickAction()).performClick()
+    rule.waitUntil(5_000) { runBlocking { context.libraryPreferences.data.first() }.spacing("lab") == 125 }
+    // Ancora aperto: si può cambiare idea sulla carta senza riaprirlo.
+    rule.onNode(hasText(context.getString(R.string.qlibrary_grid)) and hasClickAction()).performClick()
+    rule.waitUntil(5_000) { runBlocking { context.libraryPreferences.data.first() }.paper("lab") == Paper.GRID }
+    val wide = hasText(context.getString(R.string.qpage_spacing_150)) and hasClickAction()
+    rule.onNode(wide).assertExists()
+    // Lo chiude chi sceglie.
+    rule.onNode(hasText(context.getString(R.string.qpage_done)) and hasClickAction()).performClick()
+    rule.waitUntil(5_000) { rule.onAllNodes(wide).fetchSemanticsNodes().isEmpty() }
   }
 
   @Test fun pagedCreationIsSeparateAndUsesTheCurrentFolderPaper() {

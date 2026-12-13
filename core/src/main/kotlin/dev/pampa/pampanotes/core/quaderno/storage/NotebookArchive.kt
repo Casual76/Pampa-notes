@@ -74,6 +74,8 @@ object NotebookArchive {
     val ink: List<String>,
     val images: List<PageImage>,
     val pdf: PdfBackground?,
+    /** N2a · Gli attributi della pagina (PN v2): non scritti quando non ci sono, conservati anche se sconosciuti. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val attributes: Map<String, String> = emptyMap(),
   )
 
   internal data class Block(val digest: String, val size: Int, val strokes: List<PenStroke>)
@@ -166,7 +168,7 @@ object NotebookArchive {
             payloads[block.digest] = block.size.toLong() to { InkBlocks.encode(group).inputStream() }
             block.digest
           }
-          PageRecord(page.id, page.width, page.height, page.paper, page.text, ink, page.images, page.pdf)
+          PageRecord(page.id, page.width, page.height, page.paper, page.text, ink, page.images, page.pdf, page.attributes)
         }
         // Keep private voice history out of the sheet payload read by search and Aria.
         val voice = if (profile == Profile.PRIVATE && !replica && note.recordings.isNotEmpty()) {
@@ -302,7 +304,7 @@ object NotebookArchive {
           known.strokes
         }
       }
-      NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf)
+      NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf, page.attributes)
     }
     val note = NotebookDocument(index.info, index.revision, pages, body.paginated, body.recordings,
       body.originals, missingMedia = body.missingMedia)
@@ -412,7 +414,7 @@ object NotebookArchive {
       checkCancelled()
       InkBlocks.decode(data, budget.ink).map { if (it.audio == null) it else it.copy(audio = null) }
     }
-    return NotePage(id, width, height, paper, text.copy(anchors = emptyList()), strokes, images, pdf)
+    return NotePage(id, width, height, paper, text.copy(anchors = emptyList()), strokes, images, pdf, attributes)
   }
 
   /** Read just the current sheet content. The voice graph and originals have no fields in this decoder. */
@@ -584,7 +586,7 @@ object NotebookArchive {
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val pages = body.pages.map { page ->
       val strokes = page.ink.flatMap { digest -> InkBlocks.decode(bytes(digest, InkBlocks.MAX_BYTES), budget.ink) }
-      NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf)
+      NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf, page.attributes)
     }
     require(record.activePart == body.draft?.partId)
     val document = NotebookDocument(record.info, record.revision, pages, body.paginated, voices,

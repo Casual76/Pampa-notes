@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo.Companion.ROOT
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.Normalizer
@@ -29,6 +30,8 @@ data class LibraryPreferences(
   val folders: Map<String, LibraryFolder> = emptyMap(),
   val lastPath: List<String> = listOf(ROOT),
   val papers: Map<String, Paper> = emptyMap(),
+  /** N2a · Il passo delle righe ricordato per cartella, come la carta. Quello di serie non si scrive. */
+  val spacings: Map<String, Int> = emptyMap(),
 ) {
   val currentId: String get() = lastPath.lastOrNull() ?: ROOT
 
@@ -37,6 +40,13 @@ data class LibraryPreferences(
   fun withPaper(id: String, paper: Paper): LibraryPreferences {
     require(NotebookDocument.validId(id))
     return copy(papers = if (paper == Paper.PLAIN) papers - id else papers + (id to paper))
+  }
+
+  fun spacing(id: String): Int = spacings[id]?.takeIf { it in PaperSpacing.STEPS } ?: PaperSpacing.DEFAULT
+
+  fun withSpacing(id: String, spacing: Int): LibraryPreferences {
+    require(NotebookDocument.validId(id) && spacing in PaperSpacing.STEPS)
+    return copy(spacings = if (spacing == PaperSpacing.DEFAULT) spacings - id else spacings + (id to spacing))
   }
 
   fun pathTo(id: String): List<String> {
@@ -169,7 +179,8 @@ data class LibraryPreferences(
   fun withoutTrash(): LibraryPreferences {
     if (folders.values.none { it.trashedAt != null }) return this
     val kept = folders.filterKeys { !inTrash(it) }
-    return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept })
+    return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept },
+      spacings = spacings.filterKeys { it == ROOT || it in kept })
   }
 
   /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (cartella e momento della sua eliminazione),
@@ -183,7 +194,8 @@ data class LibraryPreferences(
       if (expired(id, folders.getValue(id).trashedAt!!) && scope.none { it in referenced }) removed += scope
     }
     if (removed.isEmpty()) return this
-    return copy(folders = folders - removed, papers = papers - removed, lastPath = lastPath.filterNot { it in removed })
+    return copy(folders = folders - removed, papers = papers - removed, spacings = spacings - removed,
+      lastPath = lastPath.filterNot { it in removed })
   }
 
   fun visibleNotes(notes: List<NoteInfo>, query: String): List<NoteInfo> {

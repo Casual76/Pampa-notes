@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.quaderno.media.setCrop
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -120,7 +121,8 @@ internal class PaperRenderer {
 
   private fun ruling(canvas: Canvas, page: NotePage, dark: Boolean) {
     if (page.paper == Paper.PLAIN) return
-    val pitch = page.width / RULES_ACROSS
+    // N2a · Dal lato corto (o larghezza per pagine orizzontali pre-N2a), col passo scelto.
+    val pitch = page.rulingPitch
     paint.color = if (dark) Color.WHITE else Color.BLACK
     paint.alpha = if (page.paper == Paper.DOTS) 56 else 28
     paint.strokeWidth = pitch / 38f

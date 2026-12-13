@@ -3,7 +3,7 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungArea.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 
-enum class SamsungArea { TITLE, PAPER, SIZE, TEXT, INK, IMAGES, PDF, AUDIO, UNRESOLVED }
+enum class SamsungArea { TITLE, PAPER, SIZE, TEXT, INK, IMAGES, PDF, AUDIO, PAGES, UNRESOLVED }
 
 data class SamsungChanges(
   val source: Set<SamsungArea>,
@@ -13,8 +13,10 @@ data class SamsungChanges(
   val merged: NotebookDocument?,
 )
 
-/** The caller establishes the correspondence of sheets from the two Samsung indices
- * and the local page IDs. The candidate is a new, unsaved copy. */
+/** The caller establishes the correspondence of sheets from the two Samsung indices: [base] and [incoming] have the
+ * same Samsung pages in the same order. Local pages pair with the base by ID, never by position (N2a review): a page
+ * reordered, duplicated or deleted here never receives the content of another. The candidate is a new, unsaved copy
+ * in the local order; pages born here keep their content under a fresh ID. */
 internal fun samsungChanges(
   base: NotebookDocument,
   local: NotebookDocument,
@@ -27,7 +29,7 @@ internal fun samsungChanges(
   fun result(copy: NotebookDocument? = null) =
     SamsungChanges(changes.source, changes.local, changes.conflicts, changedPages, copy)
 
-  if (base.pages.size != local.pages.size || base.pages.size != incoming.pages.size) {
+  if (base.pages.size != incoming.pages.size) {
     changes.conflicts.add(UNRESOLVED)
     return result()
   }
@@ -59,14 +61,40 @@ internal fun samsungChanges(
         sameItems(first.parts, second.parts, checkCancelled) { x, y -> x.copy(id = y.id) == y }
     }
   }
+  val positions = base.pages.withIndex().associate { it.value.id to it.index }
+  if (local.pages.map { it.id } != base.pages.map { it.id }) {
+    changes.local.add(PAGES)
+    // The single continuous sheet has no page operations: the caller binds its ID.
+    if (!base.paginated) changes.conflicts.add(UNRESOLVED)
+  }
+  val kept = local.pages.mapNotNullTo(hashSetOf()) { positions[it.id] }
+  for (index in base.pages.indices) {
+    if (index in kept) continue
+    checkCancelled()
+    // Deleted here: it stays deleted only if the new file left it as it was.
+    val old = base.pages[index]
+    val sheet = Comparison()
+    sheet.page(old, old, incoming.pages[index], base.paginated, checkCancelled)
+    if (sheet.source.isNotEmpty() || sheet.conflicts.isNotEmpty()) {
+      changes.source.addAll(sheet.source)
+      changes.conflicts.add(PAGES)
+      changedPages.add(index)
+    }
+  }
   val sharedRemoval = mutableSetOf<SamsungArea>()
   val differentDestinations = mutableSetOf<SamsungArea>()
-  val pages = List(base.pages.size) { index ->
+  val pages = local.pages.map { mine ->
     checkCancelled()
-    val mine = local.pages[index]
     // Even a coincidentally reused part ID cannot establish that the audio is the same.
     if (AUDIO in changes.source && (mine.text.anchors.isNotEmpty() || mine.strokes.any { it.audio != null })) {
       changes.conflicts.add(AUDIO)
+    }
+    val index = positions[mine.id]
+    if (index == null) {
+      // Added or duplicated here. Objects moved into it count as a local destination, as on any other sheet.
+      if (mine.strokes.isNotEmpty()) differentDestinations += INK
+      if (mine.images.isNotEmpty()) differentDestinations += IMAGES
+      return@map mine.copy(id = newId())
     }
     val sheet = Comparison()
     val page = sheet.page(base.pages[index], mine, incoming.pages[index], base.paginated, checkCancelled)
@@ -195,6 +223,8 @@ private class Comparison {
     return incoming.copy(
       width = size.first, height = size.second,
       paper = paper, pdf = pdf, text = text, strokes = ink, images = images,
+      // N2a · Samsung non scrive attributi di pagina: restano quelli scelti qui (il passo delle righe).
+      attributes = mine.attributes,
     )
   }
 }

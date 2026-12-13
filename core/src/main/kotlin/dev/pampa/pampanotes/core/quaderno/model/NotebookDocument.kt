@@ -194,6 +194,11 @@ data class NotePage(
   val strokes: List<PenStroke> = emptyList(),
   val images: List<PageImage> = emptyList(),
   val pdf: PdfBackground? = null,
+  /**
+   * PN v2 · Attributi di pagina nella forma degli attributi dell'inchiostro: chiave e valore testuali, nell'ordine in
+   * cui sono arrivati. Quelli che questa versione non conosce restano com'erano. Vuoti non si scrivono.
+   */
+  val attributes: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -314,6 +319,9 @@ data class NotebookDocument(
     pages.forEach { page ->
       identity(page.id)
       require(page.width in 1f..100_000f && page.height in 1f..10_000_000f)
+      require(page.attributes.size <= MAX_PAGE_ATTRIBUTES && page.attributes.all { (key, value) ->
+        key.length in 1..128 && value.length <= 1024
+      })
       page.pdf?.let { require(it.index >= 0 && it.asset.mime == "application/pdf") }
       page.images.forEach { image ->
         identity(image.id)
@@ -359,6 +367,7 @@ data class NotebookDocument(
 
   companion object {
     const val MAX_PAGES = 10_000
+    const val MAX_PAGE_ATTRIBUTES = 32
     const val MAX_STROKES = 500_000
     const val MAX_POINTS = 8_000_000
     internal val editablePoints get() = minOf(MAX_POINTS.toLong(), Runtime.getRuntime().maxMemory() / 128).toInt()

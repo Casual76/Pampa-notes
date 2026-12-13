@@ -287,4 +287,48 @@ class SamsungChangesTest {
     samsungChanges(original, deleted, moved.export()).reject(IMAGES)
     samsungChanges(original, moved, deleted.export()).reject(IMAGES)
   }
+
+  // Recensione N2a · Le pagine si accoppiano per identità, non per posizione: riordinare, duplicare o eliminare qui
+  // non deve mai dare a una pagina il contenuto di un'altra.
+  private val second = NotePage("other", text = PageText("Seconda pagina"))
+  private val book = base.copy(paginated = true, pages = listOf(page, second))
+
+  @Test fun aLocalReorderKeepsEachPageWithItsOwnContent() {
+    val mine = book.copy(pages = listOf(second, page.copy(strokes = listOf(stroke))))
+    val updated = book.copy(pages = listOf(page.copy(text = PageText("Prima, corretta")), second)).export()
+    val changes = samsungChanges(book, mine, updated)
+    val merged = changes.copyOrFail()
+    assertEquals(listOf("new_other", "new_sheet"), merged.pages.map { it.id })
+    assertEquals(PageText("Seconda pagina"), merged.pages[0].text)
+    assertEquals(PageText("Prima, corretta"), merged.pages[1].text)
+    assertEquals(listOf(stroke), merged.pages[1].strokes)
+    assertTrue(merged.pages[0].strokes.isEmpty())
+    assertEquals(setOf(INK, PAGES), changes.local)
+    // Le pagine cambiate si contano nel file Samsung, dove l'utente le ha cambiate.
+    assertEquals(setOf(0), changes.changedPages)
+  }
+
+  @Test fun aLocalDuplicateStaysALocalPageWithItsOwnIdentity() {
+    val mine = book.copy(pages = listOf(page, page.copy(id = "copy"), second))
+    val updated = book.copy(pages = listOf(page, second.copy(text = PageText("Seconda, corretta")))).export()
+    val merged = samsungChanges(book, mine, updated).copyOrFail()
+    assertEquals(3, merged.pages.size)
+    assertEquals("new_sheet", merged.pages[0].id)
+    assertEquals(PageText("Prima"), merged.pages[1].text)
+    assertFalse(merged.pages[1].id in setOf("sheet", "new_sheet", "other", "new_other"))
+    assertEquals("new_other", merged.pages[2].id)
+    assertEquals(PageText("Seconda, corretta"), merged.pages[2].text)
+  }
+
+  @Test fun aLocallyDeletedPageStaysDeletedUnlessTheFileChangedIt() {
+    val mine = book.copy(pages = listOf(page))
+    val retitled = book.copy(info = book.info.copy(title = "Nuovo titolo")).export()
+    val kept = samsungChanges(book, mine, retitled).copyOrFail()
+    assertEquals(listOf("new_sheet"), kept.pages.map { it.id })
+    assertEquals("Nuovo titolo", kept.info.title)
+    val edited = book.copy(pages = listOf(page, second.copy(text = PageText("Seconda, corretta")))).export()
+    val refused = samsungChanges(book, mine, edited)
+    refused.reject(PAGES)
+    assertEquals(setOf(1), refused.changedPages)
+  }
 }

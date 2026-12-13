@@ -171,6 +171,7 @@ private class Reconciliation(private val preferFirst: Boolean?) {
     return a.copy(
       height = maxOf(a.height, b.height),
       paper = choose("$path/paper", base.paper, a.paper, b.paper),
+      attributes = choose("$path/attributes", base.attributes, a.attributes, b.attributes),
       text = text ?: choose("$path/text", base.text, a.text, b.text),
       strokes = items("$path/strokes", base.strokes, a.strokes, b.strokes, PenStroke::id, ::stroke),
       images = items("$path/images", base.images, a.images, b.images, PageImage::id),

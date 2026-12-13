@@ -499,15 +499,37 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  fun create(folder: String, paper: Paper) = newNote(folder, paper, paginated = false)
+  fun create(folder: String, paper: Paper) = newNote(folder, paper, paginated = false, size = null)
 
-  fun createPaged(folder: String, paper: Paper) = newNote(folder, paper, paginated = true)
+  /** N2a · Una nota a pagine nasce del formato scelto; A4 verticale è la pagina di sempre. */
+  fun createPaged(folder: String, paper: Paper, size: PageSize = pageSize(PageFormat.A4, PageOrientation.PORTRAIT)) =
+    newNote(folder, paper, paginated = true, size = size)
 
-  private fun newNote(folder: String, paper: Paper, paginated: Boolean) = operation(R.string.qn_write_failed) {
-    context.notebookFolders().requireFolder(folder)
-    val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(NotePage(paper = paper)), paginated = paginated)
-    activate(withContext(Dispatchers.IO) { store.save(note) })
+  /** «Nuova nota a pagine» dalla biblioteca: prima si sceglie il formato (N2a). */
+  var pagedRequest by mutableStateOf<Pair<String, Paper>?>(null)
+    private set
+
+  fun requestPaged(folder: String, paper: Paper) {
+    pagedRequest = folder to paper
   }
+
+  fun choosePagedFormat(size: PageSize?) {
+    val (folder, paper) = pagedRequest ?: return
+    pagedRequest = null
+    if (size != null) createPaged(folder, paper, size)
+  }
+
+  private fun newNote(folder: String, paper: Paper, paginated: Boolean, size: PageSize?) =
+    operation(R.string.qn_write_failed) {
+      val folders = context.notebookFolders()
+      folders.requireFolder(folder)
+      // N2a · Il passo delle righe ricordato per la cartella, come la carta.
+      // Un formato orizzontale misura le righe dal lato corto, come la sua verticale.
+      val first = (if (size == null) NotePage(paper = paper) else NotePage(width = size.width, height = size.height,
+        paper = paper).withShortSideRuling()).withPaperSpacing(folders.spacing(folder))
+      val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = paginated)
+      activate(withContext(Dispatchers.IO) { store.save(note) })
+    }
 
   suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
     val task = currentCoroutineContext()
@@ -861,6 +883,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     active.edit(current.page.copy(paper = paper))
     viewModelScope.launch {
       if (!rememberNotebookPaper(context, current.document.info.folderId, paper)) {
+        message = context.getString(R.string.qn_write_failed)
+      }
+    }
+  }
+
+  /** N2a · Il passo delle righe della pagina aperta, ricordato per la cartella come la carta. */
+  fun spacing(spacing: Int) {
+    val active = session ?: return
+    val current = active.state.value
+    active.edit(current.page.withPaperSpacing(spacing))
+    viewModelScope.launch {
+      try {
+        context.libraryPreferences.updateData { it.withSpacing(current.document.info.folderId, spacing) }
+      } catch (_: java.io.IOException) {
         message = context.getString(R.string.qn_write_failed)
       }
     }

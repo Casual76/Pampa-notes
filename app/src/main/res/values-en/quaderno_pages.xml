@@ -1,0 +1,33 @@
+<resources>
+  <string name="qpage_select">Select pages</string>
+  <string name="qpage_done">Done</string>
+  <string name="qpage_duplicate">Duplicate</string>
+  <string name="qpage_move">Move to…</string>
+  <string name="qpage_move_title">Where to?</string>
+  <string name="qpage_before">Before page %1$d</string>
+  <string name="qpage_at_end">At the end</string>
+  <string name="qpage_delete">Delete</string>
+  <string name="qpage_move_earlier">Move earlier</string>
+  <string name="qpage_move_later">Move later</string>
+  <string name="qpage_go">Go to page</string>
+  <string name="qpage_current">open page</string>
+  <plurals name="qpage_selected">
+    <item quantity="one">%1$d page selected</item>
+    <item quantity="other">%1$d pages selected</item>
+  </plurals>
+  <plurals name="qpage_delete_title">
+    <item quantity="one">Delete %1$d page?</item>
+    <item quantity="other">Delete %1$d pages?</item>
+  </plurals>
+  <string name="qpage_format">Page format</string>
+  <string name="qpage_same">Like this page</string>
+  <string name="qpage_a4_portrait">A4 portrait</string>
+  <string name="qpage_a4_landscape">A4 landscape</string>
+  <string name="qpage_letter_portrait">Letter portrait</string>
+  <string name="qpage_letter_landscape">Letter landscape</string>
+  <string name="qpage_spacing">Line spacing</string>
+  <string name="qpage_spacing_75">Narrow</string>
+  <string name="qpage_spacing_100">Normal</string>
+  <string name="qpage_spacing_125">Wide</string>
+  <string name="qpage_spacing_150">Extra wide</string>
+</resources>

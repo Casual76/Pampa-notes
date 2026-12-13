@@ -27,6 +27,8 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.ui.common.FolderIcon
 import dev.pampa.pampanotes.ui.common.label
 
@@ -74,6 +76,8 @@ internal fun LibraryFolderSheet(
   onFolder: (LibraryFolder) -> Unit,
   selectedFolders: Set<String>,
   onMoveNotes: (String) -> Unit,
+  /** N2a · Il passo delle righe per le note nuove della cartella. */
+  onSpacing: (Int) -> Unit = {},
 ) {
   FluidGlassModalPortal(
     item = sheet,
@@ -161,29 +165,57 @@ internal fun LibraryFolderSheet(
         }
       }
       LibrarySheet.Paper -> {
-        FluidSheetScaffold(title = title) {
-          FluidListGroup {
-            Paper.entries.forEachIndexed { index, paper ->
-              if (index > 0) FluidListDivider()
-              val chosen = library.paper(current) == paper
-              val label = when (paper) {
-                Paper.PLAIN -> R.string.qlibrary_plain
-                Paper.RULED -> R.string.qlibrary_ruled
-                Paper.GRID -> R.string.qlibrary_grid
-                Paper.DOTS -> R.string.qlibrary_dots
+        // D65 · Resta aperto dopo ogni scelta: carta e passo delle righe insieme, poi «Fine».
+        FluidSheetScaffold(
+          title = title,
+          actions = {
+            FluidButton(text = stringResource(R.string.qpage_done), fillWidth = true, onClick = onDismiss)
+          },
+        ) {
+          PaperChoices(library, current, sheet == mode, onPaper)
+          if (library.paper(current) != Paper.PLAIN) {
+            FluidSectionHeader(stringResource(R.string.qpage_spacing))
+            FluidListGroup {
+              PaperSpacing.STEPS.forEachIndexed { index, step ->
+                if (index > 0) FluidListDivider()
+                val chosen = library.spacing(current) == step
+                FluidListRow(
+                  title = stringResource(spacingLabel(step)),
+                  subtitle = "",
+                  selected = chosen,
+                  disclosure = false,
+                  badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+                  onClick = { if (sheet == mode) onSpacing(step) },
+                )
               }
-              FluidListRow(
-                title = stringResource(label),
-                subtitle = "",
-                selected = chosen,
-                disclosure = false,
-                badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
-                onClick = { if (sheet == mode) onPaper(paper) },
-              )
             }
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun PaperChoices(library: LibraryPreferences, current: String, active: Boolean, onPaper: (Paper) -> Unit) {
+  FluidListGroup {
+    Paper.entries.forEachIndexed { index, paper ->
+      if (index > 0) FluidListDivider()
+      val chosen = library.paper(current) == paper
+      val label = when (paper) {
+        Paper.PLAIN -> R.string.qlibrary_plain
+        Paper.RULED -> R.string.qlibrary_ruled
+        Paper.GRID -> R.string.qlibrary_grid
+        Paper.DOTS -> R.string.qlibrary_dots
+      }
+      FluidListRow(
+        title = stringResource(label),
+        subtitle = "",
+        selected = chosen,
+        disclosure = false,
+        badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+        onClick = { if (active) onPaper(paper) },
+      )
     }
   }
 }

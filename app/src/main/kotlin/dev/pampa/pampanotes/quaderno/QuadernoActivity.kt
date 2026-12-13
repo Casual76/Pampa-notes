@@ -45,6 +45,7 @@ import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
+import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
@@ -148,6 +149,9 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
   val id = active?.noteId
   val stack = quadernoStack(id, model.settingsOpen)
   var switching by rememberSaveable { mutableStateOf(false) }
+  // N2a · «Nuova nota a pagine» chiede prima il formato.
+  PageFormatDialog(visible = model.pagedRequest != null, current = null,
+    onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
   RecentNotesSheet(
     visible = switching && id != null,
     load = model::recentNotes,
@@ -172,7 +176,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
       NotebookLibrary(
         catalog = catalog,
         onNew = model::create, onOpen = model::open, onCover = model::cover, onExport = model::startExport,
-        onNewPaged = model::createPaged, onManage = model::manage, search = model::search,
+        onNewPaged = model::requestPaged, onManage = model::manage, search = model::search,
         onAria = model::ariaFromLibrary,
         onTranscribe = if (model.canTranscribe) model::reviewTranscription else null,
         onImport = { folder ->
@@ -229,6 +233,7 @@ private fun NotebookPages(model: QuadernoViewModel, ariaVisible: Boolean) {
             }
           } },
           onPaper = model::paper,
+          onSpacing = model::spacing,
           onImage = { center ->
             model.expectImage(center)
             image.launch(arrayOf("image/*"))

@@ -98,15 +98,38 @@ class SamsungUpdateTest {
     assertEquals(1, store.list().size)
   }
 
-  @Test fun multipageUpdateRequiresTheSameOriginalOrderInBothFilesAndTheOpenNote() {
+  @Test fun multipageUpdateRequiresTheSameOrderInBothFilesAndFollowsTheNotePageByPage() {
     val keys = listOf(pageKey, another)
     val old = store.import(archive("A", keys = keys))
     val updated = archive("B", keys = keys)
     assertTrue(target.compare(updated) { true }!!.canCombine)
     assertNull(target.compare(archive("B", keys = keys.reversed())) { true })
+    // Recensione N2a · Riordinate qui, le pagine restano nell'ordine di qui, ognuna col suo contenuto.
     store.save(old.copy(pages = old.pages.reversed()))
-    assertNull(target.compare(updated) { true })
-    assertEquals(1, store.list().size)
+    val review = requireNotNull(target.compare(updated) { true })
+    assertTrue(review.canCombine)
+    val merged = review.commit { true }
+    assertEquals(updated.document.pages.reversed().map { it.id }, merged.pages.map { it.id })
+    assertEquals("", merged.pages[0].text.value)
+    assertEquals("B", merged.pages[1].text.value)
+    assertEquals(2, store.list().size)
+  }
+
+  @Test fun pagesDuplicatedOrDeletedHereAreAlignedByIdentity() {
+    val keys = listOf(pageKey, another)
+    val old = store.import(archive("A", keys = keys))
+    val copy = old.pages[0].copy(id = newId())
+    // La seconda pagina Samsung eliminata qui, la prima duplicata.
+    store.save(old.copy(pages = listOf(old.pages[0], copy)))
+    val updated = archive("B", keys = keys)
+    val review = requireNotNull(target.compare(updated) { true })
+    assertTrue(review.canCombine)
+    val merged = review.commit { true }
+    assertEquals(2, merged.pages.size)
+    assertEquals(updated.document.pages[0].id, merged.pages[0].id)
+    assertEquals("B", merged.pages[0].text.value)
+    assertEquals("A", merged.pages[1].text.value)
+    assertFalse(merged.pages[1].id in (old.pages + updated.document.pages).map { it.id } + copy.id)
   }
 
   @Test fun archiveIdentifiersDoNotBecomeRawPageIdsAndAreNotShippedInACleanPn() {
