@@ -259,4 +259,17 @@ class LaserTrailTest {
       assertEquals(tint, pixel(180, 80))
     }
   }
+
+  // Android 8 and 9 read as many colours as vertex coordinates in drawVertices, and abort the
+  // process when the array is shorter (found on the API 26 emulator).
+  @Test fun aKeptBeamHasAColourForEveryVertexCoordinate() {
+    val beam = LaserTrail.Beam()
+    laser.draw(canvas, line(), identity, 1f, LaserStyle.SOLID, false, tint, whole = true, beam = beam)
+    assertTrue(beam.steps > 0)
+    assertTrue(beam.colors(1f).size >= beam.vertices.size)
+    assertTrue(beam.colors(.5f).size >= beam.vertices.size)
+    // The longest trace the renderer accepts, without a beam, must not abort either.
+    val long = stroke { repeat(LaserTrail.MAX_TRACE_SAMPLES) { add(10f + it * 4f, 40f + (it % 2) * 30f, it) } }
+    laser.draw(canvas, long, identity, 1f, LaserStyle.SOLID, false, tint, whole = true)
+  }
 }

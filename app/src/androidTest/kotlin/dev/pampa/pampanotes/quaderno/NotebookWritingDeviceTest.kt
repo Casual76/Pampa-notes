@@ -65,6 +65,8 @@ class NotebookWritingDeviceTest {
     onSheet(NotebookTools(keepGuide = true, shapes = false)) { pixels ->
       val canvas = Canvas(pixels)
       fun reference(): Int {
+        // The guide grows in and slides to a new row (D44): read it once it has settled.
+        android.os.SystemClock.sleep(900)
         draw(canvas)
         val rows = (0 until pixels.height).filter { pixels.getPixel(844, it) != Color.WHITE }
         assertFalse(rows.isEmpty())
@@ -144,10 +146,14 @@ class NotebookWritingDeviceTest {
         draw(canvas)
         assertSame(source, page)
         assertTrue(page.strokes.isEmpty())
+        // Losing focus (the notification shade) keeps the trail; another page does not (D42).
         onWindowFocusChanged(false)
         draw(canvas)
-        assertEquals(Color.WHITE, image.getPixel(407, 254))
+        assertEquals(Color.RED, image.getPixel(407, 254))
         onWindowFocusChanged(true)
+        bind(dev.pampa.pampanotes.core.quaderno.model.NotePage(), tools.copy(laserStyle = style), false, false)
+        draw(canvas)
+        assertEquals(Color.WHITE, image.getPixel(407, 254))
       }
     }
   }

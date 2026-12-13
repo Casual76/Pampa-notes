@@ -1,8 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.compose.runtime.*
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -24,8 +26,43 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
   val count get() = strips.size
   var revealed by mutableStateOf<Set<String>>(emptySet())
     private set
+  private val curve = FluidCurve(FluidMotion.snappy())
+  private val motions = HashMap<String, Motion>()
+
+  private class Motion(val start: Long, val from: Float)
 
   fun isRevealed(id: String) = id in revealed
+
+  /** How far the strip is uncovered, from 0 to 1, while it crosses between the two states. */
+  fun reveal(id: String): Float {
+    val target = if (id in revealed) 1f else 0f
+    val motion = motions[id] ?: return target
+    val progress = curve.at(SystemClock.uptimeMillis() - motion.start)
+    if (progress >= 1f) {
+      motions.remove(id)
+      return target
+    }
+    return motion.from + (target - motion.from) * progress
+  }
+
+  /**
+   * True while a strip is still changing state: the sheet must draw another frame. Finished
+   * motions go by time, because a strip out of view never reaches [reveal].
+   */
+  val animating: Boolean
+    get() {
+      if (motions.isEmpty()) return false
+      val now = SystemClock.uptimeMillis()
+      motions.values.removeAll { !curve.running(now - it.start) }
+      return motions.isNotEmpty()
+    }
+
+  private fun show(next: Set<String>) {
+    val now = SystemClock.uptimeMillis()
+    for (id in (revealed - next) + (next - revealed)) motions[id] = Motion(now, reveal(id))
+    revealed = next
+    sheet.invalidate()
+  }
 
   fun bind(before: NotePage, after: NotePage) {
     val strokes = after.strokes
@@ -37,29 +74,26 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
       return
     }
     val next = strokes.filter { it.brush == Brush.TAPE }
-    if (before.id != after.id) revealed = emptySet()
-    else if (revealed.isNotEmpty()) {
+    if (before.id != after.id) {
+      revealed = emptySet()
+      motions.clear()
+    } else if (revealed.isNotEmpty()) {
       // Moving, replacing or erasing a strip covers the affected answer again.
       val prior = strips.filter { it.id in revealed }.associateBy { it.id }
       revealed = next.mapNotNullTo(mutableSetOf()) { if (prior[it.id] === it) it.id else null }
+      motions.keys.retainAll(revealed)
     }
     strips = next
   }
 
-  fun revealAll() {
-    revealed = strips.mapTo(mutableSetOf()) { it.id }
-    sheet.invalidate()
-  }
+  fun revealAll() = show(strips.mapTo(mutableSetOf()) { it.id })
 
-  fun coverAll() {
-    revealed = emptySet()
-    sheet.invalidate()
-  }
+  fun coverAll() = show(emptySet())
 
   fun next() {
     val next = strips.asSequence().filterNot { isRevealed(it.id) }
       .minWithOrNull(compareBy({ it.points.y(0) }, { it.points.x(0) })) ?: return
-    revealed = revealed + next.id
+    show(revealed + next.id)
     val p = next.points
     val i = p.size / 2
     val j = (i - 1).coerceAtLeast(0)
@@ -105,8 +139,7 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     update(event, index)
     val id = target ?: return false
     cancel()
-    revealed = if (isRevealed(id)) revealed - id else revealed + id
-    sheet.invalidate()
+    show(if (isRevealed(id)) revealed - id else revealed + id)
     return true
   }
 }

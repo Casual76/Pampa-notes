@@ -65,4 +65,27 @@ class WetSceneTest {
     val visible = Color.alpha(pixels.getPixel(200, 100)) > 0 || Color.alpha(pixels.getPixel(200, 99)) > 0
     assertTrue("il tratto sottile è stato cancellato senza ridisegnarlo", visible)
   }
+
+  // Unione con il nastro nuovo: il buco nello strato ha la sagoma e il bordo del nastro coperto che il foglio disegna.
+  @Test fun theHoleForACoveringTapeMatchesTheTapeTheSheetDraws() {
+    val tape = PenStroke("nastro", Brush.TAPE, TapePalette.colors[0], 40f, InkPoints.Builder().apply {
+      add(60f, 150f, 0)
+      add(340f, 160f, 40)
+    }.build())
+    val drawn = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
+    val sheetInk = NotebookInkRenderer()
+    sheetInk.drawSnapshot(Canvas(drawn), listOf(tape), Matrix(), false, deferTape = true)
+    sheetInk.foreground(Canvas(drawn), Matrix(), false)
+    pixels.eraseColor(Color.BLACK)
+    NotebookInkRenderer().cover(canvas, tape, Matrix())
+    var inside = 0
+    var outside = 0
+    for (y in 0 until 300) for (x in 0 until 400) {
+      val tapeAlpha = Color.alpha(drawn.getPixel(x, y))
+      val layerAlpha = Color.alpha(pixels.getPixel(x, y))
+      if (tapeAlpha >= 250) { inside++; assertTrue("($x, $y) $layerAlpha", layerAlpha <= 8) }
+      if (tapeAlpha == 0) { outside++; assertTrue("($x, $y) $layerAlpha", layerAlpha >= 247) }
+    }
+    assertTrue(inside > 5_000 && outside > 50_000)
+  }
 }

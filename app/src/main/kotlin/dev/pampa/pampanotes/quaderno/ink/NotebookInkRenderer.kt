@@ -26,12 +26,23 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   constructor() : this(InkIndex(), true)
   private val clip = Rect()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+  private val holeEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeJoin = Paint.Join.ROUND
+    strokeCap = Paint.Cap.ROUND
+    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+  }
   private var paths = InkPaths()
+  private var tapeShape = TapeShape()
+  internal val tapeBuilds get() = tapeShape.builds
+  private val tapeLook = TapeLook()
   private var scratch = Path()
   private val cache = HashMap<InkWindow, Geometry>()
-  /** Geometrie tenute per identità del tratto: pezzi della gomma (D41), tratti finiti e nastri dello strato (D40). */
+  /**
+   * Geometrie tenute per identità del tratto: pezzi della gomma (D41), tratti finiti e nastri coprenti dello strato
+   * bagnato (D40). Il nastro sotto la penna ha la sua ([liveTape]): non è mai un pezzo né sullo strato.
+   */
   private val kept = IdentityHashMap<PenStroke, Geometry>()
   private var cachedPoints = 0
   private var frame = 0L
@@ -48,21 +59,24 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   }
 
   /**
-   * Editor pages must provide a new list for any addition, removal, replacement or reorder. [skip] names strokes that
-   * another layer is showing (D40: the low-latency layer), [pieces] what stands in for a stroke while the eraser is
-   * passing (D41): the snapshot, its index and its cached geometry stay those of the page.
+   * Editor pages must provide a new list for any addition, removal, replacement or reorder.
+   * [uncovered] tells how far each tape is uncovered, from 0 to 1: its wash goes under the ink. [skip] names strokes
+   * that another layer is showing (D40: the low-latency layer), [pieces] what stands in for a stroke while the eraser
+   * is passing (D41): the snapshot, its index and its cached geometry stay those of the page, and the pieces of a tape
+   * take its uncovered fraction.
    */
   internal fun drawSnapshot(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
-    skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
+    uncovered: ((String) -> Float)? = null, skip: Set<String> = emptySet(),
+    pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
-    drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL, snapshot = true,
-      skip = skip, pieces = pieces)
+    drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL,
+      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces)
   }
 
   internal fun drawLayer(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
-    layer: InkLayer, snapshot: Boolean = false,
+    layer: InkLayer, snapshot: Boolean = false, uncovered: ((String) -> Float)? = null,
     skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
     onSheet(canvas, toScreen) {
@@ -74,18 +88,32 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
           val geometry = if (cachePaths) cache[window] ?: admit(window) else null
           geometry?.lastFrame = frame
+          val reveal = uncovered?.invoke(stroke.id) ?: 0f
           val replaced = pieces?.invoke(stroke)
           when {
-            replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, 0f) }
+            replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, 0f) }
             stroke.id in skip -> Unit
-            else -> render(canvas, stroke, window.runs, toScreen, dark, geometry)
+            else -> render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal)
           }
         } else if (cachePaths && tape) {
           cache[window]?.lastFrame = frame
         }
       }
-      if (snapshot) index.visitSnapshot(strokes, clip, drawStroke)
-      else index.visit(strokes, clip, drawStroke)
+      val wash = if (uncovered == null || layer == InkLayer.TAPE) null else { stroke: PenStroke, window: InkWindow ->
+        val reveal = uncovered(stroke.id)
+        if (reveal > 0f) {
+          val replaced = pieces?.invoke(stroke)
+          if (replaced != null) replaced.forEach {
+            tapeLook.drawUnder(canvas, tapePath(it, keptGeometry(it)), displayColor(it, dark), reveal)
+          } else {
+            val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+            geometry?.lastFrame = frame
+            tapeLook.drawUnder(canvas, tapePath(stroke, geometry), displayColor(stroke, dark), reveal)
+          }
+        }
+      }
+      if (snapshot) index.visitSnapshot(strokes, clip, wash, drawStroke)
+      else index.visit(strokes, clip, wash, drawStroke)
       cache.entries.removeAll {
         val expired = it.value.lastFrame != frame
         if (expired) cachedPoints -= it.key.pointCount
@@ -94,43 +122,58 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     }
   }
 
-  /** Complete the screen pass after Android has drawn the editable text child. */
+  /**
+   * Complete the screen pass after Android has drawn the editable text child. [unit] is one dp
+   * in sheet units, the weight of the soft outline of an uncovered tape.
+   */
   internal fun foreground(
-    canvas: Canvas, toScreen: Matrix, dark: Boolean, revealed: Set<String> = emptySet(), outline: Float = 0f,
+    canvas: Canvas, toScreen: Matrix, dark: Boolean, uncovered: ((String) -> Float)? = null, unit: Float = 0f,
     pieces: ((PenStroke) -> List<PenStroke>?)? = null,
   ) {
     onSheet(canvas, toScreen) {
       index.visitTapes { stroke, window ->
         val geometry = if (cachePaths) cache[window] ?: admit(window) else null
         geometry?.lastFrame = frame
+        val reveal = uncovered?.invoke(stroke.id) ?: 0f
         val replaced = pieces?.invoke(stroke)
-        if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, if (stroke.id in revealed) outline else 0f) }
-        else render(canvas, stroke, window.runs, toScreen, dark, geometry, if (stroke.id in revealed) outline else 0f)
+        if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, unit) }
+        else render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal, unit)
       }
     }
   }
 
-  /** D40 · Toglie dallo strato bagnato la sagoma di un nastro coprente: sotto si vede il nastro del foglio. */
+  /**
+   * D40 · Toglie dallo strato bagnato un nastro coprente, con la stessa sagoma di [TapeShape] che il foglio disegna e il
+   * suo bordo: sotto si vede il nastro del foglio, e nient'altro dello strato.
+   */
   internal fun cover(canvas: Canvas, stroke: PenStroke, toScreen: Matrix) {
     onSheet(canvas, toScreen) {
-      val geometry = kept.getOrPut(stroke) { Geometry() }
-      geometry.lastFrame = frame
-      val path = geometry.path ?: Path().also {
-        geometryBuilds++
-        paths.build(stroke, listOf(0 until stroke.points.size), it)
-        geometry.path = it
-      }
-      canvas.drawPath(path, hole)
+      val shape = tapePath(stroke, keptGeometry(stroke))
+      canvas.drawPath(shape, hole)
+      holeEdge.strokeWidth = (stroke.width * TapeLook.COVERED_EDGE).coerceIn(TapeLook.MIN_EDGE, TapeLook.MAX_EDGE)
+      canvas.drawPath(shape, holeEdge)
     }
   }
+
+  // The strip under the pen keeps its shape and pattern until its points change: the sheet
+  // draws it at every frame, and SheetTouch hands over the same stroke until a new sample.
+  private var liveTape: PenStroke? = null
+  private var liveGeometry = Geometry()
 
   fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
     onSheet(canvas, toScreen) {
-      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, null)
+      val geometry = if (stroke.brush != Brush.TAPE) null else {
+        if (liveTape !== stroke) {
+          liveTape = stroke
+          liveGeometry = Geometry()
+        }
+        liveGeometry
+      }
+      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry)
     }
   }
 
-  /** D40 · Solo i tratti [runs] di un tratto in corso: quelli che toccano l'area da ridisegnare. */
+  /** D40 · Solo i tratti [runs] di un tratto in corso (mai un nastro): quelli che toccano l'area da ridisegnare. */
   internal fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, runs: List<IntRange>) {
     if (runs.isEmpty()) return
     onSheet(canvas, toScreen) { render(canvas, stroke, runs, toScreen, dark, null) }
@@ -138,17 +181,18 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
 
   /** Un tratto ridisegnato spesso, con la geometria tenuta per identità finché [forgetKept] non la lascia andare. */
   internal fun drawKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
-    onSheet(canvas, toScreen) { renderKept(canvas, stroke, toScreen, dark, 0f) }
+    onSheet(canvas, toScreen) { renderKept(canvas, stroke, toScreen, dark, 0f, 0f) }
   }
 
   internal fun forgetKept(stroke: PenStroke? = null) {
     if (stroke == null) kept.clear() else kept.remove(stroke)
   }
 
-  private fun renderKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, outline: Float) {
-    val geometry = kept.getOrPut(stroke) { Geometry() }
-    geometry.lastFrame = frame
-    render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry, outline)
+  private fun keptGeometry(stroke: PenStroke): Geometry =
+    kept.getOrPut(stroke) { Geometry() }.also { it.lastFrame = frame }
+
+  private fun renderKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, reveal: Float, unit: Float) {
+    render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, keptGeometry(stroke), reveal, unit)
   }
 
   fun clear() {
@@ -158,6 +202,9 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     cachedPoints = 0
     nativeRenderer = null
     paths = InkPaths()
+    tapeShape = TapeShape()
+    liveTape = null
+    liveGeometry = Geometry()
     scratch = Path()
   }
 
@@ -177,6 +224,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     var native: Stroke? = null
     var nativeColor = 0
     var rejected = false
+    var pattern: TapePatternCache? = null
   }
 
   private fun admit(window: InkWindow): Geometry? {
@@ -192,9 +240,15 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     toScreen: Matrix,
     dark: Boolean,
     geometry: Geometry?,
-    outline: Float = 0f,
+    reveal: Float = 0f,
+    unit: Float = 0f,
   ) {
     val color = displayColor(stroke, dark)
+    if (stroke.brush == Brush.TAPE) {
+      val pattern = geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
+      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry), color, reveal, unit, pattern)
+      return
+    }
     if (color ushr 24 == 0) return
     if (canvas.isHardwareAccelerated && !nativeUnavailable && geometry?.rejected != true &&
       stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
@@ -204,16 +258,16 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       paths.build(stroke, runs, it)
       geometry?.path = it
     }
-    if (outline > 0) {
-      edge.color = color
-      edge.alpha = 128
-      edge.strokeWidth = minOf(outline, stroke.width * .2f)
-      canvas.drawPath(path, edge)
-    } else {
-      paint.color = color
-      canvas.drawPath(path, paint)
-    }
+    paint.color = color
+    canvas.drawPath(path, paint)
   }
+
+  // A tape's outline depends on the whole strip, so a cached window keeps the whole shape.
+  private fun tapePath(stroke: PenStroke, geometry: Geometry?): Path =
+    geometry?.path ?: (if (geometry == null) scratch else Path()).also {
+      tapeShape.build(stroke, it)
+      geometry?.path = it
+    }
 
   private fun displayColor(stroke: PenStroke, dark: Boolean): Int {
     val rgb = stroke.color and 0xffffff

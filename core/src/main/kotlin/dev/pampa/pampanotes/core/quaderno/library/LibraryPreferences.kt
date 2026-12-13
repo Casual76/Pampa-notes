@@ -19,6 +19,9 @@ data class LibraryFolder(
   val parentId: String = ROOT,
   val icon: String? = null,
   val reconstructed: Boolean = false,
+  /** N3 · Nel cestino da questo momento, con tutto quello che contiene. Resta classificata: le note eliminate
+   * con lei si vedono nel cestino e si ripristinano dove stavano. Assente (non scritto) per una cartella viva. */
+  val trashedAt: Long? = null,
 )
 
 @Serializable
@@ -95,6 +98,94 @@ data class LibraryPreferences(
     return copy(folders = tree).visit(destination)
   }
 
+  /** La cartella e tutte quelle che contiene, a qualunque profondità. */
+  fun subtree(id: String): Set<String> {
+    require(id == ROOT || id in folders)
+    val children = folders.entries.groupBy({ it.value.parentId }, { it.key })
+    val result = linkedSetOf<String>()
+    val queue = ArrayDeque<String>().apply { add(id) }
+    while (queue.isNotEmpty()) {
+      val next = queue.removeFirst()
+      if (next != ROOT && !result.add(next)) continue
+      queue.addAll(children[next].orEmpty())
+    }
+    return result
+  }
+
+  /** Vero se la cartella o una di quelle che la contengono sta nel cestino. */
+  fun inTrash(id: String): Boolean {
+    val visited = hashSetOf<String>()
+    var cursor = id
+    while (cursor != ROOT && visited.add(cursor)) {
+      val folder = folders[cursor] ?: return false
+      if (folder.trashedAt != null) return true
+      cursor = folder.parentId
+    }
+    return false
+  }
+
+  /** N3 · La cartella va nel cestino con le sottocartelle, nello stesso momento delle sue note. Una sottocartella
+   * eliminata prima tiene il suo momento. Se il percorso aperto passava di lì, si torna alla cartella sopra. */
+  fun trashFolder(id: String, at: Long): LibraryPreferences {
+    require(id != ROOT && id in folders)
+    val scope = subtree(id)
+    val updated = folders.mapValues { (key, folder) ->
+      if (key in scope && folder.trashedAt == null) folder.copy(trashedAt = at) else folder
+    }
+    val path = if (id in lastPath) lastPath.takeWhile { it != id } else lastPath
+    return copy(folders = updated, lastPath = path.ifEmpty { listOf(ROOT) })
+  }
+
+  /** Riporta fuori la cartella, le cartelle sopra di lei e le sottocartelle eliminate insieme a lei. */
+  fun restoreFolder(id: String): LibraryPreferences {
+    val moment = folders[id]?.trashedAt ?: return reviveAncestors(id)
+    val scope = subtree(id)
+    val updated = folders.mapValues { (key, folder) ->
+      if (key in scope && folder.trashedAt == moment) folder.copy(trashedAt = null) else folder
+    }
+    return copy(folders = updated).reviveAncestors(id)
+  }
+
+  /** Una nota ripristinata torna nella sua cartella: escono dal cestino lei e le cartelle sopra, non le sorelle. */
+  fun reviveAncestors(id: String): LibraryPreferences {
+    if (!inTrash(id)) return this
+    val updated = folders.toMutableMap()
+    val visited = hashSetOf<String>()
+    var cursor = id
+    while (cursor != ROOT && visited.add(cursor)) {
+      val folder = updated[cursor] ?: break
+      if (folder.trashedAt != null) updated[cursor] = folder.copy(trashedAt = null)
+      cursor = folder.parentId
+    }
+    return copy(folders = updated)
+  }
+
+  /** Le cartelle da mostrare nel cestino: quelle eliminate la cui cartella sopra non lo è. */
+  fun trashedRoots(): List<String> = folders.filter { (_, folder) ->
+    folder.trashedAt != null && !inTrash(folder.parentId)
+  }.keys.toList()
+
+  /** L'albero senza il cestino: quello che si mostra e in cui si sposta. */
+  fun withoutTrash(): LibraryPreferences {
+    if (folders.values.none { it.trashedAt != null }) return this
+    val kept = folders.filterKeys { !inTrash(it) }
+    return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept })
+  }
+
+  /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (cartella e momento della sua eliminazione),
+   * con le sottocartelle e la carta ricordata. Una cartella in cui sta ancora una nota, viva o nel cestino, resta. Chi
+   * chiama deve sapere che [notes] sono tutte: una nota illeggibile adesso non c'è nell'elenco (M2). */
+  fun purgeFolders(notes: List<NoteInfo>, expired: (id: String, trashedAt: Long) -> Boolean): LibraryPreferences {
+    val referenced = notes.mapTo(hashSetOf()) { it.folderId }
+    val removed = hashSetOf<String>()
+    for (id in trashedRoots()) {
+      val scope = subtree(id)
+      if (expired(id, folders.getValue(id).trashedAt!!) && scope.none { it in referenced }) removed += scope
+    }
+    if (removed.isEmpty()) return this
+    return copy(folders = folders - removed, papers = papers - removed, lastPath = lastPath.filterNot { it in removed })
+  }
+
   fun visibleNotes(notes: List<NoteInfo>, query: String): List<NoteInfo> {
     val term = query.trim().foldTitle()
     return if (term.isEmpty()) notes.filter { it.folderId == currentId || (currentId == ROOT && it.folderId !in folders) }
@@ -109,8 +200,12 @@ private fun String.foldTitle(): String = Normalizer.normalize(lowercase(), Norma
 object LibrarySerializer : Serializer<LibraryPreferences> {
   override val defaultValue = LibraryPreferences()
 
+  /** L3 · Da questa versione un campo che non conosce (come `trashedAt` per le versioni di prima) non rende illeggibile
+   * l'albero. Le versioni precedenti a questa leggono ancora in modo rigido: vedi SYNC.md. */
+  private val reader = Json { ignoreUnknownKeys = true }
+
   override suspend fun readFrom(input: InputStream): LibraryPreferences = try {
-    Json.decodeFromString<LibraryPreferences>(input.readBytes().decodeToString())
+    reader.decodeFromString<LibraryPreferences>(input.readBytes().decodeToString())
   } catch (error: IllegalArgumentException) {
     throw CorruptionException("Invalid notebook library", error)
   }

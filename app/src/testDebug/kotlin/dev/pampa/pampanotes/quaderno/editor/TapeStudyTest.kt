@@ -19,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,7 +74,15 @@ class TapeStudyTest {
     send(MotionEvent.ACTION_UP, x, y, pen, button)
   }
 
+  // «Durata animazione» in the developer options; zero is what reduced motion looks like here.
+  private fun animatorScale(value: Float) {
+    android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType)
+      .invoke(null, value)
+  }
+
+  // Covering and uncovering cross-fade: count once the strips have settled.
   private fun countTextPixels(): Int {
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
     sheet.draw(canvas)
     var count = 0
     for (x in 69..255) for (y in 65..108) if (Color.red(bitmap.getPixel(x, y)) < 26) count++
@@ -265,5 +275,114 @@ class TapeStudyTest {
     assertEquals(8.0, sheet.transform!!.zoom, 0.0)
     assertEquals(first.id, dev.pampa.pampanotes.core.quaderno.ink.StudyTape.hit(listOf(bend), shown))
     assertEquals(0, changes)
+  }
+
+  @Test fun uncoveringCrossFadesWithFluidMotionAndIsImmediateWithReducedMotion() {
+    fun textPixelsNow(): Int {
+      sheet.draw(canvas)
+      var count = 0
+      for (x in 69..255) for (y in 65..108) if (Color.red(bitmap.getPixel(x, y)) < 26) count++
+      return count
+    }
+    val fully = run {
+      tap()
+      countTextPixels().also { tap(); countTextPixels() }
+    }
+    assertTrue(fully > 80)
+    tap()
+    assertTrue(sheet.study.isRevealed("a"))
+    assertEquals(0, textPixelsNow())
+    assertTrue(sheet.study.animating)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(90))
+    val halfway = sheet.study.reveal("a")
+    assertTrue("Halfway $halfway", halfway > .05f && halfway < .95f)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    assertEquals(fully, textPixelsNow())
+    assertFalse(sheet.study.animating)
+    animatorScale(0f)
+    try {
+      tap()
+      assertEquals(0f, sheet.study.reveal("a"), 0f)
+      assertEquals(0, textPixelsNow())
+      tap()
+      assertEquals(fully, textPixelsNow())
+    } finally { animatorScale(1f) }
+    assertEquals(0, changes)
+  }
+
+  @Test fun fittingToTheTextCoversTheTypedLineOrTheHandwritingUnderTheStrip() {
+    // The band of a typed line is its font's box, measured from the baseline.
+    val layout = requireNotNull(sheet.editor.layout)
+    val baseline = sheet.editor.totalPaddingTop + layout.getLineBaseline(0).toFloat()
+    val font = sheet.editor.paint.fontMetricsInt
+    val top = baseline + font.ascent
+    val bottom = baseline + font.descent
+    val fit = settings.copy(tapeFitText = true, tapePattern = TapePattern.DOTS)
+    bind(original.copy(strokes = emptyList()), fit)
+    val middle = (top + bottom) / 2
+    send(MotionEvent.ACTION_DOWN, 30f, middle + 3f, true)
+    send(MotionEvent.ACTION_MOVE, 120f, middle + 6f, true)
+    send(MotionEvent.ACTION_UP, 200f, middle + 4f, true)
+    val typed = sheet.page.strokes.single()
+    assertEquals(TapeStyle(TapePattern.DOTS), typed.tape)
+    assertEquals((bottom - top) * 1.24f, typed.width, .5f)
+    assertEquals(middle, typed.points.y(0), .5f)
+    assertEquals(typed.points.y(0), typed.points.y(1), 0f)
+    // Handwriting on blank paper, covered in the middle only.
+    val letters = List(4) { i ->
+      PenStroke(id = "l$i", brush = Brush.FOUNTAIN, width = 4f, points = InkPoints.Builder().apply {
+        add(400f + i * 30f, 402f, 0); add(412f + i * 30f, 438f, 20)
+      }.build())
+    }
+    bind(NotePage(strokes = letters), fit.copy(tapeFit = TapeFit.MIDDLE, tapePattern = TapePattern.PLAIN))
+    send(MotionEvent.ACTION_DOWN, 390f, 431f, true)
+    send(MotionEvent.ACTION_UP, 520f, 433f, true)
+    val written = sheet.page.strokes.last()
+    assertNull(written.tape)
+    assertEquals(420f, written.points.y(0), .5f)
+    assertEquals(40f * .56f, written.width, .5f)
+    // Away from any text the strip keeps the chosen width and place.
+    send(MotionEvent.ACTION_DOWN, 600f, 650f, true)
+    send(MotionEvent.ACTION_UP, 800f, 650f, true)
+    val free = sheet.page.strokes.last()
+    assertEquals(settings.tape.width, free.width, 0f)
+    assertEquals(650f, free.points.y(0), 0f)
+    assertNull(free.tape)
+  }
+
+  // H1: a strip out of view never reaches reveal(): its fade must still end, and the sheet stop redrawing.
+  @Test fun revealingStripsOutsideTheViewSettlesAndStopsRedrawing() {
+    val far = second.copy(id = "far", points = first.points.translated(0f, 1300f))
+    bind(original.copy(strokes = listOf(first, far)))
+    sheet.study.revealAll()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    sheet.draw(canvas)
+    sheet.draw(canvas)
+    assertFalse(sheet.study.animating)
+    sheet.study.coverAll()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    sheet.draw(canvas)
+    assertFalse(sheet.study.animating)
+    assertEquals(0, changes)
+  }
+
+  // M2: the band is the font's, not the line box with its extra spacing or the photo under it.
+  @Test fun fittingMeasuresTheGlyphsNotTheLineSpacingOrAPhotoBelow() {
+    val value = "Prima riga\nSeconda riga\nTerza"
+    val photoAt = value.indexOf('\n', 11)
+    val page = NotePage(text = PageText(value, paragraphs = listOf(ParagraphSpan(0, ParagraphStyle(lineSpacing = 150))),
+      figures = listOf(TextFigure(photoAt, 300))))
+    bind(page, settings.copy(tapeFitText = true))
+    val layout = requireNotNull(sheet.editor.layout)
+    val font = sheet.editor.paint.fontMetricsInt
+    for (line in 0..1) {
+      val baseline = sheet.editor.totalPaddingTop + layout.getLineBaseline(line).toFloat()
+      val middle = baseline + (font.ascent + font.descent) / 2f
+      send(MotionEvent.ACTION_DOWN, 30f, middle + 2f, true)
+      send(MotionEvent.ACTION_UP, 160f, middle + 2f, true)
+      val strip = sheet.page.strokes.last()
+      assertEquals("Line $line", middle, strip.points.y(0), 1f)
+      assertEquals("Line $line", (font.descent - font.ascent) * 1.24f, strip.width, 1f)
+    }
   }
 }

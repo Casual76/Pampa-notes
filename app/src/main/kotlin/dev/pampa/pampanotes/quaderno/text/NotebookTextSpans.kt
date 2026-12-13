@@ -212,6 +212,17 @@ private class PhotoSpace(val height: Int) : LineSpacing(100), UpdateLayout, NoCo
   }
 }
 
+/**
+ * The font box of a line, from its baseline: what its glyphs use, without the extra spacing of
+ * the paragraph or the photo below it (both live in the line's descent).
+ */
+internal fun Layout.glyphBox(line: Int, fm: Paint.FontMetricsInt) {
+  val body = text
+  val start = getLineStart(line)
+  val end = getLineEnd(line)
+  if (body is Spanned && end > start) body.restoreMetrics(start, end, paint, fm) else paint.getFontMetricsInt(fm)
+}
+
 /** The native line box includes the photo. The caret and list marker belong to the text only. */
 internal fun Layout.textBottom(line: Int): Int {
   val bottom = getLineBottom(line)

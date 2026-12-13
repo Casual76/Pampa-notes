@@ -25,19 +25,26 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   internal var rebuilds = 0
     private set
 
-  fun visit(strokes: List<PenStroke>, clip: Rect, draw: (PenStroke, InkWindow) -> Unit) {
+  /** [under] sees the visible tapes before any other stroke, for the wash of an uncovered answer. */
+  fun visit(
+    strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
+    draw: (PenStroke, InkWindow) -> Unit,
+  ) {
     // A List may be edited in place, even when its size and stroke IDs stay the same.
     snapshot = null
     spatial = null
     resetLayers()
     scan(strokes) { select(it, clip) }
-    drawLayers(draw)
+    drawLayers(draw, under)
   }
 
   /** The caller must replace the list on every edit. Returns the number of exact window checks. */
-  fun visitSnapshot(strokes: List<PenStroke>, clip: Rect, draw: (PenStroke, InkWindow) -> Unit): Int {
+  fun visitSnapshot(
+    strokes: List<PenStroke>, clip: Rect, under: ((PenStroke, InkWindow) -> Unit)? = null,
+    draw: (PenStroke, InkWindow) -> Unit,
+  ): Int {
     if (strokes.size < MIN_INDEX_SIZE) {
-      visit(strokes, clip, draw)
+      visit(strokes, clip, under, draw)
       return strokes.size
     }
     resetLayers()
@@ -59,7 +66,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       snapshot = strokes
     }
     val checks = tree.visit(clip) { select(it, clip) }
-    drawLayers(draw)
+    drawLayers(draw, under)
     return checks
   }
 
@@ -86,7 +93,8 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     }
   }
 
-  private fun drawLayers(draw: (PenStroke, InkWindow) -> Unit) {
+  private fun drawLayers(draw: (PenStroke, InkWindow) -> Unit, under: ((PenStroke, InkWindow) -> Unit)?) {
+    if (under != null) visitTapes(under)
     markers.forEach { draw(it.stroke, it.window) }
     pens.forEach { draw(it.stroke, it.window) }
     visitTapes(draw)

@@ -1,0 +1,106 @@
+package dev.pampa.pampanotes.core.quaderno.library
+
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/** D55 · In che ordine la biblioteca mostra le note. */
+object LibraryOrder {
+  /** Dentro una cartella: per data di creazione, la più recente prima. A parità (un'importazione a gruppi nello stesso
+   * millisecondo) decide l'identità, così l'ordine non cambia con quello del catalogo. */
+  fun byCreation(notes: List<NoteInfo>): List<NoteInfo> =
+    notes.sortedWith(compareByDescending<NoteInfo> { it.createdAt }.thenBy { it.id })
+
+  /** «Tutte le note» e le altre viste fra le cartelle: per ultima apertura su questo dispositivo. Una nota mai
+   * aperta qui (importata, arrivata da un altro dispositivo) conta dalla sua ultima modifica. */
+  fun byLastOpened(notes: List<NoteInfo>, opened: Map<String, Long>): List<NoteInfo> =
+    notes.sortedWith(compareByDescending<NoteInfo> { opened[it.id] ?: it.updatedAt }.thenBy { it.id })
+}
+
+/**
+ * Quando ogni nota è stata aperta l'ultima volta su questo dispositivo. Non entra nella nota: aprirla non è una
+ * modifica, non cambia la revisione e non viaggia con la sincronizzazione.
+ */
+data class OpenedNotes(val at: Map<String, Long> = emptyMap(), val capacity: Int = DEFAULT_CAPACITY) {
+  init {
+    require(capacity in 1..MAX_CAPACITY)
+  }
+
+  /** La nota aperta adesso va in cima anche se l'orologio è tornato indietro. */
+  fun record(id: String, now: Long): OpenedNotes {
+    require(NotebookDocument.validId(id))
+    val latest = at.values.maxOrNull()
+    val moment = when {
+      latest == null || now > latest -> now
+      at[id] == latest -> latest
+      else -> latest + 1
+    }
+    val updated = LinkedHashMap(at).apply {
+      remove(id)
+      put(id, moment)
+    }
+    while (updated.size > capacity) updated.remove(updated.entries.minBy { it.value }.key)
+    return copy(at = updated)
+  }
+
+  /** Dalla più recente; [except] è di solito la nota aperta. */
+  fun recent(except: String? = null): List<String> =
+    at.entries.sortedByDescending { it.value }.map { it.key }.filter { it != except }
+
+  fun retain(ids: Set<String>): OpenedNotes = if (at.keys.all { it in ids }) this else copy(at = at.filterKeys { it in ids })
+
+  fun encode(): String = JsonArray(at.map { (id, moment) ->
+    JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(id), kotlinx.serialization.json.JsonPrimitive(moment)))
+  }).toString()
+
+  companion object {
+    const val DEFAULT_CAPACITY = 2_000
+    private const val MAX_CAPACITY = 10_000
+    private const val MAX_TEXT = 512 * 1024
+
+    /** Un file rovinato non deve mai impedire di arrivare alle note: si riparte da zero. */
+    fun decode(text: String?, capacity: Int = DEFAULT_CAPACITY): OpenedNotes {
+      if (text == null || text.length > MAX_TEXT) return OpenedNotes(capacity = capacity)
+      val rows = runCatching { Json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return OpenedNotes(capacity = capacity)
+      val at = linkedMapOf<String, Long>()
+      for (row in rows) {
+        runCatching {
+          val pair = row.jsonArray
+          val name = pair[0].jsonPrimitive
+          val moment = pair[1].jsonPrimitive.longOrNull
+          if (pair.size == 2 && name.isString && moment != null && NotebookDocument.validId(name.content)) {
+            at[name.content] = moment
+          }
+        }
+      }
+      val kept = at.entries.sortedByDescending { it.value }.take(capacity).associate { it.key to it.value }
+      return OpenedNotes(LinkedHashMap(at.filterKeys { it in kept }), capacity)
+    }
+  }
+}
+
+/** D52 · Il cestino tiene una nota trenta giorni, come Samsung Notes, poi la toglie per sempre. */
+object TrashPolicy {
+  const val RETENTION_DAYS = 30
+  val RETENTION_MS: Long = TimeUnit.DAYS.toMillis(RETENTION_DAYS.toLong())
+  private val DAY_MS: Long = TimeUnit.DAYS.toMillis(1)
+
+  /** Un momento nel futuro (l'orologio di un altro dispositivo avanti) non fa scadere niente prima del tempo. */
+  fun expired(trashedAt: Long, now: Long): Boolean = now >= trashedAt && now - trashedAt >= RETENTION_MS
+
+  /** I giorni interi che restano, arrotondati in su: «ancora 1 giorno» fino all'ultimo istante. */
+  fun daysLeft(trashedAt: Long, now: Long): Int {
+    val elapsed = (now - trashedAt).coerceAtLeast(0L)
+    val left = RETENTION_MS - elapsed
+    if (left <= 0L) return 0
+    return ((left + DAY_MS - 1) / DAY_MS).toInt()
+  }
+
+  fun expiredNotes(notes: List<NoteInfo>, now: Long): List<NoteInfo> =
+    notes.filter { note -> note.trashedAt?.let { expired(it, now) } == true }
+}

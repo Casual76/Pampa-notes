@@ -62,6 +62,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onOverflow: (Int?) -> Unit = {}
   val writing = WritingLine(this)
   val study = TapeStudy(this)
+  val placer = TapePlacer(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
   val readingMark = ReadingMatch(this)
@@ -363,6 +364,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       val onScreen = canvas.isHardwareAccelerated
       if (live?.brush == Brush.HIGHLIGHTER) ink.drawLive(canvas, live, toScreen, darkInk)
       ink.drawSnapshot(canvas, page.strokes, toScreen, darkInk, deferTape = true,
+        uncovered = if (study.count > 0) study::reveal else null,
         skip = if (onScreen) wet.pending else emptySet(), pieces = erasedPieces())
       study.frame = inkIndex
       if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
@@ -386,10 +388,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         canvas.withClip(view.origin.x.toFloat(), view.origin.y.toFloat(),
           (view.origin.x + page.width * view.scale).toFloat(), (view.origin.y + page.height * view.scale).toFloat()) {
           val darkInk = dark && page.paperFollowsTheme
-          ink.foreground(canvas, toScreen, darkInk, study.revealed, resources.displayMetrics.density / view.scale.toFloat(),
+          ink.foreground(canvas, toScreen, darkInk, study::reveal, resources.displayMetrics.density / view.scale.toFloat(),
             erasedPieces())
           if (live?.brush == Brush.TAPE) ink.drawLive(canvas, live, toScreen, darkInk)
         }
+        if (study.animating) postInvalidateOnAnimation()
       }
     }
     touch.drawOverlay(canvas, toScreen)
@@ -543,7 +546,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   internal val inkGeometryBuilds: Int get() = ink.geometryBuilds
 
   /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
-  internal fun coveringTapes(): List<PenStroke> = inkIndex.visibleTapes().filter { it.id !in study.revealed }
+  internal fun coveringTapes(): List<PenStroke> = inkIndex.visibleTapes().filter { study.reveal(it.id) <= 0f }
 
   internal fun addWetView(view: android.view.View) {
     wetView = view

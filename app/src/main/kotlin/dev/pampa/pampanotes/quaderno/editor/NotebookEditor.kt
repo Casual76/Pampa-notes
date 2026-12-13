@@ -72,6 +72,7 @@ internal fun NotebookEditor(
   onAria: (AriaFocus) -> Unit,
   ariaVisible: Boolean,
   onTranscribe: (() -> Unit)?,
+  onSwitch: (() -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -359,7 +360,8 @@ internal fun NotebookEditor(
         }
       },
       voice = voiceAction, toggleReading = ::toggleReading, fullScreen = ::toggleFullScreen,
-      menu = { finish(); menu = it })
+      menu = { finish(); menu = it },
+      switch = onSwitch?.let { open -> { finish(); open() } })
     if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
       Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
         verticalAlignment = Alignment.CenterVertically) {
@@ -512,6 +514,11 @@ internal fun NotebookEditor(
                 clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                   StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
                   { clearInk = page to tools }
+                } else null,
+                // «Rimuovi tutto il nastro»: the same confirmed, single undoable step as the eraser's.
+                clearTapes = if (tools.selected == EditorTool.TAPE && !selectionWork.busy &&
+                  StudyTape.canClear(page, highlighterOnly = false, tapeOnly = true)) {
+                  { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
                 } else null)
               if (typing) FormattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
@@ -22,9 +23,15 @@ internal sealed interface LibraryAction {
   data object Duplicate : LibraryAction
   data object Trash : LibraryAction
   data object Restore : LibraryAction
+  /** D52 · Solo dal cestino, e per sempre. */
+  data object Purge : LibraryAction
 }
 
-internal enum class LibraryView { Folder, Favorites, Trash, Recent }
+/**
+ * D55 · Dove sta la biblioteca. [Folder] è l'ultima cartella (D19), da cui l'app riparte; le altre sono le viste del
+ * cassetto, fra tutte le cartelle. [Recordings] tiene le registrazioni senza appunti (D51).
+ */
+internal enum class LibraryView { Folder, All, Favorites, Recordings, Trash }
 
 /** Only paths connected to the known root can be presented as ordinary folders.
  * The stored tree is left intact for a later sync of the parent. */
@@ -34,7 +41,8 @@ internal fun LibraryPreferences.forDisplay(): LibraryPreferences {
   val queue = ArrayDeque<String>().apply { add(NoteInfo.ROOT) }
   while (queue.isNotEmpty()) {
     for ((id, folder) in children[queue.removeFirst()].orEmpty()) {
-      if (!folder.reconstructed && folder.name.isNotBlank() && permitted.add(id)) queue.add(id)
+      // Una cartella nel cestino non si mostra e non si apre: le sue note stanno nel cestino (N3).
+      if (!folder.reconstructed && folder.name.isNotBlank() && folder.trashedAt == null && permitted.add(id)) queue.add(id)
     }
   }
   if (permitted.size == folders.size + 1 && currentId in permitted) return this
@@ -48,34 +56,72 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
   fun counts(library: LibraryPreferences): Map<String, Int> =
     (active.map { it.folderId } + library.folders.values.map { it.parentId }).groupingBy { it }.eachCount()
 
+  /**
+   * Le note di una vista, nell'ordine del catalogo: è quello delle azioni (esporta, trascrivi). L'ordine in cui la
+   * griglia le mostra lo decide [librarySections]. [library] è l'albero intero: il cestino mostra anche le note delle
+   * cartelle eliminate, mai quelle di una cartella non classificata.
+   */
   fun visible(
     library: LibraryPreferences,
     view: LibraryView,
     query: String = "",
     matches: Set<String> = emptySet(),
+    recordings: Set<String> = emptySet(),
+    type: DocumentType = DocumentTypes.Documents,
   ): List<NoteInfo> {
     val available = library.forDisplay()
     fun permitted(note: NoteInfo) = note.folderId == NoteInfo.ROOT || note.folderId in available.folders
-    val readable = active.filter(::permitted)
+    val readable = active.filter { permitted(it) && type.accepts(it) }
     if (query.isNotBlank()) {
-      val titles = library.visibleNotes(readable, query)
+      val titles = available.visibleNotes(readable, query)
       if (matches.isEmpty()) return titles
       val ids = titles.mapTo(hashSetOf()) { it.id }
       return readable.filter { it.id in ids || it.id in matches }
     }
     return when (view) {
-      LibraryView.Folder -> readable.filter { it.folderId == library.currentId }
-      LibraryView.Recent -> readable
+      LibraryView.Folder -> readable.filter { it.folderId == available.currentId }
+      // D56 · Una registrazione senza appunti sta in Registrazioni e nella sua cartella, non in «Tutte le note».
+      LibraryView.All -> readable.filter { it.id !in recordings }
       LibraryView.Favorites -> readable.filter { it.pinned }
-      LibraryView.Trash -> all.filter { it.trashedAt != null && permitted(it) }
+      LibraryView.Recordings -> readable.filter { it.id in recordings }
+      LibraryView.Trash -> all.filter {
+        it.trashedAt != null && type.accepts(it) && (it.folderId == NoteInfo.ROOT || library.classified(it.folderId))
+      }
     }
   }
+
+  /** Le cartelle eliminate da mostrare nel cestino, con quante note sono andate via con loro. */
+  fun trashedFolders(library: LibraryPreferences): List<Pair<String, Int>> =
+    library.trashedRoots().filter { library.classified(it) }.map { id ->
+      val scope = library.subtree(id)
+      val moment = library.folders.getValue(id).trashedAt
+      id to all.count { it.folderId in scope && it.trashedAt == moment }
+    }
 }
 
-// Solo la griglia cambia ordine. A parità di data rimane l'ordine del catalogo, usato anche per l'export.
+/**
+ * D55 · Come la griglia mostra una vista: la cartella per mesi di creazione, dalla nota più nuova; «Tutte le note», i
+ * preferiti e le registrazioni per ultima apertura su questo dispositivo, in una fila sola; il cestino dall'ultima
+ * eliminata. I risultati di una ricerca restano nell'ordine del catalogo.
+ */
+internal fun librarySections(
+  view: LibraryView,
+  notes: List<NoteInfo>,
+  opened: Map<String, Long>,
+  zone: ZoneId,
+  filtered: Boolean,
+): List<Pair<YearMonth?, List<NoteInfo>>> = when {
+  filtered -> listOf(null to notes)
+  view == LibraryView.Folder -> libraryMonths(notes, zone).toList()
+  view == LibraryView.Trash -> listOf(null to notes.sortedByDescending { it.trashedAt })
+  else -> listOf(null to LibraryOrder.byLastOpened(notes, opened))
+}
+
+// D55 · Nella cartella i mesi sono quelli di creazione. A parità di data rimane l'ordine del catalogo, usato anche
+// per l'export.
 internal fun libraryMonths(notes: List<NoteInfo>, zone: ZoneId): Map<YearMonth, List<NoteInfo>> =
-  notes.sortedByDescending { it.updatedAt }.groupBy {
-    YearMonth.from(Instant.ofEpochMilli(it.updatedAt).atZone(zone))
+  LibraryOrder.byCreation(notes).groupBy {
+    YearMonth.from(Instant.ofEpochMilli(it.createdAt).atZone(zone))
   }
 
 internal fun libraryMonthTitle(month: YearMonth, current: YearMonth, locale: Locale, thisMonth: String): String =
