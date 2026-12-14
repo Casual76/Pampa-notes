@@ -28,8 +28,8 @@ internal class WetStroke private constructor(
   companion object {
     /** Quanti punti prima della fine si ridisegnano: la punta e la resa nativa ritoccano l'ultimo tratto. */
     const val REDRAW_BACK = 8
-    /** La punta più larga (pressione e inclinazione al massimo) resta entro 1,2 volte lo spessore. */
-    const val REACH = 1.25f
+    /** La punta più larga (pressione, inclinazione e coda prevista) resta entro il margine dell'indice (2× spessore). */
+    const val REACH = 2.0f
 
     fun of(stroke: PenStroke, generation: Int, tail: List<Tip>): WetStroke {
       val p = stroke.points

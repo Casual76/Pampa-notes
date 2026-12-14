@@ -11,6 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.Layout
@@ -210,11 +213,6 @@ internal fun NotebookEditor(
   var selection by remember { mutableStateOf(emptySet<String>()) }
   /** N1 · «Incolla» offerto dove il lazo si è fermato (H4: legato alla pagina di origine per resistere a switch rapidi). */
   var pasteOffer by remember(info.id) { mutableStateOf<Triple<String, SheetPoint, ScreenPoint>?>(null) }
-  // NUCLEO §1.7 · Al ridimensionamento multi-finestra o split-screen elimina overlay ancorati in pixel stantii.
-  LaunchedEffect(windowSize, editorWidthPx) {
-    wheel = null
-    pasteOffer = null
-  }
   LaunchedEffect(page.id) { if (pasteOffer != null && pasteOffer?.first != page.id) pasteOffer = null }
   /** N6b · Offerta breve «Ripristina tratto» dopo raddrizzamento forma (`pageId`, originale, raddrizzato). */
   var shapeRevert by remember(info.id) { mutableStateOf<Triple<String, PenStroke, PenStroke>?>(null) }
@@ -234,6 +232,12 @@ internal fun NotebookEditor(
   var menu by remember(page.id) { mutableStateOf<WorkspacePanel?>(null) }
   var fullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
   var readingOnly by rememberSaveable(info.id) { mutableStateOf(false) }
+  // NUCLEO §1.7 · Al ridimensionamento multi-finestra, split-screen, schermo intero o sola lettura consegna lo strato bagnato ed elimina overlay stantii.
+  LaunchedEffect(windowSize, editorWidthPx, referenceVisible, fullScreen, readingOnly) {
+    canvas?.settleInk()
+    wheel = null
+    pasteOffer = null
+  }
   var availableHeight by remember { mutableIntStateOf(0) }
   FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
@@ -812,13 +816,40 @@ internal fun NotebookEditor(
             )
           }
         }
-        Box(Modifier.fillMaxSize().background(surround).glassBackdropSource(backdrop)) {
-          val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
-          Box(Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)) {
+        val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
+        val sheetInset = Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)
+        // D40 · Lo strato SurfaceView bagnato sta fuori dal layer Offscreen di `glassBackdropSource` (come
+        // `FluidInkCanvas`), prima del foglio nell'ordine di hit-test Compose così non intercetta mai tocchi o hover.
+        val wetHostRef = remember { arrayOfNulls<android.widget.FrameLayout>(1) }
+        var sheetInteracting by remember { mutableStateOf(false) }
+        val freezeBackdrop = remember { { sheetInteracting } }
+        var hoverTick by remember { mutableIntStateOf(0) }
+        val lastAllowMediaLoad = remember(info.id) { booleanArrayOf(state.save == SaveState.SAVED) }
+        AndroidView(
+          modifier = sheetInset,
+          factory = { context ->
+            object : android.widget.FrameLayout(context) {
+              override fun dispatchTouchEvent(ev: android.view.MotionEvent?) = false
+              override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent?) = false
+              override fun dispatchHoverEvent(event: android.view.MotionEvent?) = false
+            }.apply {
+              importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+              isFocusable = false
+              isClickable = false
+              wetHostRef[0] = this
+            }
+          },
+          onRelease = { wetHostRef[0] = null },
+        )
+        Box(Modifier.fillMaxSize().background(surround).glassBackdropSource(backdrop, frozen = freezeBackdrop)) {
+          Box(sheetInset) {
             AndroidView(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
+                sheet.setWetHost(wetHostRef[0])
+                sheet.onHoverInvalidate = { hoverTick++ }
+                sheet.onInteractingChange = { sheetInteracting = it }
                 sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null; shapeRevert = null }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
@@ -861,7 +892,7 @@ internal fun NotebookEditor(
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
-                sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, state.save == SaveState.SAVED) }
+                sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.state.value.save == SaveState.SAVED) }
                 val latest = session.state.value
                 if (latest.page.id != page.id) return@AndroidView
                 sheet.onImage = { selected ->
@@ -921,25 +952,49 @@ internal fun NotebookEditor(
                   latest.document.paginated,
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
                 )
+                val allowMediaLoad = latest.save == SaveState.SAVED
+                val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]
+                lastAllowMediaLoad[0] = allowMediaLoad
                 sheet.missingMedia = latest.document.missingMedia
-                cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), latest.document.missingMedia, sheet,
-                  allowPrefetch = latest.save == SaveState.SAVED)
+                val visibleNow = sheet.visiblePages()
+                cache.bindVisible(visibleNow, sheet.prefetchPages(), latest.document.missingMedia, sheet,
+                  allowPrefetch = allowMediaLoad)
+                if (mediaBecameAllowed && visibleNow.any { it.pdf != null || it.images.isNotEmpty() }) {
+                  sheet.invalidate()
+                }
+                sheet.setWetHost(wetHostRef[0])
                 sheet.listening.index = timeline.takeIf { listening }
                 sheet.listening.onJump = { choices ->
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = { follow = false }
                 sheet.listening.follow(moment, accent)
-                sheet.invalidate()
               },
               onReset = null,
-              onRelease = { it.editor.finishEditing(); canvas = null },
+              onRelease = {
+                it.onHoverInvalidate = null
+                it.onInteractingChange = {}
+                it.wet.detach()
+                it.setWetHost(null)
+                sheetInteracting = false
+                it.editor.finishEditing()
+                canvas = null
+              },
             )
             pasteOffer?.let { (_, at, screen) ->
               PasteOfferCapsule(screen, onPaste = { pasteInk(at) })
             }
           }
         }
+        // Cursore hover S Pen su un livello puro `drawBehind` fuori da `glassBackdropSource`: zero ridisegni del foglio
+        // e zero ricatture vetro a 120–240 Hz, completamente trasparente a tocchi, hover e accessibilità.
+        Spacer(
+          sheetInset.clipToBounds().drawBehind {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = hoverTick
+            canvas?.drawHoverOverlay(drawContext.canvas.nativeCanvas)
+          },
+        )
         if (fullScreen && !reserveControls) FocusActions(
           voiceAction,
           ::toggleFullScreen,

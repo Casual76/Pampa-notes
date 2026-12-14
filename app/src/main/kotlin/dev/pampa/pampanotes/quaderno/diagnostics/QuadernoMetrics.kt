@@ -169,12 +169,15 @@ internal object QuadernoMetrics {
         window.windowManager?.defaultDisplay?.refreshRate
       }
     }.getOrNull()
-    return if (hz != null && hz.isFinite() && hz > 0f) {
+    return sanitizeDisplayHz(hz)
+  }
+
+  internal fun sanitizeDisplayHz(hz: Float?): Float =
+    if (hz != null && hz.isFinite() && hz > 0f) {
       hz.coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
     } else {
       N7Thresholds.DEFAULT_REFRESH_HZ
     }
-  }
 
   internal fun handler(): Handler = frameHandler
 }
@@ -182,41 +185,33 @@ internal object QuadernoMetrics {
 /**
  * Aggancia `Window.OnFrameMetricsAvailableListener` solo mentre l'editor attivo è in primo piano (`RESUMED`),
  * elaborando i tempi dei fotogrammi su un `HandlerThread` dedicato così da non aggiungere lavoro sul thread UI.
- * Su API 31+ usa la scadenza effettiva (`FrameMetrics.DEADLINE`) per display LTPO adattivi (24–120 Hz);
- * sotto API 31 cachea la frequenza del display aggiornandola al massimo una volta al secondo.
+ * Legge la frequenza reale del display (`Display.refreshRate`, aggiornata al massimo una volta al secondo) anziché
+ * `FrameMetrics.DEADLINE` (che rappresenta il budget multi-vsync della pipeline, non `1 / Hz`, e falsava i 120 Hz
+ * come ~30 Hz).
  */
 @Composable
 internal fun ObserveEditorFrameMetrics(enabled: Boolean) {
   if (!enabled) return
   val window = LocalActivity.current?.window ?: return
-  val listener = remember(window) {
-    var cachedHz = QuadernoMetrics.readRefreshHz(window)
+  val hzBox = remember(window) { floatArrayOf(QuadernoMetrics.readRefreshHz(window)) }
+  val listener = remember(window, hzBox) {
     var lastHzCheckNs = SystemClock.elapsedRealtimeNanos()
     Window.OnFrameMetricsAvailableListener { w, metrics, _ ->
       if (metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
       val totalNs = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
       if (totalNs <= 0L) return@OnFrameMetricsAvailableListener
-      val hz = if (Build.VERSION.SDK_INT >= 31) {
-        val deadline = metrics.getMetric(FrameMetrics.DEADLINE)
-        if (deadline > 0L) {
-          (1_000_000_000.0 / deadline.toDouble()).toFloat()
-            .coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
-        } else {
-          cachedHz
-        }
-      } else {
-        val now = SystemClock.elapsedRealtimeNanos()
-        if (now - lastHzCheckNs >= 1_000_000_000L) {
-          lastHzCheckNs = now
-          cachedHz = QuadernoMetrics.readRefreshHz(w)
-        }
-        cachedHz
+      val now = SystemClock.elapsedRealtimeNanos()
+      if (now - lastHzCheckNs >= 1_000_000_000L) {
+        lastHzCheckNs = now
+        hzBox[0] = QuadernoMetrics.readRefreshHz(w)
       }
-      QuadernoMetrics.recordFrame(totalNs, hz)
+      QuadernoMetrics.recordFrame(totalNs, hzBox[0])
     }
   }
-  LifecycleResumeEffect(window, listener) {
-    QuadernoMetrics.updateDisplayHz(QuadernoMetrics.readRefreshHz(window))
+  LifecycleResumeEffect(window, listener, hzBox) {
+    val freshHz = QuadernoMetrics.readRefreshHz(window)
+    hzBox[0] = freshHz
+    QuadernoMetrics.updateDisplayHz(freshHz)
     val added = runCatching {
       window.addOnFrameMetricsAvailableListener(listener, QuadernoMetrics.handler())
       true

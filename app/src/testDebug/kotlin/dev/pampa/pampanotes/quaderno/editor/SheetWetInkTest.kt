@@ -253,4 +253,346 @@ class SheetWetInkTest {
     send(MotionEvent.ACTION_UP, 40f, y + 60f)
     assertEquals(setOf("line"), sheet.selectedObjects()?.first)
   }
+
+  @Test fun atomicHandoffHidesWithoutShiftingSurfaceOrCancellingMidNextStroke() {
+    open()
+    fake.supportsAtomicHandoff = true
+    fake.completeClearImmediately = false
+    stroke(150f)
+    assertEquals(1, sheet.wet.pending.size)
+
+    // Fase 1: handoff atomico API 33+ usa commitTransactionOnDraw, mai translationX fuori schermo né clear anticipato.
+    sheet.wet.handoff()
+    assertEquals(1, fake.atomicHides)
+    assertEquals(0f, fake.view.translationX, 0f)
+    assertEquals(0f, fake.view.translationY, 0f)
+    assertTrue(sheet.wet.pending.isEmpty())
+    assertEquals("clear() non deve partire prima del commit HWUI SurfaceFlinger", 0, fake.clears)
+
+    // Finché HWUI non conferma onCommitted, un tratto nuovo passa dal foglio (mai corsa con applyTransactionOnDraw).
+    stroke(190f)
+    assertTrue("Durante atomicHandoffEpoch i nuovi tratti devono passare dal foglio", sheet.wet.pending.isEmpty())
+    assertEquals(2, sheet.page.strokes.size)
+
+    // Fase 2: SurfaceFlinger conferma il commit HWUI -> avvia clear() GPU e attende fine ClearRequest.
+    fake.commitAtomicHandoff()
+    assertEquals(1, fake.clears)
+    stroke(230f)
+    assertTrue("Durante atomicClearingEpoch i nuovi tratti devono passare dal foglio (mai flash syncFence=null)", sheet.wet.pending.isEmpty())
+    assertEquals(3, sheet.page.strokes.size)
+
+    // Fine GPU ClearRequest -> lo strato è di nuovo pulito e pronto subito.
+    fake.completeAtomicClear()
+    idle(0)
+    stroke(270f)
+    assertEquals(1, sheet.wet.pending.size)
+    assertEquals(0f, fake.view.translationX, 0f)
+
+    // Paracadute ATOMIC_TIMEOUT_MS: se commitTransactionOnDraw non richiama mai onCommitted, lo strato si sblocca da solo.
+    sheet.wet.handoff()
+    assertEquals(2, fake.atomicHides)
+    idle(300)
+    assertEquals(2, fake.clears)
+    stroke(310f)
+    assertEquals(1, sheet.wet.pending.size)
+  }
+
+  @Test fun handoffMidStrokeFallsBackToSheetInvalidateAndNeverLosesCommittedStroke() {
+    var invalidates = 0
+    val tracked = object : NotebookSheet(context) {
+      override fun invalidate() {
+        invalidates++
+        super.invalidate()
+      }
+    }
+    tracked.wet.surfaceFactory = { _, scene -> FakeWetSurface(context, scene, null).also { fake = it } }
+    activity.get().setContentView(android.widget.FrameLayout(activity.get()).apply {
+      addView(tracked, android.widget.FrameLayout.LayoutParams(1080, 780))
+    })
+    idle(0)
+    tracked.bind(NotePage(), pen, dark = false, paginated = false)
+    tracked.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    tracked.layout(0, 0, 1080, 780)
+    tracked.wet.attach()
+
+    fun sendToTracked(action: Int, x: Float, y: Float) {
+      time += 8
+      if (action == MotionEvent.ACTION_DOWN) down = time
+      val props = MotionEvent.PointerProperties().apply { id = 3; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+      val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .5f }
+      val ev = MotionEvent.obtain(down, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_STYLUS, 0)
+      try { tracked.dispatchTouchEvent(ev) } finally { ev.recycle() }
+    }
+
+    sendToTracked(MotionEvent.ACTION_DOWN, 120f, 200f)
+    sendToTracked(MotionEvent.ACTION_MOVE, 180f, 200f)
+    assertTrue(tracked.wet.drawing)
+    // Handoff forzato a metà tratto (es. rotazione/resize/surfaceReset): SheetTouch deve riallineare wet=false.
+    tracked.wet.handoff()
+    assertFalse(tracked.wet.drawing)
+    invalidates = 0
+    sendToTracked(MotionEvent.ACTION_MOVE, 260f, 200f)
+    assertTrue("Dopo handoff a metà tratto MOVE deve invalidare il foglio", invalidates >= 1)
+    val beforeUp = invalidates
+    sendToTracked(MotionEvent.ACTION_UP, 300f, 200f)
+    assertTrue("Dopo handoff a metà tratto UP deve invalidare il foglio", invalidates > beforeUp)
+    assertEquals(1, tracked.page.strokes.size)
+    assertTrue(tracked.wet.pending.isEmpty())
+  }
+
+  @Test fun immediateHandoffOnGuardFallbackDoesNotPostDeadFinishTokenAndInvalidatesSheet() {
+    var invalidates = 0
+    val tracked = object : NotebookSheet(context) {
+      override fun invalidate() {
+        invalidates++
+        super.invalidate()
+      }
+    }
+    tracked.wet.surfaceFactory = { _, scene -> FakeWetSurface(context, scene, null).also { fake = it } }
+    activity.get().setContentView(android.widget.FrameLayout(activity.get()).apply {
+      addView(tracked, android.widget.FrameLayout.LayoutParams(1080, 780))
+    })
+    idle(0)
+    tracked.bind(NotePage(), pen, dark = false, paginated = false)
+    tracked.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    tracked.layout(0, 0, 1080, 780)
+    tracked.wet.attach()
+
+    fun sendToTracked(action: Int, x: Float, y: Float) {
+      time += 8
+      if (action == MotionEvent.ACTION_DOWN) down = time
+      val props = MotionEvent.PointerProperties().apply { id = 3; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+      val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .5f }
+      val ev = MotionEvent.obtain(down, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_STYLUS, 0)
+      try { tracked.dispatchTouchEvent(ev) } finally { ev.recycle() }
+    }
+
+    fake.drawNow = false
+    // Primo strike (sotto soglia 2): resta trattenuto con WetToken.FINISH.
+    sendToTracked(MotionEvent.ACTION_DOWN, 100f, 200f)
+    sendToTracked(MotionEvent.ACTION_MOVE, 200f, 200f)
+    Thread.sleep(70)
+    sendToTracked(MotionEvent.ACTION_UP, 220f, 200f)
+    assertEquals(1, tracked.wet.guardStrikes)
+
+    // Secondo strike -> WetGuard scatta FELL_BACK -> handoff immediato senza postare un WetToken.FINISH morto e con sheet.invalidate().
+    val finishCountBefore = fake.retained.count { it.kind == dev.pampa.pampanotes.quaderno.ink.WetToken.FINISH }
+    sendToTracked(MotionEvent.ACTION_DOWN, 100f, 280f)
+    sendToTracked(MotionEvent.ACTION_MOVE, 200f, 280f)
+    Thread.sleep(70)
+    invalidates = 0
+    sendToTracked(MotionEvent.ACTION_UP, 220f, 280f)
+    assertEquals("Su immediateHandoff non va postato un WetToken.FINISH morto", finishCountBefore,
+      fake.retained.count { it.kind == dev.pampa.pampanotes.quaderno.ink.WetToken.FINISH })
+    assertTrue("Su immediateHandoff il foglio deve invalidarsi subito al sollevamento", invalidates >= 1)
+    assertEquals(2, tracked.page.strokes.size)
+    assertTrue(tracked.wet.pending.isEmpty())
+  }
+
+  @Test fun writingGuideWithNaNBaselineDoesNotInvalidateSheetOnEveryWetMove() {
+    var invalidates = 0
+    val tracked = object : NotebookSheet(context) {
+      override fun invalidate() {
+        invalidates++
+        super.invalidate()
+      }
+    }
+    tracked.wet.surfaceFactory = { _, scene -> FakeWetSurface(context, scene, null).also { fake = it } }
+    activity.get().setContentView(android.widget.FrameLayout(activity.get()).apply {
+      addView(tracked, android.widget.FrameLayout.LayoutParams(1080, 780))
+    })
+    idle(0)
+    val penWithGuide = NotebookTools(pen = PenPreset(Brush.MONOLINE, Color.BLACK, 3f), writingGuide = true)
+    tracked.bind(NotePage(), penWithGuide, dark = false, paginated = false)
+    tracked.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    tracked.layout(0, 0, 1080, 780)
+    tracked.wet.attach()
+
+    fun sendToTracked(action: Int, x: Float, y: Float) {
+      time += 8
+      if (action == MotionEvent.ACTION_DOWN) down = time
+      val props = MotionEvent.PointerProperties().apply { id = 3; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+      val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .5f }
+      val ev = MotionEvent.obtain(down, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_STYLUS, 0)
+      try { tracked.dispatchTouchEvent(ev) } finally { ev.recycle() }
+    }
+
+    invalidates = 0
+    // Punto / tratto corto che non forma una riga (toY resta NaN): zero invalidazioni inutili del foglio!
+    sendToTracked(MotionEvent.ACTION_DOWN, 200f, 200f)
+    for (i in 1..8) sendToTracked(MotionEvent.ACTION_MOVE, 200f + i * 2f, 200f)
+    sendToTracked(MotionEvent.ACTION_UP, 218f, 200f)
+    assertEquals("Con writingGuide attivo e toY==NaN i tratti wet non devono invalidare il foglio a ogni MOVE", 0, invalidates)
+  }
+
+  @Test fun wetStrokeCommitAndSaveBindAvoidSpuriousLayoutInvalidateAndPrematureHandoff() {
+    var layouts = 0
+    var invalidates = 0
+    val tracked = object : NotebookSheet(context) {
+      override fun requestLayout() {
+        layouts++
+        super.requestLayout()
+      }
+      override fun invalidate() {
+        invalidates++
+        super.invalidate()
+      }
+    }
+    tracked.wet.surfaceFactory = { _, scene -> FakeWetSurface(context, scene, null).also { fake = it } }
+    activity.get().setContentView(android.widget.FrameLayout(activity.get()).apply {
+      addView(tracked, android.widget.FrameLayout.LayoutParams(1080, 780))
+    })
+    idle(0)
+    tracked.bind(NotePage(), pen, dark = false, paginated = false)
+    tracked.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    tracked.layout(0, 0, 1080, 780)
+    tracked.wet.attach()
+
+    fun sendToTracked(action: Int, x: Float, y: Float) {
+      time += 8
+      if (action == MotionEvent.ACTION_DOWN) down = time
+      val props = MotionEvent.PointerProperties().apply {
+        id = 3
+        toolType = MotionEvent.TOOL_TYPE_STYLUS
+      }
+      val coords = MotionEvent.PointerCoords().apply {
+        this.x = x; this.y = y; pressure = .5f
+      }
+      val event = MotionEvent.obtain(down, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_STYLUS, 0)
+      try { tracked.dispatchTouchEvent(event) } finally { event.recycle() }
+    }
+
+    layouts = 0
+    invalidates = 0
+    sendToTracked(MotionEvent.ACTION_DOWN, 100f, 180f)
+    for (i in 1..10) sendToTracked(MotionEvent.ACTION_MOVE, 100f + i * 20f, 180f)
+    sendToTracked(MotionEvent.ACTION_UP, 320f, 180f)
+
+    assertEquals("Un tratto wet non deve chiedere requestLayout()", 0, layouts)
+    assertEquals("Un tratto wet senza guida non deve invalidare il foglio durante scrittura e rilascio", 0, invalidates)
+    assertEquals(1, tracked.wet.pending.size)
+
+    // Simula i due bind Compose provocati da SaveState.SAVING e SaveState.SAVED con una nuova List contenente lo stesso NotePage.
+    val committedPage = tracked.page
+    tracked.bind(listOf(committedPage), 0, pen, dark = false, paginated = false)
+    tracked.bind(listOf(committedPage), 0, pen, dark = false, paginated = false)
+    assertEquals("I bind di salvataggio con stessa istanza NotePage non devono chiedere layout", 0, layouts)
+    assertEquals("I bind di salvataggio con stessa istanza NotePage non devono invalidare il foglio", 0, invalidates)
+    assertEquals("I bind di salvataggio non devono provocare handoff prematuro", 1, tracked.wet.pending.size)
+  }
+
+  @Test fun externalWetHostAndHoverOverlayIsolateSurfaceViewAndAvoidSheetRedrawsOnHover() {
+    var sheetInvalidates = 0
+    var hoverInvalidates = 0
+    val externalHost = android.widget.FrameLayout(context)
+    val tracked = object : NotebookSheet(context) {
+      override fun invalidate() {
+        sheetInvalidates++
+        super.invalidate()
+      }
+    }
+    tracked.setWetHost(externalHost)
+    tracked.onHoverInvalidate = { hoverInvalidates++ }
+    tracked.wet.surfaceFactory = { _, scene -> FakeWetSurface(context, scene, null).also { fake = it } }
+    activity.get().setContentView(android.widget.FrameLayout(activity.get()).apply {
+      addView(externalHost, android.widget.FrameLayout.LayoutParams(1080, 780))
+      addView(tracked, android.widget.FrameLayout.LayoutParams(1080, 780))
+    })
+    idle(0)
+    tracked.bind(NotePage(), pen, dark = false, paginated = false)
+    tracked.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    tracked.layout(0, 0, 1080, 780)
+    tracked.wet.attach()
+
+    assertSame("La SurfaceView bagnata deve stare nel contenitore esterno fuori dal backdrop vetro", externalHost, fake.view.parent)
+
+    sheetInvalidates = 0
+    hoverInvalidates = 0
+    fun hover(action: Int, x: Float, y: Float) {
+      time += 4
+      val props = MotionEvent.PointerProperties().apply {
+        id = 7
+        toolType = MotionEvent.TOOL_TYPE_STYLUS
+      }
+      val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y }
+      val ev = MotionEvent.obtain(time, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_STYLUS, 0)
+      try { tracked.dispatchGenericMotionEvent(ev) } finally { ev.recycle() }
+    }
+    hover(MotionEvent.ACTION_HOVER_ENTER, 200f, 200f)
+    // Micro-tremolio sub-pixel (< 0.75 dp): non deve nemmeno invalidare l'overlay hover.
+    repeat(10) { hover(MotionEvent.ACTION_HOVER_MOVE, 200.2f, 200.1f) }
+    assertEquals(1, hoverInvalidates)
+    // Movimento reale S Pen: invalida solo l'overlay hover, mai NotebookSheet!
+    for (i in 1..10) hover(MotionEvent.ACTION_HOVER_MOVE, 200f + i * 10f, 200f)
+    hover(MotionEvent.ACTION_HOVER_EXIT, 300f, 200f)
+    assertEquals("L'hover S Pen non deve mai invalidare NotebookSheet", 0, sheetInvalidates)
+    assertTrue("L'overlay hover leggero deve essere stato invalidato", hoverInvalidates >= 12)
+  }
+
+  @Test fun interactingCallbackTurnsTrueDuringGesturesAndAlwaysReleasesOnCompletion() {
+    open()
+    val transitions = mutableListOf<Boolean>()
+    sheet.onInteractingChange = { transitions += it }
+
+    // Tratto penna puro sul front buffer: ZERO commutazioni di backdrop (evita ri-registrazioni a ogni sollevamento!).
+    stroke(150f)
+    assertEquals("Un tratto penna wet puro non deve commutare onInteractingChange", emptyList<Boolean>(), transitions)
+
+    // Tratto evidenziatore (disegnato sul foglio, non wet): true su DOWN, false su UP.
+    transitions.clear()
+    sheet.bind(sheet.page, NotebookTools(selected = EditorTool.HIGHLIGHTER, writingGuide = false), dark = false, paginated = false)
+    stroke(220f)
+    assertEquals(listOf(true, false), transitions)
+    sheet.bind(sheet.page, pen, dark = false, paginated = false)
+
+    // Pinch a 2 dita + rilascio di 1 dito in pan + rilascio finale: resta true per tutto il gesto, poi false.
+    transitions.clear()
+    fun sendFingers(action: Int, pts: List<Pair<Int, Pair<Float, Float>>>) {
+      time += 8
+      if (action == MotionEvent.ACTION_DOWN) down = time
+      val props = Array(pts.size) { i ->
+        MotionEvent.PointerProperties().apply { id = pts[i].first; toolType = MotionEvent.TOOL_TYPE_FINGER }
+      }
+      val coords = Array(pts.size) { i ->
+        MotionEvent.PointerCoords().apply { x = pts[i].second.first; y = pts[i].second.second; pressure = 1f }
+      }
+      val ev = MotionEvent.obtain(down, time, action, pts.size, props, coords, 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_TOUCHSCREEN, 0)
+      try { sheet.dispatchTouchEvent(ev) } finally { ev.recycle() }
+    }
+    sendFingers(MotionEvent.ACTION_DOWN, listOf(0 to (300f to 300f)))
+    sendFingers(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+      listOf(0 to (300f to 300f), 1 to (500f to 300f)))
+    sendFingers(MotionEvent.ACTION_MOVE, listOf(0 to (260f to 300f), 1 to (540f to 300f)))
+    sendFingers(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+      listOf(0 to (260f to 300f), 1 to (540f to 300f)))
+    sendFingers(MotionEvent.ACTION_MOVE, listOf(0 to (280f to 320f)))
+    sendFingers(MotionEvent.ACTION_UP, listOf(0 to (280f to 320f)))
+    assertEquals("Pinch 2 dita + pan post-pinch deve tenere frozen=true e rilasciarlo su UP", listOf(true, false), transitions)
+
+    // Contagocce normale e interrotto dall'esterno (eyedropperActive = false a metà tocco).
+    transitions.clear()
+    sheet.eyedropperActive = true
+    send(MotionEvent.ACTION_DOWN, 200f, 200f)
+    send(MotionEvent.ACTION_UP, 200f, 200f)
+    assertEquals(listOf(true, false), transitions)
+    transitions.clear()
+    send(MotionEvent.ACTION_DOWN, 200f, 200f)
+    sheet.eyedropperActive = false
+    assertEquals("Disattivare eyedropperActive a metà tocco deve rilasciare subito onInteractingChange", listOf(true, false), transitions)
+
+    // Righello: true su drag, false su UP.
+    transitions.clear()
+    sheet.rulerVisible = true
+    val r = requireNotNull(sheet.effectiveRuler)
+    send(MotionEvent.ACTION_DOWN, r.cx.toFloat(), r.cy.toFloat())
+    send(MotionEvent.ACTION_MOVE, r.cx.toFloat() + 30f, r.cy.toFloat())
+    send(MotionEvent.ACTION_UP, r.cx.toFloat() + 30f, r.cy.toFloat())
+    assertEquals(listOf(true, false), transitions)
+  }
 }

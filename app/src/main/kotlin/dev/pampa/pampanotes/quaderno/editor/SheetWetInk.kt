@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.os.Build
 import android.util.Log
@@ -27,6 +28,7 @@ import dev.pampa.pampanotes.quaderno.ink.WetLatency
 import dev.pampa.pampanotes.quaderno.ink.WetScene
 import dev.pampa.pampanotes.quaderno.ink.WetStroke
 import dev.pampa.pampanotes.quaderno.ink.WetToken
+import java.util.concurrent.Executor
 
 /**
  * D40 · Il tratto in corso disegnato subito, come in Samsung Notes. Da Android 10 una SurfaceView sopra il foglio
@@ -58,6 +60,16 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   private var pointerId = -1
   private var lastEventTime = 0L
   private var hiding = false
+  /**
+   * Su API 33+ traccia il ciclo atomico di handoff:
+   * 1. `atomicHandoffEpoch`: `hideForHandoff` ha agganciato `setVisibility(sc, false)` al prossimo draw HWUI;
+   *    finché SurfaceFlinger non conferma il commit (`onAtomicHandoffCommitted`) nessun nuovo tratto riparte sullo strato.
+   * 2. `atomicClearingEpoch`: dopo il commit HWUI abbiamo invocato `layer.clear()` (`renderer.cancel()`); finché
+   *    `ClearRequest` non termina la pulizia GPU del `HardwareBuffer` (evitando flash di vecchi tratti con `syncFence=null`),
+   *    eventuali tratti immediati passano dal foglio.
+   */
+  private var atomicHandoffEpoch = -1
+  private var atomicClearingEpoch = -1
   private val guard = WetGuard()
   /** Consegna del primo e dell'ultimo punto mandati allo strato in questo tratto. */
   private var firstPosted = 0L
@@ -74,9 +86,12 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
       allowed = value
       if (!value) {
         handoff()
-        if (!hiding && handoff.pending.isEmpty()) detach()
+        if (!hiding && !inAtomicHandoff && handoff.pending.isEmpty()) detach()
       }
     }
+
+  private val inAtomicHandoff: Boolean
+    get() = atomicHandoffEpoch >= 0 || atomicClearingEpoch >= 0
 
   /** Misure della latenza, per le prove e per `adb shell setprop log.tag.QuadernoInk DEBUG`. */
   val latency = WetLatency()
@@ -97,6 +112,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   internal val guardStrikes: Int get() = guard.strikes
 
   private val settle = Runnable { handoff() }
+  private val atomicFallback = Runnable { finishAtomicFallback() }
   private val tick = object : Runnable {
     override fun run() {
       if (handoff.frame()) restore() else sheet.postOnAnimation(this)
@@ -106,6 +122,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   fun attach() {
     if (!allowed || layer != null || !guard.active) return
     val created = WetScene(latency)
+    created.activeEpoch = epoch
     val surface = surfaceFactory(sheet, created)
     if (surface == null) {
       publish(WetInkStatus.Mode.UNAVAILABLE)
@@ -121,11 +138,17 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   fun detach() {
     sheet.removeCallbacks(settle)
     sheet.removeCallbacks(tick)
+    sheet.removeCallbacks(atomicFallback)
     frame = null
     wet = null
+    epoch++
+    scene?.activeEpoch = epoch
+    scene?.markHandoffCommitted(epoch)
     scene?.latest = null
     handoff.reset()
     hiding = false
+    atomicHandoffEpoch = -1
+    atomicClearingEpoch = -1
     predictor = null
     firstPosted = 0L
     lastPosted = 0L
@@ -150,11 +173,13 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     if (guard.sheetStroke() && sheet.isAttachedToWindow) attach()
   }
 
-  private fun post(token: WetToken) {
+  private fun post(token: WetToken, strokeForLatest: WetStroke? = null) {
     val layer = layer ?: return
     token.epoch = epoch
     token.seq = ++seq
-    if (token.kind == WetToken.DRAW) scene?.newest = token.seq
+    if (token.kind == WetToken.DRAW && strokeForLatest != null) {
+      scene?.latest = WetScene.Latest(token.seq, token.epoch, token.generation, strokeForLatest)
+    }
     tokens++
     layer.render(token)
   }
@@ -172,11 +197,18 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     val layer = layer ?: return false
     val view = sheet.transform ?: return false
     if (!enabled || !layer.valid) return false
+    // Finché l'handoff atomico API 33+ o la pulizia GPU del buffer sono in corso, il tratto passa dal foglio:
+    // nessun `applyTransactionOnDraw` ritardato può nascondere il tratto nuovo e nessun vecchio tratto può lampeggiare.
+    if (inAtomicHandoff) return false
     when (handoff.begin()) {
       WetHandoff.Start.SHEET -> return false
       WetHandoff.Start.CLEAR_THEN_WET -> {
         sheet.removeCallbacks(tick)
         restore()
+        if (!enabled || this.layer == null) {
+          handoff.dropped()
+          return false
+        }
       }
       WetHandoff.Start.WET -> Unit
     }
@@ -224,9 +256,8 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     val now = System.nanoTime()
     if (firstPosted == 0L) firstPosted = now
     lastPosted = now
-    // Il gettone resta piccolo: il tratto lo legge la scena, e il precedente può andarsene.
-    scene.latest = next
-    post(WetToken(WetToken.DRAW, null, frame, event?.nanos() ?: 0L, now))
+    // Il gettone resta piccolo: il tratto è pubblicato atomicamente con seq/epoch/generation prima del render.
+    post(WetToken(WetToken.DRAW, null, frame, event?.nanos() ?: 0L, now, generation), next)
   }
 
   /** Una forma riconosciuta (o lasciata) prende il posto del tratto: si ridisegna tutto. */
@@ -236,10 +267,14 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     update(stroke, null)
   }
 
-  /** Il tratto è nel documento: lo strato lo tiene finché non passa al foglio. */
-  fun finish(stroke: PenStroke) {
-    val frame = frame ?: return
-    val scene = scene ?: return
+  /**
+   * Il tratto è nel documento: lo strato lo tiene finché non passa al foglio.
+   * Restituisce `true` solo se il tratto resta effettivamente trattenuto sullo strato bagnato (`stroke.id in pending`);
+   * `false` se lo strato era già stato consegnato al foglio o se questo tratto ha innescato subito `handoff()`.
+   */
+  fun finish(stroke: PenStroke): Boolean {
+    val frame = frame ?: return false
+    val scene = scene ?: return false
     this.frame = null
     wet = null
     scene.latest = null
@@ -253,21 +288,27 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     }
     firstPosted = 0L
     lastPosted = 0L
-    post(WetToken(WetToken.FINISH, WetStroke.of(stroke, generation, emptyList()), frame, 0L, now))
-    handoff.finished(stroke.id)
     latency.strokeEnded()
     val ms = behind / 1_000_000
     QuadernoMetrics.recordWetInk(behind)
-    if (guard.stroke(behind)) {
+    val guardOk = guard.stroke(behind)
+    val immediateHandoff = !guardOk || handoff.pending.size + 1 >= MAX_HELD || tokens + 1 >= MAX_TOKENS
+    if (guardOk) {
       publish(WetInkStatus.Mode.ACTIVE, ms)
-      // graphics-core tiene ogni gettone finché lo strato non si svuota: anche scrivendo senza pause, ogni tanto si passa.
-      if (handoff.pending.size >= MAX_HELD || tokens >= MAX_TOKENS) handoff()
-      else sheet.postDelayed(settle, SETTLE_MS)
     } else {
       Log.w(WetLatency.TAG, "Lo strato bagnato resta indietro di $ms ms: il tratto torna al foglio")
       publish(WetInkStatus.Mode.FELL_BACK, ms)
-      handoff()
     }
+    if (immediateHandoff) {
+      // Non postiamo un `WetToken.FINISH` morto in volo subito prima dell'handoff: passiamo subito al foglio.
+      handoff.finished(stroke.id)
+      handoff()
+      return false
+    }
+    post(WetToken(WetToken.FINISH, WetStroke.of(stroke, generation, emptyList()), frame, 0L, now, generation))
+    handoff.finished(stroke.id)
+    sheet.postDelayed(settle, SETTLE_MS)
+    return true
   }
 
   /** Il tratto non è entrato nel documento (palmo, gesto annullato): sparisce anche dallo strato. */
@@ -278,7 +319,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     scene?.latest = null
     firstPosted = 0L
     lastPosted = 0L
-    post(WetToken(WetToken.DROP, null, frame, 0L, System.nanoTime()))
+    post(WetToken(WetToken.DROP, null, frame, 0L, System.nanoTime(), generation))
     handoff.dropped()
     if (handoff.pending.isNotEmpty()) sheet.postDelayed(settle, SETTLE_MS)
   }
@@ -287,7 +328,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
    * Tutto passa al foglio, nello stesso fotogramma in cui lo strato esce dallo schermo: prima di un altro gesto, di
    * uno zoom, di un cambio di pagina o di strumento, quando qualcosa compare sopra il foglio, e dopo una pausa.
    */
-  fun handoff() {
+  fun handoff(immediate: Boolean = false) {
     sheet.removeCallbacks(settle)
     val layer = layer
     frame = null
@@ -299,8 +340,38 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
       handoff.hide()
       return
     }
+    if (immediate && inAtomicHandoff) {
+      finishAtomicFallback()
+      return
+    }
     if (!handoff.hide()) {
-      if (!guard.active && !hiding) detach()
+      if (!enabled && !hiding && !inAtomicHandoff) detach()
+      return
+    }
+    epoch++
+    val handoffEpoch = epoch
+    scene?.activeEpoch = handoffEpoch
+    val canDrawNextFrame = !immediate && sheet.isAttachedToWindow && sheet.isShown && sheet.windowVisibility == View.VISIBLE
+    if (canDrawNextFrame && layer.hideForHandoff(sheet, handoffEpoch) { onAtomicHandoffCommitted(handoffEpoch) }) {
+      atomicHandoffEpoch = handoffEpoch
+      atomicClearingEpoch = -1
+      sheet.removeCallbacks(tick)
+      sheet.removeCallbacks(atomicFallback)
+      sheet.postDelayed(atomicFallback, ATOMIC_TIMEOUT_MS)
+      sheet.invalidate()
+      return
+    }
+    if (immediate) {
+      // La vista sta sparendo (es. onVisibilityAggregated(false)): HWUI non disegnerà subito, puliamo subito.
+      scene?.markHandoffCommitted(handoffEpoch)
+      tokens = 0
+      atomicHandoffEpoch = -1
+      atomicClearingEpoch = -1
+      sheet.removeCallbacks(tick)
+      sheet.removeCallbacks(atomicFallback)
+      handoff.reset()
+      layer.clear()
+      if (!enabled) detach()
       return
     }
     val metrics = sheet.resources.displayMetrics
@@ -311,24 +382,70 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     sheet.postOnAnimation(tick)
   }
 
+  /**
+   * Conferma SurfaceFlinger che il frame HWUI di `NotebookSheet` e `setVisibility(frontSC, false)` sono andati in onda
+   * insieme: ora possiamo svuotare in sicurezza il front buffer GPU senza mai far sparire i tratti né lasciarli sporchi.
+   */
+  private fun onAtomicHandoffCommitted(committedEpoch: Int) {
+    if (atomicHandoffEpoch != committedEpoch) return
+    val currentLayer = layer ?: return
+    atomicHandoffEpoch = -1
+    atomicClearingEpoch = committedEpoch
+    scene?.markHandoffCommitted(committedEpoch)
+    tokens = 0
+    currentLayer.clear {
+      sheet.post { onAtomicClearCompleted(committedEpoch) }
+    }
+  }
+
+  private fun onAtomicClearCompleted(clearedEpoch: Int) {
+    if (atomicClearingEpoch != clearedEpoch) return
+    sheet.removeCallbacks(atomicFallback)
+    atomicClearingEpoch = -1
+    handoff.reset()
+    if (!enabled) detach()
+  }
+
+  /** Paracadute se il sistema scarta `applyTransactionOnDraw` (es. finestra sospesa): sblocca sempre lo strato. */
+  private fun finishAtomicFallback() {
+    sheet.removeCallbacks(atomicFallback)
+    if (!inAtomicHandoff) return
+    val currentLayer = layer
+    atomicHandoffEpoch = -1
+    atomicClearingEpoch = -1
+    epoch++
+    scene?.activeEpoch = epoch
+    scene?.markHandoffCommitted(epoch)
+    scene?.latest = null
+    tokens = 0
+    handoff.reset()
+    currentLayer?.clear()
+    if (!enabled) detach()
+  }
+
   /** La superficie è stata rifatta (o la sta ridisegnando il sistema): i tratti tornano al foglio, lo strato riparte. */
   private fun surfaceReset() {
-    handoff()
-    epoch++
+    if (inAtomicHandoff) finishAtomicFallback() else handoff()
   }
 
   private fun restore() {
     val layer = layer ?: return
     epoch++
+    scene?.activeEpoch = epoch
+    scene?.markHandoffCommitted(epoch)
+    scene?.latest = null
     tokens = 0
     layer.clear()
+    atomicHandoffEpoch = -1
+    atomicClearingEpoch = -1
+    sheet.removeCallbacks(atomicFallback)
     if (hiding) {
       layer.view.translationX = 0f
       layer.view.translationY = 0f
       hiding = false
     }
-    // Spento dal ripiego: superficie e thread se ne vanno finché non lo si riprova.
-    if (!guard.active) detach()
+    // Spento dal ripiego o disabilitato dall'esterno: superficie e thread se ne vanno.
+    if (!enabled) detach()
   }
 
   private fun publish(mode: WetInkStatus.Mode, ms: Long = WetInkStatus.state.value.lastMs) {
@@ -371,6 +488,8 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     /** Oltre questi tratti finiti o gettoni, anche senza pause, si passa al foglio e lo strato si svuota. */
     const val MAX_HELD = 64
     const val MAX_TOKENS = 16_384
+    /** Tempo massimo d'attesa per `addTransactionCommittedListener` + `ClearRequest` prima del ripristino di sicurezza. */
+    const val ATOMIC_TIMEOUT_MS = 250L
   }
 }
 
@@ -383,8 +502,15 @@ internal interface WetSurface {
   val valid: Boolean
   /** Chiede un disegno: [WetScene.draw] lo farà sul thread dello strato. */
   fun render(token: WetToken)
-  /** Svuota lo strato (già fuori schermo) e lascia andare i gettoni che graphics-core teneva. */
-  fun clear()
+  /**
+   * Su API 33+ nasconde lo strato front-buffer nella stessa transazione SurfaceFlinger del prossimo disegno HWUI di
+   * [hostView] (`commitTransactionOnDraw`), marcando subito [handoffEpoch] come committata sul thread Binder e
+   * notificando [onCommitted] sul thread principale.
+   * Restituisce `false` dove non supportato (API 29–32 o prove JVM): il chiamante ripiega sullo spostamento fuori schermo.
+   */
+  fun hideForHandoff(hostView: View, handoffEpoch: Int, onCommitted: () -> Unit): Boolean = false
+  /** Svuota lo strato (già nascosto) e lascia andare i gettoni che graphics-core teneva; invoca [onCleared] a fine GPU clear. */
+  fun clear(onCleared: (() -> Unit)? = null)
   fun release()
   /** La superficie è stata rifatta o ridisegnata dal sistema. */
   var onReset: (() -> Unit)?
@@ -414,12 +540,42 @@ private class FrontBufferSurface(context: Context, private val scene: WetScene) 
     isClickable = false
   }
   private var renderer: CanvasFrontBufferedRenderer<WetToken>? = CanvasFrontBufferedRenderer(view, this)
+  @Volatile private var frontControl: SurfaceControlCompat? = null
+  @Volatile private var pendingClearCallback: (() -> Unit)? = null
+  @Volatile private var activeClearSeq = 0L
+  private var clearSeqGen = 0L
+  /** Toccato solo sul `CanvasRenderThread` (FIFO): conferma la sequenza del gettone sentinella `CLEAR_ACK` dopo `ClearRequest`. */
+  private var completedClearSeq = 0L
+  private var lastSurfaceWidth = 0
+  private var lastSurfaceHeight = 0
+  private var lastSurfaceFormat = 0
+  private var lastDisplayRotation = -1
   private val lifecycle = object : SurfaceHolder.Callback2 {
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-      onReset?.invoke()
+      val rotation = view.display?.rotation ?: -1
+      val hadSurface = lastSurfaceWidth > 0 && lastSurfaceHeight > 0
+      val changed = lastSurfaceWidth != width || lastSurfaceHeight != height ||
+        lastSurfaceFormat != format || lastDisplayRotation != rotation
+      lastSurfaceWidth = width
+      lastSurfaceHeight = height
+      lastSurfaceFormat = format
+      lastDisplayRotation = rotation
+      if (hadSurface && changed) {
+        frontControl = null
+        activeClearSeq = 0L
+        pendingClearCallback = null
+        onReset?.invoke()
+      }
     }
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+      frontControl = null
+      activeClearSeq = 0L
+      pendingClearCallback = null
+      lastSurfaceWidth = 0
+      lastSurfaceHeight = 0
+      lastSurfaceFormat = 0
+      lastDisplayRotation = -1
       onReset?.invoke()
     }
     override fun surfaceRedrawNeeded(holder: SurfaceHolder) {
@@ -437,11 +593,62 @@ private class FrontBufferSurface(context: Context, private val scene: WetScene) 
     renderer?.renderFrontBufferedLayer(token)
   }
 
-  override fun clear() {
-    renderer?.cancel()
+  override fun hideForHandoff(hostView: View, handoffEpoch: Int, onCommitted: () -> Unit): Boolean {
+    if (Build.VERSION.SDK_INT < 33 || !hostView.isAttachedToWindow) return false
+    val root = hostView.rootSurfaceControl ?: return false
+    val sc = frontControl?.takeIf { it.isValid() } ?: return false
+    val mainExec = hostView.context.mainExecutor
+    return runCatching {
+      SurfaceControlCompat.Transaction()
+        .setVisibility(sc, false)
+        .addTransactionCommittedListener(
+          DIRECT_EXECUTOR,
+          object : SurfaceControlCompat.TransactionCommittedListener {
+            override fun onTransactionCommitted() {
+              // Aggiorna subito sul thread Binder di SurfaceFlinger (zero latenza Looper Main) così nessun
+              // `onBufferReady` in volo può ri-mostrare il front buffer sopra un foglio già spostato o un dialog.
+              scene.markHandoffCommitted(handoffEpoch)
+              mainExec.execute(onCommitted)
+            }
+          },
+        )
+        .commitTransactionOnDraw(root)
+      true
+    }.getOrDefault(false)
+  }
+
+  override fun clear(onCleared: (() -> Unit)?) {
+    val r = renderer
+    if (r == null || !valid) {
+      activeClearSeq = 0L
+      pendingClearCallback = null
+      r?.cancel()
+      onCleared?.invoke()
+      return
+    }
+    val seq = if (onCleared != null) ++clearSeqGen else 0L
+    activeClearSeq = seq
+    pendingClearCallback = onCleared
+    r.cancel()
+    if (onCleared != null) {
+      // Sentinella FIFO accodata subito dopo `ClearRequest`: garantisce la conferma anche se `cancel()` ha annullato
+      // un `DrawParamRequest` già in volo su GPU (dove `onFrameCancelled` salta `onBufferReady`).
+      val ack = WetToken(WetToken.CLEAR_ACK, null, EMPTY_WET_FRAME, 0L, 0L, 0).apply {
+        epoch = scene.activeEpoch
+        this.seq = seq
+      }
+      r.renderFrontBufferedLayer(ack)
+    }
   }
 
   override fun release() {
+    frontControl = null
+    activeClearSeq = 0L
+    pendingClearCallback = null
+    lastSurfaceWidth = 0
+    lastSurfaceHeight = 0
+    lastSurfaceFormat = 0
+    lastDisplayRotation = -1
     view.holder.removeCallback(lifecycle)
     renderer?.release(true)
     renderer = null
@@ -450,18 +657,46 @@ private class FrontBufferSurface(context: Context, private val scene: WetScene) 
   override var onReset: (() -> Unit)? = null
 
   override fun onDrawFrontBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, param: WetToken) {
+    if (param.kind == WetToken.CLEAR_ACK) {
+      completedClearSeq = param.seq
+      return
+    }
+    completedClearSeq = 0L
     scene.draw(canvas, param)
   }
 
   override fun onFrontBufferedLayerRenderComplete(
     frontBufferedLayerSurfaceControl: SurfaceControlCompat, transaction: SurfaceControlCompat.Transaction,
   ) {
-    scene.presented()
+    val ackSeq = completedClearSeq
+    completedClearSeq = 0L
+    frontControl = frontBufferedLayerSurfaceControl
+    if (scene.shouldHideLayer()) {
+      // Prima del commit HWUI lasciamo il front buffer visibile (lo nasconderà `commitTransactionOnDraw` in sync col
+      // foglio); dopo il commit HWUI teniamo il layer nascosto e notifichiamo la fine effettiva di `ClearRequest`+`CLEAR_ACK`.
+      if (scene.isHandoffCommitted()) {
+        transaction.setVisibility(frontBufferedLayerSurfaceControl, false)
+        if (ackSeq != 0L && ackSeq == activeClearSeq) {
+          val cb = pendingClearCallback
+          if (cb != null) {
+            pendingClearCallback = null
+            cb()
+          }
+        }
+      }
+    } else {
+      scene.presented()
+    }
   }
 
   override fun onDrawMultiBufferedLayer(canvas: Canvas, bufferWidth: Int, bufferHeight: Int, params: Collection<WetToken>) {
-    // Ci si arriva solo quando il sistema chiede di ridisegnare la superficie: si mostra lo stesso, finché il foglio
-    // non riprende i tratti.
-    scene.drawAll(canvas)
+    // Lo strato multi-buffer non deve mai fissare tratti: i tratti finiti vivono sul foglio e quelli bagnati solo sul
+    // front buffer. Pulirlo sempre evita tratti fantasma permanenti dopo `surfaceRedrawNeeded`.
+    canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+  }
+
+  private companion object {
+    val DIRECT_EXECUTOR = Executor { it.run() }
+    val EMPTY_WET_FRAME = WetFrame(Matrix(), RectF(), false, emptyList())
   }
 }
