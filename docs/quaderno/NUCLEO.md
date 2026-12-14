@@ -362,6 +362,8 @@ D40–D45 sono **in corso** e precedono tutto. Ogni pacchetto finisce con la sua
 
 ## 5. Implicazioni per la struttura (presentazioni e fogli di calcolo)
 
+**Stato (14/12 · Lotto 1, `4157d05`).** Chiusi i pilastri strutturali prima della migrazione: `NoteInfo.kind` (`DocumentKind` + `DocumentRegistry`), lettura forward-compatible del contenitore PN v2/v3+ (`catalog.unsupported`, zero corruzione su disco anche con `.pending`/`.rollback`), rimozione del rapporto `√2` fisso su `insertPage`/`continueText` + livello ordinato `PageObject`, filtro `DocumentTypes` per `kind` e routing `editor:<id>` verso `UnsupportedDocumentPage` (protetta da D54 se bloccata).
+
 Non entrano nella roadmap. Sono le scelte da fare **adesso** perché domani si possano aggiungere presentazioni e fogli di calcolo senza riscrivere, insieme a quelle che oggi lo impedirebbero.
 
 1. **Il tipo di documento nel catalogo e nel contenitore.**
