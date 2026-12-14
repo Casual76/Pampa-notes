@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
@@ -111,6 +112,52 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       field = value
       scroll.leftSide = value
     }
+  /** D46 / D41 · Colore di accento del tema per lazo e selezione (null = blu predefinito adattato a chiaro/scuro). */
+  var accentColor: Int? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+    }
+  /** D46 · Rispetta la preferenza di movimento ridotto per animazioni leggere sul foglio (es. lazo tratteggiato). */
+  var reducedMotion: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+    }
+  private val accentHsl = FloatArray(3)
+  private var cachedAccentRaw: Int = 0
+  private var cachedAccentDark: Boolean = false
+  private var cachedAccentAdapted: Int = 0
+  private var hasCachedAccent: Boolean = false
+
+  /**
+   * H1 · Adatta il colore di accento dell'app alla polarità effettiva della carta (`darkPaper`), così lazo e selezione
+   * restano ad alto contrasto anche con PDF chiari in tema scuro o foglio scuro in tema chiaro (zero allocazioni).
+   */
+  internal fun sheetAccent(darkPaper: Boolean): Int {
+    val raw = accentColor ?: return if (darkPaper) DEFAULT_DARK_ACCENT else DEFAULT_LIGHT_ACCENT
+    val opaque = raw or 0xff000000.toInt()
+    if (hasCachedAccent && cachedAccentRaw == opaque && cachedAccentDark == darkPaper) {
+      return cachedAccentAdapted
+    }
+    ColorUtils.colorToHSL(opaque, accentHsl)
+    if (accentHsl[1] > 0.05f) {
+      accentHsl[1] = accentHsl[1].coerceAtLeast(0.45f)
+    }
+    accentHsl[2] = if (darkPaper) {
+      accentHsl[2].coerceIn(0.66f, 0.82f)
+    } else {
+      accentHsl[2].coerceIn(0.32f, 0.48f)
+    }
+    val adapted = ColorUtils.HSLToColor(accentHsl) or 0xff000000.toInt()
+    cachedAccentRaw = opaque
+    cachedAccentDark = darkPaper
+    cachedAccentAdapted = adapted
+    hasCachedAccent = true
+    return adapted
+  }
   /** D49 · Sfoglio orizzontale «a libro» su note a pagine (alternativo allo scorrimento verticale continuo). */
   var horizontalPaging: Boolean = false
     private set
@@ -1388,6 +1435,8 @@ private const val CHECK_ACTION = 0x51000000
 private const val CHECK_ACTIONS = 20
 private const val CHECK_LABEL = 40
 private const val ENLARGE = 1.1f
+private const val DEFAULT_LIGHT_ACCENT = 0xff2563eb.toInt()
+private const val DEFAULT_DARK_ACCENT = 0xff7cb3ff.toInt()
 private val SELECTION_ACTIONS = intArrayOf(R.string.qn_selection_enlarge, R.string.qn_selection_shrink,
   R.string.qn_selection_turn, R.string.qn_copy_selection, R.string.qn_cut_selection)
 

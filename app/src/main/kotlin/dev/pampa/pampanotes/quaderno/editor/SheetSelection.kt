@@ -70,8 +70,24 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   private var rotationFrame: SelectionEdits.RotationFrame? = null
   private var live: Live? = null
 
-  private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-  private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val wash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val handleRect = RectF()
+  private val rotateArc = RectF()
+  private val rotateArrow = Path()
+  private var cachedDash: DashPathEffect? = null
+  private var cachedDashDensity = Float.NaN
   private val outlinePath = Path()
   private val corners = FloatArray(8)
 
@@ -361,19 +377,36 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     }
   }
 
-  /** Il contorno tratteggiato e, fuori dal gesto, le maniglie. */
+  private fun dashEffect(): DashPathEffect {
+    val density = sheet.resources.displayMetrics.density
+    val existing = cachedDash
+    if (existing != null && cachedDashDensity == density) return existing
+    cachedDashDensity = density
+    return DashPathEffect(floatArrayOf(5.5f * density, 4f * density), 0f).also { cachedDash = it }
+  }
+
+  /** D41 / D46 · Riquadro di selezione con velatura morbida, bordo a doppio contrasto, maniglie a pillola sui lati e rotazione dedicata. */
   fun drawOverlay(canvas: Canvas, view: SheetTransform, dark: Boolean) {
     if (ids.isEmpty()) return
-    val ink = if (dark) Color.WHITE else Color.BLACK
-    val paper = if (dark) Color.BLACK else Color.WHITE
+    val accent = sheet.sheetAccent(dark)
+    val paper = if (dark) 0xff1c1e24.toInt() else Color.WHITE
+    val haloColor = if (dark) Color.argb(175, 16, 18, 24) else Color.argb(190, 255, 255, 255)
+    val shadowColor = if (dark) Color.argb(90, 0, 0, 0) else Color.argb(40, 15, 23, 42)
     outlineCorners(view)
     outlinePath.rewind()
     outlinePath.moveTo(corners[0], corners[1])
     for (i in 2 until 8 step 2) outlinePath.lineTo(corners[i], corners[i + 1])
     outlinePath.close()
-    line.color = ink
-    line.strokeWidth = dp(1.5f)
-    line.pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
+    // Soft translucent selection tint inside the transformed selection quad.
+    wash.color = (accent and 0x00ffffff) or ((if (dark) 30 else 18) shl 24)
+    canvas.drawPath(outlinePath, wash)
+    // Dual-contrast dashed frame: clean over white, cream, dark paper, or colored PDFs.
+    halo.color = haloColor
+    halo.strokeWidth = dp(2.8f)
+    canvas.drawPath(outlinePath, halo)
+    line.color = accent
+    line.strokeWidth = dp(1.65f)
+    line.pathEffect = dashEffect()
     canvas.drawPath(outlinePath, line)
     if (active && grip != Grip.MOVE) return
     line.pathEffect = null
@@ -383,24 +416,89 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       val bottom = center(Grip.BOTTOM_RIGHT, view) ?: top
       val midX = ((top.x + bottom.x) / 2).toFloat()
       val edge = if (rotate.y < top.y) top.y else bottom.y
+      halo.strokeWidth = dp(3.0f)
+      canvas.drawLine(midX, edge.toFloat(), rotate.x.toFloat(), rotate.y.toFloat(), halo)
+      line.strokeWidth = dp(1.6f)
       canvas.drawLine(midX, edge.toFloat(), rotate.x.toFloat(), rotate.y.toFloat(), line)
     }
-    val radius = dp(KNOB_DP)
+    val cornerRadius = dp(KNOB_DP)
+    val pillLong = dp(PILL_LONG_DP)
+    val pillShort = dp(PILL_SHORT_DP)
+    val pillCorner = pillShort
+    val shadowPad = dp(1.6f)
+    val rotateRadius = dp(ROTATE_KNOB_DP)
+    shadow.color = shadowColor
+    knob.color = paper
+    line.strokeWidth = dp(1.85f)
     for (candidate in Grip.entries) {
       val at = center(candidate, view) ?: continue
-      knob.color = paper
-      canvas.drawCircle(at.x.toFloat(), at.y.toFloat(), radius, knob)
-      canvas.drawCircle(at.x.toFloat(), at.y.toFloat(), radius, line)
+      val cx = at.x.toFloat()
+      val cy = at.y.toFloat()
+      when (candidate) {
+        Grip.MOVE -> Unit
+        Grip.TOP_LEFT, Grip.TOP_RIGHT, Grip.BOTTOM_LEFT, Grip.BOTTOM_RIGHT -> {
+          canvas.drawCircle(cx, cy + dp(0.75f), cornerRadius + shadowPad, shadow)
+          canvas.drawCircle(cx, cy, cornerRadius, knob)
+          canvas.drawCircle(cx, cy, cornerRadius, line)
+        }
+        Grip.TOP, Grip.BOTTOM -> {
+          handleRect.set(cx - pillLong, cy - pillShort, cx + pillLong, cy + pillShort)
+          canvas.drawRoundRect(
+            handleRect.left - shadowPad * 0.6f, handleRect.top - shadowPad * 0.4f + dp(0.75f),
+            handleRect.right + shadowPad * 0.6f, handleRect.bottom + shadowPad * 0.6f + dp(0.75f),
+            pillCorner + shadowPad, pillCorner + shadowPad, shadow,
+          )
+          canvas.drawRoundRect(handleRect, pillCorner, pillCorner, knob)
+          canvas.drawRoundRect(handleRect, pillCorner, pillCorner, line)
+        }
+        Grip.LEFT, Grip.RIGHT -> {
+          handleRect.set(cx - pillShort, cy - pillLong, cx + pillShort, cy + pillLong)
+          canvas.drawRoundRect(
+            handleRect.left - shadowPad * 0.6f, handleRect.top - shadowPad * 0.4f + dp(0.75f),
+            handleRect.right + shadowPad * 0.6f, handleRect.bottom + shadowPad * 0.6f + dp(0.75f),
+            pillCorner + shadowPad, pillCorner + shadowPad, shadow,
+          )
+          canvas.drawRoundRect(handleRect, pillCorner, pillCorner, knob)
+          canvas.drawRoundRect(handleRect, pillCorner, pillCorner, line)
+        }
+        Grip.ROTATE -> {
+          canvas.drawCircle(cx, cy + dp(0.9f), rotateRadius + shadowPad, shadow)
+          canvas.drawCircle(cx, cy, rotateRadius, knob)
+          canvas.drawCircle(cx, cy, rotateRadius, line)
+          // Crisp curved clockwise rotation arrow glyph inside the rotate badge (80° → 325° = -35°).
+          val arcR = rotateRadius * 0.48f
+          rotateArc.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR)
+          line.strokeWidth = dp(1.5f)
+          canvas.drawArc(rotateArc, 80f, 245f, false, line)
+          val tipX = cx + arcR * ROTATE_COS
+          val tipY = cy + arcR * ROTATE_SIN
+          val head = dp(3.1f)
+          // Clockwise tangent at -35° is (-sin, cos); wings sweep cleanly behind it.
+          val bx = ROTATE_SIN
+          val by = -ROTATE_COS
+          rotateArrow.rewind()
+          rotateArrow.moveTo(tipX + head * (0.75f * bx - 0.65f * ROTATE_COS), tipY + head * (0.75f * by - 0.65f * ROTATE_SIN))
+          rotateArrow.lineTo(tipX, tipY)
+          rotateArrow.lineTo(tipX + head * (0.75f * bx + 0.65f * ROTATE_COS), tipY + head * (0.75f * by + 0.65f * ROTATE_SIN))
+          canvas.drawPath(rotateArrow, line)
+          line.strokeWidth = dp(1.85f)
+        }
+      }
     }
   }
 
   private companion object {
     /** Il tocco di una maniglia: 48 dp di diametro. */
     const val TOUCH_DP = 48f
-    const val KNOB_DP = 6f
+    const val KNOB_DP = 6.2f
+    const val PILL_LONG_DP = 7.2f
+    const val PILL_SHORT_DP = 3.0f
+    const val ROTATE_KNOB_DP = 10.5f
     const val ROTATE_GAP_DP = 40f
     const val SNAP_DEGREES = 4.0
     const val MIN_SCALE = .05
     const val MAX_SCALE = 20.0
+    val ROTATE_COS = cos(Math.toRadians(-35.0)).toFloat()
+    val ROTATE_SIN = sin(Math.toRadians(-35.0)).toFloat()
   }
 }

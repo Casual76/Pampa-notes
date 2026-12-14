@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.tools
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
@@ -79,6 +79,25 @@ internal val TapePattern.label: Int
     TapePattern.GRID -> R.string.qtools_tape_grid
     TapePattern.ZIGZAG -> R.string.qtools_tape_zigzag
     TapePattern.CONFETTI -> R.string.qtools_tape_confetti
+    TapePattern.FLOWERS -> R.string.qtools_tape_flowers
+    TapePattern.LEAVES -> R.string.qtools_tape_leaves
+    TapePattern.HEARTS -> R.string.qtools_tape_hearts
+    TapePattern.STARS_MOONS -> R.string.qtools_tape_stars_moons
+    TapePattern.TARTAN -> R.string.qtools_tape_tartan
+    TapePattern.GINGHAM -> R.string.qtools_tape_gingham
+    TapePattern.HOUNDSTOOTH -> R.string.qtools_tape_houndstooth
+    TapePattern.LINEN -> R.string.qtools_tape_linen
+    TapePattern.RULED_PAPER -> R.string.qtools_tape_ruled_paper
+    TapePattern.MILLIMETER -> R.string.qtools_tape_millimeter
+    TapePattern.STAMPS -> R.string.qtools_tape_stamps
+  }
+
+private val TapePalette.Group.label: Int
+  get() = when (this) {
+    TapePalette.Group.CLASSICS -> R.string.qtools_tape_group_classics
+    TapePalette.Group.NATURE -> R.string.qtools_tape_group_nature
+    TapePalette.Group.TEXTILES -> R.string.qtools_tape_group_textiles
+    TapePalette.Group.STATIONERY -> R.string.qtools_tape_group_stationery
   }
 
 /** The «Nastro» panel: one place for the look of the next strip, its placing and the review. */
@@ -245,34 +264,51 @@ private fun TapeColors(tools: NotebookTools, onTools: (NotebookTools) -> Unit, r
 
 @Composable
 private fun TapePatterns(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
-  val options = listOf(TapePattern.PLAIN to tools.tape.color) + TapePalette.presets
   val scheme = MaterialTheme.colorScheme
   val mirror = LocalLayoutDirection.current == LayoutDirection.Rtl
   Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-    for (row in options.chunked(3)) {
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-        for ((pattern, color) in row) {
-          val chosen = tools.tapePattern == pattern && (pattern == TapePattern.PLAIN || tools.tape.color == color)
-          val name = stringResource(pattern.label)
-          val shape = ContinuousCornerShape(FluidRadius.Control)
-          val sample = remember { TapeSample() }
-          Box(
-            Modifier.weight(1f).height(FluidMetrics.TouchTarget).clip(shape)
-              .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerLowest)
-              .selectable(chosen, role = Role.RadioButton) {
-                onTools(tools.copy(tapePattern = pattern, tape = tools.tape.copy(color = color or (0xff shl 24))))
+    for ((group, presets) in TapePalette.groups) {
+      Text(
+        text = stringResource(group.label),
+        style = MaterialTheme.typography.labelMedium,
+        color = scheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = if (group == TapePalette.Group.CLASSICS) 0.dp else 4.dp),
+      )
+      val options = if (group == TapePalette.Group.CLASSICS) {
+        listOf(TapePattern.PLAIN to tools.tape.color) + presets
+      } else presets
+      for (row in options.chunked(3)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+          for ((pattern, color) in row) {
+            val chosen = tools.tapePattern == pattern
+            val name = stringResource(pattern.label)
+            val shape = ContinuousCornerShape(FluidRadius.Control)
+            val borderShape = shape.fluidClipShape
+            val sample = remember { TapeSample() }
+            Box(
+              Modifier.weight(1f).height(FluidMetrics.TouchTarget)
+                .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerLowest, borderShape)
+                .border(
+                  width = if (chosen) 1.5.dp else 0.75.dp,
+                  color = if (chosen) scheme.primary else scheme.outlineVariant.copy(alpha = .45f),
+                  shape = borderShape,
+                )
+                .fluidClip(shape)
+                .selectable(chosen, role = Role.RadioButton) {
+                  onTools(tools.copy(tapePattern = pattern, tape = tools.tape.copy(color = color or (0xff shl 24))))
+                }
+                .semantics { contentDescription = name },
+              contentAlignment = Alignment.Center,
+            ) {
+              Canvas(Modifier.fillMaxSize().padding(FluidMetrics.GlassSpacing)) {
+                // A short, full swatch: the pattern has to be readable at the size of a button.
+                val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 60f)
+                drawSample(sample, stroke, minOf(size.width / 92f, size.height / 32f), mirror)
               }
-              .semantics { contentDescription = name },
-            contentAlignment = Alignment.Center,
-          ) {
-            Canvas(Modifier.fillMaxSize().padding(FluidMetrics.GlassSpacing)) {
-              // A short, full swatch: the pattern has to be readable at the size of a button.
-              val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 60f)
-              drawSample(sample, stroke, minOf(size.width / 92f, size.height / 32f), mirror)
             }
           }
+          repeat(3 - row.size) { Box(Modifier.weight(1f)) }
         }
-        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
       }
     }
   }

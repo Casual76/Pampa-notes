@@ -211,8 +211,9 @@ class TapeLookTest {
     val rows = TapePalette.presets.mapIndexed { i, (pattern, color) ->
       strip("p$i", color, pattern, 44f, 40f, 40f + i * 58f, 400f, 40f + i * 58f)
     }
-    save("motivi", render(rows, 0f, 440, 560))
-    save("motivi-scoperti", render(rows, 1f, 440, 560))
+    val galleryHeight = (40 + TapePalette.presets.size * 58).coerceAtLeast(560)
+    save("motivi", render(rows, 0f, 440, galleryHeight))
+    save("motivi-scoperti", render(rows, 1f, 440, galleryHeight))
     val colors = TapePalette.colors.mapIndexed { i, color ->
       strip("c$i", color, TapePattern.PLAIN, 36f, 40f, 34f + i * 50f, 300f, 34f + i * 50f)
     }

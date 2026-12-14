@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -182,11 +183,18 @@ internal fun LibraryNoteTile(
       ),
     verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
   ) {
+    val borderShape = shape.fluidClipShape
     Box(
       Modifier
         .fillMaxWidth()
         .aspectRatio(1f)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, borderShape)
+        .border(
+          width = if (selected == true) 2.dp else 0.75.dp,
+          color = if (selected == true) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f),
+          shape = borderShape,
+        )
         .fluidClip(shape),
     ) {
       Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
@@ -373,10 +381,16 @@ internal fun LibraryNoteListRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
   ) {
+    val thumbBorderShape = thumbShape.fluidClipShape
     Box(
       Modifier
         .size(60.dp)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh, thumbShape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, thumbBorderShape)
+        .border(
+          width = 0.75.dp,
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f),
+          shape = thumbBorderShape,
+        )
         .fluidClip(thumbShape),
     ) {
       Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {

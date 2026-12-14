@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -18,9 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
@@ -38,6 +41,7 @@ internal fun NotebookToolPanel(
   source: FluidTransitionSource?,
   title: String,
   close: () -> Unit,
+  icon: ImageVector? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   FluidGlassModalPortal(
@@ -46,14 +50,37 @@ internal fun NotebookToolPanel(
   ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
+    val badgeTone = MaterialTheme.colorScheme.primary
     // Keep the header in the scroll range too. With large type a fixed header can
     // take all the space above a landscape keyboard.
     Column(Modifier.fillMaxWidth().dismissPageSheetOnEscape(close).focusRequester(focus).focusable()
       .verticalScroll(rememberScrollState()).padding(FluidSheetScaffoldDefaults.ContentPadding),
       verticalArrangement = Arrangement.spacedBy(FluidMetrics.GroupSpacing)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
-        FluidBarAction(FluidIcons.Close, stringResource(R.string.qtools_panel_close), close)
+      Column(verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+        Row(
+          Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        ) {
+          if (icon != null) {
+            Box(
+              modifier = Modifier
+                .size(32.dp)
+                .background(badgeTone.copy(alpha = .14f), FluidCapsuleShape)
+                .border(0.75.dp, badgeTone.copy(alpha = .32f), FluidCapsuleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              FluidIcon(icon, null, tint = badgeTone, modifier = Modifier.size(18.dp))
+            }
+          }
+          Text(
+            title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f).semantics { heading() },
+          )
+          FluidBarAction(FluidIcons.Close, stringResource(R.string.qtools_panel_close), close)
+        }
+        FluidListDivider()
       }
       content()
     }

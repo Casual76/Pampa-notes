@@ -36,11 +36,30 @@ internal object TapePalette {
 
   val colors = intArrayOf(LEMON, LAVENDER, MINT, PEACH, SKY, ROSE, SAGE, SAND, SLATE, NIGHT)
 
-  /** Ready-made washi tapes for the «Schema» tab: a pattern on its own base. */
+  /** D61 · Famiglie ordinate per la scheda «Schema» del pannello Nastro. */
+  enum class Group { CLASSICS, NATURE, TEXTILES, STATIONERY }
+
+  /** Ready-made washi tapes for the «Schema» tab: the 8 classic geometric patterns first, followed by D61 motifs. */
   val presets = listOf(
     TapePattern.DOTS to PEACH, TapePattern.STRIPES to MINT, TapePattern.CHECKS to SKY,
     TapePattern.CROSSES to SAND, TapePattern.GRID to ROSE, TapePattern.WAVES to LAVENDER,
     TapePattern.ZIGZAG to LEMON, TapePattern.CONFETTI to SLATE,
+    // D61 · Natura e simboli
+    TapePattern.FLOWERS to ROSE, TapePattern.LEAVES to SAGE,
+    TapePattern.HEARTS to PEACH, TapePattern.STARS_MOONS to NIGHT,
+    // D61 · Tessuti
+    TapePattern.TARTAN to SAGE, TapePattern.GINGHAM to SKY,
+    TapePattern.HOUNDSTOOTH to SLATE, TapePattern.LINEN to SAND,
+    // D61 · Cancelleria
+    TapePattern.RULED_PAPER to LEMON, TapePattern.MILLIMETER to MINT,
+    TapePattern.STAMPS to LAVENDER,
+  )
+
+  val groups: List<Pair<Group, List<Pair<TapePattern, Int>>>> = listOf(
+    Group.CLASSICS to presets.subList(0, 8),
+    Group.NATURE to presets.subList(8, 12),
+    Group.TEXTILES to presets.subList(12, 16),
+    Group.STATIONERY to presets.subList(16, 19),
   )
 }
 
@@ -324,6 +343,392 @@ internal class TapeLook {
             drawn++
           }
         }
+        TapePattern.FLOWERS -> {
+          ink.style = Paint.Style.FILL
+          val step = u * 1.25f
+          val second = accent(base, 48f)
+          val fRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val fCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val orbit = step * .185f
+          val petal = step * .135f
+          val core = step * .105f
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          for (j in fRows) for (i in fCols) {
+            val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+            val cy = j * step
+            ink.color = tint
+            ink.alpha = baseAlpha
+            for (k in 0 until 5) {
+              canvas.drawCircle(cx + PETAL_COS[k] * orbit, cy + PETAL_SIN[k] * orbit, petal, ink)
+            }
+            ink.color = second
+            ink.alpha = baseAlpha
+            canvas.drawCircle(cx, cy, core, ink)
+            drawn += 6
+          }
+        }
+        TapePattern.LEAVES -> {
+          val step = u * 1.3f
+          val second = accent(base, -24f)
+          val lRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val lCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          for (j in lRows) {
+            motif.rewind()
+            var rowSegments = 0
+            val cy = j * step
+            for (i in lCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              val dir = if (((i + j) and 1) == 0) 1f else -1f
+              // Upper-left botanical leaf blade
+              val ax = cx - .04f * step * dir
+              val ay = cy + .04f * step
+              val tip1x = cx - .28f * step * dir
+              val tip1y = cy - .26f * step
+              motif.moveTo(ax, ay)
+              motif.quadTo(cx - .30f * step * dir, cy - .02f * step, tip1x, tip1y)
+              motif.quadTo(cx - .02f * step * dir, cy - .24f * step, ax, ay)
+              motif.close()
+              // Lower-right botanical leaf blade
+              val bx = cx + .04f * step * dir
+              val by = cy - .04f * step
+              val tip2x = cx + .30f * step * dir
+              val tip2y = cy + .22f * step
+              motif.moveTo(bx, by)
+              motif.quadTo(cx + .30f * step * dir, cy - .04f * step, tip2x, tip2y)
+              motif.quadTo(cx + .06f * step * dir, cy + .24f * step, bx, by)
+              motif.close()
+              rowSegments += 4
+            }
+            if (rowSegments > 0) {
+              ink.style = Paint.Style.FILL
+              ink.color = tint
+              ink.alpha = (baseAlpha * .88f).roundToInt()
+              canvas.drawPath(motif, ink)
+              drawn += rowSegments
+            }
+            ink.style = Paint.Style.STROKE
+            ink.strokeWidth = u * .055f
+            ink.color = second
+            ink.alpha = baseAlpha
+            for (i in lCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              val dir = if (((i + j) and 1) == 0) 1f else -1f
+              canvas.drawLine(cx - .24f * step * dir, cy + .24f * step, cx + .24f * step * dir, cy - .24f * step, ink)
+              drawn++
+            }
+          }
+        }
+        TapePattern.HEARTS -> {
+          ink.style = Paint.Style.FILL
+          val step = u * 1.2f
+          val hRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val hCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val r = step * .25f
+          for (j in hRows) {
+            motif.rewind()
+            var rowSegments = 0
+            val cy = j * step
+            for (i in hCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              motif.moveTo(cx, cy + r * .88f)
+              motif.cubicTo(cx - r * 1.18f, cy + r * .16f, cx - r * 1.08f, cy - r * .86f, cx, cy - r * .28f)
+              motif.cubicTo(cx + r * 1.08f, cy - r * .86f, cx + r * 1.18f, cy + r * .16f, cx, cy + r * .88f)
+              motif.close()
+              rowSegments += 2
+            }
+            if (rowSegments > 0) {
+              canvas.drawPath(motif, ink)
+              drawn += rowSegments
+            }
+          }
+        }
+        TapePattern.STARS_MOONS -> {
+          ink.style = Paint.Style.FILL
+          val step = u * 1.25f
+          val second = accent(base, 42f)
+          val sRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val sCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val outer = step * .27f
+          val inner = step * .115f
+          val moon = step * .25f
+          val sparkle = step * .045f
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          for (j in sRows) {
+            motif.rewind()
+            var rowSegments = 0
+            val cy = j * step
+            for (i in sCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              if (((i + j) and 1) == 0) {
+                motif.moveTo(cx + STAR_COS[0] * outer, cy + STAR_SIN[0] * outer)
+                for (k in 1 until 10) {
+                  val rad = if ((k and 1) == 0) outer else inner
+                  motif.lineTo(cx + STAR_COS[k] * rad, cy + STAR_SIN[k] * rad)
+                }
+                motif.close()
+                rowSegments += 10
+              } else {
+                // Crescent moon facing upper-right
+                motif.moveTo(cx + moon * .35f, cy - moon * .86f)
+                motif.cubicTo(cx - moon * .95f, cy - moon * .72f, cx - moon * .95f, cy + moon * .72f, cx + moon * .35f, cy + moon * .86f)
+                motif.cubicTo(cx - moon * .34f, cy + moon * .48f, cx - moon * .34f, cy - moon * .48f, cx + moon * .35f, cy - moon * .86f)
+                motif.close()
+                rowSegments += 2
+              }
+            }
+            if (rowSegments > 0) {
+              ink.color = tint
+              ink.alpha = baseAlpha
+              canvas.drawPath(motif, ink)
+              drawn += rowSegments
+            }
+            ink.color = second
+            ink.alpha = baseAlpha
+            for (i in sCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              canvas.drawCircle(cx + step * .34f, cy - step * .28f, sparkle, ink)
+              drawn++
+            }
+          }
+        }
+        TapePattern.TARTAN -> {
+          val step = u * 1.45f
+          val second = accent(base, 145f)
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val tRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val tCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          ink.style = Paint.Style.FILL
+          ink.color = tint
+          ink.alpha = (baseAlpha * .34f).roundToInt()
+          val wide = step * .17f
+          for (j in tRows) {
+            canvas.drawRect(left - u, j * step - wide, right + u, j * step + wide, ink)
+            drawn++
+          }
+          for (i in tCols) {
+            canvas.drawRect(i * step - wide, top - u, i * step + wide, bottom + u, ink)
+            drawn++
+          }
+          ink.color = second
+          ink.alpha = (baseAlpha * .28f).roundToInt()
+          val narrow = step * .07f
+          val offset = step * .38f
+          for (j in tRows) {
+            canvas.drawRect(left - u, j * step + offset - narrow, right + u, j * step + offset + narrow, ink)
+            drawn++
+          }
+          for (i in tCols) {
+            canvas.drawRect(i * step + offset - narrow, top - u, i * step + offset + narrow, bottom + u, ink)
+            drawn++
+          }
+          ink.style = Paint.Style.STROKE
+          ink.strokeCap = Paint.Cap.BUTT
+          ink.strokeWidth = u * .055f
+          ink.color = second
+          ink.alpha = (baseAlpha * .82f).roundToInt()
+          for (j in tRows) {
+            canvas.drawLine(left - u, j * step, right + u, j * step, ink)
+            drawn++
+          }
+          for (i in tCols) {
+            canvas.drawLine(i * step, top - u, i * step, bottom + u, ink)
+            drawn++
+          }
+        }
+        TapePattern.GINGHAM -> {
+          val step = u * 1.05f
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val gRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val gCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val half = step * .25f
+          ink.style = Paint.Style.FILL
+          ink.color = tint
+          ink.alpha = (baseAlpha * .38f).roundToInt()
+          for (j in gRows) {
+            canvas.drawRect(left - u, j * step - half, right + u, j * step + half, ink)
+            drawn++
+          }
+          for (i in gCols) {
+            canvas.drawRect(i * step - half, top - u, i * step + half, bottom + u, ink)
+            drawn++
+          }
+          // Fine woven selvedge hairlines along band borders distinguish Vichy from plain Checks.
+          ink.style = Paint.Style.STROKE
+          ink.strokeCap = Paint.Cap.BUTT
+          ink.strokeWidth = u * .04f
+          ink.alpha = (baseAlpha * .42f).roundToInt()
+          for (j in gRows) {
+            canvas.drawLine(left - u, j * step - half, right + u, j * step - half, ink)
+            canvas.drawLine(left - u, j * step + half, right + u, j * step + half, ink)
+            drawn += 2
+          }
+          for (i in gCols) {
+            canvas.drawLine(i * step - half, top - u, i * step - half, bottom + u, ink)
+            canvas.drawLine(i * step + half, top - u, i * step + half, bottom + u, ink)
+            drawn += 2
+          }
+        }
+        TapePattern.HOUNDSTOOTH -> {
+          ink.style = Paint.Style.FILL
+          val step = u * 1.05f
+          val pRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val pCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val h = step * .25f
+          for (j in pRows) {
+            motif.rewind()
+            var rowSegments = 0
+            val cy = j * step
+            for (i in pCols) {
+              val cx = (i + if ((j and 1) != 0) .5f else 0f) * step
+              motif.moveTo(cx - h, cy - h)
+              motif.lineTo(cx + h, cy - h)
+              motif.lineTo(cx + 2f * h, cy - 2f * h)
+              motif.lineTo(cx + 2f * h, cy)
+              motif.lineTo(cx + h, cy + h)
+              motif.lineTo(cx + h, cy + 2f * h)
+              motif.lineTo(cx - h, cy + h)
+              motif.lineTo(cx - 2f * h, cy + 2f * h)
+              motif.lineTo(cx - 2f * h, cy)
+              motif.lineTo(cx - h, cy)
+              motif.close()
+              rowSegments += 10
+            }
+            if (rowSegments > 0) {
+              canvas.drawPath(motif, ink)
+              drawn += rowSegments
+            }
+          }
+        }
+        TapePattern.LINEN -> {
+          ink.style = Paint.Style.STROKE
+          val step = u * .85f
+          val seed = stroke.id.hashCode()
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val wRows = floor(top / step).toInt() - 1..ceil(bottom / step).toInt() + 1
+          val wCols = floor(left / step).toInt() - 1..ceil(right / step).toInt() + 1
+          val seg = step * .38f
+          for (j in wRows) for (i in wCols) {
+            val h = mix(seed, i, j)
+            val cx = i * step
+            val cy = j * step
+            val jx = (((h and 0xff) / 255f) - .5f) * step * .32f
+            val jy = ((((h ushr 8) and 0xff) / 255f) - .5f) * step * .32f
+            ink.alpha = (baseAlpha * (.55f + (((h ushr 16) and 3) * .1f))).roundToInt()
+            ink.strokeWidth = u * (.048f + (((h ushr 18) and 3) * .014f))
+            canvas.drawLine(cx - seg + jx, cy + jy, cx + seg + jx, cy + jy, ink)
+            ink.alpha = (baseAlpha * .46f).roundToInt()
+            ink.strokeWidth = u * .045f
+            canvas.drawLine(cx - seg * .85f - jx, cy + step * .44f + jy * .5f,
+              cx + seg * .85f - jx, cy + step * .44f + jy * .5f, ink)
+            ink.alpha = (baseAlpha * .52f).roundToInt()
+            canvas.drawLine(cx + jx * .8f, cy - seg + jy, cx + jx * .8f, cy + seg + jy, ink)
+            drawn += 3
+          }
+        }
+        TapePattern.RULED_PAPER -> {
+          ink.style = Paint.Style.STROKE
+          ink.strokeCap = Paint.Cap.BUTT
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val step = u * .48f
+          ink.color = tint
+          ink.alpha = (baseAlpha * .78f).roundToInt()
+          ink.strokeWidth = u * .055f
+          var y = floor(top / step) * step
+          while (y <= bottom + step) {
+            canvas.drawLine(left - u, y, right + u, y, ink)
+            drawn++
+            y += step
+          }
+          // Classic double notebook margin rule
+          val marginStep = u * 4.2f
+          val marginGap = u * .14f
+          ink.color = accent(base, 145f)
+          ink.alpha = (baseAlpha * .88f).roundToInt()
+          ink.strokeWidth = u * .06f
+          var x = floor(left / marginStep) * marginStep
+          while (x <= right + marginStep) {
+            canvas.drawLine(x, top - u, x, bottom + u, ink)
+            canvas.drawLine(x + marginGap, top - u, x + marginGap, bottom + u, ink)
+            drawn += 2
+            x += marginStep
+          }
+        }
+        TapePattern.MILLIMETER -> {
+          ink.style = Paint.Style.STROKE
+          ink.strokeCap = Paint.Cap.BUTT
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val minor = u * .28f
+          val minorAlpha = (baseAlpha * .40f).roundToInt()
+          val majorAlpha = (baseAlpha * .94f).roundToInt()
+          val minorW = u * .035f
+          val majorW = u * .078f
+          val yStart = floor(top / minor).toInt() - 1
+          val yEnd = ceil(bottom / minor).toInt() + 1
+          for (yi in yStart..yEnd) {
+            val major = yi % 5 == 0
+            ink.alpha = if (major) majorAlpha else minorAlpha
+            ink.strokeWidth = if (major) majorW else minorW
+            val py = yi * minor
+            canvas.drawLine(left - u, py, right + u, py, ink)
+            drawn++
+          }
+          val xStart = floor(left / minor).toInt() - 1
+          val xEnd = ceil(right / minor).toInt() + 1
+          for (xi in xStart..xEnd) {
+            val major = xi % 5 == 0
+            ink.alpha = if (major) majorAlpha else minorAlpha
+            ink.strokeWidth = if (major) majorW else minorW
+            val px = xi * minor
+            canvas.drawLine(px, top - u, px, bottom + u, ink)
+            drawn++
+          }
+        }
+        TapePattern.STAMPS -> {
+          val sx = u * 1.55f
+          val sy = u * 1.35f
+          val second = accent(base, 42f)
+          val baseAlpha = (ACCENT_ALPHA * alpha).roundToInt()
+          val stRows = floor(top / sy).toInt() - 1..ceil(bottom / sy).toInt() + 1
+          val stCols = floor(left / sx).toInt() - 1..ceil(right / sx).toInt() + 1
+          val rw = sx * .31f
+          val rh = sy * .30f
+          val perfX = sx * .38f
+          val perfY = sy * .37f
+          val perfR = u * .045f
+          for (j in stRows) for (i in stCols) {
+            val cx = i * sx
+            val cy = j * sy
+            // Inner postage stamp frame
+            ink.style = Paint.Style.STROKE
+            ink.strokeWidth = u * .065f
+            ink.color = tint
+            ink.alpha = baseAlpha
+            canvas.drawRect(cx - rw, cy - rh, cx + rw, cy + rh, ink)
+            // Cancellation waves / lines inside stamp
+            ink.strokeWidth = u * .048f
+            ink.alpha = (baseAlpha * .78f).roundToInt()
+            canvas.drawLine(cx - rw * .62f, cy + rh * .15f, cx + rw * .24f, cy + rh * .15f, ink)
+            canvas.drawLine(cx - rw * .62f, cy + rh * .48f, cx + rw * .52f, cy + rh * .48f, ink)
+            // Corner emblem dot
+            ink.style = Paint.Style.FILL
+            ink.color = second
+            ink.alpha = baseAlpha
+            canvas.drawCircle(cx + rw * .42f, cy - rh * .32f, u * .09f, ink)
+            // Perforated outer border dots (3 top, 3 bottom, 2 left, 2 right)
+            ink.color = tint
+            ink.alpha = (baseAlpha * .85f).roundToInt()
+            for (k in -1..1) {
+              canvas.drawCircle(cx + k * perfX * .62f, cy - perfY, perfR, ink)
+              canvas.drawCircle(cx + k * perfX * .62f, cy + perfY, perfR, ink)
+            }
+            canvas.drawCircle(cx - perfX, cy - perfY * .34f, perfR, ink)
+            canvas.drawCircle(cx - perfX, cy + perfY * .34f, perfR, ink)
+            canvas.drawCircle(cx + perfX, cy - perfY * .34f, perfR, ink)
+            canvas.drawCircle(cx + perfX, cy + perfY * .34f, perfR, ink)
+            drawn += 14
+          }
+        }
       }
     } finally {
       canvas.restoreToCount(saved)
@@ -364,5 +769,9 @@ internal class TapeLook {
     private const val MAX_CELLS = 6000f
     private const val CONFETTI_TURN = 150f
     private const val ACCENT_ALPHA = 195
+    private val PETAL_COS = FloatArray(5) { k -> cos((-90.0 + k * 72.0) * Math.PI / 180.0).toFloat() }
+    private val PETAL_SIN = FloatArray(5) { k -> sin((-90.0 + k * 72.0) * Math.PI / 180.0).toFloat() }
+    private val STAR_COS = FloatArray(10) { k -> cos((-90.0 + k * 36.0) * Math.PI / 180.0).toFloat() }
+    private val STAR_SIN = FloatArray(10) { k -> sin((-90.0 + k * 36.0) * Math.PI / 180.0).toFloat() }
   }
 }

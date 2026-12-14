@@ -1,0 +1,26 @@
+<resources>
+  <!-- D61 · Study tape pattern families -->
+  <string name="qtools_tape_group_classics">Classics</string>
+  <string name="qtools_tape_group_nature">Nature &amp; symbols</string>
+  <string name="qtools_tape_group_textiles">Textiles</string>
+  <string name="qtools_tape_group_stationery">Stationery</string>
+
+  <!-- D61 · Custom hand-drawn study tape patterns -->
+  <string name="qtools_tape_flowers">Flowers</string>
+  <string name="qtools_tape_leaves">Leaves</string>
+  <string name="qtools_tape_hearts">Hearts</string>
+  <string name="qtools_tape_stars_moons">Stars &amp; moons</string>
+  <string name="qtools_tape_tartan">Tartan</string>
+  <string name="qtools_tape_gingham">Gingham</string>
+  <string name="qtools_tape_houndstooth">Houndstooth</string>
+  <string name="qtools_tape_linen">Linen</string>
+  <string name="qtools_tape_ruled_paper">Ruled paper</string>
+  <string name="qtools_tape_millimeter">Millimeter</string>
+  <string name="qtools_tape_stamps">Postage stamps</string>
+
+  <!-- D46 / NUCLEO 1.5 · Illustrated library covers -->
+  <string name="qlibrary_botanical">Botanical</string>
+  <string name="qlibrary_geometric">Geometric</string>
+  <string name="qlibrary_paper_craft">Stationery</string>
+  <string name="qlibrary_aurora">Aurora</string>
+</resources>

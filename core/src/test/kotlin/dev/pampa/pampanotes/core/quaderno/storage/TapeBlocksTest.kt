@@ -56,7 +56,7 @@ class TapeBlocksTest {
 
   // M1: what a newer writer stored comes back untouched, even keys and values unknown here.
   @Test fun unknownAttributesAndValuesAreWrittenBackUnchanged() {
-    val block = newer(listOf("tape.glitter" to "1", "tape.pattern" to "HEARTS", "pen.texture" to "ruvido"))
+    val block = newer(listOf("tape.glitter" to "1", "tape.pattern" to "FUTURE_PATTERN_V99", "pen.texture" to "ruvido"))
     val strokes = InkBlocks.decode(block, budget())
     assertEquals(TapePattern.PLAIN, strokes[0].tape?.pattern ?: TapePattern.PLAIN)
     assertArrayEquals(block, InkBlocks.encode(strokes))
@@ -140,7 +140,7 @@ class TapeBlocksTest {
     val old = InkBlocks.decode(block(1, null), budget())
     assertEquals(listOf("a", "b"), old.map { it.id })
     assertTrue(old.all { it.tape == null && it.color == 0x40c15e1a })
-    val newer = InkBlocks.decode(block(2, listOf("tape.pattern" to "HEARTS", "tape.fit" to "MIDDLE",
+    val newer = InkBlocks.decode(block(2, listOf("tape.pattern" to "FUTURE_PATTERN_V99", "tape.fit" to "MIDDLE",
       "tape.glitter" to "1")), budget())
     assertEquals(listOf("a", "b"), newer.map { it.id })
     assertTrue(newer.all { it.tape == null && it.storedAttributes.isNotEmpty() })
