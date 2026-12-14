@@ -11,6 +11,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookBatch
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
+import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,6 +68,7 @@ internal suspend fun prepareBatch(
         val reason = when (error) {
           is SamsungAlreadyImported -> R.string.qn_samsung_known
           is SamsungCheckUnavailable -> R.string.qn_samsung_check_skipped
+          is UnsupportedDocument -> R.string.qmulti_unsupported_import
           is UnsupportedVoice -> R.string.qn_voice_unsupported
           is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript

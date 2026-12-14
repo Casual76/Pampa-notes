@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
 import java.text.Normalizer
@@ -63,6 +64,9 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
    * griglia le mostra lo decide [librarySections]. [library] è l'albero intero: il cestino mostra anche le note delle
    * cartelle eliminate, mai quelle di una cartella non classificata.
    */
+  fun trashedClassified(library: LibraryPreferences): List<NoteInfo> =
+    all.filter { it.trashedAt != null && (it.folderId == NoteInfo.ROOT || library.classified(it.folderId)) }
+
   fun visible(
     library: LibraryPreferences,
     view: LibraryView,
@@ -71,13 +75,14 @@ internal class LibraryNotes(private val all: List<NoteInfo>) {
     recordings: Set<String> = emptySet(),
     type: DocumentType = DocumentTypes.Documents,
     activeTag: String? = null,
+    unsupported: Set<String> = emptySet(),
   ): List<NoteInfo> {
     val available = library.forDisplay()
     fun permitted(note: NoteInfo) = note.folderId == NoteInfo.ROOT || note.folderId in available.folders
     val readable = active.filter { permitted(it) && type.accepts(it) }
     if (query.isNotBlank()) {
-      // D54 · Le note bloccate non compaiono mai nei risultati di ricerca.
-      val searchable = readable.filterNot { it.locked }
+      // D54 / NUCLEO §5.1 · Note bloccate e documenti di tipi/versioni futuri non entrano mai nei risultati di ricerca.
+      val searchable = readable.filterNot { it.locked || it.id in unsupported || !DocumentKind.isSupported(it.kind) }
       val titles = available.visibleNotes(searchable, query)
       if (matches.isEmpty()) return titles
       val ids = titles.mapTo(hashSetOf()) { it.id }

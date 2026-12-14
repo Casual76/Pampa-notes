@@ -25,6 +25,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import java.io.File
 import java.io.IOException
@@ -150,7 +151,7 @@ internal class NotebookFiles(
           return ImportPreview(temp, folder, listOf(converted.document), converted.assets, IncomingKind.SAMSUNG,
             samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
-        if (NotebookArchive.isVersionTwo(source)) {
+        if (NotebookArchive.isNativeVersionTwoOrNewer(source)) {
           val prepared = PreparedCurrent.read(source).reviewAudio(scratch, { task.ensureActive() }) { asset, file ->
             VoiceImport.acceptableTimes(asset, file, scratch) { task.ensureActive() }
           }
@@ -308,6 +309,7 @@ internal class NotebookFiles(
         if (directory == null) throw error
         failures[ids.single()] = when (error) {
           is dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage -> R.string.qn_photo_overflow
+          is UnsupportedDocument -> R.string.qmulti_unsupported_action
           is StaleRevision -> R.string.qn_export_changed
           is UnavailableAudio -> R.string.qn_export_voice
           else -> R.string.qn_export_destination

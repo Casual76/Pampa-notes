@@ -50,6 +50,7 @@ import dev.antigravity.fluidengine.ui.page.FluidPageHost
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
@@ -292,8 +293,9 @@ private fun NotebookPages(
     }
   }
   val active = model.session
+  val unsupported = model.unsupportedOpen
   val id = active?.noteId
-  val stack = quadernoStack(id, model.settingsOpen)
+  val stack = quadernoStack(id ?: unsupported?.info?.id, model.settingsOpen)
   var switching by rememberSaveable { mutableStateOf(false) }
   // M9 / H7 · Se cambia la nota attiva o viene ribloccata allo sfondo, chiude il selettore ⇄.
   LaunchedEffect(id, model.relocked) { switching = false }
@@ -317,9 +319,18 @@ private fun NotebookPages(
     onPickNote = model::applyIncomingShareToNote,
     onDismiss = model::dismissIncomingShare,
   )
-  // Indietro (D55): la nota torna a chi l'ha aperta, le Impostazioni alla biblioteca; la biblioteca risale da sé.
-  FluidPageHost(stack = stack, onBack = { if (model.session != null) model.close() else model.closeSettings() },
-    modifier = Modifier.fillMaxSize(), backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled) { key ->
+  // Indietro (D55 / NUCLEO §5.4): la nota o il documento non apribile torna a chi l'ha aperto, le Impostazioni alla biblioteca.
+  FluidPageHost(
+    stack = stack,
+    onBack = {
+      when {
+        model.session != null -> model.close()
+        model.unsupportedOpen != null -> model.closeUnsupported()
+        else -> model.closeSettings()
+      }
+    },
+    modifier = Modifier.fillMaxSize(), backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled,
+  ) { key ->
     if (key == SETTINGS_PAGE) {
       QuadernoSettingsPage(
         previewTypes = model.device.previewTypes,
@@ -356,7 +367,15 @@ private fun NotebookPages(
         preview = { noteId ->
           val info = index[noteId]
           val revision = catalog.revisions[noteId]
-          if (info != null && revision != null) NoteThumbnail(info, revision, model.store, model.media)
+          if (info != null && revision != null) {
+            NoteThumbnail(
+              info = info,
+              revision = revision,
+              store = model.store,
+              media = model.media,
+              unsupported = noteId in catalog.unsupported || !DocumentKind.isSupported(info.kind),
+            )
+          }
         },
         extras = LibraryExtras(
           opened = model.device.opened.at,
@@ -381,10 +400,16 @@ private fun NotebookPages(
           onConsumeInitialSearch = { model.consumeLibrarySearch() },
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
+          unsupported = catalog.unsupported,
         ),
       )
     } else {
-      (active?.takeIf { key == "editor:${it.noteId}" } ?: model.closing?.takeIf { key == "editor:${it.noteId}" })?.let { session ->
+      val sessionForKey = active?.takeIf { key == editorPage(it.noteId) }
+        ?: model.closing?.takeIf { key == editorPage(it.noteId) }
+      val unsupportedForKey = unsupported?.takeIf { key == editorPage(it.info.id) }
+        ?: model.closingUnsupported?.takeIf { key == editorPage(it.info.id) }
+      if (sessionForKey != null) {
+        val session = sessionForKey
         val editorState by session.state.collectAsStateWithLifecycle()
         // H2 · Copre la nota bloccata sia da ribloccata sia durante tutta l'animazione di chiusura (`session !== active`).
         val lockedNow = editorState.document.info.locked && (model.relocked || session !== active)
@@ -458,6 +483,21 @@ private fun NotebookPages(
           onShareSelection = model::shareSelection,
           onOpenLink = onOpenLink,
         )
+        }
+      } else if (unsupportedForKey != null) {
+        // BLOCKER #1 / D54 · Anche i documenti futuri bloccati restano coperti da FluidLockedContent (riblocco + chiusura).
+        val lockedNow = unsupportedForKey.info.locked && (model.unsupportedRelocked || unsupportedForKey !== unsupported)
+        val lockedTitle = unsupportedForKey.info.title.ifBlank { stringResource(R.string.note_untitled) }
+        FluidLockedContent(
+          unlocked = !lockedNow,
+          title = lockedTitle,
+          onView = { model.unlockUnsupportedDocument(authenticator) },
+          modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        ) {
+          UnsupportedDocumentPage(
+            document = unsupportedForKey,
+            onBack = model::closeUnsupported,
+          )
         }
       }
     }

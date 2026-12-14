@@ -15,6 +15,7 @@ import java.nio.file.StandardOpenOption.READ
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
+import java.util.zip.Inflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -51,6 +52,36 @@ internal class PrivateZip(
     Files.deleteIfExists(File(staging.path + ".full").toPath())
     Files.deleteIfExists(File(rollback.path + ".new").toPath())
     Files.deleteIfExists(File(pending.path + ".new").toPath())
+  }
+
+  /**
+   * BLOCKER #2 · Rileva in sola lettura (zero scritture su disco) se una base `.pn` troncata/parzialmente appesa
+   * (tramite `.pending` o `.rollback`) appartiene a un documento di tipo o versione più nuovi di questa app.
+   */
+  fun hasUnsupportedState(): Boolean {
+    fun checkAt(source: File, length: Long): Boolean {
+      if (!source.isFile || length !in END_SIZE.toLong()..source.length()) return false
+      val dir = runCatching { Directory.read(source, length) }.getOrNull() ?: return false
+      val headerBytes = dir.entries[PampaNoteContainer.HEADER]?.readBytes(source, dir.offset) ?: return false
+      val indexBytes = dir.entries[PampaNoteContainer.chunk(0)]?.readBytes(source, dir.offset) ?: return false
+      return NotebookArchive.isUnsupportedRaw(headerBytes, indexBytes)
+    }
+    if (pending.exists()) {
+      val save = runCatching { PreparedSave.read(pending) }.getOrNull()
+      if (save != null && save.append && save.baseSize > 0L && checkAt(file, save.baseSize)) return true
+    }
+    if (rollback.exists()) {
+      val length = runCatching {
+        val record = ByteArray(CHECKPOINT_BYTES)
+        RandomAccessFile(rollback, "r").use { input ->
+          if (input.length() != CHECKPOINT_BYTES.toLong()) return@runCatching -1L
+          input.readFully(record)
+        }
+        little(record).getLong(0)
+      }.getOrDefault(-1L)
+      if (length > 0L && checkAt(file, length)) return true
+    }
+    return false
   }
 
   private fun truncate(length: Long) {
@@ -335,6 +366,44 @@ internal class PrivateZip(
         digest.update(ByteArray(compressedSize.toInt()).also(input::readFully))
       }
     }
+
+    fun readBytes(source: File, directoryStart: Long): ByteArray? = runCatching {
+      val method = little(data).getShort(10).toUShort().toInt()
+      val comp = compressedSize
+      val uncomp = little(data).getInt(24).toUInt().toLong()
+      if (comp !in 1..(2L * PampaNoteContainer.CHUNK_BYTES) || uncomp !in 1..PampaNoteContainer.CHUNK_BYTES.toLong()) {
+        return@runCatching null
+      }
+      val raw = RandomAccessFile(source, "r").use { input ->
+        input.seek(little(data).getInt(42).toUInt().toLong())
+        val header = little(ByteArray(30).also(input::readFully))
+        if (header.getInt(0) != 0x04034b50) return@runCatching null
+        val offset = input.filePointer + header.getShort(26).toUShort().toInt() + header.getShort(28).toUShort().toInt()
+        if (offset + comp > directoryStart) return@runCatching null
+        input.seek(offset)
+        ByteArray(comp.toInt()).also(input::readFully)
+      }
+      when (method) {
+        ZipEntry.STORED -> raw
+        ZipEntry.DEFLATED -> {
+          val inflater = Inflater(true)
+          try {
+            inflater.setInput(raw)
+            val out = ByteArray(uncomp.toInt())
+            var pos = 0
+            while (pos < out.size && !inflater.finished()) {
+              val n = inflater.inflate(out, pos, out.size - pos)
+              if (n <= 0) break
+              pos += n
+            }
+            if (pos == out.size) out else null
+          } finally {
+            inflater.end()
+          }
+        }
+        else -> null
+      }
+    }.getOrNull()
 
     fun shifted(delta: Long): ByteArray = little(data.copyOf()).apply {
       putInt(42, (getInt(42).toUInt().toLong() + delta).toInt())

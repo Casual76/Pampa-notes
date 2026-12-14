@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.search
 
 import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 
 /**
  * N5 / NUCLEO §5.3 · Tipo di campo in cui è stata trovata una corrispondenza.
@@ -44,7 +45,7 @@ data class IndexedDocument(
   val pdfPageKeys: Set<String> = emptySet(),
 ) {
   companion object {
-    const val KIND_NOTE = "note"
+    const val KIND_NOTE = DocumentKind.NOTE
   }
 }
 

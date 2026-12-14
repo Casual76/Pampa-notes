@@ -623,7 +623,7 @@ internal fun NotebookEditor(
       }
     }
     if (!readingOnly) overflow?.let { at ->
-      if (at == 0 && page.height >= page.width * 1.4142f) {
+      if (at == 0 && page.height >= pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = page.width).height) {
         Text(stringResource(R.string.qn_figure_too_tall), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
       } else FluidButton(stringResource(R.string.qn_continue_page), {

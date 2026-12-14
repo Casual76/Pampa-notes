@@ -27,6 +27,19 @@ class SamsungAlreadyImported : IOException("This Samsung source is already in th
 class SamsungCheckUnavailable : IOException("Some previous imports cannot be checked")
 class IncompleteSearch(val matches: Set<String>) : IOException("Unreadable documents")
 class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOException("Import already published", cause)
+/** NUCLEO §5.1 · Documento con tipo o versione contenitore più nuovi di questa app: mai aperto né riscritto. */
+class UnsupportedDocument(
+  val info: NoteInfo,
+  val containerVersion: Int = NotebookArchive.VERSION,
+) : IOException("Unsupported document kind '${info.kind}' (v$containerVersion)")
+
+/** NUCLEO §5.1 · Lettura leggera di sola intestazione/indice di un file `.pn`, sicura anche per tipi o versioni futuri. */
+data class DocumentInspection(
+  val info: NoteInfo,
+  val revision: Long,
+  val supported: Boolean,
+  val containerVersion: Int,
+)
 
 data class ReviewedChat(val chat: ChatContext, val pageNumbers: Map<LightRegion, Int>)
 
@@ -44,6 +57,8 @@ data class NotebookCatalog(
   val durations: Map<String, Long> = emptyMap(),
   val transcriptionUnavailable: Boolean = false,
   val revisions: Map<String, Long> = emptyMap(),
+  /** NUCLEO §5.1 · Documenti validi nel catalogo che richiedono una versione più recente (tipo o contenitore futuri). */
+  val unsupported: Set<String> = emptySet(),
 )
 
 class NotebookStore internal constructor(
@@ -76,13 +91,18 @@ class NotebookStore internal constructor(
   internal fun backupRevisions(): Map<String, Long> = synchronized(monitor) {
     val inventory = catalog()
     require(inventory.unreadable == 0 && inventory.recordingDrafts.isEmpty())
+    if (inventory.unsupported.isNotEmpty()) {
+      val first = inspect(inventory.unsupported.first())
+      throw UnsupportedDocument(first.info, first.containerVersion)
+    }
     require(inventory.notes.size <= NotebookArchive.MAX_NOTES)
     val files = requireNotNull(directory.listFiles()).filter { it.extension == "pn" }
     require(files.size == inventory.notes.size && files.all { it.isFile && !Files.isSymbolicLink(it.toPath()) })
     inventory.notes.associate { note ->
-      val (info, revision) = ZipFile(source(note.id)).use { NotebookArchive.privateIndex(it) }
-      require(note == info)
-      note.id to revision
+      val entry = ZipFile(source(note.id)).use { NotebookArchive.privateIndexEntry(it) }
+      if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+      require(note == entry.info)
+      note.id to entry.revision
     }.also { require(it.size == files.size) }
   }
 
@@ -100,6 +120,7 @@ class NotebookStore internal constructor(
     val recordings = mutableSetOf<String>()
     val durations = mutableMapOf<String, Long>()
     val revisions = mutableMapOf<String, Long>()
+    val unsupported = mutableSetOf<String>()
     var errors = 0
     val entries = requireNotNull(directory.listFiles())
     val candidates = entries.asSequence().filter { it.isFile }.mapNotNull { item ->
@@ -114,10 +135,11 @@ class NotebookStore internal constructor(
         recoverDocument(file)
         if (!file.exists()) return@mapNotNull null
         ZipFile(file).use { zip ->
-          val (info, revision) = NotebookArchive.privateIndex(zip, { id, ms -> durations[id] = ms }) { recordings.add(it) }
-          require(info.id == file.nameWithoutExtension)
-          revisions[info.id] = revision
-          info
+          val entry = NotebookArchive.privateIndexEntry(zip, { id, ms -> durations[id] = ms }, onDraft = { recordings.add(it) }, checkCancelled = checkCancelled)
+          require(entry.info.id == file.nameWithoutExtension)
+          revisions[entry.info.id] = entry.revision
+          if (!entry.supported) unsupported += entry.info.id
+          entry.info
         }
       } catch (_: IOException) {
         errors++
@@ -132,7 +154,17 @@ class NotebookStore internal constructor(
     }.sortedWith(compareByDescending<NoteInfo> { it.pinned }.thenByDescending { it.updatedAt }.thenBy { it.id }).toList()
     val known = notes.mapTo(hashSetOf()) { it.id }
     NotebookCatalog(notes, errors, recordings.intersect(known), durations.filterKeys { it in known },
-      transcriptionUnavailable = !transcriptionReady, revisions = revisions)
+      transcriptionUnavailable = !transcriptionReady, revisions = revisions, unsupported = unsupported.intersect(known))
+  }
+
+  /** NUCLEO §5.1 · Legge solo intestazione e indice di [id] senza decodificare il corpo né toccare i byte su disco. */
+  fun inspect(id: String): DocumentInspection = synchronized(monitor) {
+    resumeImport()
+    ZipFile(source(id)).use { zip ->
+      val entry = NotebookArchive.privateIndexEntry(zip)
+      require(entry.info.id == id)
+      DocumentInspection(entry.info, entry.revision, entry.supported, entry.containerVersion)
+    }
   }
 
   fun duplicate(id: String, title: String): NotebookDocument =
@@ -219,7 +251,9 @@ class NotebookStore internal constructor(
     var incomplete = catalog.unreadable > 0
     for (info in catalog.notes) {
       checkCancelled()
-      if (info.trashedAt != null || info.locked || !allowed(info)) continue
+      if (info.id in catalog.unsupported || !DocumentKind.isSupported(info.kind) ||
+        info.trashedAt != null || info.locked || !allowed(info)
+      ) continue
       try {
         val matched = synchronized(monitor) { ZipFile(source(info.id)) }.use { zip ->
           NotebookArchive.matches(zip, info.id, writtenOnly, allowed) { text ->
@@ -283,6 +317,7 @@ class NotebookStore internal constructor(
   fun previewWithMedia(expected: NoteInfo, checkCancelled: () -> Unit = {}): SheetPreview {
     checkCancelled()
     if (expected.trashedAt != null || expected.locked) throw SecurityException()
+    if (!DocumentKind.isSupported(expected.kind)) throw UnsupportedDocument(expected)
     val file = File(directory, "${expected.id}.pn")
     return DocumentLocks.pin(directory, expected.id) {
       synchronized(monitor) {
@@ -327,7 +362,9 @@ class NotebookStore internal constructor(
         if (Files.notExists(file.toPath())) return@synchronized revoke()
         var capturing = false
         val note = ZipFile(file).use { zip ->
-          val (info, _) = NotebookArchive.privateIndex(zip) { capturing = true }
+          val entry = NotebookArchive.privateIndexEntry(zip, onDraft = { capturing = true })
+          if (!entry.supported) return@synchronized deferred
+          val info = entry.info
           if (info.id != id || !work.permits(info)) return@synchronized revoke()
           if (capturing && !scheduling) return@synchronized deferred
           if (full) NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
@@ -494,10 +531,11 @@ class NotebookStore internal constructor(
     resumeImport()
     ids.associateWith { id ->
       ZipFile(source(id)).use { zip ->
-        val (info, revision) = NotebookArchive.privateIndex(zip)
-        require(info.id == id && info.trashedAt == null)
-        if (!allowed(info)) throw SecurityException("Folder not available")
-        revision
+        val entry = NotebookArchive.privateIndexEntry(zip)
+        require(entry.info.id == id && entry.info.trashedAt == null)
+        if (!allowed(entry.info)) throw SecurityException("Folder not available")
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+        entry.revision
       }
     }
   }
@@ -519,9 +557,10 @@ class NotebookStore internal constructor(
       synchronized(monitor) {
         resumeImport()
         ZipFile(source(id)).use { zip ->
-          val (info, actual) = NotebookArchive.privateIndex(zip)
-          if (info.id != id || actual != revision) throw StaleRevision()
-          if (!allowed(info)) throw SecurityException("Replica unavailable")
+          val entry = NotebookArchive.privateIndexEntry(zip)
+          if (entry.info.id != id || entry.revision != revision) throw StaleRevision()
+          if (!allowed(entry.info)) throw SecurityException("Replica unavailable")
+          if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
         }
       }
     }
@@ -543,15 +582,18 @@ class NotebookStore internal constructor(
         val target = source(id)
         if (!target.exists()) return@synchronized
         var recording = false
-        val (info, actual) = ZipFile(target).use { zip ->
+        val entry = ZipFile(target).use { zip ->
           if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
             throw IOException("Unconfirmed transcription order")
           }
-          NotebookArchive.privateIndex(zip) { recording = true }
+          NotebookArchive.privateIndexEntry(zip, onDraft = { recording = true })
         }
+        val info = entry.info
+        val actual = entry.revision
         if (info.id != id || actual != revision) throw StaleRevision()
         require(info.trashedAt != null && !recording) { "Only an idle note in the trash can be purged" }
         if (!allowed(info)) throw SecurityException("Note unavailable")
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
         // L5 · Prima la lapide, durevole, poi il file: una replica futura saprà che questa revisione è stata tolta
         // apposta e non la farà rinascere da un altro dispositivo.
         PurgedNotes.append(directory, PurgedNote(id, revision, purgedAt))
@@ -583,9 +625,11 @@ class NotebookStore internal constructor(
           if (!file.exists()) return@synchronized
           ZipFile(file).use { zip ->
             var audio = false
-            val (info, _) = NotebookArchive.privateIndex(zip, { _, ms -> audio = ms > 0 })
-            // M2 · Una nota bloccata (D54) non viene mai letta per distinguere audio/scritto nella sezione Registrazioni.
-            if (info.id == id && !info.locked && audio && allowed(info) && NotebookArchive.nothingWritten(zip)) add(id)
+            val entry = NotebookArchive.privateIndexEntry(zip, { _, ms -> audio = ms > 0 })
+            // M2 / NUCLEO §5.1 · Note bloccate (D54) e documenti di tipi/versioni futuri non entrano mai in Registrazioni.
+            if (entry.supported && entry.info.id == id && !entry.info.locked && audio && allowed(entry.info) &&
+              NotebookArchive.nothingWritten(zip)
+            ) add(id)
           }
         }
       } catch (_: IOException) {
@@ -627,7 +671,10 @@ class NotebookStore internal constructor(
         if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
           throw IOException("Unconfirmed transcription order")
         }
-        NotebookArchive.privateIndex(zip, onReceipt = { lastReceipt = it }) { hadDraft = true }
+        val entry = NotebookArchive.privateIndexEntry(zip, onReceipt = { lastReceipt = it }, onDraft = { hadDraft = true })
+        // NUCLEO §5.1 · Non sovrascrivere MAI un documento di tipo o versione più nuovi di questa app.
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+        entry.info to entry.revision
       } else null
       if (current != null && current.first.id != document.info.id) throw StaleRevision()
       if (arrival != null && hadDraft) throw StaleRevision()
@@ -733,7 +780,7 @@ class NotebookStore internal constructor(
     val found = buildSet {
       for (info in catalog.notes) {
         checkCancelled()
-        if (info.conversion == null) continue
+        if (info.conversion == null || info.id in catalog.unsupported || !DocumentKind.isSupported(info.kind)) continue
         try {
           ZipFile(source(info.id)).use { zip ->
             val original = NotebookArchive.samsungSource(zip, info.id, checkCancelled) ?: return@use
@@ -778,10 +825,13 @@ class NotebookStore internal constructor(
       resumeImport()
       val zip = ZipFile(source(info.id))
       try {
-        val (current, actual) = NotebookArchive.privateIndex(zip)
+        val entry = NotebookArchive.privateIndexEntry(zip)
+        val current = entry.info
+        val actual = entry.revision
         if (revision != actual || current != info) throw StaleRevision()
         // H5 · Una nota bloccata (D54) non può mai essere confrontata o aggiornata da un .sdocx senza sblocco.
         if (current.trashedAt != null || current.locked || !allowed(current)) throw SecurityException()
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
         zip
       } catch (failure: Throwable) {
         zip.close()
@@ -992,7 +1042,9 @@ class NotebookStore internal constructor(
         val snapshot = source(id)
         if (!snapshot.exists()) return@recover null
         ZipFile(snapshot).use { zip ->
-          val info = NotebookArchive.privateIndex(zip).first
+          val entry = NotebookArchive.privateIndexEntry(zip)
+          if (!entry.supported) return@recover null
+          val info = entry.info
           require(info.id == id)
           if (!work.permits(info)) return@recover null
           val marker = NotebookArchive.publicationMarker(zip)
@@ -1039,8 +1091,26 @@ class NotebookStore internal constructor(
     return File(directory, "$id.pn").also(::recoverDocument)
   }
 
+  private fun isUnsupportedArchive(candidate: File): Boolean {
+    if (!candidate.isFile) return false
+    return runCatching {
+      ZipFile(candidate).use { zip -> !NotebookArchive.privateIndexEntry(zip).supported }
+    }.getOrDefault(false)
+  }
+
   private fun recoverDocument(file: File) {
-    PrivateZip(file).recover { recovered ->
+    val pending = File(file.path + ".pending")
+    val rollback = File(file.path + ".rollback")
+    val staging = File(file.path + ".next")
+    val zipHandle = PrivateZip(file)
+    // BLOCKER #2 · Se un file di tipo o versione più nuovi ha file di ripresa/rollback/delta di una versione più recente,
+    // non mutare né troncare né appendere alcun byte su disco: lascia la ripresa intatta alla versione più nuova.
+    if ((pending.exists() || rollback.exists() || staging.exists()) &&
+      (isUnsupportedArchive(file) || isUnsupportedArchive(staging) || zipHandle.hasUnsupportedState())
+    ) {
+      return
+    }
+    zipHandle.recover { recovered ->
       ZipFile(recovered).use { zip ->
         val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
         require(note.info.id == file.nameWithoutExtension)

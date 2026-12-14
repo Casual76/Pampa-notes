@@ -30,7 +30,9 @@ import dev.antigravity.fluidengine.ui.theme.FluidToneTile
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.quaderno.documentKindIcon
 import dev.pampa.pampanotes.ui.common.Formats
 import dev.pampa.pampanotes.ui.common.folderAccent
 import java.text.DateFormat
@@ -155,6 +157,8 @@ internal fun LibraryNoteTile(
   preview: @Composable (String) -> Unit,
   /** La data sotto il titolo: nella cartella quella di creazione, che decide l'ordine (D55). */
   dateMillis: Long = note.updatedAt,
+  /** NUCLEO §5.1 · Vero per documenti di tipo o versione contenitore più nuovi di questa app. */
+  unsupported: Boolean = !DocumentKind.isSupported(note.kind),
 ) {
   val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
   val locale = fluidFormatLocale()
@@ -193,6 +197,13 @@ internal fun LibraryNoteTile(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(32.dp),
           )
+        } else if (unsupported) {
+          Icon(
+            documentKindIcon(note.kind),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(32.dp),
+          )
         } else {
           val cover = note.cover
           if (cover == null) preview(note.id) else CoverArt(cover)
@@ -218,7 +229,7 @@ internal fun LibraryNoteTile(
             .padding(FluidMetrics.GlassSpacing / 2).size(FluidMetrics.MenuIconSize),
         )
       }
-      if (durationMs != null && !note.locked) {
+      if (durationMs != null && !note.locked && !unsupported) {
         Row(
           modifier = Modifier.align(Alignment.BottomEnd).padding(FluidMetrics.GroupSpacing)
             .background(MaterialTheme.colorScheme.surface, FluidCapsuleShape)
@@ -265,6 +276,14 @@ internal fun LibraryNoteTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+        } else if (unsupported) {
+          Text(
+            text = stringResource(R.string.qmulti_requires_update),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         } else if (note.tags.isNotEmpty() && note.trashedAt == null) {
           Text(
             text = remember(note.tags) { note.tags.joinToString(" · ", limit = 2, truncated = "…") },
@@ -289,7 +308,7 @@ internal fun LibraryNoteTile(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      if (selected == null && onCover != null && !note.locked) {
+      if (selected == null && onCover != null && !note.locked && !unsupported) {
         Box(
           modifier = Modifier
             .size(FluidMetrics.TouchTarget)
@@ -326,6 +345,7 @@ internal fun LibraryNoteListRow(
   onCover: (() -> Unit)?,
   preview: @Composable (String) -> Unit,
   dateMillis: Long = note.updatedAt,
+  unsupported: Boolean = !DocumentKind.isSupported(note.kind),
 ) {
   val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
   val locale = fluidFormatLocale()
@@ -363,6 +383,13 @@ internal fun LibraryNoteListRow(
         if (note.locked) {
           Icon(
             FluidIcons.Lock,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+          )
+        } else if (unsupported) {
+          Icon(
+            documentKindIcon(note.kind),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp),
@@ -409,6 +436,14 @@ internal fun LibraryNoteListRow(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+      } else if (unsupported) {
+        Text(
+          text = stringResource(R.string.qmulti_requires_update),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       } else if (note.tags.isNotEmpty() && note.trashedAt == null) {
         Text(
           text = remember(note.tags) { note.tags.joinToString(" · ", limit = 2, truncated = "…") },
@@ -433,7 +468,7 @@ internal fun LibraryNoteListRow(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f, fill = false),
         )
-        if (durationMs != null && !note.locked) {
+        if (durationMs != null && !note.locked && !unsupported) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -456,7 +491,7 @@ internal fun LibraryNoteListRow(
     }
     if (selected != null) {
       FluidSelectionMark(selected = selected, onPhoto = false, contentDescription = null)
-    } else if (onCover != null && !note.locked) {
+    } else if (onCover != null && !note.locked && !unsupported) {
       Box(
         modifier = Modifier
           .size(FluidMetrics.TouchTarget)

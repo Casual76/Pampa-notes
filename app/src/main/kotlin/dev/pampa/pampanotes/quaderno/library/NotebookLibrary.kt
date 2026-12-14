@@ -45,6 +45,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.TrashPolicy
 import dev.pampa.pampanotes.core.quaderno.model.Cover
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.newId
@@ -127,6 +128,8 @@ internal class LibraryExtras(
   /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
   val onScan: ((String) -> Unit)? = null,
   val onShare: ((String) -> Unit)? = null,
+  /** NUCLEO §5.1 · ID dei documenti di tipo o versione futuri (sola visualizzazione in biblioteca). */
+  val unsupported: Set<String> = emptySet(),
 )
 
 @Composable
@@ -187,7 +190,11 @@ private fun LibraryBrowser(
     else -> savedView
   }
   var typeKey by rememberSaveable { mutableStateOf<String?>(null) }
-  val type = DocumentTypes.pick(extras.types, typeKey)
+  val classifiedForTypes = remember(available, collection, raw) { available + collection.trashedClassified(raw) }
+  val effectiveTypes = remember(extras.types, classifiedForTypes) {
+    DocumentTypes.withPresent(extras.types, classifiedForTypes)
+  }
+  val type = DocumentTypes.pick(effectiveTypes, typeKey)
   var localLayout by rememberSaveable { mutableStateOf(extras.layout) }
   val effectiveLayout = if (extras.onLayout != null) extras.layout else localLayout
   var localCollapsed by remember { mutableStateOf(extras.collapsedFolders) }
@@ -271,8 +278,8 @@ private fun LibraryBrowser(
     library.folders.any { (id, folder) -> id != current && folder.parentId == NoteInfo.ROOT })
   val counts = remember(collection, library.folders) { collection.counts(library) }
   val drawerTags = remember(raw, collection, type) { collection.tags(raw, type) }
-  val notes = remember(raw, collection, view, query, results.matches, folderScopeIds, extras.recordings, type, activeTag) {
-    val base = collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag)
+  val notes = remember(raw, collection, view, query, results.matches, folderScopeIds, extras.recordings, type, activeTag, extras.unsupported) {
+    val base = collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag, extras.unsupported)
     if (query.isNotBlank() && folderScopeIds != null) base.filter { it.folderId in folderScopeIds } else base
   }
   val trashedFolders = remember(raw, collection, inTrash) {
@@ -440,7 +447,9 @@ private fun LibraryBrowser(
   }
 
   fun transcribeFolder() {
-    val active = folderNotes.mapNotNull { if (it.folderId == current) it.id else null }
+    val active = folderNotes.mapNotNull {
+      if (it.folderId == current && it.id !in extras.unsupported && DocumentKind.isSupported(it.kind)) it.id else null
+    }
     if (active.isNotEmpty()) transcribe?.invoke(active)
   }
 
@@ -461,6 +470,7 @@ private fun LibraryBrowser(
         share(id)
       }
     },
+    unsupportedIds = extras.unsupported,
   )
 
   // Indietro (ESPERIENZA §1, D55): il cassetto si chiude da sé; poi ricerca, vista, cartella sopra; dalla radice esce.
@@ -481,7 +491,7 @@ private fun LibraryBrowser(
   val pageBackdrop = rememberGlassBackdrop()
   val sideBackdrop = rememberGlassBackdrop()
   val pillScroll = rememberFluidFloatingTabBarScrollConnection()
-  val pill = extras.types.size > 1 && !selecting
+  val pill = effectiveTypes.size > 1 && !selecting
   val metrics = rememberFluidScreenMetrics()
   val folderState = key(current) { rememberLazyListState() }
   val collectionState = key(view) { rememberLazyListState() }
@@ -807,6 +817,7 @@ private fun LibraryBrowser(
                 onCover = if (inTrash) null else ({ coverId = note.id }),
                 preview = preview,
                 dateMillis = noteDate(note),
+                unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
               )
             }
           }
@@ -834,6 +845,7 @@ private fun LibraryBrowser(
                 onCover = if (inTrash) null else ({ coverId = note.id }),
                 preview = preview,
                 dateMillis = noteDate(note),
+                unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
               )
             }
           }
@@ -891,7 +903,7 @@ private fun LibraryBrowser(
         }
         if (pill) {
           LibraryTypePill(
-            types = extras.types,
+            types = effectiveTypes,
             selected = type,
             onSelect = { next ->
               choice.exit()
