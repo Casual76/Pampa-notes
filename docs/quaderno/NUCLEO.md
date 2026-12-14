@@ -72,8 +72,8 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Formattazione del carattere | Grassetto, corsivo, sottolineato, barrato, colore, evidenzia, dimensione | Tutto questo, più apice, pedice e dimensione numerica da 8 a 144 (`res/values/quaderno_typography.xml`, `A/text/TypographyControls.kt`) | Mancano i tipi di carattere. Accettabile | P2 | S |
-| Titoli | Stili di paragrafo | Titolo, sottotitolo, corpo | Un livello in più (H3) se servono le scalette | P2 | S |
+| Formattazione del carattere | Grassetto, corsivo, sottolineato, barrato, colore, evidenzia, dimensione | Tutto questo, più apice, pedice, dimensione numerica 8–144 (`res/values/quaderno_typography.xml`, `A/text/TypographyControls.kt`) e **3 famiglie di carattere offline** (`TextFont`: Sans, Serif, Monospace su editor, stampa PDF, appunti e Word DOCX `<w:rFonts>`, Lotto 5) | **Chiuso in Lotto 5** | — | — |
+| Titoli | Stili di paragrafo | Titolo (H1), Sottotitolo (H2), **Sezione (H3)** (`TextPreset.HEADING_3`, 32 bold, riconosciuto in `DocumentOutline`, Lotto 5), Corpo | **Chiuso in Lotto 5** | — | — |
 | Elenchi e checklist | Puntati, numerati, da spuntare | Tutti e tre, con rientri e Tab (`A/text/NotebookTextView.kt:308`). Un tocco sulla casella la spunta con penna, evidenziatore, gomma e lazo (fermo entro la soglia di sistema, al più 300 ms); un tratto che parte da lì disegna (`SheetTouch.kt`, `NotebookTextView.checkboxAt`) | **Chiuso in N1.** Da provare con la S Pen | — | — |
 | Paragrafo | Allineamento, rientro, interlinea | Allineamento, rientro fino a 6, quattro interlinee, citazione | Nessuno | — | — |
 | Collegamenti | URL toccabili | **N6 (13/12):** rilevamento sicuro `https://`, `http://`, `mailto:` (`C/text/TextLinks.kt`), apertura con un tocco in modifica/sola lettura/pagine non attive e `<w:hyperlink>` esterno in Word | **Chiuso in N6** | — | — |
@@ -148,7 +148,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Indietro | Prevedibile | Regola provata: cassetto → selezione → ricerca → vista → cartella sopra → uscita; dalla nota → nota di prima (⇄) → biblioteca (`QuadernoNavigationTest`) | **Chiuso in N4.** Da provare il gesto di sistema dal bordo sul tablet | — | — |
 | Impostazioni | Pagina impostazioni | `QuadernoSettingsPage` su **`FluidSettingsPanes` R38** (Lotto 4): due colonne sul tablet (`>= 840 dp`), navigazione singola sul telefono, 5 sezioni (Scrittura, Carta e aspetto, Riascolto, Biblioteca, Informazioni) con penna, disegna col dito D22, tasto laterale, gomma, guida, gesti, mancini U02, carta/passo D65, sfoglio D49, tema, anticipo riascolto D35, cestino D52, azzera recenti/posizioni | **Chiuso in N4b + Lotto 4 (R38)** | — | — |
 | Rotazione e morte del processo | Riprende dov'era | Riprende nota, pagina, punto e zoom (`A/QuadernoViewModel.kt`, `A/ReadingPositions.kt`, 48 posizioni) | Nessuno | — | — |
-| Creare una nota | Un tocco ovunque, anche da widget e scorciatoia | Un tocco nella cartella + scorciatoia statica `quaderno_new_note` sull'icona dell'app (`shortcuts.xml`) | **Chiuso in N4b.** Il widget resta P2 | — | — |
+| Creare una nota | Un tocco ovunque, anche da widget e scorciatoia | Un tocco nella cartella + scorciatoia statica `quaderno_new_note` (`shortcuts.xml`) + **widget schermata Home D54-safe** (`QuadernoWidgetProvider`: Nuova, Modelli, Cerca, zero `INTERNET`, Lotto 5) | **Chiuso in N4b + Lotto 5** | — | — |
 | Ricevere da altre app | «Condividi → Samsung Notes» | `ACTION_SEND` e `ACTION_SEND_MULTIPLE` per foto (`image/*`) e PDF (`application/pdf`) con scelta destinazione (`IncomingShareSheet.kt`) | **Chiuso in N4b** | — | — |
 | Telefono e tablet | Samsung, sul telefono: elenco e nota a tutta pagina | Stesso stack ovunque, adattato a larghezza e caratteri | Il tablet non sfrutta lo spazio (vedi barra laterale) | P1 | — |
 | Scaletta della nota | OneNote ha l'elenco delle pagine | **N6b (14/12):** `DocumentOutline` + `OutlineSheet` dal menu `⋯` (estrazione H1/H2/H3 su tutte le pagine con salto diretto) | **Chiuso in N6b** | — | — |
@@ -171,7 +171,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
 | Scorciatoie da tastiera | Sì | Ctrl+F, Z, Y, B, I, U, C, X, V, A, poi F11 ed Esc (`A/editor/NotebookEditor.kt:322`) | Pag↑/Pag↓, Inizio, Fine e la rotellina (Ctrl per lo zoom, Maiusc in orizzontale) sul foglio dal N1. Nessuno | — | — |
-| TalkBack | Parziale | Barre ed elenchi etichettati. Il foglio espone solo il testo | Accettabile per ora. Annunciare pagina e strumento | P2 | M |
+| TalkBack | Parziale | Barre ed elenchi etichettati + **descrizione dinamica del foglio** (tratti, foto, strumento, pagina X di Y) e **annunci live-region cortesi sequenziati** per cambio strumento, sola lettura, righello + aggancio magnetico, contagocce e Annulla/Ripeti (`NotebookEditor.kt`, `NotebookSheet.kt`, Lotto 5) | **Chiuso in Lotto 5** | — | — |
 | Mancini | Samsung ha l'opzione | **N6b (14/12, U02):** opzione «Modalità mancini» in Impostazioni (barra di scorrimento a sinistra, ruota e comandi rapidi adattati fisicamente per mano sinistra) | **Chiuso in N6b.** Da verificare con S Pen sul Tab S9 | — | — |
 | Caratteri al 200% | — | Provato nei test Compose | Nessuno | — | — |
 
@@ -182,7 +182,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Blocco della nota | Samsung blocca con password o biometria | **D54 (13/12):** blocco per singola nota con impronta/PIN (`FluidSystemAuthenticator`, `FluidLockedContent`, `FLAG_SECURE`), nascosta da miniature, tag, ricerca, Aria, trascrizioni, export, stampa e `InkClipboard` | **Chiuso in D54 + N5.** Da provare con impronta reale sul Tab S9 | — | — |
 | Condividi | Come PDF o immagine, direttamente | **N6 (13/12):** `NotebookShare` (`ACTION_SEND` + `FileProvider` `quaderno-share/`): PDF della nota, PNG della pagina o PNG della selezione sempre in chiaro anche dalla vista scura; bloccato su note protette D54 | **Chiuso in N6.** Da provare verso app reali sul Tab S9 | — | — |
 | Stampa | Sì | Sì, sempre in chiaro (`A/output/NotebookPrint.kt`) | Nessuno | — | — |
-| Modelli di nota | Samsung e OneNote | Solo le quattro carte | P2 | P2 | M |
+| Modelli di nota | Samsung e OneNote | **Lotto 5:** galleria **6 modelli pronti** (`NoteTemplate.kt`, `NoteTemplateSheet.kt`: Appunti Cornell, Riunione con tabella+checklist, Lista attività, Scheda di studio, Spartito A4, Schizzo isometrico A4 orizzontale) su PN v2 standard, accessibile da biblioteca e widget | **Chiuso in Lotto 5** | — | — |
 | Grafia in testo su richiesta | Sì | Escluso (D06) | Fuori perimetro | — | — |
 
 ---
