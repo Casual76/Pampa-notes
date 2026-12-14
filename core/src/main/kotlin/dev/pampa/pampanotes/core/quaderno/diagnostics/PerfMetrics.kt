@@ -140,22 +140,36 @@ data class FrameSummary(
   }
 }
 
-/** Contatori thread-safe di fluidità del foglio rispetto al budget reale del display (`1000 / Hz`). */
+/**
+ * Contatori thread-safe di fluidità del foglio.
+ * Su API 31+ valuta ogni fotogramma contro il `budgetNs` effettivo concesso dalla pipeline (`FrameMetrics.DEADLINE`),
+ * allineato a `JankStatsApi31Impl` e `PROVE.md`, conservando comunque la frequenza reale del display (`Display.refreshRate`).
+ * Quando `budgetNs <= 0` (API < 31 o prove sintetiche), usa l'intervallo teorico `1000 / Hz`.
+ */
 class FrameStats {
   private var totalFrames = 0L
   private var withinBudgetFrames = 0L
   private var slowFrames = 0L
   private var worstFrameNs = 0L
   private var lastRefreshHz = N7Thresholds.DEFAULT_REFRESH_HZ
+  private var deadlineFrames = 0L
+  private var effectiveBudgetSumNs = 0L
 
   @Synchronized
-  fun recordFrame(durationNs: Long, refreshHz: Float) {
+  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L) {
     if (durationNs < 0L || !refreshHz.isFinite() || refreshHz <= 0f) return
     val hz = refreshHz.coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
-    val budgetNs = (1_000_000_000.0 / hz.toDouble()).toLong()
+    val intervalNs = (1_000_000_000.0 / hz.toDouble()).toLong()
+    val effectiveBudgetNs = if (budgetNs in 1L..MAX_DEADLINE_NS) {
+      deadlineFrames++
+      budgetNs
+    } else {
+      intervalNs
+    }
+    effectiveBudgetSumNs += effectiveBudgetNs
     lastRefreshHz = hz
     totalFrames++
-    if (durationNs <= budgetNs) withinBudgetFrames++ else slowFrames++
+    if (durationNs <= effectiveBudgetNs) withinBudgetFrames++ else slowFrames++
     if (durationNs > worstFrameNs) worstFrameNs = durationNs
   }
 
@@ -163,6 +177,11 @@ class FrameStats {
   fun summary(): FrameSummary {
     if (totalFrames == 0L) return FrameSummary.EMPTY
     val pct = (withinBudgetFrames.toDouble() * 100.0) / totalFrames.toDouble()
+    val reportedBudgetMs = if (deadlineFrames > 0L) {
+      (effectiveBudgetSumNs.toDouble() / totalFrames.toDouble()) / 1_000_000.0
+    } else {
+      N7Thresholds.frameBudgetMs(lastRefreshHz)
+    }
     return FrameSummary(
       totalFrames = totalFrames,
       withinBudgetFrames = withinBudgetFrames,
@@ -170,7 +189,7 @@ class FrameStats {
       withinBudgetPercent = pct,
       worstFrameMs = worstFrameNs / 1_000_000.0,
       refreshHz = lastRefreshHz,
-      budgetMs = N7Thresholds.frameBudgetMs(lastRefreshHz),
+      budgetMs = reportedBudgetMs,
     )
   }
 
@@ -181,6 +200,12 @@ class FrameStats {
     slowFrames = 0L
     worstFrameNs = 0L
     lastRefreshHz = N7Thresholds.DEFAULT_REFRESH_HZ
+    deadlineFrames = 0L
+    effectiveBudgetSumNs = 0L
+  }
+
+  private companion object {
+    const val MAX_DEADLINE_NS = 500_000_000L
   }
 }
 

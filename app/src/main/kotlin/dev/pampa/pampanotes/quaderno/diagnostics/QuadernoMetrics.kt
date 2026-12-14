@@ -92,11 +92,11 @@ internal object QuadernoMetrics {
     if (durationNs >= 0L) wetInkSeries.record(durationNs)
   }
 
-  fun recordFrame(durationNs: Long, refreshHz: Float) {
+  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L) {
     if (refreshHz.isFinite() && refreshHz > 0f) {
       observedDisplayHz = refreshHz.coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
     }
-    frameStats.recordFrame(durationNs, refreshHz)
+    frameStats.recordFrame(durationNs, refreshHz, budgetNs)
   }
 
   fun updateDisplayHz(refreshHz: Float) {
@@ -185,9 +185,9 @@ internal object QuadernoMetrics {
 /**
  * Aggancia `Window.OnFrameMetricsAvailableListener` solo mentre l'editor attivo è in primo piano (`RESUMED`),
  * elaborando i tempi dei fotogrammi su un `HandlerThread` dedicato così da non aggiungere lavoro sul thread UI.
- * Legge la frequenza reale del display (`Display.refreshRate`, aggiornata al massimo una volta al secondo) anziché
- * `FrameMetrics.DEADLINE` (che rappresenta il budget multi-vsync della pipeline, non `1 / Hz`, e falsava i 120 Hz
- * come ~30 Hz).
+ * Legge la frequenza reale del display (`Display.refreshRate`, aggiornata al massimo una volta al secondo) per
+ * intestazione e soglia penna bagnata, e su API 31+ passa `FrameMetrics.DEADLINE` come budget per-fotogramma
+ * (come `JankStatsApi31Impl` e `PROVE.md`) evitando falsi positivi di triple-buffering su schermi 120 Hz.
  */
 @Composable
 internal fun ObserveEditorFrameMetrics(enabled: Boolean) {
@@ -205,7 +205,8 @@ internal fun ObserveEditorFrameMetrics(enabled: Boolean) {
         lastHzCheckNs = now
         hzBox[0] = QuadernoMetrics.readRefreshHz(w)
       }
-      QuadernoMetrics.recordFrame(totalNs, hzBox[0])
+      val deadlineNs = if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.DEADLINE) else 0L
+      QuadernoMetrics.recordFrame(totalNs, hzBox[0], deadlineNs)
     }
   }
   LifecycleResumeEffect(window, listener, hzBox) {

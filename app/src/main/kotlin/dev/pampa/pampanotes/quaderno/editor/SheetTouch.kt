@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.InkClipboard
+import dev.pampa.pampanotes.quaderno.ink.TapeShape
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlin.math.*
@@ -924,6 +925,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var sampleY = 0f
 
   fun live(): PenStroke? {
+    // Do not flash a phantom new tape while a tap on an existing tape is still pending disambiguation.
+    if (current.selected == EditorTool.TAPE && sheet.study.pending) return null
     shape?.let { return it }
     live?.let { return it }
     val points = drawing ?: return null
@@ -1313,22 +1316,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             canvas.drawCircle(x, y, radius * 1.35f, hoverStroke)
           }
           Brush.HIGHLIGHTER -> {
-            // Chisel tip silhouette oriented vertically like a highlighter marker.
-            hoverFill.color = (tipColor and 0x00ffffff) or 0x78000000
-            val halfW = maxOf(radius * 0.36f, resourcesPx(2.4f))
-            val halfH = maxOf(radius, resourcesPx(5f))
-            hoverRect.set(x - halfW, y - halfH, x + halfW, y + halfH)
-            val corner = resourcesPx(2f)
-            canvas.drawRoundRect(hoverRect, corner, corner, hoverFill)
-            canvas.drawRoundRect(hoverRect, corner, corner, hoverStroke)
+            // Fixed upright square tip matching InkPaths.addSquareSweep.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0x60000000
+            val half = (pen.width * 0.5f * scale).coerceIn(resourcesPx(3f), resourcesPx(48f))
+            hoverRect.set(x - half, y - half, x + half, y + half)
+            canvas.drawRect(hoverRect, hoverFill)
+            canvas.drawRect(hoverRect, hoverStroke)
           }
           Brush.TAPE -> {
-            // Rounded washi-strip preview capsule.
-            hoverFill.color = (tipColor and 0x00ffffff) or 0xc8000000.toInt()
-            val halfW = maxOf(radius * 1.35f, resourcesPx(7f))
-            val halfH = maxOf(radius * 0.65f, resourcesPx(3.5f))
-            hoverRect.set(x - halfW, y - halfH, x + halfW, y + halfH)
-            val corner = halfH
+            // Fixed upright rounded square tip matching TapeShape.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xb8000000.toInt()
+            val half = (pen.width * 0.5f * scale).coerceIn(resourcesPx(3f), resourcesPx(48f))
+            hoverRect.set(x - half, y - half, x + half, y + half)
+            val corner = half * 2f * TapeShape.CORNER
             canvas.drawRoundRect(hoverRect, corner, corner, hoverFill)
             canvas.drawRoundRect(hoverRect, corner, corner, hoverStroke)
           }

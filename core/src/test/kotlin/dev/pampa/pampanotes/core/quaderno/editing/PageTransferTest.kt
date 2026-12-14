@@ -298,12 +298,14 @@ class PageTransferTest {
     assertEquals(original.strokes, saved.pages.last().strokes)
   }
 
-  @Test fun aPressureTipOrSquareDiagonalCapMustFitInFullOnTheTarget() {
+  @Test fun aPressureTipOrUprightSquareMustFitInFullOnTheTarget() {
     val dot = InkPoints.Builder().apply { add(100f, 100f, 0, 1f, 1.57f) }.build()
-    val line = InkPoints.Builder().apply { add(10f, 10f, 0); add(19f, 19f, 4) }.build()
+    // Upright square width = 10 => half-extent 5: (10,10)->(19,19) spans 19 <= 20 (fits), (10,10)->(21,21) spans 21 > 20 (rejected).
+    val fitsLine = InkPoints.Builder().apply { add(10f, 10f, 0); add(19f, 19f, 4) }.build()
+    val wideLine = InkPoints.Builder().apply { add(10f, 10f, 0); add(21f, 21f, 4) }.build()
     for (brush in listOf(Brush.PENCIL, Brush.BRUSH, Brush.HIGHLIGHTER, Brush.TAPE)) {
       val mark = segment.copy(brush = brush, width = 10f,
-        points = if (brush == Brush.PENCIL || brush == Brush.BRUSH) dot else line)
+        points = if (brush == Brush.PENCIL || brush == Brush.BRUSH) dot else wideLine)
       val first = NotePage(strokes = listOf(mark))
       val target = NotePage(width = 20f, height = 20f)
       val note = NotebookDocument(pages = listOf(first, target), paginated = true)
@@ -312,6 +314,14 @@ class PageTransferTest {
         assertFalse(brush.name, session.transferSelection(first, setOf(mark.id), target.id, copy))
         assertSame(note, session.state.value.document)
       }
+    }
+    for (brush in listOf(Brush.HIGHLIGHTER, Brush.TAPE)) {
+      val mark = segment.copy(brush = brush, width = 10f, points = fitsLine)
+      val first = NotePage(strokes = listOf(mark))
+      val target = NotePage(width = 20f, height = 20f)
+      val note = NotebookDocument(pages = listOf(first, target), paginated = true)
+      val session = session(note)
+      assertTrue(brush.name, session.transferSelection(first, setOf(mark.id), target.id, copy = true))
     }
   }
 

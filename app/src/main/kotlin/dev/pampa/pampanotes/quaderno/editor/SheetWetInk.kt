@@ -71,8 +71,10 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   private var atomicHandoffEpoch = -1
   private var atomicClearingEpoch = -1
   private val guard = WetGuard()
-  /** Consegna del primo e dell'ultimo punto mandati allo strato in questo tratto. */
-  private var firstPosted = 0L
+  /** Tracciamento non-allocante dei campioni del tratto corrente: primo mandato, coda in volo e ultimo mandato. */
+  private var strokeFirstPosted = 0L
+  private var firstPendingPosted = 0L
+  private var nextPendingPosted = 0L
   private var lastPosted = 0L
   private var allowed = true
 
@@ -150,7 +152,9 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     atomicHandoffEpoch = -1
     atomicClearingEpoch = -1
     predictor = null
-    firstPosted = 0L
+    strokeFirstPosted = 0L
+    firstPendingPosted = 0L
+    nextPendingPosted = 0L
     lastPosted = 0L
     tokens = 0
     val old = layer ?: return
@@ -221,7 +225,9 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     frame = WetFrame(matrix, clip, darkInk, sheet.coveringTapes())
     generation++
     wet = null
-    firstPosted = 0L
+    strokeFirstPosted = 0L
+    firstPendingPosted = 0L
+    nextPendingPosted = 0L
     lastPosted = 0L
     pointerId = pointer
     lastEventTime = event.eventTime
@@ -254,7 +260,27 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     val next = WetStroke.of(stroke, generation, tail)
     wet = next
     val now = System.nanoTime()
-    if (firstPosted == 0L) firstPosted = now
+    val drawn = scene.lastDrawn.received
+    if (strokeFirstPosted == 0L) strokeFirstPosted = now
+    when {
+      firstPendingPosted == 0L || (drawn != 0L && drawn == lastPosted) -> {
+        // Coda effettivamente svuotata prima di questo campione: riparte da `now` senza sommare pause ferme.
+        firstPendingPosted = now
+        nextPendingPosted = 0L
+      }
+      drawn != 0L && drawn - firstPendingPosted >= 0L -> {
+        // Il primo campione in coda è uscito, ma restano campioni successivi in volo: conserva l'età del più vecchio.
+        firstPendingPosted = when {
+          nextPendingPosted != 0L && nextPendingPosted - drawn > 0L -> nextPendingPosted
+          lastPosted != 0L && lastPosted - drawn > 0L -> lastPosted
+          else -> now
+        }
+        nextPendingPosted = if (firstPendingPosted == now) 0L else now
+      }
+      nextPendingPosted == 0L -> {
+        nextPendingPosted = now
+      }
+    }
     lastPosted = now
     // Il gettone resta piccolo: il tratto è pubblicato atomicamente con seq/epoch/generation prima del render.
     post(WetToken(WetToken.DRAW, null, frame, event?.nanos() ?: 0L, now, generation), next)
@@ -278,15 +304,24 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     this.frame = null
     wet = null
     scene.latest = null
-    // Quanto era indietro lo schermo al sollevamento: l'ultimo punto consegnato contro l'ultimo mandato.
+    // Quanto era indietro lo schermo al sollevamento: massimo tra il tempo di consegna dell'ultimo campione
+    // completato di questo tratto e l'età reale del campione più vecchio ancora in volo (mai le pause ferme).
     val now = System.nanoTime()
-    val drawn = scene.drawnReceived
-    val behind = when {
-      lastPosted == 0L -> 0L
-      drawn == lastPosted -> scene.drawnAt - drawn
-      else -> now - maxOf(drawn, firstPosted)
+    val lastDrawn = scene.lastDrawn
+    val drawn = lastDrawn.received
+    val completed = if (strokeFirstPosted != 0L && drawn != 0L && drawn - strokeFirstPosted >= 0L) {
+      (lastDrawn.at - drawn).coerceAtLeast(0L)
+    } else 0L
+    val inFlight = when {
+      lastPosted == 0L || drawn == lastPosted -> 0L
+      firstPendingPosted != 0L && (drawn == 0L || firstPendingPosted - drawn > 0L) -> (now - firstPendingPosted).coerceAtLeast(0L)
+      nextPendingPosted != 0L && (drawn == 0L || nextPendingPosted - drawn > 0L) -> (now - nextPendingPosted).coerceAtLeast(0L)
+      else -> (now - lastPosted).coerceAtLeast(0L)
     }
-    firstPosted = 0L
+    val behind = if (lastPosted == 0L) 0L else maxOf(completed, inFlight)
+    strokeFirstPosted = 0L
+    firstPendingPosted = 0L
+    nextPendingPosted = 0L
     lastPosted = 0L
     latency.strokeEnded()
     val ms = behind / 1_000_000
@@ -317,7 +352,9 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     this.frame = null
     wet = null
     scene?.latest = null
-    firstPosted = 0L
+    strokeFirstPosted = 0L
+    firstPendingPosted = 0L
+    nextPendingPosted = 0L
     lastPosted = 0L
     post(WetToken(WetToken.DROP, null, frame, 0L, System.nanoTime(), generation))
     handoff.dropped()
@@ -334,7 +371,9 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     frame = null
     wet = null
     scene?.latest = null
-    firstPosted = 0L
+    strokeFirstPosted = 0L
+    firstPendingPosted = 0L
+    nextPendingPosted = 0L
     lastPosted = 0L
     if (layer == null) {
       handoff.hide()

@@ -8,11 +8,9 @@ import android.graphics.RectF
 import androidx.core.graphics.ColorUtils
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -183,34 +181,18 @@ internal class TapeLook {
     }
   }
 
-  // The pattern runs along the strip: rows follow the direction from the first to the last
-  // sample and are centered on the first sample, so a straight strip always shows whole rows.
+  // The pattern stays upright in sheet coordinates, anchored at the first sample: it never spins
+  // while dragging and never flips upside down when drawing right-to-left.
   /** Returns how many primitives it drew, path segments included: what a vector PDF keeps. */
   private fun drawPattern(canvas: Canvas, stroke: PenStroke, shape: Path, base: Int, pattern: TapePattern, alpha: Float): Int {
     val p = stroke.points
-    val last = p.size - 1
     val x0 = p.x(0)
     val y0 = p.y(0)
-    val dx = p.x(last) - x0
-    val dy = p.y(last) - y0
-    val angle = if (hypot(dx, dy) < stroke.width * .25f) 0f else atan2(dy, dx)
     shape.computeBounds(bounds, true)
-    // The shape's bounds in the strip's own frame.
-    val c = cos(angle)
-    val s = sin(angle)
-    var left = Float.POSITIVE_INFINITY
-    var right = Float.NEGATIVE_INFINITY
-    var top = Float.POSITIVE_INFINITY
-    var bottom = Float.NEGATIVE_INFINITY
-    for ((x, y) in listOf(bounds.left to bounds.top, bounds.right to bounds.top,
-      bounds.left to bounds.bottom, bounds.right to bounds.bottom)) {
-      val lx = (x - x0) * c + (y - y0) * s
-      val ly = -(x - x0) * s + (y - y0) * c
-      left = minOf(left, lx)
-      right = maxOf(right, lx)
-      top = minOf(top, ly)
-      bottom = maxOf(bottom, ly)
-    }
+    val left = bounds.left - x0
+    val right = bounds.right - x0
+    val top = bounds.top - y0
+    val bottom = bounds.bottom - y0
     var u = (stroke.width / UNITS_ACROSS).coerceIn(MIN_UNIT, MAX_UNIT)
     val cells = (right - left) / u * ((bottom - top) / u)
     if (cells > MAX_CELLS) u *= sqrt(cells / MAX_CELLS)
@@ -219,7 +201,6 @@ internal class TapeLook {
     try {
       canvas.clipPath(shape)
       canvas.translate(x0, y0)
-      canvas.rotate(Math.toDegrees(angle.toDouble()).toFloat())
       val tint = accent(base)
       ink.color = tint
       ink.alpha = ((tint ushr 24) * alpha).roundToInt()

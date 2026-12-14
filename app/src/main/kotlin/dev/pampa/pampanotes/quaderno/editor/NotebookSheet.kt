@@ -252,6 +252,8 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private val pageTexts = LinkedHashMap<String, CachedText>(8, 0.75f, true)
   private val paper = PaperRenderer()
   private val touch = SheetTouch(this)
+  /** Tratto in corso esposto alle prove del foglio. */
+  internal val liveStroke: PenStroke? get() = touch.live()
   /** N1 · La selezione del lazo, con le maniglie e il disegno dal vivo. */
   val selection = SheetSelection(this)
   /** N1 · Inerzia, barra di scorrimento, rotellina e tasti. */

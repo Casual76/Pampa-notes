@@ -6,7 +6,6 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 // Allow for projection rounding at diagonal corners, even on long sheets.
 private const val EDGE_EPSILON = 1e-8
@@ -51,48 +50,89 @@ object StudyTape {
   }
 }
 
-// Match InkPaths.uniform: stationary samples form one square. Only the two ends of
-// the polyline have square caps, while consecutive segments meet at round joins.
+// Match InkPaths.addSquareSweep and TapeShape: every sample and segment sweeps the exact same
+// upright axis-aligned square `[-r, +r]^2` without rotating with stroke direction.
 private fun PenStroke.distanceToTape(at: SheetPoint, tolerance: Double, from: Int, to: Int): Double {
   val p = points
   val r = width * 0.5
-  var last = p.size - 1
-  while (last > 0 && p.x(last) == p.x(last - 1) && p.y(last) == p.y(last - 1)) last--
-  if (last == 0) return outsideSquare(at.x - p.x(0), at.y - p.y(0), r)
-
-  val reach = r * sqrt(2.0) + tolerance
+  if (!r.isFinite() || r <= 0.0) return Double.POSITIVE_INFINITY
+  val end = minOf(p.size - 1, to)
+  val reach = r + tolerance
   var distance = Double.POSITIVE_INFINITY
-  var moved = from > 0 && (p.x(from) != p.x(0) || p.y(from) != p.y(0))
-  if (from > 0 && !moved) moved = (1..from).any { p.x(it) != p.x(0) || p.y(it) != p.y(0) }
-  for (i in from + 1..minOf(last, to)) {
+  var anySegment = false
+  for (i in from + 1..end) {
     val x = p.x(i - 1).toDouble()
     val y = p.y(i - 1).toDouble()
     val nextX = p.x(i).toDouble()
     val nextY = p.y(i).toDouble()
     if (x == nextX && y == nextY) continue
-    val first = !moved
-    moved = true
+    anySegment = true
     if (at.x < minOf(x, nextX) - reach || at.x > maxOf(x, nextX) + reach ||
       at.y < minOf(y, nextY) - reach || at.y > maxOf(y, nextY) + reach) continue
-
-    val dx = nextX - x
-    val dy = nextY - y
-    val length = sqrt(dx * dx + dy * dy)
-    val px = at.x - x
-    val py = at.y - y
-    val along = (px * dx + py * dy) / length
-    val gap = when {
-      along < 0.0 && !first -> hypot(px, py) - r
-      along > length && i != last -> hypot(at.x - nextX, at.y - nextY) - r
-      else -> {
-        val across = (px * dy - py * dx) / length
-        outsideSquare(along - along.coerceIn(0.0, length), across, r)
-      }
-    }
+    val gap = distanceToSweptSquare(at.x - x, at.y - y, nextX - x, nextY - y, r)
     if (gap <= 0.0) return 0.0
-    distance = minOf(distance, gap)
+    if (gap < distance) distance = gap
   }
+  if (!anySegment) return outsideSquare(at.x - p.x(from), at.y - p.y(from), r)
   return distance
+}
+
+/**
+ * Exact Euclidean distance from `(px, py)` to the Minkowski sum of segment `(0, 0) -> (dx, dy)`
+ * and the upright square `[-r, +r]^2`. Zero allocations; piecewise-quadratic convex minimum over `[0, 1]`.
+ */
+private fun distanceToSweptSquare(px: Double, py: Double, dx: Double, dy: Double, r: Double): Double {
+  // Fast exact interior check: ∃ t ∈ [0, 1] such that |px - t*dx| <= r and |py - t*dy| <= r.
+  var tLow = 0.0
+  var tHigh = 1.0
+  var inside = true
+  if (dx == 0.0) {
+    if (abs(px) > r) inside = false
+  } else {
+    val a = (px - r) / dx
+    val b = (px + r) / dx
+    tLow = maxOf(tLow, minOf(a, b))
+    tHigh = minOf(tHigh, maxOf(a, b))
+    if (tLow > tHigh) inside = false
+  }
+  if (inside) {
+    if (dy == 0.0) {
+      if (abs(py) > r) inside = false
+    } else {
+      val a = (py - r) / dy
+      val b = (py + r) / dy
+      tLow = maxOf(tLow, minOf(a, b))
+      tHigh = minOf(tHigh, maxOf(a, b))
+      if (tLow > tHigh) inside = false
+    }
+  }
+  if (inside) return 0.0
+
+  var best = minOf(outsideSquare(px, py, r), outsideSquare(px - dx, py - dy, r))
+  fun test(rawT: Double) {
+    val t = rawT.coerceIn(0.0, 1.0)
+    val d = outsideSquare(px - t * dx, py - t * dy, r)
+    if (d < best) best = d
+  }
+  if (dx != 0.0) {
+    test((px - r) / dx)
+    test((px + r) / dx)
+  }
+  if (dy != 0.0) {
+    test((py - r) / dy)
+    test((py + r) / dy)
+  }
+  val d2 = dx * dx + dy * dy
+  if (d2 > 0.0) {
+    val dot = px * dx + py * dy
+    val rx = r * dx
+    val ry = r * dy
+    test((dot - rx - ry) / d2)
+    test((dot - rx + ry) / d2)
+    test((dot + rx - ry) / d2)
+    test((dot + rx + ry) / d2)
+  }
+  return best
 }
 
 private fun outsideSquare(x: Double, y: Double, radius: Double): Double =

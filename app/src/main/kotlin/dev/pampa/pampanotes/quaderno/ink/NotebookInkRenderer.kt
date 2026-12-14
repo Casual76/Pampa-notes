@@ -245,7 +245,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         }
         liveGeometry
       }
-      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry)
+      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry, live = true)
     }
   }
 
@@ -318,11 +318,12 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     geometry: Geometry?,
     reveal: Float = 0f,
     unit: Float = 0f,
+    live: Boolean = false,
   ) {
     val color = displayColor(stroke, dark)
     if (stroke.brush == Brush.TAPE) {
-      val pattern = geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
-      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry), color, reveal, unit, pattern)
+      val pattern = if (live) null else geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
+      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry, live), color, reveal, unit, pattern)
       return
     }
     if (color ushr 24 == 0) return
@@ -339,9 +340,9 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   }
 
   // A tape's outline depends on the whole strip, so a cached window keeps the whole shape.
-  private fun tapePath(stroke: PenStroke, geometry: Geometry?): Path =
+  private fun tapePath(stroke: PenStroke, geometry: Geometry?, live: Boolean = false): Path =
     geometry?.path ?: (if (geometry == null) scratch else Path()).also {
-      tapeShape.build(stroke, it)
+      tapeShape.build(stroke, it, live)
       geometry?.path = it
     }
 

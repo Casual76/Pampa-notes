@@ -133,6 +133,44 @@ class TapeLookTest {
     assertEquals(2, renderer.tapeBuilds)
   }
 
+  @Test fun diagonalAndRightToLeftTapesKeepUprightSquaresAndUprightPatterns() {
+    // Diagonal tape (100, 100) -> (220, 220), width = 40 (r = 20): upright corners at (80, 80) and (240, 240).
+    val diagonal = strip(id = "diag", width = 40f, xy = floatArrayOf(100f, 100f, 220f, 220f))
+    val diagBmp = render(listOf(diagonal), width = 320, height = 320)
+    assertEquals(lavender, diagBmp.getPixel(82, 82))
+    assertEquals(lavender, diagBmp.getPixel(238, 238))
+    // Old rotated 45° cap would reach 100 - 20*1.16*sqrt(2) ≈ 67 along X at y=100; upright ends near x=76.
+    assertEquals(Color.WHITE, diagBmp.getPixel(70, 100))
+    assertEquals(Color.WHITE, diagBmp.getPixel(220, 250))
+
+    // Right-to-left tape with asymmetric HEARTS pattern stays upright (same orientation as left-to-right, not flipped 180°).
+    val ltr = strip(id = "hearts", pattern = TapePattern.HEARTS, width = 60f, xy = floatArrayOf(60f, 100f, 340f, 100f))
+    val rtl = strip(id = "hearts", pattern = TapePattern.HEARTS, width = 60f, xy = floatArrayOf(340f, 100f, 60f, 100f))
+    val ltrBmp = render(listOf(ltr))
+    val rtlBmp = render(listOf(rtl))
+    // Compare top-half vs bottom-half heart ink density: hearts are wider in the top lobe, pointy at the bottom.
+    fun topBottomRatio(bmp: Bitmap): Pair<Int, Int> {
+      var top = 0
+      var bottom = 0
+      for (x in 100..300) {
+        for (y in 84..99) if (bmp.getPixel(x, y) != lavender) top++
+        for (y in 101..116) if (bmp.getPixel(x, y) != lavender) bottom++
+      }
+      return top to bottom
+    }
+    val (ltrTop, ltrBottom) = topBottomRatio(ltrBmp)
+    val (rtlTop, rtlBottom) = topBottomRatio(rtlBmp)
+    assertTrue("LTR hearts wider on top ($ltrTop vs $ltrBottom)", ltrTop > ltrBottom)
+    assertTrue("RTL hearts must stay upright, not flip upside down ($rtlTop vs $rtlBottom)", rtlTop > rtlBottom)
+
+    // Live draw skips roughen() waves while still covering the full upright square.
+    val liveBmp = createBitmap(320, 320).apply { eraseColor(Color.WHITE) }
+    NotebookInkRenderer().drawLive(Canvas(liveBmp), diagonal, Matrix(), false)
+    assertEquals(lavender, liveBmp.getPixel(82, 82))
+    assertEquals(lavender, liveBmp.getPixel(238, 238))
+    assertEquals(Color.WHITE, liveBmp.getPixel(70, 100))
+  }
+
   // L4: covered means covered: the drawn strip contains the square-ended geometry used to hit
   // and fit it, corners included.
   @Test fun theDrawnStripCoversItsWholeSquareEndedGeometry() {
