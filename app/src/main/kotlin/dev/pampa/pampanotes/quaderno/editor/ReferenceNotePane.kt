@@ -1,0 +1,267 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
+import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.icons.ChevronLeft
+import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MenuBook
+import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
+import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.PageScrollMode
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.text.openExternalLink
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import kotlinx.coroutines.awaitCancellation
+
+/**
+ * NUCLEO §1.7 · Pannello affiancato in sola lettura per consultare una seconda nota (es. formulario,
+ * PDF di riferimento o lezione precedente) accanto all'editor attivo sul tablet, senza conflitti di scrittura.
+ */
+@Composable
+internal fun ReferenceNotePane(
+  document: NotebookDocument,
+  media: NotebookMedia,
+  initialDark: Boolean?,
+  pageScrollMode: PageScrollMode,
+  leftHanded: Boolean,
+  onSwap: () -> Unit,
+  onClose: () -> Unit,
+  onNotice: (Int) -> Unit,
+  onOpenLink: ((String) -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val info = document.info
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val cache = remember(info.id) {
+    val budget = minOf(24L shl 20, Runtime.getRuntime().maxMemory() / 10).toInt().coerceAtLeast(4 shl 20)
+    SheetBitmaps(info.id, media, scope, maxBytes = budget)
+  }
+  LaunchedEffect(cache) {
+    try { awaitCancellation() } finally { cache.pdf.dispose() }
+  }
+  DisposableEffect(cache) { onDispose { cache.dispose() } }
+
+  val systemDark = isSystemInDarkTheme()
+  var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
+  var pageIndex by rememberSaveable(info.id) { mutableIntStateOf(0) }
+  val safeIndex = pageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+  val page = document.pages[safeIndex]
+  var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
+  var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
+
+  LifecycleStartEffect(cache) {
+    cache.resume()
+    canvas?.invalidate()
+    onStopOrDispose { cache.pause() }
+  }
+
+  val surround = MaterialTheme.colorScheme.surfaceContainerHigh
+  val scrollColor = MaterialTheme.colorScheme.outline
+  val accent = MaterialTheme.colorScheme.primary.toArgb()
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+  val readOnlyTools = remember { NotebookTools(selected = EditorTool.PEN, drawWithFinger = false) }
+  val displayTitle = info.title.ifBlank { stringResource(R.string.note_untitled) }
+  val paneDesc = stringResource(R.string.qlotto6_split_pane_desc, displayTitle)
+
+  Column(
+    modifier = modifier
+      .fillMaxSize()
+      .background(MaterialTheme.colorScheme.background)
+      .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Top))
+      .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+      .testTag("qsplit:pane"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      FluidIcon(
+        FluidIcons.MenuBook,
+        contentDescription = null,
+        modifier = Modifier.padding(end = 6.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = displayTitle,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = stringResource(R.string.qlotto6_split_readonly_badge),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      FluidBarAction(
+        icon = FluidIcons.Nightlight,
+        contentDescription = stringResource(if (dark) R.string.qn_light else R.string.qn_dark),
+        onClick = { dark = !dark },
+      )
+      FluidBarAction(
+        icon = FluidIcons.SwapHoriz,
+        contentDescription = stringResource(R.string.qlotto6_split_swap),
+        onClick = onSwap,
+      )
+      FluidBarAction(
+        icon = FluidIcons.Close,
+        contentDescription = stringResource(R.string.qlotto6_split_close),
+        onClick = onClose,
+      )
+    }
+
+    if (document.paginated && document.pages.size > 1) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FluidBarAction(
+          icon = FluidIcons.ChevronLeft,
+          contentDescription = stringResource(R.string.qn_prev),
+          onClick = {
+            val prev = (safeIndex - 1).coerceAtLeast(0)
+            pageIndex = prev
+            canvas?.scrollToPage(prev)
+          },
+          enabled = safeIndex > 0,
+        )
+        Text(
+          text = stringResource(R.string.qn_page, safeIndex + 1, document.pages.size),
+          style = MaterialTheme.typography.labelLarge,
+          modifier = Modifier.padding(horizontal = FluidMetrics.GlassSpacing),
+        )
+        FluidBarAction(
+          icon = FluidIcons.ChevronRight,
+          contentDescription = stringResource(R.string.qn_next),
+          onClick = {
+            val next = (safeIndex + 1).coerceAtMost(document.pages.lastIndex)
+            pageIndex = next
+            canvas?.scrollToPage(next)
+          },
+          enabled = safeIndex + 1 < document.pages.size,
+        )
+      }
+    }
+
+    WaitingMedia(page, document.missingMedia)
+    if (loadError) {
+      Text(
+        text = stringResource(R.string.qn_media_error),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier
+          .clickable {
+            cache.retry()
+            loadError = false
+            canvas?.invalidate()
+          }
+          .padding(horizontal = FluidScreenDefaults.HorizontalPadding),
+      )
+    }
+
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .weight(1f)
+        .background(surround),
+    ) {
+      key(info.id) {
+        AndroidView(
+          modifier = Modifier
+            .fillMaxSize()
+            .semantics { contentDescription = paneDesc },
+          factory = { ctx ->
+            NotebookSheet(ctx).also { sheet ->
+              canvas = sheet
+              sheet.readingOnly = true
+              sheet.wet.enabled = false
+            }
+          },
+          update = { sheet ->
+            sheet.contentDescription = paneDesc
+            cache.onFailure = { loadError = true }
+            sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
+            sheet.onActivePage = { target ->
+              pageIndex = target.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+            }
+            sheet.onVisiblePages = { visible, prefetch ->
+              cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = true)
+            }
+            sheet.onOpenLink = { url ->
+              if (onOpenLink != null) onOpenLink(url)
+              else if (!openExternalLink(context, url)) onNotice(R.string.qn6_link_open_failed)
+            }
+            sheet.surround = surround.toArgb()
+            sheet.scroll.color = scrollColor.toArgb()
+            sheet.accentColor = accent
+            sheet.reducedMotion = reducedMotion
+            sheet.noteId = info.id
+            sheet.readingOnly = true
+            sheet.leftHanded = leftHanded
+            sheet.rulerVisible = false
+            sheet.eyedropperActive = false
+            sheet.offersPicture = !info.locked
+            sheet.editor.sensitiveClipboard = info.locked
+            sheet.missingMedia = document.missingMedia
+            sheet.bind(
+              document.pages,
+              safeIndex,
+              readOnlyTools,
+              dark,
+              document.paginated,
+              horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
+            )
+            cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = true)
+            sheet.invalidate()
+          },
+          onReset = null,
+          onRelease = {
+            it.editor.finishEditing()
+            canvas = null
+          },
+        )
+      }
+      if (document.paginated) {
+        Box(modifier = Modifier.align(Alignment.TopCenter)) {
+          PageIndicator(safeIndex, document.pages.size)
+        }
+      }
+    }
+  }
+}

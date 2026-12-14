@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- N7 · Diagnostica prestazioni e memoria (PROVE.md) -->
+  <string name="qlotto6_diagnostics_title">Diagnostica prestazioni</string>
+  <string name="qlotto6_diagnostics_subtitle">Aperture, salvataggi, penna, fotogrammi e spazio (offline)</string>
+  <string name="qlotto6_diagnostics_section_timing">Tempi e fluidità (N7)</string>
+  <string name="qlotto6_diagnostics_section_resources">Memoria e archivio locale</string>
+  <string name="qlotto6_diagnostics_open">Apertura nota</string>
+  <string name="qlotto6_diagnostics_open_target">Obiettivo p95 ≤ 2.000 ms</string>
+  <string name="qlotto6_diagnostics_save">Salvataggio durevole</string>
+  <string name="qlotto6_diagnostics_save_target">Obiettivo p95 ≤ 500 ms</string>
+  <string name="qlotto6_diagnostics_wet_ink">Penna istantanea</string>
+  <string name="qlotto6_diagnostics_wet_ink_target">Obiettivo p95 ≤ %1$.1f ms (%2$.0f Hz)</string>
+  <string name="qlotto6_diagnostics_frames">Fluidità del foglio</string>
+  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% entro %2$.1f ms · %3$d fotogrammi · peggiore %4$.1f ms</string>
+  <string name="qlotto6_diagnostics_series_detail">p50 %1$.1f ms · p95 %2$.1f ms · max %3$.1f ms (%4$d)</string>
+  <string name="qlotto6_diagnostics_no_data">Nessuna misura in questa sessione</string>
+  <string name="qlotto6_diagnostics_status_ok">OK</string>
+  <string name="qlotto6_diagnostics_status_warn">Alto</string>
+  <string name="qlotto6_diagnostics_status_nd">N/D</string>
+  <string name="qlotto6_diagnostics_memory">Memoria in uso</string>
+  <string name="qlotto6_diagnostics_memory_detail">Java %1$.1f / %2$.1f MiB · Nativa %3$.1f MiB</string>
+  <string name="qlotto6_diagnostics_storage">Spazio privato Quaderno</string>
+  <string name="qlotto6_diagnostics_storage_loading">Calcolo dello spazio in corso…</string>
+  <string name="qlotto6_diagnostics_storage_detail">Note %1$.1f MiB · Indice %2$.1f MiB · Cache %3$.1f MiB</string>
+  <string name="qlotto6_diagnostics_copy">Copia riepilogo anonimo</string>
+  <string name="qlotto6_diagnostics_copied">Riepilogo anonimo copiato negli appunti</string>
+  <string name="qlotto6_diagnostics_reset">Azzera misure</string>
+  <string name="qlotto6_diagnostics_reset_done">Misure della sessione azzerate</string>
+  <string name="qlotto6_diagnostics_privacy_note">Solo misure numeriche locali: nessun dato o titolo delle note viene raccolto né inviato.</string>
+
+  <!-- NUCLEO §1.7 · Due note affiancate (pannello di riferimento in sola lettura) -->
+  <string name="qlotto6_split_open">Affianca un\'altra nota</string>
+  <string name="qlotto6_split_close">Chiudi nota affiancata</string>
+  <string name="qlotto6_split_picker_title">Affianca nota</string>
+  <string name="qlotto6_split_swap">Passa a questa nota</string>
+  <string name="qlotto6_split_readonly_badge">Sola lettura</string>
+  <string name="qlotto6_split_pane_desc">Nota affiancata in sola lettura: %1$s</string>
+</resources>

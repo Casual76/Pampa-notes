@@ -21,6 +21,7 @@ import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.ink.WetGuard
 import dev.pampa.pampanotes.quaderno.ink.WetFrame
 import dev.pampa.pampanotes.quaderno.ink.WetHandoff
+import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
 import dev.pampa.pampanotes.quaderno.ink.WetLatency
 import dev.pampa.pampanotes.quaderno.ink.WetScene
@@ -70,8 +71,11 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   var enabled: Boolean
     get() = allowed && guard.active
     set(value) {
-      if (!value) handoff()
       allowed = value
+      if (!value) {
+        handoff()
+        if (!hiding && handoff.pending.isEmpty()) detach()
+      }
     }
 
   /** Misure della latenza, per le prove e per `adb shell setprop log.tag.QuadernoInk DEBUG`. */
@@ -100,7 +104,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
   }
 
   fun attach() {
-    if (layer != null || !guard.active) return
+    if (!allowed || layer != null || !guard.active) return
     val created = WetScene(latency)
     val surface = surfaceFactory(sheet, created)
     if (surface == null) {
@@ -253,6 +257,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     handoff.finished(stroke.id)
     latency.strokeEnded()
     val ms = behind / 1_000_000
+    QuadernoMetrics.recordWetInk(behind)
     if (guard.stroke(behind)) {
       publish(WetInkStatus.Mode.ACTIVE, ms)
       // graphics-core tiene ogni gettone finché lo strato non si svuota: anche scrivendo senza pause, ogni tanto si passa.

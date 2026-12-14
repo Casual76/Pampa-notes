@@ -36,8 +36,8 @@ internal fun RecentNotesSheet(
   onDismiss: () -> Unit,
   loadFolder: (suspend () -> List<NoteInfo>)? = null,
   activeNoteId: String? = null,
+  title: String = stringResource(R.string.qnav_switch),
 ) {
-  val title = stringResource(R.string.qnav_switch)
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
     var tab by rememberSaveable(visible, activeNoteId) { mutableStateOf(SwitchTab.Recent) }
     val activeTab = if (loadFolder == null) SwitchTab.Recent else tab
