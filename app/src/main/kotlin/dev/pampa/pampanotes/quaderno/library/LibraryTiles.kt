@@ -126,7 +126,7 @@ internal fun LibraryFolderTile(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
     ) {
-      FluidToneTile(color = folderAccent(subject.tone())) {
+      FluidToneTile(color = folderAccent(folder.resolvedTone(name))) {
         Icon(subject.icon, contentDescription = null)
       }
       Column(Modifier.weight(1f)) {

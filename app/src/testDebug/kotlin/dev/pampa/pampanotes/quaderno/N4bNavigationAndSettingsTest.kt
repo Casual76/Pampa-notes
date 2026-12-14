@@ -265,6 +265,9 @@ class N4bNavigationAndSettingsTest {
       }
     }
     rule.waitForIdle()
+    // R38 E-121 · A 1040 dp due pannelli affiancati: Scrittura è subito aperta a destra.
+    rule.onNodeWithTag(FluidSettingsPanesTags.ListPane).assertIsDisplayed()
+    rule.onNodeWithTag(FluidSettingsPanesTags.DetailPane).assertIsDisplayed()
     rule.onNodeWithText(context.getString(R.string.qnav_settings_finger)).performClick()
     rule.waitForIdle()
     assertTrue(finger)
@@ -276,9 +279,10 @@ class N4bNavigationAndSettingsTest {
     rule.onNodeWithText(context.getString(R.string.qtools_pencil)).performClick()
     rule.waitForIdle()
     assertEquals(Brush.PENCIL, ToolPreferences(context).load().pen.brush)
-    // D65 / L7 · Carta e passo delle righe: il foglio resta aperto dopo la scelta della carta fino a «Fine».
+    // D65 / L7 · Passa alla sezione «Carta e aspetto» dal pannello elenco.
+    rule.onNodeWithTag("qsettings:section:PaperAppearance").performClick()
+    rule.waitForIdle()
     val paperTitle = context.getString(R.string.qnav_settings_paper)
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(paperTitle))
     rule.onNodeWithText(paperTitle).performClick()
     rule.waitForIdle()
     rule.onNodeWithText(context.getString(R.string.qlibrary_ruled)).performClick()
@@ -291,23 +295,24 @@ class N4bNavigationAndSettingsTest {
     rule.waitForIdle()
     // Theme picker -> Scuro.
     val themeTitle = context.getString(R.string.qnav_settings_theme)
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(themeTitle))
     rule.onNodeWithText(themeTitle).performClick()
     rule.waitForIdle()
     rule.onNodeWithText(context.getString(R.string.qnav_theme_dark)).performClick()
     rule.waitForIdle()
     assertEquals(ThemeChoice.DARK, theme)
-    // Tap lead-in -> 5 s.
+    // Passa alla sezione «Riascolto» -> 5 s.
+    rule.onNodeWithTag("qsettings:section:Playback").performClick()
+    rule.waitForIdle()
     val leadTitle = context.getString(R.string.qnav_settings_lead)
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(leadTitle))
     rule.onNodeWithText(leadTitle).performClick()
     rule.waitForIdle()
     rule.onNodeWithText(context.resources.getQuantityString(R.plurals.qnav_settings_lead_seconds, 5, 5)).performClick()
     rule.waitForIdle()
     assertEquals(5, ListeningLead(context).seconds)
-    // Clear recents confirmation -> confirms cleanly.
+    // Passa alla sezione «Biblioteca» -> Azzera recenti con conferma.
+    rule.onNodeWithTag("qsettings:section:Library").performClick()
+    rule.waitForIdle()
     val clearTitle = context.getString(R.string.qnav_settings_clear_recents)
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(clearTitle))
     rule.onNodeWithText(clearTitle).performClick()
     rule.waitForIdle()
     rule.onNodeWithText(context.getString(R.string.qnav_settings_clear_recents_title)).assertIsDisplayed()

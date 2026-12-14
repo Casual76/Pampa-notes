@@ -1900,7 +1900,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun paper(paper: Paper) {
     val active = session ?: return
     val current = active.state.value
-    active.edit(current.page.copy(paper = paper))
+    active.edit(current.page.copy(paper = paper).withPaperTemplate(PaperTemplate.STANDARD))
     viewModelScope.launch {
       if (!rememberNotebookPaper(context, current.document.info.folderId, paper)) {
         message = context.getString(R.string.qn_write_failed)
@@ -1928,6 +1928,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val current = active.state.value
     if (current.page.pdf != null) return
     active.edit(current.page.withPaperTint(tint))
+  }
+
+  /** Lotto 4 (NUCLEO §1.3) · Modello speciale di carta della pagina aperta (solo pagine non-PDF). */
+  fun paperTemplate(template: PaperTemplate) {
+    val active = session ?: return
+    val current = active.state.value
+    if (current.page.pdf != null) return
+    active.edit(current.page.withPaperTemplate(template))
   }
 
   fun chooseMany(uris: List<Uri>) {

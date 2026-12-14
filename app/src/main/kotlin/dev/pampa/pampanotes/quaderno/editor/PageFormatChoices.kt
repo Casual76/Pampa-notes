@@ -1,15 +1,18 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,6 +32,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PageFormat
 import dev.pampa.pampanotes.core.quaderno.model.PageOrientation
 import dev.pampa.pampanotes.core.quaderno.model.PageSize
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.PaperTint
 import dev.pampa.pampanotes.core.quaderno.model.pageSize
 import dev.pampa.pampanotes.core.quaderno.model.referenceShortSide
@@ -137,6 +141,122 @@ internal fun PaperTintSheet(
             badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
             onClick = {
               onPick(tint)
+              onDismiss()
+            },
+          )
+        }
+      }
+    }
+  }
+}
+
+internal fun PaperTemplate.labelRes(): Int = when (this) {
+  PaperTemplate.STANDARD -> R.string.qlotto4_template_standard
+  PaperTemplate.CORNELL -> R.string.qlotto4_template_cornell
+  PaperTemplate.STAFF -> R.string.qlotto4_template_staff
+  PaperTemplate.ISOMETRIC -> R.string.qlotto4_template_isometric
+  PaperTemplate.WIDE_MARGIN -> R.string.qlotto4_template_wide_margin
+}
+
+internal fun PaperTemplate.detailRes(): Int? = when (this) {
+  PaperTemplate.STANDARD -> null
+  PaperTemplate.CORNELL -> R.string.qlotto4_template_cornell_detail
+  PaperTemplate.STAFF -> R.string.qlotto4_template_staff_detail
+  PaperTemplate.ISOMETRIC -> R.string.qlotto4_template_isometric_detail
+  PaperTemplate.WIDE_MARGIN -> R.string.qlotto4_template_wide_margin_detail
+}
+
+/** Lotto 4 (NUCLEO §1.3) · Selettore dei modelli speciali di carta da studio (Cornell, Pentagramma, Isometrica, Margine doppio). */
+@Composable
+internal fun PaperTemplateSheet(
+  visible: Boolean,
+  current: PaperTemplate,
+  onPick: (PaperTemplate) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val title = stringResource(R.string.qlotto4_paper_template)
+  val lineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+  val marginColor = MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+  val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLowest
+  val outline = MaterialTheme.colorScheme.outlineVariant
+  val previewShape = RoundedCornerShape(6.dp)
+  FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
+    FluidSheetScaffold(title = title) {
+      FluidListGroup {
+        PaperTemplate.entries.forEachIndexed { index, template ->
+          if (index > 0) FluidListDivider()
+          val chosen = current == template
+          FluidListRow(
+            title = stringResource(template.labelRes()),
+            subtitle = template.detailRes()?.let { stringResource(it) }.orEmpty(),
+            selected = chosen,
+            disclosure = false,
+            leadingTile = false,
+            leading = {
+              Canvas(
+                Modifier
+                  .size(width = 24.dp, height = 30.dp)
+                  .background(surfaceBg, previewShape)
+                  .border(0.75.dp, outline, previewShape)
+                  .clip(previewShape),
+              ) {
+                val stroke = 0.9.dp.toPx()
+                when (template) {
+                  PaperTemplate.STANDARD -> {
+                    for (i in 1..4) {
+                      val y = size.height * i / 5f
+                      drawLine(lineColor.copy(alpha = 0.28f), Offset(2f, y), Offset(size.width - 2f, y), stroke)
+                    }
+                  }
+                  PaperTemplate.CORNELL -> {
+                    val topY = size.height * 0.22f
+                    val botY = size.height * 0.78f
+                    val cueX = size.width * 0.30f
+                    drawLine(lineColor, Offset(0f, topY), Offset(size.width, topY), stroke)
+                    drawLine(lineColor, Offset(0f, botY), Offset(size.width, botY), stroke)
+                    drawLine(marginColor, Offset(cueX, topY), Offset(cueX, botY), stroke)
+                    for (i in 1..3) {
+                      val y = topY + (botY - topY) * i / 4f
+                      drawLine(lineColor.copy(alpha = 0.3f), Offset(cueX + 2f, y), Offset(size.width - 2f, y), stroke * 0.75f)
+                    }
+                  }
+                  PaperTemplate.STAFF -> {
+                    for (block in 0..1) {
+                      val base = size.height * (0.20f + block * 0.42f)
+                      val gap = size.height * 0.055f
+                      for (l in 0..4) {
+                        val y = base + l * gap
+                        drawLine(lineColor, Offset(2.5f, y), Offset(size.width - 2.5f, y), stroke * 0.75f)
+                      }
+                    }
+                  }
+                  PaperTemplate.ISOMETRIC -> {
+                    val step = size.width / 3f
+                    for (i in 1..2) {
+                      val x = i * step
+                      drawLine(lineColor.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, size.height), stroke * 0.7f)
+                    }
+                    for (k in -2..3) {
+                      val y0 = k * step * 1.15f
+                      drawLine(lineColor.copy(alpha = 0.45f), Offset(0f, y0), Offset(size.width, y0 + size.width * 0.58f), stroke * 0.7f)
+                      drawLine(lineColor.copy(alpha = 0.45f), Offset(0f, y0 + size.width * 0.58f), Offset(size.width, y0), stroke * 0.7f)
+                    }
+                  }
+                  PaperTemplate.WIDE_MARGIN -> {
+                    for (i in 1..5) {
+                      val y = size.height * i / 6f
+                      drawLine(lineColor.copy(alpha = 0.35f), Offset(2f, y), Offset(size.width - 2f, y), stroke * 0.75f)
+                    }
+                    val mx = size.width * 0.24f
+                    drawLine(marginColor, Offset(mx, 0f), Offset(mx, size.height), stroke * 0.85f)
+                    drawLine(marginColor, Offset(mx + 2.2.dp.toPx(), 0f), Offset(mx + 2.2.dp.toPx(), size.height), stroke * 0.85f)
+                  }
+                }
+              }
+            },
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              onPick(template)
               onDismiss()
             },
           )

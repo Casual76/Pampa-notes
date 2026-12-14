@@ -1,0 +1,35 @@
+<resources>
+  <!-- Lotto 4 · U05 Righello interattivo -->
+  <string name="qlotto4_ruler">Righello</string>
+  <string name="qlotto4_ruler_hide">Nascondi righello</string>
+
+  <!-- Lotto 4 · NUCLEO §1.3 Modelli speciali di carta -->
+  <string name="qlotto4_paper_template">Modello carta</string>
+  <string name="qlotto4_template_standard">Standard</string>
+  <string name="qlotto4_template_cornell">Cornell</string>
+  <string name="qlotto4_template_cornell_detail">Intestazione, colonna spunti e riassunto</string>
+  <string name="qlotto4_template_staff">Pentagramma</string>
+  <string name="qlotto4_template_staff_detail">Righi musicali a 5 linee</string>
+  <string name="qlotto4_template_isometric">Isometrica</string>
+  <string name="qlotto4_template_isometric_detail">Griglia triangolare a 30° per disegni tecnici</string>
+  <string name="qlotto4_template_wide_margin">Margine doppio</string>
+  <string name="qlotto4_template_wide_margin_detail">Righe con doppio margine sinistro da quaderno</string>
+
+  <!-- Lotto 4 · NUCLEO §1.5 Colore manuale cartelle -->
+  <string name="qlotto4_folder_color">Colore cartella</string>
+  <string name="qlotto4_folder_color_auto">Automatico</string>
+  <string name="qlotto4_folder_color_primary">Indaco</string>
+  <string name="qlotto4_folder_color_info">Azzurro</string>
+  <string name="qlotto4_folder_color_success">Verde</string>
+  <string name="qlotto4_folder_color_warning">Ambra</string>
+  <string name="qlotto4_folder_color_danger">Corallo</string>
+  <string name="qlotto4_folder_color_neutral">Ardesia</string>
+
+  <!-- Lotto 4 · Contagocce live sul foglio -->
+  <string name="qlotto4_eyedropper">Contagocce</string>
+  <string name="qlotto4_eyedropper_hint">Tocca il foglio per prelevare un colore</string>
+  <string name="qlotto4_eyedropper_cancel">Annulla contagocce</string>
+
+  <!-- Lotto 4 · R38 E-121 Sezione Impostazioni adattive -->
+  <string name="qlotto4_settings_info">Anteprima e informazioni</string>
+</resources>

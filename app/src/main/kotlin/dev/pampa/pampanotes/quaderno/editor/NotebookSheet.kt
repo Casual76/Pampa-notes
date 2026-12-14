@@ -52,6 +52,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       originalTouch?.recycle()
       originalTouch = null
       if (value) {
+        eyedropperActive = false
+        touch.cancelRuler()
+        releaseEyedropperSnapshot()
         editor.finishEditing()
         editor.invalidatePageInput()
         editor.clearFocus()
@@ -126,6 +129,43 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       field = value
       invalidate()
     }
+  /** U05 · Mostra o nasconde il righello virtuale interattivo sul foglio (mai salvato né stampato). */
+  var rulerVisible: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      if (value) {
+        if (ruler == null && width > 0 && height > 0) {
+          ruler = SheetRuler.centeredIn(width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble())
+        }
+      } else {
+        touch.cancelRuler()
+        ruler = null
+      }
+      invalidate()
+    }
+  internal var ruler: SheetRuler? = null
+  internal val effectiveRuler: SheetRuler? get() = if (rulerVisible && !readingOnly && !eyedropperActive) ruler else null
+  /** Lotto 4 · Contagocce live sul foglio: tocca/trascina per prelevare un colore dalla scena pulita. */
+  var eyedropperActive: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      if (value) {
+        wet.handoff()
+        touch.cancelRuler()
+        editor.finishEditing()
+        editor.clearFocus()
+      } else {
+        touch.cancelEyedropper()
+        releaseEyedropperSnapshot()
+      }
+      invalidate()
+    }
+  var onColorPicked: (Int) -> Unit = {}
+  private var eyedropperSnapshot: Bitmap? = null
+  private var eyedropperSnapshotAttempted: Boolean = false
+  private val rulerOverlay = SheetRulerOverlay()
   private val accentHsl = FloatArray(3)
   private var cachedAccentRaw: Int = 0
   private var cachedAccentDark: Boolean = false
@@ -760,7 +800,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   fun showWheel(at: ScreenPoint? = null) {
-    if (readingOnly) return
+    if (readingOnly || eyedropperActive) return
     // MEDIUM #12 · Rifiuta sempre rilasci fuori dalla viewport prima di applicare lo spostamento mancino.
     if (at != null && (at.x !in 0.0..width.toDouble() || at.y !in 0.0..height.toDouble())) return
     wet.handoff()
@@ -903,6 +943,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       next = next.withViewport(viewport())
       lastWidth = width
       lastHeight = height
+      ruler = ruler?.resizedForViewport(width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble())
+    }
+    if (rulerVisible && ruler == null) {
+      ruler = SheetRuler.centeredIn(width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble())
     }
     if (next.sheetWidth != strip.width) {
       next = rebuiltForWidth(strip, extent, viewport(), next)
@@ -1072,7 +1116,136 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     }
     touch.drawOverlay(canvas, toScreen)
     if (view != null) selection.drawOverlay(canvas, view, dark && page.paperFollowsTheme)
+    effectiveRuler?.let { activeRuler ->
+      val darkPaper = dark && page.paperFollowsTheme
+      rulerOverlay.draw(
+        canvas = canvas,
+        ruler = activeRuler,
+        density = resources.displayMetrics.density,
+        darkPaper = darkPaper,
+        accent = sheetAccent(darkPaper),
+        activeEdgeSide = touch.activeRulerEdgeSide(),
+        dragging = touch.isManipulatingRuler(),
+      )
+    }
     scroll.draw(canvas)
+  }
+
+  /** Lotto 4 · Prepara uno snapshot limitato della scena pulita (senza righello, lazo o overlay) per il contagocce. */
+  internal fun prepareEyedropperSnapshot() {
+    releaseEyedropperSnapshot()
+    eyedropperSnapshotAttempted = true
+    if (width <= 0 || height <= 0 || transform == null) return
+    wet.handoff()
+    val maxDim = maxOf(width, height).toFloat()
+    val scale = minOf(1f, EYEDROPPER_MAX_EDGE / maxDim)
+    val bw = (width * scale).roundToInt().coerceAtLeast(1)
+    val bh = (height * scale).roundToInt().coerceAtLeast(1)
+    var bmp: Bitmap? = null
+    try {
+      bmp = createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bmp)
+      canvas.scale(bw.toFloat() / width.toFloat(), bh.toFloat() / height.toFloat())
+      renderCleanScene(canvas)
+      eyedropperSnapshot = bmp
+      bmp = null
+    } catch (_: Throwable) {
+      bmp?.recycle()
+    }
+  }
+
+  internal fun sampleEyedropperColor(point: ScreenPoint): Int? {
+    if (eyedropperSnapshot == null && !eyedropperSnapshotAttempted) prepareEyedropperSnapshot()
+    val bmp = eyedropperSnapshot ?: return null
+    if (bmp.isRecycled || width <= 0 || height <= 0) return null
+    val sx = (point.x * bmp.width / width).roundToInt().coerceIn(0, bmp.width - 1)
+    val sy = (point.y * bmp.height / height).roundToInt().coerceIn(0, bmp.height - 1)
+    return bmp.getPixel(sx, sy) or 0xFF000000.toInt()
+  }
+
+  internal fun releaseEyedropperSnapshot() {
+    eyedropperSnapshot?.let { if (!it.isRecycled) it.recycle() }
+    eyedropperSnapshot = null
+    eyedropperSnapshotAttempted = false
+  }
+
+  /** Disegna la scena visibile pulita (carta, PDF, foto, inchiostro, testo, nastri) senza overlay temporanei. */
+  private fun renderCleanScene(canvas: Canvas) {
+    val view = transform ?: return
+    val paperColor = if (page.paperFollowsTheme) page.paperTint.backgroundArgb(dark) else Color.WHITE
+    val gapFallback = if (dark) 0xFF1C1C1E.toInt() else 0xFFE5E5EA.toInt()
+    canvas.drawColor(surround ?: if (strip.continuous) gapFallback else paperColor)
+    if (!strip.continuous && surround != null) {
+      paperFill.color = paperColor
+      canvas.drawRect(
+        view.origin.x.toFloat(), view.origin.y.toFloat(),
+        (view.origin.x + page.width * view.scale).toFloat(),
+        (view.origin.y + view.sheetHeight * view.scale).toFloat(),
+        paperFill,
+      )
+    }
+    val visible = visiblePageRange()
+    for (i in visible) {
+      val current = pages[i]
+      val slot = strip.slot(i)
+      pageMatrix(slot, slotMatrix)
+      pageScreenRect(slot, slotRect)
+      val pageInk = inkFor(current.id)
+      paper.draw(canvas, current, slotMatrix, dark, bitmap, missingMedia)
+      canvas.withClip(slotRect) {
+        val darkInk = dark && current.paperFollowsTheme
+        val hasTape = if (i == activeIndex) study.count > 0 else study.hasRevealedAny || study.animating
+        pageInk.renderer.drawSnapshot(
+          canvas, current.strokes, slotMatrix, darkInk, deferTape = true,
+          uncovered = if (hasTape) study::reveal else null,
+        )
+      }
+    }
+    canvas.withSave {
+      if (strip.continuous) {
+        canvas.clipRect(pageScreenRect(activeSlot(), slotRect))
+      } else {
+        canvas.clipRect(
+          view.origin.x.toFloat(), view.origin.y.toFloat(),
+          (view.origin.x + page.width * view.scale).toFloat(),
+          (view.origin.y + view.sheetHeight * view.scale).toFloat(),
+        )
+      }
+      canvas.concat(toScreen)
+      editor.draw(canvas)
+    }
+    if (strip.continuous) {
+      for (i in visible) {
+        if (i == activeIndex) continue
+        val current = pages[i]
+        val printed = pageTextFor(current, dark && current.paperFollowsTheme) ?: continue
+        val slot = strip.slot(i)
+        pageMatrix(slot, slotMatrix)
+        pageScreenRect(slot, slotRect)
+        canvas.withClip(slotRect) {
+          canvas.withSave {
+            canvas.concat(slotMatrix)
+            printed.draw(canvas)
+          }
+        }
+      }
+    }
+    for (i in visible) {
+      val current = pages[i]
+      val isActive = i == activeIndex
+      val pageInk = inkFor(current.id)
+      val hasForeground = (isActive && study.count > 0) || (!isActive && pageInk.index.hasVisibleTapes)
+      if (hasForeground) {
+        val slot = strip.slot(i)
+        pageMatrix(slot, slotMatrix)
+        pageScreenRect(slot, slotRect)
+        val darkInk = dark && current.paperFollowsTheme
+        val unit = resources.displayMetrics.density / (view.scale * slot.scale).toFloat()
+        canvas.withClip(slotRect) {
+          pageInk.renderer.foreground(canvas, slotMatrix, darkInk, study::reveal, unit)
+        }
+      }
+    }
   }
 
   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
@@ -1086,6 +1259,18 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       onGestureStart()
       stoppedFling = scroll.moving
       scroll.stop()
+    }
+    // Lotto 4 · In modalità contagocce ogni tocco campiona il colore della scena senza scorrere o aprire la tastiera.
+    if (eyedropperActive && !readingOnly) {
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        textTouch = false
+        originalTouch?.recycle()
+        originalTouch = null
+        listening.cancelTap()
+        onWheel(null)
+      }
+      return touch.consume(event, stoppedFling)
     }
     // N1 · La barra di scorrimento visibile prende il dito (o il mouse) prima del foglio.
     if (scroll.touch(event)) {
@@ -1102,13 +1287,21 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       readingMark.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
-      if (strip.continuous && !readingOnly && !stoppedFling && tools.selected == EditorTool.TEXT && !event.isStylus(0)) {
+      val hitsRuler = effectiveRuler?.let { r ->
+        val d = resources.displayMetrics.density
+        r.hitTest(
+          ScreenPoint(event.x.toDouble(), event.y.toDouble()),
+          SheetRulerOverlay.handleInsetPx(d),
+          SheetRulerOverlay.handleRadiusPx(d),
+        ) != null
+      } == true
+      if (strip.continuous && !readingOnly && !stoppedFling && !hitsRuler && tools.selected == EditorTool.TEXT && !event.isStylus(0)) {
         val hit = slotAtScreen(ScreenPoint(event.x.toDouble(), event.y.toDouble()))
         if (hit != null && hit.index != activeIndex) {
           activatePage(hit.index, notifySession = true, layoutTextNow = true)
         }
       }
-      textTouch = !readingOnly && !stoppedFling && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
+      textTouch = !readingOnly && !stoppedFling && !hitsRuler && tools.selected == EditorTool.TEXT && !event.isStylus(0) && !touch.onInlineImage(event)
       originalTouch?.recycle()
       originalTouch = if (textTouch) MotionEvent.obtain(event) else null
       selectionStart = editor.selectionStart
@@ -1230,6 +1423,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     scroll.reset()
     touch.reset()
     touch.release()
+    releaseEyedropperSnapshot()
     study.cancel()
     study.coverAll()
     dragTarget = null
@@ -1427,6 +1621,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 }
 
 private const val CLIP_PIXELS = 2048f
+private const val EYEDROPPER_MAX_EDGE = 720f
 private const val SCROLL_ANNOUNCE_MS = 100L
 private const val MAX_CACHED_PAGE_INKS = 8
 private const val MAX_CACHED_PAGE_TEXTS = 6

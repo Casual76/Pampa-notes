@@ -86,6 +86,39 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private val hoverFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val hoverStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val hoverRect = RectF()
+  private val loupeShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val loupeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val loupeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val loupeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private enum class RulerMode { NONE, DRAG, ROTATE_HANDLE, TWO_FINGER }
+  private var rulerMode = RulerMode.NONE
+  private var rulerRawAngle = 0.0
+  private var rulerRotateStartPointerAngle = 0.0
+  private var rulerTwoId0 = -1
+  private var rulerTwoId1 = -1
+  private var rulerTwoFocus = ScreenPoint(0.0, 0.0)
+  private var rulerTwoAngle = 0.0
+  private var rulerEdgeLock: RulerEdgeLock? = null
+  private var rulerSheetOrigin: SheetPoint? = null
+  private var rulerSheetDirX = 0.0
+  private var rulerSheetDirY = 0.0
+  private var eyedropping = false
+  private var eyedropperPoint: ScreenPoint? = null
+  private var eyedropperColor: Int = Color.BLACK
+  internal fun activeRulerEdgeSide(): Int = rulerEdgeLock?.side ?: 0
+  internal fun isManipulatingRuler(): Boolean = rulerMode != RulerMode.NONE
+  internal fun cancelRuler() {
+    rulerMode = RulerMode.NONE
+    rulerTwoId0 = -1
+    rulerTwoId1 = -1
+    rulerEdgeLock = null
+    rulerSheetOrigin = null
+  }
+  internal fun cancelEyedropper() {
+    eyedropping = false
+    eyedropperPoint = null
+    sheet.releaseEyedropperSnapshot()
+  }
   private val lassoDashRing = arrayOfNulls<DashPathEffect>(LASSO_DASH_FRAMES)
   private var lassoDashScale = Float.NaN
   private var lassoDashDensity = Float.NaN
@@ -158,6 +191,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   fun generic(event: MotionEvent): Boolean {
+    if (sheet.eyedropperActive) return false
     val index = event.actionIndex
     if (index >= event.pointerCount || !event.isStylus(index)) return false
     val action = when (event.actionMasked) {
@@ -219,6 +253,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   fun consume(event: MotionEvent, stoppedFling: Boolean = false): Boolean {
     if (sheet.transform == null) return false
     val index = event.actionIndex
+    if (sheet.eyedropperActive && !sheet.readingOnly) {
+      return consumeEyedropper(event, index)
+    }
     val tracker = velocity ?: VelocityTracker.obtain().also { velocity = it }
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       tracker.clear()
@@ -231,7 +268,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       MotionEvent.ACTION_DOWN -> {
         clearHover()
         val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
-        if (sheet.fingerTapUndo && !sheet.readingOnly && isFinger) {
+        val downPt = event.screen(index)
+        val onRuler = sheet.effectiveRuler?.let { r ->
+          val d = sheet.resources.displayMetrics.density
+          r.hitTest(downPt, SheetRulerOverlay.handleInsetPx(d), SheetRulerOverlay.handleRadiusPx(d)) != null
+        } == true
+        if (sheet.fingerTapUndo && !sheet.readingOnly && isFinger && !onRuler) {
           multiTapActive = true
           multiTapStartTime = event.eventTime
           multiTapMaxCount = 1
@@ -246,6 +288,38 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
         lastTapTime = 0L
+        if (rulerMode == RulerMode.TWO_FINGER || rulerMode == RulerMode.ROTATE_HANDLE) {
+          return true
+        }
+        val activeRuler = sheet.effectiveRuler
+        if (rulerMode == RulerMode.DRAG && !event.isStylus(index) &&
+          (isPalm(event, index) || event.pointerCount > 2 || isPalm(event, 0) || isPalm(event, 1))) {
+          return true
+        }
+        if (activeRuler != null && !stylus && !palm && event.pointerCount == 2 &&
+          !event.isStylus(0) && !event.isStylus(1) && !isPalm(event, 0) && !isPalm(event, 1)) {
+          val p0 = event.screen(0)
+          val p1 = event.screen(1)
+          val d = sheet.resources.displayMetrics.density
+          val inset = SheetRulerOverlay.handleInsetPx(d)
+          val radius = SheetRulerOverlay.handleRadiusPx(d)
+          val pad = 18.0 * d
+          val touchesRuler = rulerMode != RulerMode.NONE ||
+            activeRuler.hitTest(p0, inset, radius, pad) != null ||
+            activeRuler.hitTest(p1, inset, radius, pad) != null
+          if (touchesRuler) {
+            clearMultiTap()
+            stopGesture()
+            rulerMode = RulerMode.TWO_FINGER
+            rulerTwoId0 = event.getPointerId(0)
+            rulerTwoId1 = event.getPointerId(1)
+            rulerTwoFocus = ScreenPoint((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
+            rulerTwoAngle = SheetRuler.angleBetween(p0, p1)
+            rulerRawAngle = activeRuler.normalizedDegrees
+            sheet.invalidate()
+            return true
+          }
+        }
         if (multiTapActive) {
           val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
           if (!isFinger || event.pointerCount > 3 || event.eventTime - multiTapStartTime > MULTI_TAP_MS || multiTapTracked >= 3) {
@@ -263,6 +337,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
       }
       MotionEvent.ACTION_MOVE -> {
+        if (rulerMode == RulerMode.TWO_FINGER) {
+          moveRulerTwoFinger(event)
+          return true
+        }
+        if (rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) {
+          event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { moveRulerSingle(event, it) }
+          return true
+        }
         if (multiTapActive) {
           if (event.eventTime - multiTapStartTime > MULTI_TAP_MS) {
             clearMultiTap()
@@ -287,6 +369,42 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         } else event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { move(event, it) }
       }
       MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+        if (rulerMode != RulerMode.NONE) {
+          if (rulerMode == RulerMode.TWO_FINGER && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            val liftedId = event.getPointerId(index)
+            if (liftedId == rulerTwoId0 || liftedId == rulerTwoId1) {
+              val otherId = if (liftedId == rulerTwoId0) rulerTwoId1 else rulerTwoId0
+              val remainingIdx = event.findPointerIndex(otherId)
+              if (remainingIdx >= 0 && !isPalm(event, remainingIdx)) {
+                rulerMode = RulerMode.DRAG
+                pointer = otherId
+                last = event.screen(remainingIdx)
+                rulerTwoId0 = -1
+                rulerTwoId1 = -1
+                sheet.invalidate()
+                return true
+              } else {
+                cancelRuler()
+                pointer = -1
+                last = null
+                stylus = false
+                sheet.invalidate()
+                return true
+              }
+            } else {
+              return true
+            }
+          }
+          if (event.actionMasked == MotionEvent.ACTION_UP || event.getPointerId(index) == pointer) {
+            if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+            cancelRuler()
+            pointer = -1
+            last = null
+            stylus = false
+            sheet.invalidate()
+          }
+          return true
+        }
         if (multiTapActive) {
           val pid = event.getPointerId(index)
           val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid }
@@ -311,12 +429,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (multiTapActive && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
           focus = null
         } else {
+          val wasStylus = stylus
           if (event.getPointerId(index) == pointer) {
             if (event.flags and MotionEvent.FLAG_CANCELED != 0) cancel()
             else end(event, index)
           }
           focus = null
-          if (!stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+          if (!wasStylus && !stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
             val next = if (index == 0) 1 else 0
             if (!event.isStylus(next)) {
               panning = true
@@ -373,12 +492,49 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // spostarla; sulle maniglie le prende (mai un palmo, già fermato sopra).
     panning = sheet.readingOnly || !stylus && (current.selected == EditorTool.TEXT ||
       fingerGesture(1, false, current.drawWithFinger) == FingerGesture.PAN)
+    // U05 · Righello interattivo: maniglie rotazione, aggancio bordo per tratti dritti, o trascinamento corpo.
+    val activeRuler = sheet.effectiveRuler
+    if (activeRuler != null) {
+      val d = sheet.resources.displayMetrics.density
+      val pt = last!!
+      val hit = activeRuler.hitTest(pt, SheetRulerOverlay.handleInsetPx(d), SheetRulerOverlay.handleRadiusPx(d))
+      if (hit == RulerHit.ROTATE_START || hit == RulerHit.ROTATE_END) {
+        clearMultiTap()
+        sheet.wet.handoff()
+        sheet.editor.finishEditing()
+        rulerMode = RulerMode.ROTATE_HANDLE
+        rulerRawAngle = activeRuler.normalizedDegrees
+        rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(activeRuler.cx, activeRuler.cy), pt)
+        panning = false
+        sheet.invalidate()
+        return
+      }
+      val canInkAlongRuler = !panning &&
+        (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER || current.selected == EditorTool.TAPE)
+      val edgeLock = if (canInkAlongRuler) {
+        activeRuler.lockEdge(pt, SheetRulerOverlay.outerSnapMarginPx(d), SheetRulerOverlay.innerSnapTolerancePx(d))
+      } else null
+      if (edgeLock != null) {
+        clearMultiTap()
+        rulerEdgeLock = edgeLock
+      } else if (hit == RulerHit.BODY && !(stylus && current.selected == EditorTool.ERASER)) {
+        clearMultiTap()
+        sheet.wet.handoff()
+        sheet.editor.finishEditing()
+        rulerMode = RulerMode.DRAG
+        panning = false
+        sheet.invalidate()
+        return
+      }
+    }
     val selection = sheet.selection
     if (!sheet.readingOnly && selection.ids.isNotEmpty() && current.selected != EditorTool.ERASER &&
       current.selected != EditorTool.LASER) {
       val grip = selection.gripAt(last!!, view)
       if (grip != null && (grip != Grip.MOVE || !panning)) {
         // M3 · Aspetta la soglia del sistema prima di iniziare il gesto sulla selezione: un tocco fermo non cambia niente.
+        rulerEdgeLock = null
+        rulerSheetOrigin = null
         first = sheet.screenToPage(last!!)
         latest = first
         pendingGrip = grip
@@ -387,11 +543,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         return
       }
     }
+    val projectedDown = rulerEdgeLock?.project(last!!) ?: last!!
     // N2b · Nello scorrimento continuo, iniziare a scrivere, cancellare o usare il lazo su un'altra pagina visibile
     // la attiva subito sul posto, senza spostare la vista.
     if (sheet.strip.continuous && !panning) {
-      val hitSlot = sheet.slotAtScreen(last!!) ?: if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
-        sheet.nearestSlotAtScreen(last!!)
+      val hitSlot = sheet.slotAtScreen(projectedDown) ?: sheet.slotAtScreen(last!!) ?: if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
+        sheet.nearestSlotAtScreen(projectedDown)
       } else null
       if (hitSlot != null && hitSlot.index != sheet.activeIndex) {
         val hitPage = sheet.pages[hitSlot.index]
@@ -399,7 +556,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         sheet.activatePage(hitSlot.index, notifySession = true, layoutTextNow = needsText)
       }
     }
-    first = sheet.screenToPage(last!!)
+    first = sheet.screenToPage(projectedDown)
+    rulerEdgeLock?.let { lock ->
+      val o = sheet.screenToPage(ScreenPoint(lock.originX, lock.originY))
+      val p1 = sheet.screenToPage(ScreenPoint(lock.originX + lock.dirX * 100.0, lock.originY + lock.dirY * 100.0))
+      rulerSheetOrigin = o
+      rulerSheetDirX = p1.x - o.x
+      rulerSheetDirY = p1.y - o.y
+    }
     latest = first
     tapBox = null
     tapBoxPage = -1
@@ -457,8 +621,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
       }
     }
-    // D40: solo un tratto di penna resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
-    if (panning || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
+    // D40: solo un tratto di penna libero (non agganciato al righello) resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
+    if (panning || rulerEdgeLock != null || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
       current.activePen.brush == Brush.TAPE) sheet.wet.handoff()
     if (panning) return
     if (current.selected != EditorTool.PEN) sheet.writing.cancel()
@@ -467,6 +631,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // grigio non trova niente, e non pulisce il bordo per proiezione), il lazo si ferma sul bordo come la penna.
     if (first.x !in 0.0..sheet.page.width.toDouble() || first.y !in 0.0..sheet.page.height.toDouble()) {
       if (current.selected != EditorTool.ERASER && current.selected != EditorTool.LASSO) {
+        rulerEdgeLock = null
+        rulerSheetOrigin = null
         suppressed = true
         return
       }
@@ -498,7 +664,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (current.selected == EditorTool.PEN) sheet.writing.begin(first, current.pen.width)
       sample(event, index)
       val brush = current.activePen.brush
-      wet = current.selected == EditorTool.PEN && brush != Brush.HIGHLIGHTER && brush != Brush.TAPE &&
+      wet = rulerEdgeLock == null && current.selected == EditorTool.PEN && brush != Brush.HIGHLIGHTER && brush != Brush.TAPE &&
         sheet.wet.begin(event, pointer, sheet.dark && sheet.page.paperFollowsTheme)
       if (wet) live()?.let { sheet.wet.update(it, null) }
     }
@@ -640,9 +806,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (points?.size == InkPoints.MAX_POINTS) break
       val present = history == event.historySize
       fun axis(key: Int) = if (present) event.getAxisValue(key, index) else event.getHistoricalAxisValue(key, index, history)
-      val point = sheet.screenToPage(ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble()))
-      val posX = point.x.coerceIn(0.0, sheet.page.width.toDouble()).toFloat()
-      val posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
+      val screenSample = ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble())
+      val lock = rulerEdgeLock
+      val lockedOrigin = rulerSheetOrigin
+      val posX: Float
+      val posY: Float
+      if (lock != null && lockedOrigin != null) {
+        val rawPage = sheet.screenToPage(lock.project(screenSample))
+        val clipped = RulerEdgeLock.clipToSheetBounds(
+          lockedOrigin, rulerSheetDirX, rulerSheetDirY, rawPage,
+          sheet.page.width.toDouble(), sheet.page.height.toDouble(),
+        ) ?: continue
+        posX = clipped.x.toFloat()
+        posY = clipped.y.toFloat()
+      } else {
+        val point = sheet.screenToPage(screenSample)
+        posX = point.x.coerceIn(0.0, sheet.page.width.toDouble()).toFloat()
+        posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
+      }
       val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       if (light != null) {
         light.point(posX, posY, time)
@@ -655,7 +836,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         shape = null
         rawBeforeShape = null
         sheet.removeCallbacks(align)
-        if (current.shapes && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)) {
+        if (lock == null && current.shapes && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)) {
           sheet.postDelayed(align, 500L)
         }
       }
@@ -878,6 +1059,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         light.draw(canvas, matrix)
       } finally { canvas.restoreToCount(save) }
     }
+    if (eyedropping && eyedropperPoint != null) {
+      drawEyedropperLoupe(canvas, eyedropperPoint!!, eyedropperColor)
+      return
+    }
     if (trace.isEmpty()) {
       drawHover(canvas)
       return
@@ -971,7 +1156,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun drawHover(canvas: Canvas) {
     val hp = hoverPoint ?: return
     val view = sheet.transform ?: return
-    if (pointer != -1 || sheet.readingOnly) return
+    if (pointer != -1 || sheet.readingOnly || sheet.eyedropperActive || rulerMode != RulerMode.NONE) return
     val tools = sheet.tools
     val effectiveTool = when {
       tools.selected == EditorTool.LASER -> EditorTool.LASER
@@ -1116,9 +1301,167 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       abs(sin(angle) * relativeX + cos(angle) * relativeY) <= height / 2
   }
 
+  private fun moveRulerSingle(event: MotionEvent, index: Int) {
+    val active = sheet.effectiveRuler ?: return
+    val pt = event.screen(index)
+    val prev = last
+    last = pt
+    when (rulerMode) {
+      RulerMode.DRAG -> {
+        if (prev != null) {
+          sheet.ruler = active.moveBy(pt.x - prev.x, pt.y - prev.y, sheet.width.toDouble(), sheet.height.toDouble())
+          sheet.invalidate()
+        }
+      }
+      RulerMode.ROTATE_HANDLE -> {
+        val center = ScreenPoint(active.cx, active.cy)
+        if (hypot(pt.x - center.x, pt.y - center.y) >= resourcesPx(12f)) {
+          val curAngle = SheetRuler.angleBetween(center, pt)
+          val delta = SheetRuler.shortestDelta(rulerRotateStartPointerAngle, curAngle)
+          rulerRotateStartPointerAngle = curAngle
+          rulerRawAngle = SheetRuler.normalize360(rulerRawAngle + delta)
+          sheet.ruler = active.rotatedTo(rulerRawAngle)
+          sheet.invalidate()
+        }
+      }
+      else -> Unit
+    }
+  }
+
+  private fun moveRulerTwoFinger(event: MotionEvent) {
+    val active = sheet.effectiveRuler ?: return
+    val i0 = event.findPointerIndex(rulerTwoId0)
+    val i1 = event.findPointerIndex(rulerTwoId1)
+    if (i0 < 0 || i1 < 0 || isPalm(event, i0) || isPalm(event, i1)) return
+    val p0 = event.screen(i0)
+    val p1 = event.screen(i1)
+    val mid = ScreenPoint((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
+    val dx = mid.x - rulerTwoFocus.x
+    val dy = mid.y - rulerTwoFocus.y
+    rulerTwoFocus = mid
+    var next = active.moveBy(dx, dy, sheet.width.toDouble(), sheet.height.toDouble())
+    if (hypot(p1.x - p0.x, p1.y - p0.y) >= resourcesPx(16f)) {
+      val curAngle = SheetRuler.angleBetween(p0, p1)
+      val delta = SheetRuler.shortestDelta(rulerTwoAngle, curAngle)
+      rulerTwoAngle = curAngle
+      rulerRawAngle = SheetRuler.normalize360(rulerRawAngle + delta)
+      next = next.rotatedTo(rulerRawAngle)
+    }
+    sheet.ruler = next
+    sheet.invalidate()
+  }
+
+  private fun consumeEyedropper(event: MotionEvent, index: Int): Boolean {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+        clearHover()
+        clearMultiTap()
+        button.cancel()
+        if (isPalm(event, index)) return true
+        val incomingStylus = event.isStylus(index)
+        if (eyedropping && !(incomingStylus && !stylus)) return true
+        stopGesture()
+        eyedropping = true
+        stylus = incomingStylus
+        pointer = event.getPointerId(index)
+        val pt = event.screen(index)
+        eyedropperPoint = pt
+        sheet.prepareEyedropperSnapshot()
+        eyedropperColor = sheet.sampleEyedropperColor(pt) ?: Color.BLACK
+        sheet.invalidate()
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!eyedropping) return true
+        val idx = event.findPointerIndex(pointer).takeIf { it >= 0 } ?: return true
+        if (isPalm(event, idx)) {
+          cancelEyedropper()
+          pointer = -1
+          stylus = false
+          sheet.invalidate()
+          return true
+        }
+        val pt = event.screen(idx)
+        eyedropperPoint = pt
+        sheet.sampleEyedropperColor(pt)?.let { eyedropperColor = it }
+        sheet.invalidate()
+      }
+      MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+        if (!eyedropping || event.getPointerId(index) != pointer) return true
+        val valid = (event.flags and MotionEvent.FLAG_CANCELED) == 0 && !isPalm(event, index)
+        val picked = if (valid) {
+          sheet.sampleEyedropperColor(event.screen(index)) ?: eyedropperColor
+        } else null
+        cancelEyedropper()
+        pointer = -1
+        stylus = false
+        sheet.invalidate()
+        if (picked != null) sheet.onColorPicked(picked)
+      }
+      MotionEvent.ACTION_CANCEL -> {
+        button.cancel()
+        cancelEyedropper()
+        pointer = -1
+        stylus = false
+        sheet.invalidate()
+      }
+    }
+    return true
+  }
+
+  /** Lotto 4 · Anello lente del contagocce a zero allocazioni, sopra il dito/stilo (ribaltato in basso vicino al bordo superiore). */
+  private fun drawEyedropperLoupe(canvas: Canvas, at: ScreenPoint, sampledColor: Int) {
+    if (sheet.width <= 0 || sheet.height <= 0 || !at.x.isFinite() || !at.y.isFinite()) return
+    val d = sheet.resources.displayMetrics.density.coerceAtLeast(0.5f)
+    val outerRadius = 30f * d
+    val ringWidth = 8.5f * d
+    val offset = 56f * d
+    val pad = outerRadius + 6f * d
+    val minX = minOf(pad, sheet.width * 0.5f)
+    val maxX = maxOf(minX, sheet.width - pad)
+    val cx = at.x.toFloat().coerceIn(minX, maxX)
+    val minY = minOf(pad, sheet.height * 0.5f)
+    val maxY = maxOf(minY, sheet.height - pad)
+    val aboveY = at.y.toFloat() - offset
+    val rawCy = if (aboveY - outerRadius >= 8f * d) aboveY else at.y.toFloat() + offset
+    val cy = rawCy.coerceIn(minY, maxY)
+
+    // Ombra morbida sotto la lente.
+    loupeShadow.color = Color.argb(64, 0, 0, 0)
+    canvas.drawCircle(cx, cy + 2.5f * d, outerRadius + 2f * d, loupeShadow)
+
+    // Disco interno col colore campionato.
+    loupeFill.color = sampledColor or 0xFF000000.toInt()
+    canvas.drawCircle(cx, cy, outerRadius - ringWidth * 0.5f, loupeFill)
+
+    // Anello esterno luminoso ad alto contrasto.
+    loupeRing.strokeWidth = ringWidth
+    loupeRing.color = sampledColor or 0xFF000000.toInt()
+    canvas.drawCircle(cx, cy, outerRadius - ringWidth * 0.5f, loupeRing)
+
+    loupeBorder.strokeWidth = 2.2f * d
+    loupeBorder.color = Color.WHITE
+    canvas.drawCircle(cx, cy, outerRadius, loupeBorder)
+    loupeBorder.strokeWidth = 1f * d
+    loupeBorder.color = Color.argb(135, 0, 0, 0)
+    canvas.drawCircle(cx, cy, outerRadius + 1.1f * d, loupeBorder)
+
+    // Mirino preciso sul punto esatto campionato sotto la lente.
+    val px = at.x.toFloat()
+    val py = at.y.toFloat()
+    val pinR = 4.5f * d
+    loupeBorder.strokeWidth = 2.2f * d
+    loupeBorder.color = Color.WHITE
+    canvas.drawCircle(px, py, pinR, loupeBorder)
+    loupeBorder.strokeWidth = 1.1f * d
+    loupeBorder.color = Color.BLACK
+    canvas.drawCircle(px, py, pinR + 1f * d, loupeBorder)
+  }
+
   private fun stopGesture() {
     // An interrupted mark goes; what the presenter already showed stays (D42).
     if (pointerLight?.drawing == true) pointerLight?.abandon()
+    cancelRuler()
+    cancelEyedropper()
     sheet.study.cancel()
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)

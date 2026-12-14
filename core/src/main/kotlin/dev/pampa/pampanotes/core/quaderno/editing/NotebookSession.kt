@@ -713,10 +713,12 @@ class NotebookSession private constructor(
   }
 }
 
-/** La pagina nuova ha il passo delle righe di quella da cui nasce; gli altri attributi restano a lei. */
-private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing).let {
-  if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
-}
+/** La pagina nuova ha il passo delle righe e il modello carta di quella da cui nasce; gli altri attributi restano a lei. */
+private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)
+  .withPaperTemplate(source.paperTemplate)
+  .let {
+    if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
+  }
 
 /** N1 · L'esito di [NotebookSession.paste]. */
 enum class PasteResult { PASTED, NO_PAGE, MISSING_FILES, LIMIT, INVALID }

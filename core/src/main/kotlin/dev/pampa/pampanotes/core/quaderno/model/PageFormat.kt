@@ -145,3 +145,32 @@ fun NotePage.withPaperTint(tint: PaperTint): NotePage {
   else LinkedHashMap(attributes).apply { put(PaperTint.ATTRIBUTE, tint.key) }
   return if (next == attributes) this else copy(attributes = next)
 }
+
+/**
+ * Lotto 4 (NUCLEO §1.3) · Modelli speciali di carta da studio, memorizzati negli attributi PN v2 ([ATTRIBUTE]).
+ * [STANDARD] non viene scritto per mantenere 100% di compatibilità al bit con tutte le note esistenti;
+ * valori sconosciuti da versioni future ripiegano su [STANDARD] nel disegno restando preservati negli attributi.
+ */
+enum class PaperTemplate(val key: String) {
+  STANDARD("standard"),
+  CORNELL("cornell"),
+  STAFF("staff"),
+  ISOMETRIC("isometric"),
+  WIDE_MARGIN("wide_margin"),
+  ;
+
+  companion object {
+    const val ATTRIBUTE = "paper.template"
+
+    fun fromKey(raw: String?): PaperTemplate = entries.firstOrNull { it.key == raw } ?: STANDARD
+  }
+}
+
+val NotePage.paperTemplate: PaperTemplate
+  get() = PaperTemplate.fromKey(attributes[PaperTemplate.ATTRIBUTE])
+
+fun NotePage.withPaperTemplate(template: PaperTemplate): NotePage {
+  val next = if (template == PaperTemplate.STANDARD) attributes - PaperTemplate.ATTRIBUTE
+  else LinkedHashMap(attributes).apply { put(PaperTemplate.ATTRIBUTE, template.key) }
+  return if (next == attributes) this else copy(attributes = next)
+}

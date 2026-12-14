@@ -12,6 +12,8 @@ import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
+import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.quaderno.media.setCrop
@@ -147,6 +149,11 @@ internal class PaperRenderer {
   }
 
   private fun ruling(canvas: Canvas, page: NotePage, dark: Boolean) {
+    val template = page.paperTemplate
+    if (template != PaperTemplate.STANDARD) {
+      drawTemplate(canvas, page, template, dark)
+      return
+    }
     if (page.paper == Paper.PLAIN) return
     // N2a · Dal lato corto (o larghezza per pagine orizzontali pre-N2a), col passo scelto.
     val pitch = page.rulingPitch
@@ -167,7 +174,143 @@ internal class PaperRenderer {
     }
     paint.alpha = 255
   }
+
+  /** Lotto 4 (NUCLEO §1.3) · Modelli speciali di carta da studio in O(righe visibili), coerenti con `paperSpacing`. */
+  private fun drawTemplate(canvas: Canvas, page: NotePage, template: PaperTemplate, dark: Boolean) {
+    val pitch = page.rulingPitch
+    if (!pitch.isFinite() || pitch <= 0f) return
+    val baseColor = if (dark) Color.WHITE else Color.BLACK
+    val marginAccent = if (dark) Color.argb(115, 232, 118, 118) else Color.argb(95, 200, 72, 72)
+    val left = clip.left.toFloat()
+    val right = clip.right.toFloat()
+    val top = clip.top.toFloat()
+    val bottom = clip.bottom.toFloat()
+    when (template) {
+      PaperTemplate.STANDARD -> Unit
+      PaperTemplate.CORNELL -> {
+        val headerY = (pitch * 4.5f).coerceAtMost(page.height * 0.22f)
+        // M8 · Su pagine a formato fisso (non rotoli continui estesi) mostra la fascia riassunto in fondo;
+        // su rotoli lunghi la omette per evitare che l'estensione del foglio sposti la linea sopra le note.
+        val hasSummary = page.height > pitch * 10.5f && page.height <= page.width * 2.5f
+        val summaryTop = if (hasSummary) (page.height - pitch * 6f).coerceAtLeast(headerY + pitch * 2f) else page.height
+        val cueX = page.width * 0.28f
+
+        // Righe orizzontali nella zona note (dalla colonna spunti al margine destro) e nel riassunto.
+        paint.color = baseColor
+        paint.alpha = 28
+        paint.strokeWidth = pitch / 38f
+        val firstNoteRow = ceil((maxOf(top, headerY + pitch * 0.5f) - headerY) / pitch).toInt().coerceAtLeast(1)
+        val lastNoteRow = floor((minOf(bottom, summaryTop - pitch * 0.25f) - headerY) / pitch).toInt()
+        val notesLeft = maxOf(left, cueX)
+        if (notesLeft < right) {
+          for (row in firstNoteRow..lastNoteRow) {
+            val y = headerY + row * pitch
+            canvas.drawLine(notesLeft, y, right, y, paint)
+          }
+        }
+        if (hasSummary && bottom >= summaryTop) {
+          val firstSum = ceil((maxOf(top, summaryTop + pitch * 0.5f) - summaryTop) / pitch).toInt().coerceAtLeast(1)
+          val lastSum = floor((minOf(bottom, page.height - pitch * 0.4f) - summaryTop) / pitch).toInt()
+          for (row in firstSum..lastSum) {
+            val y = summaryTop + row * pitch
+            canvas.drawLine(left, y, right, y, paint)
+          }
+        }
+
+        // Linee strutturali Cornell (intestazione, colonna spunti e fascia riassunto).
+        paint.color = baseColor
+        paint.alpha = 76
+        paint.strokeWidth = pitch / 22f
+        if (headerY in top..bottom) canvas.drawLine(left, headerY, right, headerY, paint)
+        if (hasSummary && summaryTop in top..bottom) canvas.drawLine(left, summaryTop, right, summaryTop, paint)
+        val cueTop = maxOf(top, headerY)
+        val cueBottom = minOf(bottom, summaryTop)
+        if (cueX in left..right && cueTop < cueBottom) {
+          paint.color = marginAccent
+          canvas.drawLine(cueX, cueTop, cueX, cueBottom, paint)
+        }
+      }
+      PaperTemplate.STAFF -> {
+        val marginX = page.width * 0.075f
+        val staffLeft = maxOf(marginX, left)
+        val staffRight = minOf(page.width - marginX, right)
+        if (staffLeft < staffRight) {
+          val lineGap = pitch * 0.34f
+          val staffHeight = lineGap * 4f
+          val blockPitch = staffHeight + pitch * 2.0f
+          val firstTop = pitch * 2.5f
+          val firstBlock = floor((top - firstTop - staffHeight) / blockPitch).toInt().coerceAtLeast(0)
+          val lastBlock = ceil((bottom - firstTop) / blockPitch).toInt()
+          paint.color = baseColor
+          paint.alpha = 68
+          paint.strokeWidth = pitch / 34f
+          for (block in firstBlock..lastBlock) {
+            val staffTop = firstTop + block * blockPitch
+            val staffBottom = staffTop + staffHeight
+            if (staffBottom > page.height - pitch * 0.75f) break
+            if (staffBottom < top || staffTop > bottom) continue
+            for (line in 0..4) {
+              val y = staffTop + line * lineGap
+              if (y in top..bottom) canvas.drawLine(staffLeft, y, staffRight, y, paint)
+            }
+            if (marginX in left..right) canvas.drawLine(marginX, staffTop, marginX, staffBottom, paint)
+            val rightCap = page.width - marginX
+            if (rightCap in left..right) canvas.drawLine(rightCap, staffTop, rightCap, staffBottom, paint)
+          }
+        }
+      }
+      PaperTemplate.ISOMETRIC -> {
+        val s = pitch * 1.15f
+        val dx = s * COS_30
+        val slope = TAN_30
+        paint.color = baseColor
+        paint.alpha = 32
+        paint.strokeWidth = pitch / 40f
+        // Linee verticali.
+        val firstCol = floor(left / dx).toInt()
+        val lastCol = ceil(right / dx).toInt()
+        for (col in firstCol..lastCol) {
+          val x = col * dx
+          canvas.drawLine(x, top, x, bottom, paint)
+        }
+        // Diagonali +30°: y = slope * x + k * s.
+        val minPos = floor((top - slope * right) / s).toInt()
+        val maxPos = ceil((bottom - slope * left) / s).toInt()
+        for (k in minPos..maxPos) {
+          val c = k * s
+          canvas.drawLine(left, slope * left + c, right, slope * right + c, paint)
+        }
+        // Diagonali -30°: y = -slope * x + k * s.
+        val minNeg = floor((top + slope * left) / s).toInt()
+        val maxNeg = ceil((bottom + slope * right) / s).toInt()
+        for (k in minNeg..maxNeg) {
+          val c = k * s
+          canvas.drawLine(left, -slope * left + c, right, -slope * right + c, paint)
+        }
+      }
+      PaperTemplate.WIDE_MARGIN -> {
+        paint.color = baseColor
+        paint.alpha = 28
+        paint.strokeWidth = pitch / 38f
+        val rows = floor(top / pitch).toInt()..ceil(bottom / pitch).toInt()
+        for (row in rows) {
+          canvas.drawLine(left, row * pitch, right, row * pitch, paint)
+        }
+        // Doppio margine verticale sinistro da quaderno classico.
+        val marginX = page.width * 0.14f
+        val secondX = marginX + pitch * 0.18f
+        paint.color = marginAccent
+        paint.strokeWidth = pitch / 28f
+        if (marginX in left..right) canvas.drawLine(marginX, top, marginX, bottom, paint)
+        if (secondX in left..right) canvas.drawLine(secondX, top, secondX, bottom, paint)
+      }
+    }
+    paint.alpha = 255
+  }
 }
+
+private const val COS_30 = 0.8660254f
+private const val TAN_30 = 0.57735027f
 
 /** Lines of ruled paper across the width of a sheet: also the measure of the tape's thicknesses. */
 internal const val RULES_ACROSS = 36f

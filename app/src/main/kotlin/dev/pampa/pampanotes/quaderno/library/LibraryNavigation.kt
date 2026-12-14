@@ -154,7 +154,8 @@ internal fun LazyListScope.libraryPlaces(
   items(rows.size, key = { "folder-${rows[it].id}" }) { index ->
     val row = rows[index]
     val name = places.names.getValue(row.id)
-    val subject = subjectIcon(places.library.folders.getValue(row.id).icon, name)
+    val folder = places.library.folders.getValue(row.id)
+    val subject = subjectIcon(folder.icon, name)
     val rename = stringResource(R.string.qlibrary_rename)
     val move = stringResource(R.string.qlibrary_move)
     val delete = stringResource(R.string.qnav_delete_folder)
@@ -189,7 +190,7 @@ internal fun LazyListScope.libraryPlaces(
       selected = selected(LibraryView.Folder) && places.current == row.id,
       onClick = { go { onFolder(row.id) } },
       icon = subject.icon,
-      tint = folderAccent(subject.tone()),
+      tint = folderAccent(folder.resolvedTone(name)),
       detail = (places.counts[row.id] ?: 0).toString(),
       level = row.level,
       trailing = collapseToggle,

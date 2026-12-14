@@ -69,6 +69,11 @@ internal fun NotebookToolDock(
   recents: FluidRecentColors = rememberFluidRecentColors(),
   /** U02 · Modalità mancini: sposta ruota e impostazioni strumenti nel lato sinistro della capsula. */
   leftHanded: Boolean = false,
+  /** U05 · Righello virtuale interattivo sul foglio. */
+  rulerVisible: Boolean = false,
+  onToggleRuler: (() -> Unit)? = null,
+  /** Lotto 4 · Attiva il contagocce live sul foglio per campionare un colore. */
+  onEyedropper: (() -> Unit)? = null,
 ) {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
@@ -116,6 +121,15 @@ internal fun NotebookToolDock(
           selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
         )
       }
+      if (onToggleRuler != null) {
+        FluidCapsuleAction(
+          icon = InkSymbols.ruler,
+          contentDescription = stringResource(if (rulerVisible) R.string.qlotto4_ruler_hide else R.string.qlotto4_ruler),
+          onClick = onToggleRuler,
+          selected = rulerVisible,
+          grip = FluidPressGrip.YieldsToScroll,
+        )
+      }
       val pen = tools.activePen
       val supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER
       val rawWellColor = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark)
@@ -152,13 +166,30 @@ internal fun NotebookToolDock(
   ) {
     if (guide) WritingOptions(tools, onTools, dark)
     else {
+      val startEyedropper: (() -> Unit)? = onEyedropper?.let { open ->
+        {
+          origin = null
+          open()
+        }
+      }
       when (tools.selected) {
-        EditorTool.PEN, EditorTool.HIGHLIGHTER -> InkOptions(tools, onTools, dark, recents)
+        EditorTool.PEN, EditorTool.HIGHLIGHTER -> InkOptions(tools, onTools, dark, recents, startEyedropper)
         EditorTool.ERASER -> EraserOptions(tools, onTools)
         EditorTool.TAPE -> TapeOptions(tools, onTools, recents, study, clearTapes) { origin = null }
         EditorTool.LASSO -> LassoOptions(tools, onTools)
         EditorTool.LASER -> LaserOptions(tools, onTools, recents)
         EditorTool.TEXT -> Unit
+      }
+      if (startEyedropper != null && (tools.selected == EditorTool.TAPE || tools.selected == EditorTool.LASER)) {
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.qlotto4_eyedropper),
+            subtitle = "",
+            leadingTile = false,
+            leading = { dev.antigravity.fluidengine.ui.fluid.FluidIcon(InkSymbols.eyedropper, null) },
+            onClick = startEyedropper,
+          )
+        }
       }
       FluidListGroup {
         if (tools.selected == EditorTool.PEN || tools.selected == EditorTool.HIGHLIGHTER) {
@@ -224,11 +255,12 @@ private fun InkOptions(
   onTools: (NotebookTools) -> Unit,
   dark: Boolean,
   recents: FluidRecentColors,
+  onEyedropper: (() -> Unit)? = null,
 ) {
   if (tools.selected == EditorTool.PEN) PenTipStrip(tools, onTools, dark)
   if (tools.selected != EditorTool.TAPE) FavoriteTipButton(tools, dark)
   val pen = tools.activePen
-  QuickInkColors(tools, onTools, dark, recents)
+  QuickInkColors(tools, onTools, dark, recents, onEyedropper)
   FluidListGroup {
     FluidColorRow(
       title = stringResource(R.string.qtools_color),
