@@ -11,19 +11,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * La sagoma del nastro, in unità del foglio: segue il tratto con giunzioni tonde, ha le
- * estremità squadrate con gli angoli arrotondati e un bordo appena irregolare. L'irregolarità
- * dipende solo dall'identità e dalla geometria del nastro, quindi a schermo, nelle miniature,
- * nel PDF e in Word il nastro ha sempre lo stesso bordo.
+ * La sagoma del nastro, in unità del foglio: trascina sempre lo stesso quadratino verticale
+ * (senza ruotare con la direzione del tratto), con angoli leggermente arrotondati e, una volta
+ * posato, un bordo appena irregolare. L'irregolarità dipende solo dall'identità e dalla geometria
+ * del nastro, quindi a schermo, nelle miniature, nel PDF e in Word il nastro ha sempre lo stesso
+ * bordo; durante il trascinamento (`live = true`) evita le onde di bordo così il nastro resta
+ * fermo e fluido senza vibrare.
  */
 internal class TapeShape {
-  private val stroker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeJoin = Paint.Join.ROUND
-    strokeCap = Paint.Cap.SQUARE
-  }
   private val rounder = Paint().apply { style = Paint.Style.FILL }
-  private val center = Path()
   private val body = Path()
   private val simple = Path()
   private val empty = Path()
@@ -45,37 +41,37 @@ internal class TapeShape {
   internal var segments = 0
     private set
 
-  fun build(stroke: PenStroke, out: Path) {
+  fun build(stroke: PenStroke, out: Path, live: Boolean = false) {
     builds++
     segments = 0
     out.rewind()
     val w = stroke.width
     if (!w.isFinite() || w <= 0f) return
     val p = stroke.points
-    center.rewind()
     body.rewind()
-    center.moveTo(p.x(0), p.y(0))
-    var moved = false
-    for (i in 1 until p.size) {
-      if (p.x(i) == p.x(i - 1) && p.y(i) == p.y(i - 1)) continue
-      center.lineTo(p.x(i), p.y(i))
-      moved = true
-    }
     // Covered means covered: the base is wide enough that its rounded corners still contain the
-    // square ends that hit-testing, the eraser and «Adatta spessore al testo» use.
+    // upright square geometry that hit-testing, the eraser and «Adatta spessore al testo» use.
     val wide = w * (1 + 2 * EXPAND)
     val r = wide / 2
-    if (moved) {
-      stroker.strokeWidth = wide
-      stroker.getFillPath(center, body)
+    val movingSegments = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = 1e-3f)
+    // A single square or 2-point straight strip is already one simple convex polygon; multi-segment
+    // freehand scribbles still union into a single outer contour so internal edges never cross the fill.
+    val source = if (movingSegments > 1) {
+      simple.rewind()
+      if (simple.op(body, empty, Path.Op.UNION) && !simple.isEmpty) simple else body
     } else {
-      body.addRect(p.x(0) - r, p.y(0) - r, p.x(0) + r, p.y(0) + r, Path.Direction.CW)
+      body
     }
-    // A scribble overlaps itself: one outline for the union, never an edge across the fill.
-    val source = if (simple.op(body, empty, Path.Op.UNION)) simple else body
     rounder.pathEffect = CornerPathEffect(w * CORNER)
-    rounder.getFillPath(source, rounded)
-    roughen(rounded, out, w, stroke.id.hashCode())
+    rounded.rewind()
+    val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
+    if (live) {
+      out.set(cornered)
+      out.fillType = source.fillType
+      return
+    }
+    roughen(cornered, out, w, stroke.id.hashCode())
+    if (out.isEmpty) out.set(cornered)
     out.fillType = source.fillType
   }
 

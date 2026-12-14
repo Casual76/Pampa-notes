@@ -595,4 +595,91 @@ class SheetWetInkTest {
     send(MotionEvent.ACTION_UP, r.cx.toFloat() + 30f, r.cy.toFloat())
     assertEquals(listOf(true, false), transitions)
   }
+
+  @Test fun midStrokePauseBeforeFinalMicroMoveMeasuresOnlyInFlightLatency() {
+    open()
+    dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.reset()
+    send(MotionEvent.ACTION_DOWN, 100f, 200f)
+    send(MotionEvent.ACTION_MOVE, 180f, 200f)
+    // Simula una breve pausa di 45 ms della penna dopo che l'ultimo punto è già stato disegnato sul front buffer.
+    Thread.sleep(45)
+    // Al sollevamento arriva un micro-movimento che non ha ancora finito di renderizzare sul RenderThread, seguito subito da UP.
+    fake.drawNow = false
+    send(MotionEvent.ACTION_MOVE, 181f, 200f)
+    send(MotionEvent.ACTION_UP, 181f, 200f)
+    val wetSummary = dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.snapshot().wetInk
+    assertEquals(1L, wetSummary.count)
+    assertTrue("La pausa ferma di 45 ms non deve gonfiare la latenza wet ink: ${wetSummary.lastMs} ms", wetSummary.lastMs < 20.0)
+    assertEquals(0, sheet.wet.guardStrikes)
+  }
+
+  @Test fun slowMultiFrameGpuStallStillReportsFullBacklogAndTriggersWetGuard() {
+    open()
+    dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.reset()
+
+    // Variante A (stallo su token 1 + coda successiva + MOVE finale + UP):
+    // Token 1 disegna subito (`drawNow=true`) ma resta bloccato prima di `presented()` (`presentNow=false`) mentre
+    // token 2 e 3 entrano in coda (`drawNow=false`). Dopo 70 ms token 1 presenta davvero (`lastDrawnReceived != 0`)!
+    fake.drawNow = true
+    fake.presentNow = false
+    send(MotionEvent.ACTION_DOWN, 100f, 200f)
+    fake.drawNow = false
+    send(MotionEvent.ACTION_MOVE, 150f, 200f)
+    send(MotionEvent.ACTION_MOVE, 200f, 200f)
+    Thread.sleep(70)
+    fake.present()
+    val presentedA = fake.lastDrawnReceived
+    assertTrue("Token 1 deve aver aggiornato davvero scene.lastDrawn", presentedA != 0L)
+    send(MotionEvent.ACTION_MOVE, 240f, 200f)
+    send(MotionEvent.ACTION_UP, 240f, 200f)
+    val afterA = dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.snapshot().wetInk
+    assertTrue("Variante A deve rilevare lo stallo GPU >= 55 ms (letto ${afterA.lastMs} ms)", afterA.lastMs >= 55.0)
+    assertEquals(1, sheet.wet.guardStrikes)
+
+    // Pulisce la coda in attesa prima del secondo tratto e resetta gli strike con 1 tratto veloce.
+    fake.presentNow = true
+    fake.drawNow = true
+    fake.flush()
+    stroke(250f)
+    assertEquals(0, sheet.wet.guardStrikes)
+
+    // Variante B (token 1 veloce, poi stallo di 70 ms su token 2+ in coda -> verifica `inFlight` via `nextPendingPosted`
+    // indipendentemente da `completed`!):
+    // Token 1 disegna ma presenta dopo 2 ms (veloce!), mentre token 2+3 sono già accodati e si bloccano per 70 ms.
+    fake.drawNow = true
+    fake.presentNow = false
+    send(MotionEvent.ACTION_DOWN, 100f, 320f)
+    fake.drawNow = false
+    send(MotionEvent.ACTION_MOVE, 150f, 320f)
+    send(MotionEvent.ACTION_MOVE, 200f, 320f)
+    val beforeB = fake.lastDrawnReceived
+    fake.present()
+    val presentedB = fake.lastDrawnReceived
+    assertNotEquals("Token 1 del secondo tratto deve aver aggiornato scene.lastDrawn", beforeB, presentedB)
+    Thread.sleep(70)
+    send(MotionEvent.ACTION_MOVE, 240f, 320f)
+    send(MotionEvent.ACTION_UP, 240f, 320f)
+    val afterB = dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.snapshot().wetInk
+    assertTrue("Variante B deve rilevare lo stallo inFlight via nextPendingPosted >= 55 ms (letto ${afterB.lastMs} ms)",
+      afterB.lastMs >= 55.0)
+    assertEquals(1, sheet.wet.guardStrikes)
+
+    // Variante C (token 1 veloce + stallo di 70 ms su token 2 + UP diretto senza ulteriore MOVE -> secondo strike -> FELL_BACK):
+    fake.presentNow = true
+    fake.drawNow = true
+    fake.flush()
+    fake.presentNow = false
+    send(MotionEvent.ACTION_DOWN, 100f, 400f)
+    fake.drawNow = false
+    send(MotionEvent.ACTION_MOVE, 150f, 400f)
+    fake.present()
+    Thread.sleep(70)
+    send(MotionEvent.ACTION_UP, 150f, 400f)
+    idle(500)
+    val afterC = dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.snapshot().wetInk
+    assertTrue("Variante C deve rilevare lo stallo inFlight al sollevamento >= 55 ms (letto ${afterC.lastMs} ms)",
+      afterC.lastMs >= 55.0)
+    assertEquals(WetInkStatus.Mode.FELL_BACK, WetInkStatus.state.value.mode)
+    assertFalse(sheet.wet.enabled)
+  }
 }

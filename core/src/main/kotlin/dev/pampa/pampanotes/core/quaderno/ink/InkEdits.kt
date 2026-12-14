@@ -87,17 +87,16 @@ private inline fun <T> List<T>.editSelected(edit: (T) -> T): List<T> {
 }
 
 private fun EdgeIndex.matches(stroke: PenStroke, partial: Boolean): Boolean {
+  if (!stroke.width.isFinite() || stroke.width <= 0f) return false
   val points = stroke.points
   val inside = contains(points.x(0).toDouble(), points.y(0).toDouble())
   if (inside == partial) return partial
-  if (stroke.brush == Brush.TAPE) {
-    val first = TapeCap(stroke, atStart = true)
-    if (first.contact(this, 0.0, !partial) > 0.0 ||
-      !first.dot && TapeCap(stroke, atStart = false).contact(this, 0.0, !partial) > 0.0) return partial
-  }
-  val radius = stroke.width * 0.5 - if (partial) 0.0 else 1e-8
+  val radius = maxOf(0.0, stroke.width * 0.5 - if (partial) 0.0 else 1e-8)
+  val square = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
   points.forEachSegment { _, x0, y0, x1, y1 ->
-    if (contacts(x0, y0, x1, y1, radius) { _, _ -> true }) return partial
+    val hit = if (square) contactsSquare(x0, y0, x1, y1, radius) { _, _ -> true }
+    else contacts(x0, y0, x1, y1, radius) { _, _ -> true }
+    if (hit) return partial
   }
   return inside
 }

@@ -104,6 +104,26 @@ class TapeStudyTest {
     assertSame(original, sheet.page)
   }
 
+  @Test fun tappingAnExistingTapeWithTapeToolDoesNotFlashAPhantomLiveTape() {
+    // Touching down on an existing tape arms study.pending: liveStroke must stay null until drag exceeds slop.
+    send(MotionEvent.ACTION_DOWN, 140f, 85f, pen = true)
+    assertTrue(sheet.study.pending)
+    assertNull("No phantom live tape should render while a tap on an existing tape is pending", sheet.liveStroke)
+    send(MotionEvent.ACTION_UP, 140f, 85f, pen = true)
+    assertTrue(sheet.study.isRevealed("a"))
+    assertEquals(0, changes)
+
+    // Dragging past touch slop cancels study.pending and immediately exposes the new live tape.
+    send(MotionEvent.ACTION_DOWN, 140f, 85f, pen = true)
+    assertTrue(sheet.study.pending)
+    assertNull(sheet.liveStroke)
+    send(MotionEvent.ACTION_MOVE, 260f, 85f, pen = true)
+    assertFalse(sheet.study.pending)
+    assertNotNull(sheet.liveStroke)
+    send(MotionEvent.ACTION_UP, 260f, 85f, pen = true)
+    assertEquals(1, changes)
+  }
+
   @Test fun releaseBeyondSlopOrCancellationCannotRevealATape() {
     send(MotionEvent.ACTION_DOWN, 120f, 85f)
     send(MotionEvent.ACTION_MOVE, 190f, 85f)

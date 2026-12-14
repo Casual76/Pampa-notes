@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.ink
 
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 internal class Edge(val a: SheetPoint, val b: SheetPoint) {
@@ -94,19 +95,102 @@ internal class EdgeIndex(vertices: List<SheetPoint>, closed: Boolean) {
     val bottom = maxOf(y0, y1) + radius
     if (outside(left, top, right, bottom)) return false
     return any(left, top, right, bottom) { edge ->
-      val dx = x1 - x0
-      val dy = y1 - y0
-      val x = x0 - edge.a.x
-      val y = y0 - edge.a.y
-      if (clipDisk(x, y, dx, dy, radius, hit)) return@any true
-      if (edge.length == 0.0) return@any false
-      val u = edge.dx / edge.length
-      val v = edge.dy / edge.length
-      clipBox(u * x + v * y, u * y - v * x, u * dx + v * dy, u * dy - v * dx,
-        0.0, edge.length, -radius, radius, hit) ||
-        clipDisk(x0 - edge.b.x, y0 - edge.b.y, dx, dy, radius, hit)
+      edgeContactsDisk(edge, x0, y0, x1 - x0, y1 - y0, radius, hit)
     }
   }
+
+  /**
+   * Exact contact between a segment swept by an upright axis-aligned square `[-halfSide, +halfSide]^2`
+   * and this gesture expanded by a circular [eraserRadius] (0 for lasso). Uses the exact Minkowski
+   * decomposition `edge ⊕ ([-r, r]^2 ⊕ D_ρ)` so every side and corner matches the painted pixels.
+   */
+  inline fun contactsSquare(
+    x0: Double, y0: Double, x1: Double, y1: Double, halfSide: Double, eraserRadius: Double = 0.0,
+    crossinline hit: (Double, Double) -> Boolean,
+  ): Boolean {
+    if (!halfSide.isFinite() || halfSide < 0.0 || !eraserRadius.isFinite() || eraserRadius < 0.0) return false
+    val pad = halfSide + eraserRadius
+    val left = minOf(x0, x1) - pad
+    val top = minOf(y0, y1) - pad
+    val right = maxOf(x0, x1) + pad
+    val bottom = maxOf(y0, y1) + pad
+    if (outside(left, top, right, bottom)) return false
+    val dx = x1 - x0
+    val dy = y1 - y0
+    return any(left, top, right, bottom) { edge ->
+      if (eraserRadius == 0.0) {
+        return@any clipSweptBox(x0, y0, dx, dy, edge, halfSide, halfSide, hit)
+      }
+      clipSweptBox(x0, y0, dx, dy, edge, halfSide + eraserRadius, halfSide, hit) ||
+        clipSweptBox(x0, y0, dx, dy, edge, halfSide, halfSide + eraserRadius, hit) ||
+        edgeContactsDisk(edge, x0 - halfSide, y0 - halfSide, dx, dy, eraserRadius, hit) ||
+        edgeContactsDisk(edge, x0 + halfSide, y0 - halfSide, dx, dy, eraserRadius, hit) ||
+        edgeContactsDisk(edge, x0 - halfSide, y0 + halfSide, dx, dy, eraserRadius, hit) ||
+        edgeContactsDisk(edge, x0 + halfSide, y0 + halfSide, dx, dy, eraserRadius, hit)
+    }
+  }
+}
+
+internal inline fun edgeContactsDisk(
+  edge: Edge, x0: Double, y0: Double, dx: Double, dy: Double, radius: Double,
+  hit: (Double, Double) -> Boolean,
+): Boolean {
+  val x = x0 - edge.a.x
+  val y = y0 - edge.a.y
+  if (clipDisk(x, y, dx, dy, radius, hit)) return true
+  if (edge.length == 0.0) return false
+  val u = edge.dx / edge.length
+  val v = edge.dy / edge.length
+  return clipBox(u * x + v * y, u * y - v * x, u * dx + v * dy, u * dy - v * dx,
+    0.0, edge.length, -radius, radius, hit) ||
+    clipDisk(x0 - edge.b.x, y0 - edge.b.y, dx, dy, radius, hit)
+}
+
+/** Clip segment `(x0, y0) -> (x0 + dx, y0 + dy)` against the Minkowski sum `edge ⊕ [-hx, hx] × [-hy, hy]`. */
+internal inline fun clipSweptBox(
+  x0: Double, y0: Double, dx: Double, dy: Double,
+  edge: Edge, hx: Double, hy: Double,
+  hit: (Double, Double) -> Boolean,
+): Boolean {
+  var low = 0.0
+  var high = 1.0
+  val minX = edge.left - hx
+  val maxX = edge.right + hx
+  if (dx == 0.0) {
+    if (x0 < minX || x0 > maxX) return false
+  } else {
+    val a = (minX - x0) / dx
+    val b = (maxX - x0) / dx
+    low = maxOf(low, minOf(a, b))
+    high = minOf(high, maxOf(a, b))
+    if (low > high) return false
+  }
+  val minY = edge.top - hy
+  val maxY = edge.bottom + hy
+  if (dy == 0.0) {
+    if (y0 < minY || y0 > maxY) return false
+  } else {
+    val a = (minY - y0) / dy
+    val b = (maxY - y0) / dy
+    low = maxOf(low, minOf(a, b))
+    high = minOf(high, maxOf(a, b))
+    if (low > high) return false
+  }
+  if (edge.dx != 0.0 && edge.dy != 0.0) {
+    val limit = abs(edge.dy) * hx + abs(edge.dx) * hy
+    val origin = edge.dy * (x0 - edge.a.x) - edge.dx * (y0 - edge.a.y)
+    val delta = edge.dy * dx - edge.dx * dy
+    if (delta == 0.0) {
+      if (origin < -limit || origin > limit) return false
+    } else {
+      val a = (-limit - origin) / delta
+      val b = (limit - origin) / delta
+      low = maxOf(low, minOf(a, b))
+      high = minOf(high, maxOf(a, b))
+      if (low > high) return false
+    }
+  }
+  return hit(low, high)
 }
 
 internal inline fun clipBox(

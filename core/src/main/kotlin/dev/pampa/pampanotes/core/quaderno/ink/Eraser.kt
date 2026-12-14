@@ -78,36 +78,24 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
   }
 
   private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
-    if (stroke.brush != Brush.TAPE) return cutRound(stroke, keep)
-    val first = TapeCap(stroke, atStart = true)
-    val start = first.contact(gesture, radius.toDouble())
-    if (first.dot) return start > 0
-    val last = TapeCap(stroke, atStart = false)
-    val end = last.contact(gesture, radius.toDouble())
-    if (start == 0.0 && end == 0.0) return cutRound(stroke, keep)
-    if (whole) return true
-    val from = first.inset(start)
-    val to = last.inset(end)
-    if (from < to) {
-      val trimmed = cutRound(stroke) { a, b ->
-        val left = max(a, from)
-        val right = min(b, to)
-        if (left < right) keep(left, right)
-      }
-      if (!trimmed) keep(from, to)
-    }
-    return true
-  }
-
-  private inline fun cutRound(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
-    val contactRadius = radius + stroke.width * 0.5
+    val square = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
+    val halfSide = stroke.width * 0.5
+    val contactRadius = radius + halfSide
     val last = stroke.points.size - 1
     var visibleFrom = 0.0
     stroke.points.forEachSegment { i, x, y, nextX, nextY ->
-      val covered = gesture.contacts(x, y, nextX, nextY, contactRadius) { start, end ->
-        if (whole || (start == 0.0 && end == 1.0)) return@contacts true
-        if (end > start) cuts.add(Cut(start, end))
-        false
+      val covered = if (square) {
+        gesture.contactsSquare(x, y, nextX, nextY, halfSide, radius.toDouble()) { start, end ->
+          if (whole || (start == 0.0 && end == 1.0)) return@contactsSquare true
+          if (end > start) cuts.add(Cut(start, end))
+          false
+        }
+      } else {
+        gesture.contacts(x, y, nextX, nextY, contactRadius) { start, end ->
+          if (whole || (start == 0.0 && end == 1.0)) return@contacts true
+          if (end > start) cuts.add(Cut(start, end))
+          false
+        }
       }
       if (covered) {
         if (whole || last == 0) return true

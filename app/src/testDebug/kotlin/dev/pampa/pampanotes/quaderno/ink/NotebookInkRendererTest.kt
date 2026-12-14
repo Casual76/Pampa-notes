@@ -110,6 +110,23 @@ class NotebookInkRendererTest {
     assertEquals(alpha(90, 90), alpha(60, 60))
   }
 
+  @Test fun diagonalHighlighterSweepsAnUprightSquareWithoutRotating() {
+    val diagonal = stroke(Brush.HIGHLIGHTER, 24f, 0x60ffff00) {
+      add(40f, 40f, 0)
+      add(120f, 120f, 10)
+    }
+    bitmap.eraseColor(Color.TRANSPARENT)
+    renderer.draw(canvas, listOf(diagonal), identity, false)
+    // Upright square half-side r = 12: corners stay at (28, 28) and (132, 132), flank at (91, 69).
+    assertEquals(96, alpha(29, 29))
+    assertEquals(96, alpha(131, 131))
+    assertEquals(96, alpha(91, 69))
+    assertEquals(96, alpha(69, 91))
+    // The old rotated 45° cap tip at (40 - 15, 40) = (25, 40) must remain untouched.
+    assertEquals(0, alpha(25, 40))
+    assertEquals(0, alpha(120, 135))
+  }
+
   @Test fun disjointVisibleRunsDoNotGainAConnectingLineAndRemainOnePass() {
     val ink = stroke(Brush.HIGHLIGHTER, 10f, 0x70ffda27) {
       add(20f, 20f, 0)

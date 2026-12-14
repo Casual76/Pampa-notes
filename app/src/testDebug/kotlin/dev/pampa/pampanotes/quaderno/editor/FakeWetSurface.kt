@@ -21,6 +21,8 @@ internal class FakeWetSurface(
   override val valid: Boolean get() = isValid
   val retained = ArrayList<WetToken>()
   var drawNow = true
+  /** Quando `false`, `render` esegue `scene.draw` ma rimanda `scene.presented()` a [present] (simula GPU/compositor lento). */
+  var presentNow = true
   var released = false
   var clears = 0
   var supportsAtomicHandoff = false
@@ -42,6 +44,14 @@ internal class FakeWetSurface(
     waiting.clear()
   }
 
+  /** Completa la presentazione al compositore per l'ultimo fotogramma disegnato quando `presentNow == false`. */
+  fun present() {
+    if (!scene.shouldHideLayer()) scene.presented()
+  }
+
+  /** Consegna l'ultimo campione disegnato in `WetScene` (per verifiche di test). */
+  val lastDrawnReceived: Long get() = scene.lastDrawn.received
+
   override fun hideForHandoff(hostView: View, handoffEpoch: Int, onCommitted: () -> Unit): Boolean {
     if (!supportsAtomicHandoff) return false
     atomicHides++
@@ -60,7 +70,7 @@ internal class FakeWetSurface(
 
   private fun paint(token: WetToken) {
     scene.draw(Canvas(pixels ?: scratch), token)
-    if (!scene.shouldHideLayer()) scene.presented()
+    if (presentNow && !scene.shouldHideLayer()) scene.presented()
   }
 
   override fun clear(onCleared: (() -> Unit)?) {

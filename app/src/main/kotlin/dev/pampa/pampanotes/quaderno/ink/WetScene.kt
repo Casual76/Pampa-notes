@@ -79,10 +79,11 @@ internal class WetScene(private val latency: WetLatency) {
   /** Ultima epoca effettivamente disegnata sul front buffer; se diversa da [activeEpoch] lo strato resta nascosto. */
   @Volatile var visibleEpoch: Int = -1
     private set
-  /** Consegna dell'ultimo punto arrivato sullo schermo, e quando il suo buffer è stato consegnato. */
-  @Volatile var drawnReceived = 0L
-    private set
-  @Volatile var drawnAt = 0L
+  /** Coppia atomica consegna/completamento dell'ultimo fotogramma consegnato al compositore. */
+  internal class Drawn(val received: Long, val at: Long)
+
+  /** Ultimo punto arrivato sullo schermo e quando il suo buffer è stato consegnato (pubblicazione atomica). */
+  @Volatile var lastDrawn: Drawn = Drawn(0L, 0L)
     private set
 
   /** Vero quando la transazione del front buffer appartiene a un'epoca non più attiva (dopo handoff/clear). */
@@ -201,8 +202,7 @@ internal class WetScene(private val latency: WetLatency) {
     if (received == 0L) return
     pendingReceived = 0L
     val done = System.nanoTime()
-    drawnReceived = received
-    drawnAt = done
+    lastDrawn = Drawn(received, done)
     if (pendingEvent > 0L) latency.drawn(pendingEvent, received, done)
   }
 

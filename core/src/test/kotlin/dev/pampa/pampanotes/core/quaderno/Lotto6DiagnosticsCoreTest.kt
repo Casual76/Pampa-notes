@@ -119,4 +119,38 @@ class Lotto6DiagnosticsCoreTest {
     assertTrue(report.contains("Memoria: Java 42.0 / 512.0 MiB · Nativa 18.0 MiB"))
     assertTrue(report.contains("Spazio privato: Note 12.0 MiB · Indice 2.0 MiB · Cache 1.0 MiB · Totale 15.0 MiB"))
   }
+
+  @Test fun frameStatsUsesApi31DeadlineBudgetWhilePreservingReal120HzDisplayRate() {
+    val stats = FrameStats()
+    // Su display 120 Hz con pipeline triple-buffered (FrameMetrics.DEADLINE = 16.7 ms), fotogrammi da 12 ms sono fluidi.
+    val deadline120 = 16_666_667L
+    repeat(19) { stats.recordFrame(12_000_000L, 120f, deadline120) }
+    stats.recordFrame(22_000_000L, 120f, deadline120)
+    val summary = stats.summary()
+    assertEquals(20L, summary.totalFrames)
+    assertEquals(19L, summary.withinBudgetFrames)
+    assertEquals(1L, summary.slowFrames)
+    assertEquals(95.0, summary.withinBudgetPercent, 0.001)
+    assertEquals(120f, summary.refreshHz, 0.001f)
+    assertEquals(16.67, summary.budgetMs, 0.05)
+
+    val wetOk = PerfSeries().apply { record(12_000_000L) }.summary()
+    val snap = PerfSnapshot(PerfSummary.EMPTY, PerfSummary.EMPTY, wetOk, summary, displayHz = 120f)
+    assertEquals(120f, snap.effectiveHz, 0.001f)
+    assertEquals(2_000.0 / 120.0, snap.wetInkTargetMs, 0.01)
+    assertEquals(N7Status.PASS, snap.frameStatus)
+    assertEquals(N7Status.PASS, snap.wetInkStatus)
+    val report = snap.formatAnonymousReport("1.4.2-quaderno", "ACTIVE")
+    assertTrue(report.startsWith("Quaderno N7 · 1.4.2-quaderno · 120 Hz"))
+    assertTrue(report.contains("Penna bagnata (<= 16.7 ms p95, ACTIVE) [OK]"))
+    assertTrue(report.contains("Fotogrammi (>= 95% entro 16.7 ms) [OK]: 95.0% (19/20, lenti=1, max=22.0 ms)"))
+
+    // Misto di fotogrammi con DEADLINE valido e ripiego a intervallo display: budget medio coerente su tutti i campioni.
+    val mixed = FrameStats()
+    mixed.recordFrame(12_000_000L, 120f, 16_666_667L)
+    mixed.recordFrame(6_000_000L, 120f, 0L)
+    val mixedSummary = mixed.summary()
+    assertEquals(2L, mixedSummary.withinBudgetFrames)
+    assertEquals(12.5, mixedSummary.budgetMs, 0.05)
+  }
 }

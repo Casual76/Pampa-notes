@@ -186,11 +186,18 @@ class WordTapeTest {
     assertTrue(entries.xml("[Content_Types].xml").tags("Default").none { it.getAttribute("Extension") == "png" })
   }
 
-  @Test fun theSquareCapOfADiagonalTapeCanExtendOntoTheNextSheet() {
-    val page = NotePage(height = 2400f, strokes = listOf(stroke(1515f, 1516f)))
-    val entries = archive(NotebookDocument(pages = listOf(page)))
+  @Test fun theUprightSquareOfADiagonalTapeDoesNotOverExtendAndSpillsOnlyWhenItCrossesTheSheetEdge() {
+    // Width 20 => upright half-extent 10: (80, 1515)->(81, 1516) ends at 1526 <= 1528, staying on sheet 1.
+    val inside = NotePage(height = 2400f, strokes = listOf(stroke(1515f, 1516f)))
+    val insideEntries = archive(NotebookDocument(pages = listOf(inside)))
+    assertEquals(listOf(Call(0, 0f, 1528f, true)), calls)
+    assertEquals(1, insideEntries.checkImages().size)
+    // (80, 1518)->(81, 1519) extends to 1529 > 1528 and spans both sheets.
+    calls.clear()
+    val crossing = NotePage(height = 2400f, strokes = listOf(stroke(1518f, 1519f)))
+    val crossingEntries = archive(NotebookDocument(pages = listOf(crossing)))
     assertEquals(listOf(Call(0, 0f, 1528f, true), Call(0, 1528f, 872f, true)), calls)
-    assertEquals(2, entries.checkImages().size)
+    assertEquals(2, crossingEntries.checkImages().size)
   }
 
   @Test fun tapeLeavingThePageAndReturningLaterSkipsTheOffPagePart() {

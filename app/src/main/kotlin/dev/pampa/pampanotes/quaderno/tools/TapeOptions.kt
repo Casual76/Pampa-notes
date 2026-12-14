@@ -56,6 +56,7 @@ import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
 import dev.pampa.pampanotes.quaderno.ink.TapeLook
 import dev.pampa.pampanotes.quaderno.ink.TapePalette
+import dev.pampa.pampanotes.quaderno.ink.TapePatternCache
 import dev.pampa.pampanotes.quaderno.ink.TapeShape
 
 internal val NotebookTools.clearLabel: Int
@@ -158,11 +159,39 @@ internal fun TapeOptions(
     color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** A strip drawn by the sheet's own renderer, so the preview is exactly what the pen will lay. */
+/** A strip drawn by the sheet's own renderer, cached by geometry/pattern so the panel never stalls the UI thread. */
 private class TapeSample {
   val shape = TapeShape()
   val look = TapeLook()
   val path = android.graphics.Path()
+  val patternCache = TapePatternCache()
+  private var builtStroke: PenStroke? = null
+  private var builtId = ""
+  private var builtWidth = Float.NaN
+  private var builtStraight = false
+  private var builtLength = Float.NaN
+  private var builtPattern: TapePattern? = null
+
+  fun prepare(id: String, color: Int, width: Float, pattern: TapePattern, straight: Boolean, length: Float): PenStroke {
+    val opaqueColor = color or (0xff shl 24)
+    val sameShape = builtStroke != null && builtId == id && builtWidth == width &&
+      builtStraight == straight && builtLength == length
+    if (sameShape && builtPattern == pattern && builtStroke!!.color == opaqueColor) return builtStroke!!
+    val stroke = sampleStroke(id, opaqueColor, width, pattern, straight, length)
+    if (!sameShape) {
+      shape.build(stroke, path)
+      patternCache.picture = null
+      builtId = id
+      builtWidth = width
+      builtStraight = straight
+      builtLength = length
+    } else if (builtPattern != pattern) {
+      patternCache.picture = null
+    }
+    builtPattern = pattern
+    builtStroke = stroke
+    return stroke
+  }
 }
 
 private fun sampleStroke(id: String, color: Int, width: Float, pattern: TapePattern, straight: Boolean, length: Float) =
@@ -177,7 +206,6 @@ private fun sampleStroke(id: String, color: Int, width: Float, pattern: TapePatt
   }.build(), tape = TapeStyle(pattern).takeUnless { it.isDefault })
 
 private fun DrawScope.drawSample(sample: TapeSample, stroke: PenStroke, unit: Float, mirror: Boolean) {
-  sample.shape.build(stroke, sample.path)
   drawIntoCanvas { canvas ->
     val native = canvas.nativeCanvas
     val saved = native.save()
@@ -185,7 +213,7 @@ private fun DrawScope.drawSample(sample: TapeSample, stroke: PenStroke, unit: Fl
       native.translate(center.x, center.y)
       native.scale(if (mirror) -unit else unit, unit)
       native.translate(-stroke.points.x(stroke.points.size - 1) / 2, 0f)
-      sample.look.draw(native, stroke, sample.path, stroke.color)
+      sample.look.draw(native, stroke, sample.path, stroke.color, cache = sample.patternCache)
     } finally {
       native.restoreToCount(saved)
     }
@@ -204,7 +232,7 @@ private fun TapePreview(tools: NotebookTools) {
     val width = tools.tape.width
     // One sheet unit is one dp, unless a wide strip has to shrink to fit the frame.
     val unit = minOf(density, size.height * .62f / (width * 2.1f), size.width * .7f / 240f)
-    val stroke = sampleStroke("anteprima", tools.tape.color, width, tools.tapePattern, tools.tapeStraight, 240f)
+    val stroke = sample.prepare("anteprima", tools.tape.color, width, tools.tapePattern, tools.tapeStraight, 240f)
     drawSample(sample, stroke, unit, mirror)
   }
 }
@@ -302,7 +330,7 @@ private fun TapePatterns(tools: NotebookTools, onTools: (NotebookTools) -> Unit)
             ) {
               Canvas(Modifier.fillMaxSize().padding(FluidMetrics.GlassSpacing)) {
                 // A short, full swatch: the pattern has to be readable at the size of a button.
-                val stroke = sampleStroke("schema-${pattern.name}", color, 30f, pattern, true, 60f)
+                val stroke = sample.prepare("schema-${pattern.name}", color, 30f, pattern, true, 60f)
                 drawSample(sample, stroke, minOf(size.width / 92f, size.height / 32f), mirror)
               }
             }

@@ -314,12 +314,17 @@ class AriaContextTest {
     assertEquals(area, context.images.single().area)
   }
 
-  @Test fun anAreaContainingOnlyASquareCornerStillShowsTheAnswerCover() {
+  @Test fun anAreaContainingOnlyAnUprightSquareCornerStillShowsTheAnswerCover() {
     val tape = ink(100f, 100f, 200f, 200f).copy(width = 80f,
       brush = dev.pampa.pampanotes.core.quaderno.model.Brush.TAPE)
     val page = mixed.copy(strokes = listOf(tape), images = emptyList())
-    val area = SheetArea(44.0, 92.0, 58.0, 108.0)
-    val context = chat(NoteSelection(ref, "sheet", area = area), source = note.copy(pages = listOf(page)))
-    assertEquals(area, context.images.single().area)
+    // Corner inside the upright square [60..140]^2 yet strictly outside the radial disk r=40 (dist ~45.25 > 40).
+    val cornerArea = SheetArea(61.0, 61.0, 68.0, 68.0)
+    val context = chat(NoteSelection(ref, "sheet", area = cornerArea), source = note.copy(pages = listOf(page)))
+    assertEquals(cornerArea, context.images.single().area)
+    // The old rotated 45° cap tip (x <= 58) is outside the upright square and produces no cover image.
+    val rotatedTip = SheetArea(44.0, 92.0, 58.0, 108.0)
+    val outside = chat(NoteSelection(ref, "sheet", area = rotatedTip), source = note.copy(pages = listOf(page)))
+    assertTrue(outside.images.isEmpty())
   }
 }

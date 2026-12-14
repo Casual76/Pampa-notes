@@ -449,7 +449,14 @@ class LegacyInkImportTest {
     assertTrue(legacyProbe(LegacyProbeSpec(FluidInkTool.Highlighter, 0xffffff00.toInt(), unknown, 0f)).colour > LEGACY_STYLE_TOLERANCE)
     for (degrees in listOf(0f, 45f, 90f, 135f)) {
       assertTrue(legacyProbe(LegacyProbeSpec(FluidInkTool.Monoline, blue, FluidInkInput.Stylus, degrees, pressure = 0.1f)).alike)
+    }
+    // Same colour, but Quaderno sweeps a fixed upright square for Highlighter (never rotating on diagonals like R36).
+    for (degrees in listOf(0f, 90f)) {
       assertTrue(legacyProbe(LegacyProbeSpec(FluidInkTool.Highlighter, 0x66ffeb3b, unknown, degrees)).alike)
+    }
+    for (degrees in listOf(45f, 135f)) {
+      val marker = legacyProbe(LegacyProbeSpec(FluidInkTool.Highlighter, 0x66ffeb3b, unknown, degrees))
+      assertTrue(marker.colour <= LEGACY_STYLE_TOLERANCE && marker.area > LEGACY_AREA_TOLERANCE)
     }
     // The same colour, but Quaderno's slanted nib: about as wide as R36's round pen across the page, not diagonally.
     assertTrue(legacyProbe(LegacyProbeSpec(FluidInkTool.Pen, blue, unknown, 0f)).alike)
