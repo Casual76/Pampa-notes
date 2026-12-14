@@ -39,7 +39,7 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal class NotebookSheet(context: Context) : ViewGroup(context) {
+internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   val editor = NotebookTextView(context)
   var readingOnly = false
     set(value) {
@@ -67,6 +67,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       editor.isCursorVisible = !value
       if (value) requestFocus()
       invalidate()
+      if (currentHoverPoint != null) invalidateHover()
     }
   var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
@@ -121,6 +122,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (field == value) return
       field = value
       invalidate()
+      if (currentHoverPoint != null) invalidateHover()
     }
   /** D46 · Rispetta la preferenza di movimento ridotto per animazioni leggere sul foglio (es. lazo tratteggiato). */
   var reducedMotion: Boolean = false
@@ -128,6 +130,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (field == value) return
       field = value
       invalidate()
+      if (currentHoverPoint != null) invalidateHover()
     }
   /** U05 · Mostra o nasconde il righello virtuale interattivo sul foglio (mai salvato né stampato). */
   var rulerVisible: Boolean = false
@@ -163,6 +166,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         releaseEyedropperSnapshot()
       }
       invalidate()
+      if (currentHoverPoint != null) invalidateHover()
     }
   var onColorPicked: (Int) -> Unit = {}
   private var eyedropperSnapshot: Bitmap? = null
@@ -214,6 +218,12 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var recordingTime: () -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
   var missingMedia: Set<String> = emptySet()
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+      if (currentHoverPoint != null) invalidateHover()
+    }
   var pages: List<NotePage> = listOf(NotePage())
     private set
   var activeIndex: Int = 0
@@ -250,6 +260,13 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   /** D40 · Lo strato a bassa latenza del tratto in corso. */
   val wet = SheetWetInk(this)
   private var wetView: android.view.View? = null
+  /** Contenitore opzionale esterno a `glassBackdropSource` per ospitare la SurfaceView fuori dal layer Offscreen. */
+  private var wetHost: ViewGroup? = null
+  /** Callback esterno per invalidare solo l'overlay leggero del cursore hover S Pen senza ridisegnare il foglio. */
+  internal var onHoverInvalidate: (() -> Unit)? = null
+  /** Segnala quando un gesto attivo (scrittura, scorrimento, zoom, gomma, lazo, righello) congela il backdrop vetro. */
+  var onInteractingChange: (Boolean) -> Unit = {}
+  private var interacting = false
   /**
    * D43 · Il colore fuori dal foglio (un grigio chiaro del tema, scuro in tema scuro). `null` è il colore della carta,
    * come quando il foglio non scendeva sotto la larghezza dello schermo.
@@ -259,6 +276,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (field == value) return
       field = value
       invalidate()
+      if (currentHoverPoint != null) invalidateHover()
     }
   private val paperFill = Paint()
   private var lastWidth = 0
@@ -565,7 +583,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       if (replaced) scroll.reset()
     }
     if (replaced || switched || !tools.writingGuide || page.strokes !== oldPage.strokes) writing.reset()
-    if (tools != this.tools) invalidate()
+    val toolsChanged = tools != this.tools
+    val darkChanged = dark != this.dark
+    if (toolsChanged) invalidate()
     if (replaced) {
       overflow = null
       if (!continuousJump) {
@@ -579,7 +599,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       editor.finishEditing()
       editor.invalidatePageInput()
     }
-    val listChanged = this.pages !== pages || this.activeIndex != safeIndex || geometryChanged
+    val pagesIdentical = this.pages === pages ||
+      (this.pages.size == pages.size && pages.indices.all { this.pages[it] === pages[it] })
+    if (pagesIdentical && this.pages !== pages) this.pages = pages
+    val listChanged = !pagesIdentical || this.activeIndex != safeIndex || geometryChanged
     if (oldPage !== page || dark != this.dark || listChanged) {
       val bound = if (replaced) {
         switchingPage = true
@@ -611,7 +634,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
         post { if (this.page.id != page.id) requestLayout() }
         return
       }
-      if (oldPage !== page || geometryChanged || dark != this.dark) requestLayout()
+      val needsLayout = geometryChanged || dark != this.dark ||
+        oldPage.width != page.width || oldPage.height != page.height || oldPage.text != page.text
+      if (needsLayout) requestLayout()
       invalidate()
     }
     this.paginated = paginated
@@ -620,6 +645,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val reschedule = tools.keepGuide != this.tools.keepGuide
     this.tools = tools
     if (reschedule) writing.schedule()
+    if ((toolsChanged || darkChanged || replaced) && currentHoverPoint != null) invalidateHover()
     if (!replaced && geometryChanged && oldView != null && sameNote && (oldStrip.continuous || nextStrip.continuous)) {
       val anchored = anchorView(oldStrip, nextStrip, oldView, page.id)
       if (anchored != null && width > 0 && height > 0) display(anchored)
@@ -759,7 +785,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return true
   }
 
-  internal fun change(next: NotePage) {
+  internal fun change(next: NotePage, invalidateNow: Boolean = true) {
     if (readingOnly || next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
@@ -767,13 +793,15 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     editor.onSettled = null
     study.bind(before, accepted, sameNote = strip.continuous)
     pages = pages.toMutableList().apply { set(activeIndex, accepted) }
-    if (accepted.width != before.width || accepted.height != before.height) {
+    val sizeChanged = accepted.width != before.width || accepted.height != before.height
+    if (sizeChanged) {
       strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = activeIndex)
     }
     selection.refresh(accepted)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
-    requestLayout()
-    invalidate()
+    val layoutChanged = sizeChanged || accepted.text != before.text
+    if (layoutChanged) requestLayout()
+    if (invalidateNow || layoutChanged) invalidate()
     onChange(accepted)
   }
 
@@ -880,7 +908,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   internal fun display(view: SheetTransform, fromScroll: Boolean = false) {
     if (view !== transform) study.frame = null
     val before = transform
-    if (before != null && (before.scale != view.scale || before.origin != view.origin)) wet.handoff()
+    val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
+    if (viewMoved) wet.handoff()
     transform = view
     if (fromScroll && strip.continuous && pages.size > 1) syncActivePageFromScroll(view)
     placeActive(view)
@@ -888,6 +917,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     notifyVisiblePages()
     if (before != null && before.origin != view.origin) announceScroll()
     invalidate()
+    if (viewMoved && currentHoverPoint != null) invalidateHover()
   }
 
   private var scrollAnnounced = false
@@ -914,8 +944,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
-    wetView?.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+    wetView?.takeIf { it.parent === this }?.measure(
+      MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
+    )
     editor.measure(MeasureSpec.makeMeasureSpec(page.width.roundToInt(), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
   }
@@ -934,7 +966,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
-    wetView?.layout(0, 0, width, height)
+    wetView?.takeIf { it.parent === this }?.layout(0, 0, width, height)
     val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
     // The true height of overflowing text is only known at this point. Applying the old
     // nominal bottom first would overwrite the user's saved reading point.
@@ -1405,7 +1437,11 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   /** D40 · Una pagina sopra, una transizione, il foglio nascosto: i tratti dello strato tornano al foglio. */
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
-    if (!isVisible) wet.handoff()
+    if (!isVisible) {
+      touch.clearHover()
+      wet.handoff(immediate = true)
+      setInteracting(false)
+    }
   }
 
   /**
@@ -1434,6 +1470,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     removeCallbacks(grow)
     removeCallbacks(scrolled)
     scrollAnnounced = false
+    setInteracting(false)
     clearInkCaches()
     super.onDetachedFromWindow()
   }
@@ -1606,14 +1643,57 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
   internal fun coveringTapes(): List<PenStroke> = activeInk().index.visibleTapes().filter { study.reveal(it.id) <= 0f }
 
+  internal fun setWetHost(host: ViewGroup?) {
+    if (wetHost === host) return
+    wetHost = host
+    val view = wetView ?: return
+    if (host == null && !isAttachedToWindow) {
+      (view.parent as? ViewGroup)?.removeView(view)
+      return
+    }
+    val target: ViewGroup = host ?: this
+    if (view.parent === target) return
+    wet.handoff()
+    (view.parent as? ViewGroup)?.removeView(view)
+    if (target === this) {
+      addView(view)
+    } else {
+      target.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+  }
+
   internal fun addWetView(view: android.view.View) {
     wetView = view
-    addView(view)
+    val host = wetHost
+    if (host != null) {
+      host.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    } else {
+      addView(view)
+    }
   }
 
   internal fun removeWetView(view: android.view.View) {
     if (wetView === view) wetView = null
-    removeView(view)
+    (view.parent as? ViewGroup)?.removeView(view)
+  }
+
+  internal fun invalidateHover() {
+    val external = onHoverInvalidate
+    if (external != null) external() else invalidate()
+  }
+
+  internal fun drawHoverOverlay(canvas: Canvas) {
+    touch.drawHoverOverlay(canvas)
+  }
+
+  internal fun updateInteracting() {
+    setInteracting(touch.isInteracting || scroll.moving || scroll.dragging)
+  }
+
+  private fun setInteracting(next: Boolean) {
+    if (interacting == next) return
+    interacting = next
+    onInteractingChange(next)
   }
 
   internal fun extendAt(position: Double): NotePage {

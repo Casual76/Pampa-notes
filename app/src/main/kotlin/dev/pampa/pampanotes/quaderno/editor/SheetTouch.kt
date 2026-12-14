@@ -105,19 +105,43 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var eyedropping = false
   private var eyedropperPoint: ScreenPoint? = null
   private var eyedropperColor: Int = Color.BLACK
+  /**
+   * Congela `glassBackdropSource` durante tutti i gesti che ridisegnano il foglio (pan, pinch, gomma, lazo, righello,
+   * contagocce, tratti non-wet o con guida attiva), lasciandolo fermo sui tratti puri sul front buffer (che non
+   * invalidano il foglio) per evitare ri-registrazioni offscreen a ogni sollevamento penna.
+   */
+  internal val isInteracting: Boolean
+    get() = rulerMode != RulerMode.NONE ||
+      eyedropping ||
+      focus != null ||
+      (pointer != -1 && !suppressed && !palm && (!wet || !sheet.wet.drawing || sheet.writing.animating))
   internal fun activeRulerEdgeSide(): Int = rulerEdgeLock?.side ?: 0
   internal fun isManipulatingRuler(): Boolean = rulerMode != RulerMode.NONE
-  internal fun cancelRuler() {
+  internal fun cancelRuler(notify: Boolean = true) {
+    val wasActive = rulerMode != RulerMode.NONE
     rulerMode = RulerMode.NONE
     rulerTwoId0 = -1
     rulerTwoId1 = -1
     rulerEdgeLock = null
     rulerSheetOrigin = null
+    if (wasActive) {
+      pointer = -1
+      stylus = false
+      last = null
+      if (notify) sheet.updateInteracting()
+    }
   }
-  internal fun cancelEyedropper() {
+  internal fun cancelEyedropper(notify: Boolean = true) {
+    val wasActive = eyedropping
     eyedropping = false
     eyedropperPoint = null
     sheet.releaseEyedropperSnapshot()
+    if (wasActive) {
+      pointer = -1
+      stylus = false
+      last = null
+      if (notify) sheet.updateInteracting()
+    }
   }
   private val lassoDashRing = arrayOfNulls<DashPathEffect>(LASSO_DASH_FRAMES)
   private var lassoDashScale = Float.NaN
@@ -161,6 +185,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (straight !== stroke) {
       rawBeforeShape = stroke
       shape = straight
+      if (wet && !sheet.wet.drawing) {
+        wet = false
+        sheet.updateInteracting()
+      }
       if (wet) sheet.wet.replace(straight)
       sheet.invalidate()
     }
@@ -196,10 +224,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (index >= event.pointerCount || !event.isStylus(index)) return false
     val action = when (event.actionMasked) {
       MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
-        hoverPoint = event.screen(index)
-        hoverButtonDown = event.pressed()
-        hoverTailEraser = event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
-        sheet.invalidate()
+        val nextPoint = event.screen(index)
+        val nextButton = event.pressed()
+        val nextTail = event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
+        val prev = hoverPoint
+        val minStep = resourcesPx(HOVER_MIN_STEP_DP).toDouble()
+        val moved = prev == null || hypot(nextPoint.x - prev.x, nextPoint.y - prev.y) >= minStep ||
+          hoverButtonDown != nextButton || hoverTailEraser != nextTail
+        if (moved) {
+          hoverPoint = nextPoint
+          hoverButtonDown = nextButton
+          hoverTailEraser = nextTail
+          sheet.invalidateHover()
+        }
         StylusButton.Action.HOVER
       }
       MotionEvent.ACTION_HOVER_EXIT -> {
@@ -207,14 +244,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           hoverPoint = null
           hoverButtonDown = false
           hoverTailEraser = false
-          sheet.invalidate()
+          sheet.invalidateHover()
         }
         StylusButton.Action.HOVER_EXIT
       }
       MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
         if (event.actionButton != MotionEvent.BUTTON_STYLUS_PRIMARY) return false
-        hoverButtonDown = event.pressed()
-        if (hoverPoint != null) sheet.invalidate()
+        val nextButton = event.pressed()
+        if (hoverButtonDown != nextButton) {
+          hoverButtonDown = nextButton
+          if (hoverPoint != null) sheet.invalidateHover()
+        }
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) StylusButton.Action.BUTTON_PRESS
         else StylusButton.Action.BUTTON_RELEASE
       }
@@ -236,7 +276,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     hoverPoint = null
     hoverButtonDown = false
     hoverTailEraser = false
-    if (had) sheet.invalidate()
+    if (had) sheet.invalidateHover()
   }
 
   private fun MotionEvent.pressed() = buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
@@ -309,13 +349,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             activeRuler.hitTest(p1, inset, radius, pad) != null
           if (touchesRuler) {
             clearMultiTap()
-            stopGesture()
+            stopGesture(notify = false)
             rulerMode = RulerMode.TWO_FINGER
             rulerTwoId0 = event.getPointerId(0)
             rulerTwoId1 = event.getPointerId(1)
             rulerTwoFocus = ScreenPoint((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
             rulerTwoAngle = SheetRuler.angleBetween(p0, p1)
             rulerRawAngle = activeRuler.normalizedDegrees
+            sheet.updateInteracting()
             sheet.invalidate()
             return true
           }
@@ -333,7 +374,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           }
         }
         if (stylus) return true
-        stopGesture()
+        stopGesture(notify = false)
         if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
       }
       MotionEvent.ACTION_MOVE -> {
@@ -388,6 +429,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
                 pointer = -1
                 last = null
                 stylus = false
+                sheet.updateInteracting()
                 sheet.invalidate()
                 return true
               }
@@ -401,6 +443,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             pointer = -1
             last = null
             stylus = false
+            sheet.updateInteracting()
             sheet.invalidate()
           }
           return true
@@ -428,6 +471,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         // HIGH #6 · Finché il tocco multi-dito resta candidato, non passare in pan né invocare end() sul sollevamento intermedio.
         if (multiTapActive && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
           focus = null
+          sheet.updateInteracting()
         } else {
           val wasStylus = stylus
           if (event.getPointerId(index) == pointer) {
@@ -443,6 +487,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
               last = event.screen(next)
             }
           }
+          sheet.updateInteracting()
         }
       }
     }
@@ -456,8 +501,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean) {
-    stopGesture()
-    val view = sheet.transform ?: return
+    stopGesture(notify = false)
+    val view = sheet.transform ?: run {
+      sheet.updateInteracting()
+      return
+    }
     // A presenter's earlier marks stay while the laser keeps pointing (D42).
     if (sheet.tools.selected != EditorTool.LASER) pointerLight?.cancel()
     live = null
@@ -478,6 +526,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       first = sheet.screenToPage(last!!)
       latest = first
       suppressed = true
+      sheet.updateInteracting()
       return
     }
     if (stylus && !sheet.readingOnly) {
@@ -506,6 +555,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         rulerRawAngle = activeRuler.normalizedDegrees
         rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(activeRuler.cx, activeRuler.cy), pt)
         panning = false
+        sheet.updateInteracting()
         sheet.invalidate()
         return
       }
@@ -523,6 +573,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         sheet.editor.finishEditing()
         rulerMode = RulerMode.DRAG
         panning = false
+        sheet.updateInteracting()
         sheet.invalidate()
         return
       }
@@ -540,6 +591,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         pendingGrip = grip
         tapBox = null
         panning = false
+        sheet.updateInteracting()
         return
       }
     }
@@ -624,7 +676,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // D40: solo un tratto di penna libero (non agganciato al righello) resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
     if (panning || rulerEdgeLock != null || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
       current.activePen.brush == Brush.TAPE) sheet.wet.handoff()
-    if (panning) return
+    if (panning) {
+      sheet.updateInteracting()
+      return
+    }
     if (current.selected != EditorTool.PEN) sheet.writing.cancel()
     if (current.selected != EditorTool.LASER) sheet.editor.finishEditing()
     // D43: al 75% il margine grigio è largo. Gomma e lazo possono partire da lì: la gomma resta dove passa davvero (sul
@@ -634,6 +689,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         rulerEdgeLock = null
         rulerSheetOrigin = null
         suppressed = true
+        sheet.updateInteracting()
         return
       }
     }
@@ -643,6 +699,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.page.images.none { it.contains(first) }) {
       sheet.postDelayed(pasteHere, ViewConfiguration.getLongPressTimeout().toLong())
     }
+    var writingChanged = false
     if (current.selected == EditorTool.ERASER || current.selected == EditorTool.LASSO) {
       trace.add(first)
       traced = first
@@ -661,14 +718,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       drawing = InkPoints.Builder()
       lastSampleTime = 0
       anchor = sheet.recordingTime()
-      if (current.selected == EditorTool.PEN) sheet.writing.begin(first, current.pen.width)
-      sample(event, index)
+      if (current.selected == EditorTool.PEN) writingChanged = sheet.writing.begin(first, current.pen.width)
+      if (sample(event, index)) writingChanged = true
       val brush = current.activePen.brush
       wet = rulerEdgeLock == null && current.selected == EditorTool.PEN && brush != Brush.HIGHLIGHTER && brush != Brush.TAPE &&
         sheet.wet.begin(event, pointer, sheet.dark && sheet.page.paperFollowsTheme)
       if (wet) live()?.let { sheet.wet.update(it, null) }
     }
-    sheet.invalidate()
+    sheet.updateInteracting()
+    if (!wet || writingChanged) sheet.invalidate()
   }
 
   private fun pinch(event: MotionEvent) {
@@ -683,6 +741,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     focus = center
     distance = span
+    sheet.updateInteracting()
   }
 
   private fun move(event: MotionEvent, index: Int) {
@@ -712,6 +771,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.writing.cancel()
       sheet.editor.finishEditing()
       sheet.selection.begin(waiting, first)
+      sheet.updateInteracting()
     }
     if (manipulating) {
       latest = sheet.screenToPage(target)
@@ -741,8 +801,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.removeCallbacks(inspect)
       sheet.removeCallbacks(pasteHere)
     }
+    if (wet && !sheet.wet.drawing) {
+      wet = false
+      sheet.updateInteracting()
+    }
+    var writingChanged = false
     if (drawing != null || pointerLight?.drawing == true) {
-      sample(event, index)
+      writingChanged = sample(event, index)
+      if (writingChanged) sheet.updateInteracting()
       if (wet) live()?.let {
         if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
         shapeDropped = false
@@ -751,7 +817,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sampleTrace(event, index)
       erase()
     }
-    sheet.invalidate()
+    if (!wet || writingChanged) sheet.invalidate()
   }
 
   private fun sampleTrace(event: MotionEvent, index: Int) {
@@ -798,10 +864,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   /** La gomma in corso, per il disegno del foglio. */
   fun erasing(): EraseGesture? = erasing
 
-  private fun sample(event: MotionEvent, index: Int) {
-    val view = sheet.transform ?: return
+  private fun sample(event: MotionEvent, index: Int): Boolean {
+    val view = sheet.transform ?: return false
     val points = drawing
     val light = pointerLight?.takeIf { it.drawing }
+    var writingChanged = false
     for (history in 0..event.historySize) {
       if (points?.size == InkPoints.MAX_POINTS) break
       val present = history == event.historySize
@@ -829,7 +896,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         light.point(posX, posY, time)
         continue
       }
-      if (points == null) return
+      if (points == null) return writingChanged
       if (points.size > 0 && posX == sampleX && posY == sampleY) continue
       if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * sheet.pageScale() >= 1f) {
         if (shape != null) shapeDropped = true
@@ -845,11 +912,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
       val orientation = if (stylus) axis(MotionEvent.AXIS_ORIENTATION).takeIf { it.isFinite() }?.coerceIn(-6.284f, 6.284f) else null
       points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
-      sheet.writing.sample(posX, posY)
+      if (sheet.writing.sample(posX, posY)) writingChanged = true
       sampleX = posX
       sampleY = posY
       live = null
     }
+    return writingChanged
   }
 
   private var sampleX = 0f
@@ -971,6 +1039,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     } else {
       lastTapTime = 0L
     }
+    var skipSheetInvalidate = false
     if (!suppressed && !panning && !manipulating) {
       latest = sheet.screenToPage(event.screen(index))
       if (current.selected == EditorTool.LASSO) latest = latest.onSheet()
@@ -1006,22 +1075,28 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             } else null
             val committed = stroke.copy(audio = audio)
             val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
-            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)))
-            if (wet) {
-              // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato, sparisce.
-              if (sheet.page !== previous) sheet.wet.finish(committed) else sheet.wet.drop()
-              wet = false
+            val wetActive = wet && sheet.wet.drawing
+            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = !wetActive)
+            val writingChanged = if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
+            if (wetActive) {
+              // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato o se finish() ha
+              // consegnato subito al foglio (MAX_HELD / WetGuard), il foglio deve invalidarsi subito.
+              val heldOnWet = if (sheet.page !== previous) sheet.wet.finish(committed) else {
+                sheet.wet.drop()
+                false
+              }
+              skipSheetInvalidate = heldOnWet && !writingChanged && next.height == previous.height
             }
+            wet = false
             if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {
               sheet.onShapeStraightened(sheet.page.id, rawOriginal.copy(audio = audio), committed)
             }
-            if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
           }
         }
       }
     }
     stopGesture()
-    sheet.invalidate()
+    if (!skipSheetInvalidate) sheet.invalidate()
   }
 
   private fun tryHorizontalFlip(dx: Double, dy: Double, vx: Float, vy: Float): Boolean {
@@ -1064,7 +1139,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       return
     }
     if (trace.isEmpty()) {
-      drawHover(canvas)
+      if (sheet.onHoverInvalidate == null) drawHover(canvas)
       return
     }
     val saved = canvas.save()
@@ -1150,6 +1225,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (cached != null && hoverLassoDensity == density) return cached
     hoverLassoDensity = density
     return DashPathEffect(floatArrayOf(3f * density, 2.2f * density), 0f).also { hoverLassoDash = it }
+  }
+
+  /** Disegna il solo cursore hover S Pen su un layer esterno al foglio (zero ridisegni del foglio e del vetro). */
+  internal fun drawHoverOverlay(canvas: Canvas) {
+    if (trace.isEmpty() && !(eyedropping && eyedropperPoint != null)) drawHover(canvas)
   }
 
   /** N6b / D46 · Anteprima live in hover S Pen differenziata per carattere di punta (zero allocazioni in disegno). */
@@ -1367,10 +1447,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (isPalm(event, index)) return true
         val incomingStylus = event.isStylus(index)
         if (eyedropping && !(incomingStylus && !stylus)) return true
-        stopGesture()
+        stopGesture(notify = false)
         eyedropping = true
         stylus = incomingStylus
         pointer = event.getPointerId(index)
+        sheet.updateInteracting()
         val pt = event.screen(index)
         eyedropperPoint = pt
         sheet.prepareEyedropperSnapshot()
@@ -1384,6 +1465,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           cancelEyedropper()
           pointer = -1
           stylus = false
+          sheet.updateInteracting()
           sheet.invalidate()
           return true
         }
@@ -1401,6 +1483,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         cancelEyedropper()
         pointer = -1
         stylus = false
+        sheet.updateInteracting()
         sheet.invalidate()
         if (picked != null) sheet.onColorPicked(picked)
       }
@@ -1409,6 +1492,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         cancelEyedropper()
         pointer = -1
         stylus = false
+        sheet.updateInteracting()
         sheet.invalidate()
       }
     }
@@ -1464,11 +1548,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     canvas.drawCircle(px, py, pinR + 1f * d, loupeBorder)
   }
 
-  private fun stopGesture() {
+  private fun stopGesture(notify: Boolean = true) {
     // An interrupted mark goes; what the presenter already showed stays (D42).
     if (pointerLight?.drawing == true) pointerLight?.abandon()
-    cancelRuler()
-    cancelEyedropper()
+    cancelRuler(notify = false)
+    cancelEyedropper(notify = false)
     sheet.study.cancel()
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)
@@ -1506,6 +1590,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     downAtLeftEdge = false
     downAtRightEdge = false
     downZoom = 1.0
+    if (notify) sheet.updateInteracting()
   }
 
   fun cancel() {
@@ -1547,6 +1632,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val STYLUS_SLOP_DP = 4f
     const val LASSO_DASH_FRAMES = 8
     const val LASSO_STEP_MS = 45L
+    /** Soglia minima di spostamento hover S Pen per evitare ridisegni su micro-tremolio sub-pixel a 240 Hz. */
+    const val HOVER_MIN_STEP_DP = 0.75f
     val TAP_TOOLS = setOf(EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.ERASER, EditorTool.LASSO)
   }
 }

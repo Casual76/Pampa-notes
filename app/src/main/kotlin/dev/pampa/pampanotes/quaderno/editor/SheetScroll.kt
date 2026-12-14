@@ -106,6 +106,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         grabbed = true
         pointer = event.getPointerId(0)
         grabOffset = event.getY(0) - thumb.top
+        sheet.updateInteracting()
         sheet.invalidate()
         return true
       }
@@ -147,6 +148,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   private fun release() {
     grabbed = false
     pointer = -1
+    sheet.updateInteracting()
     shown()
     sheet.onScrollSettled()
   }
@@ -191,6 +193,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     scroller.fling(0, 0, if (minX == maxX) 0 else vx.roundToInt(), if (minY == maxY) 0 else vy.roundToInt(),
       minX, maxX, minY, maxY)
     flinging = true
+    sheet.updateInteracting()
     sheet.postOnAnimation(step)
   }
 
@@ -206,6 +209,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     val view = sheet.transform
     if (view == null || !scroller.computeScrollOffset()) {
       flinging = false
+      sheet.updateInteracting()
       sheet.onScrollSettled()
       return
     }
@@ -223,6 +227,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     }
     if (scroller.isFinished) {
       flinging = false
+      sheet.updateInteracting()
       sheet.onScrollSettled()
     } else sheet.postOnAnimation(step)
   }
@@ -233,6 +238,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     flinging = false
     scroller.forceFinished(true)
     sheet.removeCallbacks(step)
+    sheet.updateInteracting()
     sheet.onScrollSettled()
   }
 
@@ -318,6 +324,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     pointer = -1
     shownUntil = 0L
     sheet.removeCallbacks(fade)
+    sheet.updateInteracting()
   }
 
   private companion object {

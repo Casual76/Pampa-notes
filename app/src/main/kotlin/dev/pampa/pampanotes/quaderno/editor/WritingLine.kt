@@ -26,6 +26,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   private var drawing = false
   private var visible = false
   private var previouslyVisible = false
+  private var faded = false
   private var liftedAt = 0L
   private val expire = Runnable { sheet.invalidate() }
   private val enter = FluidCurve(FluidMotion.smooth())
@@ -39,14 +40,17 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   private var fromY = Double.NaN
   private var moveStart = 0L
 
-  fun begin(at: SheetPoint, width: Float) {
-    if (!sheet.tools.writingGuide) return
+  fun begin(at: SheetPoint, width: Float): Boolean {
+    if (!sheet.tools.writingGuide) return false
     sheet.removeCallbacks(expire)
     previouslyVisible = visible
+    val wasFaded = faded
+    faded = false
     drawing = true
     if (!visible) appear(at.x)
     visible = true
     guide.begin(at.x, at.y, sheet.page.width.toDouble(), width.toDouble())
+    return wasFaded && toY.isFinite()
   }
 
   // The entrance starts with the pen, so a line found a few samples later is already on its way.
@@ -75,19 +79,34 @@ internal class WritingLine(private val sheet: NotebookSheet) {
     return target
   }
 
-  fun sample(x: Float, y: Float) {
-    if (!drawing) return
+  val active: Boolean get() = visible && sheet.tools.writingGuide && toY.isFinite()
+
+  val animating: Boolean
+    get() {
+      if (!visible || !sheet.tools.writingGuide || !toY.isFinite()) return false
+      val now = SystemClock.uptimeMillis()
+      return entering || slide.running(now - moveStart)
+    }
+
+  fun sample(x: Float, y: Float): Boolean {
+    if (!drawing) return false
+    val beforeToY = toY
+    val now = SystemClock.uptimeMillis()
     guide.sample(x.toDouble(), y.toDouble())
-    track(SystemClock.uptimeMillis())
+    track(now)
+    return toY.toBits() != beforeToY.toBits()
   }
 
-  fun finish() {
-    if (!drawing) return
+  fun finish(): Boolean {
+    if (!drawing) return false
+    val beforeToY = toY
     drawing = false
     guide.finish()
-    track(SystemClock.uptimeMillis())
-    liftedAt = SystemClock.uptimeMillis()
+    val now = SystemClock.uptimeMillis()
+    track(now)
+    liftedAt = now
     schedule()
+    return toY.toBits() != beforeToY.toBits()
   }
 
   fun schedule() {
@@ -108,13 +127,16 @@ internal class WritingLine(private val sheet: NotebookSheet) {
     schedule()
   }
 
-  fun cancel() {
+  fun cancel(): Boolean {
+    val hadVisible = visible && toY.isFinite()
     drawing = false
     visible = false
+    faded = false
     toY = Double.NaN
     entering = false
     guide.cancel()
     sheet.removeCallbacks(expire)
+    return hadVisible
   }
 
   fun reset() {
@@ -140,9 +162,11 @@ internal class WritingLine(private val sheet: NotebookSheet) {
         val gone = leave.at(elapsed)
         if (gone >= 1f) {
           visible = false
+          faded = false
           toY = Double.NaN
           return
         }
+        faded = true
         intensity *= 1f - gone
         animating = true
       }

@@ -23,6 +23,11 @@ internal class FakeWetSurface(
   var drawNow = true
   var released = false
   var clears = 0
+  var supportsAtomicHandoff = false
+  var completeClearImmediately = true
+  var atomicHides = 0
+  private var pendingCommit: (() -> Unit)? = null
+  private var pendingClear: (() -> Unit)? = null
   override var onReset: (() -> Unit)? = null
   private val waiting = ArrayList<WetToken>()
   private val scratch by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
@@ -37,16 +42,41 @@ internal class FakeWetSurface(
     waiting.clear()
   }
 
-  private fun paint(token: WetToken) {
-    scene.draw(Canvas(pixels ?: scratch), token)
-    scene.presented()
+  override fun hideForHandoff(hostView: View, handoffEpoch: Int, onCommitted: () -> Unit): Boolean {
+    if (!supportsAtomicHandoff) return false
+    atomicHides++
+    pendingCommit = {
+      scene.markHandoffCommitted(handoffEpoch)
+      onCommitted()
+    }
+    return true
   }
 
-  override fun clear() {
+  fun commitAtomicHandoff() {
+    val cb = pendingCommit ?: return
+    pendingCommit = null
+    cb()
+  }
+
+  private fun paint(token: WetToken) {
+    scene.draw(Canvas(pixels ?: scratch), token)
+    if (!scene.shouldHideLayer()) scene.presented()
+  }
+
+  override fun clear(onCleared: (() -> Unit)?) {
     clears++
     retained.clear()
     waiting.clear()
-    pixels?.eraseColor(0)
+    if (pixels?.isRecycled == false) pixels.eraseColor(0)
+    if (onCleared != null) {
+      if (completeClearImmediately) onCleared() else pendingClear = onCleared
+    }
+  }
+
+  fun completeAtomicClear() {
+    val cb = pendingClear ?: return
+    pendingClear = null
+    cb()
   }
 
   override fun release() {

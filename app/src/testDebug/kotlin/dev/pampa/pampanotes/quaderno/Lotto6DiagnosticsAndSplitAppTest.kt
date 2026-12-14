@@ -523,4 +523,59 @@ class Lotto6DiagnosticsAndSplitAppTest {
     assertFalse("NEW-BLOCKER-1: secureScreen non deve restare attivo con nessuna nota bloccata aperta", model.secureScreen)
     rule.onNodeWithTag("qsplit:pane").assertDoesNotExist()
   }
+
+  @Test fun sanitizeDisplayHzPreservesReal120HzAndRejectsInvalidValues() {
+    assertEquals(120f, QuadernoMetrics.sanitizeDisplayHz(120f), 0f)
+    assertEquals(90f, QuadernoMetrics.sanitizeDisplayHz(90f), 0f)
+    assertEquals(60f, QuadernoMetrics.sanitizeDisplayHz(null), 0f)
+    assertEquals(60f, QuadernoMetrics.sanitizeDisplayHz(Float.NaN), 0f)
+    assertEquals(60f, QuadernoMetrics.sanitizeDisplayHz(0f), 0f)
+    assertEquals(240f, QuadernoMetrics.sanitizeDisplayHz(480f), 0f)
+    assertEquals(24f, QuadernoMetrics.sanitizeDisplayHz(10f), 0f)
+
+    QuadernoMetrics.reset()
+    QuadernoMetrics.recordFrame(7_000_000L, QuadernoMetrics.sanitizeDisplayHz(120f))
+    val snap = QuadernoMetrics.snapshot()
+    assertEquals(120f, snap.effectiveHz, 0f)
+    assertEquals(1L, snap.frames.withinBudgetFrames)
+    val report = snap.formatAnonymousReport("1.4.2-quaderno", "ACTIVE")
+    assertTrue("Il report deve mostrare 120 Hz reali, non 30 Hz da DEADLINE: $report", report.contains("120 Hz"))
+    assertTrue("Il budget a 120 Hz deve essere 8.3 ms: $report", report.contains("8.3 ms"))
+  }
+
+  @Test fun editorMountsExternalWetHostOutsideSheetAndDeliversEditingCleanly() {
+    lateinit var model: QuadernoViewModel
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
+    rule.setContent { QuadernoApp(model) }
+    waitReady(model)
+
+    val note = model.store.save(
+      NotebookDocument(
+        info = NoteInfo(title = "Foglio Wet Host", folderId = NoteInfo.ROOT),
+        pages = listOf(NotePage(text = PageText("Verifica host esterno"))),
+      ),
+    )
+    rule.runOnUiThread { model.open(note.info.id) }
+    waitReady(model)
+
+    rule.runOnIdle {
+      val sheets = mutableListOf<NotebookSheet>()
+      val surfaceViews = mutableListOf<android.view.SurfaceView>()
+      fun collect(view: View) {
+        if (view is NotebookSheet) sheets += view
+        if (view is android.view.SurfaceView) surfaceViews += view
+        if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+      }
+      val decor = ActivityLifecycleMonitorRegistry.getInstance()
+        .getActivitiesInStage(Stage.RESUMED).single().window.decorView
+      collect(decor)
+      val activeSheet = sheets.firstOrNull { it.noteId == note.info.id }
+      assertNotNull("Il foglio attivo deve essere montato", activeSheet)
+      // La SurfaceView bagnata non deve mai essere figlia diretta di NotebookSheet (resta nel wetHost esterno).
+      for (sv in surfaceViews) {
+        assertNotSame("La SurfaceView bagnata non deve stare dentro NotebookSheet/glassBackdropSource", activeSheet, sv.parent)
+      }
+      assertTrue("onHoverInvalidate esterno deve essere collegato su NotebookEditor", activeSheet!!.onHoverInvalidate != null)
+    }
+  }
 }

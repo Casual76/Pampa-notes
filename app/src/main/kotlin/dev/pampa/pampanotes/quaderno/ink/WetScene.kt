@@ -2,11 +2,14 @@ package dev.pampa.pampanotes.quaderno.ink
 
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Log
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -24,6 +27,7 @@ internal class WetToken(
   val frame: WetFrame,
   val eventNanos: Long,
   val receivedNanos: Long,
+  val generation: Int = 0,
 ) {
   var epoch = 0
   var seq = 0L
@@ -32,22 +36,26 @@ internal class WetToken(
     const val DRAW = 0
     const val FINISH = 1
     const val DROP = 2
+    /** Gettone sentinella FIFO accodato dopo `renderer.cancel()` per confermare la fine effettiva di `ClearRequest`. */
+    const val CLEAR_ACK = 3
   }
 }
 
 /**
  * D40 · Quello che lo strato bagnato mostra, disegnato sul thread di graphics-core (o, nelle prove, su una bitmap).
- * Pulisce e ridisegna solo l'area che cambia: i tratti finiti che la toccano (con la geometria tenuta), i soli tratti
- * del tratto in corso che ci passano, poi toglie i nastri coprenti.
+ * Su hardware (API 29+) compone l'area sporca in un RenderNode fuori schermo e la trasferisce sul front buffer con un
+ * solo passaggio `BlendMode.SRC`, così lo scanout del pannello non legge mai un rettangolo azzerato a metà disegno.
  */
 internal class WetScene(private val latency: WetLatency) {
   private class Held(val stroke: PenStroke, val bounds: RectF)
 
+  /** Istantanea atomica del tratto in corso: impedisce a un gettone di un tratto vecchio di leggere il tratto nuovo. */
+  internal class Latest(val seq: Long, val epoch: Int, val generation: Int, val stroke: WetStroke)
+
   private val ink = NotebookInkRenderer()
   private val held = ArrayList<Held>()
   private var drawn: WetStroke? = null
-  private var drawnEpoch = 0
-  private var lastFrame: WetFrame? = null
+  private var drawnEpoch = -1
   private val area = RectF()
   private val screen = RectF()
   private val cleared = RectF()
@@ -56,23 +64,55 @@ internal class WetScene(private val latency: WetLatency) {
   private val clip = Rect()
   private var pendingReceived = 0L
   private var pendingEvent = 0L
+  /** Compositing atomico `SRC`: compone l'area sporca fuori schermo (già trasparente) e la copia sul front buffer in un solo passaggio. */
+  private val srcLayerPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
 
   /** Per le prove: le geometrie costruite dal disegnatore dello strato. */
   internal val geometryBuilds: Int get() = ink.geometryBuilds
 
-  /** Il tratto in corso, con la coda: lo scrive il thread principale prima di chiedere il disegno. */
-  @Volatile var latest: WetStroke? = null
-  /** L'ultimo disegno chiesto: se il thread è indietro, quelli prima si saltano. */
-  @Volatile var newest = 0L
+  /** Il tratto in corso, pubblicato atomicamente con seq/epoch/generation dal thread principale. */
+  @Volatile var latest: Latest? = null
+  /** Epoca corrente valida: incrementata sul thread principale a ogni handoff/reset così gettoni vecchi non si mostrano. */
+  @Volatile var activeEpoch: Int = 0
+  /** Ultima epoca il cui handoff HWUI è stato confermato da SurfaceFlinger (monotonica, aggiornabile dal thread Binder). */
+  private val handoffCommittedEpoch = AtomicInteger(-1)
+  /** Ultima epoca effettivamente disegnata sul front buffer; se diversa da [activeEpoch] lo strato resta nascosto. */
+  @Volatile var visibleEpoch: Int = -1
+    private set
   /** Consegna dell'ultimo punto arrivato sullo schermo, e quando il suo buffer è stato consegnato. */
   @Volatile var drawnReceived = 0L
     private set
   @Volatile var drawnAt = 0L
     private set
 
+  /** Vero quando la transazione del front buffer appartiene a un'epoca non più attiva (dopo handoff/clear). */
+  fun shouldHideLayer(): Boolean = visibleEpoch != activeEpoch
+
+  /** Registra in modo monotonico il commit HWUI su SurfaceFlinger (una callback tardiva non fa mai regredire l'epoca). */
+  fun markHandoffCommitted(epoch: Int) {
+    while (true) {
+      val current = handoffCommittedEpoch.get()
+      if (current >= epoch) return
+      if (handoffCommittedEpoch.compareAndSet(current, epoch)) return
+    }
+  }
+
+  /** Vero quando l'handoff dell'epoca corrente è già stato committato da HWUI su SurfaceFlinger. */
+  fun isHandoffCommitted(): Boolean = handoffCommittedEpoch.get() >= activeEpoch
+
   fun draw(canvas: Canvas, token: WetToken) {
-    // Un disegno superato da uno più nuovo non serve: il prossimo copre anche la sua area.
-    if (token.kind == WetToken.DRAW && token.seq != newest && token.epoch == drawnEpoch) return
+    if (token.kind == WetToken.CLEAR_ACK) return
+    // Un gettone di un'epoca già consegnata al foglio non deve mai ridisegnare né rendere visibile lo strato.
+    if (token.epoch != activeEpoch) return
+    val next: WetStroke? = when (token.kind) {
+      WetToken.DRAW -> {
+        val snap = latest ?: return
+        if (token.seq != snap.seq || token.epoch != snap.epoch || token.generation != snap.generation) return
+        snap.stroke
+      }
+      WetToken.FINISH -> token.stroke
+      else -> null
+    }
     if (token.epoch != drawnEpoch) {
       drawnEpoch = token.epoch
       held.clear()
@@ -81,12 +121,6 @@ internal class WetScene(private val latency: WetLatency) {
       canvas.drawColor(0, PorterDuff.Mode.CLEAR)
     }
     val frame = token.frame
-    lastFrame = frame
-    val next = when (token.kind) {
-      WetToken.DRAW -> latest ?: return
-      WetToken.FINISH -> token.stroke
-      else -> null
-    }
     area.setEmpty()
     if (next != null) WetStroke.damage(drawn, next, area)
     else drawn?.let { WetStroke.bounds(it.stroke, 0, area) }
@@ -100,24 +134,7 @@ internal class WetScene(private val latency: WetLatency) {
         // Si ridisegna tutto quello che tocca l'area davvero pulita, in coordinate del foglio.
         cleared.set(box)
         if (frame.matrix.invert(inverse)) inverse.mapRect(cleared) else cleared.set(area)
-        val saved = canvas.save()
-        try {
-          canvas.clipRect(box)
-          canvas.drawColor(0, PorterDuff.Mode.CLEAR)
-          canvas.clipRect(frame.clip)
-          for (stroke in held) if (RectF.intersects(stroke.bounds, cleared)) ink.drawKept(canvas, stroke.stroke, frame.matrix, frame.dark)
-          if (next != null) {
-            when {
-              // Il tratto finito resta sullo strato: la sua geometria si tiene per i disegni che seguono.
-              token.kind == WetToken.FINISH -> ink.drawKept(canvas, next.stroke, frame.matrix, frame.dark)
-              next.stroke.nativeShape() -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark)
-              else -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark, runsTouching(next.stroke, cleared))
-            }
-          }
-          for (tape in frame.masks) ink.cover(canvas, tape, frame.matrix)
-        } finally {
-          canvas.restoreToCount(saved)
-        }
+        drawRegionAtomic(canvas, frame, token.kind, next)
       }
     }
     when (token.kind) {
@@ -132,6 +149,50 @@ internal class WetScene(private val latency: WetLatency) {
       }
       else -> drawn = null
     }
+    if (token.epoch == activeEpoch) {
+      visibleEpoch = token.epoch
+    }
+  }
+
+  private fun drawRegionAtomic(canvas: Canvas, frame: WetFrame, kind: Int, next: WetStroke?) {
+    val clipSaved = canvas.save()
+    try {
+      canvas.clipRect(box)
+      val pixels = box.width().toLong() * box.height().toLong()
+      if (pixels <= MAX_ATOMIC_LAYER_PIXELS) {
+        // Su rettangoli locali `saveLayer(..., SRC)` nasce già trasparente e copia sul front buffer in un unico passaggio
+        // atomico (zero rettangoli vuoti allo scanout e sicuro anche in batch multi-gettone su RecordingCanvas).
+        val layerSaved = canvas.saveLayer(
+          box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), srcLayerPaint,
+        )
+        try {
+          paintRegionContents(canvas, frame, kind, next)
+        } finally {
+          canvas.restoreToCount(layerSaved)
+        }
+      } else {
+        // Su aree molto grandi (es. raddrizzamento forma o DROP su tutta la pagina) evitiamo un FBO offscreen multi-MB
+        // che su TBDR potrebbe superare la soglia di latenza di WetGuard: pulizia e disegno restano in tile GMEM.
+        canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+        paintRegionContents(canvas, frame, kind, next)
+      }
+    } finally {
+      canvas.restoreToCount(clipSaved)
+    }
+  }
+
+  private fun paintRegionContents(canvas: Canvas, frame: WetFrame, kind: Int, next: WetStroke?) {
+    canvas.clipRect(frame.clip)
+    for (stroke in held) if (RectF.intersects(stroke.bounds, cleared)) ink.drawKept(canvas, stroke.stroke, frame.matrix, frame.dark)
+    if (next != null) {
+      when {
+        // Il tratto finito resta sullo strato: la sua geometria si tiene per i disegni che seguono.
+        kind == WetToken.FINISH -> ink.drawKept(canvas, next.stroke, frame.matrix, frame.dark)
+        next.stroke.nativeShape() -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark)
+        else -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark, runsTouching(next.stroke, cleared))
+      }
+    }
+    for (tape in frame.masks) ink.cover(canvas, tape, frame.matrix)
   }
 
   /** Il buffer con gli ultimi disegni è stato consegnato al compositore: qui finisce la misura della latenza. */
@@ -145,27 +206,11 @@ internal class WetScene(private val latency: WetLatency) {
     if (pendingEvent > 0L) latency.drawn(pendingEvent, received, done)
   }
 
-  /**
-   * Tutto quello che lo strato mostra, su un foglio pulito: per lo strato multi-buffer che graphics-core mostra quando
-   * il sistema chiede di ridisegnare la superficie, così i tratti non spariscono prima di passare al foglio.
-   */
-  fun drawAll(canvas: Canvas) {
-    canvas.drawColor(0, PorterDuff.Mode.CLEAR)
-    val frame = lastFrame ?: return
-    val saved = canvas.save()
-    try {
-      canvas.clipRect(frame.clip)
-      for (stroke in held) ink.drawKept(canvas, stroke.stroke, frame.matrix, frame.dark)
-      drawn?.let { ink.drawLive(canvas, it.stroke, frame.matrix, frame.dark) }
-      for (tape in frame.masks) ink.cover(canvas, tape, frame.matrix)
-    } finally {
-      canvas.restoreToCount(saved)
-    }
-  }
-
   private companion object {
     /** I pixel di sfumatura oltre l'ingombro calcolato. */
-    const val EDGE = 2
+    const val EDGE = 4
+    /** Oltre ~256×256 px evitiamo un FBO scratch offscreen per restare sotto il budget di latenza TBDR. */
+    const val MAX_ATOMIC_LAYER_PIXELS = 65_536L
 
     /** I tratti (sequenze di segmenti) che passano nell'area, con la punta più larga: gli altri non la toccano. */
     fun runsTouching(stroke: PenStroke, area: RectF): List<IntRange> {
