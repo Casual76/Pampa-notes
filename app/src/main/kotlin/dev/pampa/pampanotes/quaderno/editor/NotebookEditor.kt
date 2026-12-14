@@ -53,6 +53,7 @@ import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.SearchJump
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
+import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -127,6 +128,12 @@ internal fun NotebookEditor(
   fingerTapUndo: Boolean = true,
   /** U02 / N6b · Modalità mancini (barra a sinistra, ruota e comandi rapidi adattati). */
   leftHanded: Boolean = false,
+  /** NUCLEO §1.7 · Stato e azioni per il pannello affiancato in sola lettura (due note affiancate). */
+  referenceOpen: Boolean = false,
+  referenceVisible: Boolean = false,
+  splitAvailable: Boolean = false,
+  onOpenReference: (() -> Unit)? = null,
+  onCloseReference: (() -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -161,9 +168,12 @@ internal fun NotebookEditor(
   val backdrop = rememberGlassBackdrop()
   val density = LocalDensity.current
   val focus = LocalFocusManager.current
-  val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-  val wide = windowWidth >= 600.dp
-  val gutter = if (wide) minOf(56.dp, windowWidth * .037f) else 0.dp
+  val windowSize = LocalWindowInfo.current.containerSize
+  val windowWidth = with(density) { windowSize.width.toDp() }
+  var editorWidthPx by remember { mutableIntStateOf(0) }
+  val effectiveWidth = if (editorWidthPx > 0) with(density) { editorWidthPx.toDp() } else windowWidth
+  val wide = effectiveWidth >= 600.dp
+  val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
   var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
   val context = LocalContext.current
@@ -200,6 +210,11 @@ internal fun NotebookEditor(
   var selection by remember { mutableStateOf(emptySet<String>()) }
   /** N1 · «Incolla» offerto dove il lazo si è fermato (H4: legato alla pagina di origine per resistere a switch rapidi). */
   var pasteOffer by remember(info.id) { mutableStateOf<Triple<String, SheetPoint, ScreenPoint>?>(null) }
+  // NUCLEO §1.7 · Al ridimensionamento multi-finestra o split-screen elimina overlay ancorati in pixel stantii.
+  LaunchedEffect(windowSize, editorWidthPx) {
+    wheel = null
+    pasteOffer = null
+  }
   LaunchedEffect(page.id) { if (pasteOffer != null && pasteOffer?.first != page.id) pasteOffer = null }
   /** N6b · Offerta breve «Ripristina tratto» dopo raddrizzamento forma (`pageId`, originale, raddrizzato). */
   var shapeRevert by remember(info.id) { mutableStateOf<Triple<String, PenStroke, PenStroke>?>(null) }
@@ -294,6 +309,12 @@ internal fun NotebookEditor(
   var dockHeight by remember { mutableIntStateOf(0) }
   var returnToText by rememberSaveable { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(false) }
+  LaunchedEffect(info.id, canvas) {
+    if (canvas != null) {
+      withFrameNanos { }
+      QuadernoMetrics.completeOpen(info.id)
+    }
+  }
   LifecycleStartEffect(cache) {
     cache.resume()
     foreground = true
@@ -612,7 +633,7 @@ internal fun NotebookEditor(
     focus.clearFocus()
     voices = true
   })
-  val reserveControls = fullScreen && (windowWidth < 1024.dp || page.pdf != null)
+  val reserveControls = fullScreen && (effectiveWidth < 1024.dp || page.pdf != null)
   FluidBackHandler(enabled = !ariaVisible, onBack = back)
   DisposableEffect(cache) { onDispose { cache.dispose() } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -626,7 +647,12 @@ internal fun NotebookEditor(
     }
   }
 
-  Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+  val horizontalInsets = if (referenceVisible) {
+    WindowInsetsSides.Start + WindowInsetsSides.Top
+  } else {
+    WindowInsetsSides.Horizontal + WindowInsetsSides.Top
+  }
+  Column(Modifier.fillMaxSize().onSizeChanged { editorWidthPx = it.width }.background(MaterialTheme.colorScheme.background)
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
@@ -659,8 +685,12 @@ internal fun NotebookEditor(
         true
       } else false
     }
-    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-    .then(if (readingOnly) Modifier.navigationBarsPadding() else Modifier)) {
+    .windowInsetsPadding(WindowInsets.safeDrawing.only(horizontalInsets))
+    .then(
+      if (!readingOnly) Modifier
+      else if (referenceVisible) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+      else Modifier.navigationBarsPadding(),
+    )) {
     if (!fullScreen) NoteHeader(info, namespace, wide, readingOnly, back,
       rename = { onEditorInput(); session.rename(it) },
       review = { details = true },
@@ -1128,6 +1158,18 @@ internal fun NotebookEditor(
           add(NoteCommand(R.string.qsearch_all_notes, FluidIcons.Search) {
             finish()
             onSearchAllNotes(prefillFindQuery)
+          })
+        }
+        if (referenceOpen && onCloseReference != null) {
+          add(NoteCommand(R.string.qlotto6_split_close, FluidIcons.Close) {
+            finish()
+            onCloseReference()
+          })
+        } else if (splitAvailable && onOpenReference != null) {
+          add(NoteCommand(R.string.qlotto6_split_open, FluidIcons.MenuBook) {
+            finish()
+            focus.clearFocus()
+            onOpenReference()
           })
         }
         if (!wide) {

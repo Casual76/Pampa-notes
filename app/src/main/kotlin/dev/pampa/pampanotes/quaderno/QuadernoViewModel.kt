@@ -53,6 +53,7 @@ import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
+import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
@@ -137,6 +138,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var closing by mutableStateOf<NotebookSession?>(null)
     private set
+  /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
+  var referenceDoc by mutableStateOf<NotebookDocument?>(null)
+    private set
+  /** BLOCKER-1 / D54 · Difesa in profondità sul confine di resa: mai esporre una nota affiancata bloccata non sbloccata. */
+  val visibleReferenceDoc: NotebookDocument?
+    get() = referenceDoc?.takeIf { !it.info.locked || it.info.id in unlockedNoteIds }
   /** NUCLEO §5.1 / §5.4 · Documento di tipo o versione futuri aperto in sola lettura sulla rotta `editor:<id>`. */
   var unsupportedOpen by mutableStateOf<UnsupportedDocumentView?>(null)
     private set
@@ -205,6 +212,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** H3 · Registra se l'app è andata in background mentre il dialogo di sistema era aperto. */
   private var backgroundedDuringAuth = false
+  /** NEW-BLOCKER-1 · Contatore monotono incrementato a ogni `onAppBackground()` per bloccare race post-auth/pre-commit. */
+  private var backgroundGeneration = 0L
   /** H1/H2 · Stati Compose osservabili per `FLAG_SECURE` sia durante la sessione sia durante l'animazione di chiusura. */
   var activeLocked by mutableStateOf(false)
     private set
@@ -212,6 +221,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   val secureScreen: Boolean
     get() = activeLocked || closingLocked ||
+      referenceDoc?.info?.locked == true ||
       unsupportedOpen?.info?.locked == true || closingUnsupported?.info?.locked == true
   /** H11 · Traccia se gli appunti interni provengono da una nota bloccata per ripulirli in background. */
   private var lockedClipboardNoteId: String? = null
@@ -464,6 +474,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pendingShare = null
     scanTarget = null
     pendingScanChoice = null
+    referenceDoc = null
     if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
     val group = batch?.pending
     val single = preview?.directory
@@ -668,6 +679,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     unsupportedOpen = null
     unsupportedRelocked = false
     templateFolder = null
+    // HIGH-1 · Rimuove solo il riferimento senza revocare `unlockedNoteIds` della nota che sta diventando `session`.
+    if (referenceDoc?.info?.id == document.info.id) referenceDoc = null
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
@@ -682,13 +695,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       openedFirstLine = AutoTitle.derive(document)
       titleExplicitlyEdited = document.info.title.isNotBlank()
     }
-    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, store::save)
+    val timedSave: (NotebookDocument, Map<String, File>) -> NotebookDocument = { doc, files ->
+      val startedNs = System.nanoTime()
+      val savedDoc = store.save(doc, files)
+      QuadernoMetrics.recordSave(System.nanoTime() - startedNs)
+      savedDoc
+    }
+    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, timedSave)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
     activeLocked = document.info.locked
     // D54 · Se una nota bloccata viene riaperta da recupero/morte processo senza autenticazione in memoria, parte coperta.
     relocked = document.info.locked && document.info.id !in unlockedNoteIds
+    if (relocked) QuadernoMetrics.cancelOpen(document.info.id)
     saved["note"] = document.info.id
     device.open(document.info.id, now())
     pageObserver?.cancel()
@@ -1171,7 +1191,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val info = current.info
     if (!info.locked || !unsupportedRelocked || authenticating) return
     viewModelScope.launch {
-      if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title)) {
+      if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title, targetNoteId = info.id)) {
         unlockedNoteIds = unlockedNoteIds + info.id
         unsupportedRelocked = false
       }
@@ -1192,27 +1212,212 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!inspection.supported) {
       check(session == null)
       if (inspection.info.locked && id !in unlockedNoteIds) {
-        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title)) {
+        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = id)) {
           return@operation
         }
         unlockedNoteIds = unlockedNoteIds + id
       }
       closeSettings()
+      clearReference()
       templateFolder = null
       unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
       unsupportedRelocked = false
       saved["unsupported"] = id
       return@operation
     }
-    val doc = loadVisible(id)
-    if (doc.info.locked && id !in unlockedNoteIds) {
-      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, doc.info.title)) {
+    // MEDIUM-2 / D54 · Autentica prima di caricare il contenuto completo in memoria e misura l'apertura reale da disco.
+    var preUnlocked = false
+    if (inspection.info.locked && id !in unlockedNoteIds) {
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = id)) {
         return@operation
       }
       unlockedNoteIds = unlockedNoteIds + id
+      preUnlocked = true
+    }
+    val bgBeforeLoad = backgroundGeneration
+    QuadernoMetrics.beginOpen(id)
+    val doc = try {
+      loadVisible(id)
+    } catch (error: Throwable) {
+      QuadernoMetrics.cancelOpen(id)
+      if (preUnlocked) unlockedNoteIds = unlockedNoteIds - id
+      throw error
+    }
+    if (doc.info.locked && backgroundGeneration != bgBeforeLoad) {
+      QuadernoMetrics.cancelOpen(id)
+      if (preUnlocked) unlockedNoteIds = unlockedNoteIds - id
+      return@operation
+    }
+    if (doc.info.locked && id !in unlockedNoteIds) {
+      QuadernoMetrics.cancelOpen(id)
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, doc.info.title, targetNoteId = id)) {
+        return@operation
+      }
+      unlockedNoteIds = unlockedNoteIds + id
+      QuadernoMetrics.beginOpen(id)
     }
     pendingSearchJump = jump
-    activate(doc, restorePage = restorePage)
+    try {
+      activate(doc, restorePage = restorePage)
+    } catch (error: Throwable) {
+      QuadernoMetrics.cancelOpen(id)
+      if (preUnlocked) unlockedNoteIds = unlockedNoteIds - id
+      throw error
+    }
+  }
+
+  /** NUCLEO §1.7 · Apre una seconda nota in sola lettura nel pannello affiancato (D54-safe, nessun secondo NotebookSession). */
+  fun openReference(id: String, authenticator: NoteAuthenticator? = null) = operation(R.string.qn_open_failed) {
+    val active = session ?: return@operation
+    if (relocked || id == active.noteId) return@operation
+    val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
+    val folders = context.notebookFolders()
+    folders.requireFolder(inspection.info.folderId)
+    if (folders.inTrash(inspection.info.folderId) || inspection.info.trashedAt != null) throw UnclassifiedFolder()
+    if (!inspection.supported) throw UnsupportedDocument(inspection.info, inspection.containerVersion)
+    var newlyUnlocked = false
+    if (inspection.info.locked && id !in unlockedNoteIds) {
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = id)) {
+        return@operation
+      }
+      unlockedNoteIds = unlockedNoteIds + id
+      newlyUnlocked = true
+    }
+    try {
+      if (relocked || session?.noteId != active.noteId || session?.noteId == id) return@operation
+      // NEW-BLOCKER-1 · Snapshot dopo l'eventuale auth: se l'app va in background durante `loadVisible`, annulla sempre.
+      val bgBeforeLoad = backgroundGeneration
+      val doc = loadVisible(id)
+      if (backgroundGeneration != bgBeforeLoad || relocked || session?.noteId != active.noteId || session?.noteId == id) {
+        return@operation
+      }
+      if (doc.info.locked && id !in unlockedNoteIds) {
+        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, doc.info.title, targetNoteId = id)) {
+          return@operation
+        }
+        unlockedNoteIds = unlockedNoteIds + id
+        newlyUnlocked = true
+      }
+      if (relocked || session?.noteId != active.noteId || session?.noteId == id) return@operation
+      if (doc.info.locked && id !in unlockedNoteIds) return@operation
+      val previous = referenceDoc
+      if (previous != null && previous.info.locked && previous.info.id != active.noteId && previous.info.id != id) {
+        unlockedNoteIds = unlockedNoteIds - previous.info.id
+      }
+      newlyUnlocked = false
+      referenceDoc = doc
+    } finally {
+      if (newlyUnlocked) unlockedNoteIds = unlockedNoteIds - id
+    }
+  }
+
+  /** NUCLEO §1.7 · Chiude il pannello affiancato dalla UI (ignorato mentre un'operazione come Swap è in corso). */
+  fun closeReference() {
+    if (busy) return
+    clearReference()
+  }
+
+  private fun clearReference() {
+    val previous = referenceDoc ?: return
+    referenceDoc = null
+    if (previous.info.locked && previous.info.id != session?.noteId) {
+      unlockedNoteIds = unlockedNoteIds - previous.info.id
+    }
+  }
+
+  /**
+   * NUCLEO §1.7 · Scambia la nota attiva con quella affiancata in sola lettura: salva e chiude l'attiva,
+   * la colloca nel pannello affiancato e apre la nota di riferimento come editor attivo.
+   */
+  fun swapWithReference(authenticator: NoteAuthenticator? = null) = operation(R.string.qn_write_failed) {
+    val active = session ?: return@operation
+    if (relocked) return@operation
+    val ref = referenceDoc ?: return@operation
+    if (active.noteId == ref.info.id) {
+      clearReference()
+      return@operation
+    }
+    val draft = active.state.value.document.draft
+    val mic = NotebookCapture.state.value
+    if (draft != null && mic.partId == draft.partId) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    val inspection = try {
+      withContext(Dispatchers.IO) { store.inspect(ref.info.id) }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      clearReference()
+      refresh()
+      return@operation
+    }
+    var unlockedRef = false
+    if (inspection.info.locked && inspection.info.id !in unlockedNoteIds) {
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = inspection.info.id)) {
+        return@operation
+      }
+      unlockedNoteIds = unlockedNoteIds + inspection.info.id
+      unlockedRef = true
+    }
+    val bgBeforeLoad = backgroundGeneration
+    val freshRef = try {
+      loadVisible(ref.info.id)
+    } catch (cancelled: CancellationException) {
+      if (unlockedRef) unlockedNoteIds = unlockedNoteIds - ref.info.id
+      throw cancelled
+    } catch (_: Exception) {
+      if (unlockedRef) unlockedNoteIds = unlockedNoteIds - ref.info.id
+      clearReference()
+      refresh()
+      return@operation
+    }
+    if (freshRef.info.locked && backgroundGeneration != bgBeforeLoad) {
+      if (unlockedRef) unlockedNoteIds = unlockedNoteIds - ref.info.id
+      return@operation
+    }
+    if (freshRef.info.locked && freshRef.info.id !in unlockedNoteIds) {
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, freshRef.info.title, targetNoteId = freshRef.info.id)) {
+        return@operation
+      }
+      unlockedNoteIds = unlockedNoteIds + freshRef.info.id
+      unlockedRef = true
+    }
+    try {
+      applyAutoTitleIfNeeded(active)
+      player.stop()
+      do {
+        if (!active.flush()) {
+          message = context.getString(R.string.qn_failed)
+          return@operation
+        }
+        val revision = active.state.value.document.revision
+        refresh()
+      } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+      val leftId = active.noteId
+      val path = previousNotes.filter { it != freshRef.info.id }
+      val freshLeft = runCatching { loadVisible(leftId) }.getOrNull()
+      // BLOCKER-1 / NEW-LOW-1 · Rivaluta lo stato D54 della nota uscente DOPO tutti i punti di sospensione:
+      // per una nota bloccata su disco richiede `leftId in unlockedNoteIds` oltre a `!relocked`.
+      val leftWasUnlocked = !relocked && leftId in unlockedNoteIds
+      leaveEditor(active)
+      QuadernoMetrics.beginOpen(freshRef.info.id)
+      try {
+        activate(freshRef, returnTo = path)
+      } catch (error: Throwable) {
+        QuadernoMetrics.cancelOpen(freshRef.info.id)
+        throw error
+      }
+      unlockedRef = false
+      if (freshLeft != null && (!freshLeft.info.locked || leftWasUnlocked)) {
+        if (freshLeft.info.locked) unlockedNoteIds = unlockedNoteIds + freshLeft.info.id
+        referenceDoc = freshLeft
+      } else {
+        clearReference()
+      }
+    } finally {
+      if (unlockedRef) unlockedNoteIds = unlockedNoteIds - freshRef.info.id
+    }
   }
 
   /** D54 · Sblocca la nota bloccata coperta dopo il rientro dallo sfondo o la morte del processo. */
@@ -1221,7 +1426,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val info = active.state.value.document.info
     if (!info.locked || !relocked || authenticating) return
     viewModelScope.launch {
-      if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title)) {
+      if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title, targetNoteId = info.id)) {
         unlockedNoteIds = unlockedNoteIds + info.id
         relocked = false
       }
@@ -1241,7 +1446,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (authenticating) return
     operation(R.string.qn_write_failed) {
       val prompt = if (nextLocked) R.string.qlock_prompt_lock else R.string.qlock_prompt_unlock
-      if (!authenticateLock(authenticator, prompt, currentDoc.info.title)) return@operation
+      if (!authenticateLock(authenticator, prompt, currentDoc.info.title, targetNoteId = currentDoc.info.id)) return@operation
       if (!active.lock(nextLocked)) {
         message = context.getString(R.string.qn_failed)
         return@operation
@@ -1291,11 +1496,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (session?.noteId == noteId && activeLocked) lockedClipboardNoteId = noteId
   }
 
-  /** D54 / H3 / H7 / H11 · Revoca sblocchi, chiude modali sensibili, pulisce appunti bloccati e copre la nota aperta. */
+  /** D54 / H3 / H7 / H11 / BLOCKER-1 · Revoca sblocchi, chiude modali sensibili, pulisce appunti bloccati e copre la nota aperta. */
   fun onAppBackground() {
+    backgroundGeneration++
+    QuadernoMetrics.cancelOpen()
     if (authenticating) {
       backgroundedDuringAuth = true
       unlockedNoteIds = emptySet()
+      if (referenceDoc?.info?.locked == true) {
+        referenceDoc = null
+      }
       return
     }
     enforceRelock()
@@ -1309,11 +1519,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun enforceRelock() {
-    unlockedNoteIds = emptySet()
-    if (unsupportedOpen?.info?.locked == true) {
-      unsupportedRelocked = true
-    }
+  private fun relockActiveNoteOnly() {
     if (activeLocked) {
       relocked = true
       // H7 / H1 / H2 · Chiude modali/anteprime sensibili e rimuove eventuali cache in chiaro sopra la nota bloccata.
@@ -1339,10 +1545,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  private fun enforceRelock() {
+    unlockedNoteIds = emptySet()
+    if (referenceDoc?.info?.locked == true) {
+      referenceDoc = null
+    }
+    if (unsupportedOpen?.info?.locked == true) {
+      unsupportedRelocked = true
+    }
+    relockActiveNoteOnly()
+  }
+
   private suspend fun authenticateLock(
     authenticator: NoteAuthenticator?,
     titleRes: Int,
     noteTitle: String,
+    targetNoteId: String? = null,
   ): Boolean {
     if (authenticator == null) {
       message = context.getString(R.string.qlock_action_blocked)
@@ -1371,8 +1589,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       authenticating = false
       val wasBackgrounded = backgroundedDuringAuth
       backgroundedDuringAuth = false
-      if (wasBackgrounded && !succeeded) {
-        enforceRelock()
+      if (wasBackgrounded) {
+        if (!succeeded) {
+          enforceRelock()
+        } else {
+          // BLOCKER-1 · L'autenticazione è valida solo per `targetNoteId`: riblocca ogni altra nota protetta rimasta aperta.
+          if (referenceDoc?.info?.locked == true && referenceDoc?.info?.id != targetNoteId) {
+            referenceDoc = null
+          }
+          if (unsupportedOpen?.info?.locked == true && unsupportedOpen?.info?.id != targetNoteId) {
+            unsupportedRelocked = true
+          }
+          if (activeLocked && session?.noteId != targetNoteId) {
+            relockActiveNoteOnly()
+          }
+        }
       }
     }
   }
@@ -1411,6 +1642,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           it.trashedAt == null && it.folderId == folderId
       },
     ).take(MAX_RECENT)
+  }
+
+  /** NUCLEO §1.7 · Note recenti candidabili al pannello affiancato (esclude attiva e già affiancata). */
+  suspend fun referenceRecentNotes(): List<NoteInfo> {
+    val refId = referenceDoc?.info?.id
+    return recentNotes().filter { it.id != refId }
+  }
+
+  /** NUCLEO §1.7 · Note nella stessa cartella candidabili al pannello affiancato (esclude attiva e già affiancata). */
+  suspend fun referenceFolderNotes(): List<NoteInfo> {
+    val refId = referenceDoc?.info?.id
+    return folderNotes().filter { it.id != refId }
   }
 
   /** N4b · Azzera ordine delle recenti e posizioni di lettura su questo dispositivo (Impostazioni → Biblioteca). */
@@ -1817,6 +2060,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val revision = active.state.value.document.revision
       refresh()
     } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+    clearReference()
     leaveEditor(active)
     return true
   }
@@ -1862,7 +2106,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (next != null) {
       val previewDoc = runCatching { loadVisible(next) }.getOrNull()
       if (previewDoc != null && previewDoc.info.locked && next !in unlockedNoteIds) {
-        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, previewDoc.info.title)) {
+        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, previewDoc.info.title, targetNoteId = next)) {
           return@operation
         }
         unlockedNoteIds = unlockedNoteIds + next
@@ -1885,17 +2129,28 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       val (target, returnTo) = if (next != null) {
         next to path.filter { it != left && it != next } + left
-      } else (path.lastOrNull() ?: return@operation) to path.dropLast(1)
+      } else {
+        val prev = path.lastOrNull()
+        if (prev == null) {
+          clearReference()
+          return@operation
+        }
+        prev to path.dropLast(1)
+      }
       // Una nota che nel frattempo è andata nel cestino lascia in biblioteca, senza un errore e senza percorso.
       try {
+        QuadernoMetrics.beginOpen(target)
         val document = loadVisible(target)
         check(accept(document))
         // Se la destinazione è diventata bloccata nel frattempo e non è stata sbloccata, partirà coperta da `activate`.
         activate(document, returnTo = returnTo)
         unlockedNext = false
       } catch (cancelled: CancellationException) {
+        QuadernoMetrics.cancelOpen(target)
         throw cancelled
       } catch (_: Exception) {
+        QuadernoMetrics.cancelOpen(target)
+        clearReference()
         previousNotes = emptyList()
         refresh()
       }
@@ -1918,6 +2173,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return@operation
     }
     player.stop()
+    clearReference()
     leaveEditor(active)
     if (copy.missingMedia.isNotEmpty()) message = context.getString(R.string.qn_copy_missing)
   }

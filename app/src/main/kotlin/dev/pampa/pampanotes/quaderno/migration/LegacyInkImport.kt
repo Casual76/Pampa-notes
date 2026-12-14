@@ -12,6 +12,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -77,6 +78,8 @@ internal class LegacyInkImport(context: Context, private val media: NotebookMedi
     val root = source.directory.canonicalFile
     require(!scratch.canonicalFile.toPath().startsWith(root.toPath()))
     val owned = Files.createTempDirectory(scratch.toPath(), "surface-").toFile()
+    val ownedKey = owned.canonicalFile
+    activeSurfaces.add(ownedKey)
     var inFlight: Throwable? = null
     try {
       val files = LegacySurfaceFiles(root, owned, ::checkpoint)
@@ -115,8 +118,12 @@ internal class LegacyInkImport(context: Context, private val media: NotebookMedi
       // Never replace the cancellation, revocation or failure that ended the visit, and never fail a visit that
       // already succeeded: the caller may have published its result, and a retry would import it twice. The
       // leftover keeps its "surface-" name in [scratch] for the caller to sweep.
-      if (!owned.deleteRecursively()) {
-        inFlight?.addSuppressed(IllegalStateException("Cannot release the annotation snapshot"))
+      try {
+        if (!owned.deleteRecursively()) {
+          inFlight?.addSuppressed(IllegalStateException("Cannot release the annotation snapshot"))
+        }
+      } finally {
+        activeSurfaces.remove(ownedKey)
       }
     }
   }
@@ -225,9 +232,41 @@ internal class LegacyInkImport(context: Context, private val media: NotebookMedi
     return LegacyInkReview(preserve(display), candidate?.let(::preserve), state, files, checkpoint)
   }
 
-  private companion object {
+  internal companion object {
+    private val activeSurfaces = ConcurrentHashMap.newKeySet<File>()
+
+    /**
+     * T09 / STATO · Rimuove all'avvio eventuali cartelle temporanee `surface-*` abbandonate da una pulizia
+     * fallita in [scratch], senza mai seguire collegamenti simbolici né toccare superfici attive o altre voci.
+     */
+    fun cleanAbandonedSurfaces(scratch: File) {
+      if (!scratch.isDirectory || Files.isSymbolicLink(scratch.toPath())) return
+      for (entry in scratch.listFiles().orEmpty()) {
+        val path = entry.toPath()
+        if (entry.name.startsWith("surface-") && !Files.isSymbolicLink(path) && entry.isDirectory) {
+          val canonical = runCatching { entry.canonicalFile }.getOrNull() ?: continue
+          if (canonical in activeSurfaces) continue
+          deleteTreeNoFollow(entry, maxDepth = 8)
+        }
+      }
+    }
+
+    private fun deleteTreeNoFollow(target: File, maxDepth: Int) {
+      val path = target.toPath()
+      if (Files.isSymbolicLink(path)) {
+        target.delete()
+        return
+      }
+      if (target.isDirectory && maxDepth > 0) {
+        for (child in target.listFiles().orEmpty()) {
+          deleteTreeNoFollow(child, maxDepth - 1)
+        }
+      }
+      target.delete()
+    }
+
     /** A base PDF only for a PDF rendering, a photo only for a photo, and filed as what it declares to be. */
-    fun SourceEntity.isBaseFor(rendering: String): Boolean {
+    private fun SourceEntity.isBaseFor(rendering: String): Boolean {
       val type = mime.lowercase()
       return when (kind) {
         SourceKind.PDF -> rendering == LEGACY_PDF && type == LEGACY_PDF

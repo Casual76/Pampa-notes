@@ -18,6 +18,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Folder
 import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
 import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
+import dev.antigravity.fluidengine.ui.fluid.icons.Speed
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -26,6 +27,7 @@ import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoDiagnosticsSheet
 import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -84,6 +86,7 @@ internal fun QuadernoSettingsPage(
   }
   var picker by rememberSaveable { mutableStateOf<SettingsPicker?>(null) }
   var confirmClear by rememberSaveable { mutableStateOf(false) }
+  var showDiagnostics by rememberSaveable { mutableStateOf(false) }
 
   fun updateTools(edit: (NotebookTools) -> NotebookTools) {
     val updated = edit(tools)
@@ -283,6 +286,14 @@ internal fun QuadernoSettingsPage(
             item("about-title") { FluidSectionHeader(about) }
             item("about") {
               FluidListGroup {
+                FluidListRow(
+                  title = stringResource(R.string.qlotto6_diagnostics_title),
+                  subtitle = stringResource(R.string.qlotto6_diagnostics_subtitle),
+                  leading = { Icon(FluidIcons.Speed, contentDescription = null) },
+                  onClick = { showDiagnostics = true },
+                  modifier = Modifier.testTag("qsettings:diagnostics"),
+                )
+                FluidListDivider()
                 FluidListRow(title = version, subtitle = BuildConfig.VERSION_NAME, disclosure = false)
               }
             }
@@ -453,6 +464,11 @@ internal fun QuadernoSettingsPage(
       }
     }
   }
+
+  QuadernoDiagnosticsSheet(
+    visible = showDiagnostics,
+    onDismiss = { showDiagnostics = false },
+  )
 
   if (confirmClear) {
     FluidAlert(

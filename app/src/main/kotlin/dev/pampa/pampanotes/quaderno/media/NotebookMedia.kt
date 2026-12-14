@@ -26,6 +26,7 @@ import dev.pampa.pampanotes.core.quaderno.output.RasterPdf
 import dev.pampa.pampanotes.core.quaderno.storage.ImageProjection
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.migration.LegacyInkImport
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
@@ -56,6 +57,7 @@ class NotebookMedia internal constructor(
         if (file !in openCopies && file.isFile && !Files.isSymbolicLink(file.toPath()) &&
           (file.name == "quaderno-media.tmp" || OWNED_TEMP.matches(file.name))) file.delete()
       }
+      LegacyInkImport.cleanAbandonedSurfaces(app.cacheDir)
     }
   }
 

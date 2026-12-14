@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- N7 · Performance & storage diagnostics (PROVE.md) -->
+  <string name="qlotto6_diagnostics_title">Performance diagnostics</string>
+  <string name="qlotto6_diagnostics_subtitle">Opens, saves, wet ink, frames, and storage (offline)</string>
+  <string name="qlotto6_diagnostics_section_timing">Timings and smoothness (N7)</string>
+  <string name="qlotto6_diagnostics_section_resources">Memory and local storage</string>
+  <string name="qlotto6_diagnostics_open">Note open</string>
+  <string name="qlotto6_diagnostics_open_target">Target p95 ≤ 2,000 ms</string>
+  <string name="qlotto6_diagnostics_save">Durable save</string>
+  <string name="qlotto6_diagnostics_save_target">Target p95 ≤ 500 ms</string>
+  <string name="qlotto6_diagnostics_wet_ink">Instant ink</string>
+  <string name="qlotto6_diagnostics_wet_ink_target">Target p95 ≤ %1$.1f ms (%2$.0f Hz)</string>
+  <string name="qlotto6_diagnostics_frames">Sheet smoothness</string>
+  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% within %2$.1f ms · %3$d frames · worst %4$.1f ms</string>
+  <string name="qlotto6_diagnostics_series_detail">p50 %1$.1f ms · p95 %2$.1f ms · max %3$.1f ms (%4$d)</string>
+  <string name="qlotto6_diagnostics_no_data">No samples in this session</string>
+  <string name="qlotto6_diagnostics_status_ok">OK</string>
+  <string name="qlotto6_diagnostics_status_warn">High</string>
+  <string name="qlotto6_diagnostics_status_nd">N/A</string>
+  <string name="qlotto6_diagnostics_memory">Memory in use</string>
+  <string name="qlotto6_diagnostics_memory_detail">Java %1$.1f / %2$.1f MiB · Native %3$.1f MiB</string>
+  <string name="qlotto6_diagnostics_storage">Quaderno private storage</string>
+  <string name="qlotto6_diagnostics_storage_loading">Measuring storage…</string>
+  <string name="qlotto6_diagnostics_storage_detail">Notes %1$.1f MiB · Index %2$.1f MiB · Cache %3$.1f MiB</string>
+  <string name="qlotto6_diagnostics_copy">Copy anonymous summary</string>
+  <string name="qlotto6_diagnostics_copied">Anonymous summary copied to clipboard</string>
+  <string name="qlotto6_diagnostics_reset">Reset metrics</string>
+  <string name="qlotto6_diagnostics_reset_done">Session metrics cleared</string>
+  <string name="qlotto6_diagnostics_privacy_note">Local numeric metrics only: no note titles or content are ever collected or sent.</string>
+
+  <!-- NUCLEO §1.7 · Side-by-side notes (read-only reference pane) -->
+  <string name="qlotto6_split_open">Open note side-by-side</string>
+  <string name="qlotto6_split_close">Close side-by-side note</string>
+  <string name="qlotto6_split_picker_title">Side-by-side note</string>
+  <string name="qlotto6_split_swap">Switch to this note</string>
+  <string name="qlotto6_split_readonly_badge">Read only</string>
+  <string name="qlotto6_split_pane_desc">Side-by-side read-only note: %1$s</string>
+</resources>

@@ -1,7 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
+import androidx.core.app.MultiWindowModeChangedInfo
+import androidx.core.util.Consumer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,8 +42,26 @@ internal class NoteCommand(val label: Int, val icon: ImageVector, val apply: () 
 @Composable
 internal fun FullScreenBars(enabled: Boolean) {
   if (!enabled) return
-  val window = LocalActivity.current?.window ?: return
-  LifecycleResumeEffect(window) {
+  val activity = LocalActivity.current ?: return
+  val window = activity.window ?: return
+  var inMultiWindow by remember(activity) { mutableStateOf(activity.isInMultiWindowMode) }
+  DisposableEffect(activity) {
+    inMultiWindow = activity.isInMultiWindowMode
+    val component = activity as? ComponentActivity
+    val listener = Consumer<MultiWindowModeChangedInfo> { info ->
+      inMultiWindow = info.isInMultiWindowMode
+    }
+    component?.addOnMultiWindowModeChangedListener(listener)
+    onDispose {
+      component?.removeOnMultiWindowModeChangedListener(listener)
+    }
+  }
+  if (inMultiWindow) return
+  LifecycleResumeEffect(window, activity) {
+    if (activity.isInMultiWindowMode) {
+      inMultiWindow = true
+      return@LifecycleResumeEffect onPauseOrDispose { }
+    }
     val decor = window.decorView
     val insets = ViewCompat.getRootWindowInsets(decor)
     val controls = WindowCompat.getInsetsController(window, decor)

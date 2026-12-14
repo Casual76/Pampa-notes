@@ -19,8 +19,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,10 +55,12 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
+import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
+import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NoteTemplateSheet
@@ -313,9 +319,18 @@ private fun NotebookPages(
   val unsupported = model.unsupportedOpen
   val id = active?.noteId
   val stack = quadernoStack(id ?: unsupported?.info?.id, model.settingsOpen)
+  val density = LocalDensity.current
+  val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+  val splitAllowed = windowWidth >= 720.dp
+  // MEDIUM-1 · Un singolo listener FrameMetrics per tutta la sessione editor attiva (nessun doppio conteggio in transizione).
+  ObserveEditorFrameMetrics(enabled = active != null && !model.relocked)
   var switching by rememberSaveable { mutableStateOf(false) }
-  // M9 / H7 · Se cambia la nota attiva o viene ribloccata allo sfondo, chiude il selettore ⇄.
-  LaunchedEffect(id, model.relocked) { switching = false }
+  var pickingReference by rememberSaveable { mutableStateOf(false) }
+  // M9 / H7 / MEDIUM-4 · Chiude i selettori ⇄ e Affianca al cambio nota, riblocco o restringimento sotto 720 dp.
+  LaunchedEffect(id, model.relocked, splitAllowed) {
+    switching = false
+    pickingReference = false
+  }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
   PageFormatDialog(visible = model.pagedRequest != null, current = null,
     onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
@@ -335,6 +350,18 @@ private fun NotebookPages(
       model.switchTo(picked, authenticator)
     },
     onDismiss = { switching = false },
+  )
+  RecentNotesSheet(
+    visible = pickingReference && id != null && !model.relocked && splitAllowed,
+    load = model::referenceRecentNotes,
+    loadFolder = model::referenceFolderNotes,
+    activeNoteId = id,
+    title = stringResource(R.string.qlotto6_split_picker_title),
+    onPick = { picked ->
+      pickingReference = false
+      model.openReference(picked, authenticator)
+    },
+    onDismiss = { pickingReference = false },
   )
   IncomingShareSheet(
     share = model.incomingShare,
@@ -444,81 +471,111 @@ private fun NotebookPages(
         // H2 · Copre la nota bloccata sia da ribloccata sia durante tutta l'animazione di chiusura (`session !== active`).
         val lockedNow = editorState.document.info.locked && (model.relocked || session !== active)
         val lockedTitle = editorState.document.info.title.ifBlank { stringResource(R.string.note_untitled) }
+        // BLOCKER-1 · Usa `visibleReferenceDoc` (verifica `unlockedNoteIds`) + `referenceVisible` reale per inset/chiusura.
+        val refDoc = model.visibleReferenceDoc?.takeIf {
+          session === active && splitAllowed && !lockedNow && it.info.id != session.noteId
+        }
+        val initialDark = when (model.device.theme) {
+          ThemeChoice.SYSTEM -> null
+          ThemeChoice.LIGHT -> false
+          ThemeChoice.DARK -> true
+        }
         FluidLockedContent(
           unlocked = !lockedNow,
           title = lockedTitle,
           onView = { model.unlockActiveNote(authenticator) },
           modifier = Modifier.fillMaxSize().statusBarsPadding(),
         ) {
-        NotebookEditor(
-          session = session,
-          reading = model.reading,
-          media = model.media,
-          player = model.player,
-          voiceEdits = model.voiceEdits,
-          onRecord = {
-            model.requestRecordingPermission()
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-              allowed = true
-            } else {
-              val requested = if (Build.VERSION.SDK_INT >= 33)
-                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-              else arrayOf(Manifest.permission.RECORD_AUDIO)
-              permission.launch(requested)
+          Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(if (refDoc != null) 0.56f else 1f).fillMaxHeight()) {
+              NotebookEditor(
+                session = session,
+                reading = model.reading,
+                media = model.media,
+                player = model.player,
+                voiceEdits = model.voiceEdits,
+                onRecord = {
+                  model.requestRecordingPermission()
+                  if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    allowed = true
+                  } else {
+                    val requested = if (Build.VERSION.SDK_INT >= 33)
+                      arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+                    else arrayOf(Manifest.permission.RECORD_AUDIO)
+                    permission.launch(requested)
+                  }
+                },
+                onRecover = model::recoverRecording,
+                onKeepLocal = model::keepLocalCopy,
+                onBack = model::close,
+                onEditorInput = model::editorInput,
+                onAddPdf = { scope.launch {
+                  if (model.expectPdf()) {
+                    try {
+                      pdf.launch(arrayOf("application/pdf"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                      model.addPdf(null)
+                      model.message = resources.getString(R.string.qn_import_failed)
+                    }
+                  }
+                } },
+                onPaper = model::paper,
+                onSpacing = model::spacing,
+                onPaperTint = model::paperTint,
+                onPaperTemplate = model::paperTemplate,
+                pageScrollMode = model.device.pageScrollMode,
+                onPageScrollMode = model.device::choosePageScrollMode,
+                fingerTapUndo = model.device.fingerTapUndo,
+                leftHanded = model.device.leftHanded,
+                onImage = { center ->
+                  model.expectImage(center)
+                  image.launch(arrayOf("image/*"))
+                },
+                onIncomingPhoto = model::receivePhoto,
+                onNotice = { model.message = resources.getString(it) },
+                onNoticeText = { model.message = it },
+                onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
+                onPrint = model::preparePrint,
+                onAria = model::ariaFromPage,
+                ariaVisible = ariaVisible,
+                onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
+                onSwitch = { switching = true },
+                initialDark = initialDark,
+                defaultDrawWithFinger = model.device.defaultDrawWithFinger,
+                searchJump = model.pendingSearchJump,
+                onConsumeSearchJump = { model.consumeSearchJump() },
+                onSearchAllNotes = model::searchAllNotesFromEditor,
+                onToggleLock = { model.toggleActiveNoteLock(authenticator) },
+                onCopiedInk = { model.noteCopiedInk(session.noteId) },
+                onScan = model::startScanInEditor,
+                onSharePdf = model::shareActivePdf,
+                onSharePage = model::shareActivePage,
+                onShareSelection = model::shareSelection,
+                onOpenLink = onOpenLink,
+                referenceOpen = model.referenceDoc != null,
+                referenceVisible = refDoc != null,
+                splitAvailable = splitAllowed,
+                onOpenReference = { pickingReference = true },
+                onCloseReference = model::closeReference,
+              )
             }
-          },
-          onRecover = model::recoverRecording,
-          onKeepLocal = model::keepLocalCopy,
-          onBack = model::close,
-          onEditorInput = model::editorInput,
-          onAddPdf = { scope.launch {
-            if (model.expectPdf()) {
-              try {
-                pdf.launch(arrayOf("application/pdf"))
-              } catch (_: android.content.ActivityNotFoundException) {
-                model.addPdf(null)
-                model.message = resources.getString(R.string.qn_import_failed)
+            if (refDoc != null) {
+              VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+              Box(Modifier.weight(0.44f).fillMaxHeight()) {
+                ReferenceNotePane(
+                  document = refDoc,
+                  media = model.media,
+                  initialDark = initialDark,
+                  pageScrollMode = model.device.pageScrollMode,
+                  leftHanded = model.device.leftHanded,
+                  onSwap = { model.swapWithReference(authenticator) },
+                  onClose = model::closeReference,
+                  onNotice = { model.message = resources.getString(it) },
+                  onOpenLink = onOpenLink,
+                )
               }
             }
-          } },
-          onPaper = model::paper,
-          onSpacing = model::spacing,
-          onPaperTint = model::paperTint,
-          onPaperTemplate = model::paperTemplate,
-          pageScrollMode = model.device.pageScrollMode,
-          onPageScrollMode = model.device::choosePageScrollMode,
-          fingerTapUndo = model.device.fingerTapUndo,
-          leftHanded = model.device.leftHanded,
-          onImage = { center ->
-            model.expectImage(center)
-            image.launch(arrayOf("image/*"))
-          },
-          onIncomingPhoto = model::receivePhoto,
-          onNotice = { model.message = resources.getString(it) },
-          onNoticeText = { model.message = it },
-          onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
-          onPrint = model::preparePrint,
-          onAria = model::ariaFromPage,
-          ariaVisible = ariaVisible,
-          onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
-          onSwitch = { switching = true },
-          initialDark = when (model.device.theme) {
-            ThemeChoice.SYSTEM -> null
-            ThemeChoice.LIGHT -> false
-            ThemeChoice.DARK -> true
-          },
-          defaultDrawWithFinger = model.device.defaultDrawWithFinger,
-          searchJump = model.pendingSearchJump,
-          onConsumeSearchJump = { model.consumeSearchJump() },
-          onSearchAllNotes = model::searchAllNotesFromEditor,
-          onToggleLock = { model.toggleActiveNoteLock(authenticator) },
-          onCopiedInk = { model.noteCopiedInk(session.noteId) },
-          onScan = model::startScanInEditor,
-          onSharePdf = model::shareActivePdf,
-          onSharePage = model::shareActivePage,
-          onShareSelection = model::shareSelection,
-          onOpenLink = onOpenLink,
-        )
+          }
         }
       } else if (unsupportedForKey != null) {
         // BLOCKER #1 / D54 · Anche i documenti futuri bloccati restano coperti da FluidLockedContent (riblocco + chiusura).
