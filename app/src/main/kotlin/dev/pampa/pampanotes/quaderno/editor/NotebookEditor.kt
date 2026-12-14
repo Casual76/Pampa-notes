@@ -144,6 +144,7 @@ internal fun NotebookEditor(
   }
   val moment = if (follow && listening) playback.partId?.let { timeline?.at(it, playback.positionMs) } else null
   val accent = MaterialTheme.colorScheme.primary.toArgb()
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   // D43: fuori dal foglio, anche sotto il 100%, un grigio chiaro del tema (scuro in tema scuro).
   val surround = MaterialTheme.colorScheme.surfaceContainerHigh
   // N1: la barra di scorrimento ha il colore dei contorni del tema.
@@ -751,6 +752,8 @@ internal fun NotebookEditor(
                 sheet.lastView = lastView
                 sheet.surround = surround.toArgb()
                 sheet.scroll.color = scrollColor.toArgb()
+                sheet.accentColor = accent
+                sheet.reducedMotion = reducedMotion
                 sheet.noteId = info.id
                 sheet.onPasteInk = { pasteInk(null) }
                 sheet.onCutKept = { kept ->

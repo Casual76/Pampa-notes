@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
@@ -76,8 +77,27 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private val doubleTapSlop = ViewConfiguration.get(sheet.context).scaledDoubleTapSlop.toDouble()
   private val minFlingVelocity = ViewConfiguration.get(sheet.context).scaledMinimumFlingVelocity.toFloat()
   private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val overlayHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val hoverFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val hoverStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val hoverRect = RectF()
+  private val lassoDashRing = arrayOfNulls<DashPathEffect>(LASSO_DASH_FRAMES)
+  private var lassoDashScale = Float.NaN
+  private var lassoDashDensity = Float.NaN
+  private var lassoTickScheduled = false
+  private val lassoTick = Runnable {
+    lassoTickScheduled = false
+    if (trace.isNotEmpty() && current.selected == EditorTool.LASSO && !sheet.reducedMotion && sheet.isAttachedToWindow) {
+      sheet.invalidate()
+    }
+  }
+  private var hoverLassoDash: DashPathEffect? = null
+  private var hoverLassoDensity = Float.NaN
   private val contour = Path()
   private val laserClip = RectF()
   private var pointerLight: LaserPointer? = null
@@ -866,26 +886,88 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     try {
       if (sheet.transform == null) return
       val scale = sheet.pageScale().toFloat()
+      if (!scale.isFinite() || scale <= 0f) return
       canvas.concat(matrix)
-      overlay.color = if (sheet.dark) Color.WHITE else Color.BLACK
-      overlay.style = Paint.Style.STROKE
-      overlay.strokeWidth = resourcesPx(1.5f) / scale
+      val darkInk = sheet.dark && sheet.page.paperFollowsTheme
       if (current.selected == EditorTool.ERASER && trace.isNotEmpty()) {
         overlay.pathEffect = null
+        overlay.style = Paint.Style.STROKE
+        overlay.strokeWidth = resourcesPx(1.5f) / scale
+        overlay.color = if (darkInk) Color.WHITE else Color.BLACK
+        lassoFill.color = if (darkInk) Color.argb(30, 255, 255, 255) else Color.argb(24, 0, 0, 0)
+        canvas.drawCircle(latest.x.toFloat(), latest.y.toFloat(), current.eraserRadius, lassoFill)
         canvas.drawCircle(latest.x.toFloat(), latest.y.toFloat(), current.eraserRadius, overlay)
         return
       }
-      overlay.pathEffect = DashPathEffect(floatArrayOf(resourcesPx(5f) / scale, resourcesPx(4f) / scale), 0f)
+      // D41 / D46 · Lazo curato: velatura morbida nel perimetro + contorno a doppio contrasto con tratteggio scorrevole.
+      val accent = sheet.sheetAccent(darkInk)
+      val haloColor = if (darkInk) Color.argb(175, 16, 18, 24) else Color.argb(190, 255, 255, 255)
       contour.rewind()
-      contour.moveTo(first.x.toFloat(), first.y.toFloat())
-      val vertices = if (current.rectangle) corners() else trace
-      vertices.forEach { contour.lineTo(it.x.toFloat(), it.y.toFloat()) }
+      if (current.rectangle) {
+        val x0 = first.x.toFloat()
+        val y0 = first.y.toFloat()
+        val x1 = latest.x.toFloat()
+        val y1 = latest.y.toFloat()
+        contour.moveTo(x0, y0)
+        contour.lineTo(x1, y0)
+        contour.lineTo(x1, y1)
+        contour.lineTo(x0, y1)
+      } else {
+        contour.moveTo(trace[0].x.toFloat(), trace[0].y.toFloat())
+        for (i in 1 until trace.size) {
+          val pt = trace[i]
+          contour.lineTo(pt.x.toFloat(), pt.y.toFloat())
+        }
+      }
       contour.close()
+      lassoFill.color = (accent and 0x00ffffff) or ((if (darkInk) 42 else 28) shl 24)
+      canvas.drawPath(contour, lassoFill)
+      overlayHalo.color = haloColor
+      overlayHalo.strokeWidth = resourcesPx(3.0f) / scale
+      overlayHalo.pathEffect = null
+      canvas.drawPath(contour, overlayHalo)
+      overlay.style = Paint.Style.STROKE
+      overlay.strokeCap = Paint.Cap.ROUND
+      overlay.strokeJoin = Paint.Join.ROUND
+      overlay.color = accent
+      overlay.strokeWidth = resourcesPx(1.8f) / scale
+      val now = SystemClock.uptimeMillis()
+      val frame = if (sheet.reducedMotion) 0 else ((now / LASSO_STEP_MS) % LASSO_DASH_FRAMES).toInt()
+      overlay.pathEffect = lassoDashEffect(scale, frame)
       canvas.drawPath(contour, overlay)
+      if (!sheet.reducedMotion && sheet.isAttachedToWindow && !lassoTickScheduled) {
+        lassoTickScheduled = true
+        val delayMs = (LASSO_STEP_MS - (now % LASSO_STEP_MS)).coerceAtLeast(1L)
+        sheet.postOnAnimationDelayed(lassoTick, delayMs)
+      }
     } finally { canvas.restoreToCount(saved) }
   }
 
-  /** N6b · Anteprima live in hover S Pen (cerchio gomma in scala o punta colorata con anello di contrasto, zero allocazioni). */
+  private fun lassoDashEffect(scale: Float, frame: Int): DashPathEffect {
+    val density = sheet.resources.displayMetrics.density
+    if (lassoDashScale != scale || lassoDashDensity != density || lassoDashRing[0] == null) {
+      lassoDashScale = scale
+      lassoDashDensity = density
+      val on = (6f * density) / scale
+      val off = (4f * density) / scale
+      val period = on + off
+      val intervals = floatArrayOf(on, off)
+      for (i in 0 until LASSO_DASH_FRAMES) {
+        lassoDashRing[i] = DashPathEffect(intervals, period * (i.toFloat() / LASSO_DASH_FRAMES))
+      }
+    }
+    return lassoDashRing[frame.coerceIn(0, LASSO_DASH_FRAMES - 1)]!!
+  }
+
+  private fun hoverLassoEffect(): DashPathEffect {
+    val density = sheet.resources.displayMetrics.density
+    val cached = hoverLassoDash
+    if (cached != null && hoverLassoDensity == density) return cached
+    hoverLassoDensity = density
+    return DashPathEffect(floatArrayOf(3f * density, 2.2f * density), 0f).also { hoverLassoDash = it }
+  }
+
+  /** N6b / D46 · Anteprima live in hover S Pen differenziata per carattere di punta (zero allocazioni in disegno). */
   private fun drawHover(canvas: Canvas) {
     val hp = hoverPoint ?: return
     val view = sheet.transform ?: return
@@ -909,9 +991,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val targetPage = slot?.let { sheet.pages[it.index] } ?: sheet.page
     val darkInk = sheet.dark && targetPage.paperFollowsTheme
     val scale = sheet.pageScale(slot ?: sheet.activeSlot()).toFloat()
+    if (!scale.isFinite() || scale <= 0f) return
     val x = hp.x.toFloat()
     val y = hp.y.toFloat()
     val ringWidth = resourcesPx(1.4f)
+    hoverStroke.pathEffect = null
     when (effectiveTool) {
       EditorTool.ERASER -> {
         val radius = (tools.eraserRadius * scale).coerceIn(resourcesPx(4f), resourcesPx(96f))
@@ -929,11 +1013,66 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         val tipColor = visibleTextColor(pen.color, darkInk && pen.brush != Brush.TAPE)
         val radius = (pen.width * 0.5f * scale).coerceIn(resourcesPx(2.5f), resourcesPx(28f))
-        hoverFill.color = (tipColor and 0x00ffffff) or (if (effectiveTool == EditorTool.HIGHLIGHTER) 0x70000000 else 0xb8000000.toInt())
-        hoverStroke.color = if (darkInk) Color.argb(200, 255, 255, 255) else Color.argb(180, 0, 0, 0)
+        val contrastRing = if (darkInk) Color.argb(205, 255, 255, 255) else Color.argb(185, 0, 0, 0)
+        hoverStroke.color = contrastRing
         hoverStroke.strokeWidth = ringWidth
-        canvas.drawCircle(x, y, radius, hoverFill)
-        canvas.drawCircle(x, y, radius + ringWidth * 0.5f, hoverStroke)
+        when (pen.brush) {
+          Brush.FOUNTAIN -> {
+            // Angled calligraphic nib silhouette (-45°), matching StrokeFootprint's slanted nib.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xcc000000.toInt()
+            val rx = maxOf(radius * 1.25f, resourcesPx(3.5f))
+            val ry = maxOf(radius * 0.55f, resourcesPx(1.8f))
+            val savedHover = canvas.save()
+            try {
+              canvas.translate(x, y)
+              canvas.rotate(-45f)
+              hoverRect.set(-rx, -ry, rx, ry)
+              canvas.drawOval(hoverRect, hoverFill)
+              canvas.drawOval(hoverRect, hoverStroke)
+            } finally { canvas.restoreToCount(savedHover) }
+          }
+          Brush.PENCIL -> {
+            // Textured graphite feel: soft outer wash + crisp fine graphite core.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0x48000000
+            canvas.drawCircle(x, y, radius * 1.15f, hoverFill)
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xc4000000.toInt()
+            canvas.drawCircle(x, y, maxOf(radius * 0.42f, resourcesPx(1.5f)), hoverFill)
+            canvas.drawCircle(x, y, radius * 1.15f + ringWidth * 0.4f, hoverStroke)
+          }
+          Brush.BRUSH -> {
+            // Expressive calligraphy brush: soft outer bloom + solid center core.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0x3a000000
+            canvas.drawCircle(x, y, radius * 1.35f, hoverFill)
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xd4000000.toInt()
+            canvas.drawCircle(x, y, radius * 0.78f, hoverFill)
+            canvas.drawCircle(x, y, radius * 1.35f, hoverStroke)
+          }
+          Brush.HIGHLIGHTER -> {
+            // Chisel tip silhouette oriented vertically like a highlighter marker.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0x78000000
+            val halfW = maxOf(radius * 0.36f, resourcesPx(2.4f))
+            val halfH = maxOf(radius, resourcesPx(5f))
+            hoverRect.set(x - halfW, y - halfH, x + halfW, y + halfH)
+            val corner = resourcesPx(2f)
+            canvas.drawRoundRect(hoverRect, corner, corner, hoverFill)
+            canvas.drawRoundRect(hoverRect, corner, corner, hoverStroke)
+          }
+          Brush.TAPE -> {
+            // Rounded washi-strip preview capsule.
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xc8000000.toInt()
+            val halfW = maxOf(radius * 1.35f, resourcesPx(7f))
+            val halfH = maxOf(radius * 0.65f, resourcesPx(3.5f))
+            hoverRect.set(x - halfW, y - halfH, x + halfW, y + halfH)
+            val corner = halfH
+            canvas.drawRoundRect(hoverRect, corner, corner, hoverFill)
+            canvas.drawRoundRect(hoverRect, corner, corner, hoverStroke)
+          }
+          Brush.MONOLINE -> {
+            hoverFill.color = (tipColor and 0x00ffffff) or 0xc8000000.toInt()
+            canvas.drawCircle(x, y, radius, hoverFill)
+            canvas.drawCircle(x, y, radius + ringWidth * 0.5f, hoverStroke)
+          }
+        }
       }
       EditorTool.LASER -> {
         val radius = resourcesPx(6f)
@@ -943,7 +1082,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         canvas.drawCircle(x, y, radius, hoverFill)
         canvas.drawCircle(x, y, radius, hoverStroke)
       }
-      EditorTool.LASSO, EditorTool.TEXT -> {
+      EditorTool.LASSO -> {
+        val accent = sheet.sheetAccent(darkInk)
+        val radius = resourcesPx(6.5f)
+        hoverFill.color = (accent and 0x00ffffff) or 0x26000000
+        hoverStroke.color = accent
+        hoverStroke.strokeWidth = ringWidth
+        hoverStroke.pathEffect = hoverLassoEffect()
+        canvas.drawCircle(x, y, radius, hoverFill)
+        canvas.drawCircle(x, y, radius, hoverStroke)
+        hoverStroke.pathEffect = null
+      }
+      EditorTool.TEXT -> {
         val radius = resourcesPx(5f)
         hoverStroke.color = if (darkInk) Color.argb(180, 255, 255, 255) else Color.argb(170, 0, 0, 0)
         hoverStroke.strokeWidth = ringWidth
@@ -973,6 +1123,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)
     sheet.removeCallbacks(align)
+    sheet.removeCallbacks(lassoTick)
+    lassoTickScheduled = false
     if (manipulating) sheet.selection.cancel()
     manipulating = false
     pendingGrip = null
@@ -1043,6 +1195,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val PALM_DP = 160f
     /** M3 · Un tocco fermo della penna su una maniglia (col suo tremolio) sta sotto questa soglia. */
     const val STYLUS_SLOP_DP = 4f
+    const val LASSO_DASH_FRAMES = 8
+    const val LASSO_STEP_MS = 45L
     val TAP_TOOLS = setOf(EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.ERASER, EditorTool.LASSO)
   }
 }

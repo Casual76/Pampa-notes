@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.tools
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush as Fill
@@ -55,7 +55,14 @@ internal fun PenTipStrip(
   val art = remember(scheme) { TipArt(scheme) }
   val width = stringResource(R.string.qtools_size_value, stringResource(R.string.qtools_width), sizeText(pen.width))
   val details = stringResource(R.string.qtools_size_value, fluidColorName(ink, fluidLanguage()), width)
-  Column(modifier.fillMaxWidth().clip(ContinuousCornerShape(FluidRadius.Card)).background(scheme.surfaceContainerLowest)) {
+  val trayShape = ContinuousCornerShape(FluidRadius.Card)
+  val trayBorderShape = trayShape.fluidClipShape
+  Column(
+    modifier.fillMaxWidth()
+      .background(scheme.surfaceContainerLowest, trayBorderShape)
+      .border(0.75.dp, scheme.outlineVariant.copy(alpha = .45f), trayBorderShape)
+      .fluidClip(trayShape),
+  ) {
     InkFlourish(pen, ink)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
       val minimum = FluidMetrics.TouchTarget * penStyles.size
@@ -154,7 +161,7 @@ private fun Tip(brush: Brush, chosen: Boolean, color: Color, art: TipArt, modifi
       translate(center.x, 0f)
       scale(this@Canvas.density, this@Canvas.density, Offset.Zero)
     }) {
-      with(art) { drawTip(brush, color) }
+      with(art) { drawTip(brush, chosen, color) }
     }
   }
 }
@@ -183,12 +190,12 @@ private class TipArt(scheme: ColorScheme) {
     startX = -12f, endX = 12f,
   )
 
-  fun DrawScope.drawTip(brush: Brush, color: Color) {
+  fun DrawScope.drawTip(brush: Brush, chosen: Boolean, color: Color) {
     when (brush) {
       Brush.FOUNTAIN -> fountain(color)
       Brush.MONOLINE -> fineliner(color)
       Brush.PENCIL -> pencil(color)
-      Brush.BRUSH -> paintbrush(color)
+      Brush.BRUSH -> paintbrush(color, chosen)
       Brush.HIGHLIGHTER, Brush.TAPE -> Unit
     }
   }
@@ -232,6 +239,7 @@ private class TipArt(scheme: ColorScheme) {
     drawPath(nib, brass)
     drawPath(nib, edge, style = rim)
     drawPath(engraving, gold.light, style = rim)
+    drawLine(light.copy(alpha = .42f), Offset(-1.2f, 8f), Offset(-1.2f, 20f), .9f, StrokeCap.Round)
     drawLine(graphite, Offset(0f, 4f), Offset(0f, 22f), 1.4f, StrokeCap.Round)
     drawCircle(graphite, 2.4f, Offset(0f, 22f))
     handle(grip, color)
@@ -333,10 +341,11 @@ private class TipArt(scheme: ColorScheme) {
     close()
   }
 
-  private fun DrawScope.paintbrush(color: Color) {
-    drawPath(bristles, lerp(graphite, amber.light, .28f))
+  private fun DrawScope.paintbrush(color: Color, chosen: Boolean) {
+    // D46 · Le setole del pennello trattengono un velo lucido del colore scelto, distinguendone il carattere vivo.
+    drawPath(bristles, lerp(graphite, color, if (chosen) .46f else .14f))
     drawPath(bristles, edge, style = rim)
-    drawPath(glint, amber.dark.copy(alpha = .73f), style = rim)
+    drawPath(glint, lerp(amber.dark, light, .22f).copy(alpha = .72f), style = rim)
     handle(stem, color)
     drawPath(ferrule, metal)
     drawPath(ferrule, edge, style = rim)

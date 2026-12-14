@@ -1,0 +1,26 @@
+<resources>
+  <!-- D61 · Categorie motivi del nastro di ripasso -->
+  <string name="qtools_tape_group_classics">Classici</string>
+  <string name="qtools_tape_group_nature">Natura e simboli</string>
+  <string name="qtools_tape_group_textiles">Tessuti</string>
+  <string name="qtools_tape_group_stationery">Cancelleria</string>
+
+  <!-- D61 · Motivi del nastro disegnati da noi -->
+  <string name="qtools_tape_flowers">Fiori</string>
+  <string name="qtools_tape_leaves">Foglie</string>
+  <string name="qtools_tape_hearts">Cuori</string>
+  <string name="qtools_tape_stars_moons">Stelle e lune</string>
+  <string name="qtools_tape_tartan">Tartan</string>
+  <string name="qtools_tape_gingham">Vichy</string>
+  <string name="qtools_tape_houndstooth">Pied-de-poule</string>
+  <string name="qtools_tape_linen">Lino</string>
+  <string name="qtools_tape_ruled_paper">Righe</string>
+  <string name="qtools_tape_millimeter">Millimetrata</string>
+  <string name="qtools_tape_stamps">Francobolli</string>
+
+  <!-- D46 / NUCLEO 1.5 · Copertine illustrate della biblioteca -->
+  <string name="qlibrary_botanical">Botanica</string>
+  <string name="qlibrary_geometric">Geometrica</string>
+  <string name="qlibrary_paper_craft">Cartoleria</string>
+  <string name="qlibrary_aurora">Aurora</string>
+</resources>

@@ -137,7 +137,8 @@ internal fun WorkspaceMenu(
 ) {
   val source = remember(menu, namespace) { menu?.let { FluidTransitionSource(it, namespace) } }
   val title = stringResource(if (menu == WorkspacePanel.Insert) R.string.qn_insert else R.string.qn_options)
-  NotebookToolPanel(menu != null, source, title, close) {
+  val icon = if (menu == WorkspacePanel.Insert) FluidIcons.Add else FluidIcons.MoreVert
+  NotebookToolPanel(menu != null, source, title, close, icon = icon) {
     for (group in actions()) if (group.isNotEmpty()) FluidListGroup {
       group.forEachIndexed { index, command ->
         if (index != 0) FluidListDivider()

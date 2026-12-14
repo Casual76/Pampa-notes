@@ -11,7 +11,7 @@ fun newId(): String = UUID.randomUUID().toString()
 
 enum class Paper { PLAIN, RULED, GRID, DOTS }
 enum class Brush { FOUNTAIN, MONOLINE, PENCIL, HIGHLIGHTER, BRUSH, TAPE }
-enum class Cover { COAST, HILLS, NIGHT, SUNRISE }
+enum class Cover { COAST, HILLS, NIGHT, SUNRISE, BOTANICAL, GEOMETRIC, PAPER_CRAFT, AURORA }
 
 @Serializable
 data class NoteInfo(
@@ -248,7 +248,13 @@ data class PenStroke(
 )
 
 /** Il motivo stampato sul nastro di ripasso. [PLAIN] e' la tinta piena dei nastri di prima. */
-enum class TapePattern { PLAIN, DOTS, CROSSES, STRIPES, CHECKS, WAVES, GRID, ZIGZAG, CONFETTI }
+enum class TapePattern {
+  PLAIN,
+  DOTS, CROSSES, STRIPES, CHECKS, WAVES, GRID, ZIGZAG, CONFETTI,
+  FLOWERS, LEAVES, HEARTS, STARS_MOONS,
+  TARTAN, GINGHAM, HOUNDSTOOTH, LINEN,
+  RULED_PAPER, MILLIMETER, STAMPS,
+}
 
 /** Gli attributi del nastro oltre a colore e spessore. Il valore di serie non aggiunge niente al documento. */
 data class TapeStyle(val pattern: TapePattern = TapePattern.PLAIN) {

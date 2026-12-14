@@ -138,8 +138,18 @@ internal fun NotebookToolDock(
   }
 
   val guide = origin == Options.Guide
-  NotebookToolPanel(origin != null, source,
-    stringResource(if (guide) R.string.qtools_guide else tools.selected.label), { origin = null }) {
+  val panelIcon = when {
+    guide -> InkSymbols.guide
+    tools.selected == EditorTool.PEN && tools.pen.brush == Brush.FOUNTAIN -> InkSymbols.fountain
+    else -> tools.selected.icon
+  }
+  NotebookToolPanel(
+    visible = origin != null,
+    source = source,
+    title = stringResource(if (guide) R.string.qtools_guide else tools.selected.label),
+    close = { origin = null },
+    icon = panelIcon,
+  ) {
     if (guide) WritingOptions(tools, onTools, dark)
     else {
       when (tools.selected) {
