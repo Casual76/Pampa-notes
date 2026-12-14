@@ -1,0 +1,42 @@
+<resources>
+  <!-- N6b · A5 and Square page formats -->
+  <string name="qpage_a5_portrait">A5 portrait</string>
+  <string name="qpage_a5_landscape">A5 landscape</string>
+  <string name="qpage_square">Square</string>
+
+  <!-- N6b · Paper background tint -->
+  <string name="qn6b_paper_tint">Paper color</string>
+  <string name="qn6b_tint_white">White</string>
+  <string name="qn6b_tint_cream">Cream</string>
+  <string name="qn6b_tint_sage">Sage</string>
+  <string name="qn6b_tint_sky">Sky</string>
+  <string name="qn6b_tint_sand">Sand</string>
+  <string name="qn6b_tint_gray">Light gray</string>
+
+  <!-- N6b · Revert straightened shape to original stroke -->
+  <string name="qn6b_revert_shape">Revert stroke</string>
+
+  <!-- N6b · Lasso selection thickness and brush -->
+  <string name="qn6b_selection_thickness">Stroke thickness</string>
+  <string name="qn6b_selection_brush">Pen style</string>
+
+  <!-- N6b · Document outline (H1/H2/H3) -->
+  <string name="qn6b_outline">Outline</string>
+  <string name="qn6b_outline_empty">No headings found. Use Title, Subtitle, or bold heading lines to build the outline.</string>
+  <string name="qn6b_outline_page">p. %1$d</string>
+
+  <!-- D49 · Continuous vertical vs horizontal book paging -->
+  <string name="qn6b_page_scroll">Page scrolling</string>
+  <string name="qn6b_scroll_continuous">Continuous vertical</string>
+  <string name="qn6b_scroll_horizontal">Horizontal book</string>
+  <string name="qn6b_scroll_mode_horizontal_action">Horizontal paging</string>
+  <string name="qn6b_scroll_mode_continuous_action">Continuous scroll</string>
+
+  <!-- N6b · Multi-finger quick gestures -->
+  <string name="qn6b_finger_tap_undo">Finger tap undo &amp; redo</string>
+  <string name="qn6b_finger_tap_undo_detail">2-finger tap to undo, 3-finger tap to redo</string>
+
+  <!-- U02 · Left-handed mode -->
+  <string name="qn6b_left_handed">Left-handed mode</string>
+  <string name="qn6b_left_handed_detail">Move scrollbar, tool wheel, and quick controls for left-hand use</string>
+</resources>

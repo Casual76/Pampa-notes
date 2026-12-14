@@ -8,14 +8,40 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object SelectionEdits {
-  fun adjust(page: NotePage, selected: Set<String>, scale: Float, degrees: Float, rgb: Int?): NotePage? {
-    val result = transform(page, selected, scale, degrees) ?: return null
-    val placed = if (result === page) page else result.fit(selected) ?: return null
-    if (rgb == null) return placed
-    return placed.copy(strokes = placed.strokes.map { stroke ->
-      if (stroke.id !in selected) stroke
-      else stroke.copy(color = (stroke.color and 0xff000000.toInt()) or (rgb and 0xffffff))
-    })
+  /**
+   * N1 / N6b · Trasforma (scala/ruota) e opzionalmente ricolora o modifica spessore/pennello dei tratti selezionati in
+   * un unico passo atomico. [strokeWidth] vale per tutti i tratti non-nastro (`width in 0.01..1024`); [brush] cambia
+   * solo i tratti di penna (mai nastri o evidenziatori, né conversioni verso `TAPE`/`HIGHLIGHTER`).
+   */
+  fun adjust(
+    page: NotePage,
+    selected: Set<String>,
+    scale: Float,
+    degrees: Float,
+    rgb: Int?,
+    strokeWidth: Float? = null,
+    brush: Brush? = null,
+  ): NotePage? {
+    if (strokeWidth != null && (!strokeWidth.isFinite() || strokeWidth !in .01f..1024f)) return null
+    if (brush != null && (brush == Brush.TAPE || brush == Brush.HIGHLIGHTER)) return null
+    if (!scale.isFinite() || scale <= 0f || !degrees.isFinite()) return null
+    val selection = page.measure(selected, scale, duplicate = false, strokeWidth = strokeWidth) ?: return null
+    val result = turnAndScale(page, selected, selection, scale, degrees, selection.bounds.centerX, selection.bounds.centerY, strokeWidth) ?: return null
+    val styled = if (rgb == null && strokeWidth == null && brush == null) {
+      result
+    } else {
+      result.copy(strokes = result.strokes.map { stroke ->
+        if (stroke.id !in selected) stroke
+        else {
+          val nextColor = if (rgb == null) stroke.color else (stroke.color and 0xff000000.toInt()) or (rgb and 0xffffff)
+          val nextWidth = if (strokeWidth != null && stroke.brush != Brush.TAPE) strokeWidth else stroke.width
+          val nextBrush = if (brush != null && stroke.brush != Brush.TAPE && stroke.brush != Brush.HIGHLIGHTER) brush else stroke.brush
+          if (nextColor == stroke.color && nextWidth == stroke.width && nextBrush == stroke.brush) stroke
+          else stroke.copy(color = nextColor, width = nextWidth, brush = nextBrush)
+        }
+      })
+    }
+    return if (result === page && strokeWidth == null) styled else styled.fit(selected)
   }
 
   fun duplicateIn(
@@ -190,7 +216,14 @@ object SelectionEdits {
   }
 
   private fun turnAndScale(
-    page: NotePage, selected: Set<String>, selection: Selection, scale: Float, degrees: Float, cx: Double, cy: Double,
+    page: NotePage,
+    selected: Set<String>,
+    selection: Selection,
+    scale: Float,
+    degrees: Float,
+    cx: Double,
+    cy: Double,
+    strokeWidth: Float? = null,
   ): NotePage? {
     val turn = Turn(degrees)
     if (scale == 1f && turn.degrees == 0.0) return page
@@ -226,7 +259,8 @@ object SelectionEdits {
         result.add(nextX.toFloat(), nextY.toFloat(), points.timeMs(i), points.pressure(i),
           points.tilt(i), points.orientation(i))
       }
-      stroke.copy(width = stroke.width * scale, points = result.build())
+      val nextWidth = if (strokeWidth != null && stroke.brush != Brush.TAPE) strokeWidth else stroke.width * scale
+      stroke.copy(width = nextWidth, points = result.build())
     }
     return page.copy(strokes = strokes, images = images,
       text = if (images === page.images) page.text else page.text.pinPhotos(selected))
@@ -256,7 +290,12 @@ object SelectionEdits {
   private class Selection(val strokes: Int, val images: Int, val bounds: Bounds)
 
   // Count originals and any copies before allocating point buffers. The caller owns cross-page budgets.
-  private fun NotePage.measure(selected: Set<String>, scale: Float, duplicate: Boolean): Selection? {
+  private fun NotePage.measure(
+    selected: Set<String>,
+    scale: Float,
+    duplicate: Boolean,
+    strokeWidth: Float? = null,
+  ): Selection? {
     if (selected.isEmpty() || width !in 1f..100_000f || height !in 1f..10_000_000f) return null
     if (strokes.size > NotebookDocument.MAX_STROKES) return null
     val bounds = Bounds()
@@ -266,7 +305,8 @@ object SelectionEdits {
     for (stroke in strokes) {
       samples += stroke.points.size
       if (stroke.id in selected) {
-        if (stroke.width !in .01f..1024f || stroke.width * scale !in .01f..1024f) return null
+        val targetWidth = if (strokeWidth != null && stroke.brush != Brush.TAPE) strokeWidth else stroke.width * scale
+        if (stroke.width !in .01f..1024f || targetWidth !in .01f..1024f) return null
         strokeCount++
         if (duplicate) {
           if (strokes.size + strokeCount > NotebookDocument.MAX_STROKES) return null

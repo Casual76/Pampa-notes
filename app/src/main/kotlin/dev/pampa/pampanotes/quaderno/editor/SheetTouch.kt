@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -35,6 +36,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var drawing: InkPoints.Builder? = null
   private var live: PenStroke? = null
   private var shape: PenStroke? = null
+  /** N6b · Tratto originale prima del raddrizzamento, offerto per «Ripristina tratto». */
+  private var rawBeforeShape: PenStroke? = null
   private var lastSampleTime = 0
   private var gestureId = ""
   private var anchor: AudioAnchor? = null
@@ -69,14 +72,41 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   /** Una forma riconosciuta è stata lasciata (la penna si è mossa ancora): lo strato ridisegna tutto. */
   private var shapeDropped = false
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
+  private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+  private val doubleTapSlop = ViewConfiguration.get(sheet.context).scaledDoubleTapSlop.toDouble()
+  private val minFlingVelocity = ViewConfiguration.get(sheet.context).scaledMinimumFlingVelocity.toFloat()
   private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val hoverFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val hoverStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val contour = Path()
   private val laserClip = RectF()
   private var pointerLight: LaserPointer? = null
+  /** N6b · Anteprima live in hover S Pen (coordinate schermo, zero allocazioni in disegno). */
+  private var hoverPoint: ScreenPoint? = null
+  private var hoverButtonDown = false
+  private var hoverTailEraser = false
+  internal val currentHoverPoint: ScreenPoint? get() = hoverPoint
+  /** N6b · Stato doppio tocco dito per alternare zoom 100% ↔ 175%. */
+  private var lastTapTime = 0L
+  private var lastTapPoint = ScreenPoint(0.0, 0.0)
+  private var stoppedFlingDown = false
+  /** HIGH #4 · Stato bordi e zoom catturati al tocco giù prima che il pan modifichi `transform`. */
+  private var downAtLeftEdge = false
+  private var downAtRightEdge = false
+  private var downZoom = 1.0
+  /** N6b · Stato tocco rapido con 2/3 dita (Annulla/Ripeti), separato da [stopGesture] così funziona anche con drawWithFinger. */
+  private var multiTapActive = false
+  private var multiTapStartTime = 0L
+  private var multiTapMaxCount = 0
+  private var multiTapTracked = 0
+  private val multiTapIds = IntArray(3)
+  private val multiTapDownX = DoubleArray(3)
+  private val multiTapDownY = DoubleArray(3)
   private val align = Runnable {
     val stroke = live() ?: return@Runnable
     val straight = InkEdits.straighten(stroke)
     if (straight !== stroke) {
+      rawBeforeShape = stroke
       shape = straight
       if (wet) sheet.wet.replace(straight)
       sheet.invalidate()
@@ -111,10 +141,26 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val index = event.actionIndex
     if (index >= event.pointerCount || !event.isStylus(index)) return false
     val action = when (event.actionMasked) {
-      MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> StylusButton.Action.HOVER
-      MotionEvent.ACTION_HOVER_EXIT -> StylusButton.Action.HOVER_EXIT
+      MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+        hoverPoint = event.screen(index)
+        hoverButtonDown = event.pressed()
+        hoverTailEraser = event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
+        sheet.invalidate()
+        StylusButton.Action.HOVER
+      }
+      MotionEvent.ACTION_HOVER_EXIT -> {
+        if (hoverPoint != null) {
+          hoverPoint = null
+          hoverButtonDown = false
+          hoverTailEraser = false
+          sheet.invalidate()
+        }
+        StylusButton.Action.HOVER_EXIT
+      }
       MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
         if (event.actionButton != MotionEvent.BUTTON_STYLUS_PRIMARY) return false
+        hoverButtonDown = event.pressed()
+        if (hoverPoint != null) sheet.invalidate()
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) StylusButton.Action.BUTTON_PRESS
         else StylusButton.Action.BUTTON_RELEASE
       }
@@ -123,6 +169,20 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val effect = button.onEvent(event.getPointerId(index), action, event.pressed())
     if (effect == StylusButton.Effect.SHOW_OR_MOVE_WHEEL && !stylus) sheet.showWheel(event.screen(index))
     return true
+  }
+
+  private fun clearMultiTap() {
+    multiTapActive = false
+    multiTapMaxCount = 0
+    multiTapTracked = 0
+  }
+
+  internal fun clearHover() {
+    val had = hoverPoint != null
+    hoverPoint = null
+    hoverButtonDown = false
+    hoverTailEraser = false
+    if (had) sheet.invalidate()
   }
 
   private fun MotionEvent.pressed() = buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
@@ -148,28 +208,101 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     tracker.addMovement(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_CANCEL -> cancel()
-      MotionEvent.ACTION_DOWN -> begin(event, index, stoppedFling)
+      MotionEvent.ACTION_DOWN -> {
+        clearHover()
+        val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
+        if (sheet.fingerTapUndo && !sheet.readingOnly && isFinger) {
+          multiTapActive = true
+          multiTapStartTime = event.eventTime
+          multiTapMaxCount = 1
+          multiTapTracked = 1
+          multiTapIds[0] = event.getPointerId(index)
+          multiTapDownX[0] = event.getX(index).toDouble()
+          multiTapDownY[0] = event.getY(index).toDouble()
+        } else {
+          clearMultiTap()
+        }
+        begin(event, index, stoppedFling)
+      }
       MotionEvent.ACTION_POINTER_DOWN -> {
+        lastTapTime = 0L
+        if (multiTapActive) {
+          val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
+          if (!isFinger || event.pointerCount > 3 || event.eventTime - multiTapStartTime > MULTI_TAP_MS || multiTapTracked >= 3) {
+            clearMultiTap()
+          } else {
+            val slot = multiTapTracked++
+            multiTapIds[slot] = event.getPointerId(index)
+            multiTapDownX[slot] = event.getX(index).toDouble()
+            multiTapDownY[slot] = event.getY(index).toDouble()
+            multiTapMaxCount = maxOf(multiTapMaxCount, event.pointerCount)
+          }
+        }
         if (stylus) return true
         stopGesture()
         if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
       }
       MotionEvent.ACTION_MOVE -> {
-        if (!stylus && event.pointerCount >= 2) pinch(event)
-        else event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { move(event, it) }
+        if (multiTapActive) {
+          if (event.eventTime - multiTapStartTime > MULTI_TAP_MS) {
+            clearMultiTap()
+          } else {
+            val maxDrift = slop * 1.25
+            for (p in 0 until event.pointerCount) {
+              if (event.isStylus(p) || isPalm(event, p)) {
+                clearMultiTap()
+                break
+              }
+              val pid = event.getPointerId(p)
+              val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid }
+              if (slot == null || hypot(event.getX(p) - multiTapDownX[slot], event.getY(p) - multiTapDownY[slot]) > maxDrift) {
+                clearMultiTap()
+                break
+              }
+            }
+          }
+        }
+        if (!stylus && event.pointerCount >= 2) {
+          if (!multiTapActive) pinch(event)
+        } else event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { move(event, it) }
       }
       MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
-        if (event.getPointerId(index) == pointer) {
-          if (event.flags and MotionEvent.FLAG_CANCELED != 0) cancel()
-          else end(event, index)
+        if (multiTapActive) {
+          val pid = event.getPointerId(index)
+          val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid }
+          val stayed = slot != null &&
+            (event.flags and MotionEvent.FLAG_CANCELED) == 0 &&
+            event.eventTime - multiTapStartTime <= MULTI_TAP_MS &&
+            hypot(event.getX(index) - multiTapDownX[slot], event.getY(index) - multiTapDownY[slot]) <= slop * 1.25
+          if (!stayed) clearMultiTap()
         }
-        focus = null
-        if (!stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
-          val next = if (index == 0) 1 else 0
-          if (!event.isStylus(next)) {
-            panning = true
-            pointer = event.getPointerId(next)
-            last = event.screen(next)
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+          val multiCount = if (multiTapActive && multiTapMaxCount in 2..3) multiTapMaxCount else 0
+          clearMultiTap()
+          if (multiCount == 2 || multiCount == 3) {
+            lastTapTime = 0L
+            stopGesture()
+            if (multiCount == 2) sheet.onUndoGesture() else sheet.onRedoGesture()
+            sheet.invalidate()
+            return true
+          }
+        }
+        // HIGH #6 · Finché il tocco multi-dito resta candidato, non passare in pan né invocare end() sul sollevamento intermedio.
+        if (multiTapActive && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+          focus = null
+        } else {
+          if (event.getPointerId(index) == pointer) {
+            if (event.flags and MotionEvent.FLAG_CANCELED != 0) cancel()
+            else end(event, index)
+          }
+          focus = null
+          if (!stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            val next = if (index == 0) 1 else 0
+            if (!event.isStylus(next)) {
+              panning = true
+              pointer = event.getPointerId(next)
+              last = event.screen(next)
+            }
           }
         }
       }
@@ -196,7 +329,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     down = last!!
     travelled = 0.0
     downTime = event.eventTime
+    stoppedFlingDown = stoppedFling
+    downZoom = view.zoom
+    downAtLeftEdge = view.origin.x >= view.viewport.leftPx - 2.0
+    downAtRightEdge = view.origin.x + view.sheetWidth * view.scale <= view.viewport.leftPx + view.viewport.widthPx + 2.0
     current = sheet.tools
+    if (stylus || palm) lastTapTime = 0L
     if (palm) {
       first = sheet.screenToPage(last!!)
       latest = first
@@ -495,6 +633,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * sheet.pageScale() >= 1f) {
         if (shape != null) shapeDropped = true
         shape = null
+        rawBeforeShape = null
         sheet.removeCallbacks(align)
         if (current.shapes && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)) {
           sheet.postDelayed(align, 500L)
@@ -537,6 +676,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (isPalm(event, index)) palm = true
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
     if (!suppressed && sheet.study.finish(event, index)) {
+      lastTapTime = 0L
       stopGesture()
       return
     }
@@ -545,6 +685,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val tapped = tapBox?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     val tappedPage = tapBoxPage
     if (tapped != null) {
+      lastTapTime = 0L
       sheet.writing.cancel()
       stopGesture()
       if (tappedPage >= 0 && tappedPage != sheet.activeIndex) {
@@ -556,6 +697,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     val tappedUrl = tapLink?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     if (tappedUrl != null) {
+      lastTapTime = 0L
       sheet.writing.cancel()
       stopGesture()
       sheet.onOpenLink(tappedUrl)
@@ -564,6 +706,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     val tappedTbl = tapTable?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     if (tappedTbl != null) {
+      lastTapTime = 0L
       sheet.writing.cancel()
       stopGesture()
       sheet.onEditTable(tappedTbl.first, tappedTbl.second)
@@ -572,6 +715,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     val waiting = pendingGrip
     if (waiting != null) {
+      lastTapTime = 0L
       pendingGrip = null
       if (!palm && !suppressed && travelled > gripSlop()) {
         manipulating = true
@@ -585,14 +729,46 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     }
     if (manipulating) {
+      lastTapTime = 0L
       if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)))
       sheet.selection.finish()?.let { sheet.change(it) }
       sheet.selection.refresh(sheet.page)
     } else if (!suppressed && panning && !pinched && travelled > slop) {
-      velocity?.let {
-        it.computeCurrentVelocity(1000)
-        sheet.scroll.fling(it.getXVelocity(pointer), it.getYVelocity(pointer))
+      lastTapTime = 0L
+      val vx: Float
+      val vy: Float
+      val tracker = velocity
+      if (tracker != null) {
+        tracker.computeCurrentVelocity(1000)
+        vx = tracker.getXVelocity(pointer)
+        vy = tracker.getYVelocity(pointer)
+      } else {
+        vx = 0f
+        vy = 0f
       }
+      val dx = event.getX(index) - down.x
+      val dy = event.getY(index) - down.y
+      if (!tryHorizontalFlip(dx, dy, vx, vy) && tracker != null) {
+        sheet.scroll.fling(vx, vy)
+      }
+    } else if (!suppressed && panning && !pinched && !palm && !stylus && !stoppedFlingDown &&
+      event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER &&
+      travelled <= slop && event.eventTime - downTime <= TAP_MS && !sheet.listening.hitsAnchorAt(down)) {
+      // N6b · Doppio tocco col dito alterna fra zoom 100% (adattato alla larghezza) e 175% centrato sul tocco.
+      val dt = downTime - lastTapTime
+      if (lastTapTime > 0L && dt in 0L..doubleTapTimeout &&
+        hypot(down.x - lastTapPoint.x, down.y - lastTapPoint.y) <= doubleTapSlop) {
+        lastTapTime = 0L
+        sheet.transform?.let { view ->
+          val targetZoom = if (abs(view.zoom - 1.0) > 0.08) 1.0 else DOUBLE_TAP_ZOOM
+          sheet.display(view.zoomBy(targetZoom / view.zoom, down), fromScroll = true)
+        }
+      } else {
+        lastTapTime = event.eventTime
+        lastTapPoint = down
+      }
+    } else {
+      lastTapTime = 0L
     }
     if (!suppressed && !panning && !manipulating) {
       latest = sheet.screenToPage(event.screen(index))
@@ -620,18 +796,23 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           sample(event, index)
           // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
           if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
+          val rawOriginal = if (shape != null) rawBeforeShape else null
           live()?.let { stroke ->
             val start = anchor
             val finish = sheet.recordingTime()
             val audio = if (start != null && finish?.partId == start.partId) {
               start.copy(endMs = max(start.startMs, finish.endMs))
             } else null
-            val next = sheet.extendAt(stroke.points.y(stroke.points.size - 1).toDouble())
-            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke.copy(audio = audio))))
+            val committed = stroke.copy(audio = audio)
+            val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
+            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)))
             if (wet) {
               // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato, sparisce.
-              if (sheet.page !== previous) sheet.wet.finish(stroke) else sheet.wet.drop()
+              if (sheet.page !== previous) sheet.wet.finish(committed) else sheet.wet.drop()
               wet = false
+            }
+            if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {
+              sheet.onShapeStraightened(sheet.page.id, rawOriginal.copy(audio = audio), committed)
             }
             if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
           }
@@ -640,6 +821,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     stopGesture()
     sheet.invalidate()
+  }
+
+  private fun tryHorizontalFlip(dx: Double, dy: Double, vx: Float, vy: Float): Boolean {
+    if (!sheet.horizontalPaging || !sheet.paginated || sheet.pages.size <= 1 || stylus || palm) return false
+    if (sheet.transform == null) return false
+    if (abs(dx) <= abs(dy) * 1.5) return false
+    val distOk = abs(dx) >= maxOf(slop * 3.0, sheet.width * 0.16)
+    val velOk = vx * dx > 0 && abs(vx) >= minFlingVelocity * 1.5f && abs(dx) >= slop * 1.5 && abs(vx) > abs(vy) * 1.5f
+    if (!distOk && !velOk) return false
+    // HIGH #4 · Verifica che il foglio fosse già al bordo PRIMA del pan (non dopo che il pan lo ha raggiunto).
+    val atStartEdge = downZoom <= 1.05 || (if (dx < 0) downAtRightEdge else downAtLeftEdge)
+    if (!atStartEdge) return false
+    // LOW #14 · Rispetta la direzione di lettura RTL nello sfoglio a libro.
+    val isRtl = sheet.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+    val delta = if ((dx < 0) != isRtl) 1 else -1
+    val target = sheet.activeIndex + delta
+    if (target !in sheet.pages.indices) return false
+    return sheet.flipPage(delta)
   }
 
   private fun corners() = listOf(first, SheetPoint(latest.x, first.y), latest, SheetPoint(first.x, latest.y))
@@ -659,7 +858,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         light.draw(canvas, matrix)
       } finally { canvas.restoreToCount(save) }
     }
-    if (trace.isEmpty()) return
+    if (trace.isEmpty()) {
+      drawHover(canvas)
+      return
+    }
     val saved = canvas.save()
     try {
       if (sheet.transform == null) return
@@ -681,6 +883,73 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       contour.close()
       canvas.drawPath(contour, overlay)
     } finally { canvas.restoreToCount(saved) }
+  }
+
+  /** N6b · Anteprima live in hover S Pen (cerchio gomma in scala o punta colorata con anello di contrasto, zero allocazioni). */
+  private fun drawHover(canvas: Canvas) {
+    val hp = hoverPoint ?: return
+    val view = sheet.transform ?: return
+    if (pointer != -1 || sheet.readingOnly) return
+    val tools = sheet.tools
+    val effectiveTool = when {
+      tools.selected == EditorTool.LASER -> EditorTool.LASER
+      hoverTailEraser || hoverButtonDown -> EditorTool.ERASER
+      tools.selected == EditorTool.TEXT -> EditorTool.PEN
+      else -> tools.selected
+    }
+    val stripX = (hp.x - view.origin.x) / view.scale
+    val stripY = (hp.y - view.origin.y) / view.scale
+    val slot = if (sheet.strip.continuous) {
+      if (stripX in 0.0..sheet.strip.width) sheet.strip.pageAt(stripY) else null
+    } else {
+      val active = sheet.activeSlot()
+      if (stripX in 0.0..active.pageWidth.toDouble() && stripY in 0.0..active.pageHeight.toDouble()) active else null
+    }
+    if (slot == null && effectiveTool != EditorTool.ERASER && effectiveTool != EditorTool.LASSO) return
+    val targetPage = slot?.let { sheet.pages[it.index] } ?: sheet.page
+    val darkInk = sheet.dark && targetPage.paperFollowsTheme
+    val scale = sheet.pageScale(slot ?: sheet.activeSlot()).toFloat()
+    val x = hp.x.toFloat()
+    val y = hp.y.toFloat()
+    val ringWidth = resourcesPx(1.4f)
+    when (effectiveTool) {
+      EditorTool.ERASER -> {
+        val radius = (tools.eraserRadius * scale).coerceIn(resourcesPx(4f), resourcesPx(96f))
+        hoverFill.color = if (darkInk) Color.argb(32, 255, 255, 255) else Color.argb(26, 0, 0, 0)
+        hoverStroke.color = if (darkInk) Color.argb(200, 255, 255, 255) else Color.argb(190, 0, 0, 0)
+        hoverStroke.strokeWidth = ringWidth
+        canvas.drawCircle(x, y, radius, hoverFill)
+        canvas.drawCircle(x, y, radius, hoverStroke)
+      }
+      EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.TAPE -> {
+        val pen = when (effectiveTool) {
+          EditorTool.HIGHLIGHTER -> tools.marker
+          EditorTool.TAPE -> tools.tape
+          else -> tools.pen
+        }
+        val tipColor = visibleTextColor(pen.color, darkInk && pen.brush != Brush.TAPE)
+        val radius = (pen.width * 0.5f * scale).coerceIn(resourcesPx(2.5f), resourcesPx(28f))
+        hoverFill.color = (tipColor and 0x00ffffff) or (if (effectiveTool == EditorTool.HIGHLIGHTER) 0x70000000 else 0xb8000000.toInt())
+        hoverStroke.color = if (darkInk) Color.argb(200, 255, 255, 255) else Color.argb(180, 0, 0, 0)
+        hoverStroke.strokeWidth = ringWidth
+        canvas.drawCircle(x, y, radius, hoverFill)
+        canvas.drawCircle(x, y, radius + ringWidth * 0.5f, hoverStroke)
+      }
+      EditorTool.LASER -> {
+        val radius = resourcesPx(6f)
+        hoverFill.color = (tools.laserColor and 0x00ffffff) or 0x55000000
+        hoverStroke.color = tools.laserColor or 0xff000000.toInt()
+        hoverStroke.strokeWidth = ringWidth
+        canvas.drawCircle(x, y, radius, hoverFill)
+        canvas.drawCircle(x, y, radius, hoverStroke)
+      }
+      EditorTool.LASSO, EditorTool.TEXT -> {
+        val radius = resourcesPx(5f)
+        hoverStroke.color = if (darkInk) Color.argb(180, 255, 255, 255) else Color.argb(170, 0, 0, 0)
+        hoverStroke.strokeWidth = ringWidth
+        canvas.drawCircle(x, y, radius, hoverStroke)
+      }
+    }
   }
 
   /** M3 · Col dito vale la soglia di sistema; con la punta della penna bastano pochi dp per distinguere un tocco fermo da un trascinamento. */
@@ -723,6 +992,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     drawing = null
     live = null
     shape = null
+    rawBeforeShape = null
     trace.clear()
     pointer = -1
     stylus = false
@@ -730,6 +1000,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     focus = null
     suppressed = false
     panning = false
+    stoppedFlingDown = false
+    downAtLeftEdge = false
+    downAtRightEdge = false
+    downZoom = 1.0
   }
 
   fun cancel() {
@@ -737,6 +1011,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // A cancelled touch or a lost focus (a palm, the notification shade) keeps the laser's trail.
     pointerLight?.takeIf { it.drawing }?.finish()
     stopGesture()
+    clearMultiTap()
+    clearHover()
+    lastTapTime = 0L
     button.cancel()
     sheet.invalidate()
   }
@@ -758,6 +1035,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val MAX_GESTURE_POINTS = 8192
     /** N1 · Un tocco su una casella: fermo entro la soglia del sistema e non più lungo di così. */
     const val TAP_MS = 300L
+    /** N6b · Tempo massimo per un tocco rapido con 2 o 3 dita (Annulla/Ripeti). */
+    const val MULTI_TAP_MS = 320L
+    /** N6b · Zoom alternato dal doppio tocco col dito (100% ↔ 175%). */
+    const val DOUBLE_TAP_ZOOM = 1.75
     /** L1/L2 · Oltre un pollice di impronta non è un dito ma il palmo della mano. */
     const val PALM_DP = 160f
     /** M3 · Un tocco fermo della penna su una maniglia (col suo tremolio) sta sotto questa soglia. */

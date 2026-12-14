@@ -18,8 +18,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +46,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.InkClipboard
+import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.SearchJump
 import dev.pampa.pampanotes.quaderno.conversionMessage
@@ -111,6 +114,15 @@ internal fun NotebookEditor(
   onShareSelection: ((() -> android.graphics.Bitmap?) -> Boolean)? = null,
   /** N6 · Intercettazione opzionale dell'apertura URL (per prove); di serie apre `ACTION_VIEW` sicuro. */
   onOpenLink: ((String) -> Unit)? = null,
+  /** N6b · Tinta dello sfondo carta della pagina aperta. */
+  onPaperTint: (PaperTint) -> Unit = {},
+  /** D49 / N6b · Modalità di scorrimento delle note a pagine (verticale continuo o orizzontale a libro). */
+  pageScrollMode: PageScrollMode = PageScrollMode.CONTINUOUS,
+  onPageScrollMode: (PageScrollMode) -> Unit = {},
+  /** N6b · Abilita tocco con 2 dita = Annulla e 3 dita = Ripeti. */
+  fingerTapUndo: Boolean = true,
+  /** U02 / N6b · Modalità mancini (barra a sinistra, ruota e comandi rapidi adattati). */
+  leftHanded: Boolean = false,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -154,6 +166,12 @@ internal fun NotebookEditor(
   val paster = remember(context) { InkPaster(context.cacheDir) }
   val listeningLead = remember(context) { ListeningLead(context) }
   val settings = remember(context) { ToolPreferences(context) }
+  val initialRecentColors = remember(settings) { settings.recentColors().map { androidx.compose.ui.graphics.Color(it) } }
+  val recentColors = rememberFluidRecentColors(
+    initial = initialRecentColors,
+    capacity = ToolPreferences.MAX_RECENT_COLORS,
+    onChange = { list -> settings.saveRecentColors(list.map { it.toArgb() }) },
+  )
   val initialTools = remember(info.id, defaultDrawWithFinger) { settings.load(defaultDrawWithFinger) }
   var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(initialTools) }
   var lastSavedTools by remember(info.id) { mutableStateOf(initialTools) }
@@ -178,6 +196,18 @@ internal fun NotebookEditor(
   /** N1 · «Incolla» offerto dove il lazo si è fermato (H4: legato alla pagina di origine per resistere a switch rapidi). */
   var pasteOffer by remember(info.id) { mutableStateOf<Triple<String, SheetPoint, ScreenPoint>?>(null) }
   LaunchedEffect(page.id) { if (pasteOffer != null && pasteOffer?.first != page.id) pasteOffer = null }
+  /** N6b · Offerta breve «Ripristina tratto» dopo raddrizzamento forma (`pageId`, originale, raddrizzato). */
+  var shapeRevert by remember(info.id) { mutableStateOf<Triple<String, PenStroke, PenStroke>?>(null) }
+  LaunchedEffect(shapeRevert) {
+    if (shapeRevert != null) {
+      kotlinx.coroutines.delay(4500L)
+      shapeRevert = null
+    }
+  }
+  LaunchedEffect(page.id, page.strokes) {
+    val offer = shapeRevert ?: return@LaunchedEffect
+    if (offer.first != page.id || page.strokes.none { it.id == offer.third.id }) shapeRevert = null
+  }
   val selectionWork = remember(session) { SelectionWork() }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   val namespace = rememberFluidGlassNamespace()
@@ -187,7 +217,9 @@ internal fun NotebookEditor(
   var availableHeight by remember { mutableIntStateOf(0) }
   FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
+  var paperTints by remember { mutableStateOf(false) }
   var spacings by remember { mutableStateOf(false) }
+  var outlineOpen by remember(info.id) { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
@@ -448,7 +480,7 @@ internal fun NotebookEditor(
     if (target.pageId == page.id && target.source == page.text) {
       withFrameNanos { }
       if (current.page.id == target.pageId && current.editor.pageText == target.source) {
-        if (readingOnly) current.readingMark.visit(target, accent)
+        if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent)
         else {
           current.editor.focusForTyping(false)
           // M3 · Se il salto punta al `\n` ancora di una tabella, collassa il cursore così il primo tasto non elimina la tabella.
@@ -487,6 +519,8 @@ internal fun NotebookEditor(
   val back = {
     if (menu != null) menu = null
     else if (wheel != null) wheel = null
+    else if (outlineOpen) outlineOpen = false
+    else if (paperTints) paperTints = false
     else if (find) find = false
     else if (readPdf) readPdf = false
     else if (selectionWork.cancel()) Unit
@@ -522,6 +556,7 @@ internal fun NotebookEditor(
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
+        paperTints || outlineOpen ||
         pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint ||
         createTable || editingTable != null || shareSheet) {
         return@onPreviewKeyEvent false
@@ -640,7 +675,13 @@ internal fun NotebookEditor(
           canvas?.invalidate()
         }.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
     }
-    if (reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.End))
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val physicalLeft = leftHanded != isRtl
+    if (reserveControls) FocusActions(
+      voiceAction,
+      ::toggleFullScreen,
+      Modifier.align(if (physicalLeft) Alignment.Start else Alignment.End),
+    )
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
       Box(Modifier.fillMaxWidth().weight(1f).imePadding().onSizeChanged { availableHeight = it.height }) {
         val content = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
@@ -651,9 +692,12 @@ internal fun NotebookEditor(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
-                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null }
+                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null; shapeRevert = null }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
+                sheet.onUndoGesture = undo
+                sheet.onRedoGesture = redo
+                sheet.onShapeStraightened = { pid, raw, straight -> shapeRevert = Triple(pid, raw, straight) }
                 sheet.onSelection = {
                   selectionWork.cancel()
                   selection = it
@@ -719,11 +763,20 @@ internal fun NotebookEditor(
                 sheet.savedSelectionPageId = page.id
                 sheet.savedSelection = savedSelection
                 sheet.readingOnly = readingOnly
+                sheet.fingerTapUndo = fingerTapUndo
+                sheet.leftHanded = leftHanded
                 // D54 / H11 · Una nota bloccata non mette PNG negli appunti e segna il testo copiato come sensibile.
                 sheet.offersPicture = !info.locked
                 sheet.editor.sensitiveClipboard = info.locked
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
-                sheet.bind(latest.document.pages, latest.index, activeTools, dark, latest.document.paginated)
+                sheet.bind(
+                  latest.document.pages,
+                  latest.index,
+                  activeTools,
+                  dark,
+                  latest.document.paginated,
+                  horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
+                )
                 sheet.missingMedia = latest.document.missingMedia
                 cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), latest.document.missingMedia, sheet,
                   allowPrefetch = latest.save == SaveState.SAVED)
@@ -743,8 +796,39 @@ internal fun NotebookEditor(
             }
           }
         }
-        if (fullScreen && !reserveControls) FocusActions(voiceAction, ::toggleFullScreen, Modifier.align(Alignment.TopEnd))
+        if (fullScreen && !reserveControls) FocusActions(
+          voiceAction,
+          ::toggleFullScreen,
+          Modifier.align(if (physicalLeft) Alignment.TopStart else Alignment.TopEnd),
+        )
         if (note.paginated) PageIndicator(state.index, note.pages.size, Modifier.align(Alignment.TopCenter))
+        shapeRevert?.let { (pid, raw, straight) ->
+          if (!readingOnly && selection.isEmpty()) {
+            val revertBottom = with(density) { dockHeight.toDp() } + FluidMetrics.GroupSpacing
+            RevertShapeCapsule(
+              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = revertBottom),
+              onRevert = {
+                shapeRevert = null
+                onEditorInput()
+                canvas?.settleInk()
+                val current = session.state.value.page
+                if (current.id == pid) {
+                  val idx = current.strokes.indexOfFirst { it.id == straight.id }
+                  val existing = current.strokes.getOrNull(idx)
+                  // MEDIUM #8 · Verifica integrità del tratto e preserva `existing.audio` così non resuscita mai ancore scartate.
+                  if (existing != null &&
+                    existing.points == straight.points &&
+                    existing.brush == straight.brush &&
+                    existing.color == straight.color &&
+                    existing.width == straight.width) {
+                    val replaced = current.strokes.toMutableList().apply { set(idx, raw.copy(audio = existing.audio)) }
+                    session.editFrom(current, current.copy(strokes = replaced))
+                  }
+                }
+              },
+            )
+          }
+        }
         val busy = selectionWork.busy || slowSave && state.save == SaveState.SAVING
         // D40: la barra di avanzamento sta sopra il foglio, e lo strato bagnato sopra a tutto.
         LaunchedEffect(busy) { if (busy) canvas?.settleInk() }
@@ -769,6 +853,7 @@ internal fun NotebookEditor(
             },
             onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
             onCopy = { cut -> canvas?.copySelection(cut) },
+            recents = recentColors,
             onShare = if (!info.locked && onShareSelection != null) ({
               val render = canvas?.captureSelectionBitmap()
               // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
@@ -810,7 +895,9 @@ internal fun NotebookEditor(
                 clearTapes = if (tools.selected == EditorTool.TAPE && !selectionWork.busy &&
                   StudyTape.canClear(page, highlighterOnly = false, tapeOnly = true)) {
                   { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
-                } else null)
+                } else null,
+                recents = recentColors,
+                leftHanded = leftHanded)
               if (typing) FormattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,
                 { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo,
@@ -821,7 +908,8 @@ internal fun NotebookEditor(
         wheel?.let { placement ->
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
             NotebookWheel(placement, tools, ::setTools, dark && page.paperFollowsTheme,
-              state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null })
+              state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null },
+              recents = recentColors)
           }
         }
       }
@@ -888,6 +976,12 @@ internal fun NotebookEditor(
     else listOf(
       buildList {
         add(NoteCommand(R.string.qn_find, FluidIcons.Search, ::openSearch))
+        add(NoteCommand(R.string.qn6b_outline, FluidIcons.FormatListBulleted) {
+          finish()
+          focus.clearFocus()
+          follow = false
+          outlineOpen = true
+        })
         if (onSearchAllNotes != null) {
           add(NoteCommand(R.string.qsearch_all_notes, FluidIcons.Search) {
             finish()
@@ -936,8 +1030,18 @@ internal fun NotebookEditor(
       },
       buildList {
         if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn_paper, FluidIcons.GridView) { papers = true })
+        if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn6b_paper_tint, FluidIcons.Palette) { paperTints = true })
         if (!readingOnly && page.pdf == null && page.paper != Paper.PLAIN) {
           add(NoteCommand(R.string.qpage_spacing, FluidIcons.DragHandle) { spacings = true })
+        }
+        if (note.paginated) {
+          val horizontal = pageScrollMode == PageScrollMode.HORIZONTAL
+          add(NoteCommand(
+            if (horizontal) R.string.qn6b_scroll_mode_continuous_action else R.string.qn6b_scroll_mode_horizontal_action,
+            if (horizontal) FluidIcons.SwapVert else FluidIcons.SwapHoriz,
+          ) {
+            onPageScrollMode(if (horizontal) PageScrollMode.CONTINUOUS else PageScrollMode.HORIZONTAL)
+          })
         }
         add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { dark = !dark })
         if (!readingOnly) add(NoteCommand(
@@ -969,6 +1073,37 @@ internal fun NotebookEditor(
     actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
   )
   PaperSpacingDialog(spacings, onPick = onSpacing, onDismiss = { spacings = false })
+  PaperTintSheet(
+    visible = paperTints && !readingOnly && page.pdf == null,
+    current = page.paperTint,
+    dark = dark && page.paperFollowsTheme,
+    onPick = onPaperTint,
+    onDismiss = { paperTints = false },
+  )
+  OutlineSheet(
+    visible = outlineOpen,
+    note = note,
+    onJump = { item ->
+      outlineOpen = false
+      finish()
+      focus.clearFocus()
+      follow = false
+      val liveDoc = session.state.value.document
+      val targetPage = liveDoc.pages.getOrNull(item.pageIndex)
+      if (targetPage != null && targetPage.id == item.pageId) {
+        session.showPage(item.pageIndex)
+        canvas?.scrollToPage(item.pageIndex)
+        val raw = targetPage.text.value
+        // MEDIUM #11 · Controlla anche i confini surrogati UTF-16 dopo eventuali modifiche concorrenti.
+        if (item.offset in 0 until item.endOffset && item.endOffset <= raw.length &&
+          raw.getOrNull(item.offset)?.isLowSurrogate() != true &&
+          raw.getOrNull(item.endOffset)?.isLowSurrogate() != true) {
+          destination = targetPage.textMatchAt(item.pageIndex, item.offset, item.endOffset)
+        }
+      }
+    },
+    onDismiss = { outlineOpen = false },
+  )
   if (tagsOpen) NotebookTags(info.tags,
     add = { session.addTag(it) }, remove = { session.removeTag(it) }, close = { tagsOpen = false })
   clearInk?.let { (expected, filter) ->
@@ -1134,6 +1269,18 @@ internal fun NotebookEditor(
       }
     },
   )
+}
+
+@Composable
+internal fun RevertShapeCapsule(onRevert: () -> Unit, modifier: Modifier = Modifier) {
+  FluidGlassContainer(modifier = modifier) {
+    FluidButton(
+      text = stringResource(R.string.qn6b_revert_shape),
+      onClick = onRevert,
+      style = FluidButtonStyle.Tinted,
+      leading = { FluidIcon(FluidIcons.Undo, contentDescription = null) },
+    )
+  }
 }
 
 @Composable

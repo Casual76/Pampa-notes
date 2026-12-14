@@ -79,7 +79,12 @@ internal fun TipSlider(tools: NotebookTools, onTools: (NotebookTools) -> Unit) {
 }
 
 @Composable
-internal fun QuickInkColors(tools: NotebookTools, onTools: (NotebookTools) -> Unit, dark: Boolean) {
+internal fun QuickInkColors(
+  tools: NotebookTools,
+  onTools: (NotebookTools) -> Unit,
+  dark: Boolean,
+  recents: FluidRecentColors? = null,
+) {
   val pen = tools.activePen
   val current = pen.displayColor(dark)
   val border = MaterialTheme.colorScheme.outline.copy(alpha = .65f)
@@ -89,7 +94,10 @@ internal fun QuickInkColors(tools: NotebookTools, onTools: (NotebookTools) -> Un
       val next = color.copy(alpha = current.alpha)
       FluidColorDot(
         color = color, selected = next == current, label = fluidColorName(next, fluidLanguage()),
-        onClick = { onTools(tools.withPreset(pen.withDisplayColor(next, dark))) },
+        onClick = {
+          recents?.add(color.copy(alpha = 1f))
+          onTools(tools.withPreset(pen.withDisplayColor(next, dark)))
+        },
         modifier = Modifier.drawWithContent {
           drawContent()
           drawCircle(border, radius = 15.dp.toPx(), style = Stroke(1.dp.toPx()))

@@ -97,6 +97,24 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   var onOpenLink: (String) -> Unit = {}
   /** N6 · Invocato al tocco su una tabella nel testo (`pageId`, `tableId`) per modificarla. */
   var onEditTable: (String, String) -> Unit = { _, _ -> }
+  /** N6b · Gesti rapidi con 2 o 3 dita (Annulla / Ripeti). */
+  var onUndoGesture: () -> Unit = {}
+  var onRedoGesture: () -> Unit = {}
+  /** N6b · Invocato quando un tratto appena posato è stato raddrizzato in forma (`pageId`, originale, raddrizzato). */
+  var onShapeStraightened: (String, PenStroke, PenStroke) -> Unit = { _, _, _ -> }
+  /** N6b · Abilita i tocchi rapidi con 2/3 dita per Annulla/Ripeti. */
+  var fingerTapUndo: Boolean = true
+  /** U02 · Modalità mancini: barra a sinistra e ruota posizionata senza coprire la punta. */
+  var leftHanded: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      scroll.leftSide = value
+    }
+  /** D49 · Sfoglio orizzontale «a libro» su note a pagine (alternativo allo scorrimento verticale continuo). */
+  var horizontalPaging: Boolean = false
+    private set
+  internal val currentHoverPoint: ScreenPoint? get() = touch.currentHoverPoint
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   val writing = WritingLine(this)
   val study = TapeStudy(this)
@@ -343,7 +361,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal fun slotAtScreen(point: ScreenPoint): PageStrip.Slot? {
     val view = transform ?: return null
-    if (!strip.continuous) return strip.slot(0)
+    if (!strip.continuous) return activeSlot()
     val pt = view.toSheet(point)
     // M7 · Al 75% (D43) toccare la fascia grigia a sinistra o destra non colpisce nessuna pagina.
     if (pt.x !in 0.0..strip.width) return null
@@ -352,7 +370,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal fun nearestSlotAtScreen(point: ScreenPoint): PageStrip.Slot {
     val view = transform ?: return activeSlot()
-    if (!strip.continuous) return strip.slot(0)
+    if (!strip.continuous) return activeSlot()
     return strip.nearestPage(view.toSheet(point).y)
   }
 
@@ -363,7 +381,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal fun visiblePageRange(): IntRange {
     val view = transform
-    if (!strip.continuous || view == null) return 0..0
+    if (!strip.continuous || view == null) return activeIndex..activeIndex
     val topY = (view.viewport.topPx - view.origin.y) / view.scale
     val bottomY = (view.viewport.topPx + view.viewport.heightPx - view.origin.y) / view.scale
     return strip.visibleRange(topY, bottomY)
@@ -376,7 +394,13 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   }
 
   internal fun prefetchPages(): List<NotePage> {
-    if (!strip.continuous) return emptyList()
+    if (!strip.continuous) {
+      if (!paginated || !horizontalPaging || pages.size <= 1) return emptyList()
+      val adjacent = ArrayList<NotePage>(2)
+      if (activeIndex > 0) adjacent += pages[activeIndex - 1]
+      if (activeIndex + 1 < pages.size) adjacent += pages[activeIndex + 1]
+      return adjacent
+    }
     val range = visiblePageRange()
     if (range.isEmpty()) return emptyList()
     val result = ArrayList<NotePage>(2)
@@ -417,7 +441,14 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
    * conserva lo zoom e scorre la striscia alla pagina chiesta; se la lista cambia attorno alla pagina attiva
    * (riordino, inserimento, sync) la vista resta ancorata allo stesso punto locale della pagina attiva.
    */
-  fun bind(pages: List<NotePage>, index: Int, tools: NotebookTools, dark: Boolean, paginated: Boolean) {
+  fun bind(
+    pages: List<NotePage>,
+    index: Int,
+    tools: NotebookTools,
+    dark: Boolean,
+    paginated: Boolean,
+    horizontalPaging: Boolean = false,
+  ) {
     require(pages.isNotEmpty())
     editor.onSettled = null
     val safeIndex = index.coerceIn(pages.indices)
@@ -426,9 +457,12 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val oldStrip = this.strip
     val oldView = this.transform
     val sameNote = pages.any { oldStrip.slotById(it.id) != null }
+    val continuousScroll = !horizontalPaging
     val replaced = page.id != oldPage.id || page.width != oldPage.width
-    val geometryChanged = !oldStrip.matchesGeometry(pages, paginated)
-    val nextStrip = if (geometryChanged) PageStrip(pages, paginated) else oldStrip
+    val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
+    val nextStrip = if (geometryChanged) {
+      PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
+    } else oldStrip
     val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null
     val cursor = if (replaced) savedSelection?.copyOf() else null
     val switched = this.tools.selected != tools.selected
@@ -479,9 +513,10 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       } else if (!replaced) {
         // M6 · Finché il batch IME è aperto non aggiorniamo strip o vista: riproveremo appena il batch finisce.
         this.paginated = paginated
+        this.horizontalPaging = horizontalPaging
         this.dark = dark
         this.tools = tools
-        editor.onSettled = { bind(pages, safeIndex, tools, dark, paginated) }
+        editor.onSettled = { bind(pages, safeIndex, tools, dark, paginated, horizontalPaging) }
         return
       } else {
         post { if (this.page.id != page.id) requestLayout() }
@@ -491,6 +526,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       invalidate()
     }
     this.paginated = paginated
+    this.horizontalPaging = horizontalPaging
     this.dark = dark
     val reschedule = tools.keepGuide != this.tools.keepGuide
     this.tools = tools
@@ -580,6 +616,9 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     if (!bound) return false
     study.bind(oldPage, target, sameNote = strip.continuous)
     activeIndex = targetIndex
+    if (!strip.continuous) {
+      strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = targetIndex)
+    }
     val length = editor.length()
     switchingPage = true
     try { editor.setSelection(0, 0.coerceAtMost(length)) } finally { switchingPage = false }
@@ -603,7 +642,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return true
   }
 
-  /** N2b · Porta esplicitamente la cima della pagina [index] in cima alla vista (griglia, frecce, salto). */
+  /** N2b / D49 · Porta esplicitamente la cima della pagina [index] in cima alla vista (griglia, frecce, salto). */
   fun scrollToPage(index: Int) {
     val safe = index.coerceIn(pages.indices)
     scroll.stop()
@@ -612,11 +651,23 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     val view = transform
     if (width > 0 && height > 0 && view != null) {
       jumpPending = null
-      display(rebuiltForJump(strip, safe, view.sheetHeight, view.viewport, view))
+      val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+      display(rebuiltForJump(strip, safe, extent, view.viewport, view))
     } else {
       jumpPending = safe
       requestLayout()
     }
+  }
+
+  /** D49 · Cambia pagina avanti/indietro nello sfoglio orizzontale a libro. */
+  internal fun flipPage(delta: Int): Boolean {
+    if (!paginated || pages.size <= 1) return false
+    val target = activeIndex + delta
+    if (target !in pages.indices) return false
+    scroll.stop()
+    wet.handoff()
+    onActivePage(target)
+    return true
   }
 
   internal fun change(next: NotePage) {
@@ -628,7 +679,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     study.bind(before, accepted, sameNote = strip.continuous)
     pages = pages.toMutableList().apply { set(activeIndex, accepted) }
     if (accepted.width != before.width || accepted.height != before.height) {
-      strip = PageStrip(pages, paginated)
+      strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = activeIndex)
     }
     selection.refresh(accepted)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
@@ -661,10 +712,18 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
     return present.containsAll(ids)
   }
 
-  fun showWheel(at: ScreenPoint = ScreenPoint(width / 2.0, height / 2.0)) {
+  fun showWheel(at: ScreenPoint? = null) {
     if (readingOnly) return
+    // MEDIUM #12 · Rifiuta sempre rilasci fuori dalla viewport prima di applicare lo spostamento mancino.
+    if (at != null && (at.x !in 0.0..width.toDouble() || at.y !in 0.0..height.toDouble())) return
     wet.handoff()
-    val placement = transform?.placeWheel(at, resources.displayMetrics.density * 116.0)
+    val radius = resources.displayMetrics.density * 116.0
+    val target = when {
+      at == null -> ScreenPoint(if (leftHanded) width * 0.28 else width / 2.0, height / 2.0)
+      leftHanded -> ScreenPoint((at.x + radius * 0.65).coerceIn(0.0, width.toDouble()), at.y)
+      else -> at
+    }
+    val placement = transform?.placeWheel(target, radius)
     if (placement != null) onWheel(placement)
   }
 
@@ -861,7 +920,7 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
 
   override fun onDraw(canvas: Canvas) {
     val view = transform ?: return
-    val paperColor = if (dark && page.paperFollowsTheme) Color.BLACK else Color.WHITE
+    val paperColor = if (page.paperFollowsTheme) page.paperTint.backgroundArgb(dark) else Color.WHITE
     val gapFallback = if (dark) 0xFF1C1C1E.toInt() else 0xFFE5E5EA.toInt()
     canvas.drawColor(surround ?: if (strip.continuous) gapFallback else paperColor)
     if (!strip.continuous && surround != null) {
@@ -975,6 +1034,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     var stoppedFling = false
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      // MEDIUM #7 · Spegne subito il cursore hover anche su tocchi diretti verso l'editor testo.
+      touch.clearHover()
       onGestureStart()
       stoppedFling = scroll.moving
       scroll.stop()

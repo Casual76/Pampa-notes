@@ -1,0 +1,42 @@
+<resources>
+  <!-- N6b · Formati pagina A5 e Quadrata -->
+  <string name="qpage_a5_portrait">A5 verticale</string>
+  <string name="qpage_a5_landscape">A5 orizzontale</string>
+  <string name="qpage_square">Quadrata</string>
+
+  <!-- N6b · Colore / tinta dello sfondo carta -->
+  <string name="qn6b_paper_tint">Colore carta</string>
+  <string name="qn6b_tint_white">Bianco</string>
+  <string name="qn6b_tint_cream">Avorio</string>
+  <string name="qn6b_tint_sage">Salvia</string>
+  <string name="qn6b_tint_sky">Cielo</string>
+  <string name="qn6b_tint_sand">Sabbia</string>
+  <string name="qn6b_tint_gray">Grigio chiaro</string>
+
+  <!-- N6b · Ripristina tratto originale dopo raddrizzamento forma -->
+  <string name="qn6b_revert_shape">Ripristina tratto</string>
+
+  <!-- N6b · Selezione lazo: spessore e punta -->
+  <string name="qn6b_selection_thickness">Spessore tratto</string>
+  <string name="qn6b_selection_brush">Stile punta</string>
+
+  <!-- N6b · Indice del documento (H1/H2/H3) -->
+  <string name="qn6b_outline">Indice</string>
+  <string name="qn6b_outline_empty">Nessun titolo trovato. Usa gli stili Titolo, Sottotitolo o intestazioni in grassetto per costruire l\'indice.</string>
+  <string name="qn6b_outline_page">p. %1$d</string>
+
+  <!-- D49 · Scorrimento pagine verticale continuo / orizzontale a libro -->
+  <string name="qn6b_page_scroll">Scorrimento pagine</string>
+  <string name="qn6b_scroll_continuous">Verticale continuo</string>
+  <string name="qn6b_scroll_horizontal">Orizzontale a libro</string>
+  <string name="qn6b_scroll_mode_horizontal_action">Sfoglio orizzontale</string>
+  <string name="qn6b_scroll_mode_continuous_action">Scorrimento continuo</string>
+
+  <!-- N6b · Gesti rapidi con le dita -->
+  <string name="qn6b_finger_tap_undo">Annulla e ripeti con le dita</string>
+  <string name="qn6b_finger_tap_undo_detail">Tocco con 2 dita per annullare, 3 dita per ripetere</string>
+
+  <!-- U02 · Modalità mancini -->
+  <string name="qn6b_left_handed">Modalità mancini</string>
+  <string name="qn6b_left_handed_detail">Sposta barra di scorrimento, ruota e comandi rapidi per la mano sinistra</string>
+</resources>

@@ -41,6 +41,17 @@ internal enum class LibraryLayout {
   }
 }
 
+/** D49 / N6b · Scorrimento delle note a pagine: verticale continuo (di serie) oppure orizzontale «a libro». */
+internal enum class PageScrollMode {
+  CONTINUOUS,
+  HORIZONTAL,
+  ;
+
+  companion object {
+    fun decode(raw: String?): PageScrollMode = entries.firstOrNull { it.name == raw } ?: CONTINUOUS
+  }
+}
+
 /**
  * Quello che questo dispositivo ricorda della biblioteca e non entra nelle note: quando è stata aperta ogni nota
  * («Tutte le note» e le recenti, D55), la vista griglia/elenco, le cartelle ripiegate nel cassetto, il tema, il
@@ -87,6 +98,18 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   var defaultSpacing by mutableIntStateOf(
     preferences.getInt(DEFAULT_SPACING, PaperSpacing.DEFAULT).takeIf { it in PaperSpacing.STEPS } ?: PaperSpacing.DEFAULT,
   )
+    private set
+
+  /** D49 / N6b · Scorrimento delle note a pagine: continuo verticale (di serie) o orizzontale a libro. */
+  var pageScrollMode by mutableStateOf(PageScrollMode.decode(preferences.getString(PAGE_SCROLL_MODE, null)))
+    private set
+
+  /** N6b · Tocco rapido con 2 dita = Annulla, 3 dita = Ripeti (attivo di serie). */
+  var fingerTapUndo by mutableStateOf(preferences.getBoolean(FINGER_TAP_UNDO, true))
+    private set
+
+  /** U02 / N6b · Modalità mancini: barra di scorrimento a sinistra, ruota e comandi rapidi per mano sinistra. */
+  var leftHanded by mutableStateOf(preferences.getBoolean(LEFT_HANDED, false))
     private set
 
   fun open(id: String, now: Long = System.currentTimeMillis()) {
@@ -166,6 +189,24 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putInt(DEFAULT_SPACING, spacing) }
   }
 
+  fun choosePageScrollMode(mode: PageScrollMode) {
+    if (pageScrollMode == mode) return
+    pageScrollMode = mode
+    preferences.edit { putString(PAGE_SCROLL_MODE, mode.name) }
+  }
+
+  fun chooseFingerTapUndo(enabled: Boolean) {
+    if (fingerTapUndo == enabled) return
+    fingerTapUndo = enabled
+    preferences.edit { putBoolean(FINGER_TAP_UNDO, enabled) }
+  }
+
+  fun chooseLeftHanded(enabled: Boolean) {
+    if (leftHanded == enabled) return
+    leftHanded = enabled
+    preferences.edit { putBoolean(LEFT_HANDED, enabled) }
+  }
+
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
@@ -176,5 +217,8 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val COLLAPSED_FOLDERS = "collapsed_folders"
     const val DEFAULT_PAPER = "default_paper"
     const val DEFAULT_SPACING = "default_spacing"
+    const val PAGE_SCROLL_MODE = "page_scroll_mode"
+    const val FINGER_TAP_UNDO = "finger_tap_undo"
+    const val LEFT_HANDED = "left_handed"
   }
 }

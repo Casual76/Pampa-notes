@@ -49,6 +49,14 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
       sheet.invalidate()
     }
 
+  /** U02 · Modalità mancini: sposta la barra di scorrimento sul bordo sinistro del foglio. */
+  var leftSide: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      sheet.invalidate()
+    }
+
   val dragging: Boolean get() = grabbed
 
   private fun dp(value: Float) = sheet.resources.displayMetrics.density * value
@@ -66,8 +74,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     val travel = content - viewport
     val offset = (view.viewport.topPx - view.origin.y).coerceIn(0.0, travel)
     val top = view.viewport.topPx + (viewport - length) * (if (travel > 0) offset / travel else 0.0)
-    val right = sheet.width.toFloat()
-    return RectF(right - dp(TOUCH_DP), top.toFloat(), right, (top + length).toFloat())
+    val left = if (leftSide) 0f else sheet.width.toFloat() - dp(TOUCH_DP)
+    return RectF(left, top.toFloat(), left + dp(TOUCH_DP), (top + length).toFloat())
   }
 
   private val visible: Boolean get() = grabbed || SystemClock.uptimeMillis() < shownUntil
@@ -294,7 +302,11 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     // Sottile a riposo, più larga quando si tiene: il bersaglio resta sempre di 48 dp.
     val width = dp(if (grabbed) GRABBED_DP else BAR_DP)
     val inset = dp(INSET_DP)
-    drawn.set(thumb.right - inset - width, thumb.top + inset, thumb.right - inset, thumb.bottom - inset)
+    if (leftSide) {
+      drawn.set(thumb.left + inset, thumb.top + inset, thumb.left + inset + width, thumb.bottom - inset)
+    } else {
+      drawn.set(thumb.right - inset - width, thumb.top + inset, thumb.right - inset, thumb.bottom - inset)
+    }
     paint.color = color
     val radius = width / 2
     canvas.drawRoundRect(drawn, radius, radius, paint)

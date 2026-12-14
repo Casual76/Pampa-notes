@@ -14,6 +14,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Crop
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
@@ -104,7 +105,13 @@ internal class PrintGraphics(
     budget.reserve(w.toLong() * h * 4)
     val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     try {
-      bitmap.eraseColor(if (kind == InkLayer.TAPE) Color.TRANSPARENT else Color.WHITE)
+      bitmap.eraseColor(
+        when {
+          kind == InkLayer.TAPE -> Color.TRANSPARENT
+          page.pdf == null -> page.paperTint.lightArgb
+          else -> Color.WHITE
+        },
+      )
       val canvas = Canvas(bitmap)
       canvas.scale(w / width, h / height)
       canvas.translate(-left, -top)
