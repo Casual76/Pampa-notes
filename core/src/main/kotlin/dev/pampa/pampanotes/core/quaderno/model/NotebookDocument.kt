@@ -27,7 +27,13 @@ data class NoteInfo(
   @EncodeDefault(EncodeDefault.Mode.NEVER) val trashedAt: Long? = null,
   /** D54 · Nota bloccata con impronta o PIN: nascosta da anteprime, miniature, ricerca, Aria e appunti di sistema. */
   @EncodeDefault(EncodeDefault.Mode.NEVER) val locked: Boolean = false,
+  /** NUCLEO §5.1 · Tipo di documento nel contenitore (`note` di serie, omesso dal JSON; futuri `sheet`, `slides`, ecc.). */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val kind: String = DocumentKind.NOTE,
 ) {
+  init {
+    require(DocumentKind.isValid(kind)) { "Invalid document kind: $kind" }
+  }
+
   companion object {
     const val ROOT = "root"
   }
@@ -336,6 +342,7 @@ data class NotebookDocument(
     val ids = mutableSetOf<String>()
     fun identity(id: String) = require(validId(id) && ids.add(id)) { "Invalid or duplicate identifier" }
     identity(info.id)
+    require(info.kind == DocumentKind.NOTE) { "Unsupported document kind: ${info.kind}" }
     require(validId(info.folderId) && revision >= 0)
     require(info.trashedAt == null || info.trashedAt >= 0 && draft == null)
     require(info.title.length <= 2048 && info.tags.size <= 256 && info.tags.all { it.length <= 256 })

@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.search
 
 import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
@@ -210,7 +211,9 @@ class NotebookSearchIndex(
     val catalog = store.catalog(checkCancelled)
     val eligible = HashMap<String, NoteInfo>(catalog.notes.size)
     for (info in catalog.notes) {
-      if (info.trashedAt == null && !info.locked && allowed(info)) {
+      if (info.id !in catalog.unsupported && DocumentKind.isSupported(info.kind) &&
+        info.trashedAt == null && !info.locked && allowed(info)
+      ) {
         eligible[info.id] = info
       }
     }
@@ -711,7 +714,9 @@ class NotebookSearchIndex(
             val timeMs = input.readLong().takeIf { it >= 0L }
             segments += IndexedSegment(kinds[ordinal], text, pageIndex, pageId, recId, timeMs)
           }
-          putLocked(IndexedDocument(noteId, revision, folderId, updatedAt, docKind, segments, assets, pageKeys))
+          if (DocumentKind.isSupported(docKind)) {
+            putLocked(IndexedDocument(noteId, revision, folderId, updatedAt, docKind, segments, assets, pageKeys))
+          }
         }
       }
     } catch (_: Exception) {

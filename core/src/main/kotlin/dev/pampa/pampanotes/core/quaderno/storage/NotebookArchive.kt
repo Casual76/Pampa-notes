@@ -23,13 +23,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToStream
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 object NotebookArchive {
-  private const val VERSION = 2
+  internal const val VERSION = 2
   internal const val MAX_NOTES = 1000
   internal const val MAX_METADATA = 16 * 1024 * 1024
   private const val WRITTEN_PROBE_BYTES = 64L * 1024
@@ -38,12 +43,28 @@ object NotebookArchive {
   private val headerName = PampaNoteContainer.HEADER
 
   @Serializable
-  private data class Header(val format: String, val version: Int, val profile: Profile, val notes: Int, val blobs: Int)
+  private data class Header(
+    val format: String,
+    val version: Int,
+    val profile: Profile,
+    val notes: Int,
+    val blobs: Int,
+    /** NUCLEO §5.1 · Tipo di documento nel contenitore (`null` o `"note"` per note v2; `"sheet"`, `"slides"`, ecc. per tipi futuri). */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val kind: String? = null,
+  )
+
+  internal data class PrivateEntry(
+    val info: NoteInfo,
+    val revision: Long,
+    val supported: Boolean,
+    val containerVersion: Int,
+    internal val indexRecord: Index? = null,
+  )
 
   internal enum class Profile { PRIVATE, CURRENT }
 
   @Serializable
-  private data class Index(
+  internal data class Index(
     val info: NoteInfo,
     val revision: Long,
     val content: String,
@@ -282,6 +303,10 @@ object NotebookArchive {
 
   internal fun readReplica(previous: Plan?, readRecord: (Int, ByteArray?) -> ByteArray): NotebookDocument {
     val indexBytes = readRecord(PampaNoteContainer.CHUNK_BYTES, null)
+    val probe = decodeForwardIndex(indexBytes, headerKind = null, version = VERSION)
+    if (!DocumentRegistry.isSupported(probe.info.kind, VERSION)) {
+      throw UnsupportedDocument(probe.info, VERSION)
+    }
     val index = json.decodeFromString<Index>(PampaNoteContainer.utf8(indexBytes))
     require(index.revision > 0 && index.activePart == null && index.publication == null && index.received == null)
     val data = readRecord(MAX_METADATA - indexBytes.size, previous?.replicaContent())
@@ -321,17 +346,48 @@ object NotebookArchive {
   fun readCurrent(file: File): List<NotebookDocument> =
     received(file).use { read(it, Profile.CURRENT, verifyAssets = true) }
 
-  fun isVersionTwo(file: File): Boolean = received(file).use { zip ->
-    if (!PampaNoteContainer.isNative(zip)) return@use false
+  /** Restituisce la versione del contenitore PN nativo (es. 2, 3...) o null se non è un archivio PN nativo. */
+  fun containerVersion(file: File): Int? = received(file).use { zip ->
+    if (!PampaNoteContainer.isNative(zip)) return@use null
     val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), {})
     val tree = json.parseToJsonElement(PampaNoteContainer.utf8(raw)).jsonObject
-    tree["format"]?.jsonPrimitive?.content == PampaNoteContainer.MAGIC &&
-      tree["version"]?.jsonPrimitive?.intOrNull == VERSION
+    if (tree["format"]?.jsonPrimitive?.content != PampaNoteContainer.MAGIC) return@use null
+    tree["version"]?.jsonPrimitive?.intOrNull
   }
 
+  fun isVersionTwo(file: File): Boolean = containerVersion(file) == VERSION
+
+  /** NUCLEO §5.1 · Vero per archivi PN nativi v2 o superiori (evita il fallback su import legacy per file futuri). */
+  fun isNativeVersionTwoOrNewer(file: File): Boolean = (containerVersion(file) ?: 0) >= VERSION
+
   internal fun publicationMarker(zip: ZipFile): String? {
-    header(zip, Profile.PRIVATE)
-    return index(zip, 0).publication
+    val entry = privateIndexEntry(zip)
+    if (!entry.supported) return null
+    return requireNotNull(entry.indexRecord).publication
+  }
+
+  internal fun privateIndexEntry(
+    zip: ZipFile,
+    onDuration: (String, Long) -> Unit = { _, _ -> },
+    onReceipt: (String?) -> Unit = {},
+    onDraft: (String) -> Unit = {},
+    checkCancelled: () -> Unit = {},
+  ): PrivateEntry {
+    val (hdr, headerRaw) = readValidatedHeader(zip, Profile.PRIVATE, checkCancelled)
+    val indexRaw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(0),
+      PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
+    val probe = decodeForwardIndex(indexRaw, headerKind = hdr.kind, version = hdr.version)
+    val supported = DocumentRegistry.isSupported(probe.info.kind, hdr.version)
+    if (!supported) {
+      return PrivateEntry(probe.info, probe.revision, supported = false, containerVersion = hdr.version)
+    }
+    // Ri-verifica rigorosa (su byte già letti, senza rileggere lo ZIP) per le note v2 supportate.
+    decodeHeader(headerRaw, Profile.PRIVATE, zip.size(), allowForward = false)
+    val strict = decodeIndex(indexRaw, allowForward = false, headerKind = hdr.kind)
+    onReceipt(strict.received)
+    strict.activePart?.let { onDraft(strict.info.id) }
+    if (strict.info.trashedAt == null && strict.durationMs > 0) onDuration(strict.info.id, strict.durationMs)
+    return PrivateEntry(strict.info, strict.revision, supported = true, containerVersion = hdr.version, indexRecord = strict)
   }
 
   internal fun privateIndex(
@@ -340,12 +396,8 @@ object NotebookArchive {
     onReceipt: (String?) -> Unit = {},
     onDraft: (String) -> Unit = {},
   ): Pair<NoteInfo, Long> {
-    header(zip, Profile.PRIVATE)
-    val record = index(zip, 0)
-    onReceipt(record.received)
-    record.activePart?.let { onDraft(record.info.id) }
-    if (record.info.trashedAt == null && record.durationMs > 0) onDuration(record.info.id, record.durationMs)
-    return record.info to record.revision
+    val entry = privateIndexEntry(zip, onDuration, onReceipt, onDraft)
+    return entry.info to entry.revision
   }
 
   @Serializable private class WrittenBody(val paginated: Boolean, val pages: List<WrittenPage>)
@@ -371,10 +423,11 @@ object NotebookArchive {
     previewWithMedia(zip, expected, checkCancelled).page
 
   internal fun previewWithMedia(zip: ZipFile, expected: NoteInfo, checkCancelled: () -> Unit): SheetPreview {
-    header(zip, Profile.PRIVATE, checkCancelled)
-    val record = index(zip, 0, checkCancelled)
-    if (record.info != expected) throw StaleRevision()
-    if (record.info.trashedAt != null || record.info.locked) throw SecurityException()
+    val entry = privateIndexEntry(zip, checkCancelled = checkCancelled)
+    if (entry.info != expected) throw StaleRevision()
+    if (entry.info.trashedAt != null || entry.info.locked) throw SecurityException()
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val record = requireNotNull(entry.indexRecord)
     val budget = ReadBudget()
     val body = textReader.decodeFromString(NotebookPreview(checkCancelled),
       sheetMetadata(zip, record, budget, checkCancelled))
@@ -426,12 +479,14 @@ object NotebookArchive {
     textOnly: Set<String> = emptySet(),
     allowed: (NoteInfo) -> Boolean,
   ): NotebookDocument {
-    header(zip, Profile.PRIVATE)
-    val record = index(zip, 0)
-    if (record.info.id != reference.id || record.revision != reference.revision) throw StaleRevision()
-    if (record.info.trashedAt != null || record.info.locked || record.activePart != null || !allowed(record.info)) {
+    val entry = privateIndexEntry(zip)
+    if (entry.info.id != reference.id || entry.revision != reference.revision) throw StaleRevision()
+    if (entry.info.trashedAt != null || entry.info.locked || !allowed(entry.info)) {
       throw SecurityException()
     }
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val record = requireNotNull(entry.indexRecord)
+    if (record.activePart != null) throw SecurityException()
     val body = textReader.decodeFromString<VisibleBody>(sheetMetadata(zip, record, budget) {})
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val missing = mutableSetOf<String>()
@@ -454,10 +509,11 @@ object NotebookArchive {
   /** D51 · Vero se nessuna pagina porta qualcosa di scritto: testo, tratti, foto o PDF. Legge solo il corpo, mai
    * l'inchiostro né l'audio; un corpo più grande di [limit] ha per forza qualcosa sulle pagine. */
   internal fun nothingWritten(zip: ZipFile, limit: Long = WRITTEN_PROBE_BYTES): Boolean {
-    header(zip, Profile.PRIVATE)
-    val record = index(zip, 0)
-    val entry = zip.getEntry(blob(record.content)) ?: return false
-    if (entry.size !in 0..limit) return false
+    val entry = privateIndexEntry(zip)
+    if (!entry.supported) return false
+    val record = requireNotNull(entry.indexRecord)
+    val bodyEntry = zip.getEntry(blob(record.content)) ?: return false
+    if (bodyEntry.size !in 0..limit) return false
     val body = textReader.decodeFromString<VisibleBody>(PampaNoteContainer.utf8(verified(zip, record.content, limit) {}))
     return body.pages.all {
       it.ink.isEmpty() && it.images.isEmpty() && it.pdf == null && it.text.value.isBlank() && it.text.tables.isEmpty()
@@ -473,13 +529,13 @@ object NotebookArchive {
   internal fun orderSummary(
     zip: ZipFile, id: String, includeWhileRecording: Boolean = false, allowed: (NoteInfo) -> Boolean,
   ): NotebookDocument {
-    header(zip, Profile.PRIVATE)
-    val record = index(zip, 0)
-    // H6 · Le note bloccate (D54) non espongono riepiloghi né ordini di trascrizione.
-    // Valuta prima `allowed` (che può segnalare `LockedNoteActionBlocked` in UI) ma rifiuta comunque sempre `locked`.
-    if (record.info.id != id || record.info.trashedAt != null) throw SecurityException()
-    if (!allowed(record.info)) throw SecurityException()
-    if (record.info.locked) throw SecurityException()
+    val entry = privateIndexEntry(zip)
+    // H6 · Valuta sempre prima identità, cestino, `allowed` e `locked` (D54), e solo dopo `UnsupportedDocument`.
+    if (entry.info.id != id || entry.info.trashedAt != null) throw SecurityException()
+    if (!allowed(entry.info)) throw SecurityException()
+    if (entry.info.locked) throw SecurityException()
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val record = requireNotNull(entry.indexRecord)
     if (record.activePart != null && !includeWhileRecording) throw ChangedTranscriptionReview()
     val payload = verified(zip, record.content, MAX_METADATA.toLong()) {}
     val refs = textReader.decodeFromString<VoiceRefs>(PampaNoteContainer.utf8(payload))
@@ -503,8 +559,9 @@ object NotebookArchive {
   }
 
   internal fun samsungSource(zip: ZipFile, id: String, checkCancelled: () -> Unit = {}): Asset? {
-    header(zip, Profile.PRIVATE, checkCancelled)
-    val index = index(zip, 0, checkCancelled)
+    val entry = privateIndexEntry(zip, checkCancelled = checkCancelled)
+    if (!entry.supported) return null
+    val index = requireNotNull(entry.indexRecord)
     if (index.info.id != id || index.info.conversion == null) return null
     val body = textReader.decodeFromString<OriginalSources>(metadataBody(zip, index, checkCancelled))
     val sources = body.originals.filter { it.mime == "application/sdocx" }
@@ -528,12 +585,14 @@ object NotebookArchive {
     limit: Int,
     allowed: (NoteInfo) -> Boolean,
   ): TypedContext {
-    header(zip, Profile.PRIVATE)
-    val index = index(zip, 0)
-    if (index.info.id != selection.note.id || selection.note.revision != index.revision) throw StaleRevision()
-    if (index.info.trashedAt != null || index.info.locked || index.activePart != null || !allowed(index.info)) {
+    val entry = privateIndexEntry(zip)
+    if (entry.info.id != selection.note.id || selection.note.revision != entry.revision) throw StaleRevision()
+    if (entry.info.trashedAt != null || entry.info.locked || !allowed(entry.info)) {
       throw SecurityException()
     }
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val index = requireNotNull(entry.indexRecord)
+    if (index.activePart != null) throw SecurityException()
     val body = writtenBody(zip, index)
     val document = NotebookDocument(index.info, index.revision,
       body.pages.map { NotePage(id = it.id, text = PageText(it.text.value)) }, body.paginated)
@@ -547,8 +606,9 @@ object NotebookArchive {
     allowed: (NoteInfo) -> Boolean = { true },
     match: (String) -> Boolean,
   ): Boolean {
-    header(zip, Profile.PRIVATE)
-    val index = index(zip, 0)
+    val entry = privateIndexEntry(zip)
+    if (!entry.supported) return false
+    val index = requireNotNull(entry.indexRecord)
     require(index.info.id == id)
     if (index.info.trashedAt != null || index.info.locked || writtenOnly && index.activePart != null || !allowed(index.info)) {
       return false
@@ -585,8 +645,9 @@ object NotebookArchive {
     allowed: (NoteInfo) -> Boolean = { true },
     checkCancelled: () -> Unit = {},
   ): NotebookDocument? {
-    header(zip, Profile.PRIVATE, checkCancelled)
-    val index = index(zip, 0, checkCancelled)
+    val entry = privateIndexEntry(zip, checkCancelled = checkCancelled)
+    if (!entry.supported) return null
+    val index = requireNotNull(entry.indexRecord)
     require(index.info.id == id)
     if (index.info.trashedAt != null || index.info.locked || !allowed(index.info)) return null
     require(index.content.matches(PampaNoteContainer.hashPattern))
@@ -666,9 +727,14 @@ object NotebookArchive {
     val row = PampaNoteContainer.chunk(0)
     val expected = mutableSetOf(headerName, row)
     val header = small(headerName, PampaNoteContainer.CHUNK_BYTES)
-    decodeHeader(header, Profile.PRIVATE, entries.size)
+    val forwardHdr = decodeHeader(header, Profile.PRIVATE, entries.size, allowForward = true)
     val raw = small(row, PampaNoteContainer.CHUNK_BYTES)
-    val record = decodeIndex(raw)
+    val probe = decodeForwardIndex(raw, headerKind = forwardHdr.kind, version = forwardHdr.version)
+    if (!DocumentRegistry.isSupported(probe.info.kind, forwardHdr.version)) {
+      throw UnsupportedDocument(probe.info, forwardHdr.version)
+    }
+    decodeHeader(header, Profile.PRIVATE, entries.size, allowForward = false)
+    val record = decodeIndex(raw, allowForward = false, headerKind = forwardHdr.kind)
     require(record.publication == null && record.received == null && record.activePart == null)
     val budget = ReadBudget().apply { metadata = raw.size.toLong() }
     val document = decodeDocument(record, Profile.PRIVATE, budget) { digest, limit ->
@@ -695,7 +761,25 @@ object NotebookArchive {
     budget: ReadBudget = ReadBudget(),
     checkCancelled: () -> Unit = {},
   ): List<NotebookDocument> {
-    val header = header(zip, profile, checkCancelled)
+    val (forwardHeader, headerRaw) = readValidatedHeader(zip, profile, checkCancelled)
+    if (forwardHeader.version > VERSION) {
+      val info = runCatching {
+        val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(0),
+          PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
+        decodeForwardIndex(raw, headerKind = forwardHeader.kind, version = forwardHeader.version).info
+      }.getOrElse { NoteInfo(kind = forwardHeader.kind ?: DocumentKind.NOTE) }
+      throw UnsupportedDocument(info, forwardHeader.version)
+    }
+    val rawIndices = List(forwardHeader.notes) { position ->
+      val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(position),
+        PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
+      val probe = decodeForwardIndex(raw, headerKind = forwardHeader.kind, version = forwardHeader.version)
+      if (!DocumentRegistry.isSupported(probe.info.kind, forwardHeader.version)) {
+        throw UnsupportedDocument(probe.info, forwardHeader.version)
+      }
+      raw
+    }
+    val header = decodeHeader(headerRaw, profile, zip.size(), allowForward = false)
     val expected = mutableSetOf(headerName)
     val media = mutableSetOf<String>()
     val ids = mutableSetOf<String>()
@@ -709,7 +793,7 @@ object NotebookArchive {
     val documents = List(header.notes) { position ->
       val name = PampaNoteContainer.chunk(position)
       expected += name
-      val record = index(zip, position, checkCancelled)
+      val record = decodeIndex(rawIndices[position], allowForward = false, headerKind = header.kind)
       require(profile == Profile.PRIVATE || record.publication == null && record.received == null)
       require(ids.add(record.info.id))
       budget.metadata += zip.getEntry(name).size
@@ -737,34 +821,111 @@ object NotebookArchive {
     }
   }
 
-  private fun index(zip: ZipFile, position: Int, checkCancelled: () -> Unit = {}): Index {
-    val raw = PampaNoteContainer.readEntry(zip, PampaNoteContainer.chunk(position),
-      PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
-    return decodeIndex(raw)
+  internal fun isUnsupportedRaw(headerBytes: ByteArray, indexBytes: ByteArray): Boolean = runCatching {
+    val hdr = textReader.decodeFromString<Header>(PampaNoteContainer.utf8(headerBytes))
+    if (hdr.format != PampaNoteContainer.MAGIC || hdr.profile != Profile.PRIVATE) return@runCatching false
+    if (hdr.version > VERSION) return@runCatching true
+    if (hdr.version != VERSION) return@runCatching false
+    if (hdr.kind != null && DocumentKind.isValid(hdr.kind) && !DocumentRegistry.isSupported(hdr.kind, hdr.version)) {
+      return@runCatching true
+    }
+    val probe = decodeForwardIndex(indexBytes, headerKind = hdr.kind, version = hdr.version)
+    !DocumentRegistry.isSupported(probe.info.kind, hdr.version)
+  }.getOrDefault(false)
+
+  private data class ForwardIndex(val info: NoteInfo, val revision: Long)
+
+  /**
+   * NUCLEO §5.1 · Decodifica tollerante della sola intestazione `info` + `revision` per rilevare documenti futuri
+   * (`kind` nuovi o `version > 2`) anche se introducono valori enum sconosciuti (es. `cover`) o campi rinominati.
+   */
+  private fun decodeForwardIndex(raw: ByteArray, headerKind: String?, version: Int): ForwardIndex {
+    require(raw.isNotEmpty() && raw.last() == '\n'.code.toByte())
+    val root = textReader.parseToJsonElement(PampaNoteContainer.utf8(raw)).jsonObject
+    val infoObj = requireNotNull(root["info"]?.jsonObject) { "Missing info object" }
+    val revision = requireNotNull(root["revision"]?.jsonPrimitive?.longOrNull) { "Missing revision" }
+    val id = requireNotNull(infoObj["id"]?.jsonPrimitive?.contentOrNull) { "Missing id" }
+    val folderId = infoObj["folderId"]?.jsonPrimitive?.contentOrNull ?: NoteInfo.ROOT
+    val explicitKind = infoObj["kind"]?.jsonPrimitive?.contentOrNull
+    val kind = when {
+      explicitKind != null -> explicitKind
+      version > VERSION && headerKind != null -> headerKind
+      else -> DocumentKind.NOTE
+    }
+    require(NotebookDocument.validId(id) && NotebookDocument.validId(folderId) && revision >= 0)
+    require(DocumentKind.isValid(kind))
+    require(headerKind == null || headerKind == kind)
+    val title = infoObj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    val tags = infoObj["tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty()
+    require(title.length <= 2048 && tags.size <= 256 && tags.all { it.length <= 256 })
+    val coverRaw = infoObj["cover"]?.jsonPrimitive?.contentOrNull
+    val cover = coverRaw?.let { name -> Cover.entries.firstOrNull { it.name == name } }
+    val createdAt = infoObj["createdAt"]?.jsonPrimitive?.longOrNull ?: 0L
+    val updatedAt = infoObj["updatedAt"]?.jsonPrimitive?.longOrNull ?: createdAt
+    val pinned = infoObj["pinned"]?.jsonPrimitive?.booleanOrNull == true
+    val trashedAt = infoObj["trashedAt"]?.jsonPrimitive?.longOrNull
+    val locked = infoObj["locked"]?.jsonPrimitive?.booleanOrNull == true
+    val conversion = infoObj["conversion"]?.takeIf { it is JsonObject }?.let {
+      runCatching { textReader.decodeFromString<ConversionNotice>(it.toString()) }.getOrNull()
+    }
+    return ForwardIndex(
+      info = NoteInfo(
+        id = id,
+        title = title,
+        folderId = folderId,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        pinned = pinned,
+        tags = tags,
+        cover = cover,
+        conversion = conversion,
+        trashedAt = trashedAt,
+        locked = locked,
+        kind = kind,
+      ),
+      revision = revision,
+    )
   }
 
-  private fun decodeIndex(raw: ByteArray): Index {
+  private fun decodeIndex(raw: ByteArray, allowForward: Boolean = false, headerKind: String? = null): Index {
     require(raw.isNotEmpty() && raw.last() == '\n'.code.toByte())
-    val record = json.decodeFromString<Index>(PampaNoteContainer.utf8(raw))
-    require(NotebookDocument.validId(record.info.id) && record.revision >= 0)
+    val codec = if (allowForward) textReader else json
+    val record = codec.decodeFromString<Index>(PampaNoteContainer.utf8(raw))
+    require(NotebookDocument.validId(record.info.id) && NotebookDocument.validId(record.info.folderId) && record.revision >= 0)
+    require(DocumentKind.isValid(record.info.kind))
+    require(headerKind == null || headerKind == record.info.kind)
+    require(record.info.title.length <= 2048 && record.info.tags.size <= 256 && record.info.tags.all { it.length <= 256 })
     require(record.publication == null || NotebookDocument.validId(record.publication))
     require(record.received == null || record.received.matches(PampaNoteContainer.hashPattern))
     return record
   }
 
-  private fun decodeHeader(raw: ByteArray, profile: Profile, count: Int): Header {
-    val header = json.decodeFromString<Header>(PampaNoteContainer.utf8(raw))
-    require(header.format == PampaNoteContainer.MAGIC && header.version == VERSION && header.profile == profile)
-    require(header.notes in 1..MAX_NOTES && header.blobs in 1..PampaNoteContainer.MAX_ENTRIES)
+  private fun decodeHeader(raw: ByteArray, profile: Profile, count: Int, allowForward: Boolean = false): Header {
+    val codec = if (allowForward) textReader else json
+    val header = codec.decodeFromString<Header>(PampaNoteContainer.utf8(raw))
+    require(header.format == PampaNoteContainer.MAGIC && header.profile == profile)
+    if (allowForward) {
+      require(header.version >= VERSION)
+    } else {
+      require(header.version == VERSION)
+    }
+    require(header.kind == null || DocumentKind.isValid(header.kind))
+    require(header.notes in 1..MAX_NOTES)
+    val minBlobs = if (allowForward && header.version > VERSION) 0 else 1
+    require(header.blobs in minBlobs..PampaNoteContainer.MAX_ENTRIES)
     require(profile == Profile.CURRENT || header.notes == 1)
     require(count == header.notes + header.blobs + 1)
     return header
   }
 
-  private fun header(zip: ZipFile, profile: Profile, checkCancelled: () -> Unit = {}): Header {
+  private fun readValidatedHeader(
+    zip: ZipFile,
+    profile: Profile,
+    checkCancelled: () -> Unit = {},
+  ): Pair<Header, ByteArray> {
     require(zip.size() in 1..PampaNoteContainer.MAX_ENTRIES)
     val raw = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), checkCancelled)
-    val header = decodeHeader(raw, profile, zip.size())
+    val header = decodeHeader(raw, profile, zip.size(), allowForward = true)
     var total = 0L
     val paths = hashSetOf<String>()
     for (entry in zip.entries()) {
@@ -775,6 +936,6 @@ object NotebookArchive {
       require(entry.method == ZipEntry.STORED || entry.method == ZipEntry.DEFLATED)
       total += entry.size
     }
-    return header
+    return header to raw
   }
 }

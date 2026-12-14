@@ -19,6 +19,7 @@ import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarScope
 import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.ui.common.SelectionState
 import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
@@ -37,8 +38,11 @@ internal fun librarySelectionToolbar(
   onAria: (() -> Unit)?,
   onManage: ((LibraryAction) -> Unit)?,
   onShare: ((String) -> Unit)? = null,
+  unsupportedIds: Set<String> = emptySet(),
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
+  val hasUnsupported = chosen.any { it.id in unsupportedIds || !DocumentKind.isSupported(it.kind) }
+  val canAct = count > 0 && !hasUnsupported
   // Lo snapshot di un mese può essere completo senza comprendere l'intera vista.
   // La barra deve ancora offrire «Seleziona tutto», anche dopo l'arrivo di nuove note.
   val toolbarState = if (choice.engineState.isAllExcept && count < ids.size) {
@@ -100,36 +104,36 @@ internal fun librarySelectionToolbar(
     ) {
       if (inTrash && onManage != null) {
         button("restore", FluidIcons.RestoreFromTrash, restore, caption = restore,
-          enabled = count > 0, onClick = { onManage(LibraryAction.Restore) })
+          enabled = canAct, onClick = { onManage(LibraryAction.Restore) })
         button("purge", FluidIcons.DeleteForever, purge, caption = purge, role = FluidButtonRole.Destructive,
-          placement = FluidToolbarPlacement.BottomBar, enabled = count > 0, onClick = { confirming = true })
+          placement = FluidToolbarPlacement.BottomBar, enabled = canAct, onClick = { confirming = true })
       } else if (!inTrash) {
         if (onAria != null) {
-          button("aria", FluidIcons.AutoAwesome, aria, caption = aria, enabled = count > 0, onClick = onAria)
+          button("aria", FluidIcons.AutoAwesome, aria, caption = aria, enabled = canAct, onClick = onAria)
         }
         if (onManage != null) {
           button("move-notes", FluidIcons.DriveFileMove, move, caption = move,
-            enabled = canMove && count > 0, onClick = onMove)
+            enabled = canMove && canAct, onClick = onMove)
           button("trash", FluidIcons.Delete, trash, caption = trash, role = FluidButtonRole.Destructive,
-            placement = FluidToolbarPlacement.BottomBar, enabled = count > 0, onClick = { confirming = true })
+            placement = FluidToolbarPlacement.BottomBar, enabled = canAct, onClick = { confirming = true })
         }
-        if (count == 1 && !chosen.single().locked) {
+        if (count == 1 && !chosen.single().locked && !hasUnsupported) {
           button("cover", FluidIcons.PhotoAlbum, cover, onClick = { onCover(chosen.single().id) })
         }
         action("more", FluidIcons.MoreHoriz, more) {
           buildList {
-            if (count == 1 && !chosen.single().locked && onShare != null) {
+            if (count == 1 && !chosen.single().locked && !hasUnsupported && onShare != null) {
               add(FluidContextAction(share, icon = FluidIcons.Share) { onShare(chosen.single().id) })
             }
-            add(FluidContextAction(export, icon = FluidIcons.Save, enabled = count > 0, onClick = onExport))
-            if (onTranscribe != null) {
+            add(FluidContextAction(export, icon = FluidIcons.Save, enabled = canAct, onClick = onExport))
+            if (onTranscribe != null && !hasUnsupported) {
               add(FluidContextAction(transcribe, icon = FluidIcons.GraphicEq, onClick = onTranscribe))
             }
             if (onManage != null) {
-              add(FluidContextAction(duplicate, icon = FluidIcons.ContentCopy, enabled = count > 0) {
+              add(FluidContextAction(duplicate, icon = FluidIcons.ContentCopy, enabled = canAct) {
                 onManage(LibraryAction.Duplicate)
               })
-              add(FluidContextAction(favorite, icon = if (pin) FluidIcons.Star else FluidIcons.Filled.Star, enabled = count > 0) {
+              add(FluidContextAction(favorite, icon = if (pin) FluidIcons.Star else FluidIcons.Filled.Star, enabled = canAct) {
                 onManage(LibraryAction.Pin(pin))
               })
             }

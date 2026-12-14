@@ -25,7 +25,10 @@ import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import kotlinx.coroutines.flow.first
 import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
+import dev.pampa.pampanotes.quaderno.documentKindIcon
 import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import kotlin.math.hypot
@@ -317,7 +320,13 @@ private val previewSlots = Semaphore(1)
 
 
 @Composable
-internal fun NoteThumbnail(info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia) {
+internal fun NoteThumbnail(
+  info: NoteInfo,
+  revision: Long,
+  store: NotebookStore,
+  media: NotebookMedia,
+  unsupported: Boolean = !DocumentKind.isSupported(info.kind),
+) {
   val context = LocalContext.current
   val title = info.title.ifBlank { stringResource(R.string.note_untitled) }
   // D54 · Una nota bloccata non legge né mostra mai miniature o anteprime del contenuto.
@@ -325,6 +334,15 @@ internal fun NoteThumbnail(info: NoteInfo, revision: Long, store: NotebookStore,
     FluidIcon(
       FluidIcons.Lock,
       contentDescription = stringResource(R.string.qlock_badge),
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    return
+  }
+  // NUCLEO §5.1 / §5.3 · I documenti di tipo o versione futuri mostrano l'icona del tipo senza mai aprire il corpo.
+  if (unsupported || !DocumentKind.isSupported(info.kind)) {
+    FluidIcon(
+      documentKindIcon(info.kind),
+      contentDescription = title,
       tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     return
@@ -360,6 +378,7 @@ internal suspend fun renderThumbnail(
   withContext(Dispatchers.IO) {
     val task = currentCoroutineContext()
     if (info.trashedAt != null || info.locked || !allowed()) throw SecurityException()
+    if (!DocumentKind.isSupported(info.kind)) throw UnsupportedDocument(info)
     val expected = mapOf(info.id to revision)
     if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
     val preview = store.previewWithMedia(info) { task.ensureActive() }

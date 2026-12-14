@@ -427,10 +427,14 @@ class NotebookSession private constructor(
   @Synchronized fun insertPage() {
     val previous = current.value
     val pages = previous.document.pages.toMutableList()
-    if (pages.size >= NotebookDocument.MAX_PAGES) return
+    if (finished || pages.size >= NotebookDocument.MAX_PAGES) return
     val next = previous.index + 1
     val page = previous.page
-    pages.add(next, NotePage(width = page.width, height = page.width * 1.4142f, paper = page.paper).sameRuling(page))
+    // NUCLEO §5.2 · Su una nota a pagine si conserva il formato e l'orientamento della pagina corrente (A4
+    // orizzontale, Letter, 16:9, PDF); solo convertendo un rotolo continuo in pagine si usa la proporzione di serie.
+    val nextHeight = if (previous.document.paginated) page.height.coerceAtMost(100_000f)
+    else pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = page.width).height
+    pages.add(next, NotePage(width = page.width, height = nextHeight, paper = page.paper).sameRuling(page))
     replace(previous.document.copy(paginated = true, pages = pages), index = next)
   }
 
@@ -550,7 +554,11 @@ class NotebookSession private constructor(
         part.copy(paragraphs = part.paragraphs.dropLast(1)) else part
     }
     pages[previous.index] = position(original.copy(text = head, images = fixed), true)
-    val next = NotePage(width = original.width, height = maxOf(original.height, original.width * 1.4142f),
+    // NUCLEO §5.2 · Il testo che prosegue oltre il fondo conserva formato e orientamento della pagina corrente;
+    // solo se neppure la prima riga/figura entra (`offset == 0`) si adotta l'altezza verticale di serie.
+    val nextHeight = if (offset == 0) maxOf(original.height, pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = original.width).height)
+    else original.height
+    val next = NotePage(width = original.width, height = nextHeight,
       paper = original.paper, text = tail, images = following).sameRuling(original)
     if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
     pages.add(previous.index + 1, position(next, true))

@@ -128,17 +128,20 @@ private class Reconciliation(private val preferFirst: Boolean?) {
     )
   }
 
-  private fun info(base: NoteInfo, a: NoteInfo, b: NoteInfo) = base.copy(
-    title = choose("info/title", base.title, a.title, b.title),
-    folderId = choose("info/folderId", base.folderId, a.folderId, b.folderId),
-    createdAt = choose("info/createdAt", base.createdAt, a.createdAt, b.createdAt),
-    pinned = choose("info/pinned", base.pinned, a.pinned, b.pinned),
-    tags = tags(base.tags, a.tags, b.tags),
-    cover = choose("info/cover", base.cover, a.cover, b.cover),
-    conversion = choose("info/conversion", base.conversion, a.conversion, b.conversion),
-    trashedAt = choose("info/trashedAt", base.trashedAt, a.trashedAt, b.trashedAt),
-    locked = choose("info/locked", base.locked, a.locked, b.locked),
-  )
+  private fun info(base: NoteInfo, a: NoteInfo, b: NoteInfo): NoteInfo {
+    if (base.kind != a.kind || base.kind != b.kind) conflicts.add("info/kind")
+    return base.copy(
+      title = choose("info/title", base.title, a.title, b.title),
+      folderId = choose("info/folderId", base.folderId, a.folderId, b.folderId),
+      createdAt = choose("info/createdAt", base.createdAt, a.createdAt, b.createdAt),
+      pinned = choose("info/pinned", base.pinned, a.pinned, b.pinned),
+      tags = tags(base.tags, a.tags, b.tags),
+      cover = choose("info/cover", base.cover, a.cover, b.cover),
+      conversion = choose("info/conversion", base.conversion, a.conversion, b.conversion),
+      trashedAt = choose("info/trashedAt", base.trashedAt, a.trashedAt, b.trashedAt),
+      locked = choose("info/locked", base.locked, a.locked, b.locked),
+    )
+  }
 
   private fun tags(base: Set<String>, a: Set<String>, b: Set<String>): Set<String> {
     fun disputed() = choose("info/tags", base, a, b)

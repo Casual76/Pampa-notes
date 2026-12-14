@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.search
 
+import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 
 /**
@@ -20,7 +21,7 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
 
   override fun extract(document: NotebookDocument, pdfPages: Map<String, String>): IndexedDocument? {
     val info = document.info
-    if (info.trashedAt != null || info.locked) return null
+    if (info.kind != DocumentKind.NOTE || info.trashedAt != null || info.locked) return null
     val segments = ArrayList<IndexedSegment>()
     var budget = MAX_DOC_CHARS
 

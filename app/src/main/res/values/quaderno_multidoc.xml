@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qmulti_requires_update">Richiede un aggiornamento</string>
+  <string name="qmulti_unsupported_title">Non apribile in questa versione</string>
+  <string name="qmulti_unsupported_detail">Questo documento richiede una versione più recente di Pampa Notes. Il file resta intatto sul dispositivo e non verrà modificato.</string>
+  <string name="qmulti_kind_note">Documento</string>
+  <string name="qmulti_kind_sheet">Foglio di calcolo</string>
+  <string name="qmulti_kind_slides">Presentazione</string>
+  <string name="qmulti_kind_other">Tipo: %1$s</string>
+  <string name="qmulti_container_version">Contenitore v%1$d</string>
+  <string name="qmulti_back_to_library">Torna alla biblioteca</string>
+  <string name="qmulti_unsupported_action">Questo documento richiede una versione più recente e non può essere modificato.</string>
+  <string name="qmulti_unsupported_import">Questo file richiede una versione più recente di Pampa Notes.</string>
+  <string name="qmulti_folder_blocked">Questa cartella contiene un documento di una versione più recente e non può essere eliminata.</string>
+</resources>

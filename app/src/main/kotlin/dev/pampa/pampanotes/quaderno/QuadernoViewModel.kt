@@ -45,6 +45,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.BatchAction
 import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.forDisplay
@@ -89,7 +90,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // M5 · Verifica classificazione cartella prima di indicizzare, mai esporre cartelle non classificate o nel cestino.
       viewModelScope.launch(Dispatchers.IO) {
         val folders = context.notebookFolders()
-        val allowed = doc.info.trashedAt == null && !doc.info.locked &&
+        val allowed = DocumentKind.isSupported(doc.info.kind) && doc.info.trashedAt == null && !doc.info.locked &&
           folders.classified(doc.info.folderId) && !folders.inTrash(doc.info.folderId)
         if (allowed) idx.upsert(doc) else idx.remove(doc.info.id)
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
@@ -134,6 +135,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var session by mutableStateOf<NotebookSession?>(null)
     private set
   var closing by mutableStateOf<NotebookSession?>(null)
+    private set
+  /** NUCLEO §5.1 / §5.4 · Documento di tipo o versione futuri aperto in sola lettura sulla rotta `editor:<id>`. */
+  var unsupportedOpen by mutableStateOf<UnsupportedDocumentView?>(null)
+    private set
+  var closingUnsupported by mutableStateOf<UnsupportedDocumentView?>(null)
+    private set
+  /** BLOCKER #1 / D54 · Vero se un documento futuro bloccato va coperto dietro FluidLockedContent. */
+  var unsupportedRelocked by mutableStateOf(false)
     private set
   var busy by mutableStateOf(false)
     private set
@@ -200,7 +209,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var closingLocked by mutableStateOf(false)
     private set
-  val secureScreen: Boolean get() = activeLocked || closingLocked
+  val secureScreen: Boolean
+    get() = activeLocked || closingLocked ||
+      unsupportedOpen?.info?.locked == true || closingUnsupported?.info?.locked == true
   /** H11 · Traccia se gli appunti interni provengono da una nota bloccata per ripulirli in background. */
   private var lockedClipboardNoteId: String? = null
   /** H13 · Versione del catalogo già sincronizzata con `searchIndex` (evita `store.catalog()` a ogni tasto). */
@@ -373,11 +384,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     val previous = saved.remove<String>("note")
     val previousPage = saved.remove<String>("page")
+    val previousUnsupported = saved.remove<String>("unsupported")
     val resume = recovery.active ?: previous
     if (resume != null) {
       // Dopo la morte del processo la pila delle note di prima resta: Indietro torna dove si era.
       activate(loadVisible(resume), previousPage.takeIf { previous == resume },
         returnTo = if (resume == previous) previousNotes else emptyList())
+    } else if (previousUnsupported != null) {
+      val inspection = runCatching { withContext(Dispatchers.IO) { store.inspect(previousUnsupported) } }.getOrNull()
+      if (inspection != null && !inspection.supported && inspection.info.trashedAt == null &&
+        folders.classified(inspection.info.folderId) && !folders.inTrash(inspection.info.folderId)
+      ) {
+        unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
+        unsupportedRelocked = inspection.info.locked && previousUnsupported !in unlockedNoteIds
+        saved["unsupported"] = previousUnsupported
+      }
     }
   }
 
@@ -483,6 +504,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         val label = when {
           error is LockedNoteActionBlocked -> R.string.qlock_action_blocked
+          error is UnsupportedDocument -> if (failure == R.string.qn_import_failed)
+            R.string.qmulti_unsupported_import else R.string.qmulti_unsupported_action
           error is FigureOutsidePage -> R.string.qn_photo_overflow
           error is UnclassifiedFolder -> R.string.qlibrary_unclassified
           error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
@@ -525,7 +548,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       try {
         val folders = context.notebookFolders()
         val allowedInfo: (NoteInfo) -> Boolean = { info ->
-          info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+          DocumentKind.isSupported(info.kind) && info.id !in catalog.unsupported &&
+            info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
         }
         val report = searchIndex.sync(store, allowedInfo) { ensureActive() }
         lastSyncUnreadable = report.unreadable
@@ -592,9 +616,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun ariaAccess(): (NoteInfo) -> Boolean {
     val library = context.libraryPreferences.data.first()
+    val unsupportedIds = catalog.unsupported
     return { info ->
-      // D54 · Aria non accede mai a note bloccate né a cestino o cartelle non classificate.
-      info.trashedAt == null && !info.locked && library.classified(info.folderId) && !library.inTrash(info.folderId)
+      // D54 / NUCLEO §5.1 · Aria non accede mai a note bloccate, cestino, cartelle non classificate o tipi futuri.
+      DocumentKind.isSupported(info.kind) && info.id !in unsupportedIds &&
+        info.trashedAt == null && !info.locked && library.classified(info.folderId) && !library.inTrash(info.folderId)
     }
   }
 
@@ -634,6 +660,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
    */
   private fun activate(document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList()) {
     check(document.info.trashedAt == null && session == null)
+    unsupportedOpen?.let { current ->
+      closingUnsupported = current
+      if (current.info.locked) unlockedNoteIds = unlockedNoteIds - current.info.id
+    }
+    unsupportedOpen = null
+    unsupportedRelocked = false
+    saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
     if (document.info.locked) {
@@ -702,10 +735,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
     val task = currentCoroutineContext()
     val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
     searchIndex.searchSyncedIds(
       store = store,
       query = query,
-      allowed = { info -> !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId) },
+      allowed = { info ->
+        info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
+          !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+      },
       checkCancelled = { task.ensureActive() },
     )
   }
@@ -721,8 +758,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val task = currentCoroutineContext()
       if (query.isBlank()) return@withContext SearchResponse()
       val folders = context.notebookFolders()
+      val unsupportedIds = catalog.unsupported
       val allowedInfo: (NoteInfo) -> Boolean = { info ->
-        info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+        info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
+          info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
       }
       val needsSync = syncedCatalogVersion != catalogVersion || searchIndex.indexedCount() == 0 && catalog.notes.isNotEmpty()
       val eligibleIds: Set<String>
@@ -825,9 +864,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val selected = ids.distinct()
     val folders = context.notebookFolders()
     if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
-    val (failed, lockedBlocked) = withContext(Dispatchers.IO) {
+    val (failed, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
       var failures = 0
       var lockedHits = 0
+      var unsupportedHits = 0
       for (id in selected) {
         ensureActive()
         try {
@@ -862,11 +902,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         } catch (_: LockedNoteActionBlocked) {
           failures++
           lockedHits++
+        } catch (_: UnsupportedDocument) {
+          failures++
+          unsupportedHits++
         } catch (_: Exception) {
           failures++
         }
       }
-      failures to lockedHits
+      Triple(failures, lockedHits, unsupportedHits)
     }
     refresh()
     when (action) {
@@ -882,8 +925,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       else -> Unit
     }
     if (failed > 0) {
-      message = if (lockedBlocked == failed) context.getString(R.string.qlock_action_blocked)
-      else context.getString(R.string.qn_manage_failed, failed, selected.size)
+      message = when {
+        lockedBlocked == failed -> context.getString(R.string.qlock_action_blocked)
+        unsupportedBlocked == failed -> context.getString(R.string.qmulti_unsupported_action)
+        else -> context.getString(R.string.qn_manage_failed, failed, selected.size)
+      }
     }
   }
 
@@ -936,6 +982,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == null }
         // D54 · Non si sposta nel cestino una cartella che contiene una nota bloccata.
         if (targets.any { it.locked }) return@withContext -1 to targets.size
+        // NUCLEO §5.1 · Non si sposta nel cestino una cartella che contiene documenti di versioni più nuove.
+        if (targets.any { it.id in listed.unsupported || !DocumentKind.isSupported(it.kind) }) {
+          return@withContext -2 to targets.size
+        }
         targets.count { info ->
           ensureActive()
           try {
@@ -952,8 +1002,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         } to targets.size
       }
       refresh()
-      if (failed < 0) {
+      if (failed == -1) {
         message = context.getString(R.string.qlock_folder_blocked)
+        return@operation
+      }
+      if (failed == -2) {
+        message = context.getString(R.string.qmulti_folder_blocked)
         return@operation
       }
       if (failed > 0) {
@@ -1027,8 +1081,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val (failed, unreadable) = withContext(Dispatchers.IO) {
       val listed = store.catalog()
       listed.notes.count { info ->
-        // M3 · Una nota bloccata (D54) non si elimina mai automaticamente né con «Svuota cestino» senza sblocco.
-        if (info.trashedAt == null || info.locked || !notes(info) || !folders.classified(info.folderId)) return@count false
+        // M3 / NUCLEO §5.1 · Note bloccate (D54) e documenti di tipi/versioni futuri non si purgano mai senza supporto.
+        if (info.trashedAt == null || info.locked || info.id in listed.unsupported || !DocumentKind.isSupported(info.kind) ||
+          !notes(info) || !folders.classified(info.folderId)
+        ) return@count false
         ensureActive()
         try {
           store.purge(info.id, listed.revisions.getValue(info.id), moment) { !it.locked && folders.classified(it.folderId) }
@@ -1052,7 +1108,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun openSettings() {
-    if (session != null) return
+    if (session != null || unsupportedOpen != null) return
     settingsOpen = true
     saved["settings"] = true
   }
@@ -1062,13 +1118,53 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<Boolean>("settings")
   }
 
-  /** Dalla biblioteca (o da ricerca N5): verifica D54 prima di aprire una nota bloccata. */
+  fun closeUnsupported() {
+    val current = unsupportedOpen ?: return
+    if (current.info.locked) unlockedNoteIds = unlockedNoteIds - current.info.id
+    closingUnsupported = current
+    unsupportedOpen = null
+    unsupportedRelocked = false
+    saved.remove<String>("unsupported")
+  }
+
+  /** BLOCKER #1 / D54 · Sblocca un documento futuro bloccato dopo rientro dallo sfondo o riavvio del processo. */
+  fun unlockUnsupportedDocument(authenticator: NoteAuthenticator) {
+    val current = unsupportedOpen ?: return
+    val info = current.info
+    if (!info.locked || !unsupportedRelocked || authenticating) return
+    viewModelScope.launch {
+      if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title)) {
+        unlockedNoteIds = unlockedNoteIds + info.id
+        unsupportedRelocked = false
+      }
+    }
+  }
+
+  /** Dalla biblioteca (o da ricerca N5): verifica il tipo (NUCLEO §5.1/§5.4) e il blocco D54 prima di aprire. */
   fun open(
     id: String,
     authenticator: NoteAuthenticator? = null,
     restorePage: String? = null,
     jump: SearchJump? = null,
   ) = operation(R.string.qn_open_failed) {
+    val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
+    val folders = context.notebookFolders()
+    folders.requireFolder(inspection.info.folderId)
+    if (folders.inTrash(inspection.info.folderId) || inspection.info.trashedAt != null) throw UnclassifiedFolder()
+    if (!inspection.supported) {
+      check(session == null)
+      if (inspection.info.locked && id !in unlockedNoteIds) {
+        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title)) {
+          return@operation
+        }
+        unlockedNoteIds = unlockedNoteIds + id
+      }
+      closeSettings()
+      unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
+      unsupportedRelocked = false
+      saved["unsupported"] = id
+      return@operation
+    }
     val doc = loadVisible(id)
     if (doc.info.locked && id !in unlockedNoteIds) {
       if (!authenticateLock(authenticator, R.string.qlock_prompt_open, doc.info.title)) {
@@ -1176,6 +1272,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun enforceRelock() {
     unlockedNoteIds = emptySet()
+    if (unsupportedOpen?.info?.locked == true) {
+      unsupportedRelocked = true
+    }
     if (activeLocked) {
       relocked = true
       // H7 / H1 / H2 · Chiude modali/anteprime sensibili e rimuove eventuali cache in chiaro sopra la nota bloccata.
@@ -1251,8 +1350,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   suspend fun recentNotes(): List<NoteInfo> {
     val folders = context.notebookFolders()
     val index = catalog.notes.associateBy { it.id }
+    val unsupportedIds = catalog.unsupported
     return device.opened.recent(except = session?.noteId).mapNotNull { index[it] }
-      .filter { it.trashedAt == null && folders.classified(it.folderId) && !folders.inTrash(it.folderId) }
+      .filter {
+        it.id !in unsupportedIds && DocumentKind.isSupported(it.kind) &&
+          it.trashedAt == null && folders.classified(it.folderId) && !folders.inTrash(it.folderId)
+      }
       .take(MAX_RECENT)
   }
 
@@ -1262,9 +1365,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val folderId = active.state.value.document.info.folderId
     val folders = context.notebookFolders()
     if (!folders.classified(folderId) || folders.inTrash(folderId)) return emptyList()
+    val unsupportedIds = catalog.unsupported
     return LibraryOrder.byCreation(
       catalog.notes.filter {
-        it.id != active.noteId && it.trashedAt == null && it.folderId == folderId
+        it.id != active.noteId && it.id !in unsupportedIds && DocumentKind.isSupported(it.kind) &&
+          it.trashedAt == null && it.folderId == folderId
       },
     ).take(MAX_RECENT)
   }
@@ -1304,6 +1409,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       dismissCompetingModals()
       closeSettings()
+      closeUnsupported()
       if (session != null && !flushAndCloseActive()) return@operation
       val folders = context.notebookFolders().forDisplay()
       val folder = folders.currentId
@@ -1441,7 +1547,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               !folders.inTrash(info.folderId)
           }
           val readable = catalog.notes.filter {
-            it.trashedAt == null && !it.locked && it.id != session?.noteId &&
+            it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) &&
+              it.trashedAt == null && !it.locked && it.id != session?.noteId &&
               folders.classified(it.folderId) && !folders.inTrash(it.folderId)
           }
           val targets = LibraryOrder.byLastOpened(readable, device.opened.at).take(MAX_SHARE_TARGETS)
@@ -1772,6 +1879,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun settled() {
     closing = null
     closingLocked = false
+    closingUnsupported = null
   }
 
   fun cover(id: String, cover: Cover?) = operation(R.string.qn_write_failed) {
@@ -1895,7 +2003,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun canCompareSamsung(selected: ImportPreview): Boolean = !selected.samsungCheckFailed &&
     selected.samsung != null && catalog.notes.any {
-      it.folderId == selected.folder && it.trashedAt == null && !it.locked && it.conversion != null &&
+      it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) &&
+        it.folderId == selected.folder && it.trashedAt == null && !it.locked && it.conversion != null &&
         it.id !in catalog.recordingDrafts
     }
 
@@ -2161,7 +2270,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     viewModelScope.launch(Dispatchers.IO) { preview.file.delete() }
   }
 
-  // H7 / D54 · Una nota bloccata non esce mai in chiaro (export SAF o stampa) finché l'utente non rimuove il blocco.
+  // H7 / D54 · Verifica solo il blocco D54 (`store.revisions` applica poi `UnsupportedDocument` dopo `allowed`).
   private fun isExportAuthorized(info: NoteInfo): Boolean = !info.locked
 
   fun startExport(ids: List<String>) = operation(R.string.qn_export_failed) {
