@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
@@ -32,13 +33,50 @@ import dev.pampa.pampanotes.core.quaderno.text.isRtlParagraph
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import kotlin.math.roundToInt
 
+private object BuiltinTypefaces {
+  val serifRegular: Typeface = Typeface.SERIF
+  val serifBold: Typeface by lazy { Typeface.create(Typeface.SERIF, Typeface.BOLD) }
+  val serifItalic: Typeface by lazy { Typeface.create(Typeface.SERIF, Typeface.ITALIC) }
+  val serifBoldItalic: Typeface by lazy { Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC) }
+  val monoRegular: Typeface = Typeface.MONOSPACE
+  val monoBold: Typeface by lazy { Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
+  val monoItalic: Typeface by lazy { Typeface.create(Typeface.MONOSPACE, Typeface.ITALIC) }
+  val monoBoldItalic: Typeface by lazy { Typeface.create(Typeface.MONOSPACE, Typeface.BOLD_ITALIC) }
+}
+
 internal class RunSpan(val style: TextStyle, private val boldFace: Typeface, var dark: Boolean) :
   MetricAffectingSpan(), NoCopySpan {
   override fun updateMeasureState(paint: TextPaint) {
     val size = style.fontSize ?: BODY_SIZE
     paint.textSize = size
-    if (style.bold) paint.typeface = boldFace
-    if (style.italic) paint.textSkewX = -0.22f
+    when (TextFont.fromId(style.font)) {
+      TextFont.SERIF -> {
+        val tf = when {
+          style.bold && style.italic -> BuiltinTypefaces.serifBoldItalic
+          style.bold -> BuiltinTypefaces.serifBold
+          style.italic -> BuiltinTypefaces.serifItalic
+          else -> BuiltinTypefaces.serifRegular
+        }
+        paint.typeface = tf
+        if (style.bold && !tf.isBold) paint.isFakeBoldText = true
+        if (style.italic && !tf.isItalic) paint.textSkewX = -0.22f
+      }
+      TextFont.MONOSPACE -> {
+        val tf = when {
+          style.bold && style.italic -> BuiltinTypefaces.monoBoldItalic
+          style.bold -> BuiltinTypefaces.monoBold
+          style.italic -> BuiltinTypefaces.monoItalic
+          else -> BuiltinTypefaces.monoRegular
+        }
+        paint.typeface = tf
+        if (style.bold && !tf.isBold) paint.isFakeBoldText = true
+        if (style.italic && !tf.isItalic) paint.textSkewX = -0.22f
+      }
+      TextFont.DEFAULT -> {
+        if (style.bold) paint.typeface = boldFace
+        if (style.italic) paint.textSkewX = -0.22f
+      }
+    }
     if (style.script != TextScript.NORMAL) {
       paint.textSize = size * .65f
       paint.baselineShift = (size * if (style.script == TextScript.SUPERSCRIPT) -.35f else .18f).roundToInt()

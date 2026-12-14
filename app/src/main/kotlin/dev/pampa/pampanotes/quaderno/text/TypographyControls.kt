@@ -26,6 +26,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.text.ParagraphAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
@@ -74,10 +75,23 @@ internal fun TypographyControls(editor: NotebookTextView?, formatting: TextForma
     FluidSheetScaffold(title = stylesTitle, insetBottom = false, actions = {
       FluidButton(stringResource(R.string.qtools_done), { styles = false }, fillWidth = true)
     }) {
-      Choices(mapOf(TextPreset.TITLE to R.string.qtype_title, TextPreset.SUBTITLE to R.string.qtype_subtitle,
-        TextPreset.BODY to R.string.qtype_body), formatting.preset) {
+      Choices(mapOf(
+        TextPreset.TITLE to R.string.qtype_title,
+        TextPreset.SUBTITLE to R.string.qtype_subtitle,
+        TextPreset.HEADING_3 to R.string.qlotto5_heading_3,
+        TextPreset.BODY to R.string.qtype_body,
+      ), formatting.preset) {
         editor.applyPreset(it)
         styles = false
+      }
+      FluidSectionHeader(stringResource(R.string.qlotto5_font_section))
+      val selectedFont = if (TextAttribute.FONT in formatting.mixed) null else TextFont.knownOrNull(formatting.style.font)
+      Choices(mapOf(
+        TextFont.DEFAULT to R.string.qlotto5_font_default,
+        TextFont.SERIF to R.string.qlotto5_font_serif,
+        TextFont.MONOSPACE to R.string.qlotto5_font_mono,
+      ), selectedFont) {
+        editor.setFont(it)
       }
       val script = formatting.style.script.takeUnless { TextAttribute.SCRIPT in formatting.mixed }
       FluidListGroup {

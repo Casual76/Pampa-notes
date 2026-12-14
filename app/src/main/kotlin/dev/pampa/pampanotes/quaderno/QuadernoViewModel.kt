@@ -49,6 +49,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.forDisplay
+import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
@@ -666,6 +667,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     unsupportedOpen = null
     unsupportedRelocked = false
+    templateFolder = null
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
@@ -709,6 +711,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var pagedRequest by mutableStateOf<Pair<String, Paper>?>(null)
     private set
 
+  /** Lotto 5 (NUCLEO §1.10) · Cartella bersaglio della galleria «Modelli di nota». */
+  var templateFolder by mutableStateOf<String?>(null)
+    private set
+
   fun requestPaged(folder: String, paper: Paper) {
     pagedRequest = folder to paper
   }
@@ -718,6 +724,37 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pagedRequest = null
     if (size != null) createPaged(folder, paper, size)
   }
+
+  fun requestTemplate(folder: String) {
+    templateFolder = folder
+  }
+
+  fun dismissTemplate() {
+    templateFolder = null
+  }
+
+  fun chooseTemplate(templateId: NoteTemplateId) {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    val folder = templateFolder ?: return
+    templateFolder = null
+    createFromTemplate(folder, templateId)
+  }
+
+  fun createFromTemplate(folder: String, templateId: NoteTemplateId) =
+    operation(R.string.qn_write_failed) {
+      check(session == null)
+      val folders = context.notebookFolders()
+      folders.requireFolder(folder)
+      if (folders.inTrash(folder)) throw UnclassifiedFolder()
+      val spacing = folders.spacing(folder, device.defaultSpacing)
+      val copy = localizedTemplateCopy(context.resources, templateId)
+      val note = buildTemplateNote(templateId, folder, copy, spacing = spacing, now = now())
+      activate(withContext(Dispatchers.IO) { store.save(note) })
+      refresh()
+    }
 
   private fun newNote(folder: String, paper: Paper, paginated: Boolean, size: PageSize?) =
     operation(R.string.qn_write_failed) {
@@ -1124,6 +1161,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     closingUnsupported = current
     unsupportedOpen = null
     unsupportedRelocked = false
+    templateFolder = null
     saved.remove<String>("unsupported")
   }
 
@@ -1160,6 +1198,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         unlockedNoteIds = unlockedNoteIds + id
       }
       closeSettings()
+      templateFolder = null
       unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
       unsupportedRelocked = false
       saved["unsupported"] = id
@@ -1395,6 +1434,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     transcriptionReview = null
     savingIds = null
     pagedRequest = null
+    templateFolder = null
     scanTarget = null
     pendingScanChoice = null
     if (!keepIncomingShare) dismissIncomingShare()
@@ -1420,6 +1460,42 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
       activate(withContext(Dispatchers.IO) { store.save(note) })
       refresh()
+    }
+  }
+
+  /** Lotto 5 · Azione widget «Modelli»: torna alla biblioteca e apre subito la galleria dei modelli sulla cartella attiva. */
+  fun openTemplateFromShortcut() = whenReady {
+    operation(R.string.qn_write_failed) {
+      if (isActiveRecording()) {
+        message = context.getString(R.string.qn_record_block)
+        return@operation
+      }
+      dismissCompetingModals()
+      closeSettings()
+      closeUnsupported()
+      if (session != null && !flushAndCloseActive()) return@operation
+      previousNotes = emptyList()
+      val folders = context.notebookFolders().forDisplay()
+      val folder = folders.currentId
+      folders.requireFolder(folder)
+      if (folders.inTrash(folder)) throw UnclassifiedFolder()
+      templateFolder = folder
+    }
+  }
+
+  /** Lotto 5 · Azione widget «Cerca»: torna alla biblioteca e attiva subito la barra di ricerca globale. */
+  fun openSearchFromShortcut() = whenReady {
+    operation(R.string.qn_write_failed) {
+      if (isActiveRecording()) {
+        message = context.getString(R.string.qn_record_block)
+        return@operation
+      }
+      dismissCompetingModals()
+      closeSettings()
+      closeUnsupported()
+      if (session != null && !flushAndCloseActive()) return@operation
+      previousNotes = emptyList()
+      pendingLibrarySearch = ""
     }
   }
 

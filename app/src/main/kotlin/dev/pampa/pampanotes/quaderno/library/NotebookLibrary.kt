@@ -128,6 +128,8 @@ internal class LibraryExtras(
   /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
   val onScan: ((String) -> Unit)? = null,
   val onShare: ((String) -> Unit)? = null,
+  /** Lotto 5 · Apertura della galleria «Modelli di nota» per la cartella corrente. */
+  val onNewTemplate: ((String) -> Unit)? = null,
   /** NUCLEO §5.1 · ID dei documenti di tipo o versione futuri (sola visualizzazione in biblioteca). */
   val unsupported: Set<String> = emptySet(),
 )
@@ -202,13 +204,6 @@ private fun LibraryBrowser(
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
-  LaunchedEffect(extras.initialSearchQuery) {
-    val incoming = extras.initialSearchQuery ?: return@LaunchedEffect
-    query = incoming
-    searching = true
-    searchScope = LibrarySearchScope.ALL
-    extras.onConsumeInitialSearch?.invoke()
-  }
   LaunchedEffect(query.isBlank(), view) {
     if (query.isBlank() || view != LibraryView.Folder) searchScope = LibrarySearchScope.ALL
   }
@@ -327,6 +322,7 @@ private fun LibraryBrowser(
   val rootTitle = stringResource(R.string.qlibrary_root)
   val newLabel = stringResource(R.string.qlibrary_new_note)
   val pagedLabel = stringResource(R.string.qlibrary_new_paged)
+  val templateLabel = stringResource(R.string.qlotto5_new_from_template)
   val allLabel = stringResource(R.string.qnav_all)
   val favoritesLabel = stringResource(R.string.qlibrary_favorites)
   val recordingsLabel = stringResource(R.string.qnav_recordings)
@@ -488,6 +484,22 @@ private fun LibraryBrowser(
   FluidBackHandler(enabled = goBack != null && sheet == null && coverId == null) { goBack?.invoke() }
 
   val drawer = rememberFluidDrawerState()
+  LaunchedEffect(extras.initialSearchQuery) {
+    val incoming = extras.initialSearchQuery ?: return@LaunchedEffect
+    drawer.snapTo(false)
+    if (savedView == LibraryView.Trash) savedView = LibraryView.Folder
+    choice.exit()
+    sheet = null
+    sorting = false
+    coverId = null
+    deleting = null
+    restoring = null
+    emptying = false
+    query = incoming
+    searching = true
+    searchScope = LibrarySearchScope.ALL
+    extras.onConsumeInitialSearch?.invoke()
+  }
   val pageBackdrop = rememberGlassBackdrop()
   val sideBackdrop = rememberGlassBackdrop()
   val pillScroll = rememberFluidFloatingTabBarScrollConnection()
@@ -646,6 +658,9 @@ private fun LibraryBrowser(
               }
               if (onNewPaged != null && writes) {
                 button("new-paged", FluidIcons.Description, pagedLabel, onClick = { onNewPaged(current, folderPaper) })
+              }
+              if (extras.onNewTemplate != null && writes) {
+                button("new-template", FluidIcons.GridView, templateLabel, onClick = { extras.onNewTemplate.invoke(current) })
               }
               if (extras.onScan != null && writes) {
                 button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })

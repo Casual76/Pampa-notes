@@ -24,7 +24,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
@@ -226,6 +228,49 @@ internal fun NotebookEditor(
   var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
   var eyedropperActive by remember(info.id) { mutableStateOf(false) }
   LaunchedEffect(page.id) { eyedropperActive = false }
+  /** Lotto 5 (NUCLEO §1.9 · H1) · Annunci TalkBack cortesi sequenziati (ri-annunciano anche testi identici e si smontano dopo 2 s). */
+  var sheetAnnouncement by remember(info.id) { mutableStateOf<Pair<Long, String>?>(null) }
+  var announcementSeq by remember(info.id) { mutableLongStateOf(0L) }
+  fun announceSheet(msg: String) {
+    if (msg.isNotEmpty()) sheetAnnouncement = (++announcementSeq) to msg
+  }
+  LaunchedEffect(sheetAnnouncement?.first) {
+    val current = sheetAnnouncement ?: return@LaunchedEffect
+    kotlinx.coroutines.delay(2_000L)
+    if (sheetAnnouncement?.first == current.first) sheetAnnouncement = null
+  }
+  var lastAnnouncedTool by remember(info.id) { mutableStateOf(tools.selected to tools.pen.brush) }
+  var lastAnnouncedReading by remember(info.id) { mutableStateOf(readingOnly) }
+  var lastAnnouncedRuler by remember(info.id) { mutableStateOf(rulerVisible) }
+  var lastAnnouncedEyedropper by remember(info.id) { mutableStateOf(eyedropperActive) }
+  LaunchedEffect(tools.selected, tools.pen.brush, readingOnly) {
+    val pair = tools.selected to tools.pen.brush
+    if (pair != lastAnnouncedTool) {
+      lastAnnouncedTool = pair
+      if (!readingOnly) {
+        val labelRes = if (tools.selected == EditorTool.PEN) penStyles[tools.pen.brush] ?: tools.selected.label else tools.selected.label
+        announceSheet(resources.getString(R.string.qlotto5_a11y_tool_changed, resources.getString(labelRes)))
+      }
+    }
+  }
+  LaunchedEffect(readingOnly) {
+    if (readingOnly != lastAnnouncedReading) {
+      lastAnnouncedReading = readingOnly
+      announceSheet(resources.getString(if (readingOnly) R.string.qlotto5_a11y_reading_on else R.string.qlotto5_a11y_reading_off))
+    }
+  }
+  LaunchedEffect(rulerVisible) {
+    if (rulerVisible != lastAnnouncedRuler) {
+      lastAnnouncedRuler = rulerVisible
+      announceSheet(resources.getString(if (rulerVisible) R.string.qlotto5_a11y_ruler_on else R.string.qlotto5_a11y_ruler_off))
+    }
+  }
+  LaunchedEffect(eyedropperActive) {
+    if (eyedropperActive != lastAnnouncedEyedropper) {
+      lastAnnouncedEyedropper = eyedropperActive
+      if (eyedropperActive) announceSheet(resources.getString(R.string.qlotto5_a11y_eyedropper_on))
+    }
+  }
   var outlineOpen by remember(info.id) { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
@@ -528,13 +573,17 @@ internal fun NotebookEditor(
   val undo: () -> Unit = {
     if (!selectionWork.cancel()) {
       finish()
+      val before = session.state.value
       session.undo()
+      if (session.state.value !== before) announceSheet(resources.getString(R.string.qlotto5_a11y_undone))
     }
   }
   val redo: () -> Unit = {
     if (!selectionWork.cancel()) {
       finish()
+      val before = session.state.value
       session.redo()
+      if (session.state.value !== before) announceSheet(resources.getString(R.string.qlotto5_a11y_redone))
     }
   }
   val back = {
@@ -709,7 +758,30 @@ internal fun NotebookEditor(
     )
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
       Box(Modifier.fillMaxWidth().weight(1f).imePadding().onSizeChanged { availableHeight = it.height }) {
-        val content = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
+        val baseCanvas = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
+        val activeToolLabel = when {
+          readingOnly -> stringResource(R.string.qlotto5_a11y_reading_on)
+          eyedropperActive -> stringResource(R.string.qlotto4_eyedropper)
+          tools.selected == EditorTool.PEN -> stringResource(penStyles[tools.pen.brush] ?: tools.selected.label)
+          else -> stringResource(tools.selected.label)
+        }
+        val content = if (note.paginated) {
+          stringResource(R.string.qlotto5_a11y_sheet_paged, baseCanvas, activeToolLabel, state.index + 1, note.pages.size)
+        } else {
+          stringResource(R.string.qlotto5_a11y_sheet_continuous, baseCanvas, activeToolLabel)
+        }
+        sheetAnnouncement?.let { (seq, msg) ->
+          key(seq) {
+            Box(
+              Modifier
+                .size(1.dp)
+                .semantics {
+                  liveRegion = LiveRegionMode.Polite
+                  contentDescription = msg
+                },
+            )
+          }
+        }
         Box(Modifier.fillMaxSize().background(surround).glassBackdropSource(backdrop)) {
           val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
           Box(Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)) {
@@ -720,8 +792,6 @@ internal fun NotebookEditor(
                 sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null; shapeRevert = null }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
-                sheet.onUndoGesture = undo
-                sheet.onRedoGesture = redo
                 sheet.onShapeStraightened = { pid, raw, straight -> shapeRevert = Triple(pid, raw, straight) }
                 sheet.onSelection = {
                   selectionWork.cancel()
@@ -750,6 +820,14 @@ internal fun NotebookEditor(
                 }
               } },
               update = { sheet ->
+                sheet.contentDescription = content
+                sheet.onUndoGesture = undo
+                sheet.onRedoGesture = redo
+                sheet.editor.onUndo = undo
+                sheet.editor.onRedo = redo
+                sheet.onRulerSnap = { deg ->
+                  announceSheet(resources.getString(R.string.qlotto5_a11y_ruler_snapped, deg))
+                }
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }

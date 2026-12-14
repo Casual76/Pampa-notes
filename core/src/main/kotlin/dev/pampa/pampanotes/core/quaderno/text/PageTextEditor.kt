@@ -8,6 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
 import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
@@ -20,13 +21,13 @@ import java.util.TreeMap
 enum class TextAttribute(val read: (TextStyle) -> Any?) {
   BOLD(TextStyle::bold), ITALIC(TextStyle::italic), UNDERLINE(TextStyle::underline),
   STRIKE(TextStyle::strike), FONT_SIZE(TextStyle::fontSize), COLOR(TextStyle::color),
-  HIGHLIGHT(TextStyle::highlight), SCRIPT(TextStyle::script),
+  HIGHLIGHT(TextStyle::highlight), SCRIPT(TextStyle::script), FONT(TextStyle::font),
 }
 
 const val BODY_SIZE = 28f
 
 enum class TextPreset(val size: Float, val bold: Boolean) {
-  TITLE(48f, true), SUBTITLE(36f, false), BODY(BODY_SIZE, false),
+  TITLE(48f, true), SUBTITLE(36f, false), HEADING_3(32f, true), BODY(BODY_SIZE, false),
 }
 
 data class TextFormatting(
@@ -130,6 +131,10 @@ class PageTextEditor(initial: PageText = PageText()) {
     it.copy(bold = preset.bold, fontSize = preset.size.takeUnless { preset == TextPreset.BODY })
   }
 
+  fun setFont(font: TextFont) = format {
+    it.copy(font = font.id)
+  }
+
   fun toggleScript(script: TextScript) {
     val state = formatting
     val target = if (TextAttribute.SCRIPT !in state.mixed && state.style.script == script) TextScript.NORMAL else script
@@ -231,6 +236,7 @@ class PageTextEditor(initial: PageText = PageText()) {
   fun format(transform: (TextStyle) -> TextStyle) {
     fun changed(style: TextStyle) = transform(style).also { result ->
       result.fontSize?.let { require(it in 1f..512f) }
+      result.font?.let { require(TextFont.isValidId(it)) }
     }
     if (left == right) {
       typingStyle = changed(formatting.style)
@@ -248,7 +254,8 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (inserted.isEmpty() || !inserted.isValidUtf16() || clip.spans.any {
         it.start !in 0 until it.end || it.end > inserted.length ||
           !inserted.isBoundary(it.start) || !inserted.isBoundary(it.end) ||
-          it.style.fontSize?.let { size -> size !in 1f..512f } == true
+          it.style.fontSize?.let { size -> size !in 1f..512f } == true ||
+          it.style.font?.let { font -> !TextFont.isValidId(font) } == true
       }) return false
     val start = left
     val end = right
@@ -394,7 +401,8 @@ private fun normalized(spans: List<TextSpan>): List<TextSpan> {
       val style = active.values.fold(plain) { a, b ->
         TextStyle(a.bold || b.bold, a.italic || b.italic, a.underline || b.underline, a.strike || b.strike,
           b.fontSize ?: a.fontSize, b.color ?: a.color, b.highlight ?: a.highlight,
-          if (b.script == TextScript.NORMAL) a.script else b.script)
+          if (b.script == TextScript.NORMAL) a.script else b.script,
+          b.font ?: a.font)
       }
       addRun(start, end, style)
       for (index in indices) {

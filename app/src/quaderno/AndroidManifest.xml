@@ -52,6 +52,17 @@
         android:name="android.app.shortcuts"
         android:resource="@xml/shortcuts" />
     </activity>
+    <receiver
+      android:name=".quaderno.widget.QuadernoWidgetProvider"
+      android:exported="true"
+      android:label="@string/qn_trial_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/quaderno_widget_info" />
+    </receiver>
     <service
       android:name=".quaderno.capture.NotebookCaptureService"
       android:exported="false"

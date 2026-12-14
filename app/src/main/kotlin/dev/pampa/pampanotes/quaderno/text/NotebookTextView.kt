@@ -26,6 +26,7 @@ import dev.antigravity.fluidengine.ui.R as EngineR
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
@@ -164,6 +165,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   fun setHighlight(color: Int?) = command { format { it.copy(highlight = color) } }
   fun clearFormatting() = command(PageTextEditor::clearFormatting)
   fun applyPreset(preset: TextPreset) = command { applyPreset(preset) }
+  fun setFont(font: TextFont) = command { setFont(font) }
   fun toggleScript(script: TextScript) = command { toggleScript(script) }
   fun setAlignment(alignment: ParagraphAlignment) = command { setAlignment(alignment) }
   fun setLineSpacing(percent: Int) = command { setLineSpacing(percent) }

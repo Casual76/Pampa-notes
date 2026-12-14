@@ -145,6 +145,8 @@ internal class NotebookSheet(context: Context) : ViewGroup(context) {
       invalidate()
     }
   internal var ruler: SheetRuler? = null
+  /** Lotto 5 · Invocato al passaggio su un angolo magnetico del righello per annunci TalkBack puntuali. */
+  var onRulerSnap: (Int) -> Unit = {}
   internal val effectiveRuler: SheetRuler? get() = if (rulerVisible && !readingOnly && !eyedropperActive) ruler else null
   /** Lotto 4 · Contagocce live sul foglio: tocca/trascina per prelevare un colore dalla scena pulita. */
   var eyedropperActive: Boolean = false
