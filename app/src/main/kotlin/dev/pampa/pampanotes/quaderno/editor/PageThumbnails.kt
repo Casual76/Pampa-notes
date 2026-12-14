@@ -10,6 +10,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withMatrix
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
@@ -178,7 +179,7 @@ internal suspend fun renderPageThumbnail(
     val result = createBitmap(edge, height, Bitmap.Config.ARGB_8888)
     try {
       val canvas = Canvas(result)
-      canvas.drawColor(Color.WHITE)
+      canvas.drawColor(if (page.pdf == null && page.paperFollowsTheme) page.paperTint.lightArgb else Color.WHITE)
       val matrix = Matrix().apply { setScale(scale, scale) }
       PaperRenderer().draw(canvas, page, matrix, false, { asset, index -> bitmaps[asset.sha256 to index] }, missingMedia)
       val ink = NotebookInkRenderer()

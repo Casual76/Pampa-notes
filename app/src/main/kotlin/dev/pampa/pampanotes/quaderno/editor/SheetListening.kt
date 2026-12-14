@@ -33,6 +33,25 @@ internal class SheetListening(private val sheet: NotebookSheet) {
 
   fun cancelTap() { tap = null }
 
+  /** L16 · Verifica senza effetti collaterali se un tocco su [point] colpisce un'ancora audio durante la riproduzione. */
+  fun hitsAnchorAt(point: ScreenPoint): Boolean {
+    val lookup = index ?: return false
+    if (sheet.transform == null) return false
+    val slot = sheet.slotAtScreen(point) ?: return false
+    val targetPage = sheet.pages[slot.index]
+    val at = sheet.screenToPage(point, slot)
+    val x = at.x.toFloat()
+    val y = at.y.toFloat()
+    val radius = (14f * sheet.resources.displayMetrics.density / sheet.pageScale(slot)).toFloat()
+    val textAt = if (targetPage.id == sheet.page.id) textPosition(x, y)
+    else if (targetPage.text.anchors.isNotEmpty()) {
+      sheet.staticLayoutFor(targetPage)?.let {
+        textPosition(it, NotebookTextView.MARGIN, NotebookTextView.MARGIN, x, y)
+      }
+    } else null
+    return lookup.hit(targetPage.id, x, y, radius, textAt).isNotEmpty()
+  }
+
   fun input(event: MotionEvent) {
     val lookup = index ?: return
     when (event.actionMasked) {

@@ -39,7 +39,25 @@ internal class ToolPreferences(context: Context) {
     preferences.edit { putString("favorites", Json.encodeToString(pens)) }
   }
 
+  /** N6b · Ultimi colori inchiostro usati (fino a [MAX_RECENT_COLORS], opachi ARGB), persistiti fra riavvii. */
+  fun recentColors(): List<Int> = runCatching {
+    val saved = preferences.getString("recent_colors", null) ?: return emptyList()
+    Json.decodeFromString<List<Int>>(saved)
+      .map { it or 0xff000000.toInt() }
+      .distinct()
+      .take(MAX_RECENT_COLORS)
+  }.getOrDefault(emptyList())
+
+  fun saveRecentColors(colors: List<Int>) {
+    val normalized = colors.map { it or 0xff000000.toInt() }.distinct().take(MAX_RECENT_COLORS)
+    preferences.edit { putString("recent_colors", Json.encodeToString(normalized)) }
+  }
+
   private fun PenPreset.valid() = width in .01f..1024f && brush != Brush.TAPE
+
+  companion object {
+    const val MAX_RECENT_COLORS = 8
+  }
 
   private fun NotebookTools.forNewNote(drawWithFinger: Boolean = false) =
     copy(selected = EditorTool.PEN, drawWithFinger = drawWithFinger)

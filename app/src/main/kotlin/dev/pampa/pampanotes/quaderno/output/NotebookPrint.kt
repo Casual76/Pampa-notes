@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfDocument
 import androidx.core.graphics.createBitmap
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
@@ -77,7 +78,7 @@ class NotebookPrint internal constructor(
             val target = document.startPage(info)
             try {
               val canvas = target.canvas
-              canvas.drawColor(Color.WHITE)
+              canvas.drawColor(if (page.pdf == null) page.paperTint.lightArgb else Color.WHITE)
               val scale = slice.width / page.width
               canvas.scale(scale, if (sheet.paginated) slice.height / page.height else scale)
               canvas.translate(0f, -slice.top)
@@ -117,7 +118,7 @@ class NotebookPrint internal constructor(
     val h = (page.height * scale).toInt().coerceIn(1, maxEdge.toInt())
     val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     try {
-      bitmap.eraseColor(Color.WHITE)
+      bitmap.eraseColor(if (page.pdf == null) page.paperTint.lightArgb else Color.WHITE)
       val canvas = Canvas(bitmap)
       canvas.scale(w / page.width, h / page.height)
       media.pdfPages().use { backgrounds ->

@@ -153,7 +153,7 @@ internal fun PageList(
   PageFormatDialog(visible && formats, state.page, onPick = { size ->
     formats = false
     if (session.insertPage(size)) close()
-  }, onDismiss = { formats = false })
+  }, onDismiss = { formats = false }, notePages = state.document.pages)
   if (deleting) {
     FluidAlert(
       onDismissRequest = { deleting = false },

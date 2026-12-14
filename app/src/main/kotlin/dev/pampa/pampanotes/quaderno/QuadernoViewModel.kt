@@ -1922,6 +1922,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** N6b · Tinta di sfondo carta della pagina aperta (solo pagine non-PDF). */
+  fun paperTint(tint: PaperTint) {
+    val active = session ?: return
+    val current = active.state.value
+    if (current.page.pdf != null) return
+    active.edit(current.page.withPaperTint(tint))
+  }
+
   fun chooseMany(uris: List<Uri>) {
     val selected = uris.distinct()
     if (selected.isEmpty()) return

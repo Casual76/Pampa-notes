@@ -14,8 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.LayoutDirection
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
@@ -63,28 +65,34 @@ internal fun NotebookToolDock(
   clearTapes: (() -> Unit)? = null,
   stacked: Boolean = false,
   onKeyboard: (() -> Unit)? = null,
+  /** N6b · Colori recenti condivisi e persistiti fra riavvii. */
+  recents: FluidRecentColors = rememberFluidRecentColors(),
+  /** U02 · Modalità mancini: sposta ruota e impostazioni strumenti nel lato sinistro della capsula. */
+  leftHanded: Boolean = false,
 ) {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
   val source = remember(origin, namespace) { origin?.let { FluidTransitionSource(it, namespace) } }
   val settings = stringResource(R.string.qtools_settings)
-  val recents = rememberFluidRecentColors()
+  val sideControls: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+    FluidCapsuleAction(
+      icon = FluidIcons.Palette,
+      contentDescription = stringResource(R.string.qtools_wheel),
+      modifier = Modifier.inkSample(tools.activePen, dark),
+      onClick = onWheel,
+    )
+    ToolAnchor(Options.Settings, namespace) {
+      FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { origin = Options.Settings })
+    }
+  }
+  val physicalLeading = leftHanded != (LocalLayoutDirection.current == LayoutDirection.Rtl)
   FluidFloatingCapsule(
     modifier = modifier,
     placement = if (stacked) FluidFloatingCapsulePlacement.Free else FluidFloatingCapsulePlacement.ReplacingTabBar,
     avoidKeyboard = !stacked,
     label = stringResource(R.string.qtools_tools),
-    trailing = {
-      FluidCapsuleAction(
-        icon = FluidIcons.Palette,
-        contentDescription = stringResource(R.string.qtools_wheel),
-        modifier = Modifier.inkSample(tools.activePen, dark),
-        onClick = onWheel,
-      )
-      ToolAnchor(Options.Settings, namespace) {
-        FluidCapsuleAction(FluidIcons.Tune, settings, onClick = { origin = Options.Settings })
-      }
-    },
+    leading = if (physicalLeading) sideControls else null,
+    trailing = if (physicalLeading) null else sideControls,
   ) {
     Row(
       modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
@@ -109,11 +117,13 @@ internal fun NotebookToolDock(
         )
       }
       val pen = tools.activePen
+      val supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER
+      val rawWellColor = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark)
       FluidColorWell(
-        color = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark),
+        color = if (supportsOpacity) rawWellColor else rawWellColor.copy(alpha = 1f),
         onColorChange = { onTools(tools.pickInk(it, dark)) },
         label = stringResource(if (tools.selected == EditorTool.TEXT) R.string.qtools_pen_color else R.string.qtools_color),
-        supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER,
+        supportsOpacity = supportsOpacity,
         recents = recents,
       )
       FluidCapsuleAction(
@@ -208,11 +218,11 @@ private fun InkOptions(
   if (tools.selected == EditorTool.PEN) PenTipStrip(tools, onTools, dark)
   if (tools.selected != EditorTool.TAPE) FavoriteTipButton(tools, dark)
   val pen = tools.activePen
-  QuickInkColors(tools, onTools, dark)
+  QuickInkColors(tools, onTools, dark, recents)
   FluidListGroup {
     FluidColorRow(
       title = stringResource(R.string.qtools_color),
-      color = pen.displayColor(dark),
+      color = if (tools.selected == EditorTool.PEN) pen.displayColor(dark) else pen.displayColor(dark).copy(alpha = 1f),
       onColorChange = { onTools(tools.pickInk(it, dark)) },
       supportsOpacity = tools.selected == EditorTool.PEN,
       recents = recents,

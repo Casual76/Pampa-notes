@@ -4,27 +4,39 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.tools.penStyles
+import dev.pampa.pampanotes.quaderno.tools.sizeText
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -46,6 +58,8 @@ internal fun SelectionDock(
   onCopy: ((Boolean) -> Unit)? = null,
   /** N6 · Condivide la selezione corrente come immagine PNG in chiaro verso altre app (nascosto se bloccata). */
   onShare: (() -> Unit)? = null,
+  /** N6b · Colori recenti condivisi col selettore colore della selezione. */
+  recents: FluidRecentColors = rememberFluidRecentColors(),
 ) = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
@@ -92,9 +106,11 @@ internal fun SelectionDock(
     }, destructive = true, enabled = !working)
     FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
   }
-  if (adjusting && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description,
+  if (adjusting && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description, recents,
     dismiss = { adjusting = false },
-    apply = { size, angle, rgb -> submit { requested -> SelectionEdits.adjust(page, requested, size, angle, rgb) } })
+    apply = { size, angle, rgb, strokeWidth, brush ->
+      submit { requested -> SelectionEdits.adjust(page, requested, size, angle, rgb, strokeWidth, brush) }
+    })
 }
 
 @Composable
@@ -105,27 +121,33 @@ private fun SelectionOptions(
   bitmap: AssetBitmap,
   dark: Boolean,
   description: String,
+  recents: FluidRecentColors,
   dismiss: () -> Unit,
-  apply: (Float, Float, Int?) -> Unit,
+  apply: (Float, Float, Int?, Float?, Brush?) -> Unit,
 ) {
   var size by remember { mutableFloatStateOf(100f) }
   var angle by remember { mutableFloatStateOf(0f) }
   var tint by remember { mutableStateOf<Int?>(null) }
+  var widthOverride by remember { mutableStateOf<Float?>(null) }
+  var brushOverride by remember { mutableStateOf<Brush?>(null) }
   val label = stringResource(R.string.qn_transform_selection)
   val sample = remember(page, ids) {
     NotePage(width = page.width, height = page.height, paper = Paper.PLAIN,
       strokes = page.strokes.filter { it.id in ids },
       images = page.images.filter { it.id in ids && !it.locked })
   }
+  val editableInk = remember(sample) { sample.strokes.filter { it.brush != Brush.TAPE } }
+  val editablePens = remember(sample) { sample.strokes.filter { it.brush != Brush.TAPE && it.brush != Brush.HIGHLIGHTER } }
   FluidGlassSheet(visible = true, onDismissRequest = dismiss, paneTitle = label) {
     FluidSheetScaffold(
       title = label,
       actions = {
-        FluidButton(stringResource(R.string.qn_apply), { apply(size / 100f, angle, tint) },
-          enabled = size != 100f || angle != 0f || tint != null, fillWidth = true)
+        FluidButton(stringResource(R.string.qn_apply), { apply(size / 100f, angle, tint, widthOverride, brushOverride) },
+          enabled = size != 100f || angle != 0f || tint != null || widthOverride != null || brushOverride != null,
+          fillWidth = true)
       },
     ) {
-      SelectionPreview(sample, frame, bitmap, dark, size / 100f, angle, tint, description)
+      SelectionPreview(sample, frame, bitmap, dark, size / 100f, angle, tint, widthOverride, brushOverride, description)
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center) {
         FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller), {
@@ -141,6 +163,8 @@ private fun SelectionOptions(
           size = 100f
           angle = 0f
           tint = null
+          widthOverride = null
+          brushOverride = null
         })
       }
       FluidSliderRow(stringResource(R.string.qn_selection_size), size,
@@ -149,10 +173,61 @@ private fun SelectionOptions(
       FluidSliderRow(stringResource(R.string.qn_selection_angle), angle,
         { angle = it.roundToInt().toFloat() }, valueRange = -180f..180f, valueLabel = "${angle.roundToInt()}°",
         snapValues = listOf(-90f, -45f, 0f, 45f, 90f))
+      editableInk.firstOrNull()?.let { firstInk ->
+        val maxWidth = maxOf(if (editableInk.all { it.brush == Brush.HIGHLIGHTER }) 48f else 24f, firstInk.width)
+        val shownWidth = (widthOverride ?: firstInk.width).coerceIn(1f, maxWidth)
+        FluidSliderRow(
+          title = stringResource(R.string.qn6b_selection_thickness),
+          value = shownWidth,
+          onValueChange = { widthOverride = ((it * 2f).roundToInt() / 2f).coerceIn(1f, maxWidth) },
+          valueRange = 1f..maxWidth,
+          valueLabel = sizeText(shownWidth),
+        )
+      }
+      if (editablePens.isNotEmpty()) {
+        val currentBrush = brushOverride ?: editablePens.map { it.brush }.distinct().singleOrNull()
+        val scheme = MaterialTheme.colorScheme
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.qn6b_selection_brush),
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          ) {
+            for ((brush, labelRes) in penStyles) {
+              val isSelected = currentBrush == brush
+              val brushLabel = stringResource(labelRes)
+              Box(
+                modifier = Modifier
+                  .clip(FluidCapsuleShape)
+                  .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                  .semantics { selected = isSelected }
+                  .fluidPressable(
+                    onClick = { brushOverride = brush },
+                    role = Role.RadioButton,
+                    focusShape = FluidCapsuleShape,
+                    grip = FluidPressGrip.YieldsToScroll,
+                  )
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = brushLabel,
+                  style = MaterialTheme.typography.labelLarge,
+                  color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                )
+              }
+            }
+          }
+        }
+      }
       sample.strokes.firstOrNull()?.let { first ->
         val display = visibleTextColor(tint ?: first.color, dark) or 0xff000000.toInt()
         FluidColorRow(title = stringResource(R.string.qn_selection_ink), color = Color(display),
-          supportsOpacity = false, onColorChange = { tint = visibleTextColor(it.toArgb(), dark) })
+          supportsOpacity = false, recents = recents, onColorChange = { tint = visibleTextColor(it.toArgb(), dark) })
       }
       FluidButton(stringResource(R.string.qn_cancel), dismiss, fillWidth = true)
     }
@@ -168,14 +243,24 @@ private fun SelectionPreview(
   scale: Float,
   angle: Float,
   tint: Int?,
+  widthOverride: Float?,
+  brushOverride: Brush?,
   description: String,
 ) {
   val paper = remember { PaperRenderer() }
   val ink = remember { NotebookInkRenderer() }
   DisposableEffect(ink) { onDispose { ink.clear() } }
-  val strokes = remember(sample, tint) {
-    if (tint == null) sample.strokes else sample.strokes.map {
-      it.copy(color = (it.color and 0xff000000.toInt()) or (tint and 0xffffff))
+  val strokes = remember(sample, tint, widthOverride, brushOverride, scale) {
+    if (tint == null && widthOverride == null && brushOverride == null) sample.strokes else sample.strokes.map { stroke ->
+      val nextColor = if (tint == null) stroke.color else (stroke.color and 0xff000000.toInt()) or (tint and 0xffffff)
+      // MEDIUM #9 · Compensazione per graphicsLayer(scale) così l'anteprima mostra lo spessore finale reale di adjust().
+      val nextWidth = if (widthOverride != null && stroke.brush != Brush.TAPE) {
+        (widthOverride / scale.coerceAtLeast(0.01f)).coerceIn(0.01f, 1024f)
+      } else stroke.width
+      val nextBrush = if (brushOverride != null && stroke.brush != Brush.TAPE && stroke.brush != Brush.HIGHLIGHTER) {
+        brushOverride
+      } else stroke.brush
+      stroke.copy(color = nextColor, width = nextWidth, brush = nextBrush)
     }
   }
   Box(Modifier.fillMaxWidth().height(FluidFloatingCapsuleDefaults.Height * 2.5f)

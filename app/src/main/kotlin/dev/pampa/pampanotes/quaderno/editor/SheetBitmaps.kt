@@ -40,6 +40,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import kotlinx.coroutines.*
@@ -425,7 +426,7 @@ internal suspend fun renderThumbnail(
       val rendered = createBitmap(size, size, Bitmap.Config.ARGB_8888)
       result = rendered
       val canvas = Canvas(rendered)
-      canvas.drawColor(Color.WHITE)
+      canvas.drawColor(if (page.pdf == null && page.paperFollowsTheme) page.paperTint.lightArgb else Color.WHITE)
       canvas.clipRect(0f, -contentTop * scale, size.toFloat(), (page.height - contentTop) * scale)
       PaperRenderer().draw(canvas, page, matrix, false,
         { asset, index -> bitmaps[BitmapKey(asset, index)] }, preview.missingMedia)

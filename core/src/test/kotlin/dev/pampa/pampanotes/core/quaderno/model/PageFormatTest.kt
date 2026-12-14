@@ -26,7 +26,9 @@ class PageFormatTest {
     assertEquals(PageFormat.A4 to PageOrientation.PORTRAIT, formatOf(1080f, 1528f))
     assertEquals(PageFormat.A4 to PageOrientation.LANDSCAPE, formatOf(842f, 595f))
     assertEquals(PageFormat.LETTER to PageOrientation.PORTRAIT, formatOf(612f, 792f))
-    assertNull(formatOf(1080f, 1080f))
+    assertEquals(PageFormat.SQUARE to PageOrientation.PORTRAIT, formatOf(1080f, 1080f))
+    assertEquals(PageFormat.A5 to PageOrientation.PORTRAIT, formatOf(764f, 1081f))
+    assertNull(formatOf(1080f, 2000f))
     assertNull(formatOf(1080f, 40_000f))
   }
 

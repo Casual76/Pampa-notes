@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -43,9 +44,11 @@ import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.FluidRecentColors
 import dev.antigravity.fluidengine.ui.fluid.fluidColorName
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
 import dev.antigravity.fluidengine.ui.fluid.icons.ArrowBack
 import dev.antigravity.fluidengine.ui.fluid.icons.FilterList
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
@@ -78,6 +81,7 @@ internal fun NotebookWheel(
   onRedo: () -> Unit,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
+  recents: FluidRecentColors = rememberFluidRecentColors(),
 ) {
   var page by remember { mutableStateOf(WheelPage.Main) }
   val back = { page = WheelPage.Main }
@@ -114,10 +118,14 @@ internal fun NotebookWheel(
         val laser = tools.selected == EditorTool.LASER
         val current = if (laser) Color(tools.laserColor) else pen.displayColor(dark)
         val border = MaterialTheme.colorScheme.onSurface.copy(alpha = .35f)
-        for (color in FluidInkDefaults.QuickColors + FluidColorGrid.first()) {
-          val next = color.copy(alpha = current.alpha)
+        val palette = (recents.colors.take(4) + FluidInkDefaults.QuickColors + FluidColorGrid.first())
+          .distinctBy { it.copy(alpha = 1f).toArgb() }
+          .take(12)
+        for (color in palette) {
+          val opaque = color.copy(alpha = 1f)
+          val next = opaque.copy(alpha = current.alpha)
           FluidColorDot(
-            color = color,
+            color = opaque,
             modifier = Modifier.drawWithContent {
               drawContent()
               drawCircle(border, radius = 15.dp.toPx(), style = Stroke(1.dp.toPx()))
@@ -125,6 +133,7 @@ internal fun NotebookWheel(
             selected = current == next,
             label = fluidColorName(next, fluidLanguage()),
             onClick = {
+              recents.add(opaque)
               onTools(tools.pickInk(next, dark))
               back()
             },

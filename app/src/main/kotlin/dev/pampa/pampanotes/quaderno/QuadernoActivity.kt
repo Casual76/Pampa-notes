@@ -345,6 +345,12 @@ private fun NotebookPages(
         defaultSpacing = model.device.defaultSpacing,
         onDefaultSpacing = model.device::chooseDefaultSpacing,
         onClearRecentsAndPositions = model::clearRecentsAndPositions,
+        pageScrollMode = model.device.pageScrollMode,
+        onPageScrollMode = model.device::choosePageScrollMode,
+        fingerTapUndo = model.device.fingerTapUndo,
+        onFingerTapUndo = model.device::chooseFingerTapUndo,
+        leftHanded = model.device.leftHanded,
+        onLeftHanded = model.device::chooseLeftHanded,
       )
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
@@ -453,6 +459,11 @@ private fun NotebookPages(
           } },
           onPaper = model::paper,
           onSpacing = model::spacing,
+          onPaperTint = model::paperTint,
+          pageScrollMode = model.device.pageScrollMode,
+          onPageScrollMode = model.device::choosePageScrollMode,
+          fingerTapUndo = model.device.fingerTapUndo,
+          leftHanded = model.device.leftHanded,
           onImage = { center ->
             model.expectImage(center)
             image.launch(arrayOf("image/*"))

@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.quaderno.media.setCrop
 import kotlin.math.ceil
@@ -53,8 +54,9 @@ internal class PaperRenderer {
     try {
       canvas.concat(matrix)
       if (!canvas.clipRect(0f, 0f, page.width, page.height) || !canvas.getClipBounds(clip)) return
-      val themed = dark && page.paperFollowsTheme
-      canvas.drawColor(if (themed) Color.BLACK else Color.WHITE)
+      val follows = page.paperFollowsTheme
+      val themed = dark && follows
+      canvas.drawColor(if (follows) page.paperTint.backgroundArgb(themed) else Color.WHITE)
       val pdf = page.pdf
       if (pdf == null) {
         ruling(canvas, page, themed)

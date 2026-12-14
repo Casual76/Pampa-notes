@@ -24,14 +24,15 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 
-private enum class SettingsPicker { Pen, Paper, Theme, Lead }
+private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll }
 
 private val LEAD_CHOICES = listOf(0, 1, 2, 3, 5, 10)
 
 /**
- * N4 / D55 · Le Impostazioni dal piede del cassetto e della barra laterale: scrittura (penna di serie, dito,
- * tasto laterale/gomma, guida), carta di serie per tutte le cartelle senza scelta propria (M8) e tema, anticipo
- * di riascolto (D35), biblioteca (regola cestino D52, azzeramento recenti e posizioni), anteprima pillola e versione.
+ * N4 / D55 / N6b · Le Impostazioni dal piede del cassetto e della barra laterale: scrittura (penna di serie, dito,
+ * tasto laterale/gomma, guida, gesti a 2/3 dita, modalità mancini U02), carta di serie per tutte le cartelle senza
+ * scelta propria (M8), tema e scorrimento pagine (D49), anticipo di riascolto (D35), biblioteca (regola cestino D52,
+ * azzeramento recenti e posizioni), anteprima pillola e versione.
  */
 @Composable
 internal fun QuadernoSettingsPage(
@@ -47,6 +48,12 @@ internal fun QuadernoSettingsPage(
   defaultSpacing: Int = PaperSpacing.DEFAULT,
   onDefaultSpacing: (Int) -> Unit = {},
   onClearRecentsAndPositions: () -> Unit = {},
+  pageScrollMode: PageScrollMode = PageScrollMode.CONTINUOUS,
+  onPageScrollMode: (PageScrollMode) -> Unit = {},
+  fingerTapUndo: Boolean = true,
+  onFingerTapUndo: (Boolean) -> Unit = {},
+  leftHanded: Boolean = false,
+  onLeftHanded: (Boolean) -> Unit = {},
 ) {
   val context = LocalContext.current
   val toolPrefs = remember(context) { ToolPreferences(context) }
@@ -78,6 +85,10 @@ internal fun QuadernoSettingsPage(
   val eraserHlDetail = stringResource(R.string.qnav_settings_eraser_hl_detail)
   val guideTitle = stringResource(R.string.qnav_settings_guide)
   val guideDetail = stringResource(R.string.qnav_settings_guide_detail)
+  val fingerTapUndoTitle = stringResource(R.string.qn6b_finger_tap_undo)
+  val fingerTapUndoDetail = stringResource(R.string.qn6b_finger_tap_undo_detail)
+  val leftHandedTitle = stringResource(R.string.qn6b_left_handed)
+  val leftHandedDetail = stringResource(R.string.qn6b_left_handed_detail)
 
   val paperAppearanceSection = stringResource(R.string.qnav_settings_paper_appearance)
   val paperTitle = stringResource(R.string.qnav_settings_paper)
@@ -86,6 +97,8 @@ internal fun QuadernoSettingsPage(
   else "$paperLabel · ${stringResource(spacingLabel(defaultSpacing))}"
   val themeTitle = stringResource(R.string.qnav_settings_theme)
   val themeSubtitle = stringResource(themeLabelRes(theme))
+  val pageScrollTitle = stringResource(R.string.qn6b_page_scroll)
+  val pageScrollSubtitle = stringResource(pageScrollLabelRes(pageScrollMode))
 
   val playbackSection = stringResource(R.string.qnav_settings_playback)
   val leadTitle = stringResource(R.string.qnav_settings_lead)
@@ -137,6 +150,20 @@ internal fun QuadernoSettingsPage(
           checked = tools.writingGuide,
           onCheckedChange = { guide -> updateTools { it.copy(writingGuide = guide) } },
         )
+        FluidListDivider()
+        FluidToggleRow(
+          title = fingerTapUndoTitle,
+          subtitle = fingerTapUndoDetail,
+          checked = fingerTapUndo,
+          onCheckedChange = onFingerTapUndo,
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = leftHandedTitle,
+          subtitle = leftHandedDetail,
+          checked = leftHanded,
+          onCheckedChange = onLeftHanded,
+        )
       }
     }
     item("paper-appearance-title") { FluidSectionHeader(paperAppearanceSection) }
@@ -145,6 +172,8 @@ internal fun QuadernoSettingsPage(
         FluidListRow(title = paperTitle, subtitle = paperSubtitle, onClick = { picker = SettingsPicker.Paper })
         FluidListDivider()
         FluidListRow(title = themeTitle, subtitle = themeSubtitle, onClick = { picker = SettingsPicker.Theme })
+        FluidListDivider()
+        FluidListRow(title = pageScrollTitle, subtitle = pageScrollSubtitle, onClick = { picker = SettingsPicker.PageScroll })
       }
     }
     item("playback-title") { FluidSectionHeader(playbackSection) }
@@ -279,6 +308,34 @@ internal fun QuadernoSettingsPage(
   }
 
   FluidGlassSheet(
+    visible = picker == SettingsPicker.PageScroll,
+    onDismissRequest = { picker = null },
+    paneTitle = pageScrollTitle,
+  ) {
+    FluidSheetScaffold(title = pageScrollTitle) {
+      FluidListGroup {
+        PageScrollMode.entries.forEachIndexed { index, mode ->
+          if (index > 0) FluidListDivider()
+          val chosen = pageScrollMode == mode
+          FluidListRow(
+            title = stringResource(pageScrollLabelRes(mode)),
+            subtitle = "",
+            selected = chosen,
+            disclosure = false,
+            badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+            onClick = {
+              if (picker == SettingsPicker.PageScroll) {
+                onPageScrollMode(mode)
+                picker = null
+              }
+            },
+          )
+        }
+      }
+    }
+  }
+
+  FluidGlassSheet(
     visible = picker == SettingsPicker.Lead,
     onDismissRequest = { picker = null },
     paneTitle = leadTitle,
@@ -340,4 +397,9 @@ private fun themeLabelRes(theme: ThemeChoice): Int = when (theme) {
   ThemeChoice.SYSTEM -> R.string.qnav_theme_system
   ThemeChoice.LIGHT -> R.string.qnav_theme_light
   ThemeChoice.DARK -> R.string.qnav_theme_dark
+}
+
+private fun pageScrollLabelRes(mode: PageScrollMode): Int = when (mode) {
+  PageScrollMode.CONTINUOUS -> R.string.qn6b_scroll_continuous
+  PageScrollMode.HORIZONTAL -> R.string.qn6b_scroll_horizontal
 }

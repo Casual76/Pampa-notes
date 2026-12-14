@@ -14,6 +14,8 @@ class PageStrip(
   pages: List<NotePage>,
   val paginated: Boolean,
   val gapRatio: Double = DEFAULT_GAP_RATIO,
+  val continuousScroll: Boolean = true,
+  val activeIndex: Int = 0,
 ) {
   init {
     require(pages.isNotEmpty()) { "La nota deve avere almeno una pagina" }
@@ -44,9 +46,11 @@ class PageStrip(
       (minOf(bottom, bottomY) - maxOf(top, topY)).coerceAtLeast(0.0)
   }
 
-  /** `true` quando le pagine scorrono in verticale continuo (nota a pagine con almeno due pagine). */
-  val continuous: Boolean = paginated && pages.size > 1
-  val width: Double = pages.first().width.toDouble()
+  private val safeActive: Int = activeIndex.coerceIn(pages.indices)
+
+  /** `true` quando le pagine scorrono in verticale continuo (nota a pagine con almeno due pagine e sfoglio continuo). */
+  val continuous: Boolean = paginated && continuousScroll && pages.size > 1
+  val width: Double = if (continuous) pages.first().width.toDouble() else pages[safeActive].width.toDouble()
   val gap: Double = if (continuous) width * gapRatio else 0.0
   val slots: List<Slot>
   val height: Double
@@ -58,15 +62,19 @@ class PageStrip(
     var y = 0.0
     for (i in pages.indices) {
       val page = pages[i]
-      val scale = if (continuous) width / page.width.toDouble() else 1.0
-      val top = if (i == 0) 0.0 else y + gap
-      val bottom = top + page.height.toDouble() * scale
-      built += Slot(i, page.id, page.width, page.height, top, bottom, scale)
+      if (continuous) {
+        val scale = width / page.width.toDouble()
+        val top = if (i == 0) 0.0 else y + gap
+        val bottom = top + page.height.toDouble() * scale
+        built += Slot(i, page.id, page.width, page.height, top, bottom, scale)
+        y = bottom
+      } else {
+        built += Slot(i, page.id, page.width, page.height, 0.0, page.height.toDouble(), 1.0)
+      }
       byId[page.id] = i
-      y = bottom
     }
     slots = built
-    height = y
+    height = if (continuous) y else pages[safeActive].height.toDouble()
     indexById = byId
   }
 
@@ -79,6 +87,7 @@ class PageStrip(
   /** Indici delle pagine che intersecano la fascia verticale `[topY, bottomY]` della striscia, in `O(log N)`. */
   fun visibleRange(topY: Double, bottomY: Double): IntRange {
     if (bottomY < topY || bottomY < 0.0 || topY > height) return IntRange.EMPTY
+    if (!continuous) return safeActive..safeActive
     val first = firstWithBottomAtLeast(topY)
     val last = lastWithTopAtMost(bottomY)
     return if (first in slots.indices && last in slots.indices && first <= last) first..last else IntRange.EMPTY
@@ -87,12 +96,14 @@ class PageStrip(
   /** Pagina che contiene [stripY], oppure `null` se [stripY] cade nello spazio fra pagine o fuori dalla striscia. */
   fun pageAt(stripY: Double): Slot? {
     if (stripY < 0.0 || stripY > height) return null
+    if (!continuous) return slots[safeActive]
     val candidate = lastWithTopAtMost(stripY)
     return if (candidate in slots.indices && stripY <= slots[candidate].bottom) slots[candidate] else null
   }
 
   /** Pagina più vicina a [stripY] (negli spazi fra pagine vince la più vicina, a parità quella sopra). */
   fun nearestPage(stripY: Double): Slot {
+    if (!continuous) return slots[safeActive]
     if (stripY <= slots.first().top) return slots.first()
     if (stripY >= slots.last().bottom) return slots.last()
     val above = lastWithTopAtMost(stripY).coerceIn(0, slots.lastIndex)
@@ -109,6 +120,7 @@ class PageStrip(
    * si raggiungono sempre prima e ultima pagina, anche se più corte di mezza schermata.
    */
   fun activeIndex(topY: Double, bottomY: Double, preferred: Int): Int {
+    if (!continuous) return safeActive
     if (slots.size == 1) return 0
     val safePreferred = preferred.coerceIn(slots.indices)
     val visibleHeight = (bottomY - topY).coerceAtLeast(0.0)
@@ -151,9 +163,15 @@ class PageStrip(
     return SheetTransform(width, height, oldView.viewport, oldView.maxZoom, oldView.zoom, clamped)
   }
 
-  /** `true` se tutte le pagine hanno gli stessi id e le stesse dimensioni (la geometria non cambia). */
-  fun matchesGeometry(pages: List<NotePage>, paginated: Boolean): Boolean {
-    if (this.paginated != paginated || pages.size != slots.size) return false
+  /** `true` se tutte le pagine hanno gli stessi id, dimensioni e modalità di scorrimento (la geometria non cambia). */
+  fun matchesGeometry(
+    pages: List<NotePage>,
+    paginated: Boolean,
+    continuousScroll: Boolean = true,
+    activeIndex: Int = 0,
+  ): Boolean {
+    if (this.paginated != paginated || this.continuousScroll != continuousScroll || pages.size != slots.size) return false
+    if (!continuous && this.safeActive != activeIndex.coerceIn(pages.indices)) return false
     for (i in pages.indices) {
       val page = pages[i]
       val slot = slots[i]
