@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlotto5_heading_3">Sezione</string>
+  <string name="qlotto5_font_section">Carattere</string>
+  <string name="qlotto5_font_default">Predefinito (Sans)</string>
+  <string name="qlotto5_font_serif">Con grazie (Serif)</string>
+  <string name="qlotto5_font_mono">Larghezza fissa (Mono)</string>
+
+  <string name="qlotto5_new_from_template">Nuova da modello…</string>
+  <string name="qlotto5_templates_title">Modelli di nota</string>
+  <string name="qlotto5_tpl_cornell_title">Appunti Cornell</string>
+  <string name="qlotto5_tpl_cornell_sub">Margine parole chiave e sintesi</string>
+  <string name="qlotto5_tpl_cornell_h1">Corso e data</string>
+  <string name="qlotto5_tpl_cornell_h2">Punti principali</string>
+  <string name="qlotto5_tpl_cornell_h3">Domande e sintesi</string>
+  <string name="qlotto5_tpl_meeting_title">Riunione</string>
+  <string name="qlotto5_tpl_meeting_sub">Ordine del giorno, tabella e azioni</string>
+  <string name="qlotto5_tpl_meeting_h1">Ordine del giorno</string>
+  <string name="qlotto5_tpl_meeting_h2">Azioni da seguire</string>
+  <string name="qlotto5_tpl_meeting_col1">Tema</string>
+  <string name="qlotto5_tpl_meeting_col2">Responsabile</string>
+  <string name="qlotto5_tpl_meeting_col3">Scadenza</string>
+  <string name="qlotto5_tpl_checklist_title">Lista attività</string>
+  <string name="qlotto5_tpl_checklist_sub">Elenco rapido con spunte</string>
+  <string name="qlotto5_tpl_checklist_h1">Oggi</string>
+  <string name="qlotto5_tpl_checklist_h2">In seguito</string>
+  <string name="qlotto5_tpl_study_title">Scheda di studio</string>
+  <string name="qlotto5_tpl_study_sub">Concetti chiave e domande di ripasso</string>
+  <string name="qlotto5_tpl_study_h1">Concetti chiave</string>
+  <string name="qlotto5_tpl_study_h2">Domande di verifica</string>
+  <string name="qlotto5_tpl_study_col1">Concetto</string>
+  <string name="qlotto5_tpl_study_col2">Spiegazione</string>
+  <string name="qlotto5_tpl_music_title">Spartito</string>
+  <string name="qlotto5_tpl_music_sub">Foglio A4 a pentagrammi</string>
+  <string name="qlotto5_tpl_iso_title">Schizzo isometrico</string>
+  <string name="qlotto5_tpl_iso_sub">A4 orizzontale con griglia 60°</string>
+
+  <string name="qlotto5_widget_desc">Crea subito una nota, scegli un modello o cerca in Quaderno</string>
+  <string name="qlotto5_widget_new">Nuova</string>
+  <string name="qlotto5_widget_templates">Modelli</string>
+  <string name="qlotto5_widget_search">Cerca</string>
+
+  <string name="qlotto5_a11y_tool_changed">Strumento attivo: %1$s</string>
+  <string name="qlotto5_a11y_reading_on">Modalità sola lettura attiva</string>
+  <string name="qlotto5_a11y_reading_off">Modalità scrittura attiva</string>
+  <string name="qlotto5_a11y_ruler_on">Righello visibile</string>
+  <string name="qlotto5_a11y_ruler_off">Righello nascosto</string>
+  <string name="qlotto5_a11y_ruler_snapped">Righello agganciato a %1$d gradi</string>
+  <string name="qlotto5_a11y_eyedropper_on">Contagocce attivo</string>
+  <string name="qlotto5_a11y_undone">Annullato</string>
+  <string name="qlotto5_a11y_redone">Ripetuto</string>
+  <string name="qlotto5_a11y_sheet_continuous">%1$s · %2$s · Foglio continuo</string>
+  <string name="qlotto5_a11y_sheet_paged">%1$s · %2$s · Pagina %3$d di %4$d</string>
+</resources>

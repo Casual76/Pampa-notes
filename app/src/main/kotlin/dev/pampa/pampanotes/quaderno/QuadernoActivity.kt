@@ -57,12 +57,15 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
+import dev.pampa.pampanotes.quaderno.library.NoteTemplateSheet
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanOverlay
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 
 internal const val ACTION_QUADERNO_NEW_NOTE = "dev.pampa.pampanotes.quaderno.action.NEW_NOTE"
+internal const val ACTION_QUADERNO_NEW_TEMPLATE = "dev.pampa.pampanotes.quaderno.action.NEW_TEMPLATE"
+internal const val ACTION_QUADERNO_SEARCH = "dev.pampa.pampanotes.quaderno.action.SEARCH"
 
 class QuadernoActivity : ComponentActivity() {
   private val model: QuadernoViewModel by viewModels()
@@ -92,7 +95,21 @@ class QuadernoActivity : ComponentActivity() {
     when (action) {
       ACTION_QUADERNO_NEW_NOTE -> {
         intent.action = Intent.ACTION_MAIN
+        runCatching { intent.replaceExtras(null as Bundle?) }
+        intent.clipData = null
         model.createFromShortcut()
+      }
+      ACTION_QUADERNO_NEW_TEMPLATE -> {
+        intent.action = Intent.ACTION_MAIN
+        runCatching { intent.replaceExtras(null as Bundle?) }
+        intent.clipData = null
+        model.openTemplateFromShortcut()
+      }
+      ACTION_QUADERNO_SEARCH -> {
+        intent.action = Intent.ACTION_MAIN
+        runCatching { intent.replaceExtras(null as Bundle?) }
+        intent.clipData = null
+        model.openSearchFromShortcut()
       }
       Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
         val uris = extractSharedUris(intent, packageName)
@@ -302,6 +319,12 @@ private fun NotebookPages(
   // N2a · «Nuova nota a pagine» chiede prima il formato.
   PageFormatDialog(visible = model.pagedRequest != null, current = null,
     onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
+  // Lotto 5 · Galleria dei modelli pronti di nota (da biblioteca o widget).
+  NoteTemplateSheet(
+    visible = model.templateFolder != null && id == null && unsupported == null,
+    onPick = model::chooseTemplate,
+    onDismiss = model::dismissTemplate,
+  )
   RecentNotesSheet(
     visible = switching && id != null && !model.relocked,
     load = model::recentNotes,
@@ -406,6 +429,7 @@ private fun NotebookPages(
           onConsumeInitialSearch = { model.consumeLibrarySearch() },
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
+          onNewTemplate = model::requestTemplate,
           unsupported = catalog.unsupported,
         ),
       )

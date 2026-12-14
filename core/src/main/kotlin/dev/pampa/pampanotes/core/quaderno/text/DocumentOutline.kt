@@ -136,6 +136,7 @@ object DocumentOutline {
     color = overlay.color ?: base.color,
     highlight = overlay.highlight ?: base.highlight,
     script = if (overlay.script != dev.pampa.pampanotes.core.quaderno.model.TextScript.NORMAL) overlay.script else base.script,
+    font = overlay.font ?: base.font,
   )
 
   private fun classifyLine(

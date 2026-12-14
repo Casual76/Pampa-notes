@@ -60,6 +60,37 @@ enum class TextScript { NORMAL, SUPERSCRIPT, SUBSCRIPT }
 enum class ParagraphAlignment { START, CENTER, END }
 enum class ParagraphList { NONE, BULLET, NUMBERED, CHECKLIST }
 
+/**
+ * NUCLEO §1.2 · Famiglie di carattere offline disponibili nel testo di Quaderno.
+ * [DEFAULT] ha `id = null` (omesso nel JSON PN v2 per compatibilità al byte).
+ * Eventuali chiavi future sconosciute si conservano in [TextStyle.font] e ripiegano su [DEFAULT] in resa.
+ */
+enum class TextFont(val id: String?) {
+  DEFAULT(null),
+  SERIF("serif"),
+  MONOSPACE("mono");
+
+  companion object {
+    fun fromId(id: String?): TextFont = when (id) {
+      SERIF.id -> SERIF
+      MONOSPACE.id -> MONOSPACE
+      else -> DEFAULT
+    }
+
+    /** Restituisce `null` per una chiave futura sconosciuta, così la UI non la segna come [DEFAULT]. */
+    fun knownOrNull(id: String?): TextFont? = when (id) {
+      null -> DEFAULT
+      SERIF.id -> SERIF
+      MONOSPACE.id -> MONOSPACE
+      else -> null
+    }
+
+    /** M9 · Valida che una chiave font non sia vuota/solo spazi, controlli o surrogati UTF-16 spaiati. */
+    fun isValidId(id: String): Boolean =
+      id.length in 1..64 && id.isNotBlank() && id.none(Char::isISOControl) && validTableUtf16(id)
+  }
+}
+
 @Serializable
 data class TextStyle(
   val bold: Boolean = false,
@@ -70,6 +101,7 @@ data class TextStyle(
   val color: Int? = null,
   val highlight: Int? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val script: TextScript = TextScript.NORMAL,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val font: String? = null,
 )
 
 @Serializable
@@ -423,6 +455,7 @@ data class NotebookDocument(
       text.spans.forEach { span ->
         checkRange(text.value, span.start, span.end)
         span.style.fontSize?.let { require(it in 1f..512f) }
+        span.style.font?.let { require(TextFont.isValidId(it)) }
       }
       text.anchors.forEach { it.check(text.value, partIds) }
     }

@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
@@ -235,6 +236,11 @@ private fun Writer.writeWordTable(table: TextTable, paper: WordPaper) {
 private fun Writer.run(text: String, start: Int, end: Int, style: TextStyle?, paper: WordPaper) {
   checkpoint()
   write("<w:r><w:rPr>")
+  when (TextFont.fromId(style?.font)) {
+    TextFont.SERIF -> write("""<w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/>""")
+    TextFont.MONOSPACE -> write("""<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>""")
+    TextFont.DEFAULT -> Unit
+  }
   if (style?.bold == true) write("<w:b/><w:bCs/>")
   if (style?.italic == true) write("<w:i/><w:iCs/>")
   if (style?.strike == true) write("<w:strike/>")
@@ -381,6 +387,7 @@ private fun estimateStarts(
       char == '\t' -> 2f
       char.isWhitespace() -> .3f
       char.isHighSurrogate() || char in '\u2E80'..'\uD7FF' -> 1f
+      TextFont.fromId(style?.font) == TextFont.MONOSPACE -> .60f
       else -> .55f
     }
     if (advance > 0f && advance + width > available && !char.isWhitespace()) {

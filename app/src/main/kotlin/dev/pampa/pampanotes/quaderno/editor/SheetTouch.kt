@@ -1320,7 +1320,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val delta = SheetRuler.shortestDelta(rulerRotateStartPointerAngle, curAngle)
           rulerRotateStartPointerAngle = curAngle
           rulerRawAngle = SheetRuler.normalize360(rulerRawAngle + delta)
-          sheet.ruler = active.rotatedTo(rulerRawAngle)
+          val next = active.rotatedTo(rulerRawAngle)
+          sheet.ruler = next
+          if (next.snapped && (!active.snapped || next.displayDegrees != active.displayDegrees)) {
+            sheet.onRulerSnap(next.displayDegrees)
+          }
           sheet.invalidate()
         }
       }
@@ -1348,6 +1352,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       next = next.rotatedTo(rulerRawAngle)
     }
     sheet.ruler = next
+    if (next.snapped && (!active.snapped || next.displayDegrees != active.displayDegrees)) {
+      sheet.onRulerSnap(next.displayDegrees)
+    }
     sheet.invalidate()
   }
 

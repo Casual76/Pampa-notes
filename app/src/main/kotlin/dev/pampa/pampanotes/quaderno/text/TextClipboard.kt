@@ -12,8 +12,10 @@ import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.SubscriptSpan
 import android.text.style.SuperscriptSpan
+import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.TextFont
 import dev.pampa.pampanotes.core.quaderno.model.TextScript
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
@@ -66,6 +68,11 @@ internal object TextClipboard {
         TextScript.SUBSCRIPT -> put(SubscriptSpan())
         TextScript.NORMAL -> Unit
       }
+      when (TextFont.fromId(style.font)) {
+        TextFont.SERIF -> put(TypefaceSpan("serif"))
+        TextFont.MONOSPACE -> put(TypefaceSpan("monospace"))
+        TextFont.DEFAULT -> Unit
+      }
       if (count > MAX_SPANS) return value
     }
     return if (count == 0) value else text
@@ -90,6 +97,7 @@ internal object TextClipboard {
     ForegroundColorSpan::class.java, BackgroundColorSpan::class.java,
     RelativeSizeSpan::class.java, AbsoluteSizeSpan::class.java,
     SuperscriptSpan::class.java, SubscriptSpan::class.java,
+    TypefaceSpan::class.java,
   )
 
   private fun Spanned.readRuns(value: String): List<TextSpan>? {
@@ -140,6 +148,7 @@ internal object TextClipboard {
     var highlight: Int? = null
     var size: Float? = null
     var script = TextScript.NORMAL
+    var font: String? = null
     for (span in spans) {
       when (span) {
         is StyleSpan -> {
@@ -160,12 +169,23 @@ internal object TextClipboard {
           if (script == TextScript.SUPERSCRIPT) return null
           script = TextScript.SUBSCRIPT
         }
+        is TypefaceSpan -> {
+          val fam = span.family
+          if (fam != null && fam.length <= 16) {
+            when {
+              fam.equals("serif", ignoreCase = true) -> font = TextFont.SERIF.id
+              fam.equals("monospace", ignoreCase = true) || fam.equals("mono", ignoreCase = true) -> font = TextFont.MONOSPACE.id
+              fam.equals("sans-serif", ignoreCase = true) || fam.equals("sans", ignoreCase = true) -> font = null
+            }
+          }
+        }
       }
       if (size != null && size !in 1f..512f) return null
     }
     return TextStyle(
       bold = face and Typeface.BOLD != 0, italic = face and Typeface.ITALIC != 0,
       underline = underline, strike = strike, color = ink, highlight = highlight, fontSize = size, script = script,
+      font = font,
     )
   }
 

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlotto5_heading_3">Heading 3</string>
+  <string name="qlotto5_font_section">Font</string>
+  <string name="qlotto5_font_default">Default (Sans)</string>
+  <string name="qlotto5_font_serif">Serif</string>
+  <string name="qlotto5_font_mono">Monospace</string>
+
+  <string name="qlotto5_new_from_template">New from template…</string>
+  <string name="qlotto5_templates_title">Note templates</string>
+  <string name="qlotto5_tpl_cornell_title">Cornell lecture</string>
+  <string name="qlotto5_tpl_cornell_sub">Cue column and summary</string>
+  <string name="qlotto5_tpl_cornell_h1">Course and date</string>
+  <string name="qlotto5_tpl_cornell_h2">Key points</string>
+  <string name="qlotto5_tpl_cornell_h3">Questions &amp; summary</string>
+  <string name="qlotto5_tpl_meeting_title">Meeting notes</string>
+  <string name="qlotto5_tpl_meeting_sub">Agenda, table, and actions</string>
+  <string name="qlotto5_tpl_meeting_h1">Agenda</string>
+  <string name="qlotto5_tpl_meeting_h2">Action items</string>
+  <string name="qlotto5_tpl_meeting_col1">Topic</string>
+  <string name="qlotto5_tpl_meeting_col2">Owner</string>
+  <string name="qlotto5_tpl_meeting_col3">Due</string>
+  <string name="qlotto5_tpl_checklist_title">Task checklist</string>
+  <string name="qlotto5_tpl_checklist_sub">Quick checkable to-do list</string>
+  <string name="qlotto5_tpl_checklist_h1">Today</string>
+  <string name="qlotto5_tpl_checklist_h2">Later</string>
+  <string name="qlotto5_tpl_study_title">Study sheet</string>
+  <string name="qlotto5_tpl_study_sub">Key concepts and review prompts</string>
+  <string name="qlotto5_tpl_study_h1">Key concepts</string>
+  <string name="qlotto5_tpl_study_h2">Review questions</string>
+  <string name="qlotto5_tpl_study_col1">Concept</string>
+  <string name="qlotto5_tpl_study_col2">Explanation</string>
+  <string name="qlotto5_tpl_music_title">Music sheet</string>
+  <string name="qlotto5_tpl_music_sub">A4 staff paper</string>
+  <string name="qlotto5_tpl_iso_title">Isometric sketch</string>
+  <string name="qlotto5_tpl_iso_sub">Landscape A4 60° grid</string>
+
+  <string name="qlotto5_widget_desc">Quickly create a note, pick a template, or search Quaderno</string>
+  <string name="qlotto5_widget_new">New</string>
+  <string name="qlotto5_widget_templates">Templates</string>
+  <string name="qlotto5_widget_search">Search</string>
+
+  <string name="qlotto5_a11y_tool_changed">Active tool: %1$s</string>
+  <string name="qlotto5_a11y_reading_on">Read-only mode on</string>
+  <string name="qlotto5_a11y_reading_off">Writing mode on</string>
+  <string name="qlotto5_a11y_ruler_on">Ruler shown</string>
+  <string name="qlotto5_a11y_ruler_off">Ruler hidden</string>
+  <string name="qlotto5_a11y_ruler_snapped">Ruler snapped to %1$d degrees</string>
+  <string name="qlotto5_a11y_eyedropper_on">Eyedropper active</string>
+  <string name="qlotto5_a11y_undone">Undone</string>
+  <string name="qlotto5_a11y_redone">Redone</string>
+  <string name="qlotto5_a11y_sheet_continuous">%1$s · %2$s · Continuous sheet</string>
+  <string name="qlotto5_a11y_sheet_paged">%1$s · %2$s · Page %3$d of %4$d</string>
+</resources>
