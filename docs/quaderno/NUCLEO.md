@@ -88,10 +88,10 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
 | Continuo o a pagine | Samsung scorre in verticale (oppure in orizzontale). OneNote ha una pagina infinita | Continuo che si allunga mentre si scrive, oppure nota a pagine (`C/model/NotebookDocument.kt:228`) | Nessuno nel modello | — | — |
-| Scorrere fra le pagine | Le pagine scorrono una dopo l'altra, con un gesto solo | **N2a + N2b (13/12, D49):** striscia verticale continua (`C/input/PageStrip.kt`, `A/editor/NotebookSheet.kt`, `SheetBitmaps.kt`) con spazio fra pagine, caricamento e prefetch limitati alla finestra visibile, scrittura/lazo/spunte/nastri/audio sulla pagina visibile senza salti di scorrimento, indicatore «Pagina N di M» (`A/editor/PageIndicator.kt`) e barra di scorrimento continua | **Chiuso in N2b.** Sfoglio orizzontale «a libro» più avanti (D49). Da sentire sul Tab S9 con PDF da 60 pagine | — | — |
+| Scorrere fra le pagine | Le pagine scorrono una dopo l'altra, con un gesto solo | **N2a + N2b (13/12) + N6b (14/12, D49):** striscia verticale continua (`C/input/PageStrip.kt`, `A/editor/NotebookSheet.kt`, `SheetBitmaps.kt`) + sfoglio orizzontale «a libro» opzionale (`PageScrollMode.HORIZONTAL`, da Impostazioni e menu `⋯`, con prefetch adiacente e protezione bordi a zoom) | **Chiuso in N2b + N6b.** Da sentire sul Tab S9 con PDF da 60 pagine | — | — |
 | Panoramica delle pagine | Griglia di miniature, trascinamento per riordinare, selezione multipla | **N2a (13/12):** griglia di miniature (`A/editor/PageGrid.kt`, `PageThumbnails.kt`: fuori dal thread della UI, cache limitata, annullate fuori schermo, una copia di ogni PDF per griglia), trascinamento con un passo di Annulla (anche di un gruppo scelto), selezione con elimina, duplica (apre la copia, D64) e «Sposta in…»; TalkBack «Sposta prima/dopo», «Vai alla pagina»; tastiera Tab, Invio, Ctrl+frecce | Da provare sul Tab S9 con un PDF di 60 pagine | — | — |
-| Formato e orientamento | A4, Letter e altri, verticale o orizzontale | **N2a (13/12):** A4 e Letter, verticale e orizzontale, scelti aggiungendo una pagina o creando una nota a pagine (`C/model/PageFormat.kt`); nessun campo nuovo, solo `width`/`height`. Le pagine esistenti e i PDF non cambiano | Altri formati (A5, quadrato) se servono | P2 | S |
-| Carta | Molti modelli (righe, quadretti, Cornell, pentagramma…) e colore della carta | Bianca, righe, quadretti, puntini, ricordata per cartella. **N2a (13/12):** passo delle righe in quattro misure, attributo di pagina `paper.spacing` (PN v2) e ricordato per cartella; le orizzontali nuove misurano dal lato corto (`paper.basis`), quelle già scritte non cambiano | Mancano margine e colore della carta. I modelli speciali sono P2 | P2 | M |
+| Formato e orientamento | A4, Letter e altri, verticale o orizzontale | **N2a (13/12) + N6b (14/12):** A4, A5, Letter (verticale e orizzontale) e Quadrata (`C/model/PageFormat.kt`, `referenceShortSide` per PDF e A5 consecutive); nessun campo nuovo, solo `width`/`height` | **Chiuso in N2a + N6b** | — | — |
+| Carta | Molti modelli (righe, quadretti, Cornell, pentagramma…) e colore della carta | Bianca, righe, quadretti, puntini, passo in 4 misure (`paper.spacing` + `paper.basis`, N2a) e **6 tinte sfondo carta** (`paper.tint`: Bianco, Avorio, Salvia, Cielo, Sabbia, Grigio chiaro, chiaro/scuro sullo schermo e sempre in chiaro su PDF/PNG/miniature, N6b) | **Chiuso in N2a + N6b** (modelli speciali P2) | — | — |
 | Vista scura | Sì | Reversibile, nero e bianco scambiati, foto e PDF invariati (D09) | Nessuno | — | — |
 | Il foglio si allunga | Sì | Si allunga mentre si scrive o si scorre oltre il fondo (`SheetTouch.kt:211-217`) | Nessuno | — | — |
 
@@ -151,7 +151,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Creare una nota | Un tocco ovunque, anche da widget e scorciatoia | Un tocco nella cartella + scorciatoia statica `quaderno_new_note` sull'icona dell'app (`shortcuts.xml`) | **Chiuso in N4b.** Il widget resta P2 | — | — |
 | Ricevere da altre app | «Condividi → Samsung Notes» | `ACTION_SEND` e `ACTION_SEND_MULTIPLE` per foto (`image/*`) e PDF (`application/pdf`) con scelta destinazione (`IncomingShareSheet.kt`) | **Chiuso in N4b** | — | — |
 | Telefono e tablet | Samsung, sul telefono: elenco e nota a tutta pagina | Stesso stack ovunque, adattato a larghezza e caratteri | Il tablet non sfrutta lo spazio (vedi barra laterale) | P1 | — |
-| Scaletta della nota | OneNote ha l'elenco delle pagine | Nessuna, per una nota continua lunga | Un indice dai titoli digitati | P2 | M |
+| Scaletta della nota | OneNote ha l'elenco delle pagine | **N6b (14/12):** `DocumentOutline` + `OutlineSheet` dal menu `⋯` (estrazione H1/H2/H3 su tutte le pagine con salto diretto) | **Chiuso in N6b** | — | — |
 | Due note affiancate | Multi-finestra, pop-up | Non verificato | Da provare | P2 | S |
 
 ### 1.8 Affidabilità e prestazioni
@@ -172,7 +172,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 |---|---|---|---|---|---|
 | Scorciatoie da tastiera | Sì | Ctrl+F, Z, Y, B, I, U, C, X, V, A, poi F11 ed Esc (`A/editor/NotebookEditor.kt:322`) | Pag↑/Pag↓, Inizio, Fine e la rotellina (Ctrl per lo zoom, Maiusc in orizzontale) sul foglio dal N1. Nessuno | — | — |
 | TalkBack | Parziale | Barre ed elenchi etichettati. Il foglio espone solo il testo | Accettabile per ora. Annunciare pagina e strumento | P2 | M |
-| Mancini | Samsung ha l'opzione | U02 aperta | Provare la ruota a sinistra | P2 | S |
+| Mancini | Samsung ha l'opzione | **N6b (14/12, U02):** opzione «Modalità mancini» in Impostazioni (barra di scorrimento a sinistra, ruota e comandi rapidi adattati fisicamente per mano sinistra) | **Chiuso in N6b.** Da verificare con S Pen sul Tab S9 | — | — |
 | Caratteri al 200% | — | Provato nei test Compose | Nessuno | — | — |
 
 ### 1.10 Extra che ci si aspetta
