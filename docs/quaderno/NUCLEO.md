@@ -152,7 +152,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Ricevere da altre app | «Condividi → Samsung Notes» | `ACTION_SEND` e `ACTION_SEND_MULTIPLE` per foto (`image/*`) e PDF (`application/pdf`) con scelta destinazione (`IncomingShareSheet.kt`) | **Chiuso in N4b** | — | — |
 | Telefono e tablet | Samsung, sul telefono: elenco e nota a tutta pagina | Stesso stack ovunque, adattato a larghezza e caratteri | Il tablet non sfrutta lo spazio (vedi barra laterale) | P1 | — |
 | Scaletta della nota | OneNote ha l'elenco delle pagine | **N6b (14/12):** `DocumentOutline` + `OutlineSheet` dal menu `⋯` (estrazione H1/H2/H3 su tutte le pagine con salto diretto) | **Chiuso in N6b** | — | — |
-| Due note affiancate | Multi-finestra, pop-up | Non verificato | Da provare | P2 | S |
+| Due note affiancate | Multi-finestra, pop-up | **Lotto 6:** pannello affiancato in sola lettura da `720 dp` (`ReferenceNotePane`, scambio `⇄`, D54-safe, zero secondo `FrontBufferSurface`) + `resizeableActivity=true`, `FullScreenBars` multi-finestra e reset overlay al resize | **Chiuso in Lotto 6.** Da provare in multi-finestra One UI sul Tab S9 | — | — |
 
 ### 1.8 Affidabilità e prestazioni
 
@@ -161,7 +161,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Salvataggio automatico | Sì | Ogni modifica avvia una scrittura in sottofondo. Ci sono gli stati salvato, in salvataggio, fallito e conflitto (`C/editing/NotebookSession.kt:22,545-583`) | Nessuno | — | — |
 | Arresto e recupero | — | 8 arresti JVM e 16 arresti Android verificati (STATO) | Resta la perdita degli eventi ancora in memoria (PN-V2 «Limiti attuali») | — | — |
 | Note grandi | — | Indice spaziale, campioni a blocchi, limiti espliciti (`C/model/NotebookDocument.kt:345-350`) | Nessuno nel modello | — | — |
-| Tempo di apertura, fluidità, memoria | Apertura immediata, 120 Hz | Obiettivi in `PROVE.md` («Come misurare»). **Nessuna misura sul Tab S9** | Misurare prima di dichiarare «senza difetti» | **P0** | M |
+| Tempo di apertura, fluidità, memoria | Apertura immediata, 120 Hz | **Lotto 6:** strumentazione N7 offline in Impostazioni → Informazioni (`PerfMetrics`, `QuadernoMetrics`, `FrameMetrics` LTPO 24–120 Hz, memoria e spazio con copia riepilogo anonimo). Obiettivi `PROVE.md` pronti da raccogliere sul Tab S9 | Misure reali sul Tab S9 in N7 | **P0** | M |
 | Disegno della pagina | — | Ogni fotogramma ridisegna carta, tratti visibili e tratto in corso (`NotebookSheet.kt:321-338`). I percorsi sono in cache per finestra (`A/ink/NotebookInkRenderer.kt:29-69`) | Rientra in D40. Rimisurare lo scorrimento di S07 dopo | — | — |
 | Inerzia dello scorrimento | Sì | Lancio col dito con `VelocityTracker` e la frenata di `OverScroller` della piattaforma, fino al bordo; un tocco lo ferma (`A/editor/SheetScroll.kt`) | **Chiuso in N1.** Da tarare sul tablet: né troppa né poca, palmo durante il lancio | — | — |
 | Barra di scorrimento e salto | Sì | Sulle note oltre due schermate: compare mentre scorre, si prende col dito o col mouse su 48 dp, porta dall'inizio alla fine in un trascinamento; TalkBack scorre avanti e indietro (`SheetScroll.kt`) | **Chiuso in N1** | — | — |
