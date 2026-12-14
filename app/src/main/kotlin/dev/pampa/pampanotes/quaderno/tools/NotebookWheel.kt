@@ -82,6 +82,7 @@ internal fun NotebookWheel(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
   recents: FluidRecentColors = rememberFluidRecentColors(),
+  onEyedropper: (() -> Unit)? = null,
 ) {
   var page by remember { mutableStateOf(WheelPage.Main) }
   val back = { page = WheelPage.Main }
@@ -118,9 +119,15 @@ internal fun NotebookWheel(
         val laser = tools.selected == EditorTool.LASER
         val current = if (laser) Color(tools.laserColor) else pen.displayColor(dark)
         val border = MaterialTheme.colorScheme.onSurface.copy(alpha = .35f)
+        if (onEyedropper != null) {
+          WheelAction(InkSymbols.eyedropper, R.string.qlotto4_eyedropper) {
+            onDismiss()
+            onEyedropper()
+          }
+        }
         val palette = (recents.colors.take(4) + FluidInkDefaults.QuickColors + FluidColorGrid.first())
           .distinctBy { it.copy(alpha = 1f).toArgb() }
-          .take(12)
+          .take(if (onEyedropper != null) 11 else 12)
         for (color in palette) {
           val opaque = color.copy(alpha = 1f)
           val next = opaque.copy(alpha = current.alpha)

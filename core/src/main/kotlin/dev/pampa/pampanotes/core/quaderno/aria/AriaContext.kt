@@ -178,6 +178,7 @@ internal fun NotePage.onlyObjects(ids: Set<String>): NotePage {
   val pictures = images.filter { it.id in ids }
   require(ink.size + pictures.size == ids.size) { "Selection is no longer available" }
   return copy(text = PageText(), strokes = ink, images = pictures, pdf = null, paper = Paper.PLAIN)
+    .withPaperTemplate(PaperTemplate.STANDARD)
 }
 
 private fun String.boundaries() = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(this@boundaries) }

@@ -3,6 +3,8 @@ package dev.pampa.pampanotes.core.quaderno.word
 import dev.pampa.pampanotes.core.quaderno.ink.clipBox
 import dev.pampa.pampanotes.core.quaderno.ink.TapeCap
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
+import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -56,7 +58,7 @@ internal fun pageRegions(note: NotebookDocument, separateTape: Boolean = false):
       // Keep the original one-based sheet IDs for backgrounds. Tape IDs cannot overlap.
       val id = size + 1
       add(WordSheet(index, top, minOf(step, page.height - top),
-        backgroundId = if (backgroundCount > 0 || tapeCount > 0 && page.paper != Paper.PLAIN) id else null,
+        backgroundId = if (backgroundCount > 0 || tapeCount > 0 && (page.paper != Paper.PLAIN || page.paperTemplate != PaperTemplate.STANDARD)) id else null,
         tapeId = if (tapeCount > 0) NotebookDocument.MAX_PAGES + id else null))
     }
   }

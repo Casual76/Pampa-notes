@@ -116,6 +116,8 @@ internal fun NotebookEditor(
   onOpenLink: ((String) -> Unit)? = null,
   /** N6b · Tinta dello sfondo carta della pagina aperta. */
   onPaperTint: (PaperTint) -> Unit = {},
+  /** Lotto 4 (NUCLEO §1.3) · Modello speciale di carta (Cornell, Pentagramma, Isometrica, Margine doppio). */
+  onPaperTemplate: (PaperTemplate) -> Unit = {},
   /** D49 / N6b · Modalità di scorrimento delle note a pagine (verticale continuo o orizzontale a libro). */
   pageScrollMode: PageScrollMode = PageScrollMode.CONTINUOUS,
   onPageScrollMode: (PageScrollMode) -> Unit = {},
@@ -218,8 +220,12 @@ internal fun NotebookEditor(
   var availableHeight by remember { mutableIntStateOf(0) }
   FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
+  var paperTemplates by remember { mutableStateOf(false) }
   var paperTints by remember { mutableStateOf(false) }
   var spacings by remember { mutableStateOf(false) }
+  var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
+  var eyedropperActive by remember(info.id) { mutableStateOf(false) }
+  LaunchedEffect(page.id) { eyedropperActive = false }
   var outlineOpen by remember(info.id) { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
@@ -258,7 +264,21 @@ internal fun NotebookEditor(
     canvas?.settleInk()
     canvas?.editor?.finishEditing()
     wheel = null
+    eyedropperActive = false
     canvas?.clearSelection()
+  }
+
+  fun startEyedropper() {
+    if (readingOnly) return
+    onEditorInput()
+    selectionWork.cancel()
+    canvas?.settleInk()
+    canvas?.editor?.finishEditing()
+    focus.clearFocus()
+    wheel = null
+    menu = null
+    canvas?.clearSelection()
+    eyedropperActive = true
   }
 
   fun setTools(next: NotebookTools) {
@@ -520,7 +540,9 @@ internal fun NotebookEditor(
   val back = {
     if (menu != null) menu = null
     else if (wheel != null) wheel = null
+    else if (eyedropperActive) eyedropperActive = false
     else if (outlineOpen) outlineOpen = false
+    else if (paperTemplates) paperTemplates = false
     else if (paperTints) paperTints = false
     else if (find) find = false
     else if (readPdf) readPdf = false
@@ -529,6 +551,7 @@ internal fun NotebookEditor(
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (pasteOffer != null) pasteOffer = null
     else if (selection.isNotEmpty()) canvas?.clearSelection()
+    else if (rulerVisible) rulerVisible = false
     else if (fullScreen) toggleFullScreen()
     else if (readingOnly) toggleReading()
     else if (tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
@@ -544,6 +567,7 @@ internal fun NotebookEditor(
   FluidBackHandler(enabled = !ariaVisible, onBack = back)
   DisposableEffect(cache) { onDispose { cache.dispose() } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    eyedropperActive = false
     canvas?.editor?.finishEditing()
     reading.save(info.id, session.state.value.page.id)
     player.pause()
@@ -557,7 +581,7 @@ internal fun NotebookEditor(
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
-        paperTints || outlineOpen ||
+        paperTemplates || paperTints || outlineOpen ||
         pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint ||
         createTable || editingTable != null || shareSheet) {
         return@onPreviewKeyEvent false
@@ -569,7 +593,7 @@ internal fun NotebookEditor(
             if (event.repeatCount == 0) toggleFullScreen()
             return@onPreviewKeyEvent true
           }
-          android.view.KeyEvent.KEYCODE_ESCAPE -> if (fullScreen || readingOnly || wheel != null || selection.isNotEmpty()) {
+          android.view.KeyEvent.KEYCODE_ESCAPE -> if (eyedropperActive || rulerVisible || fullScreen || readingOnly || wheel != null || selection.isNotEmpty()) {
             if (event.repeatCount == 0) back()
             return@onPreviewKeyEvent true
           }
@@ -768,6 +792,15 @@ internal fun NotebookEditor(
                 sheet.readingOnly = readingOnly
                 sheet.fingerTapUndo = fingerTapUndo
                 sheet.leftHanded = leftHanded
+                sheet.rulerVisible = rulerVisible && !readingOnly
+                sheet.eyedropperActive = eyedropperActive && !readingOnly
+                sheet.onColorPicked = { pickedArgb ->
+                  eyedropperActive = false
+                  val opaque = androidx.compose.ui.graphics.Color(pickedArgb or 0xFF000000.toInt())
+                  recentColors.add(opaque)
+                  val darkPaper = dark && session.state.value.page.paperFollowsTheme
+                  setTools(latestTools.pickInk(opaque, darkPaper))
+                }
                 // D54 / H11 · Una nota bloccata non mette PNG negli appunti e segna il testo copiato come sensibile.
                 sheet.offersPicture = !info.locked
                 sheet.editor.sensitiveClipboard = info.locked
@@ -804,7 +837,23 @@ internal fun NotebookEditor(
           ::toggleFullScreen,
           Modifier.align(if (physicalLeft) Alignment.TopStart else Alignment.TopEnd),
         )
-        if (note.paginated) PageIndicator(state.index, note.pages.size, Modifier.align(Alignment.TopCenter))
+        Column(
+          modifier = Modifier.align(Alignment.TopCenter),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+        ) {
+          if (note.paginated) PageIndicator(state.index, note.pages.size)
+          if (eyedropperActive && !readingOnly) {
+            EyedropperHintCapsule(
+              onCancel = { eyedropperActive = false },
+              modifier = Modifier.padding(
+                start = FluidMetrics.ScreenEdgeMargin,
+                end = FluidMetrics.ScreenEdgeMargin,
+                top = if (note.paginated) 0.dp else FluidMetrics.GroupSpacing,
+              ),
+            )
+          }
+        }
         shapeRevert?.let { (pid, raw, straight) ->
           if (!readingOnly && selection.isEmpty()) {
             val revertBottom = with(density) { dockHeight.toDp() } + FluidMetrics.GroupSpacing
@@ -888,7 +937,11 @@ internal fun NotebookEditor(
             ) {
               if (!typing || stack) NotebookToolDock(
                 tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
-                onWheel = { canvas?.showWheel() }, study = canvas?.study,
+                onWheel = {
+                  eyedropperActive = false
+                  canvas?.eyedropperActive = false
+                  canvas?.showWheel()
+                }, study = canvas?.study,
                 stacked = true, onKeyboard = { canvas?.editor?.focusForTyping() },
                 clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                   StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
@@ -900,7 +953,15 @@ internal fun NotebookEditor(
                   { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
                 } else null,
                 recents = recentColors,
-                leftHanded = leftHanded)
+                leftHanded = leftHanded,
+                rulerVisible = rulerVisible,
+                onToggleRuler = {
+                  onEditorInput()
+                  eyedropperActive = false
+                  canvas?.settleInk()
+                  rulerVisible = !rulerVisible
+                },
+                onEyedropper = ::startEyedropper)
               if (typing) FormattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,
                 { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo,
@@ -912,7 +973,7 @@ internal fun NotebookEditor(
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
             NotebookWheel(placement, tools, ::setTools, dark && page.paperFollowsTheme,
               state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null },
-              recents = recentColors)
+              recents = recentColors, onEyedropper = ::startEyedropper)
           }
         }
       }
@@ -1033,8 +1094,9 @@ internal fun NotebookEditor(
       },
       buildList {
         if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn_paper, FluidIcons.GridView) { papers = true })
+        if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qlotto4_paper_template, FluidIcons.Description) { paperTemplates = true })
         if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn6b_paper_tint, FluidIcons.Palette) { paperTints = true })
-        if (!readingOnly && page.pdf == null && page.paper != Paper.PLAIN) {
+        if (!readingOnly && page.pdf == null && (page.paper != Paper.PLAIN || page.paperTemplate != PaperTemplate.STANDARD)) {
           add(NoteCommand(R.string.qpage_spacing, FluidIcons.DragHandle) { spacings = true })
         }
         if (note.paginated) {
@@ -1076,6 +1138,12 @@ internal fun NotebookEditor(
     actions = Paper.entries.map { option -> FluidAlertAction(stringResource(option.label()), { onPaper(option) }) },
   )
   PaperSpacingDialog(spacings, onPick = onSpacing, onDismiss = { spacings = false })
+  PaperTemplateSheet(
+    visible = paperTemplates && !readingOnly && page.pdf == null,
+    current = page.paperTemplate,
+    onPick = onPaperTemplate,
+    onDismiss = { paperTemplates = false },
+  )
   PaperTintSheet(
     visible = paperTints && !readingOnly && page.pdf == null,
     current = page.paperTint,
@@ -1272,6 +1340,32 @@ internal fun NotebookEditor(
       }
     },
   )
+}
+
+@Composable
+internal fun EyedropperHintCapsule(onCancel: () -> Unit, modifier: Modifier = Modifier) {
+  FluidGlassContainer(modifier = modifier) {
+    Row(
+      modifier = Modifier.padding(start = FluidMetrics.GroupSpacing, end = FluidMetrics.GlassSpacing / 2, top = 2.dp, bottom = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+    ) {
+      FluidIcon(InkSymbols.eyedropper, contentDescription = null)
+      Text(
+        text = stringResource(R.string.qlotto4_eyedropper_hint),
+        modifier = Modifier.weight(1f, fill = false),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      FluidBarAction(
+        icon = FluidIcons.Close,
+        contentDescription = stringResource(R.string.qlotto4_eyedropper_cancel),
+        onClick = onCancel,
+      )
+    }
+  }
 }
 
 @Composable

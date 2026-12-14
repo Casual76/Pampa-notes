@@ -84,12 +84,22 @@ internal fun QuickInkColors(
   onTools: (NotebookTools) -> Unit,
   dark: Boolean,
   recents: FluidRecentColors? = null,
+  onEyedropper: (() -> Unit)? = null,
 ) {
   val pen = tools.activePen
   val current = pen.displayColor(dark)
   val border = MaterialTheme.colorScheme.outline.copy(alpha = .65f)
   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
-    horizontalArrangement = Arrangement.SpaceEvenly) {
+    horizontalArrangement = Arrangement.SpaceEvenly,
+    verticalAlignment = Alignment.CenterVertically) {
+    if (onEyedropper != null) {
+      FluidCapsuleAction(
+        icon = InkSymbols.eyedropper,
+        contentDescription = stringResource(R.string.qlotto4_eyedropper),
+        onClick = onEyedropper,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
+    }
     for (color in FluidInkDefaults.QuickColors + Color(0xff8247e5)) {
       val next = color.copy(alpha = current.alpha)
       FluidColorDot(

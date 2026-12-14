@@ -1,0 +1,35 @@
+<resources>
+  <!-- Lotto 4 · U05 Interactive drafting ruler -->
+  <string name="qlotto4_ruler">Ruler</string>
+  <string name="qlotto4_ruler_hide">Hide ruler</string>
+
+  <!-- Lotto 4 · NUCLEO §1.3 Special study paper templates -->
+  <string name="qlotto4_paper_template">Paper template</string>
+  <string name="qlotto4_template_standard">Standard</string>
+  <string name="qlotto4_template_cornell">Cornell</string>
+  <string name="qlotto4_template_cornell_detail">Header, cue column, and summary</string>
+  <string name="qlotto4_template_staff">Music staff</string>
+  <string name="qlotto4_template_staff_detail">Five-line manuscript staves</string>
+  <string name="qlotto4_template_isometric">Isometric</string>
+  <string name="qlotto4_template_isometric_detail">30° triangular grid for sketches</string>
+  <string name="qlotto4_template_wide_margin">Double margin</string>
+  <string name="qlotto4_template_wide_margin_detail">Ruled sheet with classic left double margin</string>
+
+  <!-- Lotto 4 · NUCLEO §1.5 Manual folder color -->
+  <string name="qlotto4_folder_color">Folder color</string>
+  <string name="qlotto4_folder_color_auto">Automatic</string>
+  <string name="qlotto4_folder_color_primary">Indigo</string>
+  <string name="qlotto4_folder_color_info">Sky</string>
+  <string name="qlotto4_folder_color_success">Green</string>
+  <string name="qlotto4_folder_color_warning">Amber</string>
+  <string name="qlotto4_folder_color_danger">Coral</string>
+  <string name="qlotto4_folder_color_neutral">Slate</string>
+
+  <!-- Lotto 4 · Live canvas eyedropper -->
+  <string name="qlotto4_eyedropper">Eyedropper</string>
+  <string name="qlotto4_eyedropper_hint">Touch the sheet to pick a color</string>
+  <string name="qlotto4_eyedropper_cancel">Cancel eyedropper</string>
+
+  <!-- Lotto 4 · R38 E-121 Adaptive Settings section -->
+  <string name="qlotto4_settings_info">Preview &amp; info</string>
+</resources>

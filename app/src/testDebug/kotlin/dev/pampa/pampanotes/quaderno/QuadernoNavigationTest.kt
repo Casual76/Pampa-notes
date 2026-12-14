@@ -195,10 +195,16 @@ class QuadernoNavigationTest {
     row(application.getString(R.string.qnav_settings)).performClick()
     await()
     assertTrue(model.settingsOpen)
+    // R38 E-121 · Su telefono (< 840 dp) le Impostazioni aprono l'elenco sezioni: apri «Anteprima e informazioni».
+    rule.onNodeWithTag("qsettings:section:Info").performClick()
+    await()
     val typesLabel = application.getString(R.string.qnav_settings_types)
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(typesLabel))
     rule.onNodeWithText(typesLabel).performClick()
     rule.runOnIdle { assertTrue(model.device.previewTypes) }
+    // Primo Indietro sul telefono torna all'elenco delle sezioni; secondo torna alla biblioteca.
+    rule.runOnIdle { back.onBackPressed() }
+    await()
+    assertTrue(model.settingsOpen)
     rule.runOnIdle { back.onBackPressed() }
     await()
     assertFalse(model.settingsOpen)

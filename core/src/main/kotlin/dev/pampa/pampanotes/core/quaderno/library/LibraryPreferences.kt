@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package dev.pampa.pampanotes.core.quaderno.library
 
 import androidx.datastore.core.CorruptionException
@@ -10,9 +12,22 @@ import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.Normalizer
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+/** Lotto 4 (NUCLEO §1.5) · Chiavi canoniche per la scelta manuale del colore cartella (`null` = automatico dall'icona). */
+object FolderColor {
+  const val PRIMARY = "primary"
+  const val INFO = "info"
+  const val SUCCESS = "success"
+  const val WARNING = "warning"
+  const val DANGER = "danger"
+  const val NEUTRAL = "neutral"
+
+  val ALL = listOf(PRIMARY, INFO, SUCCESS, WARNING, DANGER, NEUTRAL)
+}
 
 @Serializable
 data class LibraryFolder(
@@ -23,6 +38,8 @@ data class LibraryFolder(
   /** N3 · Nel cestino da questo momento, con tutto quello che contiene. Resta classificata: le note eliminate
    * con lei si vedono nel cestino e si ripristinano dove stavano. Assente (non scritto) per una cartella viva. */
   val trashedAt: Long? = null,
+  /** Lotto 4 (NUCLEO §1.5) · Tinta manuale della cartella (`FolderColor`); assente (non scritta) = automatica. */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val color: String? = null,
 )
 
 @Serializable

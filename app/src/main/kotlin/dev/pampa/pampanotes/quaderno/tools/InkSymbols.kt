@@ -187,4 +187,46 @@ internal object InkSymbols {
       curveTo(8.3f, 21f, 5.9f, 21.9f, 3.9f, 20.6f)
     }
   }
+
+  val ruler by lazy {
+    outline("Quaderno.Ruler") {
+      moveTo(3.5f, 15.5f)
+      lineTo(15.5f, 3.5f)
+      quadTo(16.5f, 2.5f, 17.5f, 3.5f)
+      lineTo(20.5f, 6.5f)
+      quadTo(21.5f, 7.5f, 20.5f, 8.5f)
+      lineTo(8.5f, 20.5f)
+      quadTo(7.5f, 21.5f, 6.5f, 20.5f)
+      lineTo(3.5f, 17.5f)
+      quadTo(2.5f, 16.5f, 3.5f, 15.5f)
+      close()
+      moveTo(13.2f, 5.8f)
+      lineTo(15.2f, 7.8f)
+      moveTo(10.5f, 8.5f)
+      lineTo(12.9f, 10.9f)
+      moveTo(7.8f, 11.2f)
+      lineTo(9.8f, 13.2f)
+      moveTo(5.2f, 13.8f)
+      lineTo(7.6f, 16.2f)
+    }
+  }
+
+  val eyedropper by lazy {
+    outline("Quaderno.Eyedropper") {
+      moveTo(19.9f, 4.1f)
+      curveTo(21f, 5.2f, 21f, 7f, 19.9f, 8.1f)
+      lineTo(17.2f, 10.8f)
+      lineTo(13.2f, 6.8f)
+      lineTo(15.9f, 4.1f)
+      curveTo(17f, 3f, 18.8f, 3f, 19.9f, 4.1f)
+      close()
+      moveTo(11.8f, 5.4f)
+      lineTo(18.6f, 12.2f)
+      moveTo(15.5f, 11.5f)
+      lineTo(8.5f, 18.5f)
+      lineTo(4.2f, 19.8f)
+      lineTo(5.5f, 15.5f)
+      lineTo(12.5f, 8.5f)
+    }
+  }
 }

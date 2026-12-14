@@ -5,17 +5,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -23,6 +31,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.library.FolderColor
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
@@ -30,6 +39,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.ui.common.FolderIcon
+import dev.pampa.pampanotes.ui.common.folderAccent
 import dev.pampa.pampanotes.ui.common.label
 
 internal enum class LibrarySheet(val title: Int) {
@@ -66,6 +76,30 @@ internal fun FolderIcon.tone(): FluidTone = when (this) {
   else -> FluidTone.Primary
 }
 
+/** Lotto 4 (NUCLEO §1.5) · Risolve la chiave colore manuale in [FluidTone], o `null` per automatico/chiavi future. */
+internal fun folderColorTone(key: String?): FluidTone? = when (key) {
+  FolderColor.PRIMARY -> FluidTone.Primary
+  FolderColor.INFO -> FluidTone.Info
+  FolderColor.SUCCESS -> FluidTone.Success
+  FolderColor.WARNING -> FluidTone.Warning
+  FolderColor.DANGER -> FluidTone.Danger
+  FolderColor.NEUTRAL -> FluidTone.Neutral
+  else -> null
+}
+
+/** Tinta effettiva della cartella: scelta manuale se presente e nota, altrimenti automatica dall'icona. */
+internal fun LibraryFolder.resolvedTone(name: String): FluidTone =
+  folderColorTone(color) ?: subjectIcon(icon, name).tone()
+
+private fun folderColorLabelRes(key: String): Int = when (key) {
+  FolderColor.PRIMARY -> R.string.qlotto4_folder_color_primary
+  FolderColor.INFO -> R.string.qlotto4_folder_color_info
+  FolderColor.SUCCESS -> R.string.qlotto4_folder_color_success
+  FolderColor.WARNING -> R.string.qlotto4_folder_color_warning
+  FolderColor.DANGER -> R.string.qlotto4_folder_color_danger
+  else -> R.string.qlotto4_folder_color_neutral
+}
+
 @Composable
 internal fun LibraryFolderSheet(
   sheet: LibrarySheet?,
@@ -95,7 +129,9 @@ internal fun LibraryFolderSheet(
         val existing = if (mode == LibrarySheet.Edit) library.folders[current] else null
         var name by rememberSaveable(mode, current) { mutableStateOf(existing?.name.orEmpty()) }
         var icon by rememberSaveable(mode, current) { mutableStateOf(existing?.icon) }
+        var color by rememberSaveable(mode, current) { mutableStateOf(existing?.color) }
         val subject = subjectIcon(icon, name)
+        val dotBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
         FluidSheetScaffold(title = title) {
           FluidTextField(
             value = name,
@@ -118,11 +154,54 @@ internal fun LibraryFolderSheet(
               }
             }
           }
+          val folderColorDesc = stringResource(R.string.qlotto4_folder_color)
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .selectableGroup()
+              .semantics { contentDescription = folderColorDesc },
+            horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            val autoSelected = folderColorTone(color) == null
+            FluidGlassIconButton(
+              onClick = { color = null },
+              selected = autoSelected,
+              modifier = Modifier.semantics { selected = autoSelected },
+              grip = FluidPressGrip.YieldsToScroll,
+            ) {
+              Icon(
+                FluidIcons.AutoAwesome,
+                contentDescription = stringResource(R.string.qlotto4_folder_color_auto),
+                tint = folderAccent(subject.tone()),
+              )
+            }
+            FolderColor.ALL.forEach { key ->
+              val tone = folderColorTone(key) ?: FluidTone.Primary
+              val dotColor = folderAccent(tone)
+              val chosen = color == key
+              FluidColorDot(
+                color = dotColor,
+                selected = chosen,
+                label = stringResource(folderColorLabelRes(key)),
+                onClick = { color = key },
+                modifier = Modifier.drawWithContent {
+                  drawContent()
+                  drawCircle(dotBorder, radius = 15.dp.toPx(), style = Stroke(1.dp.toPx()))
+                },
+              )
+            }
+          }
           FluidButton(
             text = stringResource(R.string.qlibrary_save),
             fillWidth = true,
             enabled = sheet == mode && name.isNotBlank(),
-            onClick = { onFolder(LibraryFolder(name, existing?.parentId ?: current, subject.key)) },
+            onClick = {
+              val saved = existing?.copy(name = name, icon = subject.key, color = color)
+                ?: LibraryFolder(name, current, subject.key, color = color)
+              onFolder(saved)
+            },
           )
         }
       }
@@ -154,11 +233,12 @@ internal fun LibraryFolderSheet(
               choices.forEachIndexed { index, id ->
                 if (index > 0) FluidListDivider()
                 val name = names.getValue(id)
-                val subject = subjectIcon(library.folders.getValue(id).icon, name)
+                val folder = library.folders.getValue(id)
+                val subject = subjectIcon(folder.icon, name)
                 FluidListRow(
                   title = name,
                   subtitle = "",
-                  tone = subject.tone(),
+                  tone = folder.resolvedTone(name),
                   leading = { Icon(subject.icon, contentDescription = null) },
                   onClick = { target = id },
                 )

@@ -14,6 +14,8 @@ import dev.pampa.pampanotes.core.quaderno.model.Crop
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
+import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
@@ -166,7 +168,7 @@ internal class PrintGraphics(
   }
 
   private fun drawPaper(canvas: Canvas, height: Float, background: Bitmap?) {
-    if (page.pdf == null && page.paper != Paper.PLAIN) {
+    if (page.pdf == null && (page.paper != Paper.PLAIN || page.paperTemplate != PaperTemplate.STANDARD)) {
       require(height <= 64 * page.width) { "Rigatura troppo estesa" }
     }
     paper.draw(canvas, sheet, identity, dark = false) { _, _ -> checkNotNull(background) }

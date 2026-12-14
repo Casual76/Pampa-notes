@@ -460,6 +460,7 @@ private fun NotebookPages(
           onPaper = model::paper,
           onSpacing = model::spacing,
           onPaperTint = model::paperTint,
+          onPaperTemplate = model::paperTemplate,
           pageScrollMode = model.device.pageScrollMode,
           onPageScrollMode = model.device::choosePageScrollMode,
           fingerTapUndo = model.device.fingerTapUndo,

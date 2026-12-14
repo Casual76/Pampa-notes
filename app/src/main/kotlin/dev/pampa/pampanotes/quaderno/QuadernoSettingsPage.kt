@@ -3,17 +3,25 @@ package dev.pampa.pampanotes.quaderno
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Folder
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
+import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Paper
@@ -25,6 +33,15 @@ import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 
 private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll }
+
+/** R38 · E-121 · Sezioni del guscio adattivo [FluidSettingsPanes] (due pannelli da 840 dp in su, una colonna sotto). */
+internal enum class QuadernoSettingsSection {
+  Writing,
+  PaperAppearance,
+  Playback,
+  Library,
+  Info,
+}
 
 private val LEAD_CHOICES = listOf(0, 1, 2, 3, 5, 10)
 
@@ -116,93 +133,164 @@ internal fun QuadernoSettingsPage(
   val typesDetail = stringResource(R.string.qnav_settings_types_detail)
   val about = stringResource(R.string.qnav_settings_about)
   val version = stringResource(R.string.qnav_settings_version)
+  val infoSection = stringResource(R.string.qlotto4_settings_info)
+  val settingsTitle = stringResource(R.string.qnav_settings)
 
-  FluidScreen(title = stringResource(R.string.qnav_settings), onBack = onClose) {
-    item("writing-title") { FluidSectionHeader(writingSection) }
-    item("writing") {
-      FluidListGroup {
-        FluidListRow(title = penTitle, subtitle = penSubtitle, onClick = { picker = SettingsPicker.Pen })
-        FluidListDivider()
-        FluidToggleRow(
-          title = fingerTitle,
-          subtitle = fingerDetail,
-          checked = defaultDrawWithFinger,
-          onCheckedChange = onDefaultDrawWithFinger,
-        )
-        FluidListDivider()
-        FluidToggleRow(
-          title = sideButtonTitle,
-          subtitle = sideButtonDetail,
-          checked = tools.wholeStroke,
-          onCheckedChange = { whole -> updateTools { it.copy(wholeStroke = whole) } },
-        )
-        FluidListDivider()
-        FluidToggleRow(
-          title = eraserHlTitle,
-          subtitle = eraserHlDetail,
-          checked = tools.eraseHighlighterOnly,
-          onCheckedChange = { only -> updateTools { it.copy(eraseHighlighterOnly = only) } },
-        )
-        FluidListDivider()
-        FluidToggleRow(
-          title = guideTitle,
-          subtitle = guideDetail,
-          checked = tools.writingGuide,
-          onCheckedChange = { guide -> updateTools { it.copy(writingGuide = guide) } },
-        )
-        FluidListDivider()
-        FluidToggleRow(
-          title = fingerTapUndoTitle,
-          subtitle = fingerTapUndoDetail,
-          checked = fingerTapUndo,
-          onCheckedChange = onFingerTapUndo,
-        )
-        FluidListDivider()
-        FluidToggleRow(
-          title = leftHandedTitle,
-          subtitle = leftHandedDetail,
-          checked = leftHanded,
-          onCheckedChange = onLeftHanded,
-        )
-      }
-    }
-    item("paper-appearance-title") { FluidSectionHeader(paperAppearanceSection) }
-    item("paper-appearance") {
-      FluidListGroup {
-        FluidListRow(title = paperTitle, subtitle = paperSubtitle, onClick = { picker = SettingsPicker.Paper })
-        FluidListDivider()
-        FluidListRow(title = themeTitle, subtitle = themeSubtitle, onClick = { picker = SettingsPicker.Theme })
-        FluidListDivider()
-        FluidListRow(title = pageScrollTitle, subtitle = pageScrollSubtitle, onClick = { picker = SettingsPicker.PageScroll })
-      }
-    }
-    item("playback-title") { FluidSectionHeader(playbackSection) }
-    item("playback") {
-      FluidListGroup {
-        FluidListRow(title = leadTitle, subtitle = leadSubtitle, onClick = { picker = SettingsPicker.Lead })
-      }
-    }
-    item("library-title") { FluidSectionHeader(librarySection) }
-    item("library") {
-      FluidListGroup {
-        FluidListRow(title = trash, subtitle = trashRule, disclosure = false)
-        FluidListDivider()
-        FluidListRow(title = clearRecents, subtitle = clearRecentsDetail, onClick = { confirmClear = true })
-      }
-    }
-    item("preview-title") { FluidSectionHeader(preview) }
-    item("preview") {
-      FluidListGroup {
-        FluidToggleRow(title = types, subtitle = typesDetail, checked = previewTypes, onCheckedChange = onPreviewTypes)
-      }
-    }
-    item("about-title") { FluidSectionHeader(about) }
-    item("about") {
-      FluidListGroup {
-        FluidListRow(title = version, subtitle = BuildConfig.VERSION_NAME, disclosure = false)
-      }
-    }
+  fun sectionTitle(section: QuadernoSettingsSection): String = when (section) {
+    QuadernoSettingsSection.Writing -> writingSection
+    QuadernoSettingsSection.PaperAppearance -> paperAppearanceSection
+    QuadernoSettingsSection.Playback -> playbackSection
+    QuadernoSettingsSection.Library -> librarySection
+    QuadernoSettingsSection.Info -> infoSection
   }
+
+  fun sectionSummary(section: QuadernoSettingsSection): String = when (section) {
+    QuadernoSettingsSection.Writing -> penSubtitle
+    QuadernoSettingsSection.PaperAppearance -> "$paperSubtitle · $themeSubtitle"
+    QuadernoSettingsSection.Playback -> leadSubtitle
+    QuadernoSettingsSection.Library -> trash
+    QuadernoSettingsSection.Info -> BuildConfig.VERSION_NAME
+  }
+
+  fun sectionIcon(section: QuadernoSettingsSection) = when (section) {
+    QuadernoSettingsSection.Writing -> FluidIcons.Edit
+    QuadernoSettingsSection.PaperAppearance -> FluidIcons.Palette
+    QuadernoSettingsSection.Playback -> FluidIcons.GraphicEq
+    QuadernoSettingsSection.Library -> FluidIcons.Folder
+    QuadernoSettingsSection.Info -> FluidIcons.Info
+  }
+
+  fun sectionTone(section: QuadernoSettingsSection): FluidTone = when (section) {
+    QuadernoSettingsSection.Writing -> FluidTone.Primary
+    QuadernoSettingsSection.PaperAppearance -> FluidTone.Info
+    QuadernoSettingsSection.Playback -> FluidTone.Danger
+    QuadernoSettingsSection.Library -> FluidTone.Warning
+    QuadernoSettingsSection.Info -> FluidTone.Neutral
+  }
+
+  val panesState = rememberFluidSettingsPanesState(initialSection = QuadernoSettingsSection.Writing)
+  FluidSettingsPanes(
+    state = panesState,
+    sectionKey = { it },
+    sectionOrder = { it.ordinal },
+    list = { twoPane, selected, onSelect ->
+      FluidScreen(title = settingsTitle, onBack = onClose) {
+        item("sections") {
+          FluidListGroup {
+            QuadernoSettingsSection.entries.forEachIndexed { index, section ->
+              if (index > 0) FluidListDivider()
+              FluidListRow(
+                title = sectionTitle(section),
+                subtitle = sectionSummary(section),
+                selected = twoPane && selected == section,
+                disclosure = !twoPane,
+                tone = sectionTone(section),
+                leading = { Icon(sectionIcon(section), contentDescription = null) },
+                onClick = { onSelect(section) },
+                modifier = Modifier.testTag("qsettings:section:${section.name}"),
+              )
+            }
+          }
+        }
+      }
+    },
+    detail = { section, _, onBack ->
+      FluidScreen(title = sectionTitle(section), onBack = onBack) {
+        when (section) {
+          QuadernoSettingsSection.Writing -> {
+            item("writing") {
+              FluidListGroup {
+                FluidListRow(title = penTitle, subtitle = penSubtitle, onClick = { picker = SettingsPicker.Pen })
+                FluidListDivider()
+                FluidToggleRow(
+                  title = fingerTitle,
+                  subtitle = fingerDetail,
+                  checked = defaultDrawWithFinger,
+                  onCheckedChange = onDefaultDrawWithFinger,
+                )
+                FluidListDivider()
+                FluidToggleRow(
+                  title = sideButtonTitle,
+                  subtitle = sideButtonDetail,
+                  checked = tools.wholeStroke,
+                  onCheckedChange = { whole -> updateTools { it.copy(wholeStroke = whole) } },
+                )
+                FluidListDivider()
+                FluidToggleRow(
+                  title = eraserHlTitle,
+                  subtitle = eraserHlDetail,
+                  checked = tools.eraseHighlighterOnly,
+                  onCheckedChange = { only -> updateTools { it.copy(eraseHighlighterOnly = only) } },
+                )
+                FluidListDivider()
+                FluidToggleRow(
+                  title = guideTitle,
+                  subtitle = guideDetail,
+                  checked = tools.writingGuide,
+                  onCheckedChange = { guide -> updateTools { it.copy(writingGuide = guide) } },
+                )
+                FluidListDivider()
+                FluidToggleRow(
+                  title = fingerTapUndoTitle,
+                  subtitle = fingerTapUndoDetail,
+                  checked = fingerTapUndo,
+                  onCheckedChange = onFingerTapUndo,
+                )
+                FluidListDivider()
+                FluidToggleRow(
+                  title = leftHandedTitle,
+                  subtitle = leftHandedDetail,
+                  checked = leftHanded,
+                  onCheckedChange = onLeftHanded,
+                )
+              }
+            }
+          }
+          QuadernoSettingsSection.PaperAppearance -> {
+            item("paper-appearance") {
+              FluidListGroup {
+                FluidListRow(title = paperTitle, subtitle = paperSubtitle, onClick = { picker = SettingsPicker.Paper })
+                FluidListDivider()
+                FluidListRow(title = themeTitle, subtitle = themeSubtitle, onClick = { picker = SettingsPicker.Theme })
+                FluidListDivider()
+                FluidListRow(title = pageScrollTitle, subtitle = pageScrollSubtitle, onClick = { picker = SettingsPicker.PageScroll })
+              }
+            }
+          }
+          QuadernoSettingsSection.Playback -> {
+            item("playback") {
+              FluidListGroup {
+                FluidListRow(title = leadTitle, subtitle = leadSubtitle, onClick = { picker = SettingsPicker.Lead })
+              }
+            }
+          }
+          QuadernoSettingsSection.Library -> {
+            item("library") {
+              FluidListGroup {
+                FluidListRow(title = trash, subtitle = trashRule, disclosure = false)
+                FluidListDivider()
+                FluidListRow(title = clearRecents, subtitle = clearRecentsDetail, onClick = { confirmClear = true })
+              }
+            }
+          }
+          QuadernoSettingsSection.Info -> {
+            item("preview-title") { FluidSectionHeader(preview) }
+            item("preview") {
+              FluidListGroup {
+                FluidToggleRow(title = types, subtitle = typesDetail, checked = previewTypes, onCheckedChange = onPreviewTypes)
+              }
+            }
+            item("about-title") { FluidSectionHeader(about) }
+            item("about") {
+              FluidListGroup {
+                FluidListRow(title = version, subtitle = BuildConfig.VERSION_NAME, disclosure = false)
+              }
+            }
+          }
+        }
+      }
+    },
+  )
 
   FluidGlassSheet(
     visible = picker == SettingsPicker.Pen,
