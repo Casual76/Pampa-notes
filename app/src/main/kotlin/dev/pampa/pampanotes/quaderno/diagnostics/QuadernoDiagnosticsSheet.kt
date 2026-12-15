@@ -98,6 +98,15 @@ internal fun QuadernoDiagnosticsSheet(
     val resetDoneText = stringResource(R.string.qlotto6_diagnostics_reset_done)
     val noData = stringResource(R.string.qlotto6_diagnostics_no_data)
 
+    val saveTitle = stringResource(R.string.qlottog_command_save)
+    val prepared = snapshot.commandPrepared
+    val consolidated = snapshot.commandSaved
+    val saveDetail = if (consolidated.count == 0L) noData else {
+      val first = if (prepared.count == 0L) noData else stringResource(R.string.qlottog_prepared,
+        prepared.p50Ms, prepared.p95Ms)
+      first + "\n" + stringResource(R.string.qlottog_consolidated, consolidated.p50Ms, consolidated.p95Ms)
+    }
+
     FluidSheetScaffold(
       title = title,
       actions = {
@@ -113,7 +122,7 @@ internal fun QuadernoDiagnosticsSheet(
                 wetInkMode = wetInkState.mode.name,
                 memory = memory,
                 storage = storage,
-              )
+              ) + "\n$saveTitle\n$saveDetail"
               val clipboard = context.getSystemService(ClipboardManager::class.java)
               if (clipboard != null && runCatching {
                   clipboard.setPrimaryClip(ClipData.newPlainText("Quaderno N7", report))
@@ -162,10 +171,9 @@ internal fun QuadernoDiagnosticsSheet(
         )
         FluidListDivider()
         MetricRow(
-          title = stringResource(R.string.qlotto6_diagnostics_save),
-          subtitle = formatSeriesOrEmpty(snapshot.save, noData) + "\n" +
-            stringResource(R.string.qlotto6_diagnostics_save_target),
-          status = snapshot.saveStatus,
+          title = saveTitle,
+          subtitle = saveDetail,
+          status = snapshot.preparedStatus,
           tag = "qdiag:save",
         )
         FluidListDivider()

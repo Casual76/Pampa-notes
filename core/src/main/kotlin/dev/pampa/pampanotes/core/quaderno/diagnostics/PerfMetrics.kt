@@ -229,6 +229,8 @@ data class PerfSnapshot(
   val wetInk: PerfSummary,
   val frames: FrameSummary,
   val displayHz: Float,
+  val commandPrepared: PerfSummary = PerfSummary.EMPTY,
+  val commandSaved: PerfSummary = PerfSummary.EMPTY,
 ) {
   val openStatus: N7Status
     get() = when {
@@ -237,12 +239,14 @@ data class PerfSnapshot(
       else -> N7Status.WARN
     }
 
-  val saveStatus: N7Status
-    get() = when {
-      save.count == 0L -> N7Status.NO_DATA
-      save.p95Ms <= N7Thresholds.SAVE_P95_TARGET_MS -> N7Status.PASS
-      else -> N7Status.WARN
-    }
+  private fun saveStatusFor(series: PerfSummary) = when {
+    series.count == 0L -> N7Status.NO_DATA
+    series.p95Ms <= N7Thresholds.SAVE_P95_TARGET_MS -> N7Status.PASS
+    else -> N7Status.WARN
+  }
+
+  val saveStatus: N7Status get() = saveStatusFor(save)
+  val preparedStatus: N7Status get() = saveStatusFor(commandPrepared)
 
   val wetInkTargetMs: Double
     get() = N7Thresholds.wetInkTargetMs(effectiveHz)

@@ -305,6 +305,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         matrix.postTranslate(dx, dy)
       }
     }
+    if (picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
   }
 
   // Mai più piccola di qualche unità: una selezione schiacciata a zero non si riprende più.
@@ -350,6 +351,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     grip = null
     base = null
     live = null
+    if (picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
     rotationFrame = null
     picked = emptyList<PenStroke>() to emptyList()
   }

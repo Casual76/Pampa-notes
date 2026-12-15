@@ -154,6 +154,10 @@ class NotebookMedia internal constructor(
     }
   }
 
+  // Incrementato sotto mediaLock anche se la richiesta viene annullata prima del ritorno sul thread grafico.
+  @Volatile internal var photoDecodes = 0L
+    private set
+
   suspend fun bitmap(noteId: String, asset: Asset, maxEdge: Int, pdfIndex: Int? = null): Bitmap =
     withContext(Dispatchers.IO) {
       if (pdfIndex != null) return@withContext pdfPages().use { it.render(noteId, asset, pdfIndex, maxEdge) {} }
@@ -164,7 +168,7 @@ class NotebookMedia internal constructor(
         Files.deleteIfExists(temp.toPath())
         try {
           copyVerified(noteId, asset, temp)
-          NotebookImages.bitmap(temp, asset.mime, minOf(maxEdge, MAX_EDGE))
+          NotebookImages.bitmap(temp, asset.mime, minOf(maxEdge, MAX_EDGE)).also { photoDecodes++ }
         } finally {
           Files.deleteIfExists(temp.toPath())
         }

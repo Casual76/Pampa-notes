@@ -730,8 +730,19 @@ class NotebookStore internal constructor(
   }
 
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
+    saveTracking(document, assets) {}
+
+  /** Il segnale riguarda solo questa pubblicazione, dopo il sync del registro e della directory. */
+  fun saveObserved(document: NotebookDocument, assets: Map<String, File>, onPrepared: () -> Unit): NotebookDocument =
+    saveTracking(document, assets) { step ->
+      if (step == PublicationStep.PREPARED) runCatching { onPrepared() }
+    }
+
+  internal fun saveTracking(
+    document: NotebookDocument, assets: Map<String, File>, observe: (PublicationStep) -> Unit,
+  ): NotebookDocument =
     DocumentLocks.hold(directory, listOf(document.info.id)) {
-      synchronized(monitor) { saveLocked(document, assets) }
+      synchronized(monitor) { saveLocked(document, assets, observe = observe) }
     }.also(::notifyChanged)
 
   /**
@@ -961,6 +972,7 @@ class NotebookStore internal constructor(
   private fun saveLocked(
     document: NotebookDocument, assets: Map<String, File>, arrival: String? = null,
     allowed: (NoteInfo) -> Boolean = { true }, result: String? = null,
+    observe: (PublicationStep) -> Unit = {},
   ): NotebookDocument {
       val transcriptionReady = resumePublications()
       val target = source(document.info.id)
@@ -1009,7 +1021,9 @@ class NotebookStore internal constructor(
       val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
       checkAccess()
       DocumentLocks.changing(directory, next.info.id)
-      publish(target, next, plan, keep, ::checkAccess) { asset -> requireNotNull(assets[asset.sha256]).inputStream() }
+      publish(target, next, plan, keep, ::checkAccess, observe) { asset ->
+        requireNotNull(assets[asset.sha256]).inputStream()
+      }
       lastBlocks = plan.blocks
       if (marker != null && result == null) transcriptions!!.confirm(marker, listOf(next))
       return next
@@ -1148,7 +1162,7 @@ class NotebookStore internal constructor(
     val plan = NotebookArchive.Plan(listOf(note), NotebookArchive.Profile.PRIVATE)
     val target = File(batch.location, "${note.info.id}.pn")
     require(!target.exists() && batch.location.parentFile == directory.canonicalFile)
-    publish(target, note, plan, emptySet(), check, open)
+    publish(target, note, plan, emptySet(), check, open = open)
   }
 
   internal fun publishSamsungUpdate(
@@ -1323,9 +1337,10 @@ class NotebookStore internal constructor(
     plan: NotebookArchive.Plan,
     keep: Set<String>,
     checkAccess: () -> Unit = {},
+    observe: (PublicationStep) -> Unit = {},
     open: (Asset) -> InputStream,
   ) {
-    PrivateZip(file).publish(keep, verify = { published ->
+    PrivateZip(file, observe).publish(keep, verify = { published ->
       ZipFile(published).use { zip ->
         val (info, revision) = NotebookArchive.privateIndex(zip, onReceipt = { require(it == plan.received) })
         require(info == note.info && revision == note.revision)

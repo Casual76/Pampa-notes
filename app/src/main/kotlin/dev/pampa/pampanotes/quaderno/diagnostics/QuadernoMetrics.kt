@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.quaderno.diagnostics.N7Thresholds
 import dev.pampa.pampanotes.core.quaderno.diagnostics.PerfSeries
 import dev.pampa.pampanotes.core.quaderno.diagnostics.PerfSnapshot
 import dev.pampa.pampanotes.core.quaderno.diagnostics.StorageSnapshot
+import dev.pampa.pampanotes.core.quaderno.editing.SaveTiming
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,8 @@ import kotlinx.coroutines.withContext
 internal object QuadernoMetrics {
   private val openSeries = PerfSeries()
   private val saveSeries = PerfSeries()
+  private val commandPrepared = PerfSeries()
+  private val commandSaved = PerfSeries()
   private val wetInkSeries = PerfSeries()
   private val frameStats = FrameStats()
 
@@ -84,6 +87,14 @@ internal object QuadernoMetrics {
     }
   }
 
+  /** Per ogni pubblicazione riuscita prendiamo il comando più vecchio, quello con l'attesa maggiore. */
+  fun recordAttempt(timing: SaveTiming) {
+    val end = timing.savedNs ?: return
+    recordSave(end - timing.startedNs)
+    commandSaved.record(end - timing.firstCommandNs)
+    timing.preparedNs?.let { commandPrepared.record(it - timing.firstCommandNs) }
+  }
+
   fun recordSave(durationNs: Long) {
     if (durationNs >= 0L) saveSeries.record(durationNs)
   }
@@ -108,6 +119,8 @@ internal object QuadernoMetrics {
   fun snapshot(): PerfSnapshot = PerfSnapshot(
     open = openSeries.summary(),
     save = saveSeries.summary(),
+    commandPrepared = commandPrepared.summary(),
+    commandSaved = commandSaved.summary(),
     wetInk = wetInkSeries.summary(),
     frames = frameStats.summary(),
     displayHz = observedDisplayHz,
@@ -120,6 +133,8 @@ internal object QuadernoMetrics {
     }
     openSeries.reset()
     saveSeries.reset()
+    commandPrepared.reset()
+    commandSaved.reset()
     wetInkSeries.reset()
     frameStats.reset()
   }
