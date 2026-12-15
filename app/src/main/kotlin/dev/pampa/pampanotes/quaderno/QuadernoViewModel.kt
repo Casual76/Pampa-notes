@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
@@ -490,24 +491,247 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  fun requestRecordingPermission() {
+  fun requestRecordingPermission(appendToRecordingId: String? = null) {
     editorInput()
+    saved.remove<String>("micCreateFolder")
     saved["micNote"] = session?.state?.value?.document?.info?.id
+    if (appendToRecordingId != null) saved["micAppendRecording"] = appendToRecordingId
+    else saved.remove<String>("micAppendRecording")
+  }
+
+  /** Q7 · Richiede permesso microfono per creare una nuova nota vocale dalla biblioteca (senza creare note vuote se negato). */
+  fun requestNewVoiceNote(folderId: String): Boolean {
+    if (busy || session != null) return false
+    saved.remove<String>("micNote")
+    saved.remove<String>("micAppendRecording")
+    saved["micCreateFolder"] = folderId
+    return true
   }
 
   fun permissionResult(granted: Boolean) = whenReady {
+    val createFolder = saved.remove<String>("micCreateFolder")
+    if (createFolder != null) {
+      if (!granted) {
+        message = context.getString(R.string.qn_permission_mic)
+        return@whenReady
+      }
+      if (session != null) return@whenReady
+      operation(R.string.qn_cannot_record) {
+        val folders = context.notebookFolders()
+        folders.requireFolder(createFolder)
+        if (folders.inTrash(createFolder)) throw UnclassifiedFolder()
+        val paper = folders.paper(createFolder, device.defaultPaper)
+        val spacing = folders.spacing(createFolder, device.defaultSpacing)
+        val first = NotePage(paper = paper).withPaperSpacing(spacing)
+        val fresh = NotebookDocument(info = NoteInfo(folderId = createFolder), pages = listOf(first), paginated = false)
+        val created = withContext(Dispatchers.IO) { store.save(fresh) }
+        activate(created)
+        refresh()
+        val current = session ?: return@operation
+        player.stop()
+        if (!recording.begin(current)) {
+          message = context.getString(R.string.qn_cannot_record)
+          if (current.state.value.document.draft != null) whenReady { recoverRecording() }
+        }
+      }
+      return@whenReady
+    }
     val id = saved.remove<String>("micNote") ?: return@whenReady
+    val appendId = saved.remove<String>("micAppendRecording")
     val current = session ?: return@whenReady
-    if (current.state.value.document.info.id != id) return@whenReady
+    // H4 / D54 · Non avvia mai la registrazione su una nota ribloccata dopo lo sfondo durante il dialogo di permesso.
+    if (relocked || current.state.value.document.info.id != id) return@whenReady
     if (!granted) {
       message = context.getString(R.string.qn_permission_mic)
       return@whenReady
     }
     operation(R.string.qn_cannot_record) {
+      if (relocked || session !== current) return@operation
       player.stop()
-      if (!recording.begin(current)) {
+      if (!recording.begin(current, appendToRecordingId = appendId)) {
         message = context.getString(R.string.qn_cannot_record)
         if (current.state.value.document.draft != null) whenReady { recoverRecording() }
+      }
+    }
+  }
+
+  /** Q7 · Elenco note compatibili per «Sposta registrazione» (esclude cestino, future, sorgente e downgrade D54). */
+  suspend fun moveRecordingCandidates(sourceId: String, sourceLocked: Boolean): List<NoteInfo> {
+    val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
+    return catalog.notes.filter { info ->
+      info.id != sourceId &&
+        info.id !in unsupportedIds &&
+        DocumentKind.isSupported(info.kind) &&
+        info.trashedAt == null &&
+        folders.classified(info.folderId) &&
+        !folders.inTrash(info.folderId) &&
+        (!sourceLocked || info.locked)
+    }.sortedByDescending { it.updatedAt }
+  }
+
+  /** Q7 · Sposta una registrazione completa in un'altra nota (commit atomico target-prima, guardie D54, riapertura sicura). */
+  fun moveRecording(
+    recordingId: String,
+    targetNoteId: String,
+    authenticator: NoteAuthenticator? = null,
+  ) = operation(R.string.qlottoc_voice_move_failed) {
+    val active = session ?: return@operation
+    if (relocked) return@operation
+    val sourceId = active.noteId
+    if (sourceId == targetNoteId) return@operation
+    if (active.state.value.document.draft != null || isActiveRecording()) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    var bgBefore = backgroundGeneration
+    player.stop()
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    if (relocked || backgroundGeneration != bgBefore || session !== active) return@operation
+    val sourceRev = active.state.value.document.revision
+    val folders = context.notebookFolders()
+    val allowedNote: (NoteInfo) -> Boolean = { info ->
+      DocumentKind.isSupported(info.kind) &&
+        info.id !in catalog.unsupported &&
+        info.trashedAt == null &&
+        folders.classified(info.folderId) &&
+        !folders.inTrash(info.folderId)
+    }
+    val targetInspect = withContext(Dispatchers.IO) { store.inspect(targetNoteId) }
+    if (relocked || backgroundGeneration != bgBefore || session !== active) return@operation
+    if (!targetInspect.supported || !allowedNote(targetInspect.info)) {
+      throw UnclassifiedFolder()
+    }
+    val sourceLocked = active.state.value.document.info.locked
+    if (sourceLocked && !targetInspect.info.locked) {
+      throw LockedNoteActionBlocked()
+    }
+    // H4 / D54 · Autentica anche la nota destinazione se è bloccata e non ancora sbloccata in sessione.
+    var unlockedTarget = false
+    if (targetInspect.info.locked && targetNoteId !in unlockedNoteIds) {
+      if (!authenticateLock(authenticator, R.string.qlock_prompt_open, targetInspect.info.title, targetNoteId = targetNoteId)) {
+        return@operation
+      }
+      if (relocked || session !== active) return@operation
+      // Se la sorgente è bloccata, uno sfondo durante l'auth ha già revocato lo sblocco; se è sbloccata,
+      // il fallback PIN di sistema (`ON_STOP`) è atteso e aggiorniamo `bgBefore` dopo il successo.
+      if (sourceLocked && backgroundGeneration != bgBefore) return@operation
+      if (!sourceLocked) bgBefore = backgroundGeneration
+      unlockedNoteIds = unlockedNoteIds + targetNoteId
+      unlockedTarget = true
+    }
+    var leftEditor = false
+    var stillUnlocked = false
+    val prevPath = previousNotes
+    try {
+      if (relocked || backgroundGeneration != bgBefore || session !== active) return@operation
+      if (!active.finishIfSaved(sourceRev)) {
+        message = context.getString(R.string.qn_wait)
+        return@operation
+      }
+      stillUnlocked = !relocked && sourceId in unlockedNoteIds && backgroundGeneration == bgBefore
+      clearReference()
+      leaveEditor(active)
+      leftEditor = true
+      withContext(Dispatchers.IO) {
+        store.moveRecording(sourceId, targetNoteId, recordingId, allowedNote)
+      }
+      message = context.getString(R.string.qlottoc_voice_moved)
+    } finally {
+      if (unlockedTarget && targetNoteId != sourceId) {
+        unlockedNoteIds = unlockedNoteIds - targetNoteId
+      }
+      if (leftEditor && currentCoroutineContext().isActive) {
+        refresh()
+        // H4 · Mantiene `closingLocked` attivo durante tutto il reload su disco (zero cadute di `FLAG_SECURE`
+        // e zero `BiometricPrompt` in background); ripristina lo sblocco solo in modo sincrono prima di `activate`.
+        val reloaded = runCatching { loadVisible(sourceId) }.getOrNull()
+        if (reloaded != null) {
+          if (stillUnlocked && backgroundGeneration == bgBefore) {
+            unlockedNoteIds = unlockedNoteIds + sourceId
+          }
+          closing = null
+          closingLocked = false
+          activate(reloaded, returnTo = prevPath)
+        } else {
+          closing = null
+          closingLocked = false
+        }
+      }
+    }
+  }
+
+  /** Q6 · Riprova in modo non distruttivo la conversione Samsung estraendo il `.sdocx` privato in staging. */
+  fun retrySamsungConversion() = operation(R.string.qn_import_failed) {
+    val active = session ?: return@operation
+    if (relocked) return@operation
+    if (preview != null || batch != null) {
+      message = context.getString(R.string.qn_wait)
+      return@operation
+    }
+    val docBefore = active.state.value.document
+    if (docBefore.info.locked) throw LockedNoteActionBlocked()
+    if (docBefore.draft != null || isActiveRecording()) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    val sdocxAsset = docBefore.originals.firstOrNull {
+      it.mime == "application/sdocx" && it.sha256 !in docBefore.missingMedia
+    }
+    if (sdocxAsset == null) {
+      message = context.getString(R.string.qlottoc_samsung_retry_unavailable)
+      return@operation
+    }
+    val bgBefore = backgroundGeneration
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    if (relocked || backgroundGeneration != bgBefore || session !== active) return@operation
+    val doc = active.state.value.document
+    val folder = doc.info.folderId
+    val folders = context.notebookFolders()
+    folders.requireFolder(folder)
+    if (folders.inTrash(folder)) throw UnclassifiedFolder()
+    val tempDirRef = java.util.concurrent.atomic.AtomicReference<File?>(null)
+    try {
+      val prepared = withContext(Dispatchers.IO) {
+        val task = currentCoroutineContext()
+        // M3 · Prefisso `quaderno-import-` coperto dallo sweep automatico all'avvio di `NotebookMedia`.
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-import-").toFile()
+        tempDirRef.set(dir)
+        val sourceFile = File(dir, "source.sdocx")
+        val scratch = File(dir, "staging").also { check(it.mkdir()) }
+        store.extractOriginalAsset(doc.info.id, sdocxAsset, sourceFile) { info ->
+          !info.locked && info.trashedAt == null &&
+            folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+        }
+        val converted = SamsungImport.prepare(sourceFile, scratch) { task.ensureActive() }
+        sourceFile.delete()
+        ImportPreview(
+          directory = dir,
+          folder = folder,
+          documents = listOf(converted.document),
+          files = converted.assets,
+          kind = IncomingKind.SAMSUNG,
+          samsungCheckFailed = false,
+          samsung = null,
+          allowRetryDuplicate = true,
+        )
+      }
+      if (!flushAndCloseActive()) {
+        withContext(NonCancellable + Dispatchers.IO) { prepared.directory.deleteRecursively() }
+        tempDirRef.set(null)
+        return@operation
+      }
+      preview = prepared
+      tempDirRef.set(null)
+    } finally {
+      tempDirRef.getAndSet(null)?.let { dir ->
+        withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
       }
     }
   }

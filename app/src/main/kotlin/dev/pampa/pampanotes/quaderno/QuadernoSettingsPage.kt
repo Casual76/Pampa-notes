@@ -73,6 +73,8 @@ internal fun QuadernoSettingsPage(
   onFingerTapUndo: (Boolean) -> Unit = {},
   leftHanded: Boolean = false,
   onLeftHanded: (Boolean) -> Unit = {},
+  reducedMotion: Boolean = false,
+  onReducedMotion: ((Boolean) -> Unit)? = null,
   lastBackupLabel: String? = null,
   onOpenBackupFolder: (() -> Unit)? = null,
 ) {
@@ -121,6 +123,8 @@ internal fun QuadernoSettingsPage(
   val themeSubtitle = stringResource(themeLabelRes(theme))
   val pageScrollTitle = stringResource(R.string.qn6b_page_scroll)
   val pageScrollSubtitle = stringResource(pageScrollLabelRes(pageScrollMode))
+  val reducedMotionTitle = stringResource(R.string.qlottoc_settings_reduced_motion)
+  val reducedMotionDetail = stringResource(R.string.qlottoc_settings_reduced_motion_detail)
 
   val playbackSection = stringResource(R.string.qnav_settings_playback)
   val leadTitle = stringResource(R.string.qnav_settings_lead)
@@ -259,6 +263,16 @@ internal fun QuadernoSettingsPage(
                 FluidListRow(title = themeTitle, subtitle = themeSubtitle, onClick = { picker = SettingsPicker.Theme })
                 FluidListDivider()
                 FluidListRow(title = pageScrollTitle, subtitle = pageScrollSubtitle, onClick = { picker = SettingsPicker.PageScroll })
+                if (onReducedMotion != null) {
+                  FluidListDivider()
+                  FluidToggleRow(
+                    title = reducedMotionTitle,
+                    subtitle = reducedMotionDetail,
+                    checked = reducedMotion,
+                    onCheckedChange = onReducedMotion,
+                    modifier = Modifier.testTag("qsettings:reduced-motion"),
+                  )
+                }
               }
             }
           }

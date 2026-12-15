@@ -26,10 +26,21 @@ internal class NotebookRecording(private val context: Application, private val s
   private val directory = File(context.filesDir, "voice-drafts")
   private val drafts = WaveDrafts(directory)
 
-  suspend fun begin(session: NotebookSession): Boolean {
+  suspend fun begin(session: NotebookSession, appendToRecordingId: String? = null): Boolean {
     if (NotebookCapture.state.value.phase != MicPhase.IDLE) return false
     val current = session.state.value.document
-    val draft = CaptureDraft(title = context.getString(R.string.qn_record_name, current.recordings.size + 1))
+    val draft = if (appendToRecordingId != null) {
+      val index = current.recordings.indexOfFirst { it.id == appendToRecordingId }
+      if (index < 0) return false
+      val existing = current.recordings[index]
+      CaptureDraft(
+        recordingId = existing.id,
+        title = existing.title.ifBlank { context.getString(R.string.qn_record_name, index + 1) },
+        append = true,
+      )
+    } else {
+      CaptureDraft(title = context.getString(R.string.qn_record_name, current.recordings.size + 1))
+    }
     val target = withContext(Dispatchers.IO) { drafts.target(draft.partId).also { check(!it.exists()) } }
     if (!session.reserveRecording(draft)) return false
     if (!session.flush()) return false

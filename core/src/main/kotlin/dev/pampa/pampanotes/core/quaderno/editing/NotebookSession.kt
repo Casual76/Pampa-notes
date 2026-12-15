@@ -289,6 +289,7 @@ class NotebookSession private constructor(
       current.save == SaveState.CONFLICT || current.save == SaveState.FAILED) return false
     val note = current.document.copy(draft = draft)
     note.validate()
+    if (draft.append) redo.clear()
     lastGroup = null
     apply(Snapshot(note, current.index))
     return true
@@ -338,6 +339,62 @@ class NotebookSession private constructor(
   @Synchronized fun removeRecording(id: String) {
     changeVoice(id) { null }
   }
+
+  /** Q7 (`LEZIONE.md` §1) · Aggiunge un segnalibro a una registrazione esistente con supporto Undo/Redo. */
+  @Synchronized fun addBookmark(
+    recordingId: String,
+    partId: String,
+    timeMs: Long,
+    label: String = "",
+  ): Boolean {
+    val cleanLabel = label.trim()
+    if (finished || cleanLabel.length > 512 || !cleanLabel.isValidUtf16()) return false
+    var added = false
+    changeVoice(recordingId) { rec ->
+      val part = rec.parts.firstOrNull { it.id == partId } ?: return@changeVoice rec
+      if (timeMs !in 0L..part.durationMs || rec.bookmarks.size >= 1_000) return@changeVoice rec
+      added = true
+      val mark = Bookmark(label = cleanLabel, audio = AudioAnchor(partId, timeMs))
+      rec.copy(bookmarks = (rec.bookmarks + mark).sortedWith(compareBy({ partOrder(rec, it.audio.partId) }, { it.audio.startMs })))
+    }
+    return added
+  }
+
+  /** Q7 (`LEZIONE.md` §1) · Rinomina un segnalibro esistente con supporto Undo/Redo. */
+  @Synchronized fun renameBookmark(
+    recordingId: String,
+    bookmarkId: String,
+    label: String,
+  ): Boolean {
+    val cleanLabel = label.trim()
+    if (finished || cleanLabel.length > 512 || !cleanLabel.isValidUtf16()) return false
+    var changed = false
+    changeVoice(recordingId) { rec ->
+      val currentMark = rec.bookmarks.firstOrNull { it.id == bookmarkId } ?: return@changeVoice rec
+      if (currentMark.label == cleanLabel) return@changeVoice rec
+      changed = true
+      rec.copy(bookmarks = rec.bookmarks.map { if (it.id == bookmarkId) it.copy(label = cleanLabel) else it })
+    }
+    return changed
+  }
+
+  /** Q7 (`LEZIONE.md` §1) · Elimina un segnalibro esistente con supporto Undo/Redo. */
+  @Synchronized fun removeBookmark(
+    recordingId: String,
+    bookmarkId: String,
+  ): Boolean {
+    if (finished) return false
+    var removed = false
+    changeVoice(recordingId) { rec ->
+      if (rec.bookmarks.none { it.id == bookmarkId }) return@changeVoice rec
+      removed = true
+      rec.copy(bookmarks = rec.bookmarks.filterNot { it.id == bookmarkId })
+    }
+    return removed
+  }
+
+  private fun partOrder(recording: Recording, partId: String): Int =
+    recording.parts.indexOfFirst { it.id == partId }.let { if (it >= 0) it else Int.MAX_VALUE }
 
   suspend fun correctWords(id: String, expected: RecordingVersion, start: Int, end: Int, replacement: String) =
     correctVersion(id, expected) { TranscriptCorrections.replace(it, start, end, replacement) }
@@ -624,10 +681,30 @@ class NotebookSession private constructor(
       historical.attachCapture(completed)
     } else historical
     val id = previous.changedVoice
-    val voices = if (id == null) latest.recordings else {
+    val voices = if (id == null) latest.recordings else if (latest.draft?.recordingId == id) {
+      // B2 · Non rimuove né sovrascrive la registrazione bersaglio mentre una bozza `append` è attiva su di essa.
+      latest.recordings
+    } else {
+      val liveRec = latest.recordings.firstOrNull { it.id == id }
       val updated = latest.recordings.filterNot { it.id == id }.toMutableList()
       val index = restored.recordings.indexOfFirst { it.id == id }
-      if (index >= 0) updated.add(minOf(index, updated.size), restored.recordings[index])
+      if (index >= 0) {
+        val candidate = restored.recordings[index]
+        val preserved = if (liveRec != null) {
+          // B2 · Conserva eventuali parti audio aggiunte dopo lo snapshot così Undo non cancella mai audio registrato.
+          val candidatePartIds = candidate.parts.mapTo(hashSetOf()) { it.id }
+          val appendedParts = liveRec.parts.filter { it.id !in candidatePartIds }
+          if (appendedParts.isEmpty()) candidate else {
+            val appendedPartIds = appendedParts.mapTo(hashSetOf()) { it.id }
+            val appendedMarks = liveRec.bookmarks.filter { it.audio.partId in appendedPartIds }
+            candidate.copy(
+              parts = candidate.parts + appendedParts,
+              bookmarks = (candidate.bookmarks + appendedMarks).distinctBy { it.id },
+            )
+          }
+        } else candidate
+        updated.add(minOf(index, updated.size), preserved)
+      }
       updated
     }
     apply(previous.copy(document = restored.copy(

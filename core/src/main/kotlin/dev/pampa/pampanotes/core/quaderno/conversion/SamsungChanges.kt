@@ -50,8 +50,8 @@ internal fun samsungChanges(
       changes.conflicts.add(UNRESOLVED)
     }
   }
-  if (incoming.info.conversion != base.info.conversion) changes.source.add(UNRESOLVED)
-  if (local.info.conversion != base.info.conversion) changes.local.add(UNRESOLVED)
+  if (!sameConversion(incoming.info.conversion, base.info.conversion)) changes.source.add(UNRESOLVED)
+  if (!sameConversion(local.info.conversion, base.info.conversion)) changes.local.add(UNRESOLVED)
   if (incoming.paginated != base.paginated || local.paginated != base.paginated) changes.conflicts.add(SIZE)
 
   val title = changes.choose(TITLE, base.info.title, local.info.title, incoming.info.title)
@@ -227,4 +227,13 @@ private class Comparison {
       attributes = mine.attributes,
     )
   }
+}
+
+private fun sameConversion(a: ConversionNotice?, b: ConversionNotice?): Boolean {
+  if (a == null && b == null) return true
+  if (a == null || b == null) return false
+  if (!a.equivalentTotals(b)) return false
+  if (a.pages.isEmpty() || b.pages.isEmpty()) return true
+  return a.pages.map { Triple(it.pageIndex, it.missingImages, it.skippedObjects) } ==
+    b.pages.map { Triple(it.pageIndex, it.missingImages, it.skippedObjects) }
 }

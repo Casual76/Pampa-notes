@@ -56,6 +56,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
@@ -225,7 +226,7 @@ internal fun QuadernoApp(
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     model.onAppResume()
   }
-  PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode())) {
+  PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode(), reducedMotion = model.device.reducedMotion)) {
     val host = rememberFluidGlassModalHostState()
     val notices = rememberFluidNotificationHostState()
     val backdrop = rememberGlassBackdrop()
@@ -330,6 +331,16 @@ private fun NotebookPages(
       model.permissionResult(true)
     }
   }
+  fun launchMicPermission() {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+      allowed = true
+    } else {
+      val requested = if (Build.VERSION.SDK_INT >= 33)
+        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+      else arrayOf(Manifest.permission.RECORD_AUDIO)
+      permission.launch(requested)
+    }
+  }
   val active = model.session
   val unsupported = model.unsupportedOpen
   val id = active?.noteId
@@ -416,6 +427,8 @@ private fun NotebookPages(
         onFingerTapUndo = model.device::chooseFingerTapUndo,
         leftHanded = model.device.leftHanded,
         onLeftHanded = model.device::chooseLeftHanded,
+        reducedMotion = model.device.reducedMotion,
+        onReducedMotion = model.device::chooseReducedMotion,
         lastBackupLabel = model.device.lastBackupVerified,
         onOpenBackupFolder = model::requestBackupFolderPicker,
       )
@@ -478,6 +491,9 @@ private fun NotebookPages(
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
           onNewTemplate = model::requestTemplate,
+          onRecord = { folder ->
+            if (model.requestNewVoiceNote(folder)) launchMicPermission()
+          },
           unsupported = catalog.unsupported,
         ),
       )
@@ -495,6 +511,14 @@ private fun NotebookPages(
         // BLOCKER-1 · Usa `visibleReferenceDoc` (verifica `unlockedNoteIds`) + `referenceVisible` reale per inset/chiusura.
         val refDoc = model.visibleReferenceDoc?.takeIf {
           session === active && splitAllowed && !lockedNow && it.info.id != session.noteId
+        }
+        val moveCandidates by produceState<List<NoteInfo>>(
+          emptyList(),
+          model.catalog,
+          session.noteId,
+          editorState.document.info.locked,
+        ) {
+          value = model.moveRecordingCandidates(session.noteId, editorState.document.info.locked)
         }
         val initialDark = when (model.device.theme) {
           ThemeChoice.SYSTEM -> null
@@ -517,15 +541,17 @@ private fun NotebookPages(
                 voiceEdits = model.voiceEdits,
                 onRecord = {
                   model.requestRecordingPermission()
-                  if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    allowed = true
-                  } else {
-                    val requested = if (Build.VERSION.SDK_INT >= 33)
-                      arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-                    else arrayOf(Manifest.permission.RECORD_AUDIO)
-                    permission.launch(requested)
-                  }
+                  launchMicPermission()
                 },
+                onAppendRecording = { recordingId ->
+                  model.requestRecordingPermission(appendToRecordingId = recordingId)
+                  launchMicPermission()
+                },
+                onMoveRecording = { recordingId, targetNoteId ->
+                  model.moveRecording(recordingId, targetNoteId, authenticator)
+                },
+                moveRecordingCandidates = moveCandidates,
+                onRetrySamsungConversion = model::retrySamsungConversion,
                 onRecover = model::recoverRecording,
                 onKeepLocal = model::keepLocalCopy,
                 onResolveConflict = model::openConflictResolution,

@@ -16,7 +16,8 @@ internal class FluidCurve(spec: FiniteAnimationSpec<Float>) {
   private val duration = animation.durationNanos
 
   /** From 0 at the start to 1 at rest. */
-  fun at(elapsedMs: Long): Float {
+  fun at(elapsedMs: Long, reducedMotion: Boolean = false): Float {
+    if (reducedMotion) return 1f
     val nanos = scaled(elapsedMs) ?: return 1f
     return when {
       nanos <= 0L -> 0f
@@ -25,7 +26,8 @@ internal class FluidCurve(spec: FiniteAnimationSpec<Float>) {
     }
   }
 
-  fun running(elapsedMs: Long): Boolean {
+  fun running(elapsedMs: Long, reducedMotion: Boolean = false): Boolean {
+    if (reducedMotion) return false
     val nanos = scaled(elapsedMs) ?: return false
     return nanos < duration
   }

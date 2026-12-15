@@ -112,6 +112,10 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   var leftHanded by mutableStateOf(preferences.getBoolean(LEFT_HANDED, false))
     private set
 
+  /** T16 · Movimento ridotto: sostituisce molle e dissolvenze del foglio e della ruota con cambi istantanei. */
+  var reducedMotion by mutableStateOf(preferences.getBoolean(REDUCED_MOTION, false))
+    private set
+
   /** Q9c · Data/esito dell'ultimo backup locale cifrato verificato (mai la passphrase!). */
   var lastBackupVerified by mutableStateOf(preferences.getString(LAST_BACKUP_VERIFIED, null))
     private set
@@ -211,6 +215,12 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putBoolean(LEFT_HANDED, enabled) }
   }
 
+  fun chooseReducedMotion(enabled: Boolean) {
+    if (reducedMotion == enabled) return
+    reducedMotion = enabled
+    preferences.edit { putBoolean(REDUCED_MOTION, enabled) }
+  }
+
   fun recordBackupVerified(label: String) {
     lastBackupVerified = label
     preferences.edit { putString(LAST_BACKUP_VERIFIED, label) }
@@ -229,6 +239,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val PAGE_SCROLL_MODE = "page_scroll_mode"
     const val FINGER_TAP_UNDO = "finger_tap_undo"
     const val LEFT_HANDED = "left_handed"
+    const val REDUCED_MOTION = "reduced_motion"
     const val LAST_BACKUP_VERIFIED = "last_backup_verified"
   }
 }

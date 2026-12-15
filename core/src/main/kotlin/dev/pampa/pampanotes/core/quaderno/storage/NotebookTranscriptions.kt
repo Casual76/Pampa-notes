@@ -96,7 +96,7 @@ class NotebookTranscriptions internal constructor(
   internal fun completedRecording(note: NotebookDocument, draft: CaptureDraft): String? {
     if (note.draft != null) return null
     val current = note.recordings.singleOrNull { it.id == draft.recordingId } ?: return null
-    if (current.parts.singleOrNull()?.id != draft.partId) return null
+    if (current.parts.lastOrNull()?.id != draft.partId) return null
     return stage(listOf(source(note, current)), order(Origin.NOTES_RECORDING))
   }
 

@@ -1,8 +1,11 @@
 package dev.pampa.pampanotes.core.quaderno.voice
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class CaptureDraft(
   val recordingId: String = newId(),
@@ -10,6 +13,7 @@ data class CaptureDraft(
   val title: String = "",
   val startedAt: Long = System.currentTimeMillis(),
   val bookmarks: List<Bookmark> = emptyList(),
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val append: Boolean = false,
 )
 
 fun NotebookDocument.attachCapture(part: RecordingPart?): NotebookDocument {
@@ -38,9 +42,19 @@ fun NotebookDocument.attachCapture(part: RecordingPart?): NotebookDocument {
   val saved = if (part == null) recordings else {
     val marks = draft.bookmarks.mapNotNull { mark ->
       mark.audio.finished()?.let { mark.copy(audio = it) }
+    }.sortedBy { it.audio.startMs }
+    if (draft.append && recordings.any { it.id == draft.recordingId }) {
+      recordings.map { existing ->
+        if (existing.id != draft.recordingId) existing
+        else existing.copy(
+          parts = existing.parts + part,
+          bookmarks = existing.bookmarks + marks,
+        )
+      }
+    } else {
+      recordings + Recording(id = draft.recordingId, title = draft.title, parts = listOf(part),
+        bookmarks = marks, startedAt = draft.startedAt)
     }
-    recordings + Recording(id = draft.recordingId, title = draft.title, parts = listOf(part),
-      bookmarks = marks, startedAt = draft.startedAt)
   }
   return copy(pages = bounded, recordings = saved, draft = null)
 }

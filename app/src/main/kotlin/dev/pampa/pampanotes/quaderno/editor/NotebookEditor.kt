@@ -145,6 +145,13 @@ internal fun NotebookEditor(
   onCloseReference: (() -> Unit)? = null,
   /** H2 · Bozze in memoria sul ViewModel (tabelle, Trova): sopravvivono alle rotazioni senza finire nel Bundle IPC. */
   editorDrafts: EditorDrafts? = null,
+  /** Q7 · Aggiunge una nuova parte a una registrazione vocale esistente della nota aperta. */
+  onAppendRecording: ((String) -> Unit)? = null,
+  /** Q7 · Sposta una registrazione vocale completa verso un'altra nota compatibile. */
+  onMoveRecording: ((String, String) -> Unit)? = null,
+  moveRecordingCandidates: List<NoteInfo> = emptyList(),
+  /** Q6 · Riprova in modo non distruttivo la conversione dal file `.sdocx` privato (se presente). */
+  onRetrySamsungConversion: (() -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -806,7 +813,21 @@ internal fun NotebookEditor(
         )
       }
     }
-    EditorPlaybackBarHost(player, follow) { follow = !follow }
+    EditorPlaybackBarHost(
+      player = player,
+      follow = follow,
+      onToggleFollow = { follow = !follow },
+      onAddBookmark = if (readingOnly || note.draft != null) null else ({ partId, timeMs ->
+        val rec = session.state.value.document.recordings.firstOrNull { r -> r.parts.any { it.id == partId } }
+        val part = rec?.parts?.firstOrNull { it.id == partId }
+        if (rec != null && part != null) {
+          val clamped = timeMs.coerceIn(0L, part.durationMs)
+          if (session.addBookmark(rec.id, partId, clamped, "")) {
+            onNotice(R.string.qlottoc_bookmark_added)
+          }
+        }
+      }),
+    )
     if (note.paginated) {
       PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
         finish()
@@ -1223,8 +1244,22 @@ internal fun NotebookEditor(
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)
-  VoicePanel(note, session, player, voices, voiceEdits::close, onRecord, ::play, onTranscribe, ::playLinked,
-    voiceEdits, readingOnly)
+  VoicePanel(
+    note = note,
+    session = session,
+    player = player,
+    visible = voices,
+    onDismiss = voiceEdits::close,
+    onRecord = onRecord,
+    play = ::play,
+    onTranscribe = onTranscribe,
+    playLinked = ::playLinked,
+    correction = voiceEdits,
+    readingOnly = readingOnly,
+    onAppendPart = onAppendRecording,
+    onMoveRecording = onMoveRecording,
+    moveCandidates = moveRecordingCandidates,
+  )
   JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
   WorkspaceMenu(menu, namespace, { menu = null }) {
     val add = buildList {
@@ -1427,11 +1462,25 @@ internal fun NotebookEditor(
       FluidAlertAction(stringResource(R.string.qn_print), { confirmPrint = false; onPrint() }),
     ))
   if (details) info.conversion?.let { notice ->
-    FluidAlert(onDismissRequest = { details = false }, title = stringResource(R.string.qn_review),
-      message = conversionMessage(notice, hasSource = note.originals.any {
-        it.mime == "application/sdocx" && it.sha256 !in note.missingMedia
-      }),
-      actions = listOf(FluidAlertAction(stringResource(R.string.qn_close), { details = false })))
+    SamsungConversionReportSheet(
+      visible = true,
+      notice = notice,
+      hasSource = note.originals.any { it.mime == "application/sdocx" && it.sha256 !in note.missingMedia },
+      readingOnly = readingOnly,
+      locked = info.locked,
+      pageCount = note.pages.size,
+      onGoToPage = { idx ->
+        finish()
+        focus.clearFocus()
+        follow = false
+        session.showPage(idx)
+        canvas?.scrollToPage(idx)
+      },
+      onRetryConversion = onRetrySamsungConversion,
+      onAttachImage = ::addPhoto,
+      onAttachPdf = onAddPdf,
+      onDismiss = { details = false },
+    )
   }
   if (pictures) PagePictures(page, { pictures = false }) {
     pictures = false
@@ -1678,9 +1727,10 @@ private fun EditorPlaybackBarHost(
   player: NotebookPlayer,
   follow: Boolean,
   onToggleFollow: () -> Unit,
+  onAddBookmark: ((String, Long) -> Unit)? = null,
 ) {
   val playback by player.state.collectAsStateWithLifecycle()
-  if (playback.partId != null) PlaybackBar(player, playback, follow, onToggleFollow)
+  if (playback.partId != null) PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark)
 }
 
 @Composable

@@ -130,6 +130,8 @@ internal class LibraryExtras(
   val onShare: ((String) -> Unit)? = null,
   /** Lotto 5 · Apertura della galleria «Modelli di nota» per la cartella corrente. */
   val onNewTemplate: ((String) -> Unit)? = null,
+  /** Q7 · Avvio registrazione vocale rapida dalla sezione Registrazioni o dal menu cartella. */
+  val onRecord: ((String) -> Unit)? = null,
   /** NUCLEO §5.1 · ID dei documenti di tipo o versione futuri (sola visualizzazione in biblioteca). */
   val unsupported: Set<String> = emptySet(),
 )
@@ -323,6 +325,8 @@ private fun LibraryBrowser(
   val newLabel = stringResource(R.string.qlibrary_new_note)
   val pagedLabel = stringResource(R.string.qlibrary_new_paged)
   val templateLabel = stringResource(R.string.qlotto5_new_from_template)
+  val recordQuickLabel = stringResource(R.string.qlottoc_record_quick)
+  val recordVoiceActionLabel = stringResource(R.string.qlottoc_record_voice_action)
   val allLabel = stringResource(R.string.qnav_all)
   val favoritesLabel = stringResource(R.string.qlibrary_favorites)
   val recordingsLabel = stringResource(R.string.qnav_recordings)
@@ -637,6 +641,9 @@ private fun LibraryBrowser(
               enabled = notes.isNotEmpty() || trashedFolders.isNotEmpty(), onClick = { emptying = true })
           }
           if (inFolder && writes) primary("new", FluidIcons.Edit, newLabel, onClick = create)
+          if (!filtered && view == LibraryView.Recordings && writes && extras.onRecord != null) {
+            primary("record-quick", FluidIcons.Mic, recordQuickLabel, onClick = { extras.onRecord.invoke(NoteInfo.ROOT) })
+          }
           overflow(label = moreLabel) {
             if (notes.isNotEmpty()) {
               button("select", FluidIcons.CheckCircle, selectLabel, onClick = { startSelection(null) })
@@ -662,6 +669,9 @@ private fun LibraryBrowser(
               }
               if (extras.onNewTemplate != null && writes) {
                 button("new-template", FluidIcons.GridView, templateLabel, onClick = { extras.onNewTemplate.invoke(current) })
+              }
+              if (extras.onRecord != null && writes) {
+                button("record-voice", FluidIcons.Mic, recordVoiceActionLabel, onClick = { extras.onRecord.invoke(current) })
               }
               if (extras.onScan != null && writes) {
                 button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })
@@ -896,10 +906,19 @@ private fun LibraryBrowser(
               title = stringResource(R.string.qlibrary_empty_favorites),
               detail = stringResource(R.string.qlibrary_empty_favorites_detail),
             )
-            view == LibraryView.Recordings -> FluidEmptyState(
-              title = stringResource(R.string.qnav_recordings_empty),
-              detail = stringResource(R.string.qnav_recordings_empty_detail),
-            )
+            view == LibraryView.Recordings -> if (writes && extras.onRecord != null) {
+              FluidEmptyState(
+                title = stringResource(R.string.qnav_recordings_empty),
+                detail = stringResource(R.string.qnav_recordings_empty_detail),
+                actionLabel = recordQuickLabel,
+                onAction = { extras.onRecord.invoke(NoteInfo.ROOT) },
+              )
+            } else {
+              FluidEmptyState(
+                title = stringResource(R.string.qnav_recordings_empty),
+                detail = stringResource(R.string.qnav_recordings_empty_detail),
+              )
+            }
             view == LibraryView.Tag -> FluidEmptyState(
               title = stringResource(R.string.qnav_tag_empty),
               detail = stringResource(R.string.qlibrary_try_another),

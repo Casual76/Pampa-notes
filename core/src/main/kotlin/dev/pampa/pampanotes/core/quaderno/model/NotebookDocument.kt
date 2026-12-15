@@ -5,6 +5,7 @@ package dev.pampa.pampanotes.core.quaderno.model
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import java.util.UUID
 import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 fun newId(): String = UUID.randomUUID().toString()
@@ -39,14 +40,49 @@ data class NoteInfo(
   }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ConversionPageIssue(
+  val pageIndex: Int,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val missingImages: Int = 0,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val skippedObjects: Int = 0,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val warnings: List<String> = emptyList(),
+) {
+  init {
+    require(pageIndex in 0 until NotebookDocument.MAX_PAGES)
+    require(missingImages >= 0 && skippedObjects >= 0)
+    require(warnings.size <= 16 && warnings.all { it.length in 1..64 })
+  }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ConversionNotice(
   val missingImages: Int = 0,
   val skippedObjects: Int = 0,
   val uncertainTiming: Boolean = false,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val pages: List<ConversionPageIssue> = emptyList(),
 ) {
   init {
     require(missingImages >= 0 && skippedObjects >= 0)
+    require(pages.size <= MAX_REPORTED_PAGES)
+    var lastIndex = -1
+    for (issue in pages) {
+      require(issue.pageIndex > lastIndex)
+      lastIndex = issue.pageIndex
+    }
+  }
+
+  /** Confronto compatibile con le note salvate prima del Lotto C (senza dettaglio per-pagina). */
+  fun equivalentTotals(other: ConversionNotice?): Boolean {
+    if (other == null) return false
+    return missingImages == other.missingImages &&
+      skippedObjects == other.skippedObjects &&
+      uncertainTiming == other.uncertainTiming
+  }
+
+  companion object {
+    const val MAX_REPORTED_PAGES = 256
   }
 }
 
@@ -389,7 +425,11 @@ data class NotebookDocument(
     require(pages.sumOf { page -> page.strokes.sumOf { it.points.size.toLong() } } <= MAX_POINTS)
     val partIds = hashMapOf<String, Long>()
     draft?.let { active ->
-      identity(active.recordingId)
+      if (active.append) {
+        require(validId(active.recordingId) && recordings.any { it.id == active.recordingId })
+      } else {
+        identity(active.recordingId)
+      }
       identity(active.partId)
       require(active.title.length <= 2048 && active.startedAt >= 0L)
       partIds[active.partId] = 86_400_000L

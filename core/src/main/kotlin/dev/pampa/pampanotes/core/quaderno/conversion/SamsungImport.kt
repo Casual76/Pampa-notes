@@ -166,13 +166,66 @@ internal class ImportReport {
   var page: Int? = null
 
   fun notice(): ConversionNotice {
-    fun count(vararg types: SamsungWarning) = types.sumOf { totals[it] ?: 0 }
+    fun count(map: Map<SamsungWarning, Int>, vararg types: SamsungWarning) = types.sumOf { map[it] ?: 0 }
+    val actionableWarnings = setOf(
+      SamsungWarning.IMAGE_UNAVAILABLE,
+      SamsungWarning.SPI_IMAGE_SKIPPED,
+      SamsungWarning.CROP_SKIPPED,
+      SamsungWarning.IMAGE_TRANSFORM_SKIPPED,
+      SamsungWarning.UNKNOWN_OBJECT_SKIPPED,
+      SamsungWarning.STROKE_SKIPPED,
+      SamsungWarning.PDF_UNAVAILABLE,
+      SamsungWarning.AUDIO_SKIPPED,
+      SamsungWarning.AUDIO_LINK_SKIPPED,
+    )
+    val pageIssues = pages.entries
+      .sortedBy { it.key }
+      .mapNotNull { (pageIndex, map) ->
+        val missing = count(
+          map,
+          SamsungWarning.IMAGE_UNAVAILABLE,
+          SamsungWarning.SPI_IMAGE_SKIPPED,
+          SamsungWarning.CROP_SKIPPED,
+          SamsungWarning.IMAGE_TRANSFORM_SKIPPED,
+        )
+        val skipped = count(
+          map,
+          SamsungWarning.UNKNOWN_OBJECT_SKIPPED,
+          SamsungWarning.STROKE_SKIPPED,
+          SamsungWarning.PDF_UNAVAILABLE,
+          SamsungWarning.AUDIO_SKIPPED,
+        )
+        val audioUncertain = (map[SamsungWarning.AUDIO_LINK_SKIPPED] ?: 0) > 0
+        if (missing == 0 && skipped == 0 && !audioUncertain) return@mapNotNull null
+        val codes = map.keys
+          .filter { it in actionableWarnings && (map[it] ?: 0) > 0 }
+          .map { it.name }
+          .take(16)
+        ConversionPageIssue(
+          pageIndex = pageIndex,
+          missingImages = missing,
+          skippedObjects = skipped,
+          warnings = codes,
+        )
+      }
+      .take(ConversionNotice.MAX_REPORTED_PAGES)
     return ConversionNotice(
-      missingImages = count(SamsungWarning.IMAGE_UNAVAILABLE, SamsungWarning.SPI_IMAGE_SKIPPED,
-        SamsungWarning.CROP_SKIPPED, SamsungWarning.IMAGE_TRANSFORM_SKIPPED),
-      skippedObjects = count(SamsungWarning.UNKNOWN_OBJECT_SKIPPED, SamsungWarning.STROKE_SKIPPED,
-        SamsungWarning.PDF_UNAVAILABLE, SamsungWarning.AUDIO_SKIPPED),
+      missingImages = count(
+        totals,
+        SamsungWarning.IMAGE_UNAVAILABLE,
+        SamsungWarning.SPI_IMAGE_SKIPPED,
+        SamsungWarning.CROP_SKIPPED,
+        SamsungWarning.IMAGE_TRANSFORM_SKIPPED,
+      ),
+      skippedObjects = count(
+        totals,
+        SamsungWarning.UNKNOWN_OBJECT_SKIPPED,
+        SamsungWarning.STROKE_SKIPPED,
+        SamsungWarning.PDF_UNAVAILABLE,
+        SamsungWarning.AUDIO_SKIPPED,
+      ),
       uncertainTiming = SamsungWarning.AUDIO_LINK_SKIPPED in totals,
+      pages = pageIssues,
     )
   }
 
