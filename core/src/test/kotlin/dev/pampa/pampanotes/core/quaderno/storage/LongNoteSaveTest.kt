@@ -10,6 +10,7 @@ import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.*
@@ -37,11 +38,20 @@ class LongNoteSaveTest {
     var pending = true
     val times = mutableListOf<Long>()
     val start = System.nanoTime()
-    val saved = store.saveObserved(base, emptyMap()) { time ->
-      times += time
-      pending = requireNotNull(directory.list()).any { it.endsWith(".pending") || it.endsWith(".next") }
-      loaded = store.load(base.info.id)
-      error("observer")
+    val reader = Executors.newSingleThreadExecutor()
+    val saved = try {
+      store.saveObserved(base, emptyMap()) { time ->
+        times += time
+        pending = requireNotNull(directory.list()).any { it.endsWith(".pending") || it.endsWith(".next") }
+        // load prende il monitor dello store. hold verifica anche il lock rientrante del documento.
+        loaded = reader.submit<NotebookDocument> {
+          DocumentLocks.hold(directory, listOf(base.info.id)) { store.load(base.info.id) }
+        }.get(5, TimeUnit.SECONDS)
+        error("observer")
+      }
+    } finally {
+      reader.shutdownNow()
+      check(reader.awaitTermination(5, TimeUnit.SECONDS))
     }
     assertTrue(times.single() in start..System.nanoTime())
     assertFalse(pending)

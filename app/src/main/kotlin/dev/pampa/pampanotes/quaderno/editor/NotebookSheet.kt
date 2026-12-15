@@ -580,6 +580,8 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal var visibleImageAssets: Set<Asset> = emptySet()
     private set
+  internal var loadableImageAssets: Set<Asset> = emptySet()
+    private set
   internal var wantedImageAssets: Set<Asset> = emptySet()
     private set
   private val visiblePhotos = HashSet<Asset>()
@@ -589,6 +591,17 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private val photoArea = RectF()
   private val photoPage = Matrix()
   private val photoPlacement = Matrix()
+  private val photoInverse = Matrix()
+  private val localClip = RectF()
+
+  // Dopo il test sugli assi dello schermo, controlla anche i due assi locali della foto.
+  // Il solo rettangolo circoscritto include angoli vuoti quando la foto è ruotata.
+  private fun intersectsPhoto(image: PageImage): Boolean {
+    localClip.set(photoClip)
+    if (!localClip.intersect(photoViewport) || !photoPlacement.invert(photoInverse)) return false
+    photoInverse.mapRect(localClip)
+    return localClip.intersects(image.left, image.top, image.left + image.width, image.top + image.height)
+  }
 
   /** La fascia aggiuntiva trattiene le richieste al bordo. Solo il disegno e le anteprime ne avviano di nuove. */
   private fun updateImageAssets() {
@@ -634,16 +647,22 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
           }
           if (!photoArea.intersect(photoClip)) continue
           wantedPhotos += image.asset
-          if (RectF.intersects(photoViewport, photoArea)) visiblePhotos += image.asset
+          if (RectF.intersects(photoViewport, photoArea) &&
+            (image.rotation == 0f && lifted == null || intersectsPhoto(image))) visiblePhotos += image.asset
         }
-      }
-      // L'anteprima e la copia possono richiedere la selezione anche dopo aver scorso via la pagina.
-      if (selection.ids.isNotEmpty()) for (image in page.images) {
-        if (image.id in selection.ids) wantedPhotos += image.asset
       }
     }
     // Le copie pubblicate sono immutabili per chi conserva la firma o la usa nella LRU.
     if (visiblePhotos != visibleImageAssets) visibleImageAssets = visiblePhotos.toSet()
+    // Solo la selezione può avviare letture fuori vista, anche dopo aver scorso via la pagina.
+    if (view != null && selection.ids.isNotEmpty()) for (image in page.images) {
+      if (image.id in selection.ids) {
+        visiblePhotos += image.asset
+        wantedPhotos += image.asset
+      }
+    }
+    if (visiblePhotos == visibleImageAssets) loadableImageAssets = visibleImageAssets
+    else if (visiblePhotos != loadableImageAssets) loadableImageAssets = visiblePhotos.toSet()
     if (wantedPhotos != wantedImageAssets) wantedImageAssets = wantedPhotos.toSet()
   }
 
@@ -663,7 +682,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     updateImageAssets()
     signature.add(visibleImageAssets)
     signature.add(wantedImageAssets)
-    signature.add(selection.ids.isNotEmpty() && page.images.isNotEmpty())
+    signature.add(loadableImageAssets)
     signature.add("|")
     for (p in prefetch) {
       signature.add(p.id)

@@ -34,7 +34,11 @@ data class EditingState(
   val page: NotePage get() = document.pages[index]
 }
 
-/** Tempi monotoni di un tentativo. La sequenza conta i comandi accettati solo in questa sessione. */
+/**
+ * Tempi monotoni di un tentativo. La sequenza conta i comandi accettati solo in questa sessione.
+ * Lo store misura PREPARED con System.nanoTime(). La sessione usa un orologio iniettabile che di
+ * serie coincide con quello dello store. Per confrontare i tempi serve la stessa origine.
+ */
 data class SaveTiming(
   val sequence: Long,
   val firstCommandNs: Long,

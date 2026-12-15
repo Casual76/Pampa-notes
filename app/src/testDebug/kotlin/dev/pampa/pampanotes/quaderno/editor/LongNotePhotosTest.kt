@@ -2,8 +2,10 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View.MeasureSpec
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.core.quaderno.S07
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
@@ -37,6 +39,93 @@ class LongNotePhotosTest {
     val size = MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY)
     measure(size, size)
     layout(0, 0, 400, 400)
+  }
+
+  @Test fun marginRejectsRendererRequestForPhoto35ButKeepsItsPendingLoad() = runBlocking {
+    val image = photo('a', 70f + 696f * 35).copy(left = 668f, width = 800f, height = 504f, rotation = 12f)
+    val page = NotePage(width = S07.WIDTH, height = S07.HEIGHT, images = listOf(image))
+    val sheet = NotebookSheet(app)
+    val release = CompletableDeferred<Unit>()
+    val cache = SheetBitmaps("margin", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      loadPhoto = { _, _, locked ->
+        release.await()
+        locked()
+        Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+      })
+    val target = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+    try {
+      sheet.onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = sheet) }
+      sheet.bind(page, NotebookTools(), false, false)
+      sheet.measure(MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(600, MeasureSpec.EXACTLY))
+      sheet.layout(0, 0, 400, 600)
+      val third = SheetPoint(800.0, S07.HEIGHT.toDouble() * 3 / 5)
+      sheet.restore(third, 1.0)
+      assertTrue(image.asset in sheet.wantedImageAssets)
+      assertFalse(image.asset in sheet.visibleImageAssets)
+      var requests = 0
+      PaperRenderer().draw(Canvas(target), page, sheet.pageMatrix(), false) { asset, index ->
+        requests++
+        cache.get(sheet, asset, index, true)
+      }
+      assertEquals(1, requests)
+      assertEquals(0L, cache.photoRequests)
+      sheet.restore(SheetPoint(800.0, 24_500.0), 1.0)
+      cache.get(sheet, image.asset, null, true)
+      yield()
+      assertEquals(1L, cache.photoRequests)
+      sheet.restore(third, 1.0)
+      assertEquals(0L, cache.photoCancellations)
+      release.complete(Unit)
+      coroutineContext.job.children.toList().joinAll()
+      assertNotNull(cache.get(sheet, image.asset, null, false))
+    } finally { target.recycle(); cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun emptyCornerOfRotatedPhotoDoesNotCountAsVisible() {
+    val image = photo('a', 325f).copy(left = 275f, width = 120f, height = 20f, rotation = -45f)
+    val sheet = NotebookSheet(app)
+    sheet.show(listOf(image))
+    sheet.restore(SheetPoint(200.0, 200.0), 2.0)
+    assertTrue(image.asset in sheet.wantedImageAssets)
+    assertFalse(image.asset in sheet.loadableImageAssets)
+    sheet.selection.select(setOf(image.id))
+    assertTrue(image.asset in sheet.loadableImageAssets)
+  }
+
+  @Test fun failedPhotoRetriesOnceWhenReturningToItsPage() = runBlocking {
+    val image = photo('a', 100f)
+    val page = NotePage(images = listOf(image))
+    val sheet = NotebookSheet(app)
+    sheet.show(listOf(image))
+    var attempts = 0
+    val cache = SheetBitmaps("retry", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      loadPhoto = { _, _, locked ->
+        locked()
+        if (++attempts == 1) error("lettura interrotta")
+        Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+      })
+    var failures = 0
+    cache.onFailure = { failures++ }
+    try {
+      cache.bind(page)
+      cache.get(sheet, image.asset, null, true)
+      coroutineContext.job.children.toList().joinAll()
+      assertEquals(1, failures)
+      repeat(3) {
+        cache.bind(page)
+        assertNull(cache.get(sheet, image.asset, null, true))
+      }
+      assertEquals(1L, cache.photoRequests)
+      cache.bind(NotePage())
+      cache.bind(page)
+      cache.get(sheet, image.asset, null, true)
+      coroutineContext.job.children.toList().joinAll()
+      assertNotNull(cache.get(sheet, image.asset, null, false))
+      assertEquals(1, failures)
+      assertEquals(2L, cache.photoRequests)
+      assertEquals(2, attempts)
+    } finally { cache.dispose(); cache.pdf.dispose() }
   }
 
   @Test fun rapidABCScrollCancelsSuspendedLoadsAndReusesAOnReturn() = runBlocking {

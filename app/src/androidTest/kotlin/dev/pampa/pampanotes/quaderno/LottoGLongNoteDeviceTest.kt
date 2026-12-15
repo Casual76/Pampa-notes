@@ -54,12 +54,34 @@ class LottoGLongNoteDeviceTest {
   private val viewportWidth = if (emulated) 400 else 1600
   private val viewportHeight = if (emulated) 600 else 2400
 
+  /** Come use, ma con chiusura sospendibile anche se la prova è stata annullata. */
+  private suspend fun withCleanup(cleanup: suspend () -> Unit, body: suspend () -> Unit) {
+    var failure: Throwable? = null
+    try {
+      body()
+    } catch (error: Throwable) {
+      failure = error
+      throw error
+    } finally {
+      try {
+        withContext(NonCancellable) { cleanup() }
+      } catch (error: Throwable) {
+        if (failure == null) throw error
+        if (failure !== error) failure.addSuppressed(error)
+      }
+    }
+  }
+
   private fun probe(name: String, test: suspend Lab.() -> Unit) = runBlocking {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
     val root = File(context.cacheDir, "lotto-g-${UUID.randomUUID()}")
     check(root.mkdir())
-    try {
+    withCleanup({
+      val deleted = root.deleteRecursively()
+      Log.i("QuadernoLongNote", "$name.cleanup=$deleted")
+      check(deleted) { "$name: pulizia incompleta" }
+    }) {
       val lab = Lab(name, context, root)
       lab.metric("emulated", if (emulated) 1 else 0)
       lab.metric("api", Build.VERSION.SDK_INT)
@@ -74,9 +96,6 @@ class LottoGLongNoteDeviceTest {
       lab.metric("strokes", page.strokes.size)
       lab.metric("samples", page.strokes.sumOf { it.points.size })
       lab.metric("images", page.images.size)
-    } finally {
-      val deleted = runCatching { root.deleteRecursively() }.getOrDefault(false)
-      Log.i("QuadernoLongNote", "$name.cleanup=$deleted")
     }
   }
 
@@ -139,10 +158,16 @@ class LottoGLongNoteDeviceTest {
       assertEquals(7, page.strokes.count { it.id.startsWith("formula-") && it.points.y(0) > 38_000f })
     }
 
-    suspend fun closeSession(session: NotebookSession) = withContext(NonCancellable) {
-      val flushed = runCatching { session.flush() }.getOrDefault(false)
-      val closed = runCatching { session.finishIfSaved(session.state.value.document.revision) }.getOrDefault(false)
-      Log.i("QuadernoLongNote", "$name.flush=$flushed finish=$closed")
+    suspend fun closeSession(session: NotebookSession) {
+      withCleanup({
+        val closed = session.finishIfSaved(session.state.value.document.revision)
+        Log.i("QuadernoLongNote", "$name.finish=$closed")
+        check(closed) { "$name: sessione non chiusa" }
+      }) {
+        val flushed = session.flush()
+        Log.i("QuadernoLongNote", "$name.flush=$flushed")
+        check(flushed) { "$name: salvataggio non confermato" }
+      }
     }
 
     /** Apertura nuova per ogni giro, senza riferimenti allo store o ai buffer usati per la generazione. */
@@ -150,6 +175,7 @@ class LottoGLongNoteDeviceTest {
       times: MutableMap<String, Long> = mutableMapOf(),
       onLoad: suspend () -> Unit = {},
       beforeSave: () -> Unit = {},
+      cacheBytes: Int? = null,
       body: suspend ViewportRun.() -> Unit,
     ) {
       val start = System.nanoTime()
@@ -165,21 +191,19 @@ class LottoGLongNoteDeviceTest {
         store.save(doc, files)
       }
       times["session"] = System.nanoTime() - sessionStart
-      try {
+      withCleanup({ closeSession(session) }) {
         withContext(Dispatchers.Main.immediate) {
-          val run = ViewportRun(this@Lab, media, session, start)
-          try {
+          val run = ViewportRun(this@Lab, media, session, start, cacheBytes)
+          withCleanup({
+            run.close()
+            Log.i("QuadernoLongNote", "$name.viewportClosed=true")
+          }) {
             assertEquals(0L, run.cache.photoRequests)
             assertEquals(0L, run.media.photoDecodes)
             run.body()
-          } finally {
-            val closed = runCatching { withContext(NonCancellable) { run.close() } }.isSuccess
-            Log.i("QuadernoLongNote", "$name.viewportClosed=$closed")
           }
         }
         verify(note)
-      } finally {
-        closeSession(session)
       }
     }
   }
@@ -207,11 +231,12 @@ class LottoGLongNoteDeviceTest {
   }
 
   private inner class ViewportRun(
-    lab: Lab, val media: NotebookMedia, val session: NotebookSession, val startNs: Long,
+    lab: Lab, val media: NotebookMedia, val session: NotebookSession, val startNs: Long, cacheBytes: Int?,
   ) {
     private val jobs = SupervisorJob()
     private val scope = CoroutineScope(jobs + Dispatchers.Main.immediate)
-    val cache = SheetBitmaps(lab.id, media, scope)
+    val cache = if (cacheBytes == null) SheetBitmaps(lab.id, media, scope)
+      else SheetBitmaps(lab.id, media, scope, maxBytes = cacheBytes)
     val target = Bitmap.createBitmap(viewportWidth, viewportHeight, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(target)
     private val drawn = hashSetOf<Asset>()
@@ -269,6 +294,8 @@ class LottoGLongNoteDeviceTest {
     suspend fun ready(requirePhotos: Boolean = true): Long {
       jobs.children.toList().joinAll()
       val elapsed = draw()
+      // Un ripiego già disegnabile può aver richiesto una risoluzione superiore in questo stesso draw.
+      jobs.children.toList().joinAll()
       readyAtNs = System.nanoTime()
       assertFalse(failed)
       checkDrawnPhotos(requirePhotos)
@@ -402,7 +429,9 @@ class LottoGLongNoteDeviceTest {
 
   @Test fun g04PhotosFollowViewportAndReuseFirstBand() = probe("G04") {
     val release = CountDownLatch(1)
-    open(beforeSave = { release.await() }) {
+    // Le sei fasce visitano 23 originali da 800 × 504 (35,38 MiB ARGB). G02 usa il budget del dispositivo.
+    open(beforeSave = { release.await() }, cacheBytes = 40 shl 20) {
+      metric("cacheBudgetBytes", cache.budgetBytes)
       metric("load.decodes", media.photoDecodes)
       try {
         session.favorite(true)
@@ -546,7 +575,7 @@ class LottoGLongNoteDeviceTest {
       nanoTime = { System.nanoTime().also { if (Thread.currentThread() === owner) commands += it } })
     val size = pn.length()
     val before = counters()
-    try {
+    withCleanup({ closeSession(session) }) {
       repeat(count) { i ->
         val old = session.state.value.page
         val stroke = page.strokes[i].copy(id = "new-$i", points = page.strokes[i].points.translated(2f, 3f))
@@ -595,7 +624,7 @@ class LottoGLongNoteDeviceTest {
       val photos = reopened.pages.single().images.distinctBy { it.asset.sha256 }
       assertEquals(S07.IMAGES, photos.size)
       for (image in photos) fresh.verifyAsset(id, image.asset)
-      metric("verifiedPng", photos.size)
+      metric("verifiedAssetDigests", photos.size)
       // Verifica anche il ritorno al campione S07 esatto, fuori dalle misure.
       session.edit(page)
       assertTrue(session.flush())
@@ -604,8 +633,6 @@ class LottoGLongNoteDeviceTest {
         assertTrue("Isolati p95 $isolatedP95 ms", isolatedP95 <= N7Thresholds.SAVE_P95_TARGET_MS)
         assertTrue("Raffica p95 $burstP95 ms", burstP95 <= N7Thresholds.SAVE_P95_TARGET_MS)
       }
-    } finally {
-      closeSession(session)
     }
   }
 }

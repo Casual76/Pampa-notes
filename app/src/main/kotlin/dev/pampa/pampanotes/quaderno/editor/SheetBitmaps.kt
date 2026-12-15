@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -76,9 +77,11 @@ internal class SheetBitmaps(
   private val queuedPhotos = mutableStateMapOf<Asset, AtomicBoolean>()
   private val activePrefetch = mutableSetOf<BitmapKey>()
   private val failed = mutableSetOf<BitmapKey>()
+  private var photoPageId: String? = null
   private var visiblePdfs: Set<PdfBackground> = emptySet()
   private var wantedPdfs: Set<PdfBackground> = emptySet()
-  private var wantedImages: Set<Asset>? = null
+  private var loadableImages: Set<Asset> = emptySet()
+  private var wantedImages: Set<Asset> = emptySet()
   private var activePdfAssets: Set<Asset> = emptySet()
   private var pendingPrefetch: List<NotePage> = emptyList()
   private var missingMedia: Set<String> = emptySet()
@@ -114,43 +117,48 @@ internal class SheetBitmaps(
     sheet: NotebookSheet? = null,
     allowPrefetch: Boolean = true,
   ) {
+    // Una sola riprova al cambio pagina, anche se due pagine mostrano lo stesso originale.
+    // Sullo stesso foglio un ridisegno non deve innescare un ciclo di decodifiche fallite.
+    val pageId = sheet?.page?.id ?: visible.firstOrNull()?.id
+    if (photoPageId != pageId) {
+      photoPageId = pageId
+      failed.removeAll { it.index == null }
+    }
     val nextVisible = visible.mapNotNullTo(linkedSetOf()) { it.pdf?.takeUnless { p -> p.asset.sha256 in missingMedia } }
     val nextWanted = LinkedHashSet(nextVisible)
     for (page in prefetch) page.pdf?.takeUnless { it.asset.sha256 in missingMedia }?.let { nextWanted += it }
-    val nextImages: Set<Asset> = if (sheet != null) {
-      if (missingMedia.isEmpty()) sheet.wantedImageAssets
-      else sheet.wantedImageAssets.filterTo(hashSetOf()) { it.sha256 !in missingMedia }
-    } else buildSet {
-      for (page in visible) for (img in page.images) if (img.asset.sha256 !in missingMedia) add(img.asset)
+    val nextLoadable = sheet?.loadableImageAssets ?: buildSet {
+      for (page in visible) for (img in page.images) add(img.asset)
     }
-    // Il margine non riduce la risoluzione delle foto disegnate. L'anteprima può mostrare tutta la selezione.
-    val photoCount = if (sheet == null || sheet.selection.ids.isNotEmpty()) nextImages.size
-      else if (missingMedia.isEmpty()) sheet.visibleImageAssets.size
-      else sheet.visibleImageAssets.count { it.sha256 !in missingMedia }
+    val nextImages = sheet?.wantedImageAssets ?: nextLoadable
+    // Il budget copre esattamente le foto che possono partire, comprese le selezionate fuori vista.
+    val photoCount = if (missingMedia.isEmpty()) nextLoadable.size else nextLoadable.count { it.sha256 !in missingMedia }
     val nextEdge = visibleEdge(photoCount + nextVisible.size, cache.maxSize())
     val nextAssets = nextWanted.mapTo(hashSetOf()) { it.asset }
     val changed = this.missingMedia != missingMedia
     val oldAssets = activePdfAssets
     pendingPrefetch = if (allowPrefetch) prefetch else emptyList()
     if (visiblePdfs == nextVisible && wantedPdfs == nextWanted && wantedImages == nextImages &&
-      maxEdge == nextEdge && !changed) {
+      loadableImages == nextLoadable && maxEdge == nextEdge && !changed) {
       if (allowPrefetch && sheet != null) enqueuePrefetch(sheet, pendingPrefetch)
       return
     }
     this.missingMedia = missingMedia
     visiblePdfs = nextVisible
     wantedPdfs = nextWanted
+    loadableImages = nextLoadable
     wantedImages = nextImages
     activePdfAssets = nextAssets
     // Più ritagli della stessa foto condividono la bitmap. Il prefetch PDF conserva il suo budget separato.
     maxEdge = nextEdge
     // A job cancelled before its first dispatch never runs its finally block.
-    active.keys.filterNot { it.canLoad() }.forEach { key ->
+    active.keys.filterNot { it.canKeep() }.forEach { key ->
       if (key.index == null) {
         // Una decodifica iniziata entra nella LRU anche fuori fascia. La revoca del media ha sempre precedenza.
-        val queued = queuedPhotos.getValue(key.asset)
-        if (!queued.compareAndSet(true, false) && key.asset.sha256 !in missingMedia) return@forEach
-        queuedPhotos.remove(key.asset)
+        // Il bind di AndroidView non deve osservare la coda destinata al Canvas dell’anteprima.
+        val queued = Snapshot.withoutReadObservation { queuedPhotos[key.asset] }
+        if (queued?.compareAndSet(true, false) == false && key.asset.sha256 !in missingMedia) return@forEach
+        Snapshot.withoutReadObservation { queuedPhotos.remove(key.asset) }
         photoCancellations++
       }
       activePrefetch.remove(key)
@@ -188,8 +196,11 @@ internal class SheetBitmaps(
 
   private fun BitmapKey.isWantedPdf() = wantedPdfs.any { it.asset == asset && it.index == index }
 
-  private fun BitmapKey.canLoad() = asset.sha256 !in missingMedia &&
-    (if (index != null) isWantedPdf() else wantedImages?.contains(asset) != false)
+  private fun BitmapKey.canStart() = asset.sha256 !in missingMedia &&
+    (if (index != null) isWantedPdf() else asset in loadableImages)
+
+  private fun BitmapKey.canKeep() = asset.sha256 !in missingMedia &&
+    (if (index != null) isWantedPdf() else asset in wantedImages)
 
   /** M4 · Trova la bitmap migliore già in cache senza `snapshot()` e aggiorna l'ordine LRU con `cache.get`. */
   private fun bestCached(asset: Asset, index: Int?): Pair<Int, Bitmap>? {
@@ -256,7 +267,7 @@ internal class SheetBitmaps(
     }
     // Se il lato aumenta aspettiamo il risultato: solo il nuovo disegno saprà se serve davvero ingrandire.
     if (index == null && asset in queuedPhotos) return fallback?.second
-    if (allowLoad && key.canLoad() && key !in active && key !in failed) startLoad(sheet, key, isPrefetch = false)
+    if (allowLoad && key.canStart() && key !in active && key !in failed) startLoad(sheet, key, isPrefetch = false)
     return fallback?.second
   }
 
@@ -283,7 +294,7 @@ internal class SheetBitmaps(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (!isActive || paused || !key.canLoad()) return@launch
+        if (!isActive || paused || !key.canKeep()) return@launch
         // M3 · Un errore transitorio su una pagina solo in prefetch non la blocca per sempre in `failed`.
         if (!isPrefetch || key.isVisiblePdf()) {
           failed.add(key)
@@ -316,6 +327,7 @@ internal class SheetBitmaps(
     queuedPhotos.clear()
     activePrefetch.clear()
     pendingPrefetch = emptyList()
+    loadableImages = emptySet()
     wantedImages = emptySet()
     cache.evictAll()
     cachedEdges.clear()
