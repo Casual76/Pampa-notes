@@ -443,8 +443,9 @@ private fun LibraryBrowser(
   }
 
   fun transcribeFolder() {
+    // L3 · Esclude le note bloccate D54 così una sola nota protetta non blocca la trascrizione della cartella intera.
     val active = folderNotes.mapNotNull {
-      if (it.folderId == current && it.id !in extras.unsupported && DocumentKind.isSupported(it.kind)) it.id else null
+      if (it.folderId == current && !it.locked && it.id !in extras.unsupported && DocumentKind.isSupported(it.kind)) it.id else null
     }
     if (active.isNotEmpty()) transcribe?.invoke(active)
   }
@@ -666,7 +667,9 @@ private fun LibraryBrowser(
                 button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })
               }
               if (writes) button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
-              if (transcribe != null && folderNotes.isNotEmpty()) {
+              if (transcribe != null && folderNotes.any {
+                  it.folderId == current && !it.locked && it.id !in extras.unsupported && DocumentKind.isSupported(it.kind)
+                }) {
                 button("transcribe", FluidIcons.GraphicEq, transcribeLabel, onClick = ::transcribeFolder)
               }
               if (!storage.readFailed) {

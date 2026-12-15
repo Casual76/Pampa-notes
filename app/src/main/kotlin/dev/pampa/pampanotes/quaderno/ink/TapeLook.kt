@@ -98,7 +98,7 @@ internal class TapeLook {
   /** [reveal] goes from 0, covered, to 1, uncovered. [unit] is one dp in sheet units, 0 off screen. */
   fun draw(
     canvas: Canvas, stroke: PenStroke, shape: Path, color: Int, reveal: Float = 0f, unit: Float = 0f,
-    cache: TapePatternCache? = null,
+    cache: TapePatternCache? = null, skipOutline: Boolean = false,
   ) {
     val r = reveal.coerceIn(0f, 1f)
     val base = opaque(color)
@@ -113,6 +113,7 @@ internal class TapeLook {
         else drawCached(canvas, cache, stroke, shape, base, pattern, cover)
       }
     }
+    if (skipOutline && r <= 0f) return
     val closed = (stroke.width * COVERED_EDGE).coerceIn(MIN_EDGE, MAX_EDGE)
     val open = if (unit > 0f) unit * OPEN_EDGE_DP else closed
     if (r > 0f) {

@@ -939,7 +939,26 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       width = pen.width,
       points = points.build(),
       audio = anchor,
-    ).let { if (current.selected == EditorTool.TAPE) sheet.placer.place(it, current) else it }.also { live = it }
+    ).let {
+      if (current.selected == EditorTool.TAPE) {
+        if (rulerEdgeLock != null) {
+          // M5 / L4 · Lungo il righello virtuale mantiene esattamente l'angolo del bordo ma collassa i campioni
+          // collineari ai 2 estremi così al rilascio non scatta Path.Op.UNION O(K²) su centinaia di segmenti.
+          val pts = it.points
+          val compact = if (pts.size > 2) {
+            InkPoints.Builder(2).apply {
+              add(pts.x(0), pts.y(0), pts.timeMs(0), pts.pressure(0), pts.tilt(0), pts.orientation(0))
+              val last = pts.size - 1
+              add(pts.x(last), pts.y(last), pts.timeMs(last), pts.pressure(last), pts.tilt(last), pts.orientation(last))
+            }.buildOwned()
+          } else pts
+          val pattern = current.tapePattern
+          it.copy(points = compact, tape = if (pattern != TapePattern.PLAIN) TapeStyle(pattern) else null)
+        } else {
+          sheet.placer.place(it, current)
+        }
+      } else it
+    }.also { live = it }
   }
 
   private fun end(event: MotionEvent, index: Int) {

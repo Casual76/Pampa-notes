@@ -9,7 +9,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -80,7 +79,7 @@ internal fun PdfResults(note: NotebookDocument, query: String, reader: NotebookP
         FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
           { selected = (index + 1) % hits.size }, enabled = hits.size > 1)
       }
-      SelectionContainer { Text(current.snippet, style = MaterialTheme.typography.bodyMedium) }
+      SensitiveSelectionContainer(note.info.locked) { Text(current.snippet, style = MaterialTheme.typography.bodyMedium) }
       if (current.bounds.isEmpty()) {
         Text(stringResource(R.string.qn_pdf_find_no_position), style = MaterialTheme.typography.bodySmall)
       }
@@ -216,7 +215,7 @@ private fun SelectablePdfText(text: String, sensitive: Boolean) {
           { section = index + 1 }, enabled = index < chunks.lastIndex)
       }
     }
-    key(index) { SelectionContainer { Text(chunks[index], style = MaterialTheme.typography.bodyLarge) } }
+    key(index) { SensitiveSelectionContainer(sensitive) { Text(chunks[index], style = MaterialTheme.typography.bodyLarge) } }
   }
 }
 

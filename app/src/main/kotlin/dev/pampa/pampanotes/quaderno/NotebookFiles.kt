@@ -211,10 +211,11 @@ internal class NotebookFiles(
   }
 
   suspend fun printFile(note: NotebookDocument, file: File) {
+    if (note.info.locked) throw LockedNoteActionBlocked()
     require(note.draft == null && note.info.trashedAt == null)
     val expected = mapOf(note.info.id to note.revision)
     file.outputStream().buffered().use { printer.writePdf(listOf(note), it) }
-    if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
+    if (store.revisions(expected.keys.toList()) { if (it.locked) throw LockedNoteActionBlocked(); true } != expected) throw StaleRevision()
     check(file.length() > 0L)
   }
 
@@ -222,6 +223,10 @@ internal class NotebookFiles(
     val task = currentCoroutineContext()
     val job = requireNotNull(task[Job])
     task.ensureActive()
+    val unlockedOnly: (NoteInfo) -> Boolean = { info ->
+      if (info.locked) throw LockedNoteActionBlocked()
+      true
+    }
     when (format) {
       NotebookFormat.PN -> store.export(ids, prepared, images = media, pdf = { source, indices, destination ->
         runBlocking(job) { media.writeBackgrounds(source, indices, destination) }
@@ -233,14 +238,16 @@ internal class NotebookFiles(
           task.ensureActive()
           throw UnavailableAudio(error)
         }
-      })
+      }, allowed = unlockedOnly)
       NotebookFormat.PDF -> {
         require(ids.size <= 512)
         val notes = store.loadSelection(ids)
+        if (notes.any { it.info.locked }) throw LockedNoteActionBlocked()
         prepared.outputStream().buffered().use { printer.writePdf(notes, it) }
       }
       NotebookFormat.WORD -> {
         val note = store.load(ids.single())
+        if (note.info.locked) throw LockedNoteActionBlocked()
         media.pdfPages().use { backgrounds ->
           val graphics = printer.WordGraphics(note, backgrounds)
           prepared.outputStream().use { stream ->
@@ -266,16 +273,22 @@ internal class NotebookFiles(
     val format = request.format
     val failures = linkedMapOf<String, Int>()
     var completed = 0
+    val unlockedOnly: (NoteInfo) -> Boolean = { info ->
+      if (info.locked) throw LockedNoteActionBlocked()
+      true
+    }
     for (ids in request.groups) {
       task.ensureActive()
       val prepared = File.createTempFile("quaderno-", "." + format.extension, context.cacheDir)
       var created: DocumentFile? = null
       try {
-        val selected = context.noteRevisions(store, ids)
+        val selected = context.noteRevisions(store, ids, unlockedOnly)
         prepareCopy(ids, format, prepared)
-        if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
+        if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
         if (directory != null) {
-          val title = fileName(store.load(ids.single()).info, format).substringBeforeLast('.')
+          val info = store.inspect(ids.single()).info
+          if (info.locked) throw LockedNoteActionBlocked()
+          val title = fileName(info, format).substringBeforeLast('.')
           var name = "$title.${format.extension}"
           var suffix = 2
           while (directory.findFile(name) != null) {
@@ -284,11 +297,11 @@ internal class NotebookFiles(
           }
           created = directory.createFile(format.mime, name) ?: throw IOException("No file created")
         }
-        if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
+        if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
         val stream = resolver.openOutputStream(created?.uri ?: uri, "wt") ?: throw IOException("Cannot save")
         stream.use { output ->
-          if (context.noteRevisions(store, ids) != selected) throw StaleRevision()
-          store.deliver(selected) {
+          if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
+          store.deliver(selected, allowed = unlockedOnly) {
             prepared.inputStream().use { input ->
               val buffer = ByteArray(65536)
               while (true) {
@@ -305,7 +318,7 @@ internal class NotebookFiles(
       } catch (error: Exception) {
         runCatching { created?.delete() }
         task.ensureActive()
-        if (error is UnclassifiedFolder) throw error
+        if (error is UnclassifiedFolder || error is LockedNoteActionBlocked) throw error
         if (directory == null) throw error
         failures[ids.single()] = when (error) {
           is dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage -> R.string.qn_photo_overflow

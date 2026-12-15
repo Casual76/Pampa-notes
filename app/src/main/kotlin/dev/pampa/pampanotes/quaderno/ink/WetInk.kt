@@ -19,6 +19,8 @@ internal class WetStroke private constructor(
   val real: Int,
   /** Cambia quando il tratto viene sostituito (una forma riconosciuta), non quando si allunga. */
   val generation: Int,
+  /** H4 · Risultato pre-calcolato di `stroke.nativeShape()` per evitare 3 scansioni O(N) per fotogramma. */
+  val isNativeShape: Boolean,
 ) {
   fun committed() = source
 
@@ -33,19 +35,38 @@ internal class WetStroke private constructor(
 
     fun of(stroke: PenStroke, generation: Int, tail: List<Tip>): WetStroke {
       val p = stroke.points
+      val baseNative = stroke.nativeShape()
       // La coda non deve cambiare la resa del tratto (nativa fino a 512 punti, Path oltre): quella la decide il vero.
-      val room = if (stroke.nativeShape()) NATIVE_POINTS - p.size else tail.size
+      // L3 · Anche oltre la resa nativa limita la coda entro `InkPoints.MAX_POINTS`.
+      val room = (if (baseNative) NATIVE_POINTS else InkPoints.MAX_POINTS) - p.size
       val tips = if (room < tail.size) tail.take(room.coerceAtLeast(0)) else tail
-      if (tips.isEmpty()) return WetStroke(stroke, stroke, p.size, generation)
+      if (tips.isEmpty()) return WetStroke(stroke, stroke, p.size, generation, baseNative)
       val last = p.size - 1
-      val builder = InkPoints.Builder(p.size + tips.size)
-      for (i in 0 until p.size) builder.add(p.x(i), p.y(i), p.timeMs(i), p.pressure(i), p.tilt(i), p.orientation(i))
+      val builder = p.copyForTail(tips.size)
       var time = p.timeMs(last)
+      var combinedNative = baseNative
+      var prevX = p.x(last)
+      var prevY = p.y(last)
+      var moved = baseNative
       for (tip in tips) {
-        time = (p.timeMs(last) + tip.afterMs.coerceAtLeast(0)).coerceAtLeast(time).coerceAtMost(MAX_TIME)
+        val nextTime = (p.timeMs(last) + tip.afterMs.coerceAtLeast(0)).coerceAtLeast(time).coerceAtMost(MAX_TIME)
+        if (nextTime - time > 1000) combinedNative = false
+        if (tip.x != prevX || tip.y != prevY) moved = true
+        time = nextTime
+        prevX = tip.x
+        prevY = tip.y
         builder.add(tip.x, tip.y, time, tip.pressure?.coerceIn(0f, 1f) ?: p.pressure(last), p.tilt(last), p.orientation(last))
       }
-      return WetStroke(stroke, stroke.copy(points = builder.build()), p.size, generation)
+      val combined = stroke.copy(points = builder.buildOwned())
+      val finalNative = if (baseNative) {
+        combinedNative
+      } else if (p.size == 1 && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+        combined.points.size in 2..NATIVE_POINTS && moved) {
+        combined.nativeShape()
+      } else {
+        false
+      }
+      return WetStroke(stroke, combined, p.size, generation, finalNative)
     }
 
     /**
@@ -61,7 +82,7 @@ internal class WetStroke private constructor(
       val start = max(0, min(previous.real, next.real) - 1 - REDRAW_BACK)
       val from = if (previous.generation != next.generation || previous.source.id != next.source.id ||
         !samePrefix(previous.source.points, next.source.points, start) ||
-        previous.stroke.nativeShape() != next.stroke.nativeShape()) 0 else start
+        previous.isNativeShape != next.isNativeShape) 0 else start
       bounds(previous.stroke, from, out)
       bounds(next.stroke, from, out)
     }

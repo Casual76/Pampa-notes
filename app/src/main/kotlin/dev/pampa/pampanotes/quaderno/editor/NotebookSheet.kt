@@ -587,6 +587,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     if (replaced || switched || !tools.writingGuide || page.strokes !== oldPage.strokes) writing.reset()
     val toolsChanged = tools != this.tools
     val darkChanged = dark != this.dark
+    if (darkChanged || replaced) releaseEyedropperSnapshot()
     if (toolsChanged) invalidate()
     if (replaced) {
       overflow = null
@@ -655,6 +656,8 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
       if (width > 0 && height > 0) {
         jumpPending = null
         display(rebuiltForJump(nextStrip, safeIndex, nextStrip.height, viewport(), oldView!!))
+        // H3 · In scorrimento continuo su pagine di pari dimensioni `onLayout` può non rieseguirsi: aggiorna l'evidenziazione.
+        listening.laidOut()
       }
     } else if (replaced) {
       val length = editor.length()
@@ -854,6 +857,16 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     ) else point
   } ?: SheetPoint(page.width / 2.0, page.height / 2.0)
 
+  /** HIGH-5 / M9 · Fascia verticale attualmente visibile (`top`, `height`) per l'esportazione PNG di note continue. */
+  fun visibleVerticalBand(): Pair<Float, Float>? = transform?.let {
+    val top = screenToPage(ScreenPoint(it.viewport.leftPx, it.viewport.topPx)).y.toFloat()
+    val bottom = screenToPage(ScreenPoint(it.viewport.leftPx, it.viewport.topPx + it.viewport.heightPx)).y.toFloat()
+    if (!top.isFinite() || !bottom.isFinite() || bottom <= top) return null
+    val clampedTop = top.coerceIn(0f, page.height)
+    val clampedHeight = (bottom - clampedTop).coerceAtLeast(1f)
+    clampedTop to clampedHeight
+  }
+
   fun restore(point: SheetPoint, zoom: Double) {
     if (width <= 0 || height <= 0) return
     val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
@@ -976,6 +989,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     pageNeedsLayout = false
     val resized = width != lastWidth || height != lastHeight
     if (resized) {
+      releaseEyedropperSnapshot()
       next = next.withViewport(viewport())
       lastWidth = width
       lastHeight = height

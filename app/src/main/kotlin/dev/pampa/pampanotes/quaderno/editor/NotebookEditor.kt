@@ -36,7 +36,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
@@ -69,6 +71,8 @@ import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
@@ -117,6 +121,7 @@ internal fun NotebookEditor(
   /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
   onSharePdf: (() -> Unit)? = null,
   onSharePage: (() -> Unit)? = null,
+  onSharePageRegion: ((Float, Float) -> Unit)? = null,
   onShareSelection: ((() -> android.graphics.Bitmap?) -> Boolean)? = null,
   /** N6 · Intercettazione opzionale dell'apertura URL (per prove); di serie apre `ACTION_VIEW` sicuro. */
   onOpenLink: ((String) -> Unit)? = null,
@@ -137,6 +142,8 @@ internal fun NotebookEditor(
   splitAvailable: Boolean = false,
   onOpenReference: (() -> Unit)? = null,
   onCloseReference: (() -> Unit)? = null,
+  /** H2 · Bozze in memoria sul ViewModel (tabelle, Trova): sopravvivono alle rotazioni senza finire nel Bundle IPC. */
+  editorDrafts: EditorDrafts? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -147,8 +154,11 @@ internal fun NotebookEditor(
   val note = state.document
   val page = state.page
   val info = note.info
-  val playback by player.state.collectAsStateWithLifecycle()
-  val listening = playback.partId != null && !playback.failed
+  // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
+  // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
+  val listening by remember(player) {
+    player.state.map { it.partId != null && !it.failed }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = false)
   var voices by voiceEdits::visible
   var follow by rememberSaveable { mutableStateOf(false) }
   var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
@@ -156,7 +166,6 @@ internal fun NotebookEditor(
     value = null
     if (listening) value = withContext(Dispatchers.Default) { ListeningIndex(note) }
   }
-  val moment = if (follow && listening) playback.partId?.let { timeline?.at(it, playback.positionMs) } else null
   val accent = MaterialTheme.colorScheme.primary.toArgb()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   // D43: fuori dal foglio, anche sotto il 100%, un grigio chiaro del tema (scuro in tema scuro).
@@ -232,11 +241,16 @@ internal fun NotebookEditor(
   var menu by remember(page.id) { mutableStateOf<WorkspacePanel?>(null) }
   var fullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
   var readingOnly by rememberSaveable(info.id) { mutableStateOf(false) }
-  // NUCLEO §1.7 · Al ridimensionamento multi-finestra, split-screen, schermo intero o sola lettura consegna lo strato bagnato ed elimina overlay stantii.
-  LaunchedEffect(windowSize, editorWidthPx, referenceVisible, fullScreen, readingOnly) {
+  var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
+  var eyedropperActive by remember(info.id) { mutableStateOf(false) }
+  LaunchedEffect(page.id) { eyedropperActive = false }
+  // NUCLEO §1.7 / L2 · Al ridimensionamento multi-finestra, split-screen, schermo intero, sola lettura o cambio tema
+  // consegna lo strato bagnato ed elimina overlay/snapshot stantii (incluso il contagocce).
+  LaunchedEffect(windowSize, editorWidthPx, referenceVisible, fullScreen, readingOnly, dark) {
     canvas?.settleInk()
     wheel = null
     pasteOffer = null
+    eyedropperActive = false
   }
   var availableHeight by remember { mutableIntStateOf(0) }
   FullScreenBars(fullScreen)
@@ -244,9 +258,6 @@ internal fun NotebookEditor(
   var paperTemplates by remember { mutableStateOf(false) }
   var paperTints by remember { mutableStateOf(false) }
   var spacings by remember { mutableStateOf(false) }
-  var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
-  var eyedropperActive by remember(info.id) { mutableStateOf(false) }
-  LaunchedEffect(page.id) { eyedropperActive = false }
   /** Lotto 5 (NUCLEO §1.9 · H1) · Annunci TalkBack cortesi sequenziati (ri-annunciano anche testi identici e si smontano dopo 2 s). */
   var sheetAnnouncement by remember(info.id) { mutableStateOf<Pair<Long, String>?>(null) }
   var announcementSeq by remember(info.id) { mutableLongStateOf(0L) }
@@ -297,8 +308,12 @@ internal fun NotebookEditor(
   var readPdf by rememberSaveable { mutableStateOf(false) }
   var pdfDestination by remember { mutableStateOf<PdfJump?>(null) }
   var destination by remember { mutableStateOf<TextMatch?>(null) }
-  var prefillFindQuery by rememberSaveable(info.id) { mutableStateOf("") }
-  var prefillFindPdf by rememberSaveable(info.id) { mutableStateOf<Boolean?>(null) }
+  var prefillFindQuery by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindQuery.orEmpty()) }
+  var prefillFindPdf by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindPdf) }
+  LaunchedEffect(info.id, prefillFindQuery, prefillFindPdf) {
+    editorDrafts?.prefillFindQuery = prefillFindQuery
+    editorDrafts?.prefillFindPdf = prefillFindPdf
+  }
   var searchBannerQuery by remember(info.id) { mutableStateOf<String?>(null) }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
@@ -464,11 +479,27 @@ internal fun NotebookEditor(
   fun play(anchor: AudioAnchor) = playAt(anchor, anchor.startMs)
   fun playLinked(anchor: AudioAnchor) = playAt(anchor, listeningLead.startMs(anchor))
 
-  LaunchedEffect(moment?.pageId, follow) {
-    val target = moment?.pageId ?: return@LaunchedEffect
-    if (target != page.id) {
-      finish()
-      session.showPage(note.pages.indexOfFirst { it.id == target })
+  // M7 / HIGH-3 · Aggiornamento imperativo dell'evidenziazione «Segui sul foglio» senza ricomporre `NotebookEditor` ogni 150 ms,
+  // sospeso automaticamente quando la UI va in background (`repeatOnLifecycle(STARTED)`).
+  val lifecycleOwner = LocalLifecycleOwner.current
+  LaunchedEffect(player, session, timeline, follow, accent, canvas, lifecycleOwner) {
+    val activeTimeline = timeline
+    if (!follow || activeTimeline == null) {
+      canvas?.listening?.follow(null, accent)
+      return@LaunchedEffect
+    }
+    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      player.state.collect { p ->
+        val active = p.partId != null && !p.failed
+        val currentMoment = if (active) p.partId?.let { activeTimeline.at(it, p.positionMs) } else null
+        val target = currentMoment?.pageId
+        if (target != null && target != session.state.value.page.id) {
+          finish()
+          val idx = session.state.value.document.pages.indexOfFirst { it.id == target }
+          if (idx >= 0) session.showPage(idx)
+        }
+        canvas?.listening?.follow(currentMoment, accent)
+      }
     }
   }
   LaunchedEffect(listening) { if (!listening) follow = false }
@@ -756,7 +787,7 @@ internal fun NotebookEditor(
         )
       }
     }
-    if (playback.partId != null) PlaybackBar(player, playback, follow, { follow = !follow })
+    EditorPlaybackBarHost(player, follow) { follow = !follow }
     if (note.paginated) {
       PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
         finish()
@@ -968,7 +999,6 @@ internal fun NotebookEditor(
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = { follow = false }
-                sheet.listening.follow(moment, accent)
               },
               onReset = null,
               onRelease = {
@@ -1154,6 +1184,7 @@ internal fun NotebookEditor(
     initialQuery = prefillFindQuery,
     initialPdf = prefillFindPdf,
     onSearchAllNotes = onSearchAllNotes,
+    drafts = editorDrafts,
   ) { hit ->
     if (!find) return@NotebookFindPanel
     find = false
@@ -1292,7 +1323,7 @@ internal fun NotebookEditor(
       buildList {
         // H7 / D54 · Una nota bloccata non esce in chiaro (export/stampa/condivisione): prima va rimosso il blocco.
         if (!info.locked) {
-          if (onSharePdf != null || onSharePage != null) {
+          if (onSharePdf != null || onSharePage != null || onSharePageRegion != null) {
             add(NoteCommand(R.string.qn6_share, FluidIcons.Share) {
               finish()
               shareSheet = true
@@ -1441,13 +1472,17 @@ internal fun NotebookEditor(
     val targetTable = targetPage.text.tables.firstOrNull { it.id == tid } ?: return@let null
     targetPage to targetTable
   }
-  // M5 · Pulisce sempre `editingTable` se la tabella/pagina sparisce (Undo/conflitto) o si entra in sola lettura.
+  // M5 / MEDIUM-5 · Pulisce `editingTable` e la bozza tabella in memoria se sparisce (Undo/conflitto) o in sola lettura.
   LaunchedEffect(activeTableEdit, readingOnly) {
-    if (editingTable != null && (activeTableEdit == null || readingOnly)) editingTable = null
+    if (editingTable != null && (activeTableEdit == null || readingOnly)) {
+      editingTable = null
+      editorDrafts?.clearTable()
+    }
   }
   TableEditSheet(
     table = activeTableEdit?.second?.takeUnless { readingOnly },
     onDismiss = { editingTable = null },
+    drafts = editorDrafts,
     onSave = { rows, headerRow ->
       val ids = editingTable
       if (ids != null) {
@@ -1507,10 +1542,17 @@ internal fun NotebookEditor(
           onSharePdf()
         }))
       }
-      if (onSharePage != null) {
+      if (onSharePage != null || onSharePageRegion != null) {
         add(FluidAlertAction(stringResource(R.string.qn6_share_page), onClick = {
           shareSheet = false
-          onSharePage()
+          val band = if (!note.paginated) canvas?.visibleVerticalBand() else null
+          if (band != null && onSharePageRegion != null) {
+            onSharePageRegion(band.first, band.second)
+          } else if (onSharePage != null) {
+            onSharePage()
+          } else {
+            onSharePageRegion?.invoke(0f, page.height)
+          }
         }))
       }
     },
@@ -1594,13 +1636,28 @@ private fun Paper.label() = when (this) {
 }
 
 @Composable
+private fun EditorPlaybackBarHost(
+  player: NotebookPlayer,
+  follow: Boolean,
+  onToggleFollow: () -> Unit,
+) {
+  val playback by player.state.collectAsStateWithLifecycle()
+  if (playback.partId != null) PlaybackBar(player, playback, follow, onToggleFollow)
+}
+
+@Composable
 private fun PageStepper(index: Int, count: Int, open: () -> Unit, onIndex: (Int) -> Unit) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
     FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) }, enabled = index > 0)
-    Text(stringResource(R.string.qn_page, index + 1, count),
-      Modifier.clickable(onClickLabel = stringResource(R.string.qn_page_list), onClick = open)
-        .padding(FluidMetrics.GlassSpacing),
-      style = MaterialTheme.typography.labelLarge)
+    Box(
+      modifier = Modifier
+        .defaultMinSize(minWidth = FluidMetrics.TouchTarget, minHeight = FluidMetrics.TouchTarget)
+        .clickable(onClickLabel = stringResource(R.string.qn_page_list), onClick = open)
+        .padding(horizontal = FluidMetrics.GlassSpacing),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(stringResource(R.string.qn_page, index + 1, count), style = MaterialTheme.typography.labelLarge)
+    }
     FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_next), { onIndex(index + 1) }, enabled = index + 1 < count)
   }
 }

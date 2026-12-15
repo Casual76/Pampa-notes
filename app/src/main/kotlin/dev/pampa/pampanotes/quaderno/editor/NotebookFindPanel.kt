@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -33,22 +32,51 @@ internal fun NotebookFindPanel(
   initialQuery: String = "",
   initialPdf: Boolean? = null,
   onSearchAllNotes: ((String) -> Unit)? = null,
+  drafts: EditorDrafts? = null,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
   FluidGlassModalPortal(visible = visible, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
-    var query by rememberSaveable(note.info.id) { mutableStateOf(initialQuery) }
+    // H2 · Query e testo di sostituzione vivono solo in memoria (`drafts` su ViewModel), mai nel Bundle SavedInstanceState.
+    val matchingDraft = drafts != null && drafts.findNoteId == note.info.id
+    var query by remember(note.info.id) {
+      mutableStateOf(
+        if (matchingDraft && (drafts!!.findQuery.isNotEmpty() || drafts.lastAppliedInitialQuery == initialQuery)) {
+          drafts.findQuery
+        } else {
+          initialQuery
+        },
+      )
+    }
     val hasPdf = remember(note.pages) { note.pages.any { it.pdf != null } }
-    var pdf by rememberSaveable(note.info.id, hasPdf) {
-      mutableStateOf(initialPdf ?: (hasPdf && note.pages.none { it.text.value.isNotBlank() }))
+    var pdf by remember(note.info.id, hasPdf) {
+      mutableStateOf(
+        (if (matchingDraft) drafts!!.findPdf?.takeIf { !it || hasPdf } else null)
+          ?: initialPdf?.takeIf { !it || hasPdf }
+          ?: (hasPdf && note.pages.none { it.text.value.isNotBlank() }),
+      )
     }
-    LaunchedEffect(initialQuery, initialPdf) {
-      if (initialQuery.isNotBlank()) query = initialQuery
-      if (initialPdf != null && hasPdf) pdf = initialPdf
+    LaunchedEffect(initialQuery, initialPdf, hasPdf) {
+      if (initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
+        query = initialQuery
+        drafts?.lastAppliedInitialQuery = initialQuery
+      }
+      if (initialPdf != null && (!initialPdf || hasPdf) && (drafts == null || drafts.lastAppliedInitialPdf != initialPdf)) {
+        pdf = initialPdf
+        drafts?.lastAppliedInitialPdf = initialPdf
+      }
     }
-    var replacement by rememberSaveable { mutableStateOf("") }
-    var selected by rememberSaveable(query) { mutableIntStateOf(0) }
+    var replacement by remember(note.info.id) { mutableStateOf(if (matchingDraft) drafts!!.findReplacement else "") }
+    LaunchedEffect(note.info.id, query, replacement, pdf) {
+      if (drafts != null) {
+        drafts.findNoteId = note.info.id
+        drafts.findQuery = query
+        drafts.findReplacement = replacement
+        drafts.findPdf = pdf
+      }
+    }
+    var selected by remember(query) { mutableIntStateOf(0) }
     var changed by remember(query) { mutableStateOf(false) }
     var result by remember(query, note.pages) { mutableStateOf<MatchSet?>(null) }
     LaunchedEffect(query, note.pages, pdf, visible) {

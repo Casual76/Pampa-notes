@@ -47,6 +47,11 @@ internal object TextTableRenderer {
       size > MAX_CACHED_TABLES
   }
 
+  /** L4 · Svuota la cache LRU delle tabelle in RAM alla chiusura o al riblocco D54 di una nota bloccata. */
+  fun clearCache() {
+    synchronized(measureCache) { measureCache.clear() }
+  }
+
   private val borderPaintLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeWidth = BORDER_WIDTH

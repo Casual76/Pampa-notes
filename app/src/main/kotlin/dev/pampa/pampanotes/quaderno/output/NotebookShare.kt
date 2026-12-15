@@ -57,7 +57,13 @@ internal class NotebookShare(
     }
   }
 
-  suspend fun preparePageImage(note: NotebookDocument, pageIndex: Int, title: String): PreparedShare =
+  suspend fun preparePageImage(
+    note: NotebookDocument,
+    pageIndex: Int,
+    title: String,
+    viewportTop: Float = 0f,
+    viewportHeight: Float? = null,
+  ): PreparedShare =
     withContext(Dispatchers.IO) {
       require(!note.info.locked && note.info.trashedAt == null)
       require(pageIndex in note.pages.indices)
@@ -66,7 +72,7 @@ internal class NotebookShare(
       val file = File(dir, "${safeStem(title)}-p${pageIndex + 1}-${shortId()}.png")
       try {
         file.outputStream().buffered().use { out ->
-          printer.writePageImage(note, pageIndex, out)
+          printer.writePageImage(note, pageIndex, out, viewportTop, viewportHeight)
         }
         PreparedShare(file, "image/png", title)
       } catch (error: Throwable) {

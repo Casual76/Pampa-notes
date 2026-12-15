@@ -540,9 +540,9 @@ class NotebookStore internal constructor(
     }
   }
 
-  fun deliver(expected: Map<String, Long>, write: () -> Unit) {
+  fun deliver(expected: Map<String, Long>, allowed: (NoteInfo) -> Boolean = { true }, write: () -> Unit) {
     DocumentLocks.hold(directory, expected.keys) {
-      if (revisions(expected.keys.toList()) != expected) throw StaleRevision()
+      if (revisions(expected.keys.toList(), allowed) != expected) throw StaleRevision()
       write()
     }
   }
@@ -721,6 +721,7 @@ class NotebookStore internal constructor(
     target: File,
     audio: AudioProjection? = null,
     pdf: PdfProjection? = null,
+    allowed: (NoteInfo) -> Boolean = { true },
     images: ImageProjection? = null,
   ) {
     require(ids.size in 1..NotebookArchive.MAX_NOTES && ids.distinct().size == ids.size)
@@ -738,6 +739,7 @@ class NotebookStore internal constructor(
           NotebookArchive.read(it, NotebookArchive.Profile.PRIVATE, verifyAssets = false, budget).single()
         }
         require(note.info.id == id)
+        if (!allowed(note.info)) throw SecurityException("Export unavailable")
         revisions[id] = note.revision
         projection.prepare(note)
       }
@@ -755,7 +757,9 @@ class NotebookStore internal constructor(
         NotebookArchive.readCurrent(prepared)
         synchronized(monitor) {
           for ((id, revision) in revisions) {
-            if (ZipFile(source(id)).use { NotebookArchive.privateIndex(it).second } != revision) throw StaleRevision()
+            val (info, currentRev) = ZipFile(source(id)).use { NotebookArchive.privateIndex(it) }
+            if (!allowed(info)) throw SecurityException("Export unavailable")
+            if (currentRev != revision) throw StaleRevision()
           }
           Files.move(prepared.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         }

@@ -54,6 +54,21 @@ internal class TapeShape {
     val wide = w * (1 + 2 * EXPAND)
     val r = wide / 2
     val movingSegments = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = 1e-3f)
+    if (live) {
+      // M6 · Su nastri a mano libera multi-segmento saltiamo Path.Op.UNION O(K²) sul main thread a 120–240 Hz;
+      // WINDING fonde il riempimento senza cuciture interne e l'unione/roughen gira una sola volta al rilascio.
+      body.fillType = Path.FillType.WINDING
+      if (movingSegments <= 1) {
+        rounder.pathEffect = CornerPathEffect(w * CORNER)
+        rounded.rewind()
+        val cornered = if (rounder.getFillPath(body, rounded) && !rounded.isEmpty) rounded else body
+        out.set(cornered)
+      } else {
+        out.set(body)
+      }
+      out.fillType = Path.FillType.WINDING
+      return
+    }
     // A single square or 2-point straight strip is already one simple convex polygon; multi-segment
     // freehand scribbles still union into a single outer contour so internal edges never cross the fill.
     val source = if (movingSegments > 1) {
@@ -65,11 +80,6 @@ internal class TapeShape {
     rounder.pathEffect = CornerPathEffect(w * CORNER)
     rounded.rewind()
     val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
-    if (live) {
-      out.set(cornered)
-      out.fillType = source.fillType
-      return
-    }
     roughen(cornered, out, w, stroke.id.hashCode())
     if (out.isEmpty) out.set(cornered)
     out.fillType = source.fillType
