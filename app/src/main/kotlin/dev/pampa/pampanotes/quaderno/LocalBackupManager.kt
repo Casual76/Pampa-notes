@@ -100,6 +100,7 @@ internal object LocalBackupManager {
   fun verifyDirectory(
     targetDir: File,
     passphrase: CharArray,
+    generationId: UUID? = null,
   ): LocalBackupVerifyResult {
     require(passphrase.size >= 6) { "Frase segreta troppo corta" }
     val meta = readMetaStrict(targetDir) ?: throw IOException("Nessun backup valido trovato")
@@ -113,9 +114,36 @@ internal object LocalBackupManager {
     )
     val backup = NotebookBackup(objects)
     val catalog = backup.catalog()
-    val latest = catalog.versions.firstOrNull() ?: throw IOException("Nessuna generazione di backup trovata")
-    val verified = backup.verify(latest.id)
+    val target = if (generationId != null) {
+      catalog.versions.firstOrNull { it.id == generationId }
+        ?: throw IOException("Generazione di backup non trovata")
+    } else {
+      catalog.versions.firstOrNull() ?: throw IOException("Nessuna generazione di backup trovata")
+    }
+    val verified = backup.verify(target.id)
     return LocalBackupVerifyResult(catalog, verified)
+  }
+
+  /** Lotto F · Elenca tutte le generazioni di backup presenti nella cartella locale (ordinate dalla più recente). */
+  fun listGenerationsDirectory(
+    targetDir: File,
+    passphrase: CharArray,
+  ): BackupCatalog {
+    require(passphrase.size >= 6) { "Frase segreta troppo corta" }
+    val meta = readMetaStrict(targetDir) ?: throw IOException("Nessun backup valido trovato")
+    val key = deriveKey(passphrase, meta.saltHex)
+    val objects = BackupObjects(
+      directory = targetDir,
+      account = UUID.fromString(meta.account),
+      library = UUID.fromString(meta.library),
+      key = key,
+      authorized = { true },
+    )
+    val catalog = NotebookBackup(objects).catalog()
+    if (catalog.versions.isEmpty() && catalog.unreadable > 0) {
+      throw IOException("Backup esistente non leggibile con questa frase segreta")
+    }
+    return catalog
   }
 
   fun restoreFromDirectory(
@@ -222,10 +250,29 @@ internal object LocalBackupManager {
     }
   }
 
+  /** Lotto F · Elenca rapidamente le generazioni da SAF scaricando solo `backup-meta.json`, `size` e i manifest `<id>.obj`. */
+  fun listGenerationsTree(
+    context: Context,
+    treeUri: Uri,
+    passphrase: CharArray,
+  ): BackupCatalog {
+    val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
+    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
+    val work = File(rootStage, "ls-${UUID.randomUUID()}").apply { mkdirs() }
+    val repo = File(work, "repo").apply { mkdirs() }
+    try {
+      pullManifestsFromTree(context, tree, repo)
+      return listGenerationsDirectory(repo, passphrase)
+    } finally {
+      work.deleteRecursively()
+    }
+  }
+
   fun verifyTree(
     context: Context,
     treeUri: Uri,
     passphrase: CharArray,
+    generationId: UUID? = null,
   ): LocalBackupVerifyResult {
     val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
     val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
@@ -233,21 +280,22 @@ internal object LocalBackupManager {
     val repo = File(work, "repo").apply { mkdirs() }
     try {
       pullExistingBackupFromTree(context, tree, repo)
-      return verifyDirectory(repo, passphrase)
+      return verifyDirectory(repo, passphrase, generationId = generationId)
     } finally {
       work.deleteRecursively()
     }
   }
 
   /**
-   * Q9c · Ripristina da cartella SAF con un solo download: prima verifica l'ultima generazione sullo staging locale,
-   * invoca [authorizeProtection] se `needsProtection` (note D54 o radici protette) e solo poi scrive in [store].
+   * Q9c + Lotto F · Ripristina da cartella SAF la generazione scelta (o l'ultima se `generationId == null`) con un solo download:
+   * verifica sullo staging locale, invoca [authorizeProtection] se `needsProtection` (note D54 o radici protette) e solo poi scrive in [store].
    */
   suspend fun restoreFromTree(
     context: Context,
     treeUri: Uri,
     store: NotebookStore,
     passphrase: CharArray,
+    generationId: UUID? = null,
     authorizeProtection: suspend (BackupVersion) -> Boolean,
   ): LocalBackupRestoreResult {
     val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
@@ -258,7 +306,7 @@ internal object LocalBackupManager {
     try {
       val verified = withContext(Dispatchers.IO) {
         pullExistingBackupFromTree(context, tree, repo)
-        verifyDirectory(repo, passphrase)
+        verifyDirectory(repo, passphrase, generationId = generationId)
       }
       val ready = if (verified.latest.needsProtection) {
         authorizeProtection(verified.latest)
@@ -329,6 +377,41 @@ internal object LocalBackupManager {
       sortReversed = (restored.sortReversed + local.sortReversed).filterTo(linkedSetOf(), validKey),
       pinnedFirst = local.pinnedFirst || restored.pinnedFirst,
     )
+  }
+
+  /** Lotto F · Pull leggero dei soli metadati e manifest delle snapshot (salta i blob pesanti di allegati/note). */
+  private fun pullManifestsFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+    val resolver = context.contentResolver
+    val repoCanonical = localRepo.canonicalFile.toPath()
+    val children = tree.listFiles()
+    children.firstOrNull { it.isFile && it.name == META_FILE }?.let { metaDoc ->
+      val metaOut = safeChild(localRepo, repoCanonical, META_FILE)
+      resolver.openInputStream(metaDoc.uri)?.use { input ->
+        copyBounded(input, metaOut, MAX_META_BYTES)
+      } ?: throw IOException("Impossibile leggere $META_FILE")
+    }
+    for (child in children) {
+      val name = child.name ?: continue
+      if (!child.isDirectory || !name.endsWith(".snapshot")) continue
+      val snapUuid = name.removeSuffix(".snapshot")
+      if (!isCanonicalUuid(snapUuid)) continue
+      val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
+      val snapCanonical = snapDir.canonicalFile.toPath()
+      val manifestName = "$snapUuid.obj"
+      for (entry in child.listFiles()) {
+        val entryName = entry.name ?: continue
+        if (!entry.isFile) continue
+        val limit = when (entryName) {
+          "size" -> SIZE_FILE_BYTES
+          manifestName -> MAX_OBJECT_BYTES
+          else -> continue
+        }
+        val outFile = safeChild(snapDir, snapCanonical, entryName)
+        resolver.openInputStream(entry.uri)?.use { input ->
+          copyBounded(input, outFile, limit)
+        } ?: throw IOException("Impossibile leggere $entryName")
+      }
+    }
   }
 
   private fun pullExistingBackupFromTree(context: Context, tree: DocumentFile, localRepo: File) {

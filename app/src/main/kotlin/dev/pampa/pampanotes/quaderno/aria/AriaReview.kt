@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.aria
 
+import dev.pampa.pampanotes.core.quaderno.aria.AriaStructuredSummary
 import dev.pampa.pampanotes.core.quaderno.aria.GrammarProposal
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
 import dev.pampa.pampanotes.core.quaderno.aria.TranscriptCandidate
@@ -14,6 +15,14 @@ internal data class AriaPageImage(
   val title: String,
   val pageNumber: Int,
   val included: Boolean = true,
+)
+
+/** Lotto F (Q10) · Proposta grammaticale raggruppata per nota nella revisione multi-nota in sola lettura. */
+internal data class AriaGrammarNote(
+  val noteId: String,
+  val noteTitle: String,
+  val pageNumber: Int,
+  val proposal: GrammarProposal,
 )
 
 internal data class AriaReview(
@@ -39,10 +48,14 @@ internal data class AriaReview(
   val transcriptCalls: Int = 0,
   val hasStaleTurns: Boolean = false,
   val transcriptCandidates: List<TranscriptCandidate> = emptyList(),
+  val transcriptNoteTitles: Map<String, String> = emptyMap(),
   val transcriptExcerpt: String = "",
   val transcriptRequested: Boolean = false,
   val grammarProposal: GrammarProposal? = null,
+  val grammarNotes: List<AriaGrammarNote> = emptyList(),
   val dismissedGrammarIds: Set<String> = emptySet(),
   val grammarAppliedCount: Int = 0,
   val canApplyGrammar: Boolean = false,
+  // Lotto F (Q10) · Riepilogo strutturato 100% locale e deterministico (statistiche + struttura titoli).
+  val structuredSummary: AriaStructuredSummary? = null,
 )

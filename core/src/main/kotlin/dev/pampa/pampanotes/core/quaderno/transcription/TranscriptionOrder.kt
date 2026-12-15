@@ -116,6 +116,7 @@ private fun Recording.audioRevision(editRevision: String) = fingerprint("quadern
     field(part.asset.sha256)
     field(part.asset.bytes.toString())
     field(part.durationMs.toString())
+    if (part.isTrimmed) field("trim:${part.trimStartMs}:${part.effectiveEndMs}")
   }
 }
 

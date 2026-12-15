@@ -300,7 +300,7 @@ object NotebookArchive {
     require(note.revision == 0L && note.originals.isEmpty() && note.draft == null && note.info.trashedAt == null)
     require(note.missingMedia.isEmpty())
     require(note.pages.all { page -> page.images.all { it.crop == Crop() } })
-    require(note.recordings.all { it.versions.size <= 1 && it.deferred.isEmpty() })
+    require(note.recordings.all { it.versions.size <= 1 && it.deferred.isEmpty() && it.parts.all { part -> !part.isTrimmed } })
   }
 
   private fun inkBudget() = InkBlocks.Budget(NotebookDocument.editableStrokes, NotebookDocument.editablePoints)

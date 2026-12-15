@@ -1,0 +1,234 @@
+package dev.pampa.pampanotes.quaderno.voiceexport
+
+import android.media.MediaExtractor
+import android.os.Build
+import android.media.MediaFormat
+import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Lotto F (T24) · Estrae fuori dal main thread una forma d'onda compatta ([barCount] barre normalizzate `0f..1f`)
+ * per l'anteprima del ritaglio non distruttivo, senza allocare buffer audio completi in RAM:
+ * - WAV PCM: scansione diretta campionata a stride su `RandomAccessFile` (zero codec).
+ * - M4A/AAC: profilo energetico dei pacchetti via `MediaExtractor` (O(pacchetti), zero decodifica PCM).
+ */
+internal object AudioWaveform {
+  private const val PREFIX = "wave-"
+  private const val MIN_PACKET_BUFFER = 64 * 1024
+  private const val MAX_PACKET_BUFFER = 16 * 1024 * 1024
+
+  /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
+  fun sweepAbandoned(cacheDir: File) {
+    cacheDir.listFiles()?.forEach { child ->
+      if (child.isFile && child.name.startsWith(PREFIX) && child.name.endsWith(".tmp")) {
+        runCatching { child.delete() }
+      }
+    }
+  }
+
+  suspend fun extract(
+    cacheDir: File,
+    store: NotebookStore,
+    noteId: String,
+    part: RecordingPart,
+    barCount: Int = 64,
+  ): List<Float> = withContext(Dispatchers.IO) {
+    val bars = barCount.coerceIn(16, 128)
+    var temp: File? = null
+    try {
+      val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
+      temp = file
+      // H6 · Scollega il nome file dal filesystem prima di scrivere l'audio (come `LocalTrack.withAudio`), così anche
+      // un SIGKILL non lascia mai audio in chiaro su disco.
+      RandomAccessFile(file, "rw").use { raf ->
+        file.delete()
+        val out = FileOutputStream(raf.fd)
+        store.copyAsset(noteId, part.asset, out)
+        out.flush()
+        raf.seek(0L)
+        extractFromRaf(raf, part.durationMs, bars)
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      List(bars) { 0.35f }
+    } finally {
+      temp?.delete()
+    }
+  }
+
+  internal fun extractFromFile(file: File, durationMs: Long, barCount: Int = 64): List<Float> {
+    val bars = barCount.coerceIn(16, 128)
+    if (!file.isFile || file.length() < 16L) return List(bars) { 0.25f }
+    return RandomAccessFile(file, "r").use { raf ->
+      extractFromRaf(raf, durationMs, bars)
+    }
+  }
+
+  private fun extractFromRaf(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
+    if (raf.length() < 16L) return List(bars) { 0.25f }
+    raf.seek(0L)
+    val head = ByteArray(4)
+    raf.readFully(head)
+    raf.seek(0L)
+    return if (String(head, Charsets.US_ASCII) == "RIFF") {
+      extractWavePeaks(raf, bars)
+    } else {
+      extractMp4Energy(raf, durationMs, bars)
+    }
+  }
+
+  private fun extractWavePeaks(raf: RandomAccessFile, bars: Int): List<Float> {
+    if (raf.length() <= 44L) return List(bars) { 0.25f }
+    // Trova chunk `fmt ` e `data` rapidamente
+    raf.seek(12L)
+    var bits = 16
+    var channels = 1
+    var dataStart = 44L
+    var dataBytes = (raf.length() - 44L).coerceAtLeast(0L)
+    var chunks = 0
+    while (raf.filePointer + 8L <= raf.length() && ++chunks <= 128) {
+      val idBytes = ByteArray(4).also { raf.readFully(it) }
+      val type = String(idBytes, Charsets.US_ASCII)
+      val len = Integer.reverseBytes(raf.readInt()).toUInt().toLong()
+      val bodyStart = raf.filePointer
+      if (type == "fmt " && len >= 16L && bodyStart + 16L <= raf.length()) {
+        raf.readShort() // format tag
+        channels = java.lang.Short.reverseBytes(raf.readShort()).toInt().coerceIn(1, 2)
+        raf.readInt() // sampleRate
+        raf.readInt() // byteRate
+        raf.readShort() // blockAlign
+        bits = java.lang.Short.reverseBytes(raf.readShort()).toInt()
+      } else if (type == "data" && len > 0L) {
+        dataStart = bodyStart
+        dataBytes = minOf(len, raf.length() - bodyStart)
+        break
+      }
+      val next = bodyStart + len + (len and 1L)
+      if (next > raf.length() || next <= bodyStart) break
+      raf.seek(next)
+    }
+    val bytesPerSample = (bits / 8).coerceIn(1, 4)
+    val frameSize = (channels * bytesPerSample).coerceAtLeast(1)
+    val totalFrames = dataBytes / frameSize
+    if (totalFrames <= 0L) return List(bars) { 0.25f }
+
+    val peaks = FloatArray(bars)
+    val framesPerBar = maxOf(1L, totalFrames / bars)
+    val sampleSteps = 24
+    val sampleBuf = ByteArray(bytesPerSample)
+    var maxPeak = 0.001f
+    for (b in 0 until bars) {
+      val barStartFrame = b * framesPerBar
+      val barEndFrame = minOf(totalFrames, barStartFrame + framesPerBar)
+      val step = maxOf(1L, (barEndFrame - barStartFrame) / sampleSteps)
+      var peak = 0f
+      var f = barStartFrame
+      while (f < barEndFrame) {
+        val pos = dataStart + f * frameSize
+        if (pos + bytesPerSample <= raf.length()) {
+          raf.seek(pos)
+          raf.readFully(sampleBuf)
+          val norm = when (bytesPerSample) {
+            1 -> abs((sampleBuf[0].toInt() and 0xFF) - 128) / 128f
+            2 -> {
+              val s = (sampleBuf[0].toInt() and 0xFF) or (sampleBuf[1].toInt() shl 8)
+              abs(s.toShort().toInt()) / 32768f
+            }
+            else -> {
+              val s = (sampleBuf[bytesPerSample - 2].toInt() and 0xFF) or
+                (sampleBuf[bytesPerSample - 1].toInt() shl 8)
+              abs(s.toShort().toInt()) / 32768f
+            }
+          }
+          if (norm > peak) peak = norm
+        }
+        f += step
+      }
+      peaks[b] = peak
+      if (peak > maxPeak) maxPeak = peak
+    }
+    return peaks.map { (it / maxPeak).coerceIn(0.08f, 1f) }
+  }
+
+  private fun extractMp4Energy(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
+    val extractor = MediaExtractor()
+    return try {
+      raf.seek(0L)
+      extractor.setDataSource(raf.fd)
+      val track = (0 until extractor.trackCount).firstOrNull {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+      } ?: return List(bars) { 0.3f }
+      val format = extractor.getTrackFormat(track)
+      val totalUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+        format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
+      } else {
+        (durationMs.coerceAtLeast(1L) * 1000L)
+      }
+      extractor.selectTrack(track)
+      // MediaExtractor.getSampleSize esiste solo dall'API 28: prima la misura del pacchetto
+      // la da' readSampleData, che lo copia in un buffer grande quanto il pacchetto piu' grande.
+      var packetBuffer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        null
+      } else {
+        val maxInput = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+          format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+        } else {
+          0
+        }
+        ByteBuffer.allocate(maxInput.coerceIn(MIN_PACKET_BUFFER, MAX_PACKET_BUFFER))
+      }
+      val sums = FloatArray(bars)
+      val counts = IntArray(bars)
+      var packets = 0
+      while (extractor.sampleTrackIndex >= 0 && ++packets <= 200_000) {
+        val timeUs = extractor.sampleTime.coerceAtLeast(0L)
+        val size = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          extractor.sampleSize
+        } else {
+          // Un pacchetto più grande del buffer (metadato assente o sottostimato) fa lanciare
+          // IllegalArgumentException senza avanzare: si raddoppia e si rilegge lo stesso pacchetto.
+          var read = 0
+          while (true) {
+            val buffer = checkNotNull(packetBuffer)
+            buffer.clear()
+            read = try {
+              extractor.readSampleData(buffer, 0)
+            } catch (tooSmall: IllegalArgumentException) {
+              if (buffer.capacity() >= MAX_PACKET_BUFFER) throw tooSmall
+              packetBuffer = ByteBuffer.allocate((buffer.capacity() * 2).coerceAtMost(MAX_PACKET_BUFFER))
+              continue
+            }
+            break
+          }
+          read.toLong()
+        }
+        // -1 vuol dire nessun campione (file troncato): non si conta un pacchetto da zero byte.
+        if (size < 0L) break
+        val bucket = ((timeUs * bars) / totalUs).toInt().coerceIn(0, bars - 1)
+        sums[bucket] += size.toFloat()
+        counts[bucket]++
+        if (!extractor.advance()) break
+      }
+      var maxAvg = 0.001f
+      val avgs = FloatArray(bars) { i ->
+        val v = if (counts[i] > 0) sums[i] / counts[i] else 0f
+        if (v > maxAvg) maxAvg = v
+        v
+      }
+      avgs.map { (it / maxAvg).coerceIn(0.10f, 1f) }
+    } catch (_: Throwable) {
+      List(bars) { 0.35f }
+    } finally {
+      extractor.release()
+    }
+  }
+}

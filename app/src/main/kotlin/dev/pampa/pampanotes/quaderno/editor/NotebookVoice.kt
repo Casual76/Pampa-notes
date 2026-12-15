@@ -1,5 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -27,12 +35,16 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -40,6 +52,8 @@ import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiff
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffKind
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffResult
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptFormatter
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
@@ -133,10 +147,13 @@ internal fun PlaybackBar(
 ) {
   val part = status.partId ?: return
   var drag by remember(part) { mutableStateOf<Float?>(null) }
-  val time = drag?.toLong() ?: status.positionMs
-  val total = status.durationMs.coerceAtLeast(1L)
-  val partBookmarks = remember(bookmarks, part) {
-    bookmarks.filter { it.audio.partId == part }.sortedBy { it.audio.startMs }
+  val minTime = status.trimStartMs.coerceAtLeast(0L)
+  val maxTime = status.trimEndMs.coerceAtLeast(minTime + 1L)
+  val time = (drag?.toLong() ?: status.positionMs).coerceIn(minTime, maxTime)
+  val shownElapsed = (time - minTime).coerceAtLeast(0L)
+  val shownTotal = (maxTime - minTime).coerceAtLeast(1L)
+  val partBookmarks = remember(bookmarks, part, minTime, maxTime) {
+    bookmarks.filter { it.audio.partId == part && it.audio.startMs in minTime..maxTime }.sortedBy { it.audio.startMs }
   }
   val prevBookmark = partBookmarks.lastOrNull { it.audio.startMs < time - 1_500L }
   val nextBookmark = partBookmarks.firstOrNull { it.audio.startMs > time + 500L }
@@ -154,12 +171,12 @@ internal fun PlaybackBar(
           stringResource(if (status.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
           player::toggle, enabled = !status.loading)
         FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_listen_earlier), {
-          player.seek((time - 10_000).coerceAtLeast(0L))
+          player.seek((time - 10_000).coerceAtLeast(minTime))
         }, enabled = !status.loading)
         FluidBarAction(FluidIcons.SkipNext, stringResource(R.string.qlottoe_playback_forward_10s), {
-          player.seek((time + 10_000).coerceAtMost(total))
+          player.seek((time + 10_000).coerceAtMost(maxTime))
         }, enabled = !status.loading, modifier = Modifier.testTag("qvoice:playback-forward10"))
-        Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(time),
+        Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
           Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
         FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
           stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
@@ -179,13 +196,13 @@ internal fun PlaybackBar(
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
         if (status.loading) Spacer(Modifier.weight(1f)) else FluidSlider(
-          value = time.coerceIn(0L, total).toFloat(),
+          value = time.coerceIn(minTime, maxTime).toFloat(),
           onValueChange = { drag = it },
           modifier = Modifier.weight(1f),
-          valueRange = 0f..total.toFloat(),
+          valueRange = minTime.toFloat()..maxTime.toFloat(),
           onValueChangeFinished = { drag?.let { player.seek(it.toLong()) }; drag = null },
           contentDescription = stringResource(R.string.qn_listen_position),
-          stateDescription = stringResource(R.string.qn_listen_time, elapsedLabel(time), elapsedLabel(total)),
+          stateDescription = stringResource(R.string.qn_listen_time, elapsedLabel(shownElapsed), elapsedLabel(shownTotal)),
         )
         Text(speed, style = MaterialTheme.typography.labelLarge, modifier = Modifier.semantics {
           this[androidx.compose.ui.semantics.SemanticsProperties.HideFromAccessibility] = Unit
@@ -245,6 +262,14 @@ internal fun PlaybackBar(
   }
 }
 
+/** Lotto F (Q7) · Stato onesto per-registrazione nella coda locale durevole (`TranscriptionLedger`). */
+internal enum class LocalQueueBadge {
+  QUEUED,
+  CHARGING,
+  WAITING_MEDIA,
+  FAILED,
+}
+
 @Composable
 internal fun VoicePanel(
   note: NotebookDocument,
@@ -261,6 +286,10 @@ internal fun VoicePanel(
   onAppendPart: ((String) -> Unit)? = null,
   onMoveRecording: ((String, String) -> Unit)? = null,
   moveCandidates: List<NoteInfo> = emptyList(),
+  onShareAudio: ((recordingId: String, partId: String) -> Unit)? = null,
+  onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
+  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
+  queueStatuses: Map<String, LocalQueueBadge> = emptyMap(),
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
@@ -285,6 +314,9 @@ internal fun VoicePanel(
         onAppendPart = onAppendPart?.let { append -> { onDismiss(); append(picked.id) } },
         onMoveRecording = onMoveRecording?.let { move -> { targetId -> onDismiss(); move(picked.id, targetId) } },
         moveCandidates = moveCandidates,
+        onShareAudio = onShareAudio?.let { share -> { partId -> onDismiss(); share(picked.id, partId) } },
+        onShareTranscript = onShareTranscript?.let { share -> { vid, fmt -> onDismiss(); share(picked.id, vid, fmt) } },
+        loadWaveform = loadWaveform,
       )
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
@@ -310,6 +342,7 @@ internal fun VoicePanel(
         key(recording.id) {
           val name = recording.title.ifBlank { stringResource(R.string.qn_record_name, order + 1) }
           val version = recording.versions.firstOrNull { it.id == recording.currentVersion }
+          val queueBadge = queueStatuses[recording.id]
           var showTranscript by rememberSaveable(recording.id) {
             mutableStateOf(correction.expandedTranscriptId == recording.id)
           }
@@ -320,16 +353,26 @@ internal fun VoicePanel(
             var rowCount = 0
             recording.parts.forEachIndexed { index, part ->
               if (rowCount++ > 0) FluidListDivider()
-              val duration = elapsedLabel(part.durationMs)
+              val duration = elapsedLabel(part.effectiveDurationMs)
               val issue = part.playbackIssue(note)
+              val trimSuffix = if (part.isTrimmed) " · ${stringResource(R.string.qlottof_trim_badge)}" else ""
               FluidListRow(
                 title = name,
-                subtitle = if (issue != null) stringResource(issue) else if (recording.parts.size == 1) duration else
-                  stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · " + duration,
+                subtitle = if (issue != null) stringResource(issue) else if (recording.parts.size == 1) "$duration$trimSuffix" else
+                  stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · $duration$trimSuffix",
                 leading = { Icon(if (issue != null) FluidIcons.Info else FluidIcons.PlayArrow,
                   if (issue != null) null else stringResource(R.string.qn_listen)) },
+                badge = if (index == 0 && queueBadge != null) ({
+                  val (res, tone) = when (queueBadge) {
+                    LocalQueueBadge.QUEUED -> R.string.qlottof_q7_badge_queued to FluidTone.Info
+                    LocalQueueBadge.CHARGING -> R.string.qlottof_q7_badge_charging to FluidTone.Info
+                    LocalQueueBadge.WAITING_MEDIA -> R.string.qlottof_q7_badge_media to FluidTone.Warning
+                    LocalQueueBadge.FAILED -> R.string.qlottof_q7_badge_failed to FluidTone.Danger
+                  }
+                  FluidStatusBadge(label = stringResource(res), tone = tone)
+                }) else null,
                 disclosure = false,
-                onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, 0)) }),
+                onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, part.effectiveStartMs)) }),
               )
             }
             recording.bookmarks.forEachIndexed { index, mark ->
@@ -465,7 +508,11 @@ private fun VoiceDetails(
   onAppendPart: (() -> Unit)? = null,
   onMoveRecording: ((String) -> Unit)? = null,
   moveCandidates: List<NoteInfo> = emptyList(),
+  onShareAudio: ((partId: String) -> Unit)? = null,
+  onShareTranscript: ((versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
+  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
 ) {
+  val context = LocalContext.current
   var name by remember(recording.id) { mutableStateOf(correction.nameDrafts[recording.id] ?: recording.title) }
   LaunchedEffect(recording.id, name) { correction.nameDrafts[recording.id] = name }
   var remove by remember(recording.id) { mutableStateOf(false) }
@@ -473,6 +520,8 @@ private fun VoiceDetails(
   var editingBookmarkId by remember(recording.id) { mutableStateOf<String?>(null) }
   var choice by remember(recording.id) { mutableStateOf(recording.currentVersion) }
   var compareWithCurrent by remember(recording.id, choice) { mutableStateOf(false) }
+  var trimOpen by remember(recording.id) { mutableStateOf(false) }
+  var copiedNotice by remember(recording.id, choice) { mutableStateOf(false) }
   val playback by player.state.collectAsStateWithLifecycle()
   val work = rememberCoroutineScope()
   val original = correction.source
@@ -580,6 +629,66 @@ private fun VoiceDetails(
         fillWidth = true,
         modifier = Modifier.testTag("qvoice:move-recording"),
       )
+    }
+    // Lotto F (Q7) · Condivisione audio pulito (D54 fail-closed: nascosta su note bloccate o con bozza attiva).
+    if (!note.info.locked && note.draft == null && onShareAudio != null && recording.parts.isNotEmpty()) {
+      if (recording.parts.size == 1) {
+        val part = recording.parts.single()
+        FluidButton(
+          text = stringResource(R.string.qlottof_share_audio),
+          onClick = { onShareAudio(part.id) },
+          enabled = part.playbackIssue(note) == null,
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          grip = FluidPressGrip.YieldsToScroll,
+          modifier = Modifier.testTag("qvoice:share-audio"),
+        )
+      } else {
+        FluidListGroup {
+          recording.parts.forEachIndexed { idx, part ->
+            if (idx > 0) FluidListDivider()
+            val issue = part.playbackIssue(note)
+            FluidListRow(
+              title = stringResource(R.string.qlottof_share_audio_part, idx + 1),
+              subtitle = if (issue != null) stringResource(issue) else elapsedLabel(part.effectiveDurationMs),
+              leading = { Icon(FluidIcons.AudioFile, contentDescription = null) },
+              badge = if (issue == null) ({ Icon(FluidIcons.Share, contentDescription = null) }) else null,
+              onClick = if (issue == null) ({ onShareAudio(part.id) }) else null,
+              disclosure = false,
+            )
+          }
+        }
+      }
+    }
+    // Lotto F (T24) · Ritaglio audio non distruttivo con forma d'onda, FluidRangeSlider, Anteprima, Applica e Ripristina 1-Undo.
+    val trimmableParts = remember(recording.parts, note.missingMedia) {
+      recording.parts.filter { it.playbackIssue(note) == null && it.durationMs >= 1_000L }
+    }
+    if (note.draft == null && trimmableParts.isNotEmpty()) {
+      FluidButton(
+        text = stringResource(if (trimOpen) R.string.qlottof_trim_close else R.string.qlottof_trim_open),
+        onClick = { trimOpen = !trimOpen },
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
+        modifier = Modifier.testTag("qvoice:trim-toggle"),
+      )
+      if (trimOpen) {
+        FluidInlineMessage(message = stringResource(R.string.qlottof_trim_hint), tone = FluidTone.Info)
+        trimmableParts.forEachIndexed { idx, part ->
+          key(part.id) {
+            AudioPartTrimEditor(
+              note = note,
+              recordingId = recording.id,
+              part = part,
+              partLabel = if (trimmableParts.size > 1) stringResource(R.string.qn_part_name, idx + 1, trimmableParts.size) else null,
+              session = session,
+              player = player,
+              loadWaveform = loadWaveform,
+            )
+          }
+        }
+      }
     }
     // Q7 · Gestione completa segnalibri (aggiungi, rinomina, elimina con Undo/Redo; bloccata durante bozza attiva)
     if (recording.parts.isNotEmpty() || recording.bookmarks.isNotEmpty()) {
@@ -731,6 +840,65 @@ private fun VoiceDetails(
             }
           }
         }
+        if (!note.info.locked && version.text.isNotBlank()) {
+          @OptIn(ExperimentalLayoutApi::class)
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+            verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+          ) {
+            val fallbackTitle = stringResource(R.string.qlottof_transcript_fallback_title)
+            val clipLabel = stringResource(R.string.qlottof_transcript_clip_label)
+            FluidButton(
+              text = stringResource(R.string.qlottof_copy_transcript),
+              onClick = {
+                val formatted = TranscriptFormatter.format(
+                  recording,
+                  version,
+                  TranscriptExportFormat.PLAIN_TEXT,
+                  fallbackTitle = fallbackTitle,
+                )
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                val clip = ClipData.newPlainText(recording.title.ifBlank { clipLabel }, formatted)
+                if (Build.VERSION.SDK_INT >= 33) {
+                  clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                  }
+                }
+                if (clipboard != null && runCatching { clipboard.setPrimaryClip(clip) }.isSuccess) {
+                  copiedNotice = true
+                }
+              },
+              style = FluidButtonStyle.Plain,
+              grip = FluidPressGrip.YieldsToScroll,
+              modifier = Modifier.testTag("qvoice:copy-transcript"),
+            )
+            if (onShareTranscript != null) {
+              FluidButton(
+                text = stringResource(R.string.qlottof_share_transcript_txt),
+                onClick = { onShareTranscript(version.id, TranscriptExportFormat.PLAIN_TEXT) },
+                style = FluidButtonStyle.Plain,
+                grip = FluidPressGrip.YieldsToScroll,
+                modifier = Modifier.testTag("qvoice:share-transcript-txt"),
+              )
+              FluidButton(
+                text = stringResource(R.string.qlottof_share_transcript_md),
+                onClick = { onShareTranscript(version.id, TranscriptExportFormat.MARKDOWN) },
+                style = FluidButtonStyle.Plain,
+                grip = FluidPressGrip.YieldsToScroll,
+                modifier = Modifier.testTag("qvoice:share-transcript-md"),
+              )
+            }
+          }
+          if (copiedNotice) {
+            Text(
+              text = stringResource(R.string.qlottof_copied_transcript),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+          }
+        }
         if (!compareWithCurrent || version.id == recording.currentVersion) {
           TranscriptText(note, recording, version, session, playLinked)
         }
@@ -739,6 +907,132 @@ private fun VoiceDetails(
     FluidButton(stringResource(R.string.qn_voice_remove), { remove = true },
       style = FluidButtonStyle.Destructive, fillWidth = true)
     FluidButton(stringResource(R.string.qn_voice), close, style = FluidButtonStyle.Plain, fillWidth = true)
+  }
+}
+
+@Composable
+private fun AudioPartTrimEditor(
+  note: NotebookDocument,
+  recordingId: String,
+  part: RecordingPart,
+  partLabel: String?,
+  session: NotebookSession,
+  player: NotebookPlayer,
+  loadWaveform: (suspend (RecordingPart) -> List<Float>)?,
+) {
+  val durationF = part.durationMs.coerceAtLeast(1L).toFloat()
+  val minWindowF = minOf(500L, part.durationMs).toFloat()
+  var range by remember(part.id, part.trimStartMs, part.trimEndMs) {
+    mutableStateOf(part.effectiveStartMs.toFloat()..part.effectiveEndMs.toFloat())
+  }
+  val peaks by produceState<List<Float>>(initialValue = emptyList(), part.id, part.asset.sha256) {
+    value = loadWaveform?.invoke(part) ?: List(48) { idx ->
+      0.28f + 0.55f * kotlin.math.abs(kotlin.math.sin((idx + 1) * 0.65)).toFloat()
+    }
+  }
+  val startMs = range.start.toLong().coerceIn(0L, part.durationMs)
+  val endMs = range.endInclusive.toLong().coerceIn(startMs, part.durationMs)
+  val activeColor = MaterialTheme.colorScheme.primary
+  val dimmedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
+
+  FluidGlassContainer {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(FluidMetrics.GlassSpacing),
+      verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+    ) {
+      if (partLabel != null) {
+        Text(partLabel, style = MaterialTheme.typography.labelLarge)
+      }
+      Text(
+        text = stringResource(
+          R.string.qlottof_trim_range,
+          elapsedLabel(startMs),
+          elapsedLabel(endMs),
+          elapsedLabel((endMs - startMs).coerceAtLeast(0L)),
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+        if (peaks.isEmpty()) return@Canvas
+        val count = peaks.size
+        val step = size.width / count
+        val barWidth = (step * 0.62f).coerceAtLeast(2f)
+        val startFrac = (range.start / durationF).coerceIn(0f, 1f)
+        val endFrac = (range.endInclusive / durationF).coerceIn(startFrac, 1f)
+        for (i in 0 until count) {
+          val frac = (i + 0.5f) / count
+          val h = (peaks[i] * size.height).coerceAtLeast(4f)
+          val x = i * step + (step - barWidth) / 2f
+          val y = (size.height - h) / 2f
+          drawRoundRect(
+            color = if (frac in startFrac..endFrac) activeColor else dimmedColor,
+            topLeft = Offset(x, y),
+            size = Size(barWidth, h),
+            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+          )
+        }
+      }
+      FluidRangeSlider(
+        value = range,
+        onValueChange = { range = it },
+        valueRange = 0f..durationF,
+        minDistance = minWindowF,
+        startContentDescription = stringResource(R.string.qlottof_trim_start_cd, elapsedLabel(startMs)),
+        endContentDescription = stringResource(R.string.qlottof_trim_end_cd, elapsedLabel(endMs)),
+        modifier = Modifier.fillMaxWidth().testTag("qvoice:trim-slider:${part.id}"),
+      )
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+      ) {
+        FluidButton(
+          text = stringResource(R.string.qlottof_trim_preview),
+          onClick = {
+            // M1 · Passa una copia leggera con i limiti correnti delle maniglie (anche non ancora applicati).
+            val previewPart = part.copy(
+              trimStartMs = startMs,
+              trimEndMs = endMs.takeIf { it < part.durationMs },
+            )
+            val previewNote = note.copy(
+              recordings = note.recordings.map { rec ->
+                if (rec.id != recordingId) rec
+                else rec.copy(parts = rec.parts.map { if (it.id == part.id) previewPart else it })
+              },
+            )
+            player.play(previewNote, part.id, startMs)
+          },
+          style = FluidButtonStyle.Plain,
+          grip = FluidPressGrip.YieldsToScroll,
+          modifier = Modifier.testTag("qvoice:trim-preview:${part.id}"),
+        )
+        FluidButton(
+          text = stringResource(R.string.qlottof_trim_apply),
+          onClick = {
+            player.stop()
+            session.trimRecordingPart(recordingId, part.id, startMs, endMs.takeIf { it < part.durationMs })
+          },
+          enabled = startMs != part.effectiveStartMs || endMs != part.effectiveEndMs,
+          style = FluidButtonStyle.Tinted,
+          grip = FluidPressGrip.YieldsToScroll,
+          modifier = Modifier.testTag("qvoice:trim-apply:${part.id}"),
+        )
+        if (part.isTrimmed) {
+          FluidButton(
+            text = stringResource(R.string.qlottof_trim_reset),
+            onClick = {
+              player.stop()
+              session.resetRecordingTrim(recordingId, part.id)
+            },
+            style = FluidButtonStyle.Plain,
+            grip = FluidPressGrip.YieldsToScroll,
+            modifier = Modifier.testTag("qvoice:trim-reset:${part.id}"),
+          )
+        }
+      }
+    }
   }
 }
 

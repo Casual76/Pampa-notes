@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto F · Pillar 3: Complete voice (Audio & transcript share/export, Non-destructive trim T24, Q7 offline) -->
+  <string name="qlottof_share_audio">Share audio</string>
+  <string name="qlottof_share_audio_part">Share part %1$d</string>
+  <string name="qlottof_copy_transcript">Copy text</string>
+  <string name="qlottof_copied_transcript">Transcript copied to clipboard</string>
+  <string name="qlottof_share_transcript_txt">Share .txt</string>
+  <string name="qlottof_share_transcript_md">Share .md</string>
+  <string name="qlottof_transcript_fallback_title">Recording</string>
+  <string name="qlottof_transcript_clip_label">Transcript</string>
+
+  <string name="qlottof_trim_open">Trim audio</string>
+  <string name="qlottof_trim_close">Close trim</string>
+  <string name="qlottof_trim_range">Active range: %1$s – %2$s (%3$s)</string>
+  <string name="qlottof_trim_start_cd">Trim start %1$s</string>
+  <string name="qlottof_trim_end_cd">Trim end %1$s</string>
+  <string name="qlottof_trim_preview">Preview</string>
+  <string name="qlottof_trim_apply">Apply trim</string>
+  <string name="qlottof_trim_reset">Restore full audio</string>
+  <string name="qlottof_trim_badge">Trimmed</string>
+  <string name="qlottof_trim_hint">The original stays intact in the private note and backups; clean export includes only the selected range.</string>
+
+  <string name="qlottof_q7_local_title">Local transcription (offline queue)</string>
+  <string name="qlottof_q7_local_off">Off</string>
+  <string name="qlottof_q7_local_charging">While charging</string>
+  <string name="qlottof_q7_local_always">Always ready</string>
+  <string name="qlottof_q7_pc_title">Prefer paired PC</string>
+  <string name="qlottof_q7_pc_subtitle">Use a paired PC as the preferred route when available</string>
+  <string name="qlottof_q7_offline_notice">No internet access: requests are stored durably in the local queue and wait for a local speech engine or paired PC.</string>
+  <string name="qlottof_q7_badge_queued">Queued locally</string>
+  <string name="qlottof_q7_badge_charging">Waiting for charger</string>
+  <string name="qlottof_q7_badge_media">Waiting for media</string>
+  <string name="qlottof_q7_badge_failed">Retry needed</string>
+
+  <!-- Lotto F · Pillar 4: Multi-generation SAF backup, Conflict diff, Missing media, Aria v2.5, Archive health -->
+  <string name="qlottof_backup_folder_title">Saved backup folder</string>
+  <string name="qlottof_backup_folder_fallback">Selected SAF folder</string>
+  <string name="qlottof_backup_change_folder">Change folder</string>
+  <string name="qlottof_backup_forget_folder">Forget folder</string>
+  <string name="qlottof_backup_list_generations">List generations</string>
+  <string name="qlottof_backup_generations_title">Available generations (%1$d)</string>
+  <string name="qlottof_backup_generations_empty">No backup generations found in this folder.</string>
+  <string name="qlottof_backup_generations_unreadable">Some generations (%1$d) could not be read with this passphrase.</string>
+  <plurals name="qlottof_backup_generation_detail">
+    <item quantity="one">%1$d note · %2$d new / %3$d reused</item>
+    <item quantity="other">%1$d notes · %2$d new / %3$d reused</item>
+  </plurals>
+  <string name="qlottof_backup_generation_d54">D54 · %1$d</string>
+  <string name="qlottof_backup_generation_d54_only">D54</string>
+  <string name="qlottof_backup_target_selected">Selected generation: %1$s</string>
+
+  <string name="qlottof_conflict_diff_title">Session vs Disk comparison</string>
+  <string name="qlottof_conflict_col_session">Session</string>
+  <string name="qlottof_conflict_col_disk">Disk</string>
+  <string name="qlottof_conflict_row_updated">Updated</string>
+  <string name="qlottof_conflict_row_pages">Pages</string>
+  <string name="qlottof_conflict_row_words">Words</string>
+  <string name="qlottof_conflict_row_strokes">Strokes</string>
+  <string name="qlottof_conflict_row_voice">Recordings</string>
+  <string name="qlottof_conflict_disk_missing">The disk copy is no longer available (it may have been deleted or moved).</string>
+  <string name="qlottof_conflict_protected">Protected note (D54): content counts stay hidden until unlocked.</string>
+
+  <plurals name="qlottof_missing_banner_note">
+    <item quantity="one">%1$d pending attachment · Tap for details</item>
+    <item quantity="other">%1$d pending attachments · Tap for details</item>
+  </plurals>
+  <string name="qlottof_missing_banner_tap">Tap for details</string>
+  <string name="qlottof_missing_sheet_title">Pending media (%1$d)</string>
+  <string name="qlottof_missing_kind_pdf">PDF background</string>
+  <string name="qlottof_missing_kind_image">Image</string>
+  <string name="qlottof_missing_kind_audio">Audio recording</string>
+  <string name="qlottof_missing_kind_original">Original attachment</string>
+  <string name="qlottof_missing_pages_label">Pages %1$s</string>
+  <string name="qlottof_missing_sha_bytes">%1$s · SHA %2$s</string>
+  <string name="qlottof_missing_recovery_hint">To restore missing attachments offline, re-import the complete .pn archive or restore an intact generation from Settings → Encrypted local backup.</string>
+
+  <string name="qlottof_aria_summary_stats">Factual statistics</string>
+  <string name="qlottof_aria_summary_truncated">Summary computed on the first %1$d notes (+%2$d omitted due to local limit).</string>
+  <string name="qlottof_aria_summary_notes">Notes analyzed</string>
+  <string name="qlottof_aria_summary_pages">Pages</string>
+  <string name="qlottof_aria_summary_words">Words</string>
+  <string name="qlottof_aria_summary_strokes">Pen strokes</string>
+  <string name="qlottof_aria_summary_tapes">Study tapes</string>
+  <string name="qlottof_aria_summary_checklists">Completed checklists</string>
+  <string name="qlottof_aria_summary_voice">Voice recordings</string>
+  <string name="qlottof_aria_summary_outline">Headings outline</string>
+  <string name="qlottof_aria_grammar_readonly_hint">Library selection: open a note to apply fixes in 1 step with Undo.</string>
+  <string name="qlottof_aria_grammar_open_note">Open note</string>
+
+  <string name="qlottof_diag_health_title">Archive health &amp; self-check</string>
+  <string name="qlottof_diag_purged_row">Deletion tombstones (purged.jsonl)</string>
+  <string name="qlottof_diag_compact_purged">Compact tombstones</string>
+  <string name="qlottof_diag_compact_done">Tombstones compacted: %1$d → %2$d</string>
+  <string name="qlottof_diag_rebuild_search">Rebuild search index</string>
+  <plurals name="qlottof_diag_rebuild_done">
+    <item quantity="one">Index rebuilt: %1$d note in %2$d ms</item>
+    <item quantity="other">Index rebuilt: %1$d notes in %2$d ms</item>
+  </plurals>
+  <string name="qlottof_diag_health_error">Operation failed. Please try again.</string>
+  <string name="qlottof_diag_selfcheck_run">N7 + Q11 self-check (sandbox)</string>
+  <string name="qlottof_diag_selfcheck_pass">Sandbox self-check passed (%1$d ms)</string>
+  <string name="qlottof_diag_selfcheck_fail">Sandbox self-check reported issues (%1$d ms)</string>
+  <string name="qlottof_diag_selfcheck_spatial">N7 Spatial index (500 strokes)</string>
+  <string name="qlottof_diag_selfcheck_save">N7 Incremental save (5 steps)</string>
+  <string name="qlottof_diag_selfcheck_q11">Q11 Migration + D54 + Rollback</string>
+  <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 hits · checks=%2$d · %3$d ms</string>
+  <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 strokes · max=%2$s ms (target %3$d ms)</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verified · D54 %2$d/1 · rollback=%3$d .pn · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_err">Check failed</string>
+</resources>

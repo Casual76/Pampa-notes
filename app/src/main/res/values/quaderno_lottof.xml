@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto F · Pilastro 3: Voce completa (Export/Share audio & trascrizione, Trim non distruttivo T24, Q7 offline) -->
+  <string name="qlottof_share_audio">Condividi audio</string>
+  <string name="qlottof_share_audio_part">Condividi parte %1$d</string>
+  <string name="qlottof_copy_transcript">Copia testo</string>
+  <string name="qlottof_copied_transcript">Trascrizione copiata negli appunti</string>
+  <string name="qlottof_share_transcript_txt">Condividi .txt</string>
+  <string name="qlottof_share_transcript_md">Condividi .md</string>
+  <string name="qlottof_transcript_fallback_title">Registrazione</string>
+  <string name="qlottof_transcript_clip_label">Trascrizione</string>
+
+  <string name="qlottof_trim_open">Ritaglia audio</string>
+  <string name="qlottof_trim_close">Chiudi ritaglio</string>
+  <string name="qlottof_trim_range">Intervallo attivo: %1$s – %2$s (%3$s)</string>
+  <string name="qlottof_trim_start_cd">Inizio ritaglio %1$s</string>
+  <string name="qlottof_trim_end_cd">Fine ritaglio %1$s</string>
+  <string name="qlottof_trim_preview">Anteprima</string>
+  <string name="qlottof_trim_apply">Applica ritaglio</string>
+  <string name="qlottof_trim_reset">Ripristina audio completo</string>
+  <string name="qlottof_trim_badge">Ritagliata</string>
+  <string name="qlottof_trim_hint">L\'originale resta intatto nella nota privata e nei backup; l\'esportazione pulita include solo l\'intervallo selezionato.</string>
+
+  <string name="qlottof_q7_local_title">Trascrizione locale (coda offline)</string>
+  <string name="qlottof_q7_local_off">Disattivata</string>
+  <string name="qlottof_q7_local_charging">Solo in carica</string>
+  <string name="qlottof_q7_local_always">Sempre pronta</string>
+  <string name="qlottof_q7_pc_title">Preferisci PC associato</string>
+  <string name="qlottof_q7_pc_subtitle">Usa il PC associato come percorso prioritario quando disponibile</string>
+  <string name="qlottof_q7_offline_notice">Nessun accesso a internet: le richieste vengono salvate nella coda locale durevole e restano in attesa di un motore vocale locale o di un PC associato.</string>
+  <string name="qlottof_q7_badge_queued">In coda locale</string>
+  <string name="qlottof_q7_badge_charging">In attesa di carica</string>
+  <string name="qlottof_q7_badge_media">In attesa media</string>
+  <string name="qlottof_q7_badge_failed">Da riprovare</string>
+
+  <!-- Lotto F · Pilastro 4: Backup SAF multi-generazione, Conflitti Diff, Media mancanti, Aria v2.5, Salute archivio -->
+  <string name="qlottof_backup_folder_title">Cartella backup salvata</string>
+  <string name="qlottof_backup_folder_fallback">Cartella SAF selezionata</string>
+  <string name="qlottof_backup_change_folder">Cambia cartella</string>
+  <string name="qlottof_backup_forget_folder">Dimentica cartella</string>
+  <string name="qlottof_backup_list_generations">Elenca generazioni</string>
+  <string name="qlottof_backup_generations_title">Generazioni disponibili (%1$d)</string>
+  <string name="qlottof_backup_generations_empty">Nessuna generazione trovata in questa cartella.</string>
+  <string name="qlottof_backup_generations_unreadable">Alcune generazioni (%1$d) non sono leggibili con questa frase segreta.</string>
+  <plurals name="qlottof_backup_generation_detail">
+    <item quantity="one">%1$d nota · %2$d nuove / %3$d riutilizzate</item>
+    <item quantity="other">%1$d note · %2$d nuove / %3$d riutilizzate</item>
+  </plurals>
+  <string name="qlottof_backup_generation_d54">D54 · %1$d</string>
+  <string name="qlottof_backup_generation_d54_only">D54</string>
+  <string name="qlottof_backup_target_selected">Generazione selezionata: %1$s</string>
+
+  <string name="qlottof_conflict_diff_title">Confronto Sessione vs Disco</string>
+  <string name="qlottof_conflict_col_session">Sessione</string>
+  <string name="qlottof_conflict_col_disk">Disco</string>
+  <string name="qlottof_conflict_row_updated">Modifica</string>
+  <string name="qlottof_conflict_row_pages">Pagine</string>
+  <string name="qlottof_conflict_row_words">Parole</string>
+  <string name="qlottof_conflict_row_strokes">Tratti</string>
+  <string name="qlottof_conflict_row_voice">Registrazioni</string>
+  <string name="qlottof_conflict_disk_missing">La copia su disco non è più disponibile (potrebbe essere stata eliminata o spostata).</string>
+  <string name="qlottof_conflict_protected">Nota protetta (D54): i conteggi restano nascosti finché non viene sbloccata.</string>
+
+  <plurals name="qlottof_missing_banner_note">
+    <item quantity="one">%1$d allegato in attesa · Tocca per dettagli</item>
+    <item quantity="other">%1$d allegati in attesa · Tocca per dettagli</item>
+  </plurals>
+  <string name="qlottof_missing_banner_tap">Tocca per dettagli</string>
+  <string name="qlottof_missing_sheet_title">Media in attesa (%1$d)</string>
+  <string name="qlottof_missing_kind_pdf">Sfondo PDF</string>
+  <string name="qlottof_missing_kind_image">Immagine</string>
+  <string name="qlottof_missing_kind_audio">Registrazione audio</string>
+  <string name="qlottof_missing_kind_original">Allegato originale</string>
+  <string name="qlottof_missing_pages_label">Pag. %1$s</string>
+  <string name="qlottof_missing_sha_bytes">%1$s · SHA %2$s</string>
+  <string name="qlottof_missing_recovery_hint">Per ripristinare gli allegati mancanti offline, importa di nuovo l\'archivio .pn completo o ripristina una generazione integra da Impostazioni → Backup locale cifrato.</string>
+
+  <string name="qlottof_aria_summary_stats">Statistiche reali</string>
+  <string name="qlottof_aria_summary_truncated">Riepilogo calcolato sulle prime %1$d note (+%2$d omesse per limite locale).</string>
+  <string name="qlottof_aria_summary_notes">Note analizzate</string>
+  <string name="qlottof_aria_summary_pages">Pagine</string>
+  <string name="qlottof_aria_summary_words">Parole</string>
+  <string name="qlottof_aria_summary_strokes">Tratti penna</string>
+  <string name="qlottof_aria_summary_tapes">Nastri di studio</string>
+  <string name="qlottof_aria_summary_checklists">Checklist completate</string>
+  <string name="qlottof_aria_summary_voice">Registrazioni vocali</string>
+  <string name="qlottof_aria_summary_outline">Struttura titoli</string>
+  <string name="qlottof_aria_grammar_readonly_hint">Selezione dalla biblioteca: apri la nota per applicare le correzioni in 1 passo con Annulla.</string>
+  <string name="qlottof_aria_grammar_open_note">Apri nota</string>
+
+  <string name="qlottof_diag_health_title">Salute archivio e auto-verifica</string>
+  <string name="qlottof_diag_purged_row">Lapidi eliminazioni (purged.jsonl)</string>
+  <string name="qlottof_diag_compact_purged">Compatta lapidi</string>
+  <string name="qlottof_diag_compact_done">Lapidi compattate: %1$d → %2$d</string>
+  <string name="qlottof_diag_rebuild_search">Ricostruisci indice ricerca</string>
+  <plurals name="qlottof_diag_rebuild_done">
+    <item quantity="one">Indice ricostruito: %1$d nota in %2$d ms</item>
+    <item quantity="other">Indice ricostruito: %1$d note in %2$d ms</item>
+  </plurals>
+  <string name="qlottof_diag_health_error">Operazione non riuscita. Riprova più tardi.</string>
+  <string name="qlottof_diag_selfcheck_run">Auto-verifica N7 + Q11 (sandbox)</string>
+  <string name="qlottof_diag_selfcheck_pass">Auto-verifica sandbox superata (%1$d ms)</string>
+  <string name="qlottof_diag_selfcheck_fail">Auto-verifica sandbox con anomalie (%1$d ms)</string>
+  <string name="qlottof_diag_selfcheck_spatial">N7 Indice spaziale (500 tratti)</string>
+  <string name="qlottof_diag_selfcheck_save">N7 Salvataggio incrementale (5 passi)</string>
+  <string name="qlottof_diag_selfcheck_q11">Q11 Migrazione + D54 + Rollback</string>
+  <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 tratti · controlli=%2$d · %3$d ms</string>
+  <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 tratti · max=%2$s ms (soglia %3$d ms)</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verificate · D54 %2$d/1 · rollback=%3$d .pn · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_err">Controllo non superato</string>
+</resources>

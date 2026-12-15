@@ -2,12 +2,15 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.content.ContentResolver
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -16,6 +19,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.backup.BackupCatalog
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
@@ -45,29 +49,42 @@ import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.BatchAction
 import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
+import dev.pampa.pampanotes.core.quaderno.storage.ConflictDiffSummary
+import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
+import dev.pampa.pampanotes.core.quaderno.storage.RecordingQueueState
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
+import dev.pampa.pampanotes.core.quaderno.storage.toConflictSideStats
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
+import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
+import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
+import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoSelfCheck
+import dev.pampa.pampanotes.quaderno.diagnostics.SearchIndexRebuildResult
+import dev.pampa.pampanotes.quaderno.diagnostics.SelfCheckReport
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
+import dev.pampa.pampanotes.quaderno.output.AriaGraphic
 import dev.pampa.pampanotes.quaderno.output.ExportPreflight
 import dev.pampa.pampanotes.quaderno.output.ExportPreflightAnalyzer
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
+import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -75,6 +92,7 @@ import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
 import dev.pampa.pampanotes.quaderno.text.layoutFigures
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -89,8 +107,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** Al posto della manutenzione del cestino all'avvio, solo nelle prove: simula un guasto. */
   private val trashUpkeep: (suspend () -> Unit)? = null,
 ) : AndroidViewModel(application) {
+  /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi, Q7 e SAF. */
+  val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
+  /** Lotto F (Q7) · Registro durevole locale (fuori backup, 0 rete) sempre cablato; usa `scoped = false` in produzione. */
+  private val activeTranscriptions: NotebookTranscriptions = transcriptions ?: NotebookTranscriptions(
+    ledger = TranscriptionLedger(
+      File(application.noBackupFilesDir, "quaderno-transcriptions"),
+      TranscriptionOwner("local-device", "quaderno"),
+    ),
+    preferences = { device.transcriptionPreferences(paired = false) },
+    authorized = { info -> !info.locked && info.trashedAt == null },
+  )
   val store = File(application.filesDir, "quaderno").let { location ->
-    if (transcriptions == null) NotebookStore(location) else NotebookStore(location, transcriptions)
+    if (transcriptions == null) NotebookStore(location, activeTranscriptions, scoped = false)
+    else NotebookStore(location, transcriptions)
   }
   /** H1 / H3 · Dispatcher ordinato singolo-thread per le mutazioni dell'indice di ricerca (zero race D54 e debounce I/O). */
   @OptIn(ExperimentalCoroutinesApi::class)
@@ -145,17 +175,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
-  /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi. */
-  val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
-  /** N6 · Condivisione verso altre app (PDF, pagina PNG, selezione PNG), sempre in chiaro e vietata sulle note bloccate. */
-  val share = NotebookShare(application, media, pdfWriter = printWriter)
+  /** N6 + Lotto F · Condivisione verso altre app (PDF, PNG, audio pulito, trascrizione), vietata sulle note bloccate. */
+  val share = NotebookShare(application, media, pdfWriter = printWriter, store = store)
   val player = NotebookPlayer(application, store)
   var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
     private set
   /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
   val editorDrafts = EditorDrafts()
-  val aria = NotebookAria(viewModelScope, store, searchIndex) { ariaAccess() }
+  val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
 
   // Q8 · Stato pre-esportazione unificato (formato, separato/unito, tagli manuali A4, policy elementi > A4).
@@ -178,13 +206,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private var pendingExportPageBreaks: Map<String, List<Float>> = emptyMap()
   private var pendingExportOversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT
 
-  // Q9c · Backup locale cifrato SAF (flag consumabile così rotazioni/ricreazioni non rilanciano mai SAF) e conflitto.
+  // Q9c + Lotto F · Backup locale cifrato SAF persistito + selettore generazioni + confronto conflitto.
   var pendingBackupFolderPicker by mutableStateOf(false)
     private set
   var activeBackupTreeUri by mutableStateOf<Uri?>(null)
     private set
+  var backupCatalog by mutableStateOf<BackupCatalog?>(null)
+    private set
+  var selectedBackupGenerationId by mutableStateOf<UUID?>(null)
+    private set
   var conflictPromptOpen by mutableStateOf(false)
     private set
+  var conflictDiff by mutableStateOf<ConflictDiffSummary?>(null)
+    private set
+  var conflictDiffLoading by mutableStateOf(false)
+    private set
+  private var conflictDiffJob: Job? = null
 
   var catalog by mutableStateOf(NotebookCatalog(emptyList(), 0))
     private set
@@ -265,8 +302,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var importProgress by mutableStateOf<Pair<Int, Int>?>(null)
     private set
   private var preparing: Job? = null
-  val transcriptionRoute get() = transcriptions?.route?.takeUnless { catalog.transcriptionUnavailable }
+  val transcriptionRoute: TranscriptionPreferences?
+    get() {
+      if (transcriptions == null) {
+        // Legge gli stati Compose sul main thread per mantenere reattivo `canTranscribe` mentre i thread IO leggono lo snapshot atomico.
+        device.transcribeLocalMode
+        device.transcribeOnPc
+      }
+      return activeTranscriptions.route?.takeUnless { catalog.transcriptionUnavailable }
+    }
   val canTranscribe get() = transcriptionRoute != null
+  var transcriptionQueueVersion by mutableLongStateOf(0L)
+    private set
   var transcriptionReview by mutableStateOf<TranscriptionReview?>(null)
     private set
   var savingIds by mutableStateOf<List<String>?>(null)
@@ -329,6 +376,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   @Volatile private var lastSyncUnreadable = 0
   private var indexSyncJob: Job? = null
   private var pdfIndexJob: Job? = null
+  @Volatile private var pdfIndexGeneration = 0L
   private val failedPdfKeys = java.util.Collections.synchronizedSet(HashSet<String>())
   var importFolder: String
     get() = saved["folder"] ?: NoteInfo.ROOT
@@ -454,6 +502,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR))
         NotebookShare.sweepOnce(context)
         LocalBackupManager.cleanAbandonedStaging(context)
+        QuadernoSelfCheck.sweepAbandoned(context)
+        AudioWaveform.sweepAbandoned(context.cacheDir)
       }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
@@ -985,7 +1035,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun openAriaResult(id: String) {
-    if (aria.state.value?.results?.any { it.id == id } != true || busy) return
+    val allowedInAria = aria.state.value?.let { st ->
+      st.results.any { it.id == id } ||
+        st.grammarNotes.any { it.noteId == id } ||
+        st.structuredSummary?.headings?.any { it.noteId == id } == true
+    } == true
+    if (!allowedInAria || busy) return
     aria.dismiss()
     if (session?.state?.value?.document?.info?.id == id) return
     // M4 · Dalla nota il risultato si apre al posto suo, e Indietro torna lì (non alla nota di prima).
@@ -1278,7 +1333,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun schedulePdfIndexing(pending: List<PendingPdfPage>) {
+    val expectedGen = pdfIndexGeneration
     viewModelScope.launch(Dispatchers.Main.immediate) {
+      if (expectedGen != pdfIndexGeneration) return@launch
       val actionable = pending.filter { it.cacheKey !in failedPdfKeys }
       if (actionable.isEmpty() || pdfIndexJob?.isActive == true) return@launch
       pdfIndexJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1971,7 +2028,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun clearSensitiveOverlaysAndCaches() {
     conflictPromptOpen = false
+    conflictDiffJob?.cancel()
+    conflictDiffJob = null
+    conflictDiff = null
+    conflictDiffLoading = false
     activeBackupTreeUri = null
+    backupCatalog = null
+    selectedBackupGenerationId = null
     referencePageMemory.clear()
     if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
       noteDetails = null
@@ -2654,24 +2717,70 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (copy.missingMedia.isNotEmpty()) message = context.getString(R.string.qn_copy_missing)
   }
 
-  // Q9c · Azioni di risoluzione conflitto esplicite (`ConflictResolutionSheet`).
+  // Q9c + Lotto F · Azioni di risoluzione conflitto esplicite (`ConflictResolutionSheet`) con confronto Sessione vs Disco.
   fun openConflictResolution() {
-    if (session?.state?.value?.save == SaveState.CONFLICT && session?.state?.value?.document?.draft == null) {
-      conflictPromptOpen = true
+    val active = session ?: return
+    val state = active.state.value
+    if (state.save != SaveState.CONFLICT || state.document.draft != null) return
+    val localDoc = state.document
+    if (localDoc.info.locked && relocked) return
+    conflictPromptOpen = true
+    conflictDiff = null
+    conflictDiffLoading = true
+    conflictDiffJob?.cancel()
+    val noteId = active.noteId
+    val bgBefore = backgroundGeneration
+    val unlockedNow = !relocked && noteId in unlockedNoteIds
+    val localStats = if (localDoc.info.locked && !unlockedNow) {
+      ConflictSideStats(
+        revision = localDoc.revision,
+        paginated = false,
+        pageCount = 0,
+        wordCount = 0,
+        strokeCount = 0,
+        recordingCount = 0,
+        updatedAt = localDoc.info.updatedAt,
+        locked = true,
+      )
+    } else {
+      localDoc.toConflictSideStats()
+    }
+    conflictDiffJob = viewModelScope.launch {
+      val summary = withContext(Dispatchers.IO) {
+        runCatching {
+          val disk = store.inspectConflictDisk(noteId, includeProtectedContent = unlockedNow) { true }
+          val protected = (disk?.locked == true && !unlockedNow) || (localDoc.info.locked && !unlockedNow)
+          ConflictDiffSummary(
+            session = localStats,
+            disk = disk,
+            diskMissing = disk == null,
+            contentProtected = protected,
+          )
+        }.getOrNull()
+      }
+      if (conflictPromptOpen && session === active) {
+        val stillSafe = backgroundGeneration == bgBefore && (!localDoc.info.locked || (!relocked && noteId in unlockedNoteIds))
+        conflictDiff = if (stillSafe) summary else null
+        conflictDiffLoading = false
+      }
     }
   }
 
   fun dismissConflictResolution() {
     conflictPromptOpen = false
+    conflictDiffJob?.cancel()
+    conflictDiffJob = null
+    conflictDiff = null
+    conflictDiffLoading = false
   }
 
   fun resolveConflictKeepBoth() {
-    conflictPromptOpen = false
+    dismissConflictResolution()
     keepLocalCopy()
   }
 
   fun resolveConflictKeepLocal(authenticator: NoteAuthenticator? = null) {
-    conflictPromptOpen = false
+    dismissConflictResolution()
     operation(R.string.qn_write_failed) {
       val active = session ?: return@operation
       val noteId = active.noteId
@@ -2697,7 +2806,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun resolveConflictUseDisk(authenticator: NoteAuthenticator? = null) {
-    conflictPromptOpen = false
+    dismissConflictResolution()
     operation(R.string.qn_write_failed) {
       val active = session ?: return@operation
       val id = active.noteId
@@ -2724,14 +2833,28 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  // Q9c · Backup locale cifrato via SAF: 1) scelta cartella SAF -> 2) foglio passphrase -> 3) esecuzione immediata.
+  // Q9c + Lotto F · Backup locale cifrato via SAF con permesso persistibile e selettore generazioni.
   fun requestBackupFolderPicker() {
     if (busy) {
       message = context.getString(R.string.qn_wait)
       return
     }
+    val persisted = device.backupTreeUri?.let { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+    if (persisted != null && hasPersistedTreeGrant(persisted)) {
+      backupCatalog = null
+      selectedBackupGenerationId = null
+      activeBackupTreeUri = persisted
+      return
+    }
+    if (persisted != null) device.clearBackupTree()
     pendingBackupFolderPicker = true
   }
+
+  private fun hasPersistedTreeGrant(uri: Uri): Boolean = runCatching {
+    context.contentResolver.persistedUriPermissions.any { perm ->
+      perm.uri == uri && perm.isReadPermission && perm.isWritePermission
+    }
+  }.getOrDefault(false)
 
   fun consumeBackupFolderPicker(): Boolean {
     if (!pendingBackupFolderPicker) return false
@@ -2740,11 +2863,99 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onBackupFolderPicked(treeUri: Uri?) {
+    if (treeUri == null) {
+      activeBackupTreeUri = null
+      backupCatalog = null
+      selectedBackupGenerationId = null
+      return
+    }
+    val previous = device.backupTreeUri?.let { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+    if (previous != null && previous != treeUri) {
+      runCatching {
+        context.contentResolver.releasePersistableUriPermission(
+          previous,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+      }
+    }
+    runCatching {
+      context.contentResolver.takePersistableUriPermission(
+        treeUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+      )
+    }
+    val label = runCatching { DocumentFile.fromTreeUri(context, treeUri)?.name }.getOrNull()
+      ?: treeUri.lastPathSegment
+    device.rememberBackupTree(treeUri.toString(), label)
+    backupCatalog = null
+    selectedBackupGenerationId = null
     activeBackupTreeUri = treeUri
+  }
+
+  fun changeBackupFolder() {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    dismissLocalBackupSheet()
+    pendingBackupFolderPicker = true
+  }
+
+  fun forgetBackupFolder() {
+    val persisted = device.backupTreeUri?.let { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+    if (persisted != null) {
+      runCatching {
+        context.contentResolver.releasePersistableUriPermission(
+          persisted,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+      }
+    }
+    device.clearBackupTree()
+    dismissLocalBackupSheet()
+  }
+
+  fun selectBackupGeneration(id: UUID) {
+    selectedBackupGenerationId = id
+  }
+
+  fun loadBackupGenerations(passphrase: CharArray) {
+    val treeUri = activeBackupTreeUri
+    if (treeUri == null) {
+      passphrase.fill('\u0000')
+      return
+    }
+    if (busy) {
+      passphrase.fill('\u0000')
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    if (passphrase.size < 6) {
+      passphrase.fill('\u0000')
+      message = context.getString(R.string.qlottob_backup_passphrase_short)
+      return
+    }
+    operation(R.string.qlottob_backup_failed) {
+      try {
+        val loaded = withContext(Dispatchers.IO) {
+          LocalBackupManager.listGenerationsTree(context, treeUri, passphrase)
+        }
+        if (activeBackupTreeUri == treeUri) {
+          backupCatalog = loaded
+          selectedBackupGenerationId = selectedBackupGenerationId
+            ?.takeIf { id -> loaded.versions.any { it.id == id } }
+            ?: loaded.versions.firstOrNull()?.id
+        }
+      } finally {
+        passphrase.fill('\u0000')
+      }
+    }
   }
 
   fun dismissLocalBackupSheet() {
     activeBackupTreeUri = null
+    backupCatalog = null
+    selectedBackupGenerationId = null
   }
 
   fun executeLocalBackup(
@@ -2753,7 +2964,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     authenticator: NoteAuthenticator,
   ) {
     val treeUri = activeBackupTreeUri
+    val chosenGenerationId = selectedBackupGenerationId
     activeBackupTreeUri = null
+    backupCatalog = null
+    selectedBackupGenerationId = null
     if (treeUri == null) {
       passphrase.fill('\u0000')
       return
@@ -2790,7 +3004,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
           LocalBackupAction.VERIFY -> {
             val result = withContext(Dispatchers.IO) {
-              LocalBackupManager.verifyTree(context, treeUri, passphrase)
+              LocalBackupManager.verifyTree(context, treeUri, passphrase, generationId = chosenGenerationId)
             }
             device.recordBackupVerified(formatter.format(java.util.Date(result.latest.createdAt)))
             message = context.getString(
@@ -2802,7 +3016,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
           LocalBackupAction.RESTORE -> {
             val restored = try {
-              LocalBackupManager.restoreFromTree(context, treeUri, store, passphrase) { _ ->
+              LocalBackupManager.restoreFromTree(
+                context,
+                treeUri,
+                store,
+                passphrase,
+                generationId = chosenGenerationId,
+              ) { _ ->
                 var succeeded = false
                 authenticating = true
                 try {
@@ -2848,6 +3068,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun leaveEditor(active: NotebookSession) {
+    dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
     flushSearchIndexNowAsync()
@@ -3196,6 +3417,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           throw ChangedTranscriptionReview()
         }
         transcriptionReview = submitOrders(review, action)
+        transcriptionQueueVersion++
       } catch (failure: Exception) {
         transcriptionReview = null
         throw failure
@@ -3932,6 +4154,147 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val prepared = share.preparePdf(note, title)
     publishShare(prepared)
   }
+
+  /** Lotto F (Q7) · Condivide una parte audio pulita (`WAV`/`M4A`, rispettando eventuali ritagli) via `FileProvider`. */
+  fun shareRecordingAudio(recordingId: String, partId: String) = operation(R.string.qn6_share_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    requireShareableOnDisk(note.info.id)
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+    val prepared = share.prepareAudio(note, recordingId, partId, title)
+    if (session !== active || activeLocked || relocked) {
+      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      throw LockedNoteActionBlocked()
+    }
+    publishShare(prepared)
+  }
+
+  /** Lotto F (Q7) · Esporta/condivide la trascrizione in `.txt` o `.md` via `FileProvider` (bloccata su D54). */
+  fun shareRecordingTranscript(
+    recordingId: String,
+    versionId: String?,
+    format: TranscriptExportFormat,
+  ) = operation(R.string.qn6_share_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = context.getString(R.string.qn_record_block)
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    requireShareableOnDisk(note.info.id)
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
+    val prepared = share.prepareTranscript(note, recordingId, versionId, format, title)
+    if (session !== active || activeLocked || relocked) {
+      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      throw LockedNoteActionBlocked()
+    }
+    publishShare(prepared)
+  }
+
+  /** Lotto F (Q7) · Calcola in background le barre di forma d'onda per il ritaglio non distruttivo (D54 fail-closed). */
+  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> {
+    val active = session ?: return emptyList()
+    val note = active.state.value.document
+    val bgBefore = backgroundGeneration
+    if (relocked || (note.info.locked && note.info.id !in unlockedNoteIds) ||
+      part.needsReview || part.asset.sha256 in note.missingMedia
+    ) return emptyList()
+    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part)
+    if (session !== active || relocked || backgroundGeneration != bgBefore ||
+      (note.info.locked && note.info.id !in unlockedNoteIds)
+    ) return emptyList()
+    return peaks
+  }
+
+  /** Lotto F (Q7) · Stato in sola lettura delle registrazioni della nota nella coda trascrizione locale. */
+  suspend fun recordingQueueStatuses(note: NotebookDocument): Map<String, LocalQueueBadge> {
+    if (note.info.locked || note.info.trashedAt != null) return emptyMap()
+    return withContext(Dispatchers.IO) {
+      val waitingIds = note.recordings.filter { rec ->
+        rec.parts.any { it.asset.sha256 in note.missingMedia }
+      }.mapTo(hashSetOf()) { it.id }
+      activeTranscriptions.pendingStatesForNote(note.info.id, waitingIds).mapValues { (_, st) ->
+        when (st) {
+          RecordingQueueState.QUEUED -> LocalQueueBadge.QUEUED
+          RecordingQueueState.CHARGING -> LocalQueueBadge.CHARGING
+          RecordingQueueState.WAITING_MEDIA -> LocalQueueBadge.WAITING_MEDIA
+          RecordingQueueState.FAILED -> LocalQueueBadge.FAILED
+        }
+      }
+    }
+  }
+
+  /** Lotto F (Pilastro 5) · Conteggio lapidi (`purged.jsonl`) in sola lettura per Diagnostica. */
+  suspend fun readPurgedCount(): Int = withContext(Dispatchers.IO) {
+    runCatching { store.purged().size }.getOrDefault(0)
+  }
+
+  /** Lotto F (Pilastro 5) · Compatta atomicamente le lapidi di eliminazione, restituendo `(prima, dopo)`. */
+  suspend fun compactPurgedTombstones(): Pair<Int, Int> = withContext(Dispatchers.IO) {
+    val before = store.purged().size
+    val after = store.compactPurged()
+    before to after
+  }
+
+  /** Lotto F (Pilastro 5) · Ricostruisce da zero l'indice ricerca locale (escludendo sempre D54 e cestino). */
+  suspend fun rebuildSearchIndex(): SearchIndexRebuildResult {
+    val (unsupportedIds, targetVersion) = withContext(Dispatchers.Main.immediate) {
+      // MEDIUM-1 · Invalida le `schedulePdfIndexing` in coda su Main prima di fermare sync e PDF job in ordine stretto.
+      pdfIndexGeneration++
+      val prevSync = indexSyncJob
+      indexSyncJob = null
+      prevSync?.cancelAndJoin()
+      val prevPdf = pdfIndexJob
+      pdfIndexJob = null
+      prevPdf?.cancelAndJoin()
+      failedPdfKeys.clear()
+      catalog.unsupported to catalogVersion
+    }
+    val started = System.nanoTime()
+    return withContext(searchIndexDispatcher) {
+      val prevFlush = searchFlushJob
+      searchFlushJob = null
+      prevFlush?.cancelAndJoin()
+      // H2 · Segna l'indice non sincronizzato PRIMA di clear() così un'eventuale cancellazione a metà forza il re-sync.
+      syncedCatalogVersion = -1L
+      searchIndex.clear()
+      val folders = context.notebookFolders()
+      val allowedInfo: (NoteInfo) -> Boolean = { info ->
+        DocumentKind.isSupported(info.kind) && info.id !in unsupportedIds &&
+          info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+      }
+      val task = currentCoroutineContext()
+      val report = searchIndex.sync(store, allowedInfo) { task.ensureActive() }
+      searchIndex.flush()
+      lastSyncUnreadable = report.unreadable
+      syncedCatalogVersion = targetVersion
+      if (report.pendingPdfPages.isNotEmpty()) schedulePdfIndexing(report.pendingPdfPages)
+      withContext(Dispatchers.Main.immediate) { searchRevision++ }
+      val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+      SearchIndexRebuildResult(
+        indexed = report.indexedCount,
+        unreadable = report.unreadable,
+        elapsedMs = elapsedMs,
+      )
+    }
+  }
+
+  /** Lotto F (Pilastro 5) · Esegue l'auto-verifica N7 + Q11 in sandbox isolata (`cacheDir`). */
+  suspend fun runSelfCheck(): SelfCheckReport = QuadernoSelfCheck.run(context)
 }
 
 /** Un'eliminazione appena fatta e il modo di disfarla, finché la notifica è in scena. */

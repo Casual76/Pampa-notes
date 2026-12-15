@@ -6,7 +6,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-private class Pcm(val channels: Int, val rate: Int, val bits: Int) {
+internal class Pcm(val channels: Int, val rate: Int, val bits: Int) {
   val frameSize = channels * bits / 8
 
   init {
@@ -20,9 +20,19 @@ private class Pcm(val channels: Int, val rate: Int, val bits: Int) {
     .put("data".toByteArray()).putInt(bytes.toInt()).array()
 }
 
-internal fun projectWave(input: RandomAccessFile, target: File, durationMs: Long) {
+internal fun projectWave(
+  input: RandomAccessFile,
+  target: File,
+  durationMs: Long,
+  trimStartMs: Long = 0L,
+  trimEndMs: Long? = null,
+) {
   val wave = inspectWave(input, durationMs)
-  target.outputStream().use { wave.write(input, it) }
+  val isTrimmed = trimStartMs > 0L || (trimEndMs != null && trimEndMs < durationMs)
+  target.outputStream().use { out ->
+    if (isTrimmed) wave.writeSlice(input, out, trimStartMs, trimEndMs ?: durationMs)
+    else wave.write(input, out)
+  }
 }
 
 internal fun inspectWave(
@@ -74,13 +84,14 @@ internal fun inspectWave(
   val floorMs = frames * 1000 / format.rate
   val ceilMs = (frames * 1000 + format.rate - 1) / format.rate
   require(durationMs == 0L || durationMs in floorMs..ceilMs)
-  PcmWave(format.header(bytes), start, bytes, floorMs.coerceAtLeast(1), ceilMs)
+  PcmWave(format, format.header(bytes), start, bytes, floorMs.coerceAtLeast(1), ceilMs)
 }
 
 internal class PcmWave(
+  internal val format: Pcm,
   private val header: ByteArray,
   private val start: Long,
-  private val bytes: Long,
+  internal val bytes: Long,
   val durationMs: Long,
   val maxDurationMs: Long,
 ) {
@@ -105,5 +116,37 @@ internal class PcmWave(
       remaining -= count
     }
     if (bytes % 2 != 0L) output.write(0)
+  }
+
+  /** Lotto F (T24) · Scrive solo i campioni PCM compresi tra [startMs] e [endMs], emettendo un header RIFF/WAVE pulito. */
+  fun writeSlice(
+    input: RandomAccessFile,
+    output: OutputStream,
+    startMs: Long,
+    endMs: Long,
+    checkCancelled: () -> Unit = {},
+  ) {
+    val totalFrames = bytes / format.frameSize
+    require(totalFrames > 0L)
+    var startFrame = (startMs.coerceAtLeast(0L) * format.rate / 1000L).coerceIn(0L, totalFrames - 1L)
+    var endFrame = ((endMs.coerceAtLeast(startMs) * format.rate + 999L) / 1000L).coerceIn(startFrame + 1L, totalFrames)
+    if (endFrame <= startFrame) {
+      startFrame = (totalFrames - 1L).coerceAtLeast(0L)
+      endFrame = totalFrames
+    }
+    val sliceBytes = (endFrame - startFrame) * format.frameSize
+    require(sliceBytes > 0L && sliceBytes <= bytes)
+    input.seek(start + startFrame * format.frameSize)
+    output.write(format.header(sliceBytes))
+    val buffer = ByteArray(65536)
+    var remaining = sliceBytes
+    while (remaining > 0L) {
+      checkCancelled()
+      val count = minOf(remaining, buffer.size.toLong()).toInt()
+      input.readFully(buffer, 0, count)
+      output.write(buffer, 0, count)
+      remaining -= count
+    }
+    if (sliceBytes % 2 != 0L) output.write(0)
   }
 }

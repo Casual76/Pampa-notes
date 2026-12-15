@@ -92,7 +92,13 @@ class NotebookStore internal constructor(
 ) {
   constructor(directory: File) : this(directory, {})
   constructor(directory: File, transcriptions: NotebookTranscriptions) :
-    this(transcriptions.library(directory), {}, transcriptions)
+    this(directory, transcriptions, scoped = true)
+  /**
+   * Lotto F (Q7) · Con `scoped = false` apre la libreria direttamente in [directory] (senza sottocartella
+   * `profile-<scope>`), preservando le note già presenti su disco mentre abilita il registro trascrizioni locale.
+   */
+  constructor(directory: File, transcriptions: NotebookTranscriptions, scoped: Boolean) :
+    this(if (scoped) transcriptions.library(directory) else directory, {}, transcriptions)
 
   private var lastBlocks: Map<String, NotebookArchive.Block> = emptyMap()
   /** N5 · Callback facoltativi invocati FUORI da `monitor` dopo il commit su disco. */
@@ -1423,7 +1429,7 @@ class NotebookStore internal constructor(
         images += page.images.size
         if (page.pdf != null) hasPdf = true
       }
-      val totalVoiceMs = note.recordings.sumOf { rec -> rec.parts.sumOf { it.durationMs } }
+      val totalVoiceMs = note.recordings.sumOf { rec -> rec.parts.sumOf { it.effectiveDurationMs } }
       NoteDetailsSummary(
         info = note.info,
         fileBytes = bytes,
@@ -1575,6 +1581,43 @@ class NotebookStore internal constructor(
       }
     }.map { it.id }
     return batchUpdateTags(activeIds, remove = listOf(norm), allowed = allowed)
+  }
+
+  /**
+   * Lotto F · Ispeziona in sola lettura le statistiche su disco di una nota in conflitto (D54 fail-closed).
+   * Pinna `ZipFile` sotto `monitor` e decodifica fuori da `monitor`; se `!allowed(info)` oppure bloccata senza sblocco,
+   * NON legge il corpo del documento e azzera i conteggi sensibili.
+   */
+  fun inspectConflictDisk(
+    id: String,
+    includeProtectedContent: Boolean = false,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): ConflictSideStats? {
+    if (!NotebookDocument.validId(id)) return null
+    val pinned = synchronized(monitor) {
+      resumeImport()
+      val file = source(id)
+      if (!file.isFile) return null
+      ZipFile(file)
+    }
+    return pinned.use { archive ->
+      val entry = NotebookArchive.privateIndexEntry(archive)
+      if (!entry.supported) return@use null
+      if (!allowed(entry.info) || (entry.info.locked && !includeProtectedContent)) {
+        return@use ConflictSideStats(
+          revision = entry.revision,
+          paginated = false,
+          pageCount = 0,
+          wordCount = 0,
+          strokeCount = 0,
+          recordingCount = 0,
+          updatedAt = entry.info.updatedAt,
+          locked = entry.info.locked,
+        )
+      }
+      val note = NotebookArchive.read(archive, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+      note.toConflictSideStats()
+    }
   }
 
   private fun normalizeTagCandidate(raw: String): String? {

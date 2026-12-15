@@ -14,11 +14,15 @@ internal object CurrentAudio {
         require(input.length() == part.asset.bytes && part.durationMs >= 0)
         require(part.asset.mime.startsWith("audio/"))
         if (input.fourCC() == "RIFF") {
-          projectWave(input, target, part.durationMs)
+          projectWave(input, target, part.durationMs, part.effectiveStartMs, part.trimEndMs)
           "audio/wav"
         } else {
           val timeline = inspectM4a(input)
-          projectAac(input, target, timeline, part.durationMs)
+          if (part.isTrimmed) {
+            projectAacTrimmed(input, target, timeline, part.durationMs, part.effectiveStartMs, part.effectiveEndMs)
+          } else {
+            projectAac(input, target, timeline, part.durationMs)
+          }
           "audio/mp4"
         }
       }

@@ -33,6 +33,8 @@ internal data class Playback(
   val speed: Float = 1f,
   val speedUnavailable: Boolean = false,
   val speedUnconfirmed: Boolean = false,
+  val trimStartMs: Long = 0L,
+  val trimEndMs: Long = durationMs,
 )
 
 internal class NotebookPlayer internal constructor(
@@ -139,8 +141,10 @@ internal class NotebookPlayer internal constructor(
     command {
       val source = selected ?: return@command
       val current = active
-      if (current == null) open(source, if (state.value.failed) state.value.positionMs else 0, true)
-      else current.setPlaying(!current.playWhenReady)
+      if (current == null) {
+        val start = if (state.value.failed) state.value.positionMs else source.part.effectiveStartMs
+        open(source, start, true)
+      } else current.setPlaying(!current.playWhenReady)
     }
   }
 
@@ -176,7 +180,20 @@ internal class NotebookPlayer internal constructor(
     active?.release()
     selected = source
     val part = source.part
-    status.value = Playback(part.id, positionMs.coerceAtLeast(0), part.durationMs, loading = true, speed = preferredSpeed)
+    val minPos = part.effectiveStartMs
+    val maxPos = part.trimEndMs ?: part.durationMs
+    val clamped = if (part.isTrimmed) {
+      positionMs.coerceIn(minPos, part.trimEndMs ?: Long.MAX_VALUE)
+    } else positionMs.coerceAtLeast(0L)
+    status.value = Playback(
+      partId = part.id,
+      positionMs = clamped,
+      durationMs = part.durationMs,
+      loading = true,
+      speed = preferredSpeed,
+      trimStartMs = minPos,
+      trimEndMs = maxPos.coerceAtLeast(minPos),
+    )
     val session = Session(source, play)
     active = session
     session.load()
@@ -296,13 +313,29 @@ internal class NotebookPlayer internal constructor(
       if (!ready || seeking != null || state.value.playing == play) return@guarded
       if (play) {
         if (!canPlay) return@guarded
+        val (startBound, endBound) = bounds()
+        if (source.part.isTrimmed && endBound > startBound && state.value.positionMs >= endBound) {
+          request(startBound, play = true)
+          return@guarded
+        }
         track.start()
         status.value = state.value.copy(playing = true)
         updateSpeed()
         progress = scope.launch {
           while (true) {
-            delay(150)
-            guarded { status.value = at(track.positionMs) }
+            val pos = track.positionMs
+            val (_, maxPos) = bounds()
+            val delayMs = if (source.part.isTrimmed && maxPos - pos in 0L..1_000L) 60L else 150L
+            delay(delayMs)
+            guarded {
+              val latest = track.positionMs
+              val (_, endBound) = bounds()
+              if (source.part.isTrimmed && endBound > 0L && latest >= endBound) {
+                completed()
+              } else {
+                status.value = at(latest)
+              }
+            }
           }
         }
       } else {
@@ -316,9 +349,10 @@ internal class NotebookPlayer internal constructor(
       if (!state.value.playing || !canPlay) return@guarded
       val next = if (source.index < source.parts.lastIndex) source.copy(index = source.index + 1) else null
       if (next != null && next.available) {
-        open(next, 0, true)
+        open(next, next.part.effectiveStartMs, true)
       } else {
-        val end = state.value.durationMs.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)
+        val (_, maxPos) = bounds()
+        val end = maxPos.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)
         release()
         status.value = state.value.copy(positionMs = end, playing = false)
       }
@@ -330,12 +364,36 @@ internal class NotebookPlayer internal constructor(
       status.value = state.value.copy(playing = false, loading = false, failed = true)
     }
 
+    private fun bounds(): Pair<Long, Long> {
+      val duration = measuredDuration.takeIf { it > 0 } ?: source.part.durationMs
+      if (duration <= 0L) {
+        val minPos = source.part.effectiveStartMs
+        val maxPos = source.part.trimEndMs ?: Int.MAX_VALUE.toLong()
+        return minPos to maxPos.coerceAtLeast(minPos)
+      }
+      val minPos = source.part.effectiveStartMs.coerceIn(0L, duration)
+      val maxPos = (source.part.trimEndMs ?: duration).coerceIn(minPos, duration)
+      return minPos to maxPos
+    }
+
     private fun at(positionMs: Long): Playback {
-      if (!ready) return state.value.copy(positionMs = positionMs.coerceAtLeast(0))
+      if (!ready) {
+        val minPos = source.part.effectiveStartMs
+        val maxPos = (source.part.trimEndMs ?: source.part.durationMs).coerceAtLeast(minPos)
+        val clamped = if (source.part.isTrimmed) {
+          positionMs.coerceIn(minPos, source.part.trimEndMs ?: Long.MAX_VALUE)
+        } else positionMs.coerceAtLeast(0L)
+        return state.value.copy(positionMs = clamped, trimStartMs = minPos, trimEndMs = maxPos)
+      }
       if (measuredDuration <= 0) measuredDuration = track.durationMs
       val duration = measuredDuration.takeIf { it > 0 } ?: source.part.durationMs
-      val limit = duration.takeIf { it > 0 } ?: Int.MAX_VALUE.toLong()
-      return state.value.copy(positionMs = positionMs.coerceIn(0, limit), durationMs = duration)
+      val (minPos, maxPos) = bounds()
+      return state.value.copy(
+        positionMs = positionMs.coerceIn(minPos, maxPos),
+        durationMs = duration,
+        trimStartMs = minPos,
+        trimEndMs = if (duration > 0L) maxPos else duration,
+      )
     }
 
     private inline fun guarded(action: () -> Unit) {

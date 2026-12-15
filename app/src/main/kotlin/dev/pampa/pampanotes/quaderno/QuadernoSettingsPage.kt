@@ -19,6 +19,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
 import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -27,7 +28,10 @@ import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoDiagnosticsSheet
+import dev.pampa.pampanotes.quaderno.diagnostics.SearchIndexRebuildResult
+import dev.pampa.pampanotes.quaderno.diagnostics.SelfCheckReport
 import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -35,7 +39,7 @@ import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
 import dev.pampa.pampanotes.quaderno.tools.iconAndLabel
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 
-private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll, WheelQuick }
+private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll, WheelQuick, LocalTranscribe }
 
 /** R38 · E-121 · Sezioni del guscio adattivo [FluidSettingsPanes] (due pannelli da 840 dp in su, una colonna sotto). */
 internal enum class QuadernoSettingsSection {
@@ -80,6 +84,14 @@ internal fun QuadernoSettingsPage(
   onOpenBackupFolder: (() -> Unit)? = null,
   wheelQuickAction: WheelQuickAction = WheelQuickAction.RULER,
   onWheelQuickAction: ((WheelQuickAction) -> Unit)? = null,
+  transcribeLocalMode: LocalMode = LocalMode.OFF,
+  onTranscribeLocalMode: ((LocalMode) -> Unit)? = null,
+  transcribeOnPc: Boolean = true,
+  onTranscribeOnPc: ((Boolean) -> Unit)? = null,
+  readPurgedCount: (suspend () -> Int)? = null,
+  onCompactPurged: (suspend () -> Pair<Int, Int>)? = null,
+  onRebuildSearchIndex: (suspend () -> SearchIndexRebuildResult)? = null,
+  onRunSelfCheck: (suspend () -> SelfCheckReport)? = null,
 ) {
   val context = LocalContext.current
   val toolPrefs = remember(context) { ToolPreferences(context) }
@@ -292,6 +304,33 @@ internal fun QuadernoSettingsPage(
             item("playback") {
               FluidListGroup {
                 FluidListRow(title = leadTitle, subtitle = leadSubtitle, onClick = { picker = SettingsPicker.Lead })
+                if (onTranscribeLocalMode != null) {
+                  FluidListDivider()
+                  FluidListRow(
+                    title = stringResource(R.string.qlottof_q7_local_title),
+                    subtitle = stringResource(localModeLabelRes(transcribeLocalMode)),
+                    onClick = { picker = SettingsPicker.LocalTranscribe },
+                    modifier = Modifier.testTag("qsettings:transcribe-local"),
+                  )
+                }
+                if (onTranscribeOnPc != null) {
+                  FluidListDivider()
+                  FluidToggleRow(
+                    title = stringResource(R.string.qlottof_q7_pc_title),
+                    subtitle = stringResource(R.string.qlottof_q7_pc_subtitle),
+                    checked = transcribeOnPc,
+                    onCheckedChange = onTranscribeOnPc,
+                    modifier = Modifier.testTag("qsettings:transcribe-pc"),
+                  )
+                }
+              }
+            }
+            if (onTranscribeLocalMode != null) {
+              item("playback-offline-note") {
+                FluidInlineMessage(
+                  message = stringResource(R.string.qlottof_q7_offline_notice),
+                  tone = FluidTone.Info,
+                )
               }
             }
           }
@@ -539,9 +578,46 @@ internal fun QuadernoSettingsPage(
     }
   }
 
+  if (onTranscribeLocalMode != null) {
+    FluidGlassSheet(
+      visible = picker == SettingsPicker.LocalTranscribe,
+      onDismissRequest = { picker = null },
+      paneTitle = stringResource(R.string.qlottof_q7_local_title),
+    ) {
+      FluidSheetScaffold(
+        title = stringResource(R.string.qlottof_q7_local_title),
+        message = stringResource(R.string.qlottof_q7_offline_notice),
+      ) {
+        FluidListGroup {
+          LocalMode.entries.forEachIndexed { index, mode ->
+            if (index > 0) FluidListDivider()
+            val chosen = transcribeLocalMode == mode
+            FluidListRow(
+              title = stringResource(localModeLabelRes(mode)),
+              subtitle = "",
+              selected = chosen,
+              disclosure = false,
+              badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+              onClick = {
+                if (picker == SettingsPicker.LocalTranscribe) {
+                  onTranscribeLocalMode(mode)
+                  picker = null
+                }
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+
   QuadernoDiagnosticsSheet(
     visible = showDiagnostics,
     onDismiss = { showDiagnostics = false },
+    readPurgedCount = readPurgedCount,
+    onCompactPurged = onCompactPurged,
+    onRebuildSearchIndex = onRebuildSearchIndex,
+    onRunSelfCheck = onRunSelfCheck,
   )
 
   if (confirmClear) {
@@ -580,4 +656,10 @@ private fun themeLabelRes(theme: ThemeChoice): Int = when (theme) {
 private fun pageScrollLabelRes(mode: PageScrollMode): Int = when (mode) {
   PageScrollMode.CONTINUOUS -> R.string.qn6b_scroll_continuous
   PageScrollMode.HORIZONTAL -> R.string.qn6b_scroll_horizontal
+}
+
+private fun localModeLabelRes(mode: LocalMode): Int = when (mode) {
+  LocalMode.OFF -> R.string.qlottof_q7_local_off
+  LocalMode.CHARGING -> R.string.qlottof_q7_local_charging
+  LocalMode.ALWAYS -> R.string.qlottof_q7_local_always
 }

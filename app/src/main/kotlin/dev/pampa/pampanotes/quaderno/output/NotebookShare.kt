@@ -6,7 +6,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.core.content.FileProvider
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptFormatter
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -32,6 +36,7 @@ internal class NotebookShare(
   private val media: NotebookMedia,
   private val printer: NotebookPrint = NotebookPrint(context, media),
   private val pdfWriter: (suspend (NotebookDocument, File) -> Unit)? = null,
+  private val store: NotebookStore? = null,
 ) {
   private val app = context.applicationContext ?: context
 
@@ -105,6 +110,85 @@ internal class NotebookShare(
         bitmap.recycle()
       }
     }
+
+  /**
+   * Lotto F (Q7 / T24) · Prepara un file audio pulito (`WAV` o `M4A`, rispettando eventuali ritagli non distruttivi)
+   * dentro `cacheDir/quaderno-share/` per `ACTION_SEND`. D54 fail-closed: rifiuta sempre note bloccate o nel cestino.
+   */
+  suspend fun prepareAudio(
+    note: NotebookDocument,
+    recordingId: String,
+    partId: String,
+    title: String,
+  ): PreparedShare = withContext(Dispatchers.IO) {
+    require(!note.info.locked && note.info.trashedAt == null && note.draft == null)
+    val assetStore = requireNotNull(store) { "NotebookStore richiesto per esportare audio" }
+    val recording = note.recordings.firstOrNull { it.id == recordingId }
+      ?: throw IOException("Registrazione non trovata")
+    val part = recording.parts.firstOrNull { it.id == partId }
+      ?: throw IOException("Parte audio non trovata")
+    require(!part.needsReview && part.asset.sha256 !in note.missingMedia) { "Audio non disponibile" }
+    val dir = shareDir(app).apply { mkdirs() }
+    pruneOldFiles(dir)
+    val tempSource = File(dir, "src-${shortId()}.tmp")
+    val tempTarget = File(dir, "out-${shortId()}.tmp")
+    var finalFile: File? = null
+    try {
+      tempSource.outputStream().buffered().use { out ->
+        assetStore.copyAsset(note.info.id, part.asset, out)
+      }
+      val mime = CurrentAudio.project(part, tempSource, tempTarget)
+      val ext = when (mime) {
+        "audio/wav" -> "wav"
+        "audio/mp4" -> "m4a"
+        else -> "bin"
+      }
+      val resolved = File(dir, "${safeStem(title)}-${shortId()}.$ext")
+      if (!tempTarget.renameTo(resolved)) {
+        tempTarget.copyTo(resolved, overwrite = true)
+        tempTarget.delete()
+      }
+      finalFile = resolved
+      PreparedShare(resolved, mime, title)
+    } catch (error: Throwable) {
+      finalFile?.delete()
+      tempTarget.delete()
+      throw error
+    } finally {
+      tempSource.delete()
+    }
+  }
+
+  /**
+   * Lotto F (Q7) · Prepara la trascrizione corrente come `.txt` o `.md` in UTF-8 dentro `cacheDir/quaderno-share/`.
+   * D54 fail-closed: rifiuta sempre note bloccate o nel cestino.
+   */
+  suspend fun prepareTranscript(
+    note: NotebookDocument,
+    recordingId: String,
+    versionId: String?,
+    format: TranscriptExportFormat,
+    title: String,
+  ): PreparedShare = withContext(Dispatchers.IO) {
+    require(!note.info.locked && note.info.trashedAt == null)
+    val recording = note.recordings.firstOrNull { it.id == recordingId }
+      ?: throw IOException("Registrazione non trovata")
+    val targetVersionId = versionId ?: recording.currentVersion
+    val version = recording.versions.firstOrNull { it.id == targetVersionId }
+      ?: throw IOException("Trascrizione non trovata")
+    require(version.text.isNotBlank()) { "Trascrizione vuota" }
+    val dir = shareDir(app).apply { mkdirs() }
+    pruneOldFiles(dir)
+    val file = File(dir, "${safeStem(title)}-${shortId()}.${format.ext}")
+    try {
+      val content = TranscriptFormatter.format(recording, version, format, fallbackTitle = title)
+      file.writeText(content, Charsets.UTF_8)
+      PreparedShare(file, format.mime, title)
+    } catch (error: Throwable) {
+      file.delete()
+      throw error
+    }
+  }
 
   companion object {
     private const val DIRECTORY = "quaderno-share"

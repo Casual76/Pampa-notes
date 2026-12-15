@@ -1,13 +1,17 @@
 package dev.pampa.pampanotes.quaderno.aria
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import dev.pampa.pampanotes.core.quaderno.aria.*
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.quaderno.output.AriaGraphic
 import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.*
@@ -34,17 +38,29 @@ internal class NotebookAria(
   private val scope: CoroutineScope,
   private val store: NotebookStore,
   private val searchIndex: NotebookSearchIndex? = null,
+  private val graphic: AriaGraphic? = null,
   private val access: suspend () -> (NoteInfo) -> Boolean,
 ) {
   constructor(
     scope: CoroutineScope,
     store: NotebookStore,
     access: suspend () -> (NoteInfo) -> Boolean,
-  ) : this(scope, store, null, access)
+  ) : this(scope, store, null, null, access)
+
+  constructor(
+    scope: CoroutineScope,
+    store: NotebookStore,
+    searchIndex: NotebookSearchIndex?,
+    access: suspend () -> (NoteInfo) -> Boolean,
+  ) : this(scope, store, searchIndex, null, access)
 
   private val ui = MutableStateFlow<AriaReview?>(null)
   val state = ui.asStateFlow()
   internal val conversation = AriaConversationState()
+  private val thumbnailCache = object : LinkedHashMap<LightRegion, Bitmap>(MAX_THUMBNAIL_CACHE + 1, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LightRegion, Bitmap>?): Boolean =
+      size > MAX_THUMBNAIL_CACHE
+  }
   private var operation: Job? = null
   private var sequence = 0L
   private var ids = emptyList<String>()
@@ -74,11 +90,57 @@ internal class NotebookAria(
     versions = null
     session = null
     excluded.clear()
+    synchronized(thumbnailCache) { thumbnailCache.clear() }
     lastChatContext = null
     lastTypedContext = null
     lastConfirmedRevisions = emptyMap()
     conversation.reset()
     ui.value = null
+  }
+
+  /**
+   * Lotto F (Q10) · Rende e ridimensiona in cache LRU la miniatura di una regione visiva selezionata da `AriaGraphic`.
+   * D54 fail-closed: riverifica autorizzazione e stato blocco prima e dopo il render; svuotato sempre in [dismiss].
+   */
+  suspend fun loadRegionThumbnail(region: LightRegion): Bitmap? {
+    val renderer = graphic ?: return null
+    val activeUi = ui.value ?: return null
+    if (region.note.id !in ids || activeUi.action != AriaAction.CHAT) return null
+    val ticket = sequence
+    val allowed = access()
+    // M5 · Riverifica D54/cestino/autorizzazione anche in caso di cache hit (evict se revocata).
+    val cached = synchronized(thumbnailCache) { thumbnailCache[region] }
+    if (cached != null) {
+      val stillAuthorized = withContext(Dispatchers.IO) {
+        val info = runCatching { store.inspect(region.note.id).info }.getOrNull()
+        info != null && !info.locked && info.trashedAt == null && allowed(info)
+      }
+      if (stillAuthorized && sequence == ticket && ui.value != null && region.note.id in ids) return cached
+      synchronized(thumbnailCache) { thumbnailCache.remove(region) }
+      return null
+    }
+    val decoded = withContext(Dispatchers.IO) {
+      val info = runCatching { store.inspect(region.note.id).info }.getOrNull() ?: return@withContext null
+      if (info.locked || info.trashedAt != null || !allowed(info)) return@withContext null
+      val png = runCatching {
+        renderer.prepare(region) { target ->
+          val currentInfo = runCatching { store.inspect(target.note.id).info }.getOrNull() ?: return@prepare false
+          !currentInfo.locked && currentInfo.trashedAt == null && allowed(currentInfo)
+        }
+      }.getOrNull() ?: return@withContext null
+      decodeBoundedBitmap(png, THUMBNAIL_MAX_PX)
+    } ?: return null
+    val latestAllowed = access()
+    val stillSafe = withContext(Dispatchers.IO) {
+      val info = runCatching { store.inspect(region.note.id).info }.getOrNull()
+      info != null && !info.locked && info.trashedAt == null && latestAllowed(info)
+    }
+    if (!stillSafe || sequence != ticket || ui.value == null || region.note.id !in ids) {
+      decoded.recycle()
+      return null
+    }
+    synchronized(thumbnailCache) { thumbnailCache.put(region, decoded) }
+    return decoded
   }
 
   fun toggleImage(index: Int) {
@@ -358,11 +420,28 @@ internal class NotebookAria(
           else -> NoteSelection(reference)
         }
       }
-      val candidates = if (action == AriaAction.CHAT && target.size == 1) {
-        val ref = NoteRevision(target.single(), expected.getValue(target.single()))
-        runCatching {
-          store.transcriptCandidates(ref, area?.pageId, area?.selection, area?.objects.orEmpty(), allowed)
-        }.getOrDefault(emptyList())
+      val transcriptTitles = LinkedHashMap<String, String>()
+      val candidates = if (action == AriaAction.CHAT) {
+        buildList {
+          for (noteId in target.take(MAX_MULTI_TRANSCRIPT_NOTES)) {
+            currentCoroutineContext().ensureActive()
+            val ref = NoteRevision(noteId, expected.getValue(noteId))
+            val isSingleFocused = target.size == 1
+            val found = runCatching {
+              store.transcriptCandidates(
+                ref,
+                if (isSingleFocused) area?.pageId else null,
+                if (isSingleFocused) area?.selection else null,
+                if (isSingleFocused) area?.objects.orEmpty() else emptySet(),
+                allowed,
+              )
+            }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) {
+              transcriptTitles[noteId] = byId.getValue(noteId).title
+              addAll(found)
+            }
+          }
+        }
       } else emptyList()
 
       val review = if (action == AriaAction.CHAT && area?.selection == null) {
@@ -379,6 +458,7 @@ internal class NotebookAria(
           omittedImages = context.omittedImages,
           unavailableImages = context.unavailableImages,
           transcriptCandidates = candidates,
+          transcriptNoteTitles = transcriptTitles,
         ).withText(context.typed)
       } else {
         val excerpts = mutableListOf<TypedExcerpt>()
@@ -404,9 +484,18 @@ internal class NotebookAria(
           }
           targetPage?.let { LocalGrammarChecker.analyze(rev, it, area?.selection) }
         } else null
+        val multiGrammar = if (action == AriaAction.GRAMMAR && target.size > 1) {
+          analyzeMultiNoteGrammar(target, expected, byId, allowed)
+        } else emptyList()
+        val summary = if (action == AriaAction.SUMMARY && area?.selection == null) {
+          buildStructuredSummary(target, active, allowed)
+        } else null
         started.copy(
           transcriptCandidates = candidates,
+          transcriptNoteTitles = transcriptTitles,
           grammarProposal = grammar,
+          grammarNotes = multiGrammar,
+          structuredSummary = summary,
           dismissedGrammarIds = emptySet(),
         ).withText(typed)
       }
@@ -439,10 +528,76 @@ internal class NotebookAria(
     return body.take(end).trimEnd { it.isHighSurrogate() }
   }
 
+  private suspend fun analyzeMultiNoteGrammar(
+    target: List<String>,
+    expected: Map<String, Long>,
+    byId: Map<String, NoteInfo>,
+    allowed: (NoteInfo) -> Boolean,
+  ): List<AriaGrammarNote> {
+    val result = mutableListOf<AriaGrammarNote>()
+    var remainingEdits = MAX_MULTI_GRAMMAR_EDITS
+    for (noteId in target.take(MAX_MULTI_GRAMMAR_NOTES)) {
+      currentCoroutineContext().ensureActive()
+      if (remainingEdits <= 0) break
+      val info = byId[noteId] ?: continue
+      if (info.locked || info.trashedAt != null || !allowed(info)) throw SecurityException()
+      val doc = store.load(noteId)
+      if (doc.info.locked || doc.info.trashedAt != null || !allowed(doc.info)) throw SecurityException()
+      val rev = NoteRevision(noteId, expected.getValue(noteId))
+      for ((index, page) in doc.pages.withIndex()) {
+        currentCoroutineContext().ensureActive()
+        if (remainingEdits <= 0) break
+        if (page.text.value.isBlank()) continue
+        val proposal = LocalGrammarChecker.analyze(rev, page, range = null, limit = remainingEdits)
+        if (proposal.edits.isNotEmpty()) {
+          remainingEdits -= proposal.edits.size
+          result += AriaGrammarNote(
+            noteId = noteId,
+            noteTitle = doc.info.title,
+            pageNumber = index + 1,
+            proposal = proposal,
+          )
+        }
+      }
+    }
+    return result
+  }
+
+  private suspend fun buildStructuredSummary(
+    target: List<String>,
+    active: NotebookSession?,
+    allowed: (NoteInfo) -> Boolean,
+  ): AriaStructuredSummary {
+    val docs = ArrayList<NotebookDocument>(minOf(target.size, MAX_SUMMARY_DOCS))
+    for (noteId in target.take(MAX_SUMMARY_DOCS)) {
+      currentCoroutineContext().ensureActive()
+      val doc = if (active != null && active.noteId == noteId) active.state.value.document else store.load(noteId)
+      if (doc.info.locked || doc.info.trashedAt != null || !allowed(doc.info)) throw SecurityException()
+      docs += doc
+    }
+    return LocalNoteSummary.build(
+      documents = docs,
+      truncatedNotes = (target.size - docs.size).coerceAtLeast(0),
+    )
+  }
+
+  private fun decodeBoundedBitmap(png: ByteArray, maxDimension: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > maxDimension * 2 || bounds.outHeight / sample > maxDimension * 2) {
+      sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(png, 0, png.size, opts)
+  }
+
   private fun AriaReview.withText(text: TypedContext): AriaReview {
     val body = text.excerpts.joinToString("\n") { it.text }
+    val hasStructured = structuredSummary?.hasAnyContent == true
     return copy(characters = text.utf16, excerpt = safeExcerpt(body), truncated = text.truncated,
-      issue = if (text.utf16 == 0 && images.isEmpty() && omittedImages == 0) AriaIssue.EMPTY else null)
+      issue = if (text.utf16 == 0 && images.isEmpty() && omittedImages == 0 && !hasStructured) AriaIssue.EMPTY else null)
   }
 
   private fun update(
@@ -461,8 +616,10 @@ internal class NotebookAria(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: StaleRevision) {
+        synchronized(thumbnailCache) { thumbnailCache.clear() }
         request.copy(issue = AriaIssue.CHANGED)
       } catch (_: SecurityException) {
+        synchronized(thumbnailCache) { thumbnailCache.clear() }
         request.copy(issue = AriaIssue.UNAVAILABLE)
       } catch (_: IllegalArgumentException) {
         request.copy(issue = AriaIssue.LIMIT)
@@ -480,5 +637,11 @@ internal class NotebookAria(
   private companion object {
     val budget = ContextBudget(maxUtf16 = 2400, maxImages = 4, maxPixels = 8_000_000L)
     const val TRANSCRIPT_UTF16_LIMIT = 1_600
+    const val MAX_THUMBNAIL_CACHE = 16
+    const val THUMBNAIL_MAX_PX = 160
+    const val MAX_MULTI_TRANSCRIPT_NOTES = 8
+    const val MAX_MULTI_GRAMMAR_NOTES = 12
+    const val MAX_MULTI_GRAMMAR_EDITS = 64
+    const val MAX_SUMMARY_DOCS = 24
   }
 }

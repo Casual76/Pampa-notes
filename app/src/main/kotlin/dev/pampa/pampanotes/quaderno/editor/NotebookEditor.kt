@@ -53,6 +53,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
@@ -160,6 +161,12 @@ internal fun NotebookEditor(
   allLibraryTags: List<String> = emptyList(),
   /** Lotto E · Apre la scheda «Dettagli nota» (`ESPERIENZA.md:26`). */
   onShowDetails: (() -> Unit)? = null,
+  /** Lotto F (Q7) · Condivisione audio pulito / trascrizione (.txt/.md), forma d'onda e badge coda locale. */
+  onShareAudio: ((recordingId: String, partId: String) -> Unit)? = null,
+  onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
+  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
+  loadQueueStatuses: (suspend (NotebookDocument) -> Map<String, LocalQueueBadge>)? = null,
+  queueVersion: Long = 0L,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -285,6 +292,19 @@ internal fun NotebookEditor(
   var paperTemplates by remember { mutableStateOf(false) }
   var paperTints by remember { mutableStateOf(false) }
   var spacings by remember { mutableStateOf(false) }
+  var showMissingMedia by remember(info.id) { mutableStateOf(false) }
+  LaunchedEffect(note.missingMedia) {
+    if (note.missingMedia.isEmpty()) showMissingMedia = false
+  }
+  val queueStatuses by produceState<Map<String, LocalQueueBadge>>(
+    initialValue = emptyMap(),
+    key1 = info.id,
+    key2 = note.revision,
+    key3 = voices to queueVersion,
+  ) {
+    value = if (!voices || loadQueueStatuses == null) emptyMap()
+    else runCatching { loadQueueStatuses(note) }.getOrDefault(emptyMap())
+  }
   /** Lotto 5 (NUCLEO §1.9 · H1) · Annunci TalkBack cortesi sequenziati (ri-annunciano anche testi identici e si smontano dopo 2 s). */
   var sheetAnnouncement by remember(info.id) { mutableStateOf<Pair<Long, String>?>(null) }
   var announcementSeq by remember(info.id) { mutableLongStateOf(0L) }
@@ -914,7 +934,12 @@ internal fun NotebookEditor(
         session.continueText(at)
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
-    WaitingMedia(page, note.missingMedia)
+    WaitingMedia(
+      page = page,
+      missingMedia = note.missingMedia,
+      noteMissingCount = note.missingMedia.size,
+      onClick = { showMissingMedia = true },
+    )
     if (loadError) {
       val retryLabel = stringResource(R.string.qn_retry)
       Box(
@@ -1414,6 +1439,11 @@ internal fun NotebookEditor(
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)
+  MissingMediaSheet(
+    note = note,
+    visible = showMissingMedia && foreground,
+    onDismiss = { showMissingMedia = false },
+  )
   VoicePanel(
     note = note,
     session = session,
@@ -1429,6 +1459,10 @@ internal fun NotebookEditor(
     onAppendPart = onAppendRecording,
     onMoveRecording = onMoveRecording,
     moveCandidates = moveRecordingCandidates,
+    onShareAudio = onShareAudio,
+    onShareTranscript = onShareTranscript,
+    loadWaveform = loadWaveform,
+    queueStatuses = queueStatuses,
   )
   JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
   WorkspaceMenu(menu, namespace, { menu = null }) {

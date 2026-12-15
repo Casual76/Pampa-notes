@@ -351,7 +351,14 @@ data class RecordingPart(
   val asset: Asset,
   val durationMs: Long,
   @EncodeDefault(EncodeDefault.Mode.NEVER) val needsReview: Boolean = false,
-)
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val trimStartMs: Long = 0L,
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val trimEndMs: Long? = null,
+) {
+  val effectiveStartMs: Long get() = trimStartMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+  val effectiveEndMs: Long get() = (trimEndMs ?: durationMs).coerceIn(effectiveStartMs, durationMs.coerceAtLeast(0L))
+  val effectiveDurationMs: Long get() = (effectiveEndMs - effectiveStartMs).coerceAtLeast(0L)
+  val isTrimmed: Boolean get() = trimStartMs > 0L || (trimEndMs != null && trimEndMs < durationMs)
+}
 
 @Serializable
 data class VoiceSpan(val start: Int, val end: Int, val partId: String, val label: String)
@@ -442,6 +449,9 @@ data class NotebookDocument(
       val local = session.parts.associate { part ->
         identity(part.id)
         require(part.durationMs >= 0 && part.asset.mime.startsWith("audio/"))
+        require(part.trimStartMs in 0L..part.durationMs)
+        part.trimEndMs?.let { end -> require(end in part.trimStartMs..part.durationMs) }
+        if (part.isTrimmed) require(part.effectiveDurationMs > 0L)
         partIds[part.id] = part.durationMs
         part.id to part.durationMs
       }

@@ -47,7 +47,7 @@ object NotebookMarkdown {
       sb.append("## Registrazioni\n\n")
       note.recordings.forEachIndexed { index, rec ->
         val label = rec.title.trim().ifEmpty { "Registrazione ${index + 1}" }
-        val durationMs = rec.parts.sumOf { it.durationMs.coerceAtLeast(0L) }
+        val durationMs = rec.parts.sumOf { it.effectiveDurationMs.coerceAtLeast(0L) }
         val missing = rec.parts.any { it.asset.sha256 in note.missingMedia }
         sb.append("- ").append(escapeInline(label))
         if (durationMs > 0L) sb.append(" (").append(formatDuration(durationMs)).append(")")

@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.quaderno.aria
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -17,12 +20,17 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -31,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -40,6 +49,8 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.aria.GrammarReason
+import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
+import dev.pampa.pampanotes.quaderno.editor.elapsedLabel
 import kotlinx.coroutines.launch
 
 @Composable
@@ -56,6 +67,7 @@ internal fun NotebookAriaPanel(
   onAcceptGrammar: ((String) -> Unit)? = null,
   onIgnoreGrammar: ((String) -> Unit)? = null,
   onAcceptAllGrammar: (() -> Unit)? = null,
+  loadThumbnail: (suspend (LightRegion) -> Bitmap?)? = null,
 ) {
   val window = LocalWindowInfo.current.containerSize
   val density = LocalDensity.current
@@ -82,6 +94,7 @@ internal fun NotebookAriaPanel(
       onAcceptGrammar = onAcceptGrammar,
       onIgnoreGrammar = onIgnoreGrammar,
       onAcceptAllGrammar = onAcceptAllGrammar,
+      loadThumbnail = loadThumbnail,
       list = list,
       edit = edit.copy(text = state.query),
     ) { next ->
@@ -121,6 +134,7 @@ private fun AriaContent(
   onAcceptGrammar: ((String) -> Unit)?,
   onIgnoreGrammar: ((String) -> Unit)?,
   onAcceptAllGrammar: (() -> Unit)?,
+  loadThumbnail: (suspend (LightRegion) -> Bitmap?)?,
   list: LazyListState,
   edit: TextFieldValue,
   change: (TextFieldValue) -> Unit,
@@ -167,6 +181,7 @@ private fun AriaContent(
       if (searching) searchResults(state, open)
       else contextPreview(
         state = state,
+        open = open,
         toggleImage = toggleImage,
         onRefreshContext = onRefreshContext,
         onRecordTurn = onRecordTurn,
@@ -174,6 +189,7 @@ private fun AriaContent(
         onAcceptGrammar = onAcceptGrammar,
         onIgnoreGrammar = onIgnoreGrammar,
         onAcceptAllGrammar = onAcceptAllGrammar,
+        loadThumbnail = loadThumbnail,
       )
     }
   }
@@ -229,6 +245,7 @@ private fun LazyListScope.searchResults(state: AriaReview, open: (String) -> Uni
 
 private fun LazyListScope.contextPreview(
   state: AriaReview,
+  open: (String) -> Unit,
   toggleImage: (Int) -> Unit,
   onRefreshContext: (() -> Unit)?,
   onRecordTurn: (() -> Unit)?,
@@ -236,9 +253,11 @@ private fun LazyListScope.contextPreview(
   onAcceptGrammar: ((String) -> Unit)?,
   onIgnoreGrammar: ((String) -> Unit)?,
   onAcceptAllGrammar: (() -> Unit)?,
+  loadThumbnail: (suspend (LightRegion) -> Bitmap?)?,
 ) {
   val chat = state.action == AriaAction.CHAT
   val grammar = state.action == AriaAction.GRAMMAR
+  val summary = state.action == AriaAction.SUMMARY
   item {
     Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
       verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
@@ -295,11 +314,130 @@ private fun LazyListScope.contextPreview(
     FluidListGroup {
       state.images.forEachIndexed { index, image ->
         if (index > 0) FluidListDivider()
+        val thumb by produceState<ImageBitmap?>(null, image.area, loadThumbnail) {
+          value = loadThumbnail?.invoke(image.area)?.asImageBitmap()
+        }
         FluidToggleRow(
           title = stringResource(R.string.qn_aria_area, index + 1, image.pageNumber),
           subtitle = image.title.ifBlank { stringResource(R.string.qn_untitled) },
-          checked = image.included, onCheckedChange = { toggleImage(index) },
+          checked = image.included,
+          onCheckedChange = { toggleImage(index) },
+          leadingTile = false,
+          leading = {
+            val bmp = thumb
+            if (bmp != null) {
+              Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+              )
+            } else {
+              FluidIcon(FluidIcons.Image, contentDescription = null)
+            }
+          },
         )
+      }
+    }
+  }
+  if (summary && state.structuredSummary != null) item {
+    val stats = state.structuredSummary
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(vertical = FluidSheetScaffoldDefaults.BodyGap).testTag("qaria:summary"),
+      verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+    ) {
+      Text(
+        text = stringResource(R.string.qlottof_aria_summary_stats),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+      )
+      if (stats.truncatedNotes > 0) {
+        FluidInlineMessage(
+          message = stringResource(R.string.qlottof_aria_summary_truncated, stats.noteCount, stats.truncatedNotes),
+          tone = FluidTone.Info,
+        )
+      }
+      FluidListGroup {
+        if (stats.noteCount > 1) {
+          FluidListRow(
+            title = stringResource(R.string.qlottof_aria_summary_notes),
+            subtitle = stats.noteCount.toString(),
+            disclosure = false,
+          )
+          FluidListDivider()
+        }
+        FluidListRow(
+          title = stringResource(R.string.qlottof_aria_summary_pages),
+          subtitle = stats.pageCount.toString(),
+          disclosure = false,
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.qlottof_aria_summary_words),
+          subtitle = stats.wordCount.toString(),
+          disclosure = false,
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.qlottof_aria_summary_strokes),
+          subtitle = stats.strokeCount.toString(),
+          disclosure = false,
+        )
+        if (stats.tapeCount > 0) {
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.qlottof_aria_summary_tapes),
+            subtitle = stats.tapeCount.toString(),
+            disclosure = false,
+          )
+        }
+        if (stats.checklistTotal > 0) {
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.qlottof_aria_summary_checklists),
+            subtitle = "${stats.checklistDone}/${stats.checklistTotal}",
+            disclosure = false,
+          )
+        }
+        if (stats.recordingCount > 0) {
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.qlottof_aria_summary_voice),
+            subtitle = "${stats.recordingCount} · ${elapsedLabel(stats.voiceDurationMs)}",
+            disclosure = false,
+          )
+        }
+      }
+      if (stats.headings.isNotEmpty()) {
+        Text(
+          text = stringResource(R.string.qlottof_aria_summary_outline),
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.semantics { heading() },
+        )
+        FluidListGroup {
+          stats.headings.forEachIndexed { idx, heading ->
+            if (idx > 0) FluidListDivider()
+            val indent = when (heading.level) {
+              1 -> 0.dp
+              2 -> 12.dp
+              else -> 24.dp
+            }
+            val sub = buildString {
+              if (stats.noteCount > 1 && heading.noteTitle.isNotBlank()) {
+                append(heading.noteTitle)
+                append(" · ")
+              }
+              append(stringResource(R.string.qn6b_outline_page, heading.pageIndex + 1))
+            }
+            FluidListRow(
+              title = heading.title,
+              subtitle = sub,
+              modifier = Modifier.padding(start = indent),
+              disclosure = false,
+              onClick = if (stats.noteCount > 1) ({ open(heading.noteId) }) else null,
+            )
+          }
+        }
       }
     }
   }
@@ -319,10 +457,17 @@ private fun LazyListScope.contextPreview(
     ) {
       val defaultLabel = stringResource(R.string.qlottob_aria_read_transcript)
       state.transcriptCandidates.forEachIndexed { idx, candidate ->
-        val btnText = if (state.transcriptCandidates.size == 1 || candidate.recordingTitle.isBlank()) {
+        val noteTitle = state.transcriptNoteTitles[candidate.window.note.id].orEmpty()
+        val detail = listOfNotNull(
+          noteTitle.takeIf { state.notes > 1 && it.isNotBlank() },
+          candidate.recordingTitle.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        val btnText = if (detail.isBlank() && state.transcriptCandidates.size == 1) {
           defaultLabel
+        } else if (detail.isBlank()) {
+          "$defaultLabel #${idx + 1}"
         } else {
-          "$defaultLabel · ${candidate.recordingTitle}"
+          "$defaultLabel · $detail"
         }
         FluidButton(
           text = btnText,
@@ -345,7 +490,12 @@ private fun LazyListScope.contextPreview(
     }
   }
   if (grammar) {
-    val pendingEdits = state.grammarProposal?.edits.orEmpty().filterNot { it.id in state.dismissedGrammarIds }
+    val singleEdits = state.grammarProposal?.edits.orEmpty().filterNot { it.id in state.dismissedGrammarIds }
+    val multiEntries = state.grammarNotes.mapNotNull { entry ->
+      val visibleEdits = entry.proposal.edits.filterNot { it.id in state.dismissedGrammarIds }
+      if (visibleEdits.isEmpty()) null else entry.copy(proposal = entry.proposal.copy(edits = visibleEdits))
+    }
+    val totalPending = singleEdits.size + multiEntries.sumOf { it.proposal.edits.size }
     item {
       Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
         verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
@@ -356,28 +506,93 @@ private fun LazyListScope.contextPreview(
             modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
           )
         }
+        if (!state.canApplyGrammar && totalPending > 0) {
+          FluidInlineMessage(
+            message = stringResource(R.string.qlottof_aria_grammar_readonly_hint),
+            tone = FluidTone.Info,
+          )
+        }
         Text(
-          stringResource(R.string.qlottob_aria_grammar_heading, pendingEdits.size),
+          stringResource(R.string.qlottob_aria_grammar_heading, totalPending),
           style = MaterialTheme.typography.titleMedium,
           modifier = Modifier.semantics { heading() },
         )
-        if (pendingEdits.isEmpty()) {
+        if (totalPending == 0) {
           Text(
             stringResource(R.string.qlottob_aria_grammar_none),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        } else if (multiEntries.isNotEmpty()) {
+          val arrow = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "←" else "→"
+          for (entry in multiEntries) {
+            FluidGlassContainer {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(FluidSheetScaffoldDefaults.BodyGap),
+                verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+              ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                  Text(
+                    text = "${entry.noteTitle.ifBlank { stringResource(R.string.qn_untitled) }} · ${stringResource(R.string.qn6b_outline_page, entry.pageNumber)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                  )
+                  FluidButton(
+                    text = stringResource(R.string.qlottof_aria_grammar_open_note),
+                    onClick = { open(entry.noteId) },
+                    style = FluidButtonStyle.Tinted,
+                    grip = FluidPressGrip.YieldsToScroll,
+                    modifier = Modifier.testTag("qaria:grammar-multi-open:${entry.noteId}"),
+                  )
+                }
+                for (edit in entry.proposal.edits) {
+                  val reasonLabel = when (edit.reason) {
+                    GrammarReason.DOUBLE_SPACE -> R.string.qlottob_aria_grammar_double_space
+                    GrammarReason.SPACE_BEFORE_PUNCTUATION -> R.string.qlottob_aria_grammar_space_punct
+                    GrammarReason.MISSING_SPACE_AFTER_PUNCTUATION -> R.string.qlottob_aria_grammar_missing_space
+                    GrammarReason.REPEATED_WORD -> R.string.qlottob_aria_grammar_repeated
+                    GrammarReason.SENTENCE_CAPITALIZATION -> R.string.qlottob_aria_grammar_capital
+                  }
+                  Text(stringResource(reasonLabel), style = MaterialTheme.typography.labelLarge)
+                  @OptIn(ExperimentalLayoutApi::class)
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+                    verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap / 2),
+                  ) {
+                    Text(
+                      text = "«${edit.original}»",
+                      style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.LineThrough),
+                      color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                      text = "$arrow «${edit.replacement}»",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (onIgnoreGrammar != null) {
+                      FluidButton(
+                        text = stringResource(R.string.qlottob_aria_grammar_ignore),
+                        onClick = { onIgnoreGrammar(edit.id) },
+                        style = FluidButtonStyle.Plain,
+                        grip = FluidPressGrip.YieldsToScroll,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
         } else {
-          if (pendingEdits.size > 1 && state.canApplyGrammar && onAcceptAllGrammar != null) {
+          if (singleEdits.size > 1 && state.canApplyGrammar && onAcceptAllGrammar != null) {
             FluidButton(
-              text = stringResource(R.string.qlottob_aria_grammar_accept_all, pendingEdits.size),
+              text = stringResource(R.string.qlottob_aria_grammar_accept_all, singleEdits.size),
               onClick = onAcceptAllGrammar,
               fillWidth = true,
               grip = FluidPressGrip.YieldsToScroll,
             )
           }
           val arrow = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "←" else "→"
-          for (edit in pendingEdits) {
+          for (edit in singleEdits) {
             val reasonLabel = when (edit.reason) {
               GrammarReason.DOUBLE_SPACE -> R.string.qlottob_aria_grammar_double_space
               GrammarReason.SPACE_BEFORE_PUNCTUATION -> R.string.qlottob_aria_grammar_space_punct
