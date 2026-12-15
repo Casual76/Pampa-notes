@@ -204,10 +204,14 @@ private fun LazyListScope.searchResults(state: AriaReview, open: (String) -> Uni
     Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap).semantics { liveRegion = LiveRegionMode.Polite },
       verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
       when {
-        state.busy -> Text(stringResource(R.string.qn_aria_searching))
+        state.busy -> Text(stringResource(R.string.qn_aria_searching), style = MaterialTheme.typography.bodyMedium)
         state.issue != null -> Issue(state.issue, state.action)
         state.query.isBlank() -> Text(stringResource(R.string.qn_aria_local), style = MaterialTheme.typography.bodyMedium)
-        state.results.isEmpty() -> Text(stringResource(R.string.qn_aria_no_results))
+        state.results.isEmpty() -> Text(
+          stringResource(R.string.qn_aria_no_results),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
       if (showResults && state.results.isNotEmpty()) {
         Text(pluralStringResource(R.plurals.qn_aria_results, state.results.size, state.results.size),
@@ -247,13 +251,16 @@ private fun LazyListScope.contextPreview(
         state.notes > 1 -> pluralStringResource(R.plurals.qn_aria_notes, state.notes, state.notes)
         else -> stringResource(R.string.qn_aria_note)
       }
-      Text(scope, style = MaterialTheme.typography.bodyLarge)
-      if (!chat) Text(stringResource(R.string.qn_aria_typed), style = MaterialTheme.typography.bodyMedium)
-      if (state.turnCount > 0) {
-        Text(
-          stringResource(R.string.qlottob_aria_turns_summary, state.turnCount, state.newZoneCount, state.reusedZoneCount),
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      val typedHint = if (!chat) stringResource(R.string.qn_aria_typed) else ""
+      val turnsSummary = if (state.turnCount > 0) {
+        stringResource(R.string.qlottob_aria_turns_summary, state.turnCount, state.newZoneCount, state.reusedZoneCount)
+      } else ""
+      val subtitleParts = listOf(typedHint, turnsSummary).filter { it.isNotBlank() }.joinToString("\n")
+      FluidListGroup {
+        FluidListRow(
+          title = scope,
+          subtitle = subtitleParts,
+          disclosure = false,
         )
       }
       if (state.hasStaleTurns) {
@@ -265,7 +272,7 @@ private fun LazyListScope.contextPreview(
         )
       }
       if (state.busy) {
-        Text(stringResource(R.string.qn_aria_preparing))
+        Text(stringResource(R.string.qn_aria_preparing), style = MaterialTheme.typography.bodyMedium)
       } else {
         state.issue?.let { issue ->
           Issue(issue, state.action)
@@ -275,6 +282,7 @@ private fun LazyListScope.contextPreview(
               onClick = onRefreshContext,
               style = FluidButtonStyle.Tinted,
               fillWidth = true,
+              grip = FluidPressGrip.YieldsToScroll,
             )
           }
         }
@@ -342,7 +350,11 @@ private fun LazyListScope.contextPreview(
       Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
         verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
         if (state.grammarAppliedCount > 0) {
-          FluidInlineMessage(message = stringResource(R.string.qlottob_aria_grammar_applied), tone = FluidTone.Success)
+          FluidInlineMessage(
+            message = stringResource(R.string.qlottob_aria_grammar_applied),
+            tone = FluidTone.Success,
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+          )
         }
         Text(
           stringResource(R.string.qlottob_aria_grammar_heading, pendingEdits.size),
@@ -350,15 +362,21 @@ private fun LazyListScope.contextPreview(
           modifier = Modifier.semantics { heading() },
         )
         if (pendingEdits.isEmpty()) {
-          Text(stringResource(R.string.qlottob_aria_grammar_none), style = MaterialTheme.typography.bodyMedium)
+          Text(
+            stringResource(R.string.qlottob_aria_grammar_none),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         } else {
           if (pendingEdits.size > 1 && state.canApplyGrammar && onAcceptAllGrammar != null) {
             FluidButton(
               text = stringResource(R.string.qlottob_aria_grammar_accept_all, pendingEdits.size),
               onClick = onAcceptAllGrammar,
               fillWidth = true,
+              grip = FluidPressGrip.YieldsToScroll,
             )
           }
+          val arrow = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "←" else "→"
           for (edit in pendingEdits) {
             val reasonLabel = when (edit.reason) {
               GrammarReason.DOUBLE_SPACE -> R.string.qlottob_aria_grammar_double_space
@@ -384,17 +402,22 @@ private fun LazyListScope.contextPreview(
                     color = MaterialTheme.colorScheme.error,
                   )
                   Text(
-                    text = "→ «${edit.replacement}»",
+                    text = "$arrow «${edit.replacement}»",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                   )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+                  verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap / 2),
+                ) {
                   if (state.canApplyGrammar && onAcceptGrammar != null) {
                     FluidButton(
                       text = stringResource(R.string.qlottob_aria_grammar_accept),
                       onClick = { onAcceptGrammar(edit.id) },
                       style = FluidButtonStyle.Tinted,
+                      grip = FluidPressGrip.YieldsToScroll,
                     )
                   }
                   if (onIgnoreGrammar != null) {
@@ -402,6 +425,7 @@ private fun LazyListScope.contextPreview(
                       text = stringResource(R.string.qlottob_aria_grammar_ignore),
                       onClick = { onIgnoreGrammar(edit.id) },
                       style = FluidButtonStyle.Plain,
+                      grip = FluidPressGrip.YieldsToScroll,
                     )
                   }
                 }

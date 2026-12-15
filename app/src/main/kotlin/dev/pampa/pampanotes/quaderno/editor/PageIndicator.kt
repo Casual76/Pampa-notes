@@ -34,16 +34,25 @@ import kotlinx.coroutines.delay
  * comparsa è un nodo nuovo, e TalkBack annuncia i cambi di una regione che conosce, non la nascita di una.
  */
 @Composable
-internal fun PageIndicator(index: Int, count: Int, modifier: Modifier = Modifier) {
+internal fun PageIndicator(
+  index: Int,
+  count: Int,
+  modifier: Modifier = Modifier,
+  showVisual: Boolean = true,
+) {
   var shown by remember { mutableStateOf(false) }
-  LaunchedEffect(index, count) {
+  LaunchedEffect(index, count, showVisual) {
+    if (!showVisual) {
+      shown = false
+      return@LaunchedEffect
+    }
     shown = true
     delay(VISIBLE_MS)
     shown = false
   }
   val reduced = LocalFluidMotionPolicy.current.reducedMotion
   val alpha by animateFloatAsState(
-    targetValue = if (shown) 1f else 0f,
+    targetValue = if (shown && showVisual) 1f else 0f,
     animationSpec = if (reduced) FluidMotion.instant() else FluidMotion.standard(),
     label = "indicatore di pagina",
   )

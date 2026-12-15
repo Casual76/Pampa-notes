@@ -9,6 +9,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -75,7 +77,11 @@ internal fun QuadernoExportSheet(
         )
       },
     ) {
-      Text(stringResource(R.string.qlottob_export_format), style = MaterialTheme.typography.titleSmall)
+      Text(
+        stringResource(R.string.qlottob_export_format),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() },
+      )
       FlowRow(
         modifier = Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
@@ -117,7 +123,11 @@ internal fun QuadernoExportSheet(
         }
       }
 
-      Text(stringResource(R.string.qlottob_export_summary_title), style = MaterialTheme.typography.titleSmall)
+      Text(
+        stringResource(R.string.qlottob_export_summary_title),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() },
+      )
       if (preflightError != null) {
         FluidInlineMessage(message = preflightError, tone = FluidTone.Danger)
       } else if (loading || preflight == null || preflight.format != format) {
@@ -232,7 +242,11 @@ internal fun PdfPaginationPreviewSheet(
         val current = manualBreaks[key] ?: manualBreaks[sheet.pageId] ?: sheet.autoBreaks
         val step = (sheet.a4Capacity * 0.05f).coerceAtLeast(24f)
         val noteLabel = sheet.noteTitle.ifBlank { stringResource(R.string.note_untitled) }
-        Text(noteLabel, style = MaterialTheme.typography.titleSmall)
+        Text(
+          noteLabel,
+          style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.semantics { heading() },
+        )
 
         // Elenco pagine risultanti effettive (inclusi i sub-tagli automatici se un segmento supera a4Capacity).
         val effectiveSlices = previewEffectiveRanges(sheet.pageHeight, sheet.a4Capacity, current)
@@ -297,9 +311,11 @@ internal fun PdfPaginationPreviewSheet(
           }
         }
 
-        Row(
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
         ) {
           FluidButton(
             text = stringResource(R.string.qlottob_pagination_add),
@@ -321,13 +337,13 @@ internal fun PdfPaginationPreviewSheet(
             },
             enabled = current.size < MAX_PRINT_PAGES - 1 && effectiveSlices.size < MAX_PRINT_PAGES,
             style = FluidButtonStyle.Tinted,
-            modifier = Modifier.weight(1f),
+            grip = FluidPressGrip.YieldsToScroll,
           )
           FluidButton(
             text = stringResource(R.string.qlottob_pagination_auto),
             onClick = { onResetBreaks(key) },
             style = FluidButtonStyle.Plain,
-            modifier = Modifier.weight(1f),
+            grip = FluidPressGrip.YieldsToScroll,
           )
         }
       }

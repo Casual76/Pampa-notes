@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -80,31 +81,41 @@ internal fun SelectionDock(
   FluidFloatingCapsule(
     modifier = modifier, label = description,
     placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
+    trailing = {
+      FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
+    },
   ) {
-    FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
-      adjusting = true
-    }, enabled = !working && frame != null)
-    if (onCopy != null) {
-      FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
-        enabled = !working)
-      FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
-        enabled = !working)
+    // T16 · Scorrimento orizzontale come NotebookToolDock/FormattingDock: 9 azioni non vengono mai tagliate su 360 dp,
+    // mentre «Chiudi selezione» resta fisso nel trailing per l'uscita a un tocco.
+    Row(
+      modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val grip = FluidPressGrip.YieldsToScroll
+      FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
+        adjusting = true
+      }, enabled = !working && frame != null, grip = grip)
+      if (onCopy != null) {
+        FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
+          enabled = !working, grip = grip)
+        FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
+          enabled = !working, grip = grip)
+      }
+      if (onShare != null) {
+        FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
+          enabled = !working, grip = grip)
+      }
+      FluidCapsuleAction(FluidIcons.Add, stringResource(R.string.qn_duplicate), {
+        submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
+      }, enabled = !working, grip = grip)
+      if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
+        key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
+      }
+      FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
+        onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
+          images = page.images.filterNot { it.id in selected && !it.locked }))
+      }, destructive = true, enabled = !working, grip = grip)
     }
-    if (onShare != null) {
-      FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
-        enabled = !working)
-    }
-    FluidCapsuleAction(FluidIcons.Layers, stringResource(R.string.qn_duplicate), {
-      submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
-    }, enabled = !working)
-    if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
-      key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
-    }
-    FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
-      onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
-        images = page.images.filterNot { it.id in selected && !it.locked }))
-    }, destructive = true, enabled = !working)
-    FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
   }
   if (adjusting && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description, recents,
     dismiss = { adjusting = false },
@@ -192,6 +203,7 @@ private fun SelectionOptions(
             text = stringResource(R.string.qn6b_selection_brush),
             style = MaterialTheme.typography.labelLarge,
             color = scheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
           )
           Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
@@ -235,7 +247,7 @@ private fun SelectionOptions(
         FluidColorRow(title = stringResource(R.string.qn_selection_ink), color = Color(display),
           supportsOpacity = false, recents = recents, onColorChange = { tint = visibleTextColor(it.toArgb(), invertForDark) })
       }
-      FluidButton(stringResource(R.string.qn_cancel), dismiss, fillWidth = true)
+      FluidButton(stringResource(R.string.qn_cancel), dismiss, style = FluidButtonStyle.Plain, fillWidth = true)
     }
   }
 }
@@ -269,8 +281,15 @@ private fun SelectionPreview(
       stroke.copy(color = nextColor, width = nextWidth, brush = nextBrush)
     }
   }
-  Box(Modifier.fillMaxWidth().height(FluidFloatingCapsuleDefaults.Height * 2.5f)
-    .clipToBounds().background(if (dark) Color.Black else Color.White)) {
+  val shape = ContinuousCornerShape(FluidRadius.Control)
+  Box(
+    Modifier
+      .fillMaxWidth()
+      .height(FluidFloatingCapsuleDefaults.Height * 2.5f)
+      .background(if (dark) Color.Black else Color.White, shape)
+      .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape.fluidClipShape)
+      .fluidClip(shape),
+  ) {
     Canvas(Modifier.matchParentSize().semantics { contentDescription = description }.graphicsLayer {
       scaleX = scale
       scaleY = scale

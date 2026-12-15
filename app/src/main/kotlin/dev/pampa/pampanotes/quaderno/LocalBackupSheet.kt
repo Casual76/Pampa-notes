@@ -8,8 +8,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidTone
@@ -94,19 +96,19 @@ internal fun LocalBackupSheet(
           if (showError && it.length >= 6) showError = false
         },
         label = stringResource(R.string.qlottob_backup_passphrase),
-        visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(
           keyboardType = KeyboardType.Password,
           autoCorrectEnabled = false,
         ),
         singleLine = true,
+        secret = true,
         modifier = Modifier.fillMaxWidth().testTag("qbackup:passphrase"),
       )
       if (showError) {
-        Text(
-          text = stringResource(R.string.qlottob_backup_passphrase_short),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
+        FluidInlineMessage(
+          message = stringResource(R.string.qlottob_backup_passphrase_short),
+          tone = FluidTone.Danger,
+          modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         )
       }
       FluidButton(
@@ -114,6 +116,7 @@ internal fun LocalBackupSheet(
         onClick = { submit(LocalBackupAction.CREATE) },
         enabled = !busy,
         fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
         modifier = Modifier.testTag("qbackup:create"),
       )
       FluidButton(
@@ -122,14 +125,16 @@ internal fun LocalBackupSheet(
         enabled = !busy,
         style = FluidButtonStyle.Tinted,
         fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
         modifier = Modifier.testTag("qbackup:verify"),
       )
       FluidButton(
         text = stringResource(R.string.qlottob_backup_restore),
         onClick = { submit(LocalBackupAction.RESTORE) },
         enabled = !busy,
-        style = FluidButtonStyle.Plain,
+        style = FluidButtonStyle.Destructive,
         fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
         modifier = Modifier.testTag("qbackup:restore"),
       )
     }

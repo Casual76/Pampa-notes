@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,17 +101,22 @@ internal fun NoteHeader(
     verticalAlignment = Alignment.CenterVertically) {
     FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back)
     val title = stringResource(R.string.qn_title)
-    val field = Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
-      .semantics { contentDescription = title }
-    val style = MaterialTheme.typography.titleLarge.copy(
+    val baseField = Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
+    val style = (if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(
       fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     if (reading) {
-      Text(info.title.ifEmpty { stringResource(R.string.note_untitled) }, field, style = style,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
+      // T16 · In lettura TalkBack deve pronunciare il vero titolo della nota (senza sovrascriverlo con "Titolo").
+      Text(
+        text = info.title.ifEmpty { stringResource(R.string.note_untitled) },
+        modifier = baseField.semantics { heading() },
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     } else {
       BasicTextField(
         value = info.title, onValueChange = { rename(it.replace('\n', ' ')) },
-        modifier = field, singleLine = true,
+        modifier = baseField.semantics { contentDescription = title }, singleLine = true,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style,
         decorationBox = { content ->
           if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),

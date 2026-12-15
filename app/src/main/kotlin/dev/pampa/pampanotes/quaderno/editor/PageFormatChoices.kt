@@ -16,8 +16,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
@@ -61,22 +62,48 @@ internal fun PageFormatDialog(
   onDismiss: () -> Unit,
   notePages: List<NotePage> = emptyList(),
 ) {
+  val title = stringResource(R.string.qpage_format)
   val side = referenceShortSide(current, notePages)
   val same = stringResource(R.string.qpage_same)
   val choices = pageFormatChoices.map { (format, orientation, label) ->
     stringResource(label) to pageSize(format, orientation, side)
   }
-  if (!visible) return
-  // Le scelte chiamano solo la loro: chi riceve la dimensione chiude da sé (una conferma chiuderebbe prima di scegliere).
-  FluidAlert(
-    onDismissRequest = onDismiss,
-    title = stringResource(R.string.qpage_format),
-    actions = buildList {
-      if (current != null) add(FluidAlertAction(same, { onPick(PageSize(current.width, current.height)) }))
-      choices.forEach { (label, size) -> add(FluidAlertAction(label, { onPick(size) })) }
-      add(FluidAlertAction(stringResource(R.string.qn_cancel), onDismiss))
-    },
-  )
+  // T16 · Foglio scorrevole con FluidListGroup: mai tagliato a 200% di carattere o in orizzontale.
+  FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
+    FluidSheetScaffold(
+      title = title,
+      actions = {
+        FluidButton(
+          text = stringResource(R.string.qn_cancel),
+          onClick = onDismiss,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+        )
+      },
+    ) {
+      FluidListGroup {
+        var rowIndex = 0
+        if (current != null) {
+          FluidListRow(
+            title = same,
+            subtitle = "",
+            disclosure = false,
+            onClick = { onPick(PageSize(current.width, current.height)) },
+          )
+          rowIndex++
+        }
+        for ((label, size) in choices) {
+          if (rowIndex++ > 0) FluidListDivider()
+          FluidListRow(
+            title = label,
+            subtitle = "",
+            disclosure = false,
+            onClick = { onPick(size) },
+          )
+        }
+      }
+    }
+  }
 }
 
 internal fun spacingLabel(spacing: Int): Int = when (spacing) {
@@ -201,11 +228,13 @@ internal fun PaperTemplateSheet(
                   .clip(previewShape),
               ) {
                 val stroke = 0.9.dp.toPx()
+                val inset = 2.dp.toPx()
+                val staffInset = 2.5.dp.toPx()
                 when (template) {
                   PaperTemplate.STANDARD -> {
                     for (i in 1..4) {
                       val y = size.height * i / 5f
-                      drawLine(lineColor.copy(alpha = 0.28f), Offset(2f, y), Offset(size.width - 2f, y), stroke)
+                      drawLine(lineColor.copy(alpha = 0.28f), Offset(inset, y), Offset(size.width - inset, y), stroke)
                     }
                   }
                   PaperTemplate.CORNELL -> {
@@ -217,7 +246,7 @@ internal fun PaperTemplateSheet(
                     drawLine(marginColor, Offset(cueX, topY), Offset(cueX, botY), stroke)
                     for (i in 1..3) {
                       val y = topY + (botY - topY) * i / 4f
-                      drawLine(lineColor.copy(alpha = 0.3f), Offset(cueX + 2f, y), Offset(size.width - 2f, y), stroke * 0.75f)
+                      drawLine(lineColor.copy(alpha = 0.3f), Offset(cueX + inset, y), Offset(size.width - inset, y), stroke * 0.75f)
                     }
                   }
                   PaperTemplate.STAFF -> {
@@ -226,7 +255,7 @@ internal fun PaperTemplateSheet(
                       val gap = size.height * 0.055f
                       for (l in 0..4) {
                         val y = base + l * gap
-                        drawLine(lineColor, Offset(2.5f, y), Offset(size.width - 2.5f, y), stroke * 0.75f)
+                        drawLine(lineColor, Offset(staffInset, y), Offset(size.width - staffInset, y), stroke * 0.75f)
                       }
                     }
                   }
@@ -245,7 +274,7 @@ internal fun PaperTemplateSheet(
                   PaperTemplate.WIDE_MARGIN -> {
                     for (i in 1..5) {
                       val y = size.height * i / 6f
-                      drawLine(lineColor.copy(alpha = 0.35f), Offset(2f, y), Offset(size.width - 2f, y), stroke * 0.75f)
+                      drawLine(lineColor.copy(alpha = 0.35f), Offset(inset, y), Offset(size.width - inset, y), stroke * 0.75f)
                     }
                     val mx = size.width * 0.24f
                     drawLine(marginColor, Offset(mx, 0f), Offset(mx, size.height), stroke * 0.85f)

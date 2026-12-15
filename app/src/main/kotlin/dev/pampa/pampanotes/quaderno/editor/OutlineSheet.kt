@@ -29,11 +29,10 @@ internal fun OutlineSheet(
   onJump: (OutlineItem) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  if (!visible) return
-  val items = remember(note.pages) { DocumentOutline.extract(note) }
   val title = stringResource(R.string.qn6b_outline)
   val showPages = note.paginated && note.pages.size > 1
-  FluidGlassSheet(visible = true, onDismissRequest = onDismiss, paneTitle = title) {
+  FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
+    val items = remember(note.pages) { DocumentOutline.extract(note) }
     FluidSheetScaffold(
       title = title,
       message = if (items.isEmpty()) stringResource(R.string.qn6b_outline_empty) else null,

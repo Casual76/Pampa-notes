@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,7 +13,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -63,14 +66,25 @@ internal fun FormattingDock(
       FluidCapsuleAction(FluidIcons.FormatUnderlined, stringResource(R.string.qn_underline), { editor?.toggleUnderline() },
         selected = style.underline && TextAttribute.UNDERLINE !in formatting.mixed, grip = grip)
       val strike = stringResource(R.string.qn_strike)
-      Box(Modifier.sizeIn(minWidth = FluidFloatingCapsuleDefaults.ActionSize,
-        minHeight = FluidFloatingCapsuleDefaults.ActionSize)
-        .semantics { contentDescription = strike }
-        .fluidPressable(onClick = { editor?.toggleStrike() }, role = Role.Button, grip = grip),
-        contentAlignment = Alignment.Center) {
-        Text("S", textDecoration = TextDecoration.LineThrough, style = MaterialTheme.typography.titleMedium,
-          color = if (style.strike && TextAttribute.STRIKE !in formatting.mixed) MaterialTheme.colorScheme.primary
-          else MaterialTheme.colorScheme.onSurface)
+      val strikeSelected = style.strike && TextAttribute.STRIKE !in formatting.mixed
+      Box(
+        Modifier
+          .sizeIn(minWidth = FluidFloatingCapsuleDefaults.ActionSize, minHeight = FluidFloatingCapsuleDefaults.ActionSize)
+          .then(if (strikeSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer, FluidCapsuleShape) else Modifier)
+          .semantics {
+            contentDescription = strike
+            selected = strikeSelected
+          }
+          .fluidPressable(onClick = { editor?.toggleStrike() }, role = Role.Button, focusShape = FluidCapsuleShape, grip = grip),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "S",
+          textDecoration = TextDecoration.LineThrough,
+          style = MaterialTheme.typography.titleMedium,
+          color = if (strikeSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.clearAndSetSemantics {},
+        )
       }
       FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller_text),
         { editor?.setFontSize((size - 2).coerceAtLeast(8f)) }, enabled = size > 8, grip = grip)

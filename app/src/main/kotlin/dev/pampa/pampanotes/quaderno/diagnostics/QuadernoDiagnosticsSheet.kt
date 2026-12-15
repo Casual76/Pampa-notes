@@ -30,6 +30,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.BuildConfig
 import dev.pampa.pampanotes.R
@@ -231,21 +232,17 @@ private fun MetricRow(
     N7Status.WARN -> stringResource(R.string.qlotto6_diagnostics_status_warn)
     N7Status.NO_DATA -> stringResource(R.string.qlotto6_diagnostics_status_nd)
   }
-  val statusColor = when (status) {
-    N7Status.PASS -> MaterialTheme.colorScheme.primary
-    N7Status.WARN -> MaterialTheme.colorScheme.error
-    N7Status.NO_DATA -> MaterialTheme.colorScheme.onSurfaceVariant
+  val statusTone = when (status) {
+    N7Status.PASS -> FluidTone.Success
+    N7Status.WARN -> FluidTone.Danger
+    N7Status.NO_DATA -> FluidTone.Neutral
   }
   FluidListRow(
     title = title,
     subtitle = subtitle,
     disclosure = false,
     badge = {
-      Text(
-        text = statusText,
-        style = MaterialTheme.typography.labelMedium,
-        color = statusColor,
-      )
+      FluidStatusBadge(label = statusText, tone = statusTone)
     },
     modifier = Modifier.testTag(tag),
   )

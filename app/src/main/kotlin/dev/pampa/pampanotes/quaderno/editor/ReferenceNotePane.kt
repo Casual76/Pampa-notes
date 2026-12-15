@@ -1,7 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -14,7 +13,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,6 +30,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.ChevronLeft
 import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
@@ -119,6 +124,7 @@ internal fun ReferenceNotePane(
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.semantics { heading() },
         )
         Text(
           text = stringResource(R.string.qlotto6_split_readonly_badge),
@@ -181,18 +187,32 @@ internal fun ReferenceNotePane(
 
     WaitingMedia(page, document.missingMedia)
     if (loadError) {
-      Text(
-        text = stringResource(R.string.qn_media_error),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
+      val retryLabel = stringResource(R.string.qn_retry)
+      Box(
         modifier = Modifier
-          .clickable {
-            cache.retry()
-            loadError = false
-            canvas?.invalidate()
+          .fillMaxWidth()
+          .heightIn(min = FluidMetrics.TouchTarget)
+          .semantics {
+            liveRegion = LiveRegionMode.Polite
+            onClick(label = retryLabel, action = null)
           }
-          .padding(horizontal = FluidScreenDefaults.HorizontalPadding),
-      )
+          .fluidPressable(
+            onClick = {
+              cache.retry()
+              loadError = false
+              canvas?.invalidate()
+            },
+            role = Role.Button,
+          )
+          .padding(horizontal = FluidScreenDefaults.HorizontalPadding, vertical = FluidMetrics.GlassSpacing),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        Text(
+          text = stringResource(R.string.qn_media_error),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
     }
 
     Box(

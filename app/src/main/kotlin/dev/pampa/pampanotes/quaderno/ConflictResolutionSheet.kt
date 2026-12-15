@@ -31,8 +31,9 @@ internal fun ConflictResolutionSheet(
     onDismissRequest = onDismiss,
     paneTitle = title,
   ) {
+    val safeTitle = noteTitle.trim().let { if (it.length > 48) it.take(47).trimEnd { c -> c.isHighSurrogate() } + "…" else it }
     FluidSheetScaffold(
-      title = if (noteTitle.isBlank()) title else "$title · $noteTitle",
+      title = if (safeTitle.isEmpty()) title else "$title · $safeTitle",
       message = stringResource(R.string.qlottob_conflict_message),
       actions = {
         FluidButton(
@@ -59,7 +60,7 @@ internal fun ConflictResolutionSheet(
       FluidButton(
         text = stringResource(R.string.qlottob_conflict_use_disk),
         onClick = onUseDisk,
-        style = FluidButtonStyle.Plain,
+        style = FluidButtonStyle.Destructive,
         fillWidth = true,
         modifier = Modifier.testTag("qconflict:use_disk"),
       )

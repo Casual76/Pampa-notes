@@ -1,7 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +27,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
@@ -751,36 +752,52 @@ internal fun NotebookEditor(
       menu = { finish(); menu = it },
       switch = onSwitch?.let { open -> { finish(); open() } })
     if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
-      Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(if (state.save == SaveState.CONFLICT) R.string.qn_stale else R.string.qn_failed),
-          Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        if (state.save == SaveState.FAILED) FluidButton(stringResource(R.string.qn_retry), session::retry)
-        else if (note.draft == null) Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-          FluidButton(
-            stringResource(R.string.qn_keep_local),
-            {
-              finish()
-              focus.clearFocus()
-              onKeepLocal()
-            },
-          )
-          if (onResolveConflict != null) {
+      @OptIn(ExperimentalLayoutApi::class)
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = FluidScreenDefaults.HorizontalPadding, vertical = FluidMetrics.GlassSpacing / 2)
+          .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+      ) {
+        Text(
+          text = stringResource(if (state.save == SaveState.CONFLICT) R.string.qn_stale else R.string.qn_failed),
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+        ) {
+          if (state.save == SaveState.FAILED) {
+            FluidButton(stringResource(R.string.qn_retry), session::retry)
+          } else if (note.draft == null) {
             FluidButton(
-              stringResource(R.string.qlottob_conflict_resolve_button),
+              stringResource(R.string.qn_keep_local),
               {
                 finish()
                 focus.clearFocus()
-                onResolveConflict()
+                onKeepLocal()
               },
-              style = FluidButtonStyle.Tinted,
             )
+            if (onResolveConflict != null) {
+              FluidButton(
+                stringResource(R.string.qlottob_conflict_resolve_button),
+                {
+                  finish()
+                  focus.clearFocus()
+                  onResolveConflict()
+                },
+                style = FluidButtonStyle.Tinted,
+              )
+            }
           }
         }
       }
     }
     note.draft?.let { RecordingBar(session, it, ::finish, onRecover, readingOnly) }
     searchBannerQuery?.let { term ->
+      @OptIn(ExperimentalLayoutApi::class)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -789,19 +806,25 @@ internal fun NotebookEditor(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
       ) {
-        Text(
-          text = stringResource(R.string.qsearch_jump_banner, term),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSecondaryContainer,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+        FlowRow(
           modifier = Modifier.weight(1f),
-        )
-        FluidButton(
-          text = stringResource(R.string.qsearch_jump_open_find),
-          onClick = ::openSearch,
-          style = FluidButtonStyle.Tinted,
-        )
+          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+          itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.qsearch_jump_banner, term),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          FluidButton(
+            text = stringResource(R.string.qsearch_jump_open_find),
+            onClick = ::openSearch,
+            style = FluidButtonStyle.Tinted,
+          )
+        }
         FluidBarAction(
           icon = FluidIcons.Close,
           contentDescription = stringResource(R.string.qsearch_jump_clear),
@@ -847,12 +870,32 @@ internal fun NotebookEditor(
     }
     WaitingMedia(page, note.missingMedia)
     if (loadError) {
-      Text(stringResource(R.string.qn_media_error), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable {
-          cache.retry()
-          loadError = false
-          canvas?.invalidate()
-        }.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
+      val retryLabel = stringResource(R.string.qn_retry)
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = FluidMetrics.TouchTarget)
+          .semantics {
+            liveRegion = LiveRegionMode.Polite
+            onClick(label = retryLabel, action = null)
+          }
+          .fluidPressable(
+            onClick = {
+              cache.retry()
+              loadError = false
+              canvas?.invalidate()
+            },
+            role = Role.Button,
+          )
+          .padding(horizontal = FluidScreenDefaults.HorizontalPadding, vertical = FluidMetrics.GlassSpacing),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        Text(
+          text = stringResource(R.string.qn_media_error),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
     }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val physicalLeft = leftHanded != isRtl
@@ -1071,22 +1114,30 @@ internal fun NotebookEditor(
           ::toggleFullScreen,
           Modifier.align(if (physicalLeft) Alignment.TopStart else Alignment.TopEnd),
         )
-        Column(
-          modifier = Modifier.align(Alignment.TopCenter),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
-        ) {
-          if (note.paginated) PageIndicator(state.index, note.pages.size)
-          if (eyedropperActive && !readingOnly) {
-            EyedropperHintCapsule(
-              onCancel = { eyedropperActive = false },
-              modifier = Modifier.padding(
+        val showFloatingPagePill = note.paginated && (fullScreen || note.pages.size > 1)
+        if (note.paginated) {
+          // N2a/D46 · Il nodo resta sempre montato per continuità della regione viva TalkBack,
+          // ma non disegna la pillola scura duplicata sopra il titolo su note da 1 pagina fuori schermo intero.
+          PageIndicator(
+            index = state.index,
+            count = note.pages.size,
+            showVisual = showFloatingPagePill,
+            modifier = Modifier
+              .align(if (fullScreen) Alignment.TopCenter else Alignment.TopEnd)
+              .padding(end = if (fullScreen) 0.dp else FluidMetrics.GlassSpacing),
+          )
+        }
+        if (eyedropperActive && !readingOnly) {
+          EyedropperHintCapsule(
+            onCancel = { eyedropperActive = false },
+            modifier = Modifier
+              .align(Alignment.TopCenter)
+              .padding(
                 start = FluidMetrics.ScreenEdgeMargin,
                 end = FluidMetrics.ScreenEdgeMargin,
-                top = if (note.paginated) 0.dp else FluidMetrics.GroupSpacing,
+                top = if (showFloatingPagePill) FluidMetrics.TouchTarget else FluidMetrics.GroupSpacing,
               ),
-            )
-          }
+          )
         }
         shapeRevert?.let { (pid, raw, straight) ->
           if (!readingOnly && selection.isEmpty()) {
@@ -1737,10 +1788,12 @@ private fun EditorPlaybackBarHost(
 private fun PageStepper(index: Int, count: Int, open: () -> Unit, onIndex: (Int) -> Unit) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
     FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) }, enabled = index > 0)
+    val pageListLabel = stringResource(R.string.qn_page_list)
     Box(
       modifier = Modifier
         .defaultMinSize(minWidth = FluidMetrics.TouchTarget, minHeight = FluidMetrics.TouchTarget)
-        .clickable(onClickLabel = stringResource(R.string.qn_page_list), onClick = open)
+        .semantics { onClick(label = pageListLabel, action = null) }
+        .fluidPressable(onClick = open, role = Role.Button, focusShape = FluidCapsuleShape)
         .padding(horizontal = FluidMetrics.GlassSpacing),
       contentAlignment = Alignment.Center,
     ) {

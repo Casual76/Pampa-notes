@@ -82,7 +82,7 @@ internal fun PageList(
     selecting = false
     chosen = emptyList()
   }
-  FluidGlassModalPortal(visible = visible && !moving, onDismissRequest = close,
+  FluidGlassModalPortal(visible = visible && !moving && !formats, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
