@@ -1,0 +1,509 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import dev.pampa.pampanotes.core.quaderno.backup.*
+import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
+import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.newId
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class LocalBackupMeta(
+  val version: Int = 1,
+  val account: String,
+  val library: String,
+  val saltHex: String,
+)
+
+internal data class LocalBackupVerifyResult(
+  val catalog: BackupCatalog,
+  val latest: BackupVersion,
+)
+
+internal data class LocalBackupRestoreResult(
+  val version: BackupVersion,
+  val restoredNotes: Int,
+  val lockedNotes: Int,
+  val folders: LibraryPreferences,
+)
+
+/**
+ * Q9c (`SYNC.md`, T20/T21) · Backup locale cifrato AES-GCM con chiave derivata da passphrase utente
+ * (PBKDF2WithHmacSHA256, 120.000 iterazioni) indipendente dal Keystore del vecchio dispositivo, utilizzabile sia
+ * direttamente su cartella privata sia su qualsiasi cartella esterna SAF (`OpenDocumentTree`).
+ * - Mai salva la passphrase su disco né nei log e azzera sempre i byte grezzi di chiave in `finally`.
+ * - Convalida rigorosamente nomi UUID, path canonici e limiti byte contro path traversal / DoS SAF.
+ * - Conserva D54 (`info.locked`) e richiede `localProtectionReady()` prima di ripristinare note bloccate.
+ * - Non crea mai `publicationMarker` e non riavvia mai alcuna trascrizione.
+ */
+internal object LocalBackupManager {
+  private const val META_FILE = "backup-meta.json"
+  private const val BACKUP_BLOB_MIME = "application/x-quaderno-backup"
+  private const val PBKDF2_ITERATIONS = 120_000
+  private const val KEY_BITS = 256
+  private const val MAX_META_BYTES = 16L * 1024L
+  private const val SIZE_FILE_BYTES = 8L
+  private const val MAX_OBJECT_BYTES = 256L * 1024L * 1024L
+  private const val MAX_COPY_TITLE = 2048
+  private val json = Json { ignoreUnknownKeys = true }
+
+  fun captureToDirectory(
+    targetDir: File,
+    privateStagingParent: File,
+    store: NotebookStore,
+    folders: LibraryPreferences,
+    passphrase: CharArray,
+  ): BackupVersion {
+    require(passphrase.size >= 6) { "Frase segreta troppo corta" }
+    targetDir.mkdirs()
+    privateStagingParent.mkdirs()
+    val meta = readOrCreateMeta(targetDir)
+    val key = deriveKey(passphrase, meta.saltHex)
+    val objects = BackupObjects(
+      directory = targetDir,
+      account = UUID.fromString(meta.account),
+      library = UUID.fromString(meta.library),
+      key = key,
+      authorized = { true },
+    )
+    val backup = NotebookBackup(objects)
+    backup.recoverInterrupted(privateStagingParent)
+    val catalog = backup.catalog()
+    if (catalog.unreadable > 0) {
+      throw IOException("Backup esistente non leggibile con questa frase segreta")
+    }
+    val previous = catalog.versions.firstOrNull()?.id
+    val layout = BackupLayout(folders, emptySet()).also { it.validate() }
+    val captured = backup.capture(store, previous = previous, folders = BackupFolders(layout))
+    return backup.confirmCapture(captured.id)
+  }
+
+  fun verifyDirectory(
+    targetDir: File,
+    passphrase: CharArray,
+  ): LocalBackupVerifyResult {
+    require(passphrase.size >= 6) { "Frase segreta troppo corta" }
+    val meta = readMetaStrict(targetDir) ?: throw IOException("Nessun backup valido trovato")
+    val key = deriveKey(passphrase, meta.saltHex)
+    val objects = BackupObjects(
+      directory = targetDir,
+      account = UUID.fromString(meta.account),
+      library = UUID.fromString(meta.library),
+      key = key,
+      authorized = { true },
+    )
+    val backup = NotebookBackup(objects)
+    val catalog = backup.catalog()
+    val latest = catalog.versions.firstOrNull() ?: throw IOException("Nessuna generazione di backup trovata")
+    val verified = backup.verify(latest.id)
+    return LocalBackupVerifyResult(catalog, verified)
+  }
+
+  fun restoreFromDirectory(
+    targetDir: File,
+    privateStagingParent: File,
+    store: NotebookStore,
+    passphrase: CharArray,
+    generationId: UUID? = null,
+    localProtectionReady: () -> Boolean,
+  ): LocalBackupRestoreResult {
+    require(passphrase.size >= 6) { "Frase segreta troppo corta" }
+    privateStagingParent.mkdirs()
+    val meta = readMetaStrict(targetDir) ?: throw IOException("Nessun backup valido trovato")
+    val key = deriveKey(passphrase, meta.saltHex)
+    val objects = BackupObjects(
+      directory = targetDir,
+      account = UUID.fromString(meta.account),
+      library = UUID.fromString(meta.library),
+      key = key,
+      authorized = { true },
+    )
+    val backup = NotebookBackup(objects)
+    backup.recoverInterrupted(privateStagingParent)
+    val targetVersion = if (generationId != null) backup.verify(generationId)
+    else backup.snapshots().firstOrNull()?.let { backup.verify(it.id) }
+      ?: throw IOException("Nessuna generazione di backup trovata")
+
+    val dest = File(privateStagingParent, "restore-${UUID.randomUUID()}")
+    val assetScratch = File(privateStagingParent, "assets-${UUID.randomUUID()}").apply { mkdirs() }
+    try {
+      backup.restore(targetVersion.id, dest, localProtectionReady)
+      backup.confirmRestore(targetVersion.id, dest, localProtectionReady)
+
+      val existingIds = store.catalog().notes.mapTo(hashSetOf()) { it.id }
+      var restoredCount = 0
+      var lockedCount = 0
+      var restoredFolders = LibraryPreferences()
+
+      for (section in listOf("ordinary", "protected")) {
+        val area = File(dest, section)
+        if (!area.isDirectory) continue
+        val prefsFile = File(area, "quaderno_library.json")
+        if (prefsFile.isFile) {
+          val sectionPrefs = json.decodeFromString<LibraryPreferences>(prefsFile.readText(Charsets.UTF_8))
+          restoredFolders = mergeLibraryPreferencesSafely(restoredFolders, sectionPrefs)
+        }
+        val notesDir = File(area, "notes")
+        for (pn in notesDir.listFiles().orEmpty().sortedBy { it.name }) {
+          if (!pn.isFile || !pn.name.endsWith(".pn")) continue
+          val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
+          try {
+            if (doc.info.id !in existingIds) {
+              // Ripristino pulito su dispositivo vuoto o nota assente: conserva ID, cartella e blocco D54, 0 trascrizioni.
+              store.save(doc.copy(revision = 0L), assets)
+            } else {
+              // Nota già presente localmente: non sovrascrivere mai lavoro locale silenziosamente.
+              val copyTitle = boundedBackupTitle(doc.info.title)
+              if (doc.info.trashedAt != null) {
+                // `duplicateContent` rifiuta le note nel cestino: salva con nuovo ID preservando stato cestino e D54.
+                val reassigned = doc.copy(
+                  info = doc.info.copy(id = newId(), title = copyTitle),
+                  revision = 0L,
+                )
+                store.save(reassigned, assets)
+              } else {
+                store.saveLocalCopy(doc, assets, copyTitle)
+              }
+            }
+            restoredCount++
+            if (doc.info.locked) lockedCount++
+          } finally {
+            assets.values.forEach { it.delete() }
+          }
+        }
+      }
+      return LocalBackupRestoreResult(targetVersion, restoredCount, lockedCount, restoredFolders)
+    } finally {
+      dest.deleteRecursively()
+      assetScratch.deleteRecursively()
+    }
+  }
+
+  // ── Bridge SAF (`OpenDocumentTree`) ────────────────────────────────────────────────────────────────────
+
+  fun captureToTree(
+    context: Context,
+    treeUri: Uri,
+    store: NotebookStore,
+    folders: LibraryPreferences,
+    passphrase: CharArray,
+  ): BackupVersion {
+    val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
+    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
+    val work = File(rootStage, "cap-${UUID.randomUUID()}").apply { mkdirs() }
+    val repo = File(work, "repo").apply { mkdirs() }
+    val parent = File(work, "parent").apply { mkdirs() }
+    try {
+      pullExistingBackupFromTree(context, tree, repo)
+      val version = captureToDirectory(repo, parent, store, folders, passphrase)
+      pushBackupToTree(context, repo, tree, version.id)
+      return version
+    } finally {
+      work.deleteRecursively()
+    }
+  }
+
+  fun verifyTree(
+    context: Context,
+    treeUri: Uri,
+    passphrase: CharArray,
+  ): LocalBackupVerifyResult {
+    val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
+    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
+    val work = File(rootStage, "ver-${UUID.randomUUID()}").apply { mkdirs() }
+    val repo = File(work, "repo").apply { mkdirs() }
+    try {
+      pullExistingBackupFromTree(context, tree, repo)
+      return verifyDirectory(repo, passphrase)
+    } finally {
+      work.deleteRecursively()
+    }
+  }
+
+  /**
+   * Q9c · Ripristina da cartella SAF con un solo download: prima verifica l'ultima generazione sullo staging locale,
+   * invoca [authorizeProtection] se `needsProtection` (note D54 o radici protette) e solo poi scrive in [store].
+   */
+  suspend fun restoreFromTree(
+    context: Context,
+    treeUri: Uri,
+    store: NotebookStore,
+    passphrase: CharArray,
+    authorizeProtection: suspend (BackupVersion) -> Boolean,
+  ): LocalBackupRestoreResult {
+    val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
+    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
+    val work = File(rootStage, "res-${UUID.randomUUID()}").apply { mkdirs() }
+    val repo = File(work, "repo").apply { mkdirs() }
+    val parent = File(work, "parent").apply { mkdirs() }
+    try {
+      val verified = withContext(Dispatchers.IO) {
+        pullExistingBackupFromTree(context, tree, repo)
+        verifyDirectory(repo, passphrase)
+      }
+      val ready = if (verified.latest.needsProtection) {
+        authorizeProtection(verified.latest)
+      } else {
+        // Anche per backup pre-Lotto B senza flag `locked` sul manifest: se un archivio contiene `info.locked == true`,
+        // `NotebookBackup` blocca se `ready` è false.
+        false
+      }
+      if (verified.latest.needsProtection && !ready) {
+        throw SecurityException("Set up local protection first")
+      }
+      return withContext(Dispatchers.IO) {
+        restoreFromDirectory(
+          targetDir = repo,
+          privateStagingParent = parent,
+          store = store,
+          passphrase = passphrase,
+          generationId = verified.latest.id,
+          localProtectionReady = { ready },
+        )
+      }
+    } finally {
+      work.deleteRecursively()
+    }
+  }
+
+  fun cleanAbandonedStaging(context: Context) {
+    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage")
+    if (rootStage.isDirectory) rootStage.listFiles()?.forEach { it.deleteRecursively() }
+  }
+
+  /**
+   * Unisce le cartelle ripristinate con quelle locali mantenendo precedenza locale (`restored + local`)
+   * e spezzando eventuali cicli nei `parentId` verso `NoteInfo.ROOT`.
+   */
+  internal fun mergeLibraryPreferencesSafely(
+    local: LibraryPreferences,
+    restored: LibraryPreferences,
+  ): LibraryPreferences {
+    val mergedRaw = restored.folders + local.folders
+    val sanitized = linkedMapOf<String, LibraryFolder>()
+    for ((id, folder) in mergedRaw) {
+      val visited = hashSetOf(id)
+      var parent = folder.parentId
+      var valid = true
+      while (parent != NoteInfo.ROOT) {
+        if (!visited.add(parent)) {
+          valid = false
+          break
+        }
+        val next = mergedRaw[parent]
+        if (next == null) {
+          valid = false
+          break
+        }
+        parent = next.parentId
+      }
+      sanitized[id] = if (valid) folder else folder.copy(parentId = NoteInfo.ROOT)
+    }
+    return local.copy(
+      folders = sanitized,
+      papers = restored.papers + local.papers,
+      spacings = restored.spacings + local.spacings,
+    )
+  }
+
+  private fun pullExistingBackupFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+    val resolver = context.contentResolver
+    val repoCanonical = localRepo.canonicalFile.toPath()
+    val children = tree.listFiles()
+    children.firstOrNull { it.isFile && it.name == META_FILE }?.let { metaDoc ->
+      val metaOut = safeChild(localRepo, repoCanonical, META_FILE)
+      resolver.openInputStream(metaDoc.uri)?.use { input ->
+        copyBounded(input, metaOut, MAX_META_BYTES)
+      } ?: throw IOException("Impossibile leggere $META_FILE")
+    }
+    for (child in children) {
+      val name = child.name ?: continue
+      if (!child.isDirectory || !name.endsWith(".snapshot")) continue
+      val snapUuid = name.removeSuffix(".snapshot")
+      if (!isCanonicalUuid(snapUuid)) continue
+      val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
+      val snapCanonical = snapDir.canonicalFile.toPath()
+      for (entry in child.listFiles()) {
+        val entryName = entry.name ?: continue
+        if (!entry.isFile) continue
+        val limit = when {
+          entryName == "size" -> SIZE_FILE_BYTES
+          entryName.endsWith(".obj") && isCanonicalUuid(entryName.removeSuffix(".obj")) -> MAX_OBJECT_BYTES
+          else -> continue
+        }
+        val outFile = safeChild(snapDir, snapCanonical, entryName)
+        resolver.openInputStream(entry.uri)?.use { input ->
+          copyBounded(input, outFile, limit)
+        } ?: throw IOException("Impossibile leggere $entryName")
+      }
+    }
+  }
+
+  private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID) {
+    val resolver = context.contentResolver
+    val createdDocs = mutableListOf<DocumentFile>()
+    try {
+      // 1. Scrive `backup-meta.json` se assente.
+      val localMeta = File(localRepo, META_FILE)
+      if (tree.findFile(META_FILE) == null) {
+        val destMeta = tree.createFile("application/json", META_FILE)
+          ?: throw IOException("Impossibile scrivere meta backup")
+        createdDocs += destMeta
+        if (destMeta.name != META_FILE) {
+          throw IOException("Il provider SAF ha alterato il nome di $META_FILE in ${destMeta.name}")
+        }
+        resolver.openOutputStream(destMeta.uri, "wt")?.use { out ->
+          localMeta.inputStream().use { it.copyTo(out) }
+        } ?: throw IOException("Stream SAF non disponibile")
+      }
+      // 2. Scrive prima tutti gli `.obj` e per ultimo il file `size` (marcatore atomico di completamento).
+      val snapName = "$generationId.snapshot"
+      val localSnap = File(localRepo, snapName)
+      val existingSnap = tree.findFile(snapName)
+      val remoteSnap = existingSnap ?: tree.createDirectory(snapName)?.also { createdDocs += it }
+        ?: throw IOException("Impossibile creare cartella snapshot")
+      val existingNames = remoteSnap.listFiles().mapNotNullTo(hashSetOf()) { it.name }
+      val files = localSnap.listFiles().orEmpty().sortedBy { if (it.name == "size") 1 else 0 }
+      for (f in files) {
+        if (!f.isFile || (f.name != "size" && !f.name.endsWith(".obj"))) continue
+        if (f.name in existingNames) continue
+        // MIME non registrato così `ExternalStorageProvider` non aggiunge suffissi `.bin` a `size` o `*.obj`.
+        val dest = remoteSnap.createFile(BACKUP_BLOB_MIME, f.name)
+          ?: throw IOException("Impossibile scrivere ${f.name}")
+        createdDocs += dest
+        if (dest.name != f.name) {
+          throw IOException("Il provider SAF ha alterato il nome di ${f.name} in ${dest.name}")
+        }
+        resolver.openOutputStream(dest.uri, "wt")?.use { out ->
+          f.inputStream().use { it.copyTo(out) }
+        } ?: throw IOException("Stream SAF non disponibile")
+        existingNames += f.name
+      }
+    } catch (t: Throwable) {
+      createdDocs.asReversed().forEach { doc -> runCatching { doc.delete() } }
+      throw t
+    }
+  }
+
+  private fun safeChild(parent: File, parentCanonical: java.nio.file.Path, name: String): File {
+    require(name.isNotEmpty() && '/' !in name && '\\' !in name && name != "." && name != "..") {
+      "Nome file backup non valido: $name"
+    }
+    val file = File(parent, name)
+    require(file.canonicalFile.toPath().startsWith(parentCanonical)) { "Percorso fuori staging: $name" }
+    return file
+  }
+
+  private fun copyBounded(input: InputStream, target: File, maxBytes: Long) {
+    val buffer = ByteArray(16 * 1024)
+    var total = 0L
+    target.outputStream().use { out ->
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) throw IOException("File backup oltre il limite ($maxBytes B)")
+        out.write(buffer, 0, read)
+      }
+    }
+  }
+
+  private fun isCanonicalUuid(value: String): Boolean {
+    if (value.length != 36) return false
+    return runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+  }
+
+  private fun validateMeta(meta: LocalBackupMeta): LocalBackupMeta {
+    if (meta.version != 1) throw IOException("Versione backup non supportata: ${meta.version}")
+    if (!isCanonicalUuid(meta.account) || !isCanonicalUuid(meta.library)) {
+      throw IOException("Metadati backup non validi (UUID)")
+    }
+    if (meta.saltHex.length < 32 || meta.saltHex.length % 2 != 0 ||
+      !meta.saltHex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    ) {
+      throw IOException("Metadati backup non validi (salt)")
+    }
+    return meta
+  }
+
+  private fun readMetaStrict(dir: File): LocalBackupMeta? {
+    val file = File(dir, META_FILE)
+    if (!file.exists()) return null
+    if (!file.isFile || file.length() > MAX_META_BYTES) {
+      throw IOException("Metadati backup corrotti o fuori limite")
+    }
+    val parsed = try {
+      json.decodeFromString<LocalBackupMeta>(file.readText(Charsets.UTF_8))
+    } catch (e: Exception) {
+      throw IOException("Metadati backup corrotti", e)
+    }
+    return validateMeta(parsed)
+  }
+
+  private fun readOrCreateMeta(dir: File): LocalBackupMeta {
+    readMetaStrict(dir)?.let { return it }
+    val existingSnapshots = dir.listFiles().orEmpty().any { it.isDirectory && it.name.endsWith(".snapshot") }
+    if (existingSnapshots) {
+      throw IOException("Cartella backup incompleta: manca $META_FILE")
+    }
+    val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    val meta = LocalBackupMeta(
+      version = 1,
+      account = UUID.randomUUID().toString(),
+      library = UUID.randomUUID().toString(),
+      saltHex = salt.joinToString("") { "%02x".format(it) },
+    )
+    val file = File(dir, META_FILE)
+    file.outputStream().use { out ->
+      out.write(json.encodeToString(meta).encodeToByteArray())
+      out.fd.sync()
+    }
+    return meta
+  }
+
+  private fun boundedBackupTitle(original: String): String {
+    if (original.isBlank()) return "Backup"
+    val suffix = " (backup)"
+    val maxBase = (MAX_COPY_TITLE - suffix.length).coerceAtLeast(1)
+    val trimmed = if (original.length <= maxBase) original else {
+      original.take(maxBase).trimEnd { it.isHighSurrogate() }
+    }
+    return "$trimmed$suffix"
+  }
+
+  internal fun deriveKey(passphrase: CharArray, saltHex: String): SecretKey {
+    require(saltHex.length >= 32 && saltHex.length % 2 == 0) { "Salt non valido" }
+    val salt = ByteArray(saltHex.length / 2) { i ->
+      saltHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+    }
+    val spec = PBEKeySpec(passphrase, salt, PBKDF2_ITERATIONS, KEY_BITS)
+    var rawKey: ByteArray? = null
+    return try {
+      val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+      rawKey = factory.generateSecret(spec).encoded
+      SecretKeySpec(rawKey, "AES")
+    } finally {
+      spec.clearPassword()
+      rawKey?.fill(0)
+    }
+  }
+}

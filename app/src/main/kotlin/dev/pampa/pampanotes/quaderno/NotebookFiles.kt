@@ -8,9 +8,11 @@ import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
+import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
+import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
@@ -58,12 +60,19 @@ internal enum class NotebookFormat(val extension: String, val mime: String, val 
   PDF("pdf", "application/pdf", R.string.qn_format_pdf, R.string.qn_delivery_pdf),
   WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     R.string.qn_format_word, R.string.qn_delivery_word),
+  MARKDOWN("md", "text/markdown", R.string.qn_format_markdown, R.string.qn_delivery_markdown),
 }
 
-internal data class ExportRequest(val ids: List<String>, val separate: Boolean, val format: NotebookFormat) {
+internal data class ExportRequest(
+  val ids: List<String>,
+  val separate: Boolean,
+  val format: NotebookFormat,
+  val pageBreaks: Map<String, List<Float>> = emptyMap(),
+  val oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
+) {
   init {
     require(ids.size in 1..1000 && ids.distinct().size == ids.size && ids.all { NotebookDocument.validId(it) })
-    require(separate || ids.size == 1 || format != NotebookFormat.WORD)
+    require(separate || ids.size == 1 || format == NotebookFormat.PN || format == NotebookFormat.PDF)
   }
 
   val groups: List<List<String>> get() = if (separate) ids.map { listOf(it) } else listOf(ids)
@@ -219,7 +228,13 @@ internal class NotebookFiles(
     check(file.length() > 0L)
   }
 
-  private suspend fun prepareCopy(ids: List<String>, format: NotebookFormat, prepared: File) {
+  private suspend fun prepareCopy(
+    ids: List<String>,
+    format: NotebookFormat,
+    prepared: File,
+    pageBreaks: Map<String, List<Float>> = emptyMap(),
+    oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
+  ) {
     val task = currentCoroutineContext()
     val job = requireNotNull(task[Job])
     task.ensureActive()
@@ -243,7 +258,7 @@ internal class NotebookFiles(
         require(ids.size <= 512)
         val notes = store.loadSelection(ids)
         if (notes.any { it.info.locked }) throw LockedNoteActionBlocked()
-        prepared.outputStream().buffered().use { printer.writePdf(notes, it) }
+        prepared.outputStream().buffered().use { printer.writePdf(notes, it, pageBreaks, oversizedPolicy) }
       }
       NotebookFormat.WORD -> {
         val note = store.load(ids.single())
@@ -251,7 +266,10 @@ internal class NotebookFiles(
         media.pdfPages().use { backgrounds ->
           val graphics = printer.WordGraphics(note, backgrounds)
           prepared.outputStream().use { stream ->
-            NotebookWord.writeLayers(note, stream,
+            NotebookWord.writeLayers(
+              note = note,
+              output = stream,
+              avoidSplits = true,
               render = { page, top, height, output ->
                 runBlocking(job) { graphics.render(page, top, height, output, InkLayer.BEHIND_TEXT) }
               },
@@ -260,6 +278,13 @@ internal class NotebookFiles(
               },
             )
           }
+        }
+      }
+      NotebookFormat.MARKDOWN -> {
+        val note = store.load(ids.single())
+        if (note.info.locked) throw LockedNoteActionBlocked()
+        prepared.bufferedWriter(Charsets.UTF_8).use { writer ->
+          NotebookMarkdown.write(note, writer)
         }
       }
     }
@@ -283,7 +308,7 @@ internal class NotebookFiles(
       var created: DocumentFile? = null
       try {
         val selected = context.noteRevisions(store, ids, unlockedOnly)
-        prepareCopy(ids, format, prepared)
+        prepareCopy(ids, format, prepared, request.pageBreaks, request.oversizedPolicy)
         if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
         if (directory != null) {
           val info = store.inspect(ids.single()).info

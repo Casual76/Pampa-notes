@@ -16,16 +16,27 @@ internal const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/
 object NotebookWord {
   data class Region(val pageIndex: Int, val top: Float, val height: Float, val hasGraphics: Boolean)
 
+  /** Q8 · Controlla in preflight se almeno una figura collegata in linea esce dai bordi della pagina. */
+  fun hasFigureOutsidePage(note: NotebookDocument): Boolean = noteHasFigureOutsidePage(note)
+
   /** One region per sheet. [Region.hasGraphics] includes both background and tape. */
-  fun regions(note: NotebookDocument): List<Region> = pageRegions(note).map {
-    Region(it.pageIndex, it.top, it.height, it.hasGraphics)
-  }
+  fun regions(note: NotebookDocument, avoidSplits: Boolean = false): List<Region> =
+    pageRegions(note, avoidSplits = avoidSplits).map {
+      Region(it.pageIndex, it.top, it.height, it.hasGraphics)
+    }
 
   fun write(
     note: NotebookDocument,
     output: OutputStream,
     render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
-  ) = writePackage(note, output, render, null)
+  ) = writePackage(note, output, render, null, avoidSplits = false)
+
+  fun write(
+    note: NotebookDocument,
+    output: OutputStream,
+    avoidSplits: Boolean,
+    render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+  ) = writePackage(note, output, render, null, avoidSplits)
 
   /**
    * [render] draws only the background, pictures and non-tape ink. [renderTape] draws only
@@ -38,15 +49,24 @@ object NotebookWord {
     output: OutputStream,
     render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
     renderTape: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
-  ) = writePackage(note, output, render, renderTape)
+  ) = writePackage(note, output, render, renderTape, avoidSplits = false)
+
+  fun writeLayers(
+    note: NotebookDocument,
+    output: OutputStream,
+    avoidSplits: Boolean,
+    render: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+    renderTape: (pageIndex: Int, top: Float, height: Float, png: OutputStream) -> Unit,
+  ) = writePackage(note, output, render, renderTape, avoidSplits)
 
   private fun writePackage(
     note: NotebookDocument,
     output: OutputStream,
     render: (Int, Float, Float, OutputStream) -> Unit,
     renderTape: ((Int, Float, Float, OutputStream) -> Unit)?,
+    avoidSplits: Boolean,
   ) {
-    val regions = pageRegions(note, separateTape = renderTape != null)
+    val regions = pageRegions(note, separateTape = renderTape != null, avoidSplits = avoidSplits)
     val hyperlinks = linkedMapOf<String, String>()
     for (page in note.pages) {
       for (link in TextLinks.find(page.text.value)) {

@@ -277,6 +277,32 @@ class PageTextEditor(initial: PageText = PageText()) {
   }
 
   fun replace(start: Int, end: Int, inserted: String, recordedAt: AudioAnchor? = null) {
+    replaceInternal(start, end, inserted, recordedAt, preserveAnchors = false)
+  }
+
+  /**
+   * Q10 · Sostituzione controllata (Grammar Diff) che preserva sia gli stili `TextSpan` sia eventuali `TextAnchor`
+   * audio che coprono la parola corretta, rifiutando modifiche che tocchino ancore `\n` di figure o tabelle.
+   */
+  fun replacePreservingAnchors(start: Int, end: Int, inserted: String): Boolean {
+    val old = page.value
+    if (start !in 0..end || end > old.length || !old.isBoundary(start) || !old.isBoundary(end) || !inserted.isValidUtf16()) {
+      return false
+    }
+    if (page.figures.any { it.offset in start until end } || page.tables.any { it.offset in start until end }) {
+      return false
+    }
+    replaceInternal(start, end, inserted, recordedAt = null, preserveAnchors = true)
+    return true
+  }
+
+  private fun replaceInternal(
+    start: Int,
+    end: Int,
+    inserted: String,
+    recordedAt: AudioAnchor?,
+    preserveAnchors: Boolean,
+  ) {
     val old = page.value
     require(start in 0..end && end <= old.length && old.isBoundary(start) && old.isBoundary(end))
     require(inserted.isValidUtf16())
@@ -284,19 +310,23 @@ class PageTextEditor(initial: PageText = PageText()) {
     val removed = old.substring(start, end)
     val cursor = start + inserted.length
     if (removed != inserted) {
-      val prefix = removed.commonPrefixWith(inserted).length
-      val suffix = removed.substring(prefix).commonSuffixWith(inserted.substring(prefix)).length
+      var prefix = removed.commonPrefixWith(inserted).length
+      if (prefix > 0 && removed[prefix - 1].isHighSurrogate()) prefix--
+      var suffix = removed.substring(prefix).commonSuffixWith(inserted.substring(prefix)).length
+      if (suffix > 0 && removed[removed.length - suffix].isLowSurrogate()) suffix--
       val from = start + prefix
       val to = end - suffix
       val count = inserted.length - prefix - suffix
       val style = typingStyle?.takeIf { start == selectionStart }
         ?: if (from < to) styleAt(from) else insertionStyle(from)
+      val nextText = old.replaceRange(start, end, inserted)
       rewrite(from, to, count) { addRun(from, from + count, style) }
-      val timed = timedReplacement(from, to, count, recordedAt)
+      val timed = if (preserveAnchors) remapAnchorsPreserving(from, to, count, nextText)
+      else timedReplacement(from, to, count, recordedAt)
       val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
       val figures = page.remapFigures(from, to, count)
       val tables = page.remapTables(from, to, count)
-      page = PageText(old.replaceRange(start, end, inserted), runs, timed, paragraphs, figures, tables)
+      page = PageText(nextText, runs, timed, paragraphs, figures, tables)
     }
     selectionStart = cursor
     selectionEnd = cursor
@@ -361,6 +391,69 @@ class PageTextEditor(initial: PageText = PageText()) {
           if (anchor.start < start) add(anchor.copy(end = start))
           if (anchor.end > end) add(anchor.copy(start = start + count, end = anchor.end + delta))
         }
+      }
+    }
+  }
+
+  private fun remapAnchorsPreserving(start: Int, end: Int, count: Int, nextText: String): List<TextAnchor> = buildList {
+    val newLength = nextText.length
+    val delta = count - (end - start)
+    var prevEnd = 0
+    fun snapStart(pos: Int): Int {
+      var p = pos.coerceIn(prevEnd, newLength)
+      if (p < newLength && nextText[p].isLowSurrogate()) p = (p + 1).coerceAtMost(newLength)
+      return p
+    }
+    fun snapEnd(pos: Int, minStart: Int): Int {
+      var p = pos.coerceIn(minStart, newLength)
+      if (p < newLength && nextText[p].isLowSurrogate()) {
+        p = if (p + 1 <= newLength) p + 1 else (p - 1).coerceAtLeast(minStart)
+      }
+      return p
+    }
+    for (anchor in page.anchors) {
+      val mappedStart: Int
+      val mappedEnd: Int
+      when {
+        anchor.end <= start -> {
+          mappedStart = anchor.start
+          mappedEnd = anchor.end
+        }
+        anchor.start >= end -> {
+          mappedStart = anchor.start + delta
+          mappedEnd = anchor.end + delta
+        }
+        anchor.start <= start && anchor.end >= end -> {
+          // L'ancora contiene l'intera modifica (es. parola corretta): la conserva riadattando la fine.
+          mappedStart = anchor.start
+          mappedEnd = anchor.end + delta
+        }
+        anchor.start < start -> {
+          // Inizia prima della modifica e finisce dentro: conserva il tratto prima della modifica.
+          mappedStart = anchor.start
+          mappedEnd = start
+        }
+        anchor.end > end -> {
+          // Inizia dentro e prosegue dopo la modifica: conserva il tratto dopo la modifica.
+          mappedStart = start + count
+          mappedEnd = anchor.end + delta
+        }
+        else -> {
+          // Completamente interna al tratto sostituito: preserva solo se il testo è stato sostituito (count > 0)
+          // mappando proporzionalmente dentro [start, start + count) senza allargare sul resto.
+          if (count <= 0) continue
+          val oldSpan = (end - start).coerceAtLeast(1)
+          val relStart = ((anchor.start - start).toLong() * count / oldSpan).toInt()
+          val relEnd = (((anchor.end - start).toLong() * count + oldSpan - 1) / oldSpan).toInt().coerceAtLeast(relStart + 1)
+          mappedStart = (start + relStart).coerceAtMost(start + count)
+          mappedEnd = (start + relEnd).coerceAtMost(start + count)
+        }
+      }
+      val safeStart = snapStart(mappedStart)
+      val safeEnd = snapEnd(mappedEnd, safeStart)
+      if (safeEnd > safeStart) {
+        add(anchor.copy(start = safeStart, end = safeEnd))
+        prevEnd = safeEnd
       }
     }
   }

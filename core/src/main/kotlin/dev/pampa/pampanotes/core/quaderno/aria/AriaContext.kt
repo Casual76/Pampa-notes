@@ -57,6 +57,12 @@ data class TranscriptContext(
   val truncated: Boolean,
 )
 
+/** Q10 · Finestra candidata di trascrizione scoperta dai soli metadati/ancore (senza leggere il testo parlato). */
+data class TranscriptCandidate(
+  val recordingTitle: String,
+  val window: TranscriptWindow,
+)
+
 object AriaContext {
   const val MAX_WINDOW_MS = 30_000L
 

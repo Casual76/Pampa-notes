@@ -135,6 +135,18 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     tap = null
   }
 
+  /** Q9c · Verifica senza side-effect se il tocco cade su un nastro di studio già esistente sulla pagina attiva. */
+  fun hitsTapeAt(at: SheetPoint, pen: Boolean): Boolean {
+    if (strips.isEmpty()) return false
+    val scale = sheet.pageScale()
+    if (at.x !in 0.0..sheet.page.width.toDouble() || at.y !in 0.0..sheet.page.height.toDouble()) return false
+    val tolerance = (if (pen) 2.0 else 6.0) * sheet.resources.displayMetrics.density / scale
+    val visible = frame
+    val hit = if (visible != null) visible.tapeAt(at, tolerance, revealed)
+      else StudyTape.hit(strips, at, skip = revealed) ?: StudyTape.hit(strips, at, tolerance)
+    return hit != null
+  }
+
   /** SheetTouch owns the pointer and decides whether the side button invoked the eraser. */
   fun start(screen: ScreenPoint, at: SheetPoint, pen: Boolean) {
     if (strips.isEmpty()) return

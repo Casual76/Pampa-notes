@@ -17,10 +17,10 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal enum class BackupKind { CONTENT, MANIFEST }
+enum class BackupKind { CONTENT, MANIFEST }
 
 /** Directory privata con un solo scrittore. Il chiamante assegna UUID casuali mai riutilizzati. */
-internal class BackupObjects(
+class BackupObjects(
   val directory: File,
   val account: UUID,
   val library: UUID,

@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.aria.GrammarEdit
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
@@ -415,6 +416,48 @@ class NotebookSession private constructor(
     }
     if (previous.document.pages == pages) return true
     replace(previous.document.copy(pages = pages), index = matches.first().index)
+    return true
+  }
+
+  /**
+   * Q10 (`LEZIONE.md` §2) · Applica in 1 solo passo atomico di Undo un insieme ordinato di correzioni Grammar Diff,
+   * verificando la revisione corrente, il testo atteso, i confini di grafema e preservando `TextSpan` e `TextAnchor`.
+   */
+  @Synchronized fun applyGrammarEdits(
+    expectedRevision: Long,
+    pageId: String,
+    expectedText: PageText,
+    edits: List<GrammarEdit>,
+  ): Boolean {
+    if (finished || edits.isEmpty() || edits.size > 500) return false
+    val previous = current.value
+    if (previous.save == SaveState.CONFLICT || previous.document.draft != null) return false
+    if (previous.document.revision != expectedRevision) return false
+    val pageIndex = previous.document.pages.indexOfFirst { it.id == pageId }
+    if (pageIndex < 0) return false
+    val page = previous.document.pages[pageIndex]
+    if (page.text != expectedText) return false
+    val raw = page.text.value
+    val boundaries = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT).apply { setText(raw) }
+    val sorted = edits.sortedBy { it.start }
+    var prevEnd = 0
+    for (edit in sorted) {
+      if (edit.start < prevEnd || edit.end > raw.length) return false
+      if (!boundaries.isBoundary(edit.start) || !boundaries.isBoundary(edit.end)) return false
+      if (raw.substring(edit.start, edit.end) != edit.original) return false
+      if (page.text.figures.any { it.offset in edit.start until edit.end } ||
+        page.text.tables.any { it.offset in edit.start until edit.end }) return false
+      prevEnd = edit.end
+    }
+    val editor = PageTextEditor(page.text)
+    for (edit in sorted.asReversed()) {
+      if (!editor.replacePreservingAnchors(edit.start, edit.end, edit.replacement)) return false
+    }
+    val updatedPage = position(page.copy(text = editor.page), previous.document.paginated)
+    val pages = previous.document.pages.toMutableList()
+    pages[pageIndex] = updatedPage
+    lastGroup = null
+    replace(previous.document.copy(pages = pages), group = null, index = pageIndex)
     return true
   }
 

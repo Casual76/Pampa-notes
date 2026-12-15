@@ -73,6 +73,8 @@ internal fun QuadernoSettingsPage(
   onFingerTapUndo: (Boolean) -> Unit = {},
   leftHanded: Boolean = false,
   onLeftHanded: (Boolean) -> Unit = {},
+  lastBackupLabel: String? = null,
+  onOpenBackupFolder: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val toolPrefs = remember(context) { ToolPreferences(context) }
@@ -270,6 +272,16 @@ internal fun QuadernoSettingsPage(
           QuadernoSettingsSection.Library -> {
             item("library") {
               FluidListGroup {
+                if (onOpenBackupFolder != null) {
+                  FluidListRow(
+                    title = stringResource(R.string.qlottob_backup_title),
+                    subtitle = lastBackupLabel?.let { stringResource(R.string.qlottob_backup_last_ok, it) }
+                      ?: stringResource(R.string.qlottob_backup_subtitle),
+                    onClick = onOpenBackupFolder,
+                    modifier = Modifier.testTag("qsettings:backup"),
+                  )
+                  FluidListDivider()
+                }
                 FluidListRow(title = trash, subtitle = trashRule, disclosure = false)
                 FluidListDivider()
                 FluidListRow(title = clearRecents, subtitle = clearRecentsDetail, onClick = { confirmClear = true })

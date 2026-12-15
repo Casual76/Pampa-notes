@@ -68,6 +68,8 @@ import dev.pampa.pampanotes.quaderno.library.NoteTemplateSheet
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanOverlay
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
+import dev.pampa.pampanotes.quaderno.output.PdfPaginationPreviewSheet
+import dev.pampa.pampanotes.quaderno.output.QuadernoExportSheet
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 
 internal const val ACTION_QUADERNO_NEW_NOTE = "dev.pampa.pampanotes.quaderno.action.NEW_NOTE"
@@ -264,10 +266,22 @@ internal fun QuadernoApp(
                 .semantics { liveRegion = LiveRegionMode.Polite })
           }
         }
-        NotebookDialogs(model)
+        NotebookDialogs(model, authenticator)
         review?.let {
-          NotebookAriaPanel(it, model.aria::select, model.aria::search, model::openAriaResult,
-            model.aria::toggleImage, model.aria::dismiss)
+          NotebookAriaPanel(
+            state = it,
+            select = model.aria::select,
+            search = model.aria::search,
+            open = model::openAriaResult,
+            toggleImage = model.aria::toggleImage,
+            dismiss = model.aria::dismiss,
+            onRefreshContext = model.aria::refreshAfterChange,
+            onRecordTurn = { model.aria.recordCurrentTurn() },
+            onReadTranscript = model.aria::requestTranscript,
+            onAcceptGrammar = { id -> model.aria.acceptGrammarEdit(id) },
+            onIgnoreGrammar = model.aria::ignoreGrammarEdit,
+            onAcceptAllGrammar = { model.aria.acceptAllGrammarEdits() },
+          )
         }
         FluidGlassModalHost(state = host, backdrop = backdrop)
         FluidNotificationHost(state = notices, backdrop = backdrop)
@@ -402,6 +416,8 @@ private fun NotebookPages(
         onFingerTapUndo = model.device::chooseFingerTapUndo,
         leftHanded = model.device.leftHanded,
         onLeftHanded = model.device::chooseLeftHanded,
+        lastBackupLabel = model.device.lastBackupVerified,
+        onOpenBackupFolder = model::requestBackupFolderPicker,
       )
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
@@ -512,6 +528,7 @@ private fun NotebookPages(
                 },
                 onRecover = model::recoverRecording,
                 onKeepLocal = model::keepLocalCopy,
+                onResolveConflict = model::openConflictResolution,
                 onBack = model::close,
                 onEditorInput = model::editorInput,
                 onAddPdf = { scope.launch {
@@ -621,11 +638,47 @@ internal fun conversionMessage(notice: ConversionNotice, hasSource: Boolean): St
 }
 
 @Composable
-private fun NotebookDialogs(model: QuadernoViewModel) {
+private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthenticator) {
   val createPn = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PN.mime), model::write)
   val createPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PDF.mime), model::write)
   val createWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.WORD.mime), model::write)
+  val createMarkdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.MARKDOWN.mime), model::write)
   val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::write)
+  val backupTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    model.onBackupFolderPicked(uri)
+  }
+  val backupFailedText = stringResource(R.string.qlottob_backup_failed)
+  LaunchedEffect(model.pendingBackupFolderPicker) {
+    if (model.consumeBackupFolderPicker()) {
+      try {
+        backupTree.launch(null)
+      } catch (_: ActivityNotFoundException) {
+        model.dismissLocalBackupSheet()
+        model.message = backupFailedText
+      }
+    }
+  }
+  LocalBackupSheet(
+    visible = model.activeBackupTreeUri != null,
+    lastVerifiedLabel = model.device.lastBackupVerified,
+    busy = model.busy,
+    onRunAction = { action, passphrase ->
+      model.executeLocalBackup(action, passphrase, authenticator)
+    },
+    onDismiss = model::dismissLocalBackupSheet,
+  )
+  if (model.conflictPromptOpen) {
+    val activeState = model.session?.state?.collectAsStateWithLifecycle()?.value
+    val activeTitle = activeState?.document?.info?.title.orEmpty()
+    ConflictResolutionSheet(
+      visible = true,
+      noteTitle = activeTitle,
+      onKeepLocal = { model.resolveConflictKeepLocal(authenticator) },
+      onKeepBoth = model::resolveConflictKeepBoth,
+      onUseDisk = { model.resolveConflictUseDisk(authenticator) },
+      onDismiss = model::dismissConflictResolution,
+    )
+  }
   val message = model.message
   val group = model.batch
   val orders = model.transcriptionReview
@@ -733,11 +786,24 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
     }
     pending != null -> {
       val multiple = pending.size > 1
-      val dismiss = { model.savingIds = null }
-      var format by rememberSaveable(pending) { mutableStateOf<NotebookFormat?>(null) }
       var order by rememberSaveable(pending) { mutableStateOf(false) }
-      val selected = format
-      val uncertain = model.catalog.notes.any { it.id in pending && it.conversion != null }
+      var paginationPreview by rememberSaveable(pending) { mutableStateOf(false) }
+      var previewSheets by remember(pending) {
+        mutableStateOf<List<dev.pampa.pampanotes.quaderno.output.ContinuousSheetInfo>>(emptyList())
+      }
+      val selected = model.exportFormat
+      LaunchedEffect(selected, model.exportPreflightError) {
+        if (selected != NotebookFormat.PDF || model.exportPreflightError != null) {
+          paginationPreview = false
+        }
+      }
+      LaunchedEffect(model.exportPreflight) {
+        model.exportPreflight?.continuousSheets?.takeIf { it.isNotEmpty() }?.let {
+          previewSheets = it
+        }
+      }
+      val supportsJoin = selected == NotebookFormat.PN || selected == NotebookFormat.PDF
+      val effectiveSeparate = if (!multiple) false else if (!supportsJoin) true else model.exportSeparate
       val exportFailedText = stringResource(R.string.qn_export_failed)
       fun save(type: NotebookFormat, separate: Boolean) {
         val name = model.prepareExport(type, separate)
@@ -747,39 +813,45 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
             NotebookFormat.PN -> createPn.launch(name)
             NotebookFormat.PDF -> createPdf.launch(name)
             NotebookFormat.WORD -> createWord.launch(name)
+            NotebookFormat.MARKDOWN -> createMarkdown.launch(name)
           }
         } catch (_: ActivityNotFoundException) {
           model.write(null)
           model.message = exportFailedText
         }
       }
-      if (selected == null) {
-        FluidAlert(
-          onDismissRequest = dismiss, title = stringResource(R.string.qn_save_as),
-          message = if (uncertain) stringResource(R.string.qn_delivery_incomplete) else null,
-          actions = NotebookFormat.entries.map { type ->
-            FluidAlertAction(stringResource(type.label), { format = type })
-          } + FluidAlertAction(cancel, dismiss),
-        )
-      } else if (order) {
+      if (order) {
         DeliveryOrder(pending, model.catalog.notes, { order = false }) {
           model.orderExport(it)
-          save(selected, false)
+          order = false
         }
+      } else if (paginationPreview && previewSheets.isNotEmpty()) {
+        PdfPaginationPreviewSheet(
+          sheets = previewSheets,
+          manualBreaks = model.exportPageBreaks,
+          onUpdateBreaks = model::updateExportBreaks,
+          onResetBreaks = model::resetExportBreaks,
+          onDone = { paginationPreview = false },
+        )
       } else {
-        val previous = { format = null }
-        FluidAlert(
-          onDismissRequest = previous, title = stringResource(selected.label),
-          message = stringResource(selected.description),
-          actions = buildList {
-            add(FluidAlertAction(stringResource(if (multiple) R.string.qn_separate else R.string.qn_save_as), {
-              save(selected, multiple)
-            }, FluidAlertAction.Emphasis.Preferred))
-            if (multiple && selected != NotebookFormat.WORD) {
-              add(FluidAlertAction(stringResource(R.string.qn_join), { order = true }))
-            }
-            add(FluidAlertAction(cancel, previous))
+        QuadernoExportSheet(
+          ids = pending,
+          format = selected,
+          separate = effectiveSeparate,
+          preflight = model.exportPreflight,
+          loading = model.exportPreflightLoading,
+          oversizedPolicy = model.exportOversizedPolicy,
+          onSelectFormat = model::selectExportFormat,
+          onSelectSeparate = model::selectExportSeparate,
+          onSelectOversizedPolicy = model::selectExportOversizedPolicy,
+          onOpenOrder = { order = true },
+          onOpenPaginationPreview = {
+            previewSheets = model.exportPreflight?.continuousSheets.orEmpty()
+            if (previewSheets.isNotEmpty()) paginationPreview = true
           },
+          onConfirm = { save(selected, effectiveSeparate) },
+          onDismiss = model::dismissExport,
+          preflightError = model.exportPreflightError,
         )
       }
     }

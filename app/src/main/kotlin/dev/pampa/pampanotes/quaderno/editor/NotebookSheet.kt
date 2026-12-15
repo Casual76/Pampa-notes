@@ -85,6 +85,24 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   var onCopied: (InkClipboard.Entry) -> Unit = {}
   /** La nota del foglio, per gli appunti. */
   var noteId: String = ""
+    set(value) {
+      if (field != value) {
+        field = value
+        acknowledgedMissingPdfPages.clear()
+      }
+    }
+  /** Q9c (`SYNC.md:9`) · Avviso esplicito prima del primo tratto su pagina con sfondo PDF mancante. */
+  var onMissingPdfDrawAttempt: ((String) -> Unit)? = null
+  private val acknowledgedMissingPdfPages = mutableSetOf<String>()
+
+  internal fun acknowledgeMissingPdfDraw(pageId: String) {
+    acknowledgedMissingPdfPages.add(pageId)
+  }
+
+  internal fun needsMissingPdfDrawWarning(target: NotePage = this.page): Boolean {
+    val pdf = target.pdf ?: return false
+    return pdf.asset.sha256 in missingMedia && target.id !in acknowledgedMissingPdfPages
+  }
   /**
    * N1 · Mettere negli appunti di sistema l'immagine dei tratti copiati. Una nota bloccata (D54, quando ci sarà) la
    * spegne: i tratti si copiano solo dentro l'app, e gli appunti di sistema si svuotano.

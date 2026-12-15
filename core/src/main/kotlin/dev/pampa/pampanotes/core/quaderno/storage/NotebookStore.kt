@@ -1,6 +1,11 @@
 package dev.pampa.pampanotes.core.quaderno.storage
 
+import dev.pampa.pampanotes.core.quaderno.aria.NoteRevision
 import dev.pampa.pampanotes.core.quaderno.aria.NoteSelection
+import dev.pampa.pampanotes.core.quaderno.aria.TextRange
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptCandidate
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptContext
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptWindow
 import dev.pampa.pampanotes.core.quaderno.aria.TypedContext
 import dev.pampa.pampanotes.core.quaderno.aria.AriaContext
 import dev.pampa.pampanotes.core.quaderno.aria.ChatContext
@@ -209,6 +214,27 @@ class NotebookStore internal constructor(
       resumeImport()
       ZipFile(source(selection.note.id)).use { zip -> NotebookArchive.writtenContext(zip, selection, limit, allowed) }
     }
+
+  /** Q10 · Legge una finestra di trascrizione solo su richiesta esplicita dell'utente (mai nelle chiamate ordinarie). */
+  fun transcriptContext(window: TranscriptWindow, limit: Int, allowed: (NoteInfo) -> Boolean): TranscriptContext =
+    synchronized(monitor) {
+      resumeImport()
+      ZipFile(source(window.note.id)).use { zip -> NotebookArchive.transcriptContext(zip, window, limit, allowed) }
+    }
+
+  /** Q10 · Restituisce solo finestre temporali candidate (senza testo parlato) per l'opt-in trascrizione in Aria. */
+  fun transcriptCandidates(
+    note: NoteRevision,
+    pageId: String? = null,
+    selection: TextRange? = null,
+    objects: Set<String> = emptySet(),
+    allowed: (NoteInfo) -> Boolean,
+  ): List<TranscriptCandidate> = synchronized(monitor) {
+    resumeImport()
+    ZipFile(source(note.id)).use { zip ->
+      NotebookArchive.transcriptCandidates(zip, note, pageId, selection, objects, allowed)
+    }
+  }
 
   fun visualPage(region: LightRegion, allowed: (NoteInfo) -> Boolean): NotePage = synchronized(monitor) {
     resumeImport()
@@ -606,6 +632,44 @@ class NotebookStore internal constructor(
 
   /** L5 · Le note tolte per sempre da questo dispositivo, nell'ordine in cui se ne sono andate. */
   fun purged(): List<PurgedNote> = synchronized(monitor) { PurgedNotes.read(directory) }
+
+  /** Q9c · Compatta atomicamente il registro `purged.jsonl` restituendo il numero di lapidi conservate. */
+  fun compactPurged(dropOlderThan: Long? = null): Int =
+    synchronized(monitor) { PurgedNotes.compact(directory, dropOlderThan).size }
+
+  /** Q9c · Applica una lapide di eliminazione definitiva ricevuta via replica (registra la lapide prima di eliminare il `.pn`). */
+  internal fun applyRemotePurge(
+    id: String,
+    expectedRevision: Long?,
+    purged: PurgedNote,
+    allowed: (NoteInfo) -> Boolean,
+  ) = DocumentLocks.hold(directory, listOf(id)) {
+    synchronized(monitor) {
+      val transcriptionReady = resumePublications()
+      val target = source(id)
+      if (target.exists()) {
+        var recording = false
+        val entry = ZipFile(target).use { zip ->
+          if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
+            throw IOException("Unconfirmed transcription order")
+          }
+          NotebookArchive.privateIndexEntry(zip, onDraft = { recording = true })
+        }
+        if (entry.info.id != id || (expectedRevision != null && entry.revision != expectedRevision)) throw StaleRevision()
+        if (recording) throw StaleRevision()
+        if (!allowed(entry.info)) throw SecurityException("Note unavailable")
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+        PurgedNotes.append(directory, purged.copy(id = id, revision = maxOf(purged.revision, entry.revision)))
+        DocumentLocks.changing(directory, id)
+        Files.delete(target.toPath())
+        syncDirectory()
+      } else {
+        PurgedNotes.append(directory, purged.copy(id = id))
+        syncDirectory()
+      }
+    }
+    runCatching { onNotePurged?.invoke(id) }
+  }
 
   /**
    * D51 · Fra [ids], le note con registrazioni e niente di scritto: la sezione Registrazioni. Una nota illeggibile,

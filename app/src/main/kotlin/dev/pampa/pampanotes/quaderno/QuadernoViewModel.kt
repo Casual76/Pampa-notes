@@ -62,7 +62,10 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
+import dev.pampa.pampanotes.quaderno.output.ExportPreflight
+import dev.pampa.pampanotes.quaderno.output.ExportPreflightAnalyzer
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
+import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
@@ -151,8 +154,36 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
   val editorDrafts = EditorDrafts()
-  val aria = NotebookAria(viewModelScope, store) { ariaAccess() }
+  val aria = NotebookAria(viewModelScope, store, searchIndex) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
+
+  // Q8 · Stato pre-esportazione unificato (formato, separato/unito, tagli manuali A4, policy elementi > A4).
+  var exportFormat by mutableStateOf(NotebookFormat.PDF)
+    private set
+  var exportSeparate by mutableStateOf(false)
+    private set
+  var exportPageBreaks by mutableStateOf<Map<String, List<Float>>>(emptyMap())
+    private set
+  var exportOversizedPolicy by mutableStateOf(OversizedPolicy.SPLIT)
+    private set
+  var exportPreflight by mutableStateOf<ExportPreflight?>(null)
+    private set
+  var exportPreflightLoading by mutableStateOf(false)
+    private set
+  var exportPreflightError by mutableStateOf<String?>(null)
+    private set
+  private var exportPreflightJob: Job? = null
+  private var exportPreflightGen = 0L
+  private var pendingExportPageBreaks: Map<String, List<Float>> = emptyMap()
+  private var pendingExportOversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT
+
+  // Q9c · Backup locale cifrato SAF (flag consumabile così rotazioni/ricreazioni non rilanciano mai SAF) e conflitto.
+  var pendingBackupFolderPicker by mutableStateOf(false)
+    private set
+  var activeBackupTreeUri by mutableStateOf<Uri?>(null)
+    private set
+  var conflictPromptOpen by mutableStateOf(false)
+    private set
 
   var catalog by mutableStateOf(NotebookCatalog(emptyList(), 0))
     private set
@@ -388,6 +419,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         deleteShareTree(File(context.cacheDir, SCAN_STAGING_DIR))
         deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR))
         NotebookShare.sweepOnce(context)
+        LocalBackupManager.cleanAbandonedStaging(context)
       }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
@@ -510,6 +542,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     editorDrafts.clear()
     voiceEdits.clearSensitiveDrafts()
+    activeBackupTreeUri = null
+    exportPreflightJob?.cancel()
     TextTableRenderer.clearCache()
     aria.dismiss()
     printPreview?.file?.delete()
@@ -1248,6 +1282,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     restorePage: String? = null,
     jump: SearchJump? = null,
   ) = operation(R.string.qn_open_failed) {
+    openWithinOperation(id, authenticator, restorePage, jump)
+  }
+
+  private suspend fun openWithinOperation(
+    id: String,
+    authenticator: NoteAuthenticator? = null,
+    restorePage: String? = null,
+    jump: SearchJump? = null,
+  ) {
     val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
     val folders = context.notebookFolders()
     folders.requireFolder(inspection.info.folderId)
@@ -1256,7 +1299,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       check(session == null)
       if (inspection.info.locked && id !in unlockedNoteIds) {
         if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = id)) {
-          return@operation
+          return
         }
         unlockedNoteIds = unlockedNoteIds + id
       }
@@ -1266,13 +1309,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
       unsupportedRelocked = false
       saved["unsupported"] = id
-      return@operation
+      return
     }
     // MEDIUM-2 / D54 · Autentica prima di caricare il contenuto completo in memoria e misura l'apertura reale da disco.
     var preUnlocked = false
     if (inspection.info.locked && id !in unlockedNoteIds) {
       if (!authenticateLock(authenticator, R.string.qlock_prompt_open, inspection.info.title, targetNoteId = id)) {
-        return@operation
+        return
       }
       unlockedNoteIds = unlockedNoteIds + id
       preUnlocked = true
@@ -1289,12 +1332,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (doc.info.locked && backgroundGeneration != bgBeforeLoad) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) unlockedNoteIds = unlockedNoteIds - id
-      return@operation
+      return
     }
     if (doc.info.locked && id !in unlockedNoteIds) {
       QuadernoMetrics.cancelOpen(id)
       if (!authenticateLock(authenticator, R.string.qlock_prompt_open, doc.info.title, targetNoteId = id)) {
-        return@operation
+        return
       }
       unlockedNoteIds = unlockedNoteIds + id
       QuadernoMetrics.beginOpen(id)
@@ -1571,6 +1614,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
+    conflictPromptOpen = false
+    activeBackupTreeUri = null
     if (activeLocked) {
       // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
@@ -2239,6 +2284,195 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (copy.missingMedia.isNotEmpty()) message = context.getString(R.string.qn_copy_missing)
   }
 
+  // Q9c · Azioni di risoluzione conflitto esplicite (`ConflictResolutionSheet`).
+  fun openConflictResolution() {
+    if (session?.state?.value?.save == SaveState.CONFLICT && session?.state?.value?.document?.draft == null) {
+      conflictPromptOpen = true
+    }
+  }
+
+  fun dismissConflictResolution() {
+    conflictPromptOpen = false
+  }
+
+  fun resolveConflictKeepBoth() {
+    conflictPromptOpen = false
+    keepLocalCopy()
+  }
+
+  fun resolveConflictKeepLocal(authenticator: NoteAuthenticator? = null) {
+    conflictPromptOpen = false
+    operation(R.string.qn_write_failed) {
+      val active = session ?: return@operation
+      val noteId = active.noteId
+      val bgBefore = backgroundGeneration
+      val local = active.localChanges() ?: return@operation
+      val disk = withContext(Dispatchers.IO) { store.load(noteId) }
+      val overwritten = withContext(Dispatchers.IO) {
+        store.save(local.document.copy(revision = disk.revision), local.files)
+      }
+      if (!active.finishAfterCopy(local)) {
+        message = context.getString(R.string.qn_wait)
+        return@operation
+      }
+      // HIGH-3 · Ri-valuta lo sblocco DOPO l'I/O: se `onAppBackground()` ha ribloccato nel frattempo, non resuscita mai `unlockedNoteIds`.
+      val stillUnlocked = !relocked && noteId in unlockedNoteIds && backgroundGeneration == bgBefore
+      player.stop()
+      clearReference()
+      leaveEditor(active)
+      if (stillUnlocked) unlockedNoteIds = unlockedNoteIds + noteId
+      refresh()
+      openWithinOperation(overwritten.info.id, authenticator)
+    }
+  }
+
+  fun resolveConflictUseDisk(authenticator: NoteAuthenticator? = null) {
+    conflictPromptOpen = false
+    operation(R.string.qn_write_failed) {
+      val active = session ?: return@operation
+      val id = active.noteId
+      val bgBefore = backgroundGeneration
+      val local = active.localChanges()
+      if (local != null) {
+        if (!active.finishAfterCopy(local)) {
+          message = context.getString(R.string.qn_wait)
+          return@operation
+        }
+      } else {
+        if (!active.finishIfSaved(active.state.value.document.revision)) {
+          message = context.getString(R.string.qn_wait)
+          return@operation
+        }
+      }
+      val stillUnlocked = !relocked && id in unlockedNoteIds && backgroundGeneration == bgBefore
+      player.stop()
+      clearReference()
+      leaveEditor(active)
+      if (stillUnlocked) unlockedNoteIds = unlockedNoteIds + id
+      refresh()
+      openWithinOperation(id, authenticator)
+    }
+  }
+
+  // Q9c · Backup locale cifrato via SAF: 1) scelta cartella SAF -> 2) foglio passphrase -> 3) esecuzione immediata.
+  fun requestBackupFolderPicker() {
+    if (busy) {
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    pendingBackupFolderPicker = true
+  }
+
+  fun consumeBackupFolderPicker(): Boolean {
+    if (!pendingBackupFolderPicker) return false
+    pendingBackupFolderPicker = false
+    return true
+  }
+
+  fun onBackupFolderPicked(treeUri: Uri?) {
+    activeBackupTreeUri = treeUri
+  }
+
+  fun dismissLocalBackupSheet() {
+    activeBackupTreeUri = null
+  }
+
+  fun executeLocalBackup(
+    action: LocalBackupAction,
+    passphrase: CharArray,
+    authenticator: NoteAuthenticator,
+  ) {
+    val treeUri = activeBackupTreeUri
+    activeBackupTreeUri = null
+    if (treeUri == null) {
+      passphrase.fill('\u0000')
+      return
+    }
+    if (busy) {
+      passphrase.fill('\u0000')
+      message = context.getString(R.string.qn_wait)
+      return
+    }
+    if (passphrase.size < 6) {
+      passphrase.fill('\u0000')
+      message = context.getString(R.string.qlottob_backup_passphrase_short)
+      return
+    }
+    operation(R.string.qlottob_backup_failed) {
+      try {
+        if (session?.state?.value?.document?.draft != null) {
+          message = context.getString(R.string.qn_record_block)
+          return@operation
+        }
+        if (session?.flush() == false) {
+          message = context.getString(R.string.qn_failed)
+          return@operation
+        }
+        val formatter = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+        when (action) {
+          LocalBackupAction.CREATE -> {
+            val folders = context.notebookFolders()
+            val version = withContext(Dispatchers.IO) {
+              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase)
+            }
+            device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
+            message = context.getString(R.string.qlottob_backup_created, version.notes)
+          }
+          LocalBackupAction.VERIFY -> {
+            val result = withContext(Dispatchers.IO) {
+              LocalBackupManager.verifyTree(context, treeUri, passphrase)
+            }
+            device.recordBackupVerified(formatter.format(java.util.Date(result.latest.createdAt)))
+            message = context.getString(
+              R.string.qlottob_backup_verified,
+              result.latest.notes,
+              result.latest.lockedNotes,
+              result.catalog.versions.size,
+            )
+          }
+          LocalBackupAction.RESTORE -> {
+            val restored = try {
+              LocalBackupManager.restoreFromTree(context, treeUri, store, passphrase) { _ ->
+                var succeeded = false
+                authenticating = true
+                try {
+                  val outcome = authenticator.authenticate(
+                    context.getString(R.string.qlottob_backup_title),
+                    context.getString(R.string.qlottob_backup_auth_required),
+                  )
+                  succeeded = outcome == NoteAuthOutcome.SUCCESS
+                  succeeded
+                } finally {
+                  authenticating = false
+                  val wasBackgrounded = backgroundedDuringAuth
+                  backgroundedDuringAuth = false
+                  if (wasBackgrounded && !succeeded) {
+                    enforceRelock()
+                  }
+                }
+              }
+            } catch (_: SecurityException) {
+              message = context.getString(R.string.qlottob_backup_auth_required)
+              return@operation
+            }
+            if (restored.folders.folders.isNotEmpty() || restored.folders.papers.isNotEmpty() || restored.folders.spacings.isNotEmpty()) {
+              updateFolders { existing ->
+                LocalBackupManager.mergeLibraryPreferencesSafely(existing, restored.folders)
+              }
+            }
+            unlockedNoteIds = emptySet()
+            syncSearchIndexAsync()
+            refresh()
+            device.recordBackupVerified(formatter.format(java.util.Date(restored.version.createdAt)))
+            message = context.getString(R.string.qlottob_backup_restored, restored.restoredNotes)
+          }
+        }
+      } finally {
+        passphrase.fill('\u0000')
+      }
+    }
+  }
+
   private fun leaveEditor(active: NotebookSession) {
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
@@ -2701,6 +2935,91 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         throw LockedNoteActionBlocked()
       }
       savingIds = ids
+      exportFormat = NotebookFormat.PDF
+      exportSeparate = ids.size > 1
+      exportPageBreaks = emptyMap()
+      exportOversizedPolicy = OversizedPolicy.SPLIT
+      refreshExportPreflight(ids, exportFormat)
+    }
+  }
+
+  fun dismissExport() {
+    exportPreflightGen++
+    exportPreflightJob?.cancel()
+    exportPreflightJob = null
+    exportPreflight = null
+    exportPreflightError = null
+    exportPreflightLoading = false
+    savingIds = null
+  }
+
+  fun selectExportFormat(format: NotebookFormat) {
+    exportFormat = format
+    val ids = savingIds ?: return
+    if (ids.size > 1 && format != NotebookFormat.PN && format != NotebookFormat.PDF) {
+      exportSeparate = true
+    }
+    refreshExportPreflight(ids, format)
+  }
+
+  fun selectExportSeparate(separate: Boolean) {
+    exportSeparate = separate
+    val ids = savingIds ?: return
+    refreshExportPreflight(ids, exportFormat)
+  }
+
+  fun selectExportOversizedPolicy(policy: OversizedPolicy) {
+    exportOversizedPolicy = policy
+    val ids = savingIds ?: return
+    refreshExportPreflight(ids, exportFormat)
+  }
+
+  fun updateExportBreaks(pageKey: String, breaks: List<Float>) {
+    exportPageBreaks = exportPageBreaks + (pageKey to breaks)
+    val ids = savingIds ?: return
+    refreshExportPreflight(ids, exportFormat)
+  }
+
+  fun resetExportBreaks(pageKey: String) {
+    exportPageBreaks = exportPageBreaks - pageKey
+    val ids = savingIds ?: return
+    refreshExportPreflight(ids, exportFormat)
+  }
+
+  private fun refreshExportPreflight(ids: List<String>, format: NotebookFormat) {
+    val gen = ++exportPreflightGen
+    exportPreflightJob?.cancel()
+    exportPreflight = null
+    exportPreflightError = null
+    exportPreflightLoading = true
+    val breaksSnapshot = exportPageBreaks
+    val policySnapshot = exportOversizedPolicy
+    val separateSnapshot = exportSeparate
+    exportPreflightJob = viewModelScope.launch {
+      try {
+        val computed = withContext(Dispatchers.IO) {
+          ExportPreflightAnalyzer.analyze(
+            context, store, media, ids, format, breaksSnapshot, policySnapshot, separateSnapshot,
+          )
+        }
+        if (gen != exportPreflightGen) return@launch
+        exportPreflightLoading = false
+        exportPreflight = computed
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: LockedNoteActionBlocked) {
+        if (gen != exportPreflightGen) return@launch
+        exportPreflightLoading = false
+        exportPreflight = null
+        savingIds = null
+        message = context.getString(R.string.qlock_action_blocked)
+      } catch (error: Exception) {
+        if (gen != exportPreflightGen) return@launch
+        exportPreflightLoading = false
+        exportPreflight = null
+        exportPreflightError = error.message?.takeIf { it.isNotBlank() }
+          ?: context.getString(R.string.qn_export_failed)
+      }
     }
   }
 
@@ -2708,6 +3027,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val selected = requireNotNull(savingIds)
     require(order.size == selected.size && order.toSet() == selected.toSet())
     savingIds = order.toList()
+    refreshExportPreflight(savingIds!!, exportFormat)
   }
 
   fun prepareExport(format: NotebookFormat, separate: Boolean): String {
@@ -2715,6 +3035,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["export"] = ArrayList(ids)
     saved["separate"] = separate
     saved["format"] = format.name
+    pendingExportPageBreaks = exportPageBreaks
+    pendingExportOversizedPolicy = exportOversizedPolicy
+    exportPreflightGen++
+    exportPreflightJob?.cancel()
+    exportPreflightJob = null
+    exportPreflight = null
+    exportPreflightError = null
+    exportPreflightLoading = false
     savingIds = null
     val info = if (ids.size != 1) null else session?.state?.value?.document?.info
       ?: catalog.notes.firstOrNull { it.id == ids.first() }
@@ -2725,6 +3053,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val ids = saved.remove<ArrayList<String>>("export") ?: return@whenReady
     val separate = saved.remove<Boolean>("separate") ?: false
     val name = saved.remove<String>("format")
+    val pageBreaks = pendingExportPageBreaks
+    val oversizedPolicy = pendingExportOversizedPolicy
+    pendingExportPageBreaks = emptyMap()
+    pendingExportOversizedPolicy = OversizedPolicy.SPLIT
     val format = NotebookFormat.entries.firstOrNull { it.name == name } ?: return@whenReady
     uri ?: return@whenReady
     operation(R.string.qn_export_failed) {
@@ -2737,7 +3069,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         throw LockedNoteActionBlocked()
       }
       val result = try {
-        withContext(Dispatchers.IO) { files.export(ExportRequest(ids, separate, format), uri) }
+        withContext(Dispatchers.IO) {
+          files.export(ExportRequest(ids, separate, format, pageBreaks, oversizedPolicy), uri)
+        }
       } catch (error: Exception) {
         retryDelivery = ids
         throw error

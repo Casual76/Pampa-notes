@@ -112,6 +112,10 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   var leftHanded by mutableStateOf(preferences.getBoolean(LEFT_HANDED, false))
     private set
 
+  /** Q9c · Data/esito dell'ultimo backup locale cifrato verificato (mai la passphrase!). */
+  var lastBackupVerified by mutableStateOf(preferences.getString(LAST_BACKUP_VERIFIED, null))
+    private set
+
   fun open(id: String, now: Long = System.currentTimeMillis()) {
     opened = opened.record(id, now)
     preferences.edit { putString(OPENED, opened.encode()) }
@@ -207,6 +211,11 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putBoolean(LEFT_HANDED, enabled) }
   }
 
+  fun recordBackupVerified(label: String) {
+    lastBackupVerified = label
+    preferences.edit { putString(LAST_BACKUP_VERIFIED, label) }
+  }
+
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
@@ -220,5 +229,6 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val PAGE_SCROLL_MODE = "page_scroll_mode"
     const val FINGER_TAP_UNDO = "finger_tap_undo"
     const val LEFT_HANDED = "left_handed"
+    const val LAST_BACKUP_VERIFIED = "last_backup_verified"
   }
 }

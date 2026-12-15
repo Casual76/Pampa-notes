@@ -6,6 +6,10 @@ import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
 import dev.pampa.pampanotes.core.quaderno.aria.AriaContext
 import dev.pampa.pampanotes.core.quaderno.aria.NoteRevision
 import dev.pampa.pampanotes.core.quaderno.aria.NoteSelection
+import dev.pampa.pampanotes.core.quaderno.aria.TextRange
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptCandidate
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptContext
+import dev.pampa.pampanotes.core.quaderno.aria.TranscriptWindow
 import dev.pampa.pampanotes.core.quaderno.aria.TypedContext
 import dev.pampa.pampanotes.core.importing.PampaBundleArchive
 import dev.pampa.pampanotes.core.importing.PampaNoteContainer
@@ -597,6 +601,108 @@ object NotebookArchive {
     val document = NotebookDocument(index.info, index.revision,
       body.pages.map { NotePage(id = it.id, text = PageText(it.text.value)) }, body.paginated)
     return AriaContext.shortcut(document, selection, limit) { allowed(index.info) }
+  }
+
+  internal fun transcriptContext(
+    zip: ZipFile,
+    window: TranscriptWindow,
+    limit: Int,
+    allowed: (NoteInfo) -> Boolean,
+  ): TranscriptContext {
+    val entry = privateIndexEntry(zip)
+    if (entry.info.id != window.note.id || window.note.revision != entry.revision) throw StaleRevision()
+    if (entry.info.trashedAt != null || entry.info.locked || !allowed(entry.info)) {
+      throw SecurityException()
+    }
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val index = requireNotNull(entry.indexRecord)
+    if (index.activePart != null) throw SecurityException()
+    val document = read(zip, Profile.PRIVATE, verifyAssets = false).single()
+    if (document.info.id != window.note.id || document.revision != window.note.revision) throw StaleRevision()
+    return AriaContext.transcript(document, window, limit) { allowed(document.info) }
+  }
+
+  /** Q10 · Scopre finestre temporali candidate (senza restituire testo parlato) per l'opt-in on-demand della trascrizione. */
+  internal fun transcriptCandidates(
+    zip: ZipFile,
+    note: NoteRevision,
+    pageId: String?,
+    selection: TextRange?,
+    objects: Set<String>,
+    allowed: (NoteInfo) -> Boolean,
+  ): List<TranscriptCandidate> {
+    val entry = privateIndexEntry(zip)
+    if (entry.info.id != note.id || note.revision != entry.revision) throw StaleRevision()
+    if (entry.info.trashedAt != null || entry.info.locked || !allowed(entry.info)) {
+      throw SecurityException()
+    }
+    if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+    val index = requireNotNull(entry.indexRecord)
+    if (index.activePart != null) throw SecurityException()
+    val document = read(zip, Profile.PRIVATE, verifyAssets = false).single()
+    if (document.recordings.isEmpty()) return emptyList()
+    val partToRecording = mutableMapOf<String, Pair<Recording, RecordingPart>>()
+    for (rec in document.recordings) {
+      val currentId = rec.currentVersion ?: continue
+      if (rec.versions.none { it.id == currentId }) continue
+      for (part in rec.parts) {
+        if (part.durationMs > 0L) partToRecording[part.id] = rec to part
+      }
+    }
+    if (partToRecording.isEmpty()) return emptyList()
+    val anchors = mutableListOf<AudioAnchor>()
+    val targetPages = if (pageId != null) document.pages.filter { it.id == pageId } else document.pages
+    val checkText = selection != null || objects.isEmpty()
+    val checkStrokes = objects.isNotEmpty() || selection == null
+    for (page in targetPages) {
+      if (checkText) {
+        for (ta in page.text.anchors) {
+          if (selection == null || (ta.end > selection.start && ta.start < selection.end)) {
+            anchors += ta.audio
+          }
+        }
+      }
+      if (checkStrokes) {
+        for (stroke in page.strokes) {
+          if (objects.isEmpty() || stroke.id in objects) {
+            stroke.audio?.let { anchors += it }
+          }
+        }
+      }
+    }
+    val out = mutableListOf<TranscriptCandidate>()
+    val seenKeys = hashSetOf<String>()
+    for (anchor in anchors) {
+      val (rec, part) = partToRecording[anchor.partId] ?: continue
+      val versionId = rec.currentVersion ?: continue
+      val pad = 10_000L
+      val start = (anchor.startMs - pad).coerceAtLeast(0L)
+      val end = minOf(part.durationMs, maxOf(anchor.endMs + pad, start + 1_000L), start + AriaContext.MAX_WINDOW_MS)
+      if (end <= start) continue
+      val key = "${rec.id}:${part.id}:${start / 5_000L}"
+      if (seenKeys.add(key)) {
+        out += TranscriptCandidate(
+          recordingTitle = rec.title,
+          window = TranscriptWindow(note, rec.id, versionId, AudioAnchor(part.id, start, end)),
+        )
+      }
+      if (out.size >= 8) break
+    }
+    if (out.isEmpty()) {
+      // Nessuna ancora specifica sulla zona selezionata: offri l'inizio (primi <= 30 s) delle registrazioni trascritte.
+      for (rec in document.recordings) {
+        val versionId = rec.currentVersion ?: continue
+        if (rec.versions.none { it.id == versionId }) continue
+        val part = rec.parts.firstOrNull { it.durationMs > 0L } ?: continue
+        val end = minOf(part.durationMs, AriaContext.MAX_WINDOW_MS)
+        out += TranscriptCandidate(
+          recordingTitle = rec.title,
+          window = TranscriptWindow(note, rec.id, versionId, AudioAnchor(part.id, 0L, end)),
+        )
+        if (out.size >= 4) break
+      }
+    }
+    return out
   }
 
   internal fun matches(

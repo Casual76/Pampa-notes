@@ -87,6 +87,7 @@ internal fun NotebookEditor(
   onRecord: () -> Unit,
   onRecover: () -> Unit,
   onKeepLocal: () -> Unit,
+  onResolveConflict: (() -> Unit)? = null,
   onBack: () -> Unit,
   onPaper: (Paper) -> Unit,
   onEditorInput: () -> Unit,
@@ -319,6 +320,8 @@ internal fun NotebookEditor(
   var confirmPrint by remember { mutableStateOf(false) }
   var createTable by remember(info.id) { mutableStateOf(false) }
   var editingTable by remember(info.id) { mutableStateOf<Pair<String, String>?>(null) }
+  // Q9c (`SYNC.md:9`) · Avviso esplicito prima del primo tratto su pagina con sfondo PDF mancante.
+  var missingPdfDrawPage by remember(info.id) { mutableStateOf<String?>(null) }
   var shareSheet by remember(info.id) { mutableStateOf(false) }
   var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
   var image by remember(info.id) { mutableStateOf<Pair<String, PageImage>?>(null) }
@@ -746,11 +749,27 @@ internal fun NotebookEditor(
         Text(stringResource(if (state.save == SaveState.CONFLICT) R.string.qn_stale else R.string.qn_failed),
           Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         if (state.save == SaveState.FAILED) FluidButton(stringResource(R.string.qn_retry), session::retry)
-        else if (note.draft == null) FluidButton(stringResource(R.string.qn_keep_local), {
-          finish()
-          focus.clearFocus()
-          onKeepLocal()
-        })
+        else if (note.draft == null) Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+          FluidButton(
+            stringResource(R.string.qn_keep_local),
+            {
+              finish()
+              focus.clearFocus()
+              onKeepLocal()
+            },
+          )
+          if (onResolveConflict != null) {
+            FluidButton(
+              stringResource(R.string.qlottob_conflict_resolve_button),
+              {
+                finish()
+                focus.clearFocus()
+                onResolveConflict()
+              },
+              style = FluidButtonStyle.Tinted,
+            )
+          }
+        }
       }
     }
     note.draft?.let { RecordingBar(session, it, ::finish, onRecover, readingOnly) }
@@ -987,6 +1006,7 @@ internal fun NotebookEditor(
                 val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]
                 lastAllowMediaLoad[0] = allowMediaLoad
                 sheet.missingMedia = latest.document.missingMedia
+                sheet.onMissingPdfDrawAttempt = { pageId -> missingPdfDrawPage = pageId }
                 val visibleNow = sheet.visiblePages()
                 cache.bindVisible(visibleNow, sheet.prefetchPages(), latest.document.missingMedia, sheet,
                   allowPrefetch = allowMediaLoad)
@@ -1531,6 +1551,24 @@ internal fun NotebookEditor(
       editingTable = null
     },
   )
+  missingPdfDrawPage?.let { pendingPageId ->
+    FluidAlert(
+      onDismissRequest = { missingPdfDrawPage = null },
+      title = stringResource(R.string.qlottob_missing_pdf_draw_title),
+      message = stringResource(R.string.qlottob_missing_pdf_draw_message),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.qn_cancel), { missingPdfDrawPage = null }),
+        FluidAlertAction(
+          stringResource(R.string.qlottob_missing_pdf_draw_continue),
+          {
+            canvas?.acknowledgeMissingPdfDraw(pendingPageId)
+            missingPdfDrawPage = null
+          },
+          FluidAlertAction.Emphasis.Preferred,
+        ),
+      ),
+    )
+  }
   FluidConfirmationDialog(
     visible = shareSheet && !info.locked,
     onDismissRequest = { shareSheet = false },

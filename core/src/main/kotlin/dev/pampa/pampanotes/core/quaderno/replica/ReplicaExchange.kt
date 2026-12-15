@@ -7,6 +7,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.replica.ReplicaSlot.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.PurgedNote
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.transcription.fingerprint
 import java.io.File
@@ -18,17 +19,27 @@ import javax.crypto.SecretKey
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-internal enum class ReplicaStep { STAGED, PREPARED, WRITTEN }
+enum class ReplicaStep { STAGED, PREPARED, WRITTEN }
 
-internal sealed interface ReplicaResult {
+sealed interface ReplicaResult {
   data class Applied(val address: ReplicaAddress, val revision: Long) : ReplicaResult
   data class Seen(val address: ReplicaAddress) : ReplicaResult
   data class NeedParent(val current: UUID?) : ReplicaResult
   data class AwaitingReply(val address: ReplicaAddress) : ReplicaResult
   data class Recording(val address: ReplicaAddress) : ReplicaResult
+  /** Q9c (T11) · Eliminazione definitiva confermata via lapide senza conflitti. */
+  data class Purged(val address: ReplicaAddress, val purged: PurgedNote) : ReplicaResult
   data class Conflict(
     val address: ReplicaAddress, val local: NotebookDocument, val remote: NotebookDocument, val paths: List<String>,
     val wholeDocument: Boolean = false,
+  ) : ReplicaResult
+  /** Q9c (T11) · Conflitto esplicito tra lapide (eliminazione definitiva) e modifica/ripristino concorrente. */
+  data class TombstoneConflict(
+    val address: ReplicaAddress,
+    val local: NotebookDocument?,
+    val remote: NotebookDocument?,
+    val localPurged: PurgedNote?,
+    val remotePurged: PurgedNote?,
   ) : ReplicaResult
 }
 
@@ -39,7 +50,7 @@ internal sealed interface ReplicaResult {
  * transport confirms completion. The transport, account and folder authority
  * are supplied by the caller. No sockets or scheduled work live here.
  */
-internal class ReplicaExchange(
+class ReplicaExchange(
   private val store: NotebookStore,
   directory: File,
   private val scope: ReplicaScope,
@@ -60,44 +71,74 @@ internal class ReplicaExchange(
       info != null && (info.id != id || !allowed(info))) throw SecurityException("Replica unavailable")
   }
 
-  private fun read(slot: ReplicaSlot): ReplicaBase? = journal.read(slot)?.also { guard(it.address, it.note.info) }
+  private fun readEntry(slot: ReplicaSlot): JournalEntry? = journal.readEntry(slot)?.also { entry ->
+    when (entry) {
+      is JournalEntry.Snapshot -> guard(entry.address, entry.base.note.info)
+      is JournalEntry.Tombstone -> guard(entry.address)
+    }
+  }
+
+  private fun latestPurged(): PurgedNote? = store.purged()
+    .asSequence()
+    .filter { it.id == id }
+    .maxWithOrNull(compareBy<PurgedNote> { it.revision }.thenBy { it.purgedAt })
 
   /** Return the existing operation after a restart, even if a newer edit is waiting. */
   fun outgoing(): ReplicaAddress? = transaction {
-    check(read(INCOMING) == null) { "Resolve the received generation first" }
-    read(OUTGOING)?.let { return@transaction it.address }
-    val base = read(BASE)
+    check(readEntry(INCOMING) == null) { "Resolve the received generation first" }
+    readEntry(OUTGOING)?.let { return@transaction it.address }
+    val base = readEntry(BASE)
     val address = with(scope) {
       ReplicaAddress(account, collection, note, UUID.randomUUID(), epoch, base?.address?.generation)
     }
     guard(address)
-    val local = requireNotNull(store.replicaState(id, allowed)).note
+    val localState = store.replicaState(id, allowed)
+    if (localState == null) {
+      val purged = latestPurged()
+      if (purged != null) {
+        if (base == null || base is JournalEntry.Tombstone) return@transaction null
+        journal.stageEntry(OUTGOING, JournalEntry.Tombstone(address, purged))
+        return@transaction address
+      }
+      requireNotNull(localState)
+    }
+    val local = localState.note
     require(local.draft == null)
-    if (base != null && local.equivalentTo(base.note)) return@transaction null
+    if (base is JournalEntry.Snapshot && local.equivalentTo(base.base.note)) return@transaction null
     guard(address, local.info)
-    journal.stage(OUTGOING, ReplicaBase(address, local))
+    journal.stageEntry(OUTGOING, JournalEntry.Snapshot(ReplicaBase(address, local)))
     address
   }
 
   fun write(address: ReplicaAddress, output: OutputStream, full: Boolean = false) = transaction {
     guard(address)
-    val staged = requireNotNull(read(OUTGOING))
+    val staged = requireNotNull(readEntry(OUTGOING))
     require(staged.address == address)
-    val base = if (full) null else read(BASE)
-    // Keep an invalidatable pin, not the editor lock, while the stream drains.
-    store.pinReplica(id, staged.note.revision, allowed).use { pin ->
-      NotebookReplica.sendCompact(address, key, staged.note, output, base) { target ->
-        pin.deliver { guard(target, if (target == address) staged.note.info else base?.note?.info) }
-        ReplicaAccess.ORDINARY
+    when (staged) {
+      is JournalEntry.Tombstone -> {
+        NotebookReplica.sendTombstone(address, key, staged.purged, output) { target ->
+          guard(target)
+          ReplicaAccess.ORDINARY
+        }
       }
-      pin.deliver { guard(address, staged.note.info) }
+      is JournalEntry.Snapshot -> {
+        val base = if (full) null else (readEntry(BASE) as? JournalEntry.Snapshot)?.base
+        // Keep an invalidatable pin, not the editor lock, while the stream drains.
+        store.pinReplica(id, staged.base.note.revision, allowed).use { pin ->
+          NotebookReplica.sendCompact(address, key, staged.base.note, output, base) { target ->
+            pin.deliver { guard(target, if (target == address) staged.base.note.info else base?.note?.info) }
+            ReplicaAccess.ORDINARY
+          }
+          pin.deliver { guard(address, staged.base.note.info) }
+        }
+      }
     }
   }
 
   fun accepted(address: ReplicaAddress) = transaction {
     guard(address)
-    val stage = read(OUTGOING)
-    if (stage?.address != address) require(read(BASE)?.address == address)
+    val stage = readEntry(OUTGOING)
+    if (stage?.address != address) require(readEntry(BASE)?.address == address)
     journal.acknowledge(OUTGOING, address)
   }
 
@@ -108,28 +149,36 @@ internal class ReplicaExchange(
 
   fun receive(address: ReplicaAddress, input: InputStream, full: Boolean = false): ReplicaResult = transaction {
     guard(address)
-    read(OUTGOING)?.let { return@transaction ReplicaResult.AwaitingReply(it.address) }
-    val base = read(BASE)
+    readEntry(OUTGOING)?.let { return@transaction ReplicaResult.AwaitingReply(it.address) }
+    val base = readEntry(BASE)
     if (base?.address == address) return@transaction ReplicaResult.Seen(address)
     if (base?.address?.generation != address.parent) return@transaction ReplicaResult.NeedParent(base?.address?.generation)
-    read(INCOMING)?.let {
+    readEntry(INCOMING)?.let {
       if (it.address != address) return@transaction ReplicaResult.NeedParent(base?.address?.generation)
-      return@transaction apply(it, base)
+      return@transaction applyEntry(it, base)
     }
     // Even a full refresh must name the causal parent. It only skips reusing the
     // parent's bytes (e.g. after a codec change), never the three-way merge.
-    val received = NotebookReplica.receiveCompact(address, key, input, if (full) null else base, authorize)
-    guard(address, received.info)
-    val incoming = ReplicaBase(address, received)
-    journal.stage(INCOMING, incoming)
+    val baseSnap = if (full) null else (base as? JournalEntry.Snapshot)?.base
+    val incoming = when (val payload = NotebookReplica.receivePacket(address, key, input, baseSnap, authorize)) {
+      is ReplicaPayload.Snapshot -> {
+        guard(address, payload.note.info)
+        JournalEntry.Snapshot(ReplicaBase(address, payload.note))
+      }
+      is ReplicaPayload.Tombstone -> {
+        guard(address)
+        JournalEntry.Tombstone(address, payload.purged)
+      }
+    }
+    journal.stageEntry(INCOMING, incoming)
     checkpoint(ReplicaStep.STAGED)
-    apply(incoming, base)
+    applyEntry(incoming, base)
   }
 
   fun recover(): ReplicaResult? = transaction {
-    read(OUTGOING)?.let { return@transaction ReplicaResult.AwaitingReply(it.address) }
-    val pending = read(INCOMING) ?: return@transaction null
-    apply(pending, read(BASE))
+    readEntry(OUTGOING)?.let { return@transaction ReplicaResult.AwaitingReply(it.address) }
+    val pending = readEntry(INCOMING) ?: return@transaction null
+    applyEntry(pending, readEntry(BASE))
   }
 
   /** Field choices preserve unrelated changes. Discarding an entire branch requires
@@ -138,15 +187,125 @@ internal class ReplicaExchange(
     view: ReplicaResult.Conflict, keepLocal: Boolean, wholeDocument: Boolean = false,
   ): ReplicaResult = transaction {
     require(view.wholeDocument == wholeDocument)
-    val pending = read(INCOMING) ?: throw StaleRevision()
+    val pending = readEntry(INCOMING) as? JournalEntry.Snapshot ?: throw StaleRevision()
     if (pending.address != view.address) throw StaleRevision()
-    apply(pending, read(BASE), view to keepLocal)
+    applySnapshot(pending.base, readEntry(BASE), decision = view to keepLocal)
   }
 
-  private fun apply(
-    incoming: ReplicaBase, base: ReplicaBase?, decision: Pair<ReplicaResult.Conflict, Boolean>? = null,
+  /**
+   * Q9c · Risoluzione «Tieni entrambe»: duplica il ramo locale come nuova nota indipendente con [copyTitle]
+   * (preservando allegati e `missingMedia`) e applica il ramo remoto come nota canonica, avanzando la replica.
+   */
+  fun resolveKeepBoth(view: ReplicaResult.Conflict, copyTitle: String): ReplicaResult = transaction {
+    val pending = readEntry(INCOMING) as? JournalEntry.Snapshot ?: throw StaleRevision()
+    if (pending.address != view.address) throw StaleRevision()
+    val address = pending.address
+    val remote = pending.base.note
+    val base = readEntry(BASE)
+    fun checkPath() {
+      guard(address, remote.info)
+      if (base is JournalEntry.Snapshot) guard(base.address, base.base.note.info)
+    }
+    checkPath()
+    val state = store.replicaState(id, allowed) ?: throw StaleRevision()
+    val local = state.note
+    if (local.draft != null) return@transaction ReplicaResult.Recording(address)
+    if (local != view.local || remote != view.remote) throw StaleRevision()
+    val receipt = pending.base.receipt()
+    if (state.receipt == receipt) {
+      journal.acknowledge(INCOMING, address)
+      return@transaction ReplicaResult.Seen(address)
+    }
+    val chosen = remote.withPrivateVersions(local)
+    val present = local.assets().mapTo(hashSetOf()) { it.sha256 } - local.missingMedia
+    val missing = chosen.assets().mapTo(hashSetOf()) { it.sha256 } - present
+    val candidate = chosen.copy(revision = local.revision, missingMedia = missing)
+    // Esegue tutti i controlli di autorizzazione e validazione prima di creare la copia locale per evitare duplicati su retry.
+    checkPath()
+    guard(address, candidate.info)
+    require(allowed(candidate.info)) { "Note unavailable" }
+    candidate.validate()
+    checkpoint(ReplicaStep.PREPARED)
+    store.saveLocalCopy(local, emptyMap(), copyTitle)
+    val stored = store.receiveRevision(candidate, receipt) { info ->
+      checkPath()
+      allowed(info)
+    }
+    checkpoint(ReplicaStep.WRITTEN)
+    checkPath()
+    guard(address, stored.info)
+    journal.acknowledge(INCOMING, address)
+    ReplicaResult.Applied(address, stored.revision)
+  }
+
+  /** Q9c (T11) · Risolve un conflitto tra lapide e modifica/ripristino concorrente (`keepNote = true` mantiene/ripristina la nota). */
+  fun resolveTombstone(view: ReplicaResult.TombstoneConflict, keepNote: Boolean): ReplicaResult = transaction {
+    val pending = readEntry(INCOMING) ?: throw StaleRevision()
+    if (pending.address != view.address) throw StaleRevision()
+    val local = store.replicaState(id, allowed)?.note
+    if (local != view.local) throw StaleRevision()
+    when (pending) {
+      is JournalEntry.Tombstone -> {
+        if (pending.purged != view.remotePurged) throw StaleRevision()
+        applyTombstone(pending, readEntry(BASE), keepNote)
+      }
+      is JournalEntry.Snapshot -> {
+        if (pending.base.note != view.remote) throw StaleRevision()
+        applySnapshot(pending.base, readEntry(BASE), tombstoneKeepNote = keepNote)
+      }
+    }
+  }
+
+  private fun applyEntry(incoming: JournalEntry, base: JournalEntry?): ReplicaResult = when (incoming) {
+    is JournalEntry.Snapshot -> applySnapshot(incoming.base, base)
+    is JournalEntry.Tombstone -> applyTombstone(incoming, base, keepNote = null)
+  }
+
+  private fun applyTombstone(
+    incoming: JournalEntry.Tombstone,
+    base: JournalEntry?,
+    keepNote: Boolean?,
+  ): ReplicaResult {
+    val address = incoming.address
+    guard(address)
+    if (base is JournalEntry.Snapshot) guard(base.address, base.base.note.info)
+    val state = store.replicaState(id, allowed)
+    val local = state?.note
+    if (local == null) {
+      store.applyRemotePurge(id, null, incoming.purged, allowed)
+      journal.acknowledge(INCOMING, address)
+      return ReplicaResult.Purged(address, incoming.purged)
+    }
+    if (local.draft != null) return ReplicaResult.Recording(address)
+    if (keepNote == true) {
+      // L'utente ha scelto esplicitamente di mantenere la nota locale: avanziamo BASE sulla lapide così il prossimo
+      // `outgoing()` propagherà la versione locale come generazione figlia della lapide.
+      journal.acknowledge(INCOMING, address)
+      return ReplicaResult.Applied(address, local.revision)
+    }
+    val unchangedLocally = base is JournalEntry.Snapshot && local.equivalentTo(base.base.note)
+    if (keepNote == false || unchangedLocally) {
+      store.applyRemotePurge(id, local.revision, incoming.purged, allowed)
+      journal.acknowledge(INCOMING, address)
+      return ReplicaResult.Purged(address, incoming.purged)
+    }
+    return ReplicaResult.TombstoneConflict(
+      address = address,
+      local = local,
+      remote = null,
+      localPurged = null,
+      remotePurged = incoming.purged,
+    )
+  }
+
+  private fun applySnapshot(
+    incoming: ReplicaBase,
+    baseEntry: JournalEntry?,
+    decision: Pair<ReplicaResult.Conflict, Boolean>? = null,
+    tombstoneKeepNote: Boolean? = null,
   ): ReplicaResult {
     val (address, remote) = incoming
+    val base = (baseEntry as? JournalEntry.Snapshot)?.base
     fun checkPath() {
       guard(address, remote.info)
       if (base != null) guard(base.address, base.note.info)
@@ -164,8 +323,33 @@ internal class ReplicaExchange(
     if (decision != null && (local != decision.first.local || remote != decision.first.remote)) throw StaleRevision()
     val merged = when {
       local == null -> {
-        if (base != null) throw StaleRevision()
-        MergeResult.Merged(remote)
+        val localPurged = latestPurged()
+        val conflictingPurge = localPurged?.takeIf {
+          when (baseEntry) {
+            is JournalEntry.Snapshot -> true
+            is JournalEntry.Tombstone -> it.revision > baseEntry.purged.revision
+            null -> false
+          }
+        }
+        if (conflictingPurge != null) {
+          when {
+            tombstoneKeepNote == true -> MergeResult.Merged(remote)
+            tombstoneKeepNote == false || (base != null && remote.equivalentTo(base.note)) -> {
+              journal.acknowledge(INCOMING, address)
+              return ReplicaResult.Purged(address, conflictingPurge)
+            }
+            else -> return ReplicaResult.TombstoneConflict(
+              address = address,
+              local = null,
+              remote = remote,
+              localPurged = conflictingPurge,
+              remotePurged = null,
+            )
+          }
+        } else {
+          if (baseEntry != null && baseEntry !is JournalEntry.Tombstone) throw StaleRevision()
+          MergeResult.Merged(remote)
+        }
       }
       decision?.first?.wholeDocument == true -> MergeResult.Merged(
         if (decision.second) local.withPrivateVersions(remote) else remote.withPrivateVersions(local)

@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.replica
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.core.quaderno.storage.PurgedNote
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -13,7 +14,7 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class ReplicaAddress(
+data class ReplicaAddress(
   val account: UUID,
   val collection: UUID,
   val note: UUID,
@@ -24,7 +25,12 @@ internal data class ReplicaAddress(
   init { require(epoch > 0 && generation != parent) }
 }
 
-internal enum class ReplicaAccess { ORDINARY, PROTECTED, UNCLASSIFIED, REVOKED }
+enum class ReplicaAccess { ORDINARY, PROTECTED, UNCLASSIFIED, REVOKED }
+
+internal sealed interface ReplicaPayload {
+  data class Snapshot(val note: NotebookDocument) : ReplicaPayload
+  data class Tombstone(val purged: PurgedNote) : ReplicaPayload
+}
 
 /** One immutable snapshot per parent generation. Only a client holding the same normalized base can reuse it. */
 internal data class ReplicaBase(val address: ReplicaAddress, val note: NotebookDocument) {
@@ -37,6 +43,7 @@ internal data class ReplicaBase(val address: ReplicaAddress, val note: NotebookD
 internal object NotebookReplica {
   private const val VERSION = 1
   private const val COMPACT = 2
+  private const val TOMBSTONE = 3
   private const val CHUNK = ReplicaCompression.LIMIT
   private const val TAG = 16
   private const val IV = 12
@@ -74,6 +81,90 @@ internal object NotebookReplica {
     base: ReplicaBase? = null,
     authorize: (ReplicaAddress) -> ReplicaAccess,
   ) = read(COMPACT, address, key, input, base, authorize)
+
+  /** Q9c (T11) · Invia una lapide autenticata (`TOMBSTONE = 3`) cifrata con AES-GCM e AAD legato a `address`. */
+  fun sendTombstone(
+    address: ReplicaAddress,
+    key: SecretKey,
+    purged: PurgedNote,
+    output: OutputStream,
+    authorize: (ReplicaAddress) -> ReplicaAccess,
+  ) {
+    require(purged.id == address.note.toString() && purged.revision >= 0L)
+    fun guard() = checkAccess(address, null, authorize)
+    guard()
+    val stream = DataOutputStream(output)
+    val transfer = UUID.randomUUID()
+    val domain = domain(address, transfer, TOMBSTONE, null)
+    val payload = ByteBuffer.allocate(16).putLong(purged.revision).putLong(purged.purgedAt).array()
+    val cipher = Cipher.getInstance(ALGORITHM)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    val iv = cipher.iv
+    require(iv.size == IV)
+    cipher.bind(domain, 0, payload.size, 0, null)
+    val sealed = cipher.doFinal(payload)
+    require(sealed.size == payload.size + TAG)
+    guard()
+    stream.writeInt(TOMBSTONE)
+    stream.writeLong(transfer.mostSignificantBits)
+    stream.writeLong(transfer.leastSignificantBits)
+    stream.write(iv)
+    stream.write(sealed)
+    guard()
+    stream.flush()
+  }
+
+  fun receiveTombstone(
+    address: ReplicaAddress,
+    key: SecretKey,
+    input: InputStream,
+    authorize: (ReplicaAddress) -> ReplicaAccess,
+  ): PurgedNote {
+    val stream = DataInputStream(input)
+    require(stream.readInt() == TOMBSTONE)
+    return readTombstoneBody(address, key, stream, authorize)
+  }
+
+  /** Q9c (T11) · Decodifica un pacchetto replica generico (`COMPACT = 2` snapshot oppure `TOMBSTONE = 3` lapide). */
+  fun receivePacket(
+    address: ReplicaAddress,
+    key: SecretKey,
+    input: InputStream,
+    base: ReplicaBase? = null,
+    authorize: (ReplicaAddress) -> ReplicaAccess,
+  ): ReplicaPayload {
+    val stream = DataInputStream(input)
+    return when (val version = stream.readInt()) {
+      COMPACT -> ReplicaPayload.Snapshot(readBody(version, address, key, stream, base, authorize))
+      TOMBSTONE -> ReplicaPayload.Tombstone(readTombstoneBody(address, key, stream, authorize))
+      else -> throw IllegalArgumentException("Unsupported replica packet version $version")
+    }
+  }
+
+  private fun readTombstoneBody(
+    address: ReplicaAddress,
+    key: SecretKey,
+    stream: DataInputStream,
+    authorize: (ReplicaAddress) -> ReplicaAccess,
+  ): PurgedNote {
+    fun guard() = checkAccess(address, null, authorize)
+    guard()
+    val transfer = UUID(stream.readLong(), stream.readLong())
+    val domain = domain(address, transfer, TOMBSTONE, null)
+    val iv = ByteArray(IV).also(stream::readFully)
+    val sealed = ByteArray(16 + TAG).also(stream::readFully)
+    val cipher = Cipher.getInstance(ALGORITHM)
+    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG * 8, iv))
+    cipher.bind(domain, 0, 16, 0, null)
+    val plain = cipher.doFinal(sealed)
+    require(plain.size == 16 && stream.read() == -1)
+    guard()
+    val buf = ByteBuffer.wrap(plain)
+    val revision = buf.long
+    val purgedAt = buf.long
+    require(revision >= 0L)
+    return PurgedNote(address.note.toString(), revision, purgedAt)
+  }
 
   internal fun plan(
     address: ReplicaAddress,
@@ -171,10 +262,21 @@ internal object NotebookReplica {
     base: ReplicaBase?,
     authorize: (ReplicaAddress) -> ReplicaAccess,
   ): NotebookDocument {
-    fun guard() = checkAccess(address, base, authorize)
-    guard()
     val stream = DataInputStream(input)
     require(stream.readInt() == version)
+    return readBody(version, address, key, stream, base, authorize)
+  }
+
+  private fun readBody(
+    version: Int,
+    address: ReplicaAddress,
+    key: SecretKey,
+    stream: DataInputStream,
+    base: ReplicaBase?,
+    authorize: (ReplicaAddress) -> ReplicaAccess,
+  ): NotebookDocument {
+    fun guard() = checkAccess(address, base, authorize)
+    guard()
     val compact = version == COMPACT
     val previous = basis(address, base)
     val domain = domain(address, UUID(stream.readLong(), stream.readLong()), version, previous)

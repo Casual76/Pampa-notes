@@ -310,8 +310,8 @@ private fun estimateStarts(
   var paragraph = paragraphs[0]
   fun availableWidth() = width - (paragraph?.leadingMargin(width.roundToInt()) ?: 0)
   var available = availableWidth()
-  val height = slices.first().height
-  val depth = (height - 2 * MARGIN).coerceAtLeast(height / 2)
+  fun sliceHeight() = slices[starts.lastIndex.coerceAtMost(slices.lastIndex)].height
+  fun sliceDepth() = sliceHeight().let { h -> (h - 2 * MARGIN).coerceAtLeast(h / 2) }
   var span = 0
   var used = 0f
   var advance = 0f
@@ -335,7 +335,7 @@ private fun estimateStarts(
     val size = if (moveWord) lineSize else maxOf(lineSize, wordSize)
     val spacing = (paragraph?.style?.lineSpacing ?: 100) / 100f
     val lineHeight = (if (size == 0f) FONT_SIZE else size) * 1.25f * spacing
-    if (used > 0f && used + lineHeight > depth) {
+    if (used > 0f && used + lineHeight > sliceDepth()) {
       val safe = if (boundaries.isBoundary(lineStart)) lineStart else boundaries.preceding(lineStart)
       val previous = starts.last().offset
       val point = if (safe > previous) safe else boundaries.following(lineStart)
@@ -343,9 +343,10 @@ private fun estimateStarts(
         // The PNG spans the full sheet, including both margins. Only the part
         // beyond the next sheet's top margin still precedes the caption.
         do {
-          used = if (point in gaps) (used - height).coerceAtLeast(0f) else 0f
+          val h = sliceHeight()
+          used = if (point in gaps) (used - h).coerceAtLeast(0f) else 0f
           starts.add(SliceStart(point, used))
-        } while (used > 0f && used + lineHeight > depth && starts.size < slices.size)
+        } while (used > 0f && used + lineHeight > sliceDepth() && starts.size < slices.size)
       } else used = 0f
     }
     used += lineHeight
