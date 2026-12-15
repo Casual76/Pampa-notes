@@ -925,6 +925,7 @@ private fun AudioPartTrimEditor(
     mutableStateOf(part.effectiveStartMs.toFloat()..part.effectiveEndMs.toFloat())
   }
   val waveform by produceState<List<Float>?>(null, part.id, part.asset.sha256, part.durationMs, note.info.locked) {
+    // Se lo sfondo invalida la lettura, il caricatore attende il rientro e riprova lasciando visibile il segnaposto.
     value = null
     value = loadWaveform?.invoke(part) ?: List(48) { idx ->
       0.28f + 0.55f * kotlin.math.abs(kotlin.math.sin((idx + 1) * 0.65)).toFloat()

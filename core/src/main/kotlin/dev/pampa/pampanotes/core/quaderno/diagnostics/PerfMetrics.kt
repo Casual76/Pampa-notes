@@ -286,7 +286,9 @@ data class PerfSnapshot(
     val cleanMode = wetInkMode.filter { !it.isISOControl() }.take(32)
     appendLine("Quaderno N7 · $cleanVersion · ${String.format(Locale.US, "%.0f", effectiveHz)} Hz")
     appendLine("Apertura (<= 2000 ms p95) [${statusTag(openStatus)}]: ${formatSeries(open)}")
-    appendLine("Salvataggio (<= 500 ms p95) [${statusTag(saveStatus)}]: ${formatSeries(save)}")
+    appendLine("Comando → recuperabile (<= 500 ms p95) [${statusTag(preparedStatus)}]: ${formatSeries(commandPrepared)}")
+    appendLine("Comando → salvato: ${formatSeries(commandSaved)}")
+    appendLine("Durata dello store: ${formatSeries(save)}")
     appendLine(
       "Penna bagnata (<= ${String.format(Locale.US, "%.1f", wetInkTargetMs)} ms p95, $cleanMode) " +
         "[${statusTag(wetInkStatus)}]: ${formatSeries(wetInk)}",

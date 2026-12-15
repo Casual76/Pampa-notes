@@ -9,9 +9,15 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import java.io.File
 import java.io.FileDescriptor
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,18 +45,35 @@ internal object AudioWaveform {
   }
 
   /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
-  fun sweepAbandoned(cacheDir: File) {
-    // Migrazione dalle versioni di sviluppo che scrivevano le barre su disco.
-    fun removeLegacy(file: File) {
-      if (!Files.isSymbolicLink(file.toPath())) file.listFiles()?.forEach(::removeLegacy)
-      file.delete()
-    }
-    removeLegacy(File(cacheDir, "quaderno-waveforms"))
-    cacheDir.listFiles()?.forEach { child ->
-      if (child.isFile && child.name.startsWith(PREFIX) && child.name.endsWith(".tmp")) {
-        runCatching { child.delete() }
+  fun sweepAbandoned(cacheDir: File): Boolean {
+    // Nessun marcatore di migrazione: se una cancellazione fallisce si riprova al prossimo avvio.
+    val legacy = File(cacheDir, "quaderno-waveforms").toPath()
+    var clean = runCatching {
+      if (!Files.notExists(legacy, NOFOLLOW_LINKS)) {
+        // walkFileTree non segue i link, neppure se il link è la radice stessa.
+        Files.walkFileTree(legacy, object : SimpleFileVisitor<Path>() {
+          override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+            Files.delete(file)
+            return FileVisitResult.CONTINUE
+          }
+          override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
+            if (error != null) throw error
+            Files.delete(dir)
+            return FileVisitResult.CONTINUE
+          }
+        })
       }
+    }.isSuccess
+    val children = runCatching { cacheDir.listFiles() }.getOrNull() ?: return false
+    for (child in children) {
+      if (!child.name.startsWith(PREFIX) || !child.name.endsWith(".tmp")) continue
+      val deleted = runCatching {
+        val path = child.toPath()
+        if (!Files.isDirectory(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+      }
+      if (deleted.isFailure) clean = false
     }
+    return clean
   }
 
   suspend fun extract(
@@ -126,18 +149,21 @@ internal object AudioWaveform {
     } else {
       try {
         val accumulator = WaveformPeaks()
-        // Il checkpoint gira anche dopo l'EOS in ingresso, se il codec continua ad aspettare.
-        var lastOutput = nanoTime()
+        // Il primo checkpoint segue apertura e configurazione del codec. Continua anche dopo l'EOS in ingresso.
+        var lastOutput: Long? = null
         fun checkpoint() {
           checkActive()
-          if (nanoTime() - lastOutput >= IDLE_TIMEOUT_NS) {
+          val now = nanoTime()
+          val since = lastOutput
+          if (since == null) lastOutput = now
+          else if (now - since >= IDLE_TIMEOUT_NS) {
             throw TranscriptionError.Decode("Decoder senza uscita PCM da 15 secondi")
           }
         }
         decode(raf.fd, ::checkpoint) { mono, rate ->
           checkActive()
           accumulator.add(mono, rate)
-          if (mono.isNotEmpty()) lastOutput = nanoTime()
+          if (mono.isNotEmpty() && lastOutput != null) lastOutput = nanoTime()
         }
         // Entro la tolleranza usiamo la durata del PCM, incluso l'eventuale padding AAC.
         // Altrimenti allineiamo le barre allo slider della parte senza memorizzarle.
@@ -201,7 +227,7 @@ internal object AudioWaveform {
     val framesPerBar = maxOf(1L, totalFrames / bars)
     val sampleSteps = 24
     val sampleBuf = ByteArray(bytesPerSample)
-    var maxPeak = 0.0316f // −30 dBFS, come per i picchi PCM di M4A.
+    var maxPeak = MIN_NORMALIZATION_PEAK
     for (b in 0 until bars) {
       val barStartFrame = b * framesPerBar
       val barEndFrame = minOf(totalFrames, barStartFrame + framesPerBar)

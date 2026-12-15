@@ -159,21 +159,39 @@ class NotebookMedia internal constructor(
     private set
 
   suspend fun bitmap(noteId: String, asset: Asset, maxEdge: Int, pdfIndex: Int? = null): Bitmap =
-    withContext(Dispatchers.IO) {
-      if (pdfIndex != null) return@withContext pdfPages().use { it.render(noteId, asset, pdfIndex, maxEdge) {} }
-      require(maxEdge > 0) { "Dimensione di resa non valida" }
-      require(asset.mime.startsWith("image/") && asset.bytes in 1..NotebookImages.MAX_BYTES) { "Immagine non valida" }
-      mediaLock.withLock {
-        val temp = File(app.cacheDir, "quaderno-media.tmp")
-        Files.deleteIfExists(temp.toPath())
-        try {
-          copyVerified(noteId, asset, temp)
-          NotebookImages.bitmap(temp, asset.mime, minOf(maxEdge, MAX_EDGE)).also { photoDecodes++ }
-        } finally {
+    if (pdfIndex == null) photoBitmap(noteId, asset, maxEdge, onLocked = {})
+    else withContext(Dispatchers.IO) { pdfPages().use { it.render(noteId, asset, pdfIndex, maxEdge) {} } }
+
+  internal suspend fun photoBitmap(
+    noteId: String, asset: Asset, maxEdge: Int, onLocked: () -> Unit,
+    decode: (File, String, Int) -> Bitmap = NotebookImages::bitmap,
+  ): Bitmap {
+    var result: Bitmap? = null
+    try {
+      return withContext(Dispatchers.IO) {
+        require(maxEdge > 0) { "Dimensione di resa non valida" }
+        require(asset.mime.startsWith("image/") && asset.bytes in 1..NotebookImages.MAX_BYTES) { "Immagine non valida" }
+        mediaLock.withLock {
+          onLocked()
+          val temp = File(app.cacheDir, "quaderno-media.tmp")
           Files.deleteIfExists(temp.toPath())
+          try {
+            copyVerified(noteId, asset, temp)
+            decode(temp, asset.mime, minOf(maxEdge, MAX_EDGE)).also {
+              result = it
+              photoDecodes++
+            }
+          } finally {
+            Files.deleteIfExists(temp.toPath())
+          }
         }
       }
+    } catch (failure: Throwable) {
+      // withContext può scartare il risultato fra il completamento su IO e la ripresa sul main.
+      result?.recycle()
+      throw failure
     }
+  }
 
   internal fun pdfPages(): PdfPages = object : PdfPages {
     private var current: PdfCopy? = null

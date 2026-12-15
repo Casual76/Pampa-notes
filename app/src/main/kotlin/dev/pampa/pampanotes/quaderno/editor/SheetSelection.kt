@@ -99,6 +99,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   fun select(ids: Set<String>, page: NotePage = sheet.page) {
     this.ids = ids
     measure(page)
+    if (page.images.isNotEmpty()) sheet.onPhotoTransformChanged()
     sheet.onSelection(ids)
     sheet.invalidate()
   }
@@ -126,10 +127,11 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   }
 
   fun clear() {
-    cancel()
+    cancel(notify = false)
     if (ids.isEmpty()) return
     ids = emptySet()
     area.setEmpty()
+    if (sheet.page.images.isNotEmpty()) sheet.onPhotoTransformChanged()
     sheet.onSelection(ids)
     sheet.invalidate()
   }
@@ -259,7 +261,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     handleY = hy.toDouble()
   }
 
-  fun drag(at: SheetPoint) {
+  fun drag(at: SheetPoint, notify: Boolean = true) {
     val grip = grip ?: return
     val page = base ?: return
     matrix.reset()
@@ -305,7 +307,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         matrix.postTranslate(dx, dy)
       }
     }
-    if (picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
+    if (notify && picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
   }
 
   // Mai più piccola di qualche unità: una selezione schiacciata a zero non si riprende più.
@@ -327,13 +329,9 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     return minOf(room, MAX_SCALE, widthCap).coerceAtLeast(minScale())
   }
 
-  /**
-   * La pagina dopo il gesto, o `null` se non è cambiato niente (o il risultato supera i limiti del foglio). La stessa
-   * trasformazione si applica alla pagina di adesso: se nel frattempo è arrivata una modifica da un altro dispositivo,
-   * resta.
-   */
-  fun finish(): NotePage? {
-    val grip = grip ?: return null
+  /** Applica il gesto alla pagina corrente, conservando eventuali modifiche arrivate nel frattempo. */
+  fun finish() {
+    val grip = grip ?: return
     val page = sheet.page
     val result = when (grip) {
       Grip.MOVE -> if (dx == 0f && dy == 0f) page else InkEdits.move(page, ids, dx, dy)
@@ -343,15 +341,21 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         if (sx == 1f && sy == 1f) page else SelectionEdits.stretch(page, ids, sx, sy, pivotX, pivotY)
       Grip.ROTATE -> if (angle == 0f) page else SelectionEdits.rotateAround(page, ids, angle, pivotX, pivotY)
     }
-    cancel()
-    return result?.takeUnless { it === page }
+    val hadPhotos = picked.second.isNotEmpty()
+    cancel(notify = false)
+    if (result != null && result !== page) sheet.change(result, forcePhotoUpdate = hadPhotos)
+    // change aggiorna già selezione e visibilità se accettato. Al rifiuto ripristina la geometria originale.
+    if (sheet.page === page) {
+      refresh(page)
+      if (hadPhotos) sheet.onPhotoTransformChanged(force = true)
+    }
   }
 
-  fun cancel() {
+  fun cancel(notify: Boolean = true) {
     grip = null
     base = null
     live = null
-    if (picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
+    if (notify && picked.second.isNotEmpty()) sheet.onPhotoTransformChanged()
     rotationFrame = null
     picked = emptyList<PenStroke>() to emptyList()
   }

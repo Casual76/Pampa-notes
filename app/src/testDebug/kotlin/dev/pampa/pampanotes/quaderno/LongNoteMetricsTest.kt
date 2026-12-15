@@ -22,6 +22,12 @@ class LongNoteMetricsTest {
       assertEquals(540.0, snapshot.commandPrepared.p95Ms, 0.0)
       assertEquals(610.0, snapshot.commandSaved.p50Ms, 0.0)
       assertEquals(N7Status.WARN, snapshot.preparedStatus)
+      val report = snapshot.formatAnonymousReport("test", "ACTIVE")
+      val threshold = report.lineSequence().single { it.contains("500 ms p95") }
+      assertTrue(threshold.startsWith("Comando → recuperabile (<= 500 ms p95) [SOPRA SOGLIA]"))
+      assertTrue(threshold.contains("p95=540.0 ms"))
+      assertTrue(report.lineSequence().single { it.startsWith("Comando → salvato") }.contains("p95=610.0 ms"))
+      assertTrue(report.lineSequence().single { it.startsWith("Durata dello store") }.contains("p95=300.0 ms"))
     } finally { QuadernoMetrics.reset() }
     assertEquals(0L, QuadernoMetrics.snapshot().commandPrepared.count)
     assertEquals(0L, QuadernoMetrics.snapshot().commandSaved.count)

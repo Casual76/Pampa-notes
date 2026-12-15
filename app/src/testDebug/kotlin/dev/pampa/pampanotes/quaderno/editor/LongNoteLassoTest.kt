@@ -81,17 +81,23 @@ class LongNoteLassoTest {
       points = InkPoints.Builder(2).apply { add(400f, y, 0); add(900f, y, 4) }.buildOwned())
     val base = S07.page()
     val page = base.copy(strokes = base.strokes + listOf(line("through", Brush.MONOLINE, 2400f),
-      line("tape-tip", Brush.TAPE, 2450f), line("marker-tip", Brush.HIGHLIGHTER, 2450f)))
+      line("tape-tip", Brush.TAPE, 2450f), line("marker-tip", Brush.HIGHLIGHTER, 2450f),
+      line("round-tip", Brush.MONOLINE, 2450f)))
     val session = NotebookSession(NotebookDocument(pages = listOf(page))) { note, _ -> note }
     val sheet = sheet(page)
     val crossing = box(798.0, 2398.0, 4.0, 4.0)
     val corner = box(910.0, 2460.0, 2.0, 2.0)
+    // Dall'estremo (900, 2450) la distanza minima è √(13² + 13²) > 15, ma entrambi gli assi restano entro 15.
+    val squareOnly = box(913.0, 2463.0, 1.0, 1.0)
     fun compare() {
-      for (polygon in listOf(crossing, corner)) {
+      for (polygon in listOf(crossing, corner, squareOnly)) {
         assertEquals(InkEdits.select(page, polygon, true, true, true, true), sheet.lasso(polygon, tools))
       }
       assertTrue(sheet.lasso(crossing, tools).containsAll(listOf("through", "cross-0")))
-      assertTrue(sheet.lasso(corner, tools).containsAll(listOf("tape-tip", "marker-tip")))
+      assertTrue(sheet.lasso(corner, tools).containsAll(listOf("tape-tip", "marker-tip", "round-tip")))
+      val tips = sheet.lasso(squareOnly, tools)
+      assertTrue(tips.containsAll(listOf("tape-tip", "marker-tip")))
+      assertFalse("round-tip" in tips)
     }
     compare()
     session.edit(page.copy(strokes = page.strokes.take(80)))

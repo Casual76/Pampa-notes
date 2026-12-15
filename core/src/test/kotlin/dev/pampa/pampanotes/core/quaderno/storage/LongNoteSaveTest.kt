@@ -29,6 +29,27 @@ class LongNoteSaveTest {
 
   private fun CountDownLatch.waitForWriter() = check(await(15, TimeUnit.SECONDS))
 
+  @Test fun preparedObserverCanReloadOnlyAfterPublicationAndCannotFailTheSave() {
+    val directory = folder.newFolder()
+    val store = NotebookStore(directory)
+    val base = store.save(NotebookDocument())
+    var loaded: NotebookDocument? = null
+    var pending = true
+    val times = mutableListOf<Long>()
+    val start = System.nanoTime()
+    val saved = store.saveObserved(base, emptyMap()) { time ->
+      times += time
+      pending = requireNotNull(directory.list()).any { it.endsWith(".pending") || it.endsWith(".next") }
+      loaded = store.load(base.info.id)
+      error("observer")
+    }
+    assertTrue(times.single() in start..System.nanoTime())
+    assertFalse(pending)
+    assertEquals(saved, loaded)
+    assertEquals(saved, store.saveObserved(base, emptyMap()) { times += it })
+    assertEquals(1, times.size)
+  }
+
   @Test fun timingIncludesQueueAndBothEndsOfCoalescedCommands() = runBlocking {
     val entered = CountDownLatch(1)
     val resume = CountDownLatch(1)
@@ -39,11 +60,11 @@ class LongNoteSaveTest {
         entered.countDown()
         resume.waitForWriter()
         clock.set(40)
-        prepared()
+        prepared(clock.get())
         clock.set(50)
       } else {
         clock.set(75)
-        prepared()
+        prepared(clock.get())
         clock.set(80)
       }
       doc.copy(revision = doc.revision + 1)
@@ -66,7 +87,7 @@ class LongNoteSaveTest {
     val timings = mutableListOf<SaveTiming>()
     val session = NotebookSession(NotebookDocument(), { p, _ -> p }, save = { doc, _, prepared ->
       if (timings.isEmpty()) throw IOException("offline")
-      prepared()
+      prepared(clock.get())
       doc.copy(revision = 1)
     }, observeSave = { sample -> timings += sample; error("observer") }, nanoTime = clock::get)
     session.add("A")
@@ -86,8 +107,7 @@ class LongNoteSaveTest {
     val timings = mutableListOf<SaveTiming>()
     val session = NotebookSession(base, { p, _ -> p }, save = { doc, files, prepared ->
       val result = store.saveObserved(doc, files) {
-        clock.addAndGet(5)
-        prepared()
+        prepared(clock.addAndGet(5))
       }
       if (timings.isEmpty()) throw UnconfirmedPublication(IOException("ack"))
       result
@@ -99,7 +119,7 @@ class LongNoteSaveTest {
     assertTrue(withTimeout(15_000) { session.flush() })
     assertEquals(listOf(
       SaveTiming(1, 10, 10, 10, 15, null),
-      SaveTiming(1, 10, 10, 40, null, 40),
+      SaveTiming(1, 10, 10, 40, 15, 40),
       SaveTiming(2, 40, 40, 40, 45, 45),
     ), timings)
     assertEquals(session.state.value.document, NotebookStore(directory).load(base.info.id))

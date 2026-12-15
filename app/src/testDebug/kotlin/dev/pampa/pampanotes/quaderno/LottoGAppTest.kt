@@ -4,6 +4,10 @@ import android.app.Application
 import android.net.Uri
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
@@ -16,21 +20,26 @@ import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformPeaks
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -104,7 +113,8 @@ class LottoGAppTest {
   @Test fun lowMicrophoneNoiseIsNotAmplifiedToFullScale() {
     val peaks = WaveformPeaks()
     peaks.add(ShortArray(16_000) { if (it % 2 == 0) 100 else -300 }, 16_000)
-    peaks.bars(16).forEach { assertEquals(300f / 1036f, it, 0.0001f) }
+    val floor = Math.pow(10.0, -30.0 / 20).toFloat()
+    assertEquals(List(16) { 300f / 32768f / floor }, peaks.bars(16))
   }
 
   @Test fun failedDecoderReturnsFallbackWithoutWritingPeaks() {
@@ -163,7 +173,8 @@ class LottoGAppTest {
   @Test fun wavAndM4aUseTheSameNoiseFloor() {
     val file = temp.newFile().also(::writeQuietWav)
     val wave = AudioWaveform.extractFromFile(file, 1000, 16)
-    wave.forEach { assertEquals(300f / 1036f, it, 0.0005f) }
+    val pcm = WaveformPeaks().apply { add(ShortArray(16_000) { 300 }, 16_000) }
+    assertEquals(pcm.bars(16), wave)
   }
 
   @Test fun cacheSeparatesDigestsBarCountsAndDurations() {
@@ -175,6 +186,15 @@ class LottoGAppTest {
     assertNull(WaveformCache.read(key) { false })
     WaveformCache.write(key, List(16) { 1f }) { false }
     assertEquals(values, WaveformCache.read(key) { true })
+  }
+
+  @Test fun wrongBarCountCannotReplaceAValidEntryAndOriginalMimeCannotHideIt() {
+    WaveformCache.write(key, values) { true }
+    WaveformCache.write(key, values.drop(1)) { true }
+    assertEquals(values, WaveformCache.read(key) { true })
+    val document = NotebookDocument(originals = listOf(Asset(digest, 100, "application/octet-stream")))
+    WaveformCache.forget(document.audioDigests())
+    assertNull(WaveformCache.read(key) { true })
   }
 
   @Test fun cacheEvictsLeastRecentlyReadEntry() {
@@ -280,7 +300,9 @@ class LottoGAppTest {
       AudioWaveform.extractFromRaf(raf, 1000, 16, nanoTime = { now },
         onPeaks = { fail("Il ripiego non va in cache") },
         decode = { _, checkpoint, _ ->
-          now = 14_999_999_999L
+          now = 25_000_000_000L // setDataSource e configurazione del codec non consumano la scadenza.
+          checkpoint()
+          now += 14_999_999_999L
           checkpoint()
           now++
           try {
@@ -302,6 +324,7 @@ class LottoGAppTest {
     val wave = RandomAccessFile(file, "r").use { raf ->
       AudioWaveform.extractFromRaf(raf, 1000, 16, nanoTime = { now },
         decode = { _, checkpoint, sink ->
+          checkpoint()
           repeat(2) {
             now += 14_000_000_000L
             checkpoint()
@@ -318,10 +341,35 @@ class LottoGAppTest {
     File(directory, "nested").apply { mkdir() }.resolve("partial.tmp").writeText("x")
     val audio = temp.newFile("wave-abandoned.tmp")
     val other = temp.newFile("keep.tmp")
-    repeat(2) { AudioWaveform.sweepAbandoned(temp.root) }
+    repeat(2) { assertTrue(AudioWaveform.sweepAbandoned(temp.root)) }
     assertFalse(audio.exists())
     assertFalse(directory.exists())
     assertTrue(other.exists())
+  }
+
+  @Test fun legacySweepDeletesLinksWithoutTouchingExternalSentinel() {
+    val cache = temp.newFolder("cache")
+    val outside = temp.newFolder("outside")
+    val sentinel = File(outside, "keep").apply { writeText("sentinella") }
+    val legacy = File(cache, "quaderno-waveforms").apply { check(mkdir()) }
+    Files.createSymbolicLink(File(legacy, "link").toPath(), outside.toPath())
+    assertTrue(AudioWaveform.sweepAbandoned(cache))
+    assertFalse(legacy.exists())
+    assertEquals("sentinella", sentinel.readText())
+    Files.createSymbolicLink(legacy.toPath(), outside.toPath())
+    assertTrue(AudioWaveform.sweepAbandoned(cache))
+    assertFalse(Files.isSymbolicLink(legacy.toPath()))
+    assertEquals("sentinella", sentinel.readText())
+  }
+
+  @Test fun unavailableCacheDoesNotPreventTheNextStartupSweep() {
+    val cache = temp.newFile("cache")
+    assertFalse(AudioWaveform.sweepAbandoned(cache))
+    check(cache.delete() && cache.mkdir())
+    val legacy = File(cache, "quaderno-waveforms").apply { check(mkdir()) }
+    File(legacy, "abandoned.bin").writeText("x")
+    assertTrue(AudioWaveform.sweepAbandoned(cache))
+    assertFalse(legacy.exists())
   }
 
   @Test(expected = CancellationException::class)
@@ -348,14 +396,22 @@ class LottoGWaveformLockAppTest {
   @get:Rule val temp = TemporaryFolder()
 
   private val app get() = ApplicationProvider.getApplicationContext<Application>()
+  private val models = ViewModelStore()
   private lateinit var model: QuadernoViewModel
   private val auth = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
   private val values = List(16) { 0.5f }
 
   @Before @After fun resetCache() = WaveformCache.clear()
 
+  @After fun clearViewModels() {
+    rule.runOnUiThread { models.clear() }
+  }
+
   private fun launch() {
-    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
+    rule.runOnUiThread {
+      val factory = viewModelFactory { initializer { QuadernoViewModel(app, SavedStateHandle()) } }
+      model = ViewModelProvider(models, factory)[QuadernoViewModel::class.java]
+    }
     awaitIdle()
   }
 
@@ -374,6 +430,52 @@ class LottoGWaveformLockAppTest {
   }
 
   private fun cached(part: RecordingPart) = WaveformCache.read(key(part)) { true }
+
+  @Test fun invalidatedWaveformWaitsForResumeAndRechecksProtectionBeforeRetry() {
+    val file = temp.newFile().also(::writeQuietWav)
+    val asset = Asset(NotebookArchive.sha256(file), file.length(), "audio/wav")
+    val part = RecordingPart(asset = asset, durationMs = 1000)
+    val store = NotebookStore(File(app.filesDir, "quaderno"))
+    val note = store.save(NotebookDocument(recordings = listOf(Recording(parts = listOf(part)))),
+      mapOf(asset.sha256 to file))
+    launch()
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    fun interrupt(locked: Boolean) = runBlocking {
+      withTimeout(10_000) {
+        val release = CompletableDeferred<Unit>()
+        var attempts = 0
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+          model.waveformInForeground(part) { id, allowed ->
+            assertEquals(note.info.id, id)
+            assertEquals(!locked, allowed())
+            if (++attempts == 1) {
+              release.await()
+              assertFalse(allowed())
+              List(16) { 1f }
+            } else values
+          }
+        }
+        assertEquals(1, attempts)
+        rule.runOnUiThread { model.onAppBackground() }
+        release.complete(Unit)
+        yield()
+        assertFalse(pending.isCompleted)
+        assertEquals(1, attempts)
+        rule.runOnUiThread { model.onAppResume() }
+        assertEquals(if (locked) emptyList<Float>() else values, pending.await())
+        assertEquals(if (locked) 1 else 2, attempts)
+      }
+    }
+    interrupt(locked = false)
+    assertEquals(AudioWaveform.extractFromFile(file, 1000), runBlocking { model.loadRecordingWaveform(part) })
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
+    awaitIdle()
+    assertTrue(store.inspect(note.info.id).info.locked)
+    interrupt(locked = true)
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+  }
 
   @Test fun lockingNoteForgetsEveryRecordingPartAndMovingAnotherPartForgetsItToo() {
     val store = NotebookStore(File(app.filesDir, "quaderno"))

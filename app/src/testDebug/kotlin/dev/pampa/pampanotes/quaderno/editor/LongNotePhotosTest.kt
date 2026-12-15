@@ -7,7 +7,9 @@ import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -48,11 +50,12 @@ class LongNotePhotosTest {
     val completed = mutableListOf<Asset>()
     val ready = CompletableDeferred<Unit>()
     val cache = SheetBitmaps("abc", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
-      loadPhoto = { asset, _ ->
+      loadPhoto = { asset, _, locked ->
         started += asset
         if (asset == b.asset || asset == alsoA.asset) {
           try { ready.await() } catch (e: CancellationException) { cancelled += asset; throw e }
         }
+        locked()
         completed += asset
         Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
       })
@@ -87,6 +90,181 @@ class LongNotePhotosTest {
       assertEquals(1, started.count { it == a.asset })
       assertEquals(2, started.count { it == alsoA.asset })
     } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun releasePublishesOnlyFinalGeometryAndKeepsSuspendedPhotoWhileSaving() = runBlocking {
+    for (accept in listOf(true, false)) {
+      val image = photo('a', 900f)
+      val sheet = NotebookSheet(app)
+      val resume = CompletableDeferred<Unit>()
+      val cache = SheetBitmaps("release", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+        loadPhoto = { _, _, locked ->
+          resume.await()
+          locked()
+          Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+        })
+      val events = mutableListOf<String>()
+      try {
+        sheet.onVisiblePages = { pages, prefetch ->
+          events += if (image.asset in sheet.visibleImageAssets) "visible" else "outside"
+          cache.bindVisible(pages, prefetch, sheet = sheet)
+        }
+        sheet.show(listOf(image))
+        sheet.commitPage = { _, next -> events += "commit"; if (accept) next else null }
+        sheet.selection.select(setOf(image.id))
+        sheet.selection.begin(Grip.MOVE, SheetPoint(200.0, 920.0))
+        sheet.selection.drag(SheetPoint(200.0, 120.0))
+        assertTrue(image.asset in sheet.visibleImageAssets)
+        assertNull(cache.get(sheet, image.asset, null, allowLoad = true))
+        yield()
+        events.clear()
+        sheet.selection.finish()
+        assertEquals(listOf("commit", if (accept) "visible" else "outside"), events)
+        assertEquals(accept, image.asset in sheet.visibleImageAssets)
+        assertEquals(0L, cache.photoCancellations)
+        resume.complete(Unit)
+        coroutineContext.job.children.toList().joinAll()
+        assertNotNull(cache.get(sheet, image.asset, null, allowLoad = false))
+        assertEquals(1L, cache.photoRequests)
+      } finally { cache.dispose(); cache.pdf.dispose() }
+    }
+  }
+
+  @Test fun selectionKeepsOffscreenPhotoAvailableForPreviewUntilCleared() = runBlocking {
+    val image = photo('a', 30f)
+    val sheet = NotebookSheet(app)
+    val cache = SheetBitmaps("selection", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      loadPhoto = { _, _, locked -> locked(); Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888) })
+    try {
+      sheet.onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = sheet) }
+      sheet.show(listOf(image))
+      sheet.selection.select(setOf(image.id))
+      sheet.restore(SheetPoint(200.0, 2000.0), 1.0)
+      assertTrue(sheet.visibleImageAssets.isEmpty())
+      cache.get(sheet, image.asset, null, true)
+      coroutineContext.job.children.toList().joinAll()
+      assertNotNull(cache.get(sheet, image.asset, null, false))
+      sheet.clearSelection()
+      assertTrue(sheet.wantedImageAssets.isEmpty())
+    } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun twoThreeTwoPhotosSharePendingRequestsAndNativeResolution() = runBlocking {
+    val a = photo('a', 240f)
+    val b = photo('b', 160f)
+    val c = photo('c', 410f)
+    val sheet = NotebookSheet(app)
+    val resume = CompletableDeferred<Unit>()
+    val starts = mutableListOf<Pair<Asset, Int>>()
+    val cache = SheetBitmaps("edges", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      maxBytes = 40 shl 20, loadPhoto = { asset, edge, locked ->
+        starts += asset to edge
+        resume.await()
+        locked()
+        Bitmap.createBitmap(800, 504, Bitmap.Config.ARGB_8888)
+      })
+    fun draw(y: Double, vararg photos: PageImage) {
+      sheet.restore(SheetPoint(200.0, y), 1.0)
+      assertEquals(photos.map { it.asset }.toSet(), sheet.visibleImageAssets)
+      for (image in photos) cache.get(sheet, image.asset, null, true)
+    }
+    try {
+      sheet.onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = sheet) }
+      sheet.show(listOf(a, b, c))
+      draw(200.0, a, b)
+      yield()
+      draw(220.0, a, b, c)
+      yield()
+      draw(410.0, a, c)
+      yield()
+      resume.complete(Unit)
+      coroutineContext.job.children.toList().joinAll()
+      draw(220.0, a, b, c)
+      draw(410.0, a, c)
+      coroutineContext.job.children.toList().joinAll()
+      assertEquals(listOf(a.asset to 1280, b.asset to 1280, c.asset to 1024), starts)
+      assertEquals(3L, cache.photoRequests)
+      assertEquals(0L, cache.photoCancellations)
+    } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun oscillatingPinchRetainsQueuedPhotoAtViewportEdge() = runBlocking {
+    val image = photo('a', 400f)
+    val sheet = NotebookSheet(app)
+    var starts = 0
+    val resume = CompletableDeferred<Unit>()
+    val cache = SheetBitmaps("pinch", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      loadPhoto = { _, _, locked ->
+        starts++
+        resume.await()
+        locked()
+        Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+      })
+    try {
+      sheet.onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = sheet) }
+      sheet.show(listOf(image))
+      val wanted = sheet.wantedImageAssets
+      repeat(12) { i ->
+        val inside = i % 2 == 0
+        sheet.restore(SheetPoint(200.0, 200.0), if (inside) .99 else 1.01)
+        assertEquals(inside, image.asset in sheet.visibleImageAssets)
+        assertSame(wanted, sheet.wantedImageAssets)
+        if (inside) cache.get(sheet, image.asset, null, true)
+        yield()
+      }
+      resume.complete(Unit)
+      coroutineContext.job.children.toList().joinAll()
+      assertNotNull(cache.get(sheet, image.asset, null, false))
+      assertEquals(1, starts)
+      assertEquals(0L, cache.photoCancellations)
+    } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun decodePastMediaLockCompletesIntoCacheEvenAfterLongScroll() = runBlocking {
+    val image = photo('a', 30f)
+    val sheet = NotebookSheet(app)
+    val resume = CompletableDeferred<Unit>()
+    val cache = SheetBitmaps("locked", NotebookMedia(app, NotebookStore(folder.newFolder())), this,
+      loadPhoto = { _, _, locked ->
+        locked()
+        resume.await()
+        Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+      })
+    try {
+      sheet.onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = sheet) }
+      sheet.show(listOf(image))
+      cache.get(sheet, image.asset, null, true)
+      yield()
+      sheet.restore(SheetPoint(200.0, 2000.0), 1.0)
+      assertTrue(sheet.wantedImageAssets.isEmpty())
+      resume.complete(Unit)
+      coroutineContext.job.children.toList().joinAll()
+      sheet.restore(SheetPoint(200.0, 0.0), 1.0)
+      assertNotNull(cache.get(sheet, image.asset, null, false))
+      assertEquals(0L, cache.photoCancellations)
+      assertEquals(1L, cache.photoRequests)
+    } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
+  @Test fun cancellationAfterIoDecodeRecyclesUndeliveredBitmap() = runBlocking {
+    val store = NotebookStore(folder.newFolder())
+    val source = folder.newFile().apply { writeBytes(ByteArray(100)) }
+    val asset = Asset(NotebookArchive.sha256(source), source.length(), "image/png")
+    val page = NotePage(images = listOf(photo('a', 30f).copy(asset = asset)))
+    val note = store.save(NotebookDocument(pages = listOf(page)), mapOf(asset.sha256 to source))
+    val media = NotebookMedia(app, store)
+    val produced = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+    val request = launch {
+      val owner = coroutineContext.job
+      media.photoBitmap(note.info.id, asset, 1280, onLocked = {}) { _, _, _ ->
+        owner.cancel()
+        produced
+      }
+      fail("La bitmap annullata non deve essere consegnata")
+    }
+    request.join()
+    assertTrue(request.isCancelled)
+    assertTrue(produced.isRecycled)
   }
 
   @Test fun rotatedCroppedAndLiftedCopiesTrackTheirActualBand() {

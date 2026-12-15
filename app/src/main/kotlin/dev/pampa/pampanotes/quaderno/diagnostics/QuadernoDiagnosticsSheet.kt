@@ -101,10 +101,13 @@ internal fun QuadernoDiagnosticsSheet(
     val saveTitle = stringResource(R.string.qlottog_command_save)
     val prepared = snapshot.commandPrepared
     val consolidated = snapshot.commandSaved
-    val saveDetail = if (consolidated.count == 0L) noData else {
+    val saveDetail = if (consolidated.count == 0L && snapshot.save.count == 0L) noData else {
       val first = if (prepared.count == 0L) noData else stringResource(R.string.qlottog_prepared,
         prepared.p50Ms, prepared.p95Ms)
-      first + "\n" + stringResource(R.string.qlottog_consolidated, consolidated.p50Ms, consolidated.p95Ms)
+      val saved = if (consolidated.count == 0L) noData else stringResource(R.string.qlottog_consolidated,
+        consolidated.p50Ms, consolidated.p95Ms)
+      val store = stringResource(R.string.qlotto6_diagnostics_save)
+      "$first\n$saved\n$store · ${formatSeriesOrEmpty(snapshot.save, noData)}"
     }
 
     FluidSheetScaffold(
@@ -122,7 +125,7 @@ internal fun QuadernoDiagnosticsSheet(
                 wetInkMode = wetInkState.mode.name,
                 memory = memory,
                 storage = storage,
-              ) + "\n$saveTitle\n$saveDetail"
+              )
               val clipboard = context.getSystemService(ClipboardManager::class.java)
               if (clipboard != null && runCatching {
                   clipboard.setPrimaryClip(ClipData.newPlainText("Quaderno N7", report))

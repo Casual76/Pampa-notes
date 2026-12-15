@@ -354,6 +354,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private var switchingPage = false
   private var jumpPending: Int? = null
   private var lastVisibleSignature: List<Any>? = null
+  private val visibleSignature = ArrayList<Any>()
   private val grow = Runnable {
     if (!paginated && editor.height > page.height && page.height < 10_000_000f) {
       change(page.copy(height = (editor.height + page.width / 2f).coerceAtMost(10_000_000f)))
@@ -579,57 +580,97 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
 
   internal var visibleImageAssets: Set<Asset> = emptySet()
     private set
+  internal var wantedImageAssets: Set<Asset> = emptySet()
+    private set
+  private val visiblePhotos = HashSet<Asset>()
+  private val wantedPhotos = HashSet<Asset>()
   private val photoClip = RectF()
+  private val photoViewport = RectF()
   private val photoArea = RectF()
   private val photoPage = Matrix()
   private val photoPlacement = Matrix()
 
-  /** Stesso ordine di trasformazioni di PaperRenderer: pagina, selezione sollevata, rotazione della foto. */
-  private fun imagesInViewport(visible: List<NotePage>): Set<Asset> {
-    val view = transform ?: return emptySet()
-    if (visible.none { it.images.isNotEmpty() }) return emptySet()
-    val result = hashSetOf<Asset>()
-    val viewport = view.viewport
-    for (current in visible) {
-      val slot = strip.slotById(current.id) ?: continue
-      pageScreenRect(slot, photoClip)
-      if (!photoClip.intersect(viewport.leftPx.toFloat(), viewport.topPx.toFloat(),
-          (viewport.leftPx + viewport.widthPx).toFloat(), (viewport.topPx + viewport.heightPx).toFloat())) continue
-      pageMatrix(slot, photoPage)
-      val live = if (current.id == page.id) selection.live() else null
-      for (image in current.images) {
-        photoArea.set(image.left, image.top, image.left + image.width, image.top + image.height)
-        photoPlacement.set(photoPage)
-        if (live != null && image.id in live.lifted.ids) live.matrix?.let { photoPlacement.preConcat(it) }
-        if (image.rotation != 0f) photoPlacement.preRotate(image.rotation, photoArea.centerX(), photoArea.centerY())
-        photoPlacement.mapRect(photoArea)
-        if (RectF.intersects(photoClip, photoArea)) result += image.asset
+  /** La fascia aggiuntiva trattiene le richieste al bordo. Solo il disegno e le anteprime ne avviano di nuove. */
+  private fun updateImageAssets() {
+    visiblePhotos.clear()
+    wantedPhotos.clear()
+    val view = transform
+    if (view != null) {
+      val viewport = view.viewport
+      photoViewport.set(viewport.leftPx.toFloat(), viewport.topPx.toFloat(),
+        (viewport.leftPx + viewport.widthPx).toFloat(), (viewport.topPx + viewport.heightPx).toFloat())
+      val dx = photoViewport.width() / 2
+      val dy = photoViewport.height() / 2
+      val range = if (!strip.continuous) activeIndex..activeIndex else strip.visibleRange(
+        (photoViewport.top - dy - view.origin.y) / view.scale, (photoViewport.bottom + dy - view.origin.y) / view.scale)
+      for (index in range) {
+        val current = pages[index]
+        if (current.images.isEmpty()) continue
+        val slot = strip.slot(index)
+        pageScreenRect(slot, photoClip)
+        val left = photoClip.left
+        val top = photoClip.top
+        val scale = (view.scale * slot.scale).toFloat()
+        if (!photoClip.intersect(photoViewport.left - dx, photoViewport.top - dy,
+            photoViewport.right + dx, photoViewport.bottom + dy)) continue
+        val live = if (index == activeIndex) selection.live() else null
+        var matrixReady = false
+        for (image in current.images) {
+          val lifted = if (live != null && image.id in live.lifted.ids) live.matrix else null
+          if (image.rotation == 0f && lifted == null) {
+            photoArea.set(left + image.left * scale, top + image.top * scale,
+              left + (image.left + image.width) * scale, top + (image.top + image.height) * scale)
+          } else {
+            // Stesso ordine di PaperRenderer: pagina, selezione sollevata, rotazione della foto.
+            if (!matrixReady) {
+              pageMatrix(slot, photoPage)
+              matrixReady = true
+            }
+            photoArea.set(image.left, image.top, image.left + image.width, image.top + image.height)
+            photoPlacement.set(photoPage)
+            if (lifted != null) photoPlacement.preConcat(lifted)
+            if (image.rotation != 0f) photoPlacement.preRotate(image.rotation, photoArea.centerX(), photoArea.centerY())
+            photoPlacement.mapRect(photoArea)
+          }
+          if (!photoArea.intersect(photoClip)) continue
+          wantedPhotos += image.asset
+          if (RectF.intersects(photoViewport, photoArea)) visiblePhotos += image.asset
+        }
+      }
+      // L'anteprima e la copia possono richiedere la selezione anche dopo aver scorso via la pagina.
+      if (selection.ids.isNotEmpty()) for (image in page.images) {
+        if (image.id in selection.ids) wantedPhotos += image.asset
       }
     }
-    return result
+    // Le copie pubblicate sono immutabili per chi conserva la firma o la usa nella LRU.
+    if (visiblePhotos != visibleImageAssets) visibleImageAssets = visiblePhotos.toSet()
+    if (wantedPhotos != wantedImageAssets) wantedImageAssets = wantedPhotos.toSet()
   }
 
-  internal fun onPhotoTransformChanged() {
-    if (transform != null) notifyVisiblePages()
+  internal fun onPhotoTransformChanged(force: Boolean = false) {
+    if (transform != null) notifyVisiblePages(force)
   }
 
   private fun notifyVisiblePages(force: Boolean = false) {
     val visible = visiblePages()
     val prefetch = prefetchPages()
-    val signature = ArrayList<Any>(visible.size * 2 + prefetch.size * 2 + 2)
+    val signature = visibleSignature
+    signature.clear()
     for (p in visible) {
       signature.add(p.id)
       p.pdf?.let { signature.add(it) }
     }
-    visibleImageAssets = imagesInViewport(visible)
+    updateImageAssets()
     signature.add(visibleImageAssets)
+    signature.add(wantedImageAssets)
+    signature.add(selection.ids.isNotEmpty() && page.images.isNotEmpty())
     signature.add("|")
     for (p in prefetch) {
       signature.add(p.id)
       p.pdf?.let { signature.add(it) }
     }
     if (!force && signature == lastVisibleSignature) return
-    lastVisibleSignature = signature
+    lastVisibleSignature = signature.toList()
     onVisiblePages(visible, prefetch)
   }
 
@@ -883,7 +924,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     return true
   }
 
-  internal fun change(next: NotePage, invalidateNow: Boolean = true) {
+  internal fun change(next: NotePage, invalidateNow: Boolean = true, forcePhotoUpdate: Boolean = false) {
     if (readingOnly || next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
@@ -896,7 +937,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
       strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = activeIndex)
     }
     selection.refresh(accepted)
-    if (before.images !== accepted.images) onPhotoTransformChanged()
+    if (forcePhotoUpdate || before.images !== accepted.images) onPhotoTransformChanged(forcePhotoUpdate)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     val layoutChanged = sizeChanged || accepted.text != before.text
     if (layoutChanged) requestLayout()

@@ -113,7 +113,8 @@ class Lotto6DiagnosticsCoreTest {
 
     assertTrue(report.startsWith("Quaderno N7 · 1.4.2-quadernoINJECTED · 120 Hz"))
     assertTrue(report.contains("Apertura (<= 2000 ms p95) [OK]: n=1 p50=210.0 ms p95=210.0 ms"))
-    assertTrue(report.contains("Salvataggio (<= 500 ms p95) [OK]: n=1 p50=85.0 ms p95=85.0 ms"))
+    assertTrue(report.contains("Comando → recuperabile (<= 500 ms p95) [N/D]: 0 campioni"))
+    assertTrue(report.contains("Durata dello store: n=1 p50=85.0 ms p95=85.0 ms"))
     assertTrue(report.contains("Penna bagnata (<= 16.7 ms p95, ACTIVE) [OK]"))
     assertTrue(report.contains("Fotogrammi (>= 95% entro 8.3 ms) [OK]: 100.0% (10/10, lenti=0, max=7.0 ms)"))
     assertTrue(report.contains("Memoria: Java 42.0 / 512.0 MiB · Nativa 18.0 MiB"))

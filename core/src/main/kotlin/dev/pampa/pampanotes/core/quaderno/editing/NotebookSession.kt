@@ -48,7 +48,7 @@ class NotebookSession private constructor(
   initial: NotebookDocument,
   private val historyInkBytes: Long,
   private val layout: (NotePage, Boolean) -> NotePage,
-  private val save: (NotebookDocument, Map<String, File>, () -> Unit) -> NotebookDocument,
+  private val save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument,
   private val observeSave: ((SaveTiming) -> Unit)? = null,
   private val nanoTime: () -> Long = System::nanoTime,
 ) {
@@ -66,7 +66,7 @@ class NotebookSession private constructor(
   constructor(
     initial: NotebookDocument,
     layout: (NotePage, Boolean) -> NotePage,
-    save: (NotebookDocument, Map<String, File>, () -> Unit) -> NotebookDocument,
+    save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument,
     observeSave: (SaveTiming) -> Unit,
     nanoTime: () -> Long = System::nanoTime,
   ) : this(initial, defaultHistoryBudget, layout, save, observeSave, nanoTime)
@@ -99,6 +99,8 @@ class NotebookSession private constructor(
     val committed: Map<String, () -> Unit>,
     val firstCommandNs: Long,
     val lastCommandNs: Long,
+    // Solo lo scrittore modifica il tentativo. La riconciliazione può confermarlo senza ripubblicare.
+    var preparedNs: Long? = null,
   )
 
   private data class Snapshot(
@@ -1043,14 +1045,13 @@ class NotebookSession private constructor(
   private fun write(attempt: Attempt): NotebookDocument {
     val observer = observeSave ?: return save(attempt.document, attempt.files) {}
     val started = nanoTime()
-    var prepared: Long? = null
     var saved: Long? = null
     try {
-      return save(attempt.document, attempt.files) { prepared = nanoTime() }.also { saved = nanoTime() }
+      return save(attempt.document, attempt.files) { attempt.preparedNs = it }.also { saved = nanoTime() }
     } finally {
       // La diagnostica gira sullo scrittore, fuori dal monitor della sessione. Non può far fallire il salvataggio.
       runCatching {
-        observer(SaveTiming(attempt.number, attempt.firstCommandNs, attempt.lastCommandNs, started, prepared, saved))
+        observer(SaveTiming(attempt.number, attempt.firstCommandNs, attempt.lastCommandNs, started, attempt.preparedNs, saved))
       }
     }
   }

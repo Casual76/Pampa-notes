@@ -7,8 +7,7 @@
   <string name="qlotto6_diagnostics_section_resources">Memory and local storage</string>
   <string name="qlotto6_diagnostics_open">Note open</string>
   <string name="qlotto6_diagnostics_open_target">Target p95 ≤ 2,000 ms</string>
-  <string name="qlotto6_diagnostics_save">Durable save</string>
-  <string name="qlotto6_diagnostics_save_target">Target p95 ≤ 500 ms</string>
+  <string name="qlotto6_diagnostics_save">Store duration</string>
   <string name="qlotto6_diagnostics_wet_ink">Instant ink</string>
   <string name="qlotto6_diagnostics_wet_ink_target">Target p95 ≤ %1$.1f ms (%2$.0f Hz)</string>
   <string name="qlotto6_diagnostics_frames">Sheet smoothness</string>

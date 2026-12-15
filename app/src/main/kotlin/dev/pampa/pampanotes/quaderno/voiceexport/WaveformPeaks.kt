@@ -5,8 +5,8 @@ import kotlin.math.ceil
 
 internal fun waveformBarCount(requested: Int) = requested.coerceIn(16, 128)
 
-// −30 dBFS su PCM a 16 bit. Il solo rumore di fondo non deve riempire il grafico.
-private const val MIN_NORMALIZATION_PEAK = 1036f
+// Ampiezza relativa a −30 dBFS, 10^(-30/20). Il rumore di fondo non deve riempire il grafico.
+internal const val MIN_NORMALIZATION_PEAK = 0.0316227766f
 
 /** Picchi mono in finestre di 50 ms, senza conservare i blocchi PCM (72.000 float per ora). */
 internal class WaveformPeaks {
@@ -52,7 +52,7 @@ internal class WaveformPeaks {
     check(decoded > 0)
     val duration = if (timelineMs > 0L) timelineMs.toDouble() * windowsPerSecond / 1000 else decoded
     val values = FloatArray(bars)
-    var maximum = MIN_NORMALIZATION_PEAK
+    var maximum = MIN_NORMALIZATION_PEAK * 32768f
     for (bar in values.indices) {
       val start = duration * bar / bars
       if (start >= decoded) break // Il resto dello slider rimane al minimo, anche con una coda parziale.

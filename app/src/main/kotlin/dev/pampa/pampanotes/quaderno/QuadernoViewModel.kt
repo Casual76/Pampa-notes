@@ -96,6 +96,8 @@ import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
 internal class QuadernoViewModel @JvmOverloads constructor(
@@ -151,8 +153,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // D54 · Sul thread IO del salvataggio, fuori dal monitor e prima che flush() ritorni.
       // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
       if (doc.info.locked) {
-        val digests = doc.audioDigests()
-        runCatching { WaveformCache.forget(digests) }
+        runCatching { WaveformCache.forget(doc.audioDigests()) }
       }
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
@@ -366,6 +367,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private var backgroundedDuringAuth = false
   /** NEW-BLOCKER-1 · Contatore monotono incrementato a ogni `onAppBackground()` per bloccare race post-auth/pre-commit. */
   @Volatile private var backgroundGeneration = 0L
+  // null durante lo sfondo. Il numero distingue anche uno stop/resume avvenuto interamente su IO.
+  private val waveformForeground = MutableStateFlow<Long?>(0L)
   /** H1/H2 · Stati Compose osservabili per `FLAG_SECURE` sia durante la sessione sia durante l'animazione di chiusura. */
   var activeLocked by mutableStateOf(false)
     private set
@@ -511,7 +514,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         NotebookShare.sweepOnce(context)
         LocalBackupManager.cleanAbandonedStaging(context)
         QuadernoSelfCheck.sweepAbandoned(context)
-        AudioWaveform.sweepAbandoned(context.cacheDir)
+        if (!runCatching { AudioWaveform.sweepAbandoned(context.cacheDir) }.getOrDefault(false)) {
+          android.util.Log.w("QuadernoWaveform", "Pulizia incompleta, nuovo tentativo al prossimo avvio")
+        }
       }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
@@ -2005,6 +2010,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 / H3 / H5 / H7 / H11 / BLOCKER-1 · Revoca sblocchi, chiude modali sensibili, pulisce appunti/cache e copre la nota aperta. */
   fun onAppBackground() {
+    waveformForeground.value = null
     backgroundGeneration++
     QuadernoMetrics.cancelOpen()
     flushSearchIndexNowAsync()
@@ -2027,6 +2033,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       backgroundedDuringAuth = false
       enforceRelock()
     }
+    waveformForeground.value = backgroundGeneration
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
@@ -4216,20 +4223,30 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** Lotto F (Q7) · Calcola in background le barre di forma d'onda per il ritaglio non distruttivo (D54 fail-closed). */
-  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> {
-    val active = session ?: return emptyList()
-    val note = active.state.value.document
-    val bgBefore = backgroundGeneration
-    if (relocked || (note.info.locked && note.info.id !in unlockedNoteIds) ||
-      part.needsReview || part.asset.sha256 in note.missingMedia
-    ) return emptyList()
-    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part) {
-      backgroundGeneration == bgBefore && session === active && !active.state.value.document.info.locked && !relocked
+  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> =
+    waveformInForeground(part) { id, allowed ->
+      AudioWaveform.extract(context.cacheDir, store, id, part, cacheAllowed = allowed)
     }
-    if (session !== active || relocked || backgroundGeneration != bgBefore ||
-      (note.info.locked && note.info.id !in unlockedNoteIds)
-    ) return emptyList()
-    return peaks
+
+  internal suspend fun waveformInForeground(
+    part: RecordingPart, extract: suspend (String, () -> Boolean) -> List<Float>,
+  ): List<Float> {
+    val active = session ?: return emptyList()
+    fun accessible(): Boolean {
+      val note = active.state.value.document
+      return session === active && !relocked && (!note.info.locked || note.info.id in unlockedNoteIds) &&
+        !part.needsReview && part.asset.sha256 !in note.missingMedia
+    }
+    while (true) {
+      val generation = waveformForeground.filterNotNull().first()
+      if (!accessible()) return emptyList()
+      val peaks = extract(active.noteId) {
+        waveformForeground.value == generation && session === active && !active.state.value.document.info.locked && !relocked
+      }
+      // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
+      if (waveformForeground.value != generation) continue
+      return if (accessible()) peaks else emptyList()
+    }
   }
 
   /** Lotto F (Q7) · Stato in sola lettura delle registrazioni della nota nella coda trascrizione locale. */

@@ -733,12 +733,20 @@ class NotebookStore internal constructor(
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
     saveTracking(document, assets) {}
 
-  /** Il segnale riguarda solo questa pubblicazione, dopo il sync del registro e della directory. */
-  fun saveObserved(document: NotebookDocument, assets: Map<String, File>, onPrepared: () -> Unit): NotebookDocument =
-    saveTracking(document, assets) { step ->
-      if (step == PublicationStep.PREPARED) runCatching { onPrepared() }
+  /** PREPARED è misurato sotto il monitor. La notifica avviene solo dopo il rilascio di entrambi i lock,
+   * anche se la conferma successiva è fallita. Un salvataggio già riconciliato non ha un nuovo PREPARED. */
+  fun saveObserved(document: NotebookDocument, assets: Map<String, File>, onPrepared: (Long) -> Unit): NotebookDocument {
+    var preparedNs: Long? = null
+    try {
+      return saveTracking(document, assets) { step ->
+        if (step == PublicationStep.PREPARED) preparedNs = System.nanoTime()
+      }
+    } finally {
+      preparedNs?.let { runCatching { onPrepared(it) } }
     }
+  }
 
+  /** Aggancio sincrono per le prove di interruzione sotto lock: nessuna chiamata allo store. */
   internal fun saveTracking(
     document: NotebookDocument, assets: Map<String, File>, observe: (PublicationStep) -> Unit,
   ): NotebookDocument =
