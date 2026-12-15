@@ -1073,9 +1073,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (manipulating) {
       lastTapTime = 0L
-      if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)))
-      sheet.selection.finish()?.let { sheet.change(it) }
-      sheet.selection.refresh(sheet.page)
+      if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)), notify = false)
+      sheet.selection.finish()
     } else if (!suppressed && panning && !pinched && travelled > slop) {
       lastTapTime = 0L
       val vx: Float
@@ -1132,8 +1131,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         current.selected == EditorTool.LASSO -> {
           val polygon = if (current.rectangle) corners() else trace
-          val ids = InkEdits.select(previous, polygon, current.lassoPens, current.lassoHighlighters,
-            current.lassoImages, current.lassoPartial, current.lassoTapes)
+          val ids = sheet.lasso(polygon, current)
           if (ids.isNotEmpty()) sheet.selection.select(ids)
         }
         else -> {

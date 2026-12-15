@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -29,7 +30,6 @@ import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.documentKindIcon
-import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -43,6 +43,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.quaderno.output.PrintText
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -54,6 +55,9 @@ internal class SheetBitmaps(
   private val media: NotebookMedia,
   private val scope: CoroutineScope,
   maxBytes: Int = minOf(40L shl 20, Runtime.getRuntime().maxMemory() / 6).toInt(),
+  private val loadPhoto: suspend (Asset, Int, () -> Unit) -> Bitmap = { asset, edge, onLocked ->
+    media.photoBitmap(id, asset, edge, onLocked)
+  },
 ) {
   val pdf = NotebookPdfReader(id, media)
   private val cachedEdges = HashMap<Pair<Asset, Int?>, MutableSet<Int>>()
@@ -68,19 +72,33 @@ internal class SheetBitmaps(
     }
   }
   private val active = mutableMapOf<BitmapKey, Job>()
+  // Una sola richiesta per foto. Lo scorrimento e l'ingresso in mediaLock si contendono lo stesso flag.
+  // Anche il Canvas Compose di «Trasforma selezione» ridisegna al completamento della richiesta osservata.
+  private val queuedPhotos = mutableStateMapOf<Asset, AtomicBoolean>()
   private val activePrefetch = mutableSetOf<BitmapKey>()
   private val failed = mutableSetOf<BitmapKey>()
-  private var previousTransform: SheetTransform? = null
-  private var previousPages: List<NotePage>? = null
+  private var photoPageId: String? = null
   private var visiblePdfs: Set<PdfBackground> = emptySet()
   private var wantedPdfs: Set<PdfBackground> = emptySet()
-  private var wantedImages: Set<Asset>? = null
+  private var loadableImages: Set<Asset> = emptySet()
+  private var wantedImages: Set<Asset> = emptySet()
   private var activePdfAssets: Set<Asset> = emptySet()
   private var pendingPrefetch: List<NotePage> = emptyList()
   private var missingMedia: Set<String> = emptySet()
   private var paused = false
-  private var maxEdge = 0
+  private var maxEdge = visibleEdge(1, maxBytes)
   var onFailure: () -> Unit = {}
+
+  // Contatori locali al foglio. Nessun identificativo o riferimento alle bitmap espulse.
+  internal var photoRequests = 0L
+    private set
+  internal var photoCancellations = 0L
+    private set
+  // Ogni lettura durante il disegno o l'anteprima, incluse le risoluzioni di ripiego.
+  internal var photoCacheReadsIncludingFallback = 0L
+    private set
+  internal val cachedBytes get() = cache.size()
+  internal val budgetBytes get() = cache.maxSize()
 
   @JvmOverloads
   fun bind(page: NotePage, missingMedia: Set<String> = emptySet()) {
@@ -89,7 +107,7 @@ internal class SheetBitmaps(
 
   /**
    * N2b · Aggiorna l'insieme di pagine visibili e adiacenti da caricare in memoria. I lavori per pagine PDF e foto
-   * uscite dalla finestra si annullano subito, le pagine visibili hanno precedenza assoluta sul prefetch, e il prefetch
+   * in coda fuori fascia si annullano subito, le pagine visibili hanno precedenza assoluta sul prefetch, e il prefetch
    * usa un budget ridotto per non sfrattare mai le pagine in vista dalla cache LRU (H1, M3, M4).
    */
   fun bindVisible(
@@ -99,29 +117,50 @@ internal class SheetBitmaps(
     sheet: NotebookSheet? = null,
     allowPrefetch: Boolean = true,
   ) {
+    // Una sola riprova al cambio pagina, anche se due pagine mostrano lo stesso originale.
+    // Sullo stesso foglio un ridisegno non deve innescare un ciclo di decodifiche fallite.
+    val pageId = sheet?.page?.id ?: visible.firstOrNull()?.id
+    if (photoPageId != pageId) {
+      photoPageId = pageId
+      failed.removeAll { it.index == null }
+    }
     val nextVisible = visible.mapNotNullTo(linkedSetOf()) { it.pdf?.takeUnless { p -> p.asset.sha256 in missingMedia } }
     val nextWanted = LinkedHashSet(nextVisible)
     for (page in prefetch) page.pdf?.takeUnless { it.asset.sha256 in missingMedia }?.let { nextWanted += it }
-    val nextImages = HashSet<Asset>()
-    for (page in visible) for (img in page.images) if (img.asset.sha256 !in missingMedia) nextImages += img.asset
-    for (page in prefetch) for (img in page.images) if (img.asset.sha256 !in missingMedia) nextImages += img.asset
+    val nextLoadable = sheet?.loadableImageAssets ?: buildSet {
+      for (page in visible) for (img in page.images) add(img.asset)
+    }
+    val nextImages = sheet?.wantedImageAssets ?: nextLoadable
+    // Il budget copre esattamente le foto che possono partire, comprese le selezionate fuori vista.
+    val photoCount = if (missingMedia.isEmpty()) nextLoadable.size else nextLoadable.count { it.sha256 !in missingMedia }
+    val nextEdge = visibleEdge(photoCount + nextVisible.size, cache.maxSize())
     val nextAssets = nextWanted.mapTo(hashSetOf()) { it.asset }
     val changed = this.missingMedia != missingMedia
     val oldAssets = activePdfAssets
     pendingPrefetch = if (allowPrefetch) prefetch else emptyList()
-    if (visiblePdfs == nextVisible && wantedPdfs == nextWanted && wantedImages == nextImages && !changed) {
+    if (visiblePdfs == nextVisible && wantedPdfs == nextWanted && wantedImages == nextImages &&
+      loadableImages == nextLoadable && maxEdge == nextEdge && !changed) {
       if (allowPrefetch && sheet != null) enqueuePrefetch(sheet, pendingPrefetch)
       return
     }
     this.missingMedia = missingMedia
     visiblePdfs = nextVisible
     wantedPdfs = nextWanted
+    loadableImages = nextLoadable
     wantedImages = nextImages
     activePdfAssets = nextAssets
-    previousTransform = null
-    previousPages = null
+    // Più ritagli della stessa foto condividono la bitmap. Il prefetch PDF conserva il suo budget separato.
+    maxEdge = nextEdge
     // A job cancelled before its first dispatch never runs its finally block.
-    active.keys.filterNot { it.canLoad() }.forEach { key ->
+    active.keys.filterNot { it.canKeep() }.forEach { key ->
+      if (key.index == null) {
+        // Una decodifica iniziata entra nella LRU anche fuori fascia. La revoca del media ha sempre precedenza.
+        // Il bind di AndroidView non deve osservare la coda destinata al Canvas dell’anteprima.
+        val queued = Snapshot.withoutReadObservation { queuedPhotos[key.asset] }
+        if (queued?.compareAndSet(true, false) == false && key.asset.sha256 !in missingMedia) return@forEach
+        Snapshot.withoutReadObservation { queuedPhotos.remove(key.asset) }
+        photoCancellations++
+      }
       activePrefetch.remove(key)
       active.remove(key)?.cancel()
     }
@@ -142,6 +181,7 @@ internal class SheetBitmaps(
     pdf.pause()
     val pending = active.values.toList()
     active.clear()
+    queuedPhotos.clear()
     activePrefetch.clear()
     pending.forEach { it.cancel() }
     scope.launch { pdf.release() }
@@ -156,8 +196,11 @@ internal class SheetBitmaps(
 
   private fun BitmapKey.isWantedPdf() = wantedPdfs.any { it.asset == asset && it.index == index }
 
-  private fun BitmapKey.canLoad() = asset.sha256 !in missingMedia &&
-    (if (index != null) isWantedPdf() else wantedImages?.contains(asset) != false)
+  private fun BitmapKey.canStart() = asset.sha256 !in missingMedia &&
+    (if (index != null) isWantedPdf() else asset in loadableImages)
+
+  private fun BitmapKey.canKeep() = asset.sha256 !in missingMedia &&
+    (if (index != null) isWantedPdf() else asset in wantedImages)
 
   /** M4 · Trova la bitmap migliore già in cache senza `snapshot()` e aggiorna l'ordine LRU con `cache.get`. */
   private fun bestCached(asset: Asset, index: Int?): Pair<Int, Bitmap>? {
@@ -167,34 +210,6 @@ internal class SheetBitmaps(
     if (bestEdge == 0) return null
     val bmp = cache.get(BitmapKey(asset, index, bestEdge))
     return if (bmp != null && !bmp.isRecycled) bestEdge to bmp else null
-  }
-
-  private fun computeMaxEdge(sheet: NotebookSheet, view: SheetTransform): Int {
-    val shown = sheet.visiblePages()
-    if (previousTransform !== view || previousPages != shown) {
-      var visibleCount = 0
-      for (page in shown) {
-        val slot = sheet.strip.slotById(page.id) ?: continue
-        val pageScale = view.scale * slot.scale
-        val originY = view.origin.y + slot.top * view.scale
-        for (image in page.images) {
-          if (image.asset.sha256 in missingMedia) continue
-          val radius = hypot(image.width, image.height) * pageScale / 2
-          val centerX = view.origin.x + (image.left + image.width / 2) * pageScale
-          val centerY = originY + (image.top + image.height / 2) * pageScale
-          if (centerX + radius >= 0 && centerX - radius <= view.viewport.widthPx &&
-            centerY + radius >= 0 && centerY - radius <= view.viewport.heightPx) {
-            visibleCount++
-          }
-        }
-        val bg = page.pdf
-        if (bg != null && bg.asset.sha256 !in missingMedia) visibleCount++
-      }
-      maxEdge = visibleEdge(visibleCount, cache.maxSize())
-      previousPages = shown
-      previousTransform = view
-    }
-    return maxEdge
   }
 
   private fun estimatedPdfBytes(edge: Int): Int = (edge.toLong() * edge.toLong() * 3L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -210,8 +225,8 @@ internal class SheetBitmaps(
 
   private fun enqueuePrefetch(sheet: NotebookSheet, prefetch: List<NotePage>) {
     if (paused || prefetch.isEmpty() || sheet.scroll.moving || sheet.scroll.dragging) return
-    val view = sheet.transform ?: return
-    val visibleEdge = minOf(computeMaxEdge(sheet, view), 2048)
+    if (sheet.transform == null) return
+    val visibleEdge = minOf(maxEdge, 2048)
     // H1 · Le pagine in vista hanno precedenza assoluta: il prefetch parte solo quando tutte le visibili sono già in cache.
     if (!allVisiblePdfsReady(visibleEdge)) return
     if (active.keys.any { k -> k.index != null && k.isVisiblePdf() }) return
@@ -235,24 +250,41 @@ internal class SheetBitmaps(
   }
 
   fun get(sheet: NotebookSheet, asset: Asset, index: Int?, allowLoad: Boolean): Bitmap? {
-    if (paused || asset.sha256 in missingMedia) return null
-    val view = sheet.transform ?: return null
-    val edge = minOf(computeMaxEdge(sheet, view), if (index == null) 1280 else 2048)
+    if (paused || sheet.transform == null || asset.sha256 in missingMedia) return null
+    val edge = minOf(maxEdge, if (index == null) 1280 else 2048)
     val key = BitmapKey(asset, index, edge)
     if (index != null && !key.isWantedPdf()) return null
-    cache.get(key)?.takeUnless { it.isRecycled }?.let { return it }
+    cache.get(key)?.takeUnless { it.isRecycled }?.let {
+      if (index == null) photoCacheReadsIncludingFallback++
+      return it
+    }
     val fallback = bestCached(asset, index)
-    if (fallback != null && fallback.first >= edge) return fallback.second
-    if (allowLoad && key !in active && key !in failed) startLoad(sheet, key, isPrefetch = false)
+    if (fallback != null && index == null) photoCacheReadsIncludingFallback++
+    if (fallback != null) {
+      val (requested, image) = fallback
+      // Il decoder non ingrandisce gli originali: una bitmap più piccola del lato chiesto è già nativa.
+      if (requested >= edge || index == null && maxOf(image.width, image.height) < requested) return image
+    }
+    // Se il lato aumenta aspettiamo il risultato: solo il nuovo disegno saprà se serve davvero ingrandire.
+    if (index == null && asset in queuedPhotos) return fallback?.second
+    if (allowLoad && key.canStart() && key !in active && key !in failed) startLoad(sheet, key, isPrefetch = false)
     return fallback?.second
   }
 
   private fun startLoad(sheet: NotebookSheet, key: BitmapKey, isPrefetch: Boolean) {
+    val queued = if (key.index == null) AtomicBoolean(true) else null
+    if (queued != null) {
+      photoRequests++
+      queuedPhotos[key.asset] = queued
+    }
     val job = scope.launch(start = CoroutineStart.LAZY) {
       try {
-        val image = if (key.index == null) media.bitmap(id, key.asset, key.edge)
-        else pdf.bitmap(PdfBackground(key.asset, key.index), key.edge)
-        if (!isActive || paused || !key.canLoad()) {
+        val image = if (key.index == null) {
+          loadPhoto(key.asset, key.edge) {
+            if (!checkNotNull(queued).compareAndSet(true, false)) throw CancellationException()
+          }
+        } else pdf.bitmap(PdfBackground(key.asset, key.index), key.edge)
+        if (!isActive || paused || key.asset.sha256 in missingMedia || key.index != null && !key.isWantedPdf()) {
           image.recycle()
           return@launch
         }
@@ -262,7 +294,7 @@ internal class SheetBitmaps(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (!isActive || paused || !key.canLoad()) return@launch
+        if (!isActive || paused || !key.canKeep()) return@launch
         // M3 · Un errore transitorio su una pagina solo in prefetch non la blocca per sempre in `failed`.
         if (!isPrefetch || key.isVisiblePdf()) {
           failed.add(key)
@@ -271,6 +303,7 @@ internal class SheetBitmaps(
       } finally {
         if (active[key] === coroutineContext[Job]) {
           active.remove(key)
+          if (key.index == null) queuedPhotos.remove(key.asset)
           activePrefetch.remove(key)
         }
         if (!paused && key.index != null && key.isWantedPdf()) {
@@ -291,10 +324,11 @@ internal class SheetBitmaps(
     pdf.pause()
     active.values.toList().forEach { it.cancel() }
     active.clear()
+    queuedPhotos.clear()
     activePrefetch.clear()
     pendingPrefetch = emptyList()
+    loadableImages = emptySet()
     wantedImages = emptySet()
-    previousPages = null
     cache.evictAll()
     cachedEdges.clear()
   }

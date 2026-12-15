@@ -25,6 +25,7 @@ import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.ink.InkClip
+import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -353,6 +354,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private var switchingPage = false
   private var jumpPending: Int? = null
   private var lastVisibleSignature: List<Any>? = null
+  private val visibleSignature = ArrayList<Any>()
   private val grow = Runnable {
     if (!paginated && editor.height > page.height && page.height < 10_000_000f) {
       change(page.copy(height = (editor.height + page.width / 2f).coerceAtMost(10_000_000f)))
@@ -576,21 +578,118 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     if (width > 0 && height > 0 && transform != null) notifyVisiblePages(force = true)
   }
 
+  internal var visibleImageAssets: Set<Asset> = emptySet()
+    private set
+  internal var loadableImageAssets: Set<Asset> = emptySet()
+    private set
+  internal var wantedImageAssets: Set<Asset> = emptySet()
+    private set
+  private val visiblePhotos = HashSet<Asset>()
+  private val wantedPhotos = HashSet<Asset>()
+  private val photoClip = RectF()
+  private val photoViewport = RectF()
+  private val photoArea = RectF()
+  private val photoPage = Matrix()
+  private val photoPlacement = Matrix()
+  private val photoInverse = Matrix()
+  private val localClip = RectF()
+
+  // Dopo il test sugli assi dello schermo, controlla anche i due assi locali della foto.
+  // Il solo rettangolo circoscritto include angoli vuoti quando la foto è ruotata.
+  private fun intersectsPhoto(image: PageImage): Boolean {
+    localClip.set(photoClip)
+    if (!localClip.intersect(photoViewport) || !photoPlacement.invert(photoInverse)) return false
+    photoInverse.mapRect(localClip)
+    return localClip.intersects(image.left, image.top, image.left + image.width, image.top + image.height)
+  }
+
+  /** La fascia aggiuntiva trattiene le richieste al bordo. Solo il disegno e le anteprime ne avviano di nuove. */
+  private fun updateImageAssets() {
+    visiblePhotos.clear()
+    wantedPhotos.clear()
+    val view = transform
+    if (view != null) {
+      val viewport = view.viewport
+      photoViewport.set(viewport.leftPx.toFloat(), viewport.topPx.toFloat(),
+        (viewport.leftPx + viewport.widthPx).toFloat(), (viewport.topPx + viewport.heightPx).toFloat())
+      val dx = photoViewport.width() / 2
+      val dy = photoViewport.height() / 2
+      val range = if (!strip.continuous) activeIndex..activeIndex else strip.visibleRange(
+        (photoViewport.top - dy - view.origin.y) / view.scale, (photoViewport.bottom + dy - view.origin.y) / view.scale)
+      for (index in range) {
+        val current = pages[index]
+        if (current.images.isEmpty()) continue
+        val slot = strip.slot(index)
+        pageScreenRect(slot, photoClip)
+        val left = photoClip.left
+        val top = photoClip.top
+        val scale = (view.scale * slot.scale).toFloat()
+        if (!photoClip.intersect(photoViewport.left - dx, photoViewport.top - dy,
+            photoViewport.right + dx, photoViewport.bottom + dy)) continue
+        val live = if (index == activeIndex) selection.live() else null
+        var matrixReady = false
+        for (image in current.images) {
+          val lifted = if (live != null && image.id in live.lifted.ids) live.matrix else null
+          if (image.rotation == 0f && lifted == null) {
+            photoArea.set(left + image.left * scale, top + image.top * scale,
+              left + (image.left + image.width) * scale, top + (image.top + image.height) * scale)
+          } else {
+            // Stesso ordine di PaperRenderer: pagina, selezione sollevata, rotazione della foto.
+            if (!matrixReady) {
+              pageMatrix(slot, photoPage)
+              matrixReady = true
+            }
+            photoArea.set(image.left, image.top, image.left + image.width, image.top + image.height)
+            photoPlacement.set(photoPage)
+            if (lifted != null) photoPlacement.preConcat(lifted)
+            if (image.rotation != 0f) photoPlacement.preRotate(image.rotation, photoArea.centerX(), photoArea.centerY())
+            photoPlacement.mapRect(photoArea)
+          }
+          if (!photoArea.intersect(photoClip)) continue
+          wantedPhotos += image.asset
+          if (RectF.intersects(photoViewport, photoArea) &&
+            (image.rotation == 0f && lifted == null || intersectsPhoto(image))) visiblePhotos += image.asset
+        }
+      }
+    }
+    // Le copie pubblicate sono immutabili per chi conserva la firma o la usa nella LRU.
+    if (visiblePhotos != visibleImageAssets) visibleImageAssets = visiblePhotos.toSet()
+    // Solo la selezione può avviare letture fuori vista, anche dopo aver scorso via la pagina.
+    if (view != null && selection.ids.isNotEmpty()) for (image in page.images) {
+      if (image.id in selection.ids) {
+        visiblePhotos += image.asset
+        wantedPhotos += image.asset
+      }
+    }
+    if (visiblePhotos == visibleImageAssets) loadableImageAssets = visibleImageAssets
+    else if (visiblePhotos != loadableImageAssets) loadableImageAssets = visiblePhotos.toSet()
+    if (wantedPhotos != wantedImageAssets) wantedImageAssets = wantedPhotos.toSet()
+  }
+
+  internal fun onPhotoTransformChanged(force: Boolean = false) {
+    if (transform != null) notifyVisiblePages(force)
+  }
+
   private fun notifyVisiblePages(force: Boolean = false) {
     val visible = visiblePages()
     val prefetch = prefetchPages()
-    val signature = ArrayList<Any>(visible.size * 2 + prefetch.size * 2 + 1)
+    val signature = visibleSignature
+    signature.clear()
     for (p in visible) {
       signature.add(p.id)
       p.pdf?.let { signature.add(it) }
     }
+    updateImageAssets()
+    signature.add(visibleImageAssets)
+    signature.add(wantedImageAssets)
+    signature.add(loadableImageAssets)
     signature.add("|")
     for (p in prefetch) {
       signature.add(p.id)
       p.pdf?.let { signature.add(it) }
     }
     if (!force && signature == lastVisibleSignature) return
-    lastVisibleSignature = signature
+    lastVisibleSignature = signature.toList()
     onVisiblePages(visible, prefetch)
   }
 
@@ -844,7 +943,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     return true
   }
 
-  internal fun change(next: NotePage, invalidateNow: Boolean = true) {
+  internal fun change(next: NotePage, invalidateNow: Boolean = true, forcePhotoUpdate: Boolean = false) {
     if (readingOnly || next === page || next == page) return
     val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
@@ -857,6 +956,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
       strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = activeIndex)
     }
     selection.refresh(accepted)
+    if (forcePhotoUpdate || before.images !== accepted.images) onPhotoTransformChanged(forcePhotoUpdate)
     if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     val layoutChanged = sizeChanged || accepted.text != before.text
     if (layoutChanged) requestLayout()
@@ -1561,10 +1661,22 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     return page.strokes.flatMap { pieces(it) ?: listOf(it) }
   }
 
+  internal val inkIndex: InkIndex get() = activeInk().index
+
+  /** Interroga i blocchi anche fuori schermo. Lazo e immagini conservano la geometria esatta di InkEdits. */
+  internal fun lasso(polygon: List<SheetPoint>, tools: NotebookTools): Set<String> {
+    if (polygon.size < 3) return emptySet()
+    val candidates = if (tools.lassoPens || tools.lassoHighlighters || tools.lassoTapes) {
+      strokesNear(polygon.minOf { it.x }, polygon.minOf { it.y }, polygon.maxOf { it.x }, polygon.maxOf { it.y })
+    } else emptyList()
+    return InkEdits.select(page.copy(strokes = candidates), polygon, tools.lassoPens, tools.lassoHighlighters,
+      tools.lassoImages, tools.lassoPartial, tools.lassoTapes)
+  }
+
   /** D41 · I tratti della pagina vicini a un rettangolo del foglio, dall'indice spaziale del disegno. */
   internal fun strokesNear(left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> {
     val found = ArrayList<PenStroke>()
-    activeInk().index.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
+    inkIndex.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
     return found
   }
 

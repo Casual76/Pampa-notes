@@ -38,6 +38,7 @@ import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sin
@@ -134,7 +135,7 @@ class LottoFDeviceTest {
   }
 
   /**
-   * La forma d'onda di un M4A misura i pacchetti AAC: `MediaExtractor.getSampleSize` esiste solo
+   * Se la decodifica fallisce si misurano i pacchetti AAC: `MediaExtractor.getSampleSize` esiste solo
    * dall'API 28, e su Android 8 la misura deve venire da `readSampleData`. Senza, l'errore finiva nel
    * ripiego (0,35 su ogni barra) e la registrazione sembrava piatta.
    *
@@ -157,7 +158,19 @@ class LottoFDeviceTest {
       val aac = ChunkEncoder.encode(pcm, rate, ChunkSpec(0, 0, 4000), File(dir, "out"))
       assertEquals("audio/mp4", aac.mime)
 
-      val wave = AudioWaveform.extractFromFile(aac.file, durationMs = 4000, barCount = 32)
+      var now = 0L
+      val wave = RandomAccessFile(aac.file, "r").use { raf ->
+        AudioWaveform.extractFromRaf(raf, durationMs = 4000, bars = 32,
+          nanoTime = { now },
+          onPeaks = { fail("Il ripiego sui pacchetti non va in cache") },
+          decode = { _, checkpoint, _ ->
+            // Il primo checkpoint fa partire l'attesa (dopo l'apertura del codec), il secondo la fa scadere.
+            checkpoint()
+            now += 15_000_000_000L
+            checkpoint()
+            fail("Il codec fermo doveva scadere")
+          })
+      }
       assertEquals(32, wave.size)
       assertTrue(wave.all { it.isFinite() && it in 0f..1f })
       assertFalse("forma d'onda di ripiego: $wave", wave.all { it == 0.35f })

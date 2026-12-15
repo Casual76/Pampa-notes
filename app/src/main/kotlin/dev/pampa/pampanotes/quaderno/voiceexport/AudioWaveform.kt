@@ -1,37 +1,79 @@
 package dev.pampa.pampanotes.quaderno.voiceexport
 
 import android.media.MediaExtractor
-import android.os.Build
 import android.media.MediaFormat
+import android.os.Build
+import dev.pampa.pampanotes.core.audio.PcmDecoder
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import java.io.File
-import java.io.FileOutputStream
+import java.io.FileDescriptor
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+internal typealias WaveformDecode = (FileDescriptor, () -> Unit, (ShortArray, Int) -> Unit) -> Unit
 
 /**
  * Lotto F (T24) · Estrae fuori dal main thread una forma d'onda compatta ([barCount] barre normalizzate `0f..1f`)
  * per l'anteprima del ritaglio non distruttivo, senza allocare buffer audio completi in RAM:
  * - WAV PCM: scansione diretta campionata a stride su `RandomAccessFile` (zero codec).
- * - M4A/AAC: profilo energetico dei pacchetti via `MediaExtractor` (O(pacchetti), zero decodifica PCM).
+ * - M4A/AAC: picchi del PCM decodificato a blocchi. Le dimensioni dei pacchetti sono solo un ripiego.
  */
 internal object AudioWaveform {
   private const val PREFIX = "wave-"
   private const val MIN_PACKET_BUFFER = 64 * 1024
   private const val MAX_PACKET_BUFFER = 16 * 1024 * 1024
+  private const val IDLE_TIMEOUT_NS = 15_000_000_000L
+  private val decoder = Semaphore(1)
+  private val decodePcm: WaveformDecode = { fd, checkpoint, sink ->
+    PcmDecoder.stream(fd, checkpoint = checkpoint, sink = sink)
+  }
 
   /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
-  fun sweepAbandoned(cacheDir: File) {
-    cacheDir.listFiles()?.forEach { child ->
-      if (child.isFile && child.name.startsWith(PREFIX) && child.name.endsWith(".tmp")) {
-        runCatching { child.delete() }
+  fun sweepAbandoned(cacheDir: File): Boolean {
+    // Nessun marcatore di migrazione: se una cancellazione fallisce si riprova al prossimo avvio.
+    val legacy = File(cacheDir, "quaderno-waveforms").toPath()
+    var clean = runCatching {
+      if (!Files.notExists(legacy, NOFOLLOW_LINKS)) {
+        // walkFileTree non segue i link, neppure se il link è la radice stessa.
+        Files.walkFileTree(legacy, object : SimpleFileVisitor<Path>() {
+          override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+            Files.delete(file)
+            return FileVisitResult.CONTINUE
+          }
+          override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
+            if (error != null) throw error
+            Files.delete(dir)
+            return FileVisitResult.CONTINUE
+          }
+        })
       }
+    }.isSuccess
+    val children = runCatching { cacheDir.listFiles() }.getOrNull() ?: return false
+    for (child in children) {
+      if (!child.name.startsWith(PREFIX) || !child.name.endsWith(".tmp")) continue
+      val deleted = runCatching {
+        val path = child.toPath()
+        if (!Files.isDirectory(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+      }
+      if (deleted.isFailure) clean = false
     }
+    return clean
   }
 
   suspend fun extract(
@@ -40,50 +82,110 @@ internal object AudioWaveform {
     noteId: String,
     part: RecordingPart,
     barCount: Int = 64,
+    decode: WaveformDecode = decodePcm,
+    cacheAllowed: () -> Boolean = { false },
   ): List<Float> = withContext(Dispatchers.IO) {
-    val bars = barCount.coerceIn(16, 128)
-    var temp: File? = null
-    try {
-      val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
-      temp = file
-      // H6 · Scollega il nome file dal filesystem prima di scrivere l'audio (come `LocalTrack.withAudio`), così anche
-      // un SIGKILL non lascia mai audio in chiaro su disco.
-      RandomAccessFile(file, "rw").use { raf ->
-        file.delete()
-        val out = FileOutputStream(raf.fd)
-        store.copyAsset(noteId, part.asset, out)
-        out.flush()
-        raf.seek(0L)
-        extractFromRaf(raf, part.durationMs, bars)
+    val bars = waveformBarCount(barCount)
+    val key = WaveformCache.Key(part.asset.sha256, bars, part.durationMs)
+    WaveformCache.read(key, cacheAllowed)?.let { return@withContext it }
+    decoder.withPermit {
+      ensureActive()
+      // Durante l'attesa un'altra parte con la stessa impronta può aver già prodotto le barre.
+      WaveformCache.read(key, cacheAllowed)?.let { return@withPermit it }
+      var temp: File? = null
+      try {
+        val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
+        temp = file
+        // H6 · Scollega il nome prima di scrivere l'audio, anche in caso di SIGKILL.
+        RandomAccessFile(file, "r").use { raf ->
+          file.outputStream().use { out ->
+            check(file.delete())
+            store.copyAsset(noteId, part.asset, out) { ensureActive() }
+          }
+          ensureActive()
+          extractFromRaf(
+            raf, part.durationMs, bars,
+            checkActive = { ensureActive() },
+            onPeaks = { WaveformCache.write(key, it, cacheAllowed) },
+            decode = decode,
+          )
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        ensureActive()
+        List(bars) { 0.35f }
+      } finally {
+        temp?.delete()
       }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      List(bars) { 0.35f }
-    } finally {
-      temp?.delete()
     }
   }
 
   internal fun extractFromFile(file: File, durationMs: Long, barCount: Int = 64): List<Float> {
-    val bars = barCount.coerceIn(16, 128)
-    if (!file.isFile || file.length() < 16L) return List(bars) { 0.25f }
+    val bars = waveformBarCount(barCount)
+    if (!file.isFile) return List(bars) { 0.25f }
     return RandomAccessFile(file, "r").use { raf ->
       extractFromRaf(raf, durationMs, bars)
     }
   }
 
-  private fun extractFromRaf(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
-    if (raf.length() < 16L) return List(bars) { 0.25f }
+  internal fun extractFromRaf(
+    raf: RandomAccessFile,
+    durationMs: Long,
+    bars: Int,
+    checkActive: () -> Unit = {},
+    onPeaks: (List<Float>) -> Unit = {},
+    nanoTime: () -> Long = System::nanoTime,
+    decode: WaveformDecode = decodePcm,
+  ): List<Float> {
+    if (raf.length() < 4L) return List(bars) { 0.35f }
     raf.seek(0L)
     val head = ByteArray(4)
     raf.readFully(head)
     raf.seek(0L)
-    return if (String(head, Charsets.US_ASCII) == "RIFF") {
+    var cacheable = true
+    val peaks = if (String(head, Charsets.US_ASCII) == "RIFF") {
       extractWavePeaks(raf, bars)
     } else {
-      extractMp4Energy(raf, durationMs, bars)
+      try {
+        val accumulator = WaveformPeaks()
+        // Il primo checkpoint segue apertura e configurazione del codec. Continua anche dopo l'EOS in ingresso.
+        var lastOutput: Long? = null
+        fun checkpoint() {
+          checkActive()
+          val now = nanoTime()
+          val since = lastOutput
+          if (since == null) lastOutput = now
+          else if (now - since >= IDLE_TIMEOUT_NS) {
+            throw TranscriptionError.Decode("Decoder senza uscita PCM da 15 secondi")
+          }
+        }
+        decode(raf.fd, ::checkpoint) { mono, rate ->
+          checkActive()
+          accumulator.add(mono, rate)
+          if (mono.isNotEmpty() && lastOutput != null) lastOutput = nanoTime()
+        }
+        // Entro la tolleranza usiamo la durata del PCM, incluso l'eventuale padding AAC.
+        // Altrimenti allineiamo le barre allo slider della parte senza memorizzarle.
+        cacheable = durationMs <= 0L || abs(accumulator.decodedDurationMs - durationMs) <= durationMs * 0.05 + 200
+        accumulator.bars(bars, timelineMs = if (cacheable) 0L else durationMs)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Un codec temporaneamente indisponibile non deve lasciare una forma piatta in cache.
+        checkActive()
+        return try {
+          extractMp4Energy(raf, durationMs, bars, checkActive)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          List(bars) { 0.35f }
+        }
+      }
     }
+    checkActive()
+    if (cacheable) onPeaks(peaks)
+    return peaks
   }
 
   private fun extractWavePeaks(raf: RandomAccessFile, bars: Int): List<Float> {
@@ -125,7 +227,7 @@ internal object AudioWaveform {
     val framesPerBar = maxOf(1L, totalFrames / bars)
     val sampleSteps = 24
     val sampleBuf = ByteArray(bytesPerSample)
-    var maxPeak = 0.001f
+    var maxPeak = MIN_NORMALIZATION_PEAK
     for (b in 0 until bars) {
       val barStartFrame = b * framesPerBar
       val barEndFrame = minOf(totalFrames, barStartFrame + framesPerBar)
@@ -159,14 +261,14 @@ internal object AudioWaveform {
     return peaks.map { (it / maxPeak).coerceIn(0.08f, 1f) }
   }
 
-  private fun extractMp4Energy(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
+  private fun extractMp4Energy(raf: RandomAccessFile, durationMs: Long, bars: Int, checkActive: () -> Unit): List<Float> {
     val extractor = MediaExtractor()
     return try {
       raf.seek(0L)
       extractor.setDataSource(raf.fd)
       val track = (0 until extractor.trackCount).firstOrNull {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-      } ?: return List(bars) { 0.3f }
+      } ?: return List(bars) { 0.35f }
       val format = extractor.getTrackFormat(track)
       val totalUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
         format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
@@ -190,6 +292,7 @@ internal object AudioWaveform {
       val counts = IntArray(bars)
       var packets = 0
       while (extractor.sampleTrackIndex >= 0 && ++packets <= 200_000) {
+        checkActive()
         val timeUs = extractor.sampleTime.coerceAtLeast(0L)
         val size = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
           extractor.sampleSize
@@ -218,6 +321,7 @@ internal object AudioWaveform {
         counts[bucket]++
         if (!extractor.advance()) break
       }
+      if (counts.none { it > 0 }) return List(bars) { 0.35f }
       var maxAvg = 0.001f
       val avgs = FloatArray(bars) { i ->
         val v = if (counts[i] > 0) sums[i] / counts[i] else 0f
@@ -225,8 +329,6 @@ internal object AudioWaveform {
         v
       }
       avgs.map { (it / maxAvg).coerceIn(0.10f, 1f) }
-    } catch (_: Throwable) {
-      List(bars) { 0.35f }
     } finally {
       extractor.release()
     }

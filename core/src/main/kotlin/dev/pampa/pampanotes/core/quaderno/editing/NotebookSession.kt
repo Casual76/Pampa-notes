@@ -34,22 +34,46 @@ data class EditingState(
   val page: NotePage get() = document.pages[index]
 }
 
+/**
+ * Tempi monotoni di un tentativo. La sequenza conta i comandi accettati solo in questa sessione.
+ * Lo store misura PREPARED con System.nanoTime(). La sessione usa un orologio iniettabile che di
+ * serie coincide con quello dello store. Per confrontare i tempi serve la stessa origine.
+ */
+data class SaveTiming(
+  val sequence: Long,
+  val firstCommandNs: Long,
+  val lastCommandNs: Long,
+  val startedNs: Long,
+  val preparedNs: Long?,
+  val savedNs: Long?,
+)
+
 class NotebookSession private constructor(
   initial: NotebookDocument,
   private val historyInkBytes: Long,
   private val layout: (NotePage, Boolean) -> NotePage,
-  private val save: (NotebookDocument, Map<String, File>) -> NotebookDocument,
+  private val save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument,
+  private val observeSave: ((SaveTiming) -> Unit)? = null,
+  private val nanoTime: () -> Long = System::nanoTime,
 ) {
   constructor(initial: NotebookDocument, save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
-    this(initial, defaultHistoryBudget, { page, _ -> page }, save)
+    this(initial, defaultHistoryBudget, { page, _ -> page }, { doc, files, _ -> save(doc, files) })
 
   internal constructor(initial: NotebookDocument, historyInkBytes: Long,
     save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
-    this(initial, historyInkBytes, { page, _ -> page }, save)
+    this(initial, historyInkBytes, { page, _ -> page }, { doc, files, _ -> save(doc, files) })
 
   constructor(initial: NotebookDocument, layout: (NotePage, Boolean) -> NotePage,
     save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
-    this(initial, defaultHistoryBudget, layout, save)
+    this(initial, defaultHistoryBudget, layout, { doc, files, _ -> save(doc, files) })
+
+  constructor(
+    initial: NotebookDocument,
+    layout: (NotePage, Boolean) -> NotePage,
+    save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument,
+    observeSave: (SaveTiming) -> Unit,
+    nanoTime: () -> Long = System::nanoTime,
+  ) : this(initial, defaultHistoryBudget, layout, save, observeSave, nanoTime)
 
   private fun position(page: NotePage, paginated: Boolean): NotePage =
     if (page.text.figures.none { it.imageId != null }) page else layout(page, paginated)
@@ -68,6 +92,8 @@ class NotebookSession private constructor(
   private var writing = false
   private var finished = false
   private var changes = 0L
+  private var firstPendingNs: Long? = null
+  private var lastPendingNs = 0L
   private var unconfirmed: Attempt? = null
 
   private data class Attempt(
@@ -75,6 +101,10 @@ class NotebookSession private constructor(
     val document: NotebookDocument,
     val files: Map<String, File>,
     val committed: Map<String, () -> Unit>,
+    val firstCommandNs: Long,
+    val lastCommandNs: Long,
+    // Solo lo scrittore modifica il tentativo. La riconciliazione può confermarlo senza ripubblicare.
+    var preparedNs: Long? = null,
   )
 
   private data class Snapshot(
@@ -971,6 +1001,10 @@ class NotebookSession private constructor(
       document.originals + retained.values.filterNot { it.sha256 in used }
     }
     changes++
+    if (observeSave != null) {
+      lastPendingNs = nanoTime()
+      if (firstPendingNs == null) firstPendingNs = lastPendingNs
+    }
     val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
     current.value = EditingState(document.copy(originals = originals), snapshot.index,
       status, undo.isNotEmpty(), redo.isNotEmpty())
@@ -1012,17 +1046,33 @@ class NotebookSession private constructor(
     return true
   }
 
+  private fun write(attempt: Attempt): NotebookDocument {
+    val observer = observeSave ?: return save(attempt.document, attempt.files) {}
+    val started = nanoTime()
+    var saved: Long? = null
+    try {
+      return save(attempt.document, attempt.files) { attempt.preparedNs = it }.also { saved = nanoTime() }
+    } finally {
+      // La diagnostica gira sullo scrittore, fuori dal monitor della sessione. Non può far fallire il salvataggio.
+      runCatching {
+        observer(SaveTiming(attempt.number, attempt.firstCommandNs, attempt.lastCommandNs, started, attempt.preparedNs, saved))
+      }
+    }
+  }
+
   private fun schedule() {
     if (writing) return
     writing = true
     writer.launch {
       while (true) {
         val attempt = synchronized(this@NotebookSession) {
-          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCleanup.toMap())
+          // Un tentativo incerto va riconciliato da solo. I comandi arrivati dopo restano nella finestra seguente.
+          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCleanup.toMap(),
+            firstPendingNs ?: lastPendingNs, lastPendingNs).also { firstPendingNs = null }
         }
-        val (number, document, files, committed) = attempt
+        val (number, _, files, committed) = attempt
         try {
-          val stored = save(document, files)
+          val stored = write(attempt)
           for (cleanup in committed.values) runCatching { cleanup() }
           synchronized(this@NotebookSession) {
             unconfirmed = null
@@ -1043,6 +1093,8 @@ class NotebookSession private constructor(
           synchronized(this@NotebookSession) {
             if (error is UnconfirmedPublication) unconfirmed = attempt
             if (error is StaleRevision) unconfirmed = null
+            // Una riprova ordinaria include anche gli eventuali comandi arrivati durante il tentativo fallito.
+            if (unconfirmed == null && observeSave != null) firstPendingNs = attempt.firstCommandNs
             current.value = current.value.copy(save = if (error is StaleRevision) SaveState.CONFLICT else SaveState.FAILED)
             writing = false
           }

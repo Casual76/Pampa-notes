@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -29,6 +30,7 @@ internal class BatchReview(
   val sourceCount: Int,
   val recordingCount: Int = if (hasAudio) 1 else 0,
   val unverifiedVoice: Set<String> = emptySet(),
+  val lockedAudioDigests: Set<String> = emptySet(),
 )
 
 internal suspend fun prepareBatch(
@@ -49,6 +51,7 @@ internal suspend fun prepareBatch(
     val previous by lazy { store.samsungSources() }
     val staged = mutableSetOf<String>()
     val unverified = mutableSetOf<String>()
+    val lockedAudioDigests = mutableSetOf<String>()
     var recordingCount = 0
     val job = currentCoroutineContext()
     for ((index, uri) in uris.withIndex()) {
@@ -86,13 +89,15 @@ internal suspend fun prepareBatch(
           notes.add(note.info)
           check(revisions.put(note.info.id, note.revision) == null)
           recordingCount += note.recordings.count { it.canTranscribe }
+          if (note.info.locked) lockedAudioDigests.addAll(note.audioDigests())
           if (note.recordings.any { it.parts.any { part -> part.needsReview } }) unverified.add(note.info.id)
         }
       } finally {
         item.directory.deleteRecursively()
       }
     }
-    return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size, recordingCount, unverified)
+    return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size,
+      recordingCount, unverified, lockedAudioDigests)
   } catch (error: Throwable) {
     batch.close()
     throw error

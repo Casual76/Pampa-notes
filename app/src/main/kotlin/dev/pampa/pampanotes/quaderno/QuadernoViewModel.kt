@@ -85,6 +85,8 @@ import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -94,6 +96,8 @@ import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
 internal class QuadernoViewModel @JvmOverloads constructor(
@@ -146,6 +150,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** N5 · Indice di ricerca locale veloce, persistito fuori dal backup e aggiornato al salvataggio. */
   val searchIndex = NotebookSearchIndex(File(application.noBackupFilesDir, "quaderno-search")).also { idx ->
     store.onNoteChanged = { doc ->
+      // D54 · Sul thread IO del salvataggio, fuori dal monitor e prima che flush() ritorni.
+      // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
+      if (doc.info.locked) {
+        runCatching { WaveformCache.forget(doc.audioDigests()) }
+      }
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       viewModelScope.launch(searchIndexDispatcher) {
@@ -357,7 +366,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** H3 · Registra se l'app è andata in background mentre il dialogo di sistema era aperto. */
   private var backgroundedDuringAuth = false
   /** NEW-BLOCKER-1 · Contatore monotono incrementato a ogni `onAppBackground()` per bloccare race post-auth/pre-commit. */
-  private var backgroundGeneration = 0L
+  @Volatile private var backgroundGeneration = 0L
+  // null durante lo sfondo. Il numero distingue anche uno stop/resume avvenuto interamente su IO.
+  private val waveformForeground = MutableStateFlow<Long?>(0L)
   /** H1/H2 · Stati Compose osservabili per `FLAG_SECURE` sia durante la sessione sia durante l'animazione di chiusura. */
   var activeLocked by mutableStateOf(false)
     private set
@@ -503,7 +514,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         NotebookShare.sweepOnce(context)
         LocalBackupManager.cleanAbandonedStaging(context)
         QuadernoSelfCheck.sweepAbandoned(context)
-        AudioWaveform.sweepAbandoned(context.cacheDir)
+        if (!runCatching { AudioWaveform.sweepAbandoned(context.cacheDir) }.getOrDefault(false)) {
+          android.util.Log.w("QuadernoWaveform", "Pulizia incompleta, nuovo tentativo al prossimo avvio")
+        }
       }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
@@ -1087,13 +1100,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       openedFirstLine = AutoTitle.derive(document)
       titleExplicitlyEdited = document.info.title.isNotBlank()
     }
-    val timedSave: (NotebookDocument, Map<String, File>) -> NotebookDocument = { doc, files ->
-      val startedNs = System.nanoTime()
-      val savedDoc = store.save(doc, files)
-      QuadernoMetrics.recordSave(System.nanoTime() - startedNs)
-      savedDoc
-    }
-    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, timedSave)
+    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) },
+      store::saveObserved, QuadernoMetrics::recordAttempt)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
@@ -2002,6 +2010,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 / H3 / H5 / H7 / H11 / BLOCKER-1 · Revoca sblocchi, chiude modali sensibili, pulisce appunti/cache e copre la nota aperta. */
   fun onAppBackground() {
+    waveformForeground.value = null
     backgroundGeneration++
     QuadernoMetrics.cancelOpen()
     flushSearchIndexNowAsync()
@@ -2024,9 +2033,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       backgroundedDuringAuth = false
       enforceRelock()
     }
+    waveformForeground.value = backgroundGeneration
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
+    // Anche la nota di riferimento può essere già stata sganciata. La LRU ha al massimo 256 voci.
+    WaveformCache.clear()
     conflictPromptOpen = false
     conflictDiffJob?.cancel()
     conflictDiffJob = null
@@ -3235,7 +3247,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     check(!transcribe || review.hasAudio)
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
-      review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+      try {
+        review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+      } finally {
+        // La pubblicazione in blocco può precedere un errore e notifica solo gli ID.
+        runCatching { WaveformCache.forget(review.lockedAudioDigests) }
+      }
     }
     batch = null
     refresh()
@@ -4206,18 +4223,30 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** Lotto F (Q7) · Calcola in background le barre di forma d'onda per il ritaglio non distruttivo (D54 fail-closed). */
-  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> {
+  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> =
+    waveformInForeground(part) { id, allowed ->
+      AudioWaveform.extract(context.cacheDir, store, id, part, cacheAllowed = allowed)
+    }
+
+  internal suspend fun waveformInForeground(
+    part: RecordingPart, extract: suspend (String, () -> Boolean) -> List<Float>,
+  ): List<Float> {
     val active = session ?: return emptyList()
-    val note = active.state.value.document
-    val bgBefore = backgroundGeneration
-    if (relocked || (note.info.locked && note.info.id !in unlockedNoteIds) ||
-      part.needsReview || part.asset.sha256 in note.missingMedia
-    ) return emptyList()
-    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part)
-    if (session !== active || relocked || backgroundGeneration != bgBefore ||
-      (note.info.locked && note.info.id !in unlockedNoteIds)
-    ) return emptyList()
-    return peaks
+    fun accessible(): Boolean {
+      val note = active.state.value.document
+      return session === active && !relocked && (!note.info.locked || note.info.id in unlockedNoteIds) &&
+        !part.needsReview && part.asset.sha256 !in note.missingMedia
+    }
+    while (true) {
+      val generation = waveformForeground.filterNotNull().first()
+      if (!accessible()) return emptyList()
+      val peaks = extract(active.noteId) {
+        waveformForeground.value == generation && session === active && !active.state.value.document.info.locked && !relocked
+      }
+      // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
+      if (waveformForeground.value != generation) continue
+      return if (accessible()) peaks else emptyList()
+    }
   }
 
   /** Lotto F (Q7) · Stato in sola lettura delle registrazioni della nota nella coda trascrizione locale. */

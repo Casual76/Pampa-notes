@@ -125,3 +125,20 @@ Per ciascuna installazione e punto di interruzione si provano sia l'aggiunta in 
 4. Eseguire `notebookStep=clean` e verificare per entrambe le ultime invocazioni la conferma `notebookVerified` comprensiva di fase, UUID, metodo e punto. Il solo esito positivo di JUnit non distingue il recupero da una prova ordinaria.
 
 Questi arresti interrompono il processo che scrive. Il sistema operativo dell'emulatore rimane attivo e conserva le proprie cache. Restano da verificare la perdita di alimentazione, lo spazio esaurito sul dispositivo e i gesti non ancora arrivati al registro.
+
+## Comandi conclusi e generazione recuperabile
+
+[LongNoteSaveTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LongNoteSaveTest.kt) parte da una nota vuota già pubblicata, revisione 1. Lo scrittore preleva il tratto A e si ferma prima di scrivere. La sessione accetta anche B e C. Il primo tentativo contiene solo A, il secondo contiene A, B e C. La prova copia i file a ogni fase e riapre ciascuna copia due volte con uno store nuovo.
+
+| Punto di interruzione simulato | Revisione attesa | Tratti recuperabili | Comandi conclusi persi su 3 |
+|---|---:|---|---:|
+| Scrittore sospeso prima della scrittura di A | 1 | Nessuno | 3 |
+| A a `STAGED` | 1 | Nessuno | 3 |
+| A a `PREPARED` o `INSTALLED` | 2 | A | 2 |
+| A, B e C a `STAGED` | 2 | A | 2 |
+| A, B e C a `PREPARED` o `INSTALLED` | 3 | A, B e C | 0 |
+| Dopo `flush() == true` | 3 | A, B e C | 0 |
+
+La tabella indica gli esiti che le asserzioni richiedono. Il caso sintetico comprende tre comandi. Il numero di comandi in attesa può crescere finché lo scrittore resta occupato. Il registro PN protegge la **generazione preparata**. I comandi che aspettano in memoria restano esposti. La prova tiene fermo lo scrittore anche al secondo `PREPARED` e richiede che `flush()` sia ancora in attesa fino alla pubblicazione. Non simula una perdita fisica di alimentazione.
+
+La diagnostica usa un orologio monotono. Per tentativo rileva sequenza finale, primo e ultimo comando accettati, inizio scrittura, eventuale `PREPARED` e ritorno riuscito. «Dal comando al salvataggio» parte dal comando più vecchio di ogni gruppo pubblicato. «Recuperabile» arriva alla sincronizzazione del registro e della directory, «Salvato» al ritorno dello store. Le due serie conservano fino a 128 durate ciascuna in memoria. Un errore non produce un campione di successo. Una riconciliazione che trova il PN già installato non inventa un nuovo `PREPARED`.

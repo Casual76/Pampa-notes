@@ -8,7 +8,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
 import java.io.FileDescriptor
 import java.nio.file.Files
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal interface LocalTrack : AutoCloseable {
   interface Listener {
@@ -75,7 +76,9 @@ internal suspend fun NotebookStore.withAudio(
     temp.inputStream().use { input ->
       temp.outputStream().use { output ->
         Files.delete(temp.toPath())
-        runInterruptible { copyAsset(noteId, asset, output) }
+        val task = currentCoroutineContext()
+        copyAsset(noteId, asset, output, check = { task.ensureActive() })
+        task.ensureActive()
       }
       use(input.fd)
     }
