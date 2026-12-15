@@ -12,10 +12,10 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -315,9 +316,11 @@ internal fun PageGrid(
     // composizione.
     val held = dragged?.let(byId::get)
     if (held != null) {
+      // T16 RTL · Coordinate fisiche assolute: mai specchiate rispetto a pointer/grab LTR.
       Box(
         Modifier
-          .offset { IntOffset((pointer.x - grab.x).roundToInt(), (pointer.y - grab.y).roundToInt()) }
+          .align(AbsoluteAlignment.TopLeft)
+          .absoluteOffset { IntOffset((pointer.x - grab.x).roundToInt(), (pointer.y - grab.y).roundToInt()) }
           .size(with(density) { DpSize(lifted.width.toDp(), lifted.height.toDp()) })
           .zIndex(1f)
           .graphicsLayer { shadowElevation = edge / 4 }

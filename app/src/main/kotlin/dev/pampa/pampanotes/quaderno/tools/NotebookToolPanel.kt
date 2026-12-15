@@ -19,11 +19,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
@@ -93,7 +96,15 @@ internal fun WritingOptions(tools: NotebookTools, onTools: (NotebookTools) -> Un
   val paper = if (dark) Color.Black else Color.White
   val ink = if (dark) Color.White else Color.Black
   val accent = if (dark) Color(0xff91bcff) else Color(0xff2361be)
-  Canvas(Modifier.fillMaxWidth().height(64.dp).background(paper, ContinuousCornerShape(FluidRadius.Control))) {
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val previewShape = ContinuousCornerShape(FluidRadius.Control)
+  Canvas(
+    Modifier
+      .fillMaxWidth()
+      .height(64.dp)
+      .background(paper, previewShape)
+      .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), previewShape.fluidClipShape),
+  ) {
     val baseline = size.height * .76f
     if (tools.writingGuide) drawLine(accent.copy(alpha = tools.guideStrength / 100f),
       Offset(size.width * .04f, baseline), Offset(size.width * .96f, baseline), .9.dp.toPx())
@@ -109,7 +120,13 @@ internal fun WritingOptions(tools: NotebookTools, onTools: (NotebookTools) -> Un
       example.cubicTo(start + unit * .35f, y - unit, start - unit * .2f, y, start + unit * .45f, y)
       example.quadraticTo(start + unit * .7f, y, start + unit, y - .45f * unit)
     }
-    drawPath(example, color = ink, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+    if (rtl) {
+      withTransform({ scale(scaleX = -1f, scaleY = 1f, pivot = center) }) {
+        drawPath(example, color = ink, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+      }
+    } else {
+      drawPath(example, color = ink, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+    }
   }
   FluidListGroup {
     FluidToggleRow(

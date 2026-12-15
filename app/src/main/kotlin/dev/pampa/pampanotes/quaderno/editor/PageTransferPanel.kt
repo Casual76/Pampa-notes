@@ -41,10 +41,10 @@ internal fun PageTransferPanel(
   } else {
     FluidCapsuleAction(FluidIcons.Layers, copyTitle, {
       if (!work.busy) request = TransferRequest(selected.toSet(), copy = true)
-    })
+    }, grip = FluidPressGrip.YieldsToScroll)
     FluidCapsuleAction(FluidIcons.DriveFileMove, moveTitle, {
       if (!work.busy) request = TransferRequest(selected.toSet(), copy = false)
-    })
+    }, grip = FluidPressGrip.YieldsToScroll)
   }
   val cancel = { request = null }
   FluidGlassModalPortal(

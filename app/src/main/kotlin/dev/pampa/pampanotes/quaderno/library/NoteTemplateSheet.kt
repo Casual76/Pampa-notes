@@ -124,76 +124,81 @@ internal fun NoteTemplateSheet(
                   .clip(previewShape),
               ) {
                 val stroke = 0.9.dp.toPx()
+                val pad = 2.dp.toPx()
+                val padSm = 1.6.dp.toPx()
+                val checkBox = 2.6.dp.toPx()
+                val checkCorner = 0.7.dp.toPx()
+                val checkTextX = pad + checkBox + 1.6.dp.toPx()
                 when (template) {
                   NoteTemplateId.LECTURE_CORNELL -> {
                     val topY = size.height * 0.22f
                     val botY = size.height * 0.78f
                     val cueX = size.width * 0.30f
-                    drawLine(accentColor, Offset(3f, topY * 0.55f), Offset(size.width * 0.7f, topY * 0.55f), stroke * 1.4f)
+                    drawLine(accentColor, Offset(pad, topY * 0.55f), Offset(size.width * 0.7f, topY * 0.55f), stroke * 1.4f)
                     drawLine(lineColor, Offset(0f, topY), Offset(size.width, topY), stroke)
                     drawLine(lineColor, Offset(0f, botY), Offset(size.width, botY), stroke)
                     drawLine(marginColor, Offset(cueX, topY), Offset(cueX, botY), stroke)
                     for (i in 1..3) {
                       val y = topY + (botY - topY) * i / 4f
-                      drawLine(lineColor.copy(alpha = 0.35f), Offset(cueX + 2.5f, y), Offset(size.width - 2.5f, y), stroke * 0.8f)
+                      drawLine(lineColor.copy(alpha = 0.35f), Offset(cueX + padSm, y), Offset(size.width - padSm, y), stroke * 0.8f)
                     }
                   }
                   NoteTemplateId.MEETING -> {
-                    drawLine(accentColor, Offset(3f, size.height * 0.16f), Offset(size.width * 0.68f, size.height * 0.16f), stroke * 1.5f)
+                    drawLine(accentColor, Offset(pad, size.height * 0.16f), Offset(size.width * 0.68f, size.height * 0.16f), stroke * 1.5f)
                     val top = size.height * 0.28f
                     val rectH = size.height * 0.30f
                     drawRect(
                       color = lineColor.copy(alpha = 0.65f),
-                      topLeft = Offset(3f, top),
-                      size = Size(size.width - 6f, rectH),
+                      topLeft = Offset(pad, top),
+                      size = Size(size.width - pad * 2f, rectH),
                       style = Stroke(stroke * 0.85f),
                     )
-                    drawLine(lineColor.copy(alpha = 0.55f), Offset(3f, top + rectH * 0.5f), Offset(size.width - 3f, top + rectH * 0.5f), stroke * 0.7f)
-                    val col = (size.width - 6f) / 3f
-                    drawLine(lineColor.copy(alpha = 0.55f), Offset(3f + col, top), Offset(3f + col, top + rectH), stroke * 0.7f)
-                    drawLine(lineColor.copy(alpha = 0.55f), Offset(3f + col * 2f, top), Offset(3f + col * 2f, top + rectH), stroke * 0.7f)
+                    drawLine(lineColor.copy(alpha = 0.55f), Offset(pad, top + rectH * 0.5f), Offset(size.width - pad, top + rectH * 0.5f), stroke * 0.7f)
+                    val col = (size.width - pad * 2f) / 3f
+                    drawLine(lineColor.copy(alpha = 0.55f), Offset(pad + col, top), Offset(pad + col, top + rectH), stroke * 0.7f)
+                    drawLine(lineColor.copy(alpha = 0.55f), Offset(pad + col * 2f, top), Offset(pad + col * 2f, top + rectH), stroke * 0.7f)
                     for (i in 0..1) {
                       val y = size.height * (0.72f + i * 0.13f)
                       drawRoundRect(
                         color = accentColor,
-                        topLeft = Offset(3f, y - 1.8f),
-                        size = Size(3.6f, 3.6f),
-                        cornerRadius = CornerRadius(1f, 1f),
+                        topLeft = Offset(pad, y - checkBox / 2f),
+                        size = Size(checkBox, checkBox),
+                        cornerRadius = CornerRadius(checkCorner, checkCorner),
                         style = Stroke(stroke * 0.85f),
                       )
-                      drawLine(lineColor, Offset(9f, y), Offset(size.width - 3.5f, y), stroke * 0.8f)
+                      drawLine(lineColor, Offset(checkTextX, y), Offset(size.width - pad, y), stroke * 0.8f)
                     }
                   }
                   NoteTemplateId.CHECKLIST -> {
-                    drawLine(accentColor, Offset(3f, size.height * 0.16f), Offset(size.width * 0.65f, size.height * 0.16f), stroke * 1.5f)
+                    drawLine(accentColor, Offset(pad, size.height * 0.16f), Offset(size.width * 0.65f, size.height * 0.16f), stroke * 1.5f)
                     for (i in 0..3) {
                       val y = size.height * (0.34f + i * 0.16f)
                       drawRoundRect(
                         color = accentColor,
-                        topLeft = Offset(3f, y - 2f),
-                        size = Size(4f, 4f),
-                        cornerRadius = CornerRadius(1f, 1f),
+                        topLeft = Offset(pad, y - checkBox / 2f),
+                        size = Size(checkBox, checkBox),
+                        cornerRadius = CornerRadius(checkCorner, checkCorner),
                         style = Stroke(stroke * 0.9f),
                       )
-                      drawLine(lineColor, Offset(9.5f, y), Offset(size.width - 3.5f, y), stroke * 0.85f)
+                      drawLine(lineColor, Offset(checkTextX, y), Offset(size.width - pad, y), stroke * 0.85f)
                     }
                   }
                   NoteTemplateId.STUDY_SHEET -> {
                     val mx = size.width * 0.22f
                     drawLine(marginColor, Offset(mx, 0f), Offset(mx, size.height), stroke * 0.85f)
-                    drawLine(accentColor, Offset(mx + 2.5f, size.height * 0.18f), Offset(size.width - 3f, size.height * 0.18f), stroke * 1.4f)
+                    drawLine(accentColor, Offset(mx + padSm, size.height * 0.18f), Offset(size.width - pad, size.height * 0.18f), stroke * 1.4f)
                     val top = size.height * 0.32f
                     val h = size.height * 0.30f
                     drawRect(
                       color = lineColor.copy(alpha = 0.65f),
-                      topLeft = Offset(mx + 2.5f, top),
-                      size = Size(size.width - mx - 5f, h),
+                      topLeft = Offset(mx + padSm, top),
+                      size = Size(size.width - mx - padSm * 2f, h),
                       style = Stroke(stroke * 0.8f),
                     )
-                    drawLine(lineColor.copy(alpha = 0.55f), Offset(mx + 2.5f, top + h * 0.5f), Offset(size.width - 2.5f, top + h * 0.5f), stroke * 0.7f)
+                    drawLine(lineColor.copy(alpha = 0.55f), Offset(mx + padSm, top + h * 0.5f), Offset(size.width - padSm, top + h * 0.5f), stroke * 0.7f)
                     for (i in 0..1) {
                       val y = size.height * (0.74f + i * 0.12f)
-                      drawLine(lineColor.copy(alpha = 0.5f), Offset(mx + 2.5f, y), Offset(size.width - 3f, y), stroke * 0.8f)
+                      drawLine(lineColor.copy(alpha = 0.5f), Offset(mx + padSm, y), Offset(size.width - pad, y), stroke * 0.8f)
                     }
                   }
                   NoteTemplateId.MUSIC_STAFF -> {
@@ -202,7 +207,7 @@ internal fun NoteTemplateSheet(
                       val gap = size.height * 0.055f
                       for (l in 0..4) {
                         val y = base + l * gap
-                        drawLine(lineColor, Offset(2.5f, y), Offset(size.width - 2.5f, y), stroke * 0.75f)
+                        drawLine(lineColor, Offset(padSm, y), Offset(size.width - padSm, y), stroke * 0.75f)
                       }
                     }
                   }

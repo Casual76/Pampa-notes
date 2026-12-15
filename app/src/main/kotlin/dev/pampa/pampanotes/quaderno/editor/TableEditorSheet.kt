@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.editor
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
+import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
 /** N6 · Foglio per creare una nuova tabella semplice scegliendo righe, colonne e riga di intestazione. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -54,32 +56,39 @@ internal fun TableCreateSheet(
       },
     ) {
       FlowRow(
+        modifier = Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
         verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
       ) {
         for ((r, c) in listOf(2 to 2, 3 to 3, 3 to 4, 4 to 4)) {
+          val presetDesc = "${stringResource(R.string.qn6_table_rows, r)}, ${stringResource(R.string.qn6_table_cols, c)}"
           FluidChip(
             label = "${r}×${c}",
             selected = rows == r && cols == c,
             onClick = { rows = r; cols = c },
+            modifier = Modifier.semantics { contentDescription = presetDesc },
           )
         }
       }
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
       ) {
-        Text(stringResource(R.string.qn6_table_rows, rows), style = MaterialTheme.typography.titleSmall)
+        Text(
+          stringResource(R.string.qn6_table_rows, rows),
+          style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.weight(1f),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
           FluidBarAction(
-            icon = FluidIcons.ChevronLeft,
+            icon = InkSymbols.minus,
             contentDescription = stringResource(R.string.qn6_table_remove_row),
             onClick = { if (rows > 1) rows-- },
             enabled = rows > 1,
           )
           FluidBarAction(
-            icon = FluidIcons.ChevronRight,
+            icon = FluidIcons.Add,
             contentDescription = stringResource(R.string.qn6_table_add_row),
             onClick = { if (rows < CREATE_MAX_ROWS) rows++ },
             enabled = rows < CREATE_MAX_ROWS,
@@ -89,18 +98,22 @@ internal fun TableCreateSheet(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
       ) {
-        Text(stringResource(R.string.qn6_table_cols, cols), style = MaterialTheme.typography.titleSmall)
+        Text(
+          stringResource(R.string.qn6_table_cols, cols),
+          style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.weight(1f),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
           FluidBarAction(
-            icon = FluidIcons.ChevronLeft,
+            icon = InkSymbols.minus,
             contentDescription = stringResource(R.string.qn6_table_remove_col),
             onClick = { if (cols > 1) cols-- },
             enabled = cols > 1,
           )
           FluidBarAction(
-            icon = FluidIcons.ChevronRight,
+            icon = FluidIcons.Add,
             contentDescription = stringResource(R.string.qn6_table_add_col),
             onClick = { if (cols < CREATE_MAX_COLS) cols++ },
             enabled = cols < CREATE_MAX_COLS,
@@ -164,15 +177,6 @@ internal fun TableEditSheet(
             drafts?.clearTable()
             onSave(sanitizeTableRows(rows), headerRow)
           },
-          fillWidth = true,
-        )
-        FluidButton(
-          text = stringResource(R.string.qn6_table_delete),
-          onClick = {
-            drafts?.clearTable()
-            onDelete()
-          },
-          style = FluidButtonStyle.Destructive,
           fillWidth = true,
         )
         FluidButton(
@@ -248,12 +252,23 @@ internal fun TableEditSheet(
                   }
                 },
                 placeholder = cellLabel,
-                modifier = Modifier.width(148.dp).semantics { contentDescription = cellLabel },
+                showClearButton = false,
+                modifier = Modifier.width(156.dp).semantics { contentDescription = cellLabel },
               )
             }
           }
         }
       }
+      FluidButton(
+        text = stringResource(R.string.qn6_table_delete),
+        onClick = {
+          drafts?.clearTable()
+          onDelete()
+        },
+        style = FluidButtonStyle.Destructive,
+        fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
     }
   }
 }

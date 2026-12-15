@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -101,6 +102,7 @@ internal fun ImageEditorDialog(
       actions = {
         FluidButton(stringResource(R.string.qn_apply), { apply(result, false) },
           enabled = !waiting && result != null && bitmap != null, fillWidth = true)
+        FluidButton(stringResource(R.string.qn_cancel), onDismiss, style = FluidButtonStyle.Plain, fillWidth = true)
       },
     ) {
       if (following) {
@@ -116,8 +118,11 @@ internal fun ImageEditorDialog(
       } else {
         Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodyMedium)
       }
-      Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+      Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally),
+      ) {
         if (!waiting) {
           FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller), {
             scale = (scale / 1.15f).coerceAtLeast(.1f)
@@ -137,7 +142,6 @@ internal fun ImageEditorDialog(
         }
         FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), { apply(null, false) }, destructive = true)
       }
-      FluidButton(stringResource(R.string.qn_cancel), onDismiss, fillWidth = true)
     }
   }
 }
@@ -173,6 +177,7 @@ private fun CropArea(source: Bitmap, crop: Crop, onCrop: (Crop) -> Unit) {
       .aspectRatio(source.width.toFloat() / source.height, matchHeightConstraintsFirst = true)) {
       Image(source.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
       Canvas(Modifier.matchParentSize().semantics {
+        contentDescription = shrink
         customActions = listOf(
           CustomAccessibilityAction(shrink) {
             if (crop.right - crop.left > minimumX + .1f && crop.bottom - crop.top > minimumY + .1f) {

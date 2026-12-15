@@ -16,7 +16,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -133,7 +136,12 @@ internal fun PlaybackBar(
   Column(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
       if (status.failed) {
-        Text(stringResource(R.string.qn_listen_failed), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        Text(
+          stringResource(R.string.qn_listen_failed),
+          Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodyMedium,
+        )
       } else {
         FluidBarAction(if (status.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
           stringResource(if (status.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
@@ -254,7 +262,13 @@ internal fun VoicePanel(
       val linked = remember(note.pages) {
         note.pages.any { page -> page.text.anchors.isNotEmpty() || page.strokes.any { it.audio != null } }
       }
-      if (linked) FluidButton(stringResource(R.string.qn_listen_points), { showLinks = true }, fillWidth = true)
+      if (linked) FluidButton(
+        stringResource(R.string.qn_listen_points),
+        { showLinks = true },
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
       ListeningLeadSetting()
       note.recordings.forEachIndexed { order, recording ->
         key(recording.id) {
@@ -267,7 +281,9 @@ internal fun VoicePanel(
             if (correction.expandedTranscriptId == recording.id) showTranscript = true
           }
           FluidListGroup {
+            var rowCount = 0
             recording.parts.forEachIndexed { index, part ->
+              if (rowCount++ > 0) FluidListDivider()
               val duration = elapsedLabel(part.durationMs)
               val issue = part.playbackIssue(note)
               FluidListRow(
@@ -276,23 +292,28 @@ internal fun VoicePanel(
                   stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · " + duration,
                 leading = { Icon(if (issue != null) FluidIcons.Info else FluidIcons.PlayArrow,
                   if (issue != null) null else stringResource(R.string.qn_listen)) },
+                disclosure = false,
                 onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, 0)) }),
               )
             }
             recording.bookmarks.forEachIndexed { index, mark ->
+              if (rowCount++ > 0) FluidListDivider()
               val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
               FluidListRow(
                 title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, index + 1) },
                 subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
                 leading = { Icon(FluidIcons.Star, null) },
+                disclosure = false,
                 onClick = if (issue != null) null else ({ onDismiss(); play(mark.audio) }),
               )
             }
             if (version != null) {
+              if (rowCount++ > 0) FluidListDivider()
               FluidListRow(
                 title = if (recording.parts.isEmpty()) name else stringResource(R.string.qn_transcript),
                 subtitle = if (recording.parts.isEmpty()) stringResource(R.string.qn_listen_no_audio) else version.model,
                 leading = { Icon(FluidIcons.Description, null) },
+                disclosure = false,
                 onClick = { showTranscript = !showTranscript },
               )
             }
@@ -300,7 +321,13 @@ internal fun VoicePanel(
           if (showTranscript && version != null) {
             TranscriptText(note, recording, version, session) { onDismiss(); playLinked(it) }
           }
-          if (!readingOnly) FluidButton(stringResource(R.string.qn_voice_options), { editing = recording.id }, style = FluidButtonStyle.Plain)
+          if (!readingOnly) FluidButton(
+            stringResource(R.string.qn_voice_options),
+            { editing = recording.id },
+            style = FluidButtonStyle.Plain,
+            fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll,
+          )
         }
       }
     }
@@ -523,6 +550,7 @@ private fun VoiceDetails(
       Text(
         stringResource(R.string.qlottoc_bookmarks_title, recording.bookmarks.size),
         style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() },
       )
       if (recording.parts.isNotEmpty() && note.draft == null) {
         FluidButton(
@@ -535,6 +563,7 @@ private fun VoiceDetails(
           },
           style = FluidButtonStyle.Plain,
           fillWidth = true,
+          grip = FluidPressGrip.YieldsToScroll,
           modifier = Modifier.testTag("qvoice:bookmark-add"),
         )
       }
@@ -543,6 +572,7 @@ private fun VoiceDetails(
           recording.bookmarks.forEachIndexed { idx, mark ->
             if (idx > 0) FluidListDivider()
             key(mark.id) {
+              val bookmarkDisplayTitle = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, idx + 1) }
               if (editingBookmarkId == mark.id && note.draft == null) {
                 var bmDraft by remember(mark.id) { mutableStateOf(correction.bookmarkDrafts[mark.id] ?: mark.label) }
                 LaunchedEffect(mark.id, bmDraft) { correction.bookmarkDrafts[mark.id] = bmDraft }
@@ -553,7 +583,12 @@ private fun VoiceDetails(
                     label = stringResource(R.string.qlottoc_bookmark_label_hint),
                     modifier = Modifier.fillMaxWidth().testTag("qvoice:bookmark-input:${mark.id}"),
                   )
-                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+                  @OptIn(ExperimentalLayoutApi::class)
+                  FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+                    verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+                  ) {
                     FluidButton(
                       text = stringResource(R.string.qlottoc_bookmark_save),
                       onClick = {
@@ -561,7 +596,8 @@ private fun VoiceDetails(
                         correction.bookmarkDrafts.remove(mark.id)
                         editingBookmarkId = null
                       },
-                      modifier = Modifier.weight(1f).testTag("qvoice:bookmark-save:${mark.id}"),
+                      grip = FluidPressGrip.YieldsToScroll,
+                      modifier = Modifier.testTag("qvoice:bookmark-save:${mark.id}"),
                     )
                     FluidButton(
                       text = stringResource(R.string.qn_cancel),
@@ -570,7 +606,7 @@ private fun VoiceDetails(
                         editingBookmarkId = null
                       },
                       style = FluidButtonStyle.Plain,
-                      modifier = Modifier.weight(1f),
+                      grip = FluidPressGrip.YieldsToScroll,
                     )
                   }
                 }
@@ -579,22 +615,23 @@ private fun VoiceDetails(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                   Box(Modifier.weight(1f)) {
                     FluidListRow(
-                      title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, idx + 1) },
+                      title = bookmarkDisplayTitle,
                       subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
                       leading = { Icon(FluidIcons.Star, null) },
+                      disclosure = false,
                       onClick = if (issue == null) ({ playLinked(mark.audio) }) else null,
                     )
                   }
                   if (note.draft == null) {
                     FluidBarAction(
                       FluidIcons.Edit,
-                      stringResource(R.string.qlottoc_bookmark_rename),
+                      "${stringResource(R.string.qlottoc_bookmark_rename)} · $bookmarkDisplayTitle",
                       { editingBookmarkId = mark.id },
                       modifier = Modifier.testTag("qvoice:bookmark-rename:${mark.id}"),
                     )
                     FluidBarAction(
                       FluidIcons.Delete,
-                      stringResource(R.string.qlottoc_bookmark_delete),
+                      "${stringResource(R.string.qlottoc_bookmark_delete)} · $bookmarkDisplayTitle",
                       {
                         correction.bookmarkDrafts.remove(mark.id)
                         session.removeBookmark(recording.id, mark.id)
@@ -610,14 +647,21 @@ private fun VoiceDetails(
       }
     }
     if (recording.versions.isNotEmpty()) {
-      Text(stringResource(R.string.qn_transcripts), style = MaterialTheme.typography.titleSmall)
+      Text(
+        stringResource(R.string.qn_transcripts),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() },
+      )
       FluidListGroup {
         recording.versions.forEachIndexed { index, version ->
+          if (index > 0) FluidListDivider()
           FluidListRow(
             title = version.model.ifBlank { stringResource(R.string.qn_voice_version, index + 1) },
             subtitle = if (recording.currentVersion == version.id) stringResource(R.string.qn_voice_current)
               else version.text.take(72).trimEnd { it.isHighSurrogate() },
             selected = choice == version.id,
+            disclosure = false,
+            badge = if (choice == version.id) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
             onClick = { choice = version.id },
           )
         }

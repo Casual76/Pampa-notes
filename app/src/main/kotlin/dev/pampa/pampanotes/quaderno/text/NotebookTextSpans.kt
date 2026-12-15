@@ -1,8 +1,10 @@
 package dev.pampa.pampanotes.quaderno.text
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.core.graphics.ColorUtils
 import android.os.Build
 import android.text.Layout
 import android.text.NoCopySpan
@@ -87,8 +89,28 @@ internal class RunSpan(val style: TextStyle, private val boldFace: Typeface, var
     updateMeasureState(paint)
     if (style.underline) paint.isUnderlineText = true
     if (style.strike) paint.isStrikeThruText = true
-    style.color?.let { paint.color = visibleTextColor(it, dark) }
-    style.highlight?.let { paint.bgColor = visibleTextColor(it, dark) }
+    val fg = style.color?.let { visibleTextColor(it, dark) } ?: paint.color
+    val rawBg = style.highlight
+    if (rawBg != null) {
+      val bg = visibleTextColor(rawBg, dark)
+      paint.bgColor = bg
+      // D46/T14 · Solo in vista scura garantisce contrasto WCAG >= 4.5:1 componendo eventuali sfondi traslucidi su nero;
+      // in vista chiara / esportazione / stampa lascia invariati i colori scelti dall'utente.
+      paint.color = if (dark) {
+        val effectiveBg = ColorUtils.compositeColors(bg, Color.BLACK)
+        if (ColorUtils.calculateContrast(fg, effectiveBg) < 4.5) {
+          val blackContrast = ColorUtils.calculateContrast(Color.BLACK, effectiveBg)
+          val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, effectiveBg)
+          if (blackContrast >= whiteContrast) Color.BLACK else Color.WHITE
+        } else {
+          fg
+        }
+      } else {
+        fg
+      }
+    } else {
+      paint.color = fg
+    }
   }
 }
 

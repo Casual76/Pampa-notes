@@ -1,13 +1,10 @@
 package dev.pampa.pampanotes.quaderno.library
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
@@ -164,11 +162,10 @@ internal fun LazyListScope.libraryPlaces(
       name,
     )
     val collapseToggle: (@Composable () -> Unit)? = if (!row.hasChildren || onToggleCollapse == null) null else ({
-      // L1 · 32dp interni + 16dp padding verticale di FluidSidebarRow = 48dp esatti come le righe foglia.
+      // T16 · Bersaglio interattivo completo >= 48×48 dp per espansione/chiusura sottocartelle.
       Box(
         modifier = Modifier
-          .width(44.dp)
-          .height(32.dp)
+          .size(FluidMetrics.TouchTarget)
           .semantics(mergeDescendants = true) { contentDescription = toggleLabel }
           .fluidPressable(
             onClick = { onToggleCollapse(row.id) },
@@ -288,6 +285,7 @@ internal fun LibraryDrawerTitle() {
     text = stringResource(R.string.qnav_drawer),
     style = MaterialTheme.typography.titleLarge,
     color = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier.semantics { heading() },
   )
 }
 

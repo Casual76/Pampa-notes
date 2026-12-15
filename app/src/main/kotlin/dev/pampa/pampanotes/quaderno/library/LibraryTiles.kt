@@ -197,35 +197,29 @@ internal fun LibraryNoteTile(
         )
         .fluidClip(shape),
     ) {
-      Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        if (note.locked) {
+      if (note.locked) {
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
           Icon(
             FluidIcons.Lock,
-            contentDescription = null,
+            contentDescription = stringResource(R.string.qlock_badge),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(32.dp),
           )
-        } else if (unsupported) {
-          Icon(
-            documentKindIcon(note.kind),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(32.dp),
-          )
-        } else {
-          val cover = note.cover
-          if (cover == null) preview(note.id) else CoverArt(cover)
         }
-      }
-      if (note.locked) {
-        Icon(
-          FluidIcons.Lock,
-          contentDescription = stringResource(R.string.qlock_badge),
-          tint = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.align(Alignment.BottomStart).padding(FluidMetrics.GroupSpacing)
-            .background(MaterialTheme.colorScheme.surface, FluidCapsuleShape)
-            .padding(FluidMetrics.GlassSpacing / 2).size(FluidMetrics.MenuIconSize),
-        )
+      } else {
+        Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+          if (unsupported) {
+            Icon(
+              documentKindIcon(note.kind),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(32.dp),
+            )
+          } else {
+            val cover = note.cover
+            if (cover == null) preview(note.id) else CoverArt(cover)
+          }
+        }
       }
       if (note.pinned && note.trashedAt == null) {
         Icon(
@@ -393,35 +387,29 @@ internal fun LibraryNoteListRow(
         )
         .fluidClip(thumbShape),
     ) {
-      Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        if (note.locked) {
+      if (note.locked) {
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
           Icon(
             FluidIcons.Lock,
-            contentDescription = null,
+            contentDescription = stringResource(R.string.qlock_badge),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp),
           )
-        } else if (unsupported) {
-          Icon(
-            documentKindIcon(note.kind),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-          )
-        } else {
-          val cover = note.cover
-          if (cover == null) preview(note.id) else CoverArt(cover)
         }
-      }
-      if (note.locked) {
-        Icon(
-          FluidIcons.Lock,
-          contentDescription = stringResource(R.string.qlock_badge),
-          tint = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp)
-            .background(MaterialTheme.colorScheme.surface, FluidCapsuleShape)
-            .padding(2.dp).size(14.dp),
-        )
+      } else {
+        Box(Modifier.matchParentSize().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+          if (unsupported) {
+            Icon(
+              documentKindIcon(note.kind),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(22.dp),
+            )
+          } else {
+            val cover = note.cover
+            if (cover == null) preview(note.id) else CoverArt(cover)
+          }
+        }
       }
       if (note.pinned && note.trashedAt == null) {
         Icon(
@@ -470,9 +458,11 @@ internal fun LibraryNoteListRow(
       val meta = remember(location, date) {
         if (location != null) "$location · $date" else date
       }
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
           text = meta,
@@ -480,7 +470,6 @@ internal fun LibraryNoteListRow(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f, fill = false),
         )
         if (durationMs != null && !note.locked && !unsupported) {
           Row(

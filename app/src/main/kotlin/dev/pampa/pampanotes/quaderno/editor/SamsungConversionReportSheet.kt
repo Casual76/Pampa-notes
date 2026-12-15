@@ -1,9 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,9 +13,11 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Image
 import dev.antigravity.fluidengine.ui.fluid.icons.PictureAsPdf
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.quaderno.conversionMessage
@@ -52,6 +51,14 @@ internal fun SamsungConversionReportSheet(
     FluidSheetScaffold(
       title = title,
       message = conversionMessage(notice, hasSource = hasSource),
+      actions = {
+        FluidButton(
+          text = stringResource(R.string.qn_close),
+          onClick = onDismiss,
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+        )
+      },
     ) {
       val actionablePages = notice.pages.filter { it.pageIndex in 0 until pageCount }
       if (actionablePages.isNotEmpty()) {
@@ -94,11 +101,9 @@ internal fun SamsungConversionReportSheet(
             modifier = Modifier.testTag("qsamsung:retry"),
           )
         } else {
-          Text(
-            text = stringResource(R.string.qlottoc_samsung_retry_unavailable),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
+          FluidInlineMessage(
+            message = stringResource(R.string.qlottoc_samsung_retry_unavailable),
+            tone = FluidTone.Info,
           )
         }
       }
@@ -130,13 +135,6 @@ internal fun SamsungConversionReportSheet(
           modifier = Modifier.testTag("qsamsung:attach-pdf"),
         )
       }
-
-      FluidButton(
-        text = stringResource(R.string.qn_close),
-        onClick = onDismiss,
-        style = FluidButtonStyle.Plain,
-        fillWidth = true,
-      )
     }
   }
 }

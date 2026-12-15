@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.tools
 
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.Animatable
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,46 +135,48 @@ internal fun WheelLayout(
           paneTitle = title
           isTraversalGroup = true
         }
-      if (compact) {
-        key(title) {
-          Row(
-            modifier = surface
-              .horizontalScroll(rememberScrollState())
-              .padding(horizontal = FluidMetrics.GlassSpacing),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            center(true)
-            actions()
-          }
-        }
-      } else {
-        Layout(
-          modifier = surface.drawBehind {
-            val orbitRadius = size.minDimension / 2f - FluidMetrics.TouchTarget.toPx() / sqrt(2f)
-            if (orbitRadius > 0f) {
-              drawCircle(ringColor, radius = orbitRadius, style = Stroke(1.dp.toPx()))
+      CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        if (compact) {
+          key(title) {
+            Row(
+              modifier = surface
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = FluidMetrics.GlassSpacing),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              center(true)
+              actions()
             }
-          },
-          content = {
-            center(false)
-            actions()
-          },
-        ) { measurables, constraints ->
-          val side = constraints.maxWidth
-          val loose = constraints.copy(minWidth = 0, minHeight = 0)
-          val tip = measurables.first().measure(loose)
-          val buttons = measurables.drop(1).map { it.measure(loose) }
-          val orbit = side / 2.0 - FluidMetrics.TouchTarget.toPx() / sqrt(2.0)
-          layout(side, side) {
-            tip.placeRelative((side - tip.width) / 2, (side - tip.height) / 2)
-            buttons.forEachIndexed { index, button ->
-              val angle = index * 2 * PI / buttons.size - PI / 4
-              val x = ((side - button.width) / 2.0 + orbit * sin(angle)).roundToInt()
-              val y = ((side - button.height) / 2.0 - orbit * cos(angle)).roundToInt()
-              button.placeRelativeWithLayer(x, y) {
-                val s = pageBloom.value
-                scaleX = s
-                scaleY = s
+          }
+        } else {
+          Layout(
+            modifier = surface.drawBehind {
+              val orbitRadius = size.minDimension / 2f - FluidMetrics.TouchTarget.toPx() / sqrt(2f)
+              if (orbitRadius > 0f) {
+                drawCircle(ringColor, radius = orbitRadius, style = Stroke(1.dp.toPx()))
+              }
+            },
+            content = {
+              center(false)
+              actions()
+            },
+          ) { measurables, constraints ->
+            val side = constraints.maxWidth
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val tip = measurables.first().measure(loose)
+            val buttons = measurables.drop(1).map { it.measure(loose) }
+            val orbit = side / 2.0 - FluidMetrics.TouchTarget.toPx() / sqrt(2.0)
+            layout(side, side) {
+              tip.placeRelative((side - tip.width) / 2, (side - tip.height) / 2)
+              buttons.forEachIndexed { index, button ->
+                val angle = index * 2 * PI / buttons.size - PI / 4
+                val x = ((side - button.width) / 2.0 + orbit * sin(angle)).roundToInt()
+                val y = ((side - button.height) / 2.0 - orbit * cos(angle)).roundToInt()
+                button.placeRelativeWithLayer(x, y) {
+                  val s = pageBloom.value
+                  scaleX = s
+                  scaleY = s
+                }
               }
             }
           }
