@@ -1132,8 +1132,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         current.selected == EditorTool.LASSO -> {
           val polygon = if (current.rectangle) corners() else trace
-          val ids = InkEdits.select(previous, polygon, current.lassoPens, current.lassoHighlighters,
-            current.lassoImages, current.lassoPartial, current.lassoTapes)
+          val ids = sheet.lasso(polygon, current)
           if (ids.isNotEmpty()) sheet.selection.select(ids)
         }
         else -> {

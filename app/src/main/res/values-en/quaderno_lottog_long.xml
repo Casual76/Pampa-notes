@@ -1,0 +1,5 @@
+<resources>
+  <string name="qlottog_command_save">From command to save</string>
+  <string name="qlottog_prepared">Recoverable · p50 %1$.1f ms · p95 %2$.1f ms (≤ 500 ms)</string>
+  <string name="qlottog_consolidated">Saved · p50 %1$.1f ms · p95 %2$.1f ms</string>
+</resources>

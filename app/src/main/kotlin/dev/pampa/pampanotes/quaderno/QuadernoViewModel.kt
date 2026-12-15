@@ -1095,13 +1095,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       openedFirstLine = AutoTitle.derive(document)
       titleExplicitlyEdited = document.info.title.isNotBlank()
     }
-    val timedSave: (NotebookDocument, Map<String, File>) -> NotebookDocument = { doc, files ->
-      val startedNs = System.nanoTime()
-      val savedDoc = store.save(doc, files)
-      QuadernoMetrics.recordSave(System.nanoTime() - startedNs)
-      savedDoc
-    }
-    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) }, timedSave)
+    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) },
+      store::saveObserved, QuadernoMetrics::recordAttempt)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active

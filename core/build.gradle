@@ -31,7 +31,7 @@ android {
 
   sourceSets {
     main.java.setSrcDirs(['src/main/kotlin'])
-    test.java.setSrcDirs(['src/test/kotlin'])
+    test.java.setSrcDirs(['src/test/kotlin', 'src/sharedTest/kotlin'])
     test.resources.setSrcDirs(['src/test/resources'])
     androidTest.java.setSrcDirs(['src/androidTest/kotlin'])
     // Gli schemi esportati da Room, per i test di migrazione.
