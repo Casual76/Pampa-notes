@@ -7,6 +7,7 @@ import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
@@ -120,11 +121,24 @@ object PcmDecoder {
     source: File,
     onProgress: (fraction: Float) -> Unit = {},
     sink: (mono: ShortArray, sampleRate: Int) -> Unit,
+  ) = streamFrom({ it.setDataSource(source.absolutePath) }, onProgress, sink)
+
+  /** Come [stream] da file, ma il descrittore resta di chi chiama anche se il nome è già scollegato. */
+  fun stream(
+    fd: FileDescriptor,
+    onProgress: (fraction: Float) -> Unit = {},
+    sink: (mono: ShortArray, sampleRate: Int) -> Unit,
+  ) = streamFrom({ it.setDataSource(fd) }, onProgress, sink)
+
+  private fun streamFrom(
+    setSource: (MediaExtractor) -> Unit,
+    onProgress: (fraction: Float) -> Unit,
+    sink: (mono: ShortArray, sampleRate: Int) -> Unit,
   ) {
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     try {
-      extractor.setDataSource(source.absolutePath)
+      setSource(extractor)
       val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
         extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
       } ?: throw TranscriptionError.Decode("il file non contiene una traccia audio")

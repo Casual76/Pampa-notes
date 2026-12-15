@@ -1,24 +1,27 @@
 package dev.pampa.pampanotes.quaderno.voiceexport
 
 import android.media.MediaExtractor
-import android.os.Build
 import android.media.MediaFormat
+import android.os.Build
+import dev.pampa.pampanotes.core.audio.PcmDecoder
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
-import java.io.FileOutputStream
+import java.io.FileDescriptor
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /**
  * Lotto F (T24) · Estrae fuori dal main thread una forma d'onda compatta ([barCount] barre normalizzate `0f..1f`)
  * per l'anteprima del ritaglio non distruttivo, senza allocare buffer audio completi in RAM:
  * - WAV PCM: scansione diretta campionata a stride su `RandomAccessFile` (zero codec).
- * - M4A/AAC: profilo energetico dei pacchetti via `MediaExtractor` (O(pacchetti), zero decodifica PCM).
+ * - M4A/AAC: picchi del PCM decodificato a blocchi. Le dimensioni dei pacchetti sono solo un ripiego.
  */
 internal object AudioWaveform {
   private const val PREFIX = "wave-"
@@ -27,6 +30,7 @@ internal object AudioWaveform {
 
   /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
   fun sweepAbandoned(cacheDir: File) {
+    WaveformCache.sweepAbandoned(cacheDir)
     cacheDir.listFiles()?.forEach { child ->
       if (child.isFile && child.name.startsWith(PREFIX) && child.name.endsWith(".tmp")) {
         runCatching { child.delete() }
@@ -40,25 +44,34 @@ internal object AudioWaveform {
     noteId: String,
     part: RecordingPart,
     barCount: Int = 64,
+    cacheAllowed: Boolean = false,
   ): List<Float> = withContext(Dispatchers.IO) {
-    val bars = barCount.coerceIn(16, 128)
+    val bars = waveformBarCount(barCount)
+    val cache = WaveformCache(cacheDir, allowed = cacheAllowed)
+    val digest = part.asset.sha256
+    cache.read(digest, bars)?.let { return@withContext it }
     var temp: File? = null
     try {
       val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
       temp = file
       // H6 · Scollega il nome file dal filesystem prima di scrivere l'audio (come `LocalTrack.withAudio`), così anche
       // un SIGKILL non lascia mai audio in chiaro su disco.
-      RandomAccessFile(file, "rw").use { raf ->
-        file.delete()
-        val out = FileOutputStream(raf.fd)
-        store.copyAsset(noteId, part.asset, out)
-        out.flush()
-        raf.seek(0L)
-        extractFromRaf(raf, part.durationMs, bars)
+      RandomAccessFile(file, "r").use { raf ->
+        file.outputStream().use { out ->
+          check(file.delete())
+          runInterruptible { store.copyAsset(noteId, part.asset, out) }
+        }
+        ensureActive()
+        extractFromRaf(
+          raf, part.durationMs, bars,
+          checkActive = { ensureActive() },
+          onPeaks = { cache.write(digest, it) },
+        )
       }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
+      ensureActive()
       List(bars) { 0.35f }
     } finally {
       temp?.delete()
@@ -66,24 +79,47 @@ internal object AudioWaveform {
   }
 
   internal fun extractFromFile(file: File, durationMs: Long, barCount: Int = 64): List<Float> {
-    val bars = barCount.coerceIn(16, 128)
-    if (!file.isFile || file.length() < 16L) return List(bars) { 0.25f }
+    val bars = waveformBarCount(barCount)
+    if (!file.isFile) return List(bars) { 0.25f }
     return RandomAccessFile(file, "r").use { raf ->
       extractFromRaf(raf, durationMs, bars)
     }
   }
 
-  private fun extractFromRaf(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
-    if (raf.length() < 16L) return List(bars) { 0.25f }
+  internal fun extractFromRaf(
+    raf: RandomAccessFile,
+    durationMs: Long,
+    bars: Int,
+    checkActive: () -> Unit = {},
+    onPeaks: (List<Float>) -> Unit = {},
+    decode: (FileDescriptor, (ShortArray, Int) -> Unit) -> Unit = { fd, sink -> PcmDecoder.stream(fd, sink = sink) },
+  ): List<Float> {
+    if (raf.length() < 4L) return List(bars) { 0.35f }
     raf.seek(0L)
     val head = ByteArray(4)
     raf.readFully(head)
     raf.seek(0L)
-    return if (String(head, Charsets.US_ASCII) == "RIFF") {
+    val peaks = if (String(head, Charsets.US_ASCII) == "RIFF") {
       extractWavePeaks(raf, bars)
     } else {
-      extractMp4Energy(raf, durationMs, bars)
+      try {
+        val accumulator = WaveformPeaks()
+        decode(raf.fd) { mono, rate ->
+          checkActive()
+          accumulator.add(mono, rate)
+        }
+        accumulator.bars(bars)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Un codec temporaneamente indisponibile non deve lasciare una forma piatta in cache.
+        checkActive()
+        return extractMp4Energy(raf, durationMs, bars, checkActive)
+      }
     }
+    checkActive()
+    onPeaks(peaks)
+    return peaks
   }
 
   private fun extractWavePeaks(raf: RandomAccessFile, bars: Int): List<Float> {
@@ -159,14 +195,14 @@ internal object AudioWaveform {
     return peaks.map { (it / maxPeak).coerceIn(0.08f, 1f) }
   }
 
-  private fun extractMp4Energy(raf: RandomAccessFile, durationMs: Long, bars: Int): List<Float> {
+  private fun extractMp4Energy(raf: RandomAccessFile, durationMs: Long, bars: Int, checkActive: () -> Unit): List<Float> {
     val extractor = MediaExtractor()
     return try {
       raf.seek(0L)
       extractor.setDataSource(raf.fd)
       val track = (0 until extractor.trackCount).firstOrNull {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-      } ?: return List(bars) { 0.3f }
+      } ?: return List(bars) { 0.35f }
       val format = extractor.getTrackFormat(track)
       val totalUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
         format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
@@ -190,6 +226,7 @@ internal object AudioWaveform {
       val counts = IntArray(bars)
       var packets = 0
       while (extractor.sampleTrackIndex >= 0 && ++packets <= 200_000) {
+        checkActive()
         val timeUs = extractor.sampleTime.coerceAtLeast(0L)
         val size = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
           extractor.sampleSize
@@ -218,6 +255,7 @@ internal object AudioWaveform {
         counts[bucket]++
         if (!extractor.advance()) break
       }
+      if (counts.none { it > 0 }) return List(bars) { 0.35f }
       var maxAvg = 0.001f
       val avgs = FloatArray(bars) { i ->
         val v = if (counts[i] > 0) sums[i] / counts[i] else 0f
@@ -225,7 +263,9 @@ internal object AudioWaveform {
         v
       }
       avgs.map { (it / maxAvg).coerceIn(0.10f, 1f) }
-    } catch (_: Throwable) {
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
       List(bars) { 0.35f }
     } finally {
       extractor.release()

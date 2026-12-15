@@ -1,0 +1,58 @@
+package dev.pampa.pampanotes.quaderno.voiceexport
+
+import kotlin.math.abs
+import kotlin.math.ceil
+
+internal fun waveformBarCount(requested: Int) = requested.coerceIn(16, 128)
+
+/** Picchi mono in finestre di 50 ms, senza conservare i blocchi PCM (72.000 float per ora). */
+internal class WaveformPeaks {
+  private val windowsPerSecond = 20
+  private var peaks = FloatArray(1024)
+  private var completed = 0
+  private var rate = 0
+  // Frazione di finestra già coperta = phase / rate. Conserva il resto anche a 11.025 Hz.
+  private var phase = 0L
+
+  fun add(mono: ShortArray, sampleRate: Int) {
+    if (mono.isEmpty()) return
+    require(sampleRate >= windowsPerSecond)
+    if (sampleRate != rate) {
+      if (rate > 0) phase = phase * sampleRate / rate
+      rate = sampleRate
+    }
+    var i = 0
+    while (i < mono.size) {
+      val remaining = (rate - phase + windowsPerSecond - 1) / windowsPerSecond
+      val count = minOf(mono.size - i, remaining.toInt())
+      val end = i + count
+      var peak = peaks[completed].toInt()
+      while (i < end) peak = maxOf(peak, abs(mono[i++].toInt()))
+      peaks[completed] = peak.toFloat()
+      phase += count * windowsPerSecond
+      if (phase >= rate) {
+        completed++
+        phase -= rate
+        if (completed == peaks.size) peaks = peaks.copyOf(peaks.size * 2)
+      }
+    }
+  }
+
+  fun bars(barCount: Int): List<Float> {
+    val bars = waveformBarCount(barCount)
+    // Il tempo viene dai campioni effettivi, inclusa la coda parziale. La durata della parte può
+    // essere una stima e due note con la stessa impronta devono produrre le stesse barre.
+    check(rate > 0 && (completed > 0 || phase > 0))
+    val duration = completed + phase.toDouble() / rate
+    val values = FloatArray(bars)
+    var maximum = 1f
+    for (bar in values.indices) {
+      val start = (duration * bar / bars).toInt()
+      val end = ceil(duration * (bar + 1) / bars).toInt()
+      // Se una finestra copre più barre (registrazioni brevi), tutte ne condividono il picco.
+      for (window in start until end) values[bar] = maxOf(values[bar], peaks[window])
+      maximum = maxOf(maximum, values[bar])
+    }
+    return values.map { (it / maximum).coerceIn(0.08f, 1f) }
+  }
+}

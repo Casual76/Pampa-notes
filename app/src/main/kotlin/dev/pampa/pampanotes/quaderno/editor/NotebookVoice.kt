@@ -35,7 +35,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -925,11 +924,13 @@ private fun AudioPartTrimEditor(
   var range by remember(part.id, part.trimStartMs, part.trimEndMs) {
     mutableStateOf(part.effectiveStartMs.toFloat()..part.effectiveEndMs.toFloat())
   }
-  val peaks by produceState<List<Float>>(initialValue = emptyList(), part.id, part.asset.sha256) {
+  val waveform by produceState<List<Float>?>(null, part.id, part.asset.sha256, note.info.locked) {
+    value = null
     value = loadWaveform?.invoke(part) ?: List(48) { idx ->
       0.28f + 0.55f * kotlin.math.abs(kotlin.math.sin((idx + 1) * 0.65)).toFloat()
     }
   }
+  val peaks = waveform.orEmpty()
   val startMs = range.start.toLong().coerceIn(0L, part.durationMs)
   val endMs = range.endInclusive.toLong().coerceIn(startMs, part.durationMs)
   val activeColor = MaterialTheme.colorScheme.primary
@@ -953,7 +954,12 @@ private fun AudioPartTrimEditor(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+      if (waveform == null) {
+        Box(Modifier.fillMaxWidth().heightIn(min = FluidMetrics.TouchTarget), contentAlignment = Alignment.Center) {
+          Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+      } else Canvas(Modifier.fillMaxWidth().height(FluidMetrics.TouchTarget)) {
         if (peaks.isEmpty()) return@Canvas
         val count = peaks.size
         val step = size.width / count

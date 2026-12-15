@@ -4213,7 +4213,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (relocked || (note.info.locked && note.info.id !in unlockedNoteIds) ||
       part.needsReview || part.asset.sha256 in note.missingMedia
     ) return emptyList()
-    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part)
+    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part, cacheAllowed = !note.info.locked)
     if (session !== active || relocked || backgroundGeneration != bgBefore ||
       (note.info.locked && note.info.id !in unlockedNoteIds)
     ) return emptyList()
