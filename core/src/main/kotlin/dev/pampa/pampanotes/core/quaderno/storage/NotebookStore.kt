@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.quaderno.aria.ContextBudget
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
 import dev.pampa.pampanotes.core.quaderno.aria.onlyObjects
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.transcription.*
 import java.io.File
 import java.io.FileOutputStream
@@ -24,6 +25,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
+import java.text.Normalizer
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
@@ -37,6 +39,23 @@ class UnsupportedDocument(
   val info: NoteInfo,
   val containerVersion: Int = NotebookArchive.VERSION,
 ) : IOException("Unsupported document kind '${info.kind}' (v$containerVersion)")
+
+/** Lotto E · Scheda proprietà e statistiche di una nota (D54 fail-closed se bloccata senza consenso). */
+data class NoteDetailsSummary(
+  val info: NoteInfo,
+  val fileBytes: Long,
+  val paginated: Boolean,
+  val pageCount: Int,
+  val wordCount: Int,
+  val strokeCount: Int,
+  val tapeCount: Int,
+  val imageCount: Int,
+  val recordingCount: Int,
+  val recordingDurationMs: Long,
+  val hasPdf: Boolean,
+  val missingMediaCount: Int,
+  val contentProtected: Boolean,
+)
 
 /** NUCLEO §5.1 · Lettura leggera di sola intestazione/indice di un file `.pn`, sicura anche per tipi o versioni futuri. */
 data class DocumentInspection(
@@ -1344,6 +1363,244 @@ class NotebookStore internal constructor(
     } catch (_: SecurityException) {
       return false
     }
+  }
+
+  /** Lotto E · Restituisce la dimensione attuale in byte del file `.pn` su disco (0 se assente). */
+  fun fileSize(id: String): Long = synchronized(monitor) {
+    resumeImport()
+    source(id).takeIf { it.isFile }?.length() ?: 0L
+  }
+
+  /**
+   * Lotto E (`ESPERIENZA.md` §1) · Ispeziona peso e contatori di una nota.
+   * Per D54, se `!allowed(info)` (sempre bloccante) oppure `info.locked == true && !includeProtectedContent`,
+   * NON legge il corpo del documento e restituisce i soli metadati sicuri azzerando contatori e tag.
+   */
+  fun inspectDetails(
+    id: String,
+    includeProtectedContent: Boolean = false,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): NoteDetailsSummary? {
+    if (!NotebookDocument.validId(id)) return null
+    val pinned = synchronized(monitor) {
+      resumeImport()
+      val file = source(id)
+      if (!file.isFile) return null
+      val bytes = file.length()
+      ZipFile(file) to bytes
+    }
+    val (zip, bytes) = pinned
+    return zip.use { archive ->
+      val entry = NotebookArchive.privateIndexEntry(archive)
+      if (!entry.supported) return@use null
+      if (!allowed(entry.info) || (entry.info.locked && !includeProtectedContent)) {
+        return@use NoteDetailsSummary(
+          info = entry.info.copy(tags = emptySet()),
+          fileBytes = bytes,
+          paginated = false,
+          pageCount = 0,
+          wordCount = 0,
+          strokeCount = 0,
+          tapeCount = 0,
+          imageCount = 0,
+          recordingCount = 0,
+          recordingDurationMs = 0L,
+          hasPdf = false,
+          missingMediaCount = 0,
+          contentProtected = true,
+        )
+      }
+      val note = NotebookArchive.read(archive, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+      var words = 0
+      var strokes = 0
+      var tapes = 0
+      var images = 0
+      var hasPdf = false
+      for (page in note.pages) {
+        words += countWords(page.text.value)
+        strokes += page.strokes.size
+        tapes += page.strokes.count { it.brush == Brush.TAPE }
+        images += page.images.size
+        if (page.pdf != null) hasPdf = true
+      }
+      val totalVoiceMs = note.recordings.sumOf { rec -> rec.parts.sumOf { it.durationMs } }
+      NoteDetailsSummary(
+        info = note.info,
+        fileBytes = bytes,
+        paginated = note.paginated,
+        pageCount = note.pages.size,
+        wordCount = words,
+        strokeCount = strokes,
+        tapeCount = tapes,
+        imageCount = images,
+        recordingCount = note.recordings.size,
+        recordingDurationMs = totalVoiceMs,
+        hasPdf = hasPdf,
+        missingMediaCount = note.missingMedia.size,
+        contentProtected = false,
+      )
+    }
+  }
+
+  /**
+   * Lotto E · Aggiunge e/o rimuove tag in lotto su più note non bloccate, consentite da [allowed] e fuori dal cestino (D54-safe).
+   * Restituisce il numero di note effettivamente aggiornate.
+   */
+  fun batchUpdateTags(
+    ids: Collection<String>,
+    add: Collection<String> = emptyList(),
+    remove: Collection<String> = emptyList(),
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): Int {
+    val cleanAdd = add.mapNotNull(::normalizeTagCandidate)
+    val cleanRemove = remove.map { Normalizer.normalize(it.trim(), Normalizer.Form.NFC) }
+      .filter { it.isNotEmpty() }
+    if (ids.isEmpty() || (cleanAdd.isEmpty() && cleanRemove.isEmpty())) return 0
+    val targetIds = ids.distinct().filter(NotebookDocument::validId)
+    val changed = ArrayList<NotebookDocument>()
+    for (id in targetIds) {
+      val updated = runCatching {
+        DocumentLocks.hold(directory, listOf(id)) {
+          synchronized(monitor) {
+            resumeImport()
+            val file = source(id)
+            if (!file.isFile) return@synchronized null
+            val note = ZipFile(file).use { zip ->
+              val entry = NotebookArchive.privateIndexEntry(zip)
+              if (!entry.supported || entry.info.locked || entry.info.trashedAt != null || !allowed(entry.info)) {
+                return@synchronized null
+              }
+              NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            }
+            if (note.info.locked || note.info.trashedAt != null || note.draft != null || !allowed(note.info)) {
+              return@synchronized null
+            }
+            val nextTags = note.info.tags.toMutableSet()
+            if (cleanRemove.isNotEmpty()) {
+              nextTags.removeAll { existing ->
+                val norm = Normalizer.normalize(existing.trim(), Normalizer.Form.NFC)
+                cleanRemove.any { rem -> norm.equals(rem, ignoreCase = true) }
+              }
+            }
+            for (candidate in cleanAdd) {
+              if (nextTags.size >= 256) break
+              val dup = nextTags.any { existing ->
+                Normalizer.normalize(existing.trim(), Normalizer.Form.NFC).equals(candidate, ignoreCase = true)
+              }
+              if (!dup) nextTags += candidate
+            }
+            if (nextTags == note.info.tags) return@synchronized null
+            saveLocked(note.copy(info = note.info.copy(tags = nextTags, updatedAt = System.currentTimeMillis())), emptyMap())
+          }
+        }
+      }.getOrNull()
+      if (updated != null) changed += updated
+    }
+    changed.forEach(::notifyChanged)
+    return changed.size
+  }
+
+  /**
+   * Lotto E · Rinomina un tag su tutte le note attive non bloccate e consentite da [allowed] (D54-safe),
+   * unificando duplicati case-insensitive.
+   */
+  fun renameTagGlobally(
+    from: String,
+    to: String,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): Int {
+    val targetFrom = Normalizer.normalize(from.trim(), Normalizer.Form.NFC)
+    val targetTo = normalizeTagCandidate(to) ?: return 0
+    if (targetFrom.isEmpty() || targetFrom == targetTo) return 0
+    val active = catalog().notes.filter { note ->
+      !note.locked && note.trashedAt == null && allowed(note) && note.tags.any {
+        Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(targetFrom, ignoreCase = true)
+      }
+    }
+    if (active.isEmpty()) return 0
+    val changed = ArrayList<NotebookDocument>()
+    for (info in active) {
+      val updated = runCatching {
+        DocumentLocks.hold(directory, listOf(info.id)) {
+          synchronized(monitor) {
+            resumeImport()
+            val file = source(info.id)
+            if (!file.isFile) return@synchronized null
+            val note = ZipFile(file).use { zip ->
+              val entry = NotebookArchive.privateIndexEntry(zip)
+              if (!entry.supported || entry.info.locked || entry.info.trashedAt != null || !allowed(entry.info)) {
+                return@synchronized null
+              }
+              NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            }
+            if (note.info.locked || note.info.trashedAt != null || note.draft != null || !allowed(note.info)) {
+              return@synchronized null
+            }
+            var matched = false
+            val nextTags = LinkedHashSet<String>()
+            for (existing in note.info.tags) {
+              val norm = Normalizer.normalize(existing.trim(), Normalizer.Form.NFC)
+              if (norm.equals(targetFrom, ignoreCase = true)) {
+                matched = true
+              } else {
+                nextTags += existing
+              }
+            }
+            if (!matched) return@synchronized null
+            val alreadyHasTarget = nextTags.any {
+              Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(targetTo, ignoreCase = true)
+            }
+            if (!alreadyHasTarget && nextTags.size < 256) nextTags += targetTo
+            if (nextTags == note.info.tags) return@synchronized null
+            saveLocked(note.copy(info = note.info.copy(tags = nextTags, updatedAt = System.currentTimeMillis())), emptyMap())
+          }
+        }
+      }.getOrNull()
+      if (updated != null) changed += updated
+    }
+    changed.forEach(::notifyChanged)
+    return changed.size
+  }
+
+  /** Lotto E · Rimuove un tag da tutte le note attive non bloccate e consentite da [allowed] (D54-safe). */
+  fun deleteTagGlobally(
+    tag: String,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): Int {
+    val norm = Normalizer.normalize(tag.trim(), Normalizer.Form.NFC)
+    if (norm.isEmpty()) return 0
+    val activeIds = catalog().notes.filter { note ->
+      !note.locked && note.trashedAt == null && allowed(note) && note.tags.any {
+        Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(norm, ignoreCase = true)
+      }
+    }.map { it.id }
+    return batchUpdateTags(activeIds, remove = listOf(norm), allowed = allowed)
+  }
+
+  private fun normalizeTagCandidate(raw: String): String? {
+    if (raw.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.length > 256 || !trimmed.isValidUtf16()) return null
+    val normalized = Normalizer.normalize(trimmed, Normalizer.Form.NFC)
+    return normalized.takeIf { it.isNotEmpty() && it.length <= 256 }
+  }
+
+  private fun countWords(text: String): Int {
+    var words = 0
+    var inWord = false
+    for (ch in text) {
+      if (ch == '\uFFFC') {
+        inWord = false
+      } else if (ch.isLetterOrDigit()) {
+        if (!inWord) {
+          words++
+          inWord = true
+        }
+      } else {
+        inWord = false
+      }
+    }
+    return words
   }
 
   private fun resumeImport() {

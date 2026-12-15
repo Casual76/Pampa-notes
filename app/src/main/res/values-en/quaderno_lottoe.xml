@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto E · Pillar 1: D12 Voice, Vertical space, Page actions, Images, Navigator, Tapes, Wheel, Split -->
+  <string name="qlottoe_playback_forward_10s">Forward 10 seconds</string>
+  <string name="qlottoe_playback_prev_bookmark">Previous bookmark</string>
+  <string name="qlottoe_playback_next_bookmark">Next bookmark</string>
+  <string name="qlottoe_selection_listen">Listen from here</string>
+
+  <string name="qlottoe_insert_space">Insert vertical space</string>
+  <string name="qlottoe_insert_space_title">Vertical space</string>
+  <string name="qlottoe_insert_space_subtitle">Shifts handwriting and unlocked images below the visible midpoint of the sheet.</string>
+  <string name="qlottoe_insert_space_add_small">Add small (+240)</string>
+  <string name="qlottoe_insert_space_add_medium">Add medium (+480)</string>
+  <string name="qlottoe_insert_space_add_large">Add large (+960)</string>
+  <string name="qlottoe_insert_space_remove">Remove space (−240)</string>
+  <string name="qlottoe_insert_space_done">Sheet spacing updated</string>
+  <string name="qlottoe_insert_space_unavailable">Unavailable on PDF pages or when nothing lies below</string>
+
+  <string name="qlottoe_page_insert_before">Insert page before</string>
+  <string name="qlottoe_page_duplicate_current">Duplicate current page</string>
+  <string name="qlottoe_page_rotate">Rotate page 90°</string>
+  <string name="qlottoe_page_rotate_done">Page orientation rotated</string>
+  <string name="qlottoe_page_rotate_pdf_blocked">Pages with a PDF background keep their original dimensions</string>
+  <string name="qlottoe_page_apply_paper_all">Apply paper to all pages</string>
+  <string name="qlottoe_page_apply_paper_all_done">Paper, tint, and template applied to all pages</string>
+  <string name="qlottoe_page_bookmark_add">Bookmark page</string>
+  <string name="qlottoe_page_bookmark_remove">Remove page bookmark</string>
+  <string name="qlottoe_page_bookmarked_notice">Page bookmarked</string>
+  <string name="qlottoe_page_bookmark_removed_notice">Page bookmark removed</string>
+  <string name="qlottoe_page_bookmark_badge">Page bookmark</string>
+
+  <string name="qlottoe_image_rotate_left">Rotate left</string>
+  <string name="qlottoe_image_rotate_right">Rotate right</string>
+  <string name="qlottoe_image_lock">Lock position</string>
+  <string name="qlottoe_image_unlock">Unlock position</string>
+  <string name="qlottoe_image_duplicate">Duplicate</string>
+  <string name="qlottoe_image_locked_hint">Image locked on sheet</string>
+
+  <string name="qlottoe_nav_title">Navigator</string>
+  <string name="qlottoe_nav_section_headings">Headings</string>
+  <string name="qlottoe_nav_section_page_bookmarks">Bookmarked pages</string>
+  <string name="qlottoe_nav_section_tapes">Study tapes</string>
+  <string name="qlottoe_nav_section_voice_bookmarks">Voice bookmarks</string>
+  <string name="qlottoe_nav_empty">No headings, bookmarks, or tapes in this note</string>
+  <string name="qlottoe_nav_page_label">Page %1$d</string>
+  <plurals name="qlottoe_nav_tape_count">
+    <item quantity="one">%1$d tape</item>
+    <item quantity="other">%1$d tapes</item>
+  </plurals>
+
+  <string name="qlottoe_tape_reading_counter">%1$d/%2$d revealed</string>
+  <string name="qlottoe_tape_reading_next">Next</string>
+  <string name="qlottoe_tape_reading_cover_all">Cover all</string>
+  <string name="qlottoe_tape_reading_reveal_all">Reveal all</string>
+
+  <string name="qlottoe_wheel_quick_title">Wheel quick action</string>
+  <string name="qlottoe_wheel_quick_detail">Configurable shortcut directly inside the S Pen wheel</string>
+  <string name="qlottoe_wheel_action_ruler">Ruler</string>
+  <string name="qlottoe_wheel_action_eyedropper">Eyedropper</string>
+  <string name="qlottoe_wheel_action_lasso">Lasso</string>
+  <string name="qlottoe_wheel_action_tape">Study tape</string>
+  <string name="qlottoe_wheel_action_eraser">Eraser</string>
+  <string name="qlottoe_wheel_action_keyboard">Keyboard</string>
+  <string name="qlottoe_wheel_action_insert_space">Vertical space</string>
+  <string name="qlottoe_wheel_action_new_page">New page</string>
+
+  <string name="qlottoe_split_resize_cd">Drag to resize split panes</string>
+  <string name="qlottoe_split_wider_main">Widen main note</string>
+  <string name="qlottoe_split_wider_ref">Widen reference note</string>
+  <string name="qlottoe_split_reset">Reset default split</string>
+  <string name="qlottoe_ref_change_note">Change reference note</string>
+  <string name="qlottoe_saved_now">Note saved</string>
+
+  <!-- Lotto E · Pillar 2: Search filters, Batch tags, Global tag management, Note details, Folders -->
+  <string name="qlottoe_filter_voice">With voice</string>
+  <string name="qlottoe_filter_pdf">PDF only</string>
+  <string name="qlottoe_filter_pinned">Favorites</string>
+  <string name="qlottoe_filter_written">Notes only</string>
+  <string name="qlottoe_filter_transcripts">Transcripts only</string>
+  <string name="qlottoe_filter_week">Last 7 days</string>
+  <string name="qlottoe_filter_month">Last 30 days</string>
+  <string name="qlottoe_filter_clear">Clear filters</string>
+
+  <string name="qlottoe_batch_tags_action">Batch tags</string>
+  <string name="qlottoe_batch_tags_title">Tags on selected notes</string>
+  <string name="qlottoe_batch_tags_subtitle">Locked notes are skipped until unlocked.</string>
+  <string name="qlottoe_batch_tags_add_button">Add tag</string>
+  <string name="qlottoe_batch_tags_remove_button">Remove tag</string>
+  <plurals name="qlottoe_batch_tags_updated">
+    <item quantity="one">Updated tags on %1$d note</item>
+    <item quantity="other">Updated tags on %1$d notes</item>
+  </plurals>
+  <string name="qlottoe_tags_suggestions">Existing tags</string>
+  <string name="qlottoe_tag_rename_title">Rename tag</string>
+  <string name="qlottoe_tag_rename_hint">New tag name</string>
+  <string name="qlottoe_tag_rename_confirm">Rename</string>
+  <string name="qlottoe_tag_delete_title">Delete tag from all notes</string>
+  <string name="qlottoe_tag_delete_message">Remove “%1$s” from all unlocked notes?</string>
+  <string name="qlottoe_tag_delete_confirm">Delete</string>
+  <plurals name="qlottoe_tag_global_updated">
+    <item quantity="one">Updated %1$d note</item>
+    <item quantity="other">Updated %1$d notes</item>
+  </plurals>
+
+  <string name="qlottoe_details_action">Details</string>
+  <string name="qlottoe_details_title">Note details</string>
+  <string name="qlottoe_details_folder">Folder</string>
+  <string name="qlottoe_details_size">Disk size</string>
+  <string name="qlottoe_details_pages">Pages</string>
+  <string name="qlottoe_details_continuous">Continuous sheet</string>
+  <string name="qlottoe_details_words">Words</string>
+  <string name="qlottoe_details_strokes">Pen strokes</string>
+  <string name="qlottoe_details_tapes">Study tapes</string>
+  <string name="qlottoe_details_images">Images</string>
+  <string name="qlottoe_details_recordings">Voice recordings</string>
+  <string name="qlottoe_details_pdf">PDF background</string>
+  <string name="qlottoe_details_missing_media">Pending media</string>
+  <string name="qlottoe_details_created">Created</string>
+  <string name="qlottoe_details_updated">Modified</string>
+  <string name="qlottoe_details_tags">Tags</string>
+  <string name="qlottoe_details_protected_note">Protected note: content counts and tags stay hidden until unlocked.</string>
+  <string name="qlottoe_details_yes">Yes</string>
+  <string name="qlottoe_details_no">No</string>
+
+  <string name="qlottoe_folder_paper_tint">Paper tint</string>
+  <string name="qlottoe_folder_paper_template">Paper template</string>
+  <string name="qlottoe_sort_direction_title">Reverse order</string>
+  <string name="qlottoe_sort_direction_subtitle">Show oldest first (or Z → A)</string>
+  <string name="qlottoe_sort_pinned_first_title">Favorites on top</string>
+  <string name="qlottoe_sort_pinned_first_subtitle">Always keep pinned notes at the top of folders</string>
+  <string name="qlottoe_folder_actions_title">Folder actions</string>
+  <string name="qlottoe_folder_paper_action">Paper for new notes</string>
+</resources>

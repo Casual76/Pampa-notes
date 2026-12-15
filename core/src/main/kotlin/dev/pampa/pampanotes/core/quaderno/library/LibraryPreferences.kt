@@ -9,6 +9,8 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo.Companion.ROOT
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
+import dev.pampa.pampanotes.core.quaderno.model.PaperTint
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.Normalizer
@@ -51,6 +53,14 @@ data class LibraryPreferences(
   val spacings: Map<String, Int> = emptyMap(),
   /** N3/N4b · Ordinamento ricordato per cartella. Quello di serie (CREATED, D55) non si scrive. */
   val sorts: Map<String, NoteSort> = emptyMap(),
+  /** Lotto E · Tinta carta ricordata per cartella (`WHITE` di serie non si scrive). */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val tints: Map<String, PaperTint> = emptyMap(),
+  /** Lotto E · Modello carta ricordato per cartella (`STANDARD` di serie non si scrive). */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val templates: Map<String, PaperTemplate> = emptyMap(),
+  /** Lotto E · Cartelle con direzione ordinamento invertita (es. lezioni dalla 1ª all'ultima). */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val sortReversed: Set<String> = emptySet(),
+  /** Lotto E · Fissa le note Preferite in cima alle cartelle. */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val pinnedFirst: Boolean = false,
 ) {
   val currentId: String get() = lastPath.lastOrNull() ?: ROOT
 
@@ -75,6 +85,29 @@ data class LibraryPreferences(
     require(NotebookDocument.validId(id))
     return copy(sorts = if (sort == NoteSort.CREATED) sorts - id else sorts + (id to sort))
   }
+
+  fun tint(id: String, fallback: PaperTint = PaperTint.WHITE): PaperTint = tints[id] ?: fallback
+
+  fun withTint(id: String, tint: PaperTint, fallback: PaperTint = PaperTint.WHITE): LibraryPreferences {
+    require(NotebookDocument.validId(id))
+    return copy(tints = if (tint == fallback) tints - id else tints + (id to tint))
+  }
+
+  fun template(id: String, fallback: PaperTemplate = PaperTemplate.STANDARD): PaperTemplate = templates[id] ?: fallback
+
+  fun withTemplate(id: String, template: PaperTemplate, fallback: PaperTemplate = PaperTemplate.STANDARD): LibraryPreferences {
+    require(NotebookDocument.validId(id))
+    return copy(templates = if (template == fallback) templates - id else templates + (id to template))
+  }
+
+  fun isSortReversed(id: String): Boolean = id in sortReversed
+
+  fun withSortReversed(id: String, reversed: Boolean): LibraryPreferences {
+    require(NotebookDocument.validId(id))
+    return copy(sortReversed = if (reversed) sortReversed + id else sortReversed - id)
+  }
+
+  fun withPinnedFirst(enabled: Boolean): LibraryPreferences = copy(pinnedFirst = enabled)
 
   fun pathTo(id: String): List<String> {
     val path = linkedSetOf<String>()
@@ -132,7 +165,16 @@ data class LibraryPreferences(
       checked.addAll(seen)
     }
     val destination = lastPath.lastOrNull { it in tree } ?: ROOT
-    return copy(folders = tree).visit(destination)
+    val validKey: (String) -> Boolean = { it == ROOT || it in tree }
+    return copy(
+      folders = tree,
+      papers = papers.filterKeys(validKey),
+      spacings = spacings.filterKeys(validKey),
+      sorts = sorts.filterKeys(validKey),
+      tints = tints.filterKeys(validKey),
+      templates = templates.filterKeys(validKey),
+      sortReversed = sortReversed.filterTo(linkedSetOf(), validKey),
+    ).visit(destination)
   }
 
   /** La cartella e tutte quelle che contiene, a qualunque profondità. */
@@ -208,7 +250,10 @@ data class LibraryPreferences(
     val kept = folders.filterKeys { !inTrash(it) }
     return copy(folders = kept, papers = papers.filterKeys { it == ROOT || it in kept },
       spacings = spacings.filterKeys { it == ROOT || it in kept },
-      sorts = sorts.filterKeys { it == ROOT || it in kept })
+      sorts = sorts.filterKeys { it == ROOT || it in kept },
+      tints = tints.filterKeys { it == ROOT || it in kept },
+      templates = templates.filterKeys { it == ROOT || it in kept },
+      sortReversed = sortReversed.filterTo(linkedSetOf()) { it == ROOT || it in kept })
   }
 
   /** D52 · Toglie per sempre le cartelle del cestino scelte da [expired] (cartella e momento della sua eliminazione),
@@ -223,7 +268,8 @@ data class LibraryPreferences(
     }
     if (removed.isEmpty()) return this
     return copy(folders = folders - removed, papers = papers - removed, spacings = spacings - removed,
-      sorts = sorts - removed, lastPath = lastPath.filterNot { it in removed })
+      sorts = sorts - removed, tints = tints - removed, templates = templates - removed,
+      sortReversed = sortReversed - removed, lastPath = lastPath.filterNot { it in removed })
   }
 
   fun visibleNotes(notes: List<NoteInfo>, query: String): List<NoteInfo> {

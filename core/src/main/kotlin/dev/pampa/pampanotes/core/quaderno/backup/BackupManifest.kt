@@ -34,7 +34,9 @@ data class BackupLayout(val preferences: LibraryPreferences, val protectedRoots:
 
   fun snapshot() = BackupLayout(preferences.copy(folders = preferences.folders.toMap(),
     lastPath = preferences.lastPath.toList(), papers = preferences.papers.toMap(),
-    spacings = preferences.spacings.toMap()), protectedRoots.toSet())
+    spacings = preferences.spacings.toMap(), sorts = preferences.sorts.toMap(),
+    tints = preferences.tints.toMap(), templates = preferences.templates.toMap(),
+    sortReversed = preferences.sortReversed.toSet()), protectedRoots.toSet())
 
   fun validate() {
     val folders = preferences.folders
@@ -47,6 +49,10 @@ data class BackupLayout(val preferences: LibraryPreferences, val protectedRoots:
     require(preferences.lastPath == preferences.pathTo(preferences.currentId))
     require(preferences.papers.keys.all { it == root || it in folders })
     require(preferences.spacings.keys.all { it == root || it in folders })
+    require(preferences.sorts.keys.all { it == root || it in folders })
+    require(preferences.tints.keys.all { it == root || it in folders })
+    require(preferences.templates.keys.all { it == root || it in folders })
+    require(preferences.sortReversed.all { it == root || it in folders })
   }
 
   fun isProtected(id: String): Boolean {
@@ -58,8 +64,13 @@ data class BackupLayout(val preferences: LibraryPreferences, val protectedRoots:
     val folders = preferences.folders.filterKeys { isProtected(it) == restricted }
     val papers = preferences.papers.filterKeys { it in folders || it == root && !restricted }
     val spacings = preferences.spacings.filterKeys { it in folders || it == root && !restricted }
+    val sorts = preferences.sorts.filterKeys { it in folders || it == root && !restricted }
+    val tints = preferences.tints.filterKeys { it in folders || it == root && !restricted }
+    val templates = preferences.templates.filterKeys { it in folders || it == root && !restricted }
+    val sortReversed = preferences.sortReversed.filterTo(linkedSetOf()) { it in folders || it == root && !restricted }
     val path = preferences.lastPath.takeIf { it.last() in folders } ?: listOf(root)
-    return LibraryPreferences(folders, path, papers, spacings)
+    return LibraryPreferences(folders, path, papers, spacings, sorts, tints, templates, sortReversed,
+      pinnedFirst = if (restricted) false else preferences.pinnedFirst)
   }
 }
 

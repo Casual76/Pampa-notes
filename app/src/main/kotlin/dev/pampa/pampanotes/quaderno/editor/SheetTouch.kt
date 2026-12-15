@@ -103,6 +103,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var rulerSheetOrigin: SheetPoint? = null
   private var rulerSheetDirX = 0.0
   private var rulerSheetDirY = 0.0
+  private var rulerDragTravelled = 0.0
+  private var lastRulerBadgeTapMs = 0L
   private var eyedropping = false
   private var eyedropperPoint: ScreenPoint? = null
   private var eyedropperColor: Int = Color.BLACK
@@ -118,6 +120,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       (pointer != -1 && !suppressed && !palm && (!wet || !sheet.wet.drawing || sheet.writing.animating))
   internal fun activeRulerEdgeSide(): Int = rulerEdgeLock?.side ?: 0
   internal fun isManipulatingRuler(): Boolean = rulerMode != RulerMode.NONE
+  /** Lotto E · Lunghezza in unità foglio del segmento in corso lungo il bordo del righello. */
+  internal fun activeRulerSegmentUnits(): Int? {
+    if (rulerEdgeLock == null) return null
+    val origin = rulerSheetOrigin ?: return null
+    val cur = latest ?: return null
+    val dist = hypot(cur.x - origin.x, cur.y - origin.y).roundToInt()
+    return dist.takeIf { it >= 5 }
+  }
   internal fun cancelRuler(notify: Boolean = true) {
     val wasActive = rulerMode != RulerMode.NONE
     rulerMode = RulerMode.NONE
@@ -439,6 +449,29 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             }
           }
           if (event.actionMasked == MotionEvent.ACTION_UP || event.getPointerId(index) == pointer) {
+            // Lotto E · Doppio tocco sul badge centrale del righello: cicla rapidamente 0° -> 45° -> 90° -> 0°.
+            sheet.listening.cancelTap()
+            val activeRuler = sheet.effectiveRuler
+            if (rulerMode == RulerMode.DRAG && activeRuler != null && rulerDragTravelled <= slop) {
+              val pt = event.screen(index)
+              val d = sheet.resources.displayMetrics.density
+              if (hypot(pt.x - activeRuler.cx, pt.y - activeRuler.cy) <= 32.0 * d) {
+                val now = event.eventTime
+                if (now - lastRulerBadgeTapMs in 1L..350L) {
+                  val cur = activeRuler.displayDegrees
+                  val nextDeg = when {
+                    cur < 23 || cur >= 135 -> 45
+                    cur < 68 -> 90
+                    else -> 0
+                  }
+                  sheet.ruler = activeRuler.rotatedTo(nextDeg.toDouble())
+                  sheet.onRulerSnap(nextDeg)
+                  lastRulerBadgeTapMs = 0L
+                } else {
+                  lastRulerBadgeTapMs = now
+                }
+              }
+            }
             if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
             cancelRuler()
             pointer = -1
@@ -552,6 +585,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         clearMultiTap()
         sheet.wet.handoff()
         sheet.editor.finishEditing()
+        sheet.listening.cancelTap()
         rulerMode = RulerMode.ROTATE_HANDLE
         rulerRawAngle = activeRuler.normalizedDegrees
         rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(activeRuler.cx, activeRuler.cy), pt)
@@ -572,7 +606,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         clearMultiTap()
         sheet.wet.handoff()
         sheet.editor.finishEditing()
+        sheet.listening.cancelTap()
         rulerMode = RulerMode.DRAG
+        rulerDragTravelled = 0.0
         panning = false
         sheet.updateInteracting()
         sheet.invalidate()
@@ -989,6 +1025,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val tappedPage = tapBoxPage
     if (tapped != null) {
       lastTapTime = 0L
+      sheet.listening.cancelTap()
       sheet.writing.cancel()
       stopGesture()
       if (tappedPage >= 0 && tappedPage != sheet.activeIndex) {
@@ -1001,6 +1038,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val tappedUrl = tapLink?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     if (tappedUrl != null) {
       lastTapTime = 0L
+      sheet.listening.cancelTap()
       sheet.writing.cancel()
       stopGesture()
       sheet.onOpenLink(tappedUrl)
@@ -1010,6 +1048,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val tappedTbl = tapTable?.takeIf { !palm && !suppressed && travelled <= slop && event.eventTime - downTime <= TAP_MS }
     if (tappedTbl != null) {
       lastTapTime = 0L
+      sheet.listening.cancelTap()
       sheet.writing.cancel()
       stopGesture()
       sheet.onEditTable(tappedTbl.first, tappedTbl.second)
@@ -1020,6 +1059,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (waiting != null) {
       lastTapTime = 0L
       pendingGrip = null
+      sheet.listening.cancelTap()
       if (!palm && !suppressed && travelled > gripSlop()) {
         manipulating = true
         sheet.wet.handoff()
@@ -1420,7 +1460,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     when (rulerMode) {
       RulerMode.DRAG -> {
         if (prev != null) {
-          sheet.ruler = active.moveBy(pt.x - prev.x, pt.y - prev.y, sheet.width.toDouble(), sheet.height.toDouble())
+          val dx = pt.x - prev.x
+          val dy = pt.y - prev.y
+          rulerDragTravelled += hypot(dx, dy)
+          sheet.ruler = active.moveBy(dx, dy, sheet.width.toDouble(), sheet.height.toDouble())
           sheet.invalidate()
         }
       }

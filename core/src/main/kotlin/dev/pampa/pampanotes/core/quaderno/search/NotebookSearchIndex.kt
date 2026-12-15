@@ -391,9 +391,11 @@ class NotebookSearchIndex(
     limit: Int = 200,
     incomplete: Boolean = false,
     checkCancelled: () -> Unit = {},
+    fields: Set<SearchFieldKind>? = null,
   ): SearchResponse {
     val normQuery = SearchText.normalizeQuery(query)
     if (normQuery.isEmpty()) return SearchResponse(incomplete = incomplete)
+    if (fields != null && fields.isEmpty()) return SearchResponse(incomplete = incomplete)
     val words = SearchText.queryWords(normQuery)
     val rawCandidates = synchronized(lock) {
       if (closed) return SearchResponse(incomplete = incomplete)
@@ -414,6 +416,7 @@ class NotebookSearchIndex(
       for (cs in entry.compiled) {
         val seg = cs.segment
         if (writtenOnly && seg.kind.isVoice) continue
+        if (fields != null && seg.kind !in fields) continue
         val range = SearchText.findRange(cs.normalized, normQuery) ?: continue
         val hit = buildHit(entry.doc, seg, range, exactPhrase = true)
         if (seg.kind.isVoice) {
@@ -426,10 +429,10 @@ class NotebookSearchIndex(
       // 2. Se la query ha più parole e non c'è corrispondenza esatta di frase, verifica AND tra le parole nella nota.
       if (words.size > 1 && (bestWritten == null || (!writtenOnly && bestVoice == null))) {
         if (bestWritten == null) {
-          bestWritten = matchAllWords(entry.doc, entry.compiled, words, voice = false)
+          bestWritten = matchAllWords(entry.doc, entry.compiled, words, voice = false, fields = fields)
         }
         if (!writtenOnly && bestVoice == null) {
-          bestVoice = matchAllWords(entry.doc, entry.compiled, words, voice = true)
+          bestVoice = matchAllWords(entry.doc, entry.compiled, words, voice = true, fields = fields)
         }
       }
 
@@ -561,8 +564,9 @@ class NotebookSearchIndex(
     compiled: List<CompiledSegment>,
     words: List<String>,
     voice: Boolean,
+    fields: Set<SearchFieldKind>? = null,
   ): SearchHit? {
-    val relevant = compiled.filter { it.segment.kind.isVoice == voice }
+    val relevant = compiled.filter { it.segment.kind.isVoice == voice && (fields == null || it.segment.kind in fields) }
     if (relevant.isEmpty()) return null
     val foundWords = HashSet<String>(words.size)
     var bestSeg: CompiledSegment? = null

@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +90,40 @@ internal fun PageList(
       if (!readingOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         if (!selecting) {
           FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), { formats = true })
+          FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottoe_page_insert_before), {
+            if (session.insertPageBefore(state.index)) {
+              onJump(state.index)
+              close()
+            }
+          })
+          FluidBarAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoe_page_duplicate_current), {
+            busy = true
+            scope.launch {
+              val done = try {
+                session.duplicatePageAsync(state.page)
+              } finally {
+                busy = false
+              }
+              if (done) close() else onNotice(R.string.qn_page_duplicate_refused)
+            }
+          }, enabled = !busy)
+          FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
+            if (session.rotatePage(state.index)) {
+              onNotice(R.string.qlottoe_page_rotate_done)
+            } else if (state.page.pdf != null) {
+              onNotice(R.string.qlottoe_page_rotate_pdf_blocked)
+            }
+          }, enabled = state.page.pdf == null && state.page.width != state.page.height)
+          FluidBarAction(
+            if (state.page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
+            stringResource(if (state.page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
+            {
+              val willBookmark = !state.page.isBookmarked
+              if (session.setPageBookmark(state.index, willBookmark)) {
+                onNotice(if (willBookmark) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
+              }
+            },
+          )
           FluidBarAction(FluidIcons.CheckCircle, stringResource(R.string.qpage_select), {
             selecting = true
             chosen = listOf(state.page.id)

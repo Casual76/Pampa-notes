@@ -206,6 +206,38 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
   var referenceDoc by mutableStateOf<NotebookDocument?>(null)
     private set
+  private val referencePageMemory = HashMap<String, Int>()
+  fun referencePage(noteId: String): Int = referencePageMemory[noteId] ?: 0
+  fun rememberReferencePage(noteId: String, pageIndex: Int) {
+    referencePageMemory[noteId] = pageIndex.coerceAtLeast(0)
+  }
+  /** Lotto E (`ESPERIENZA.md:26`) · Scheda proprietà e statistiche della nota selezionata o aperta. */
+  var noteDetails by mutableStateOf<Pair<dev.pampa.pampanotes.core.quaderno.storage.NoteDetailsSummary, String>?>(null)
+    private set
+  /** BLOCKER-2 / D54 · Difesa in profondità: mai esporre contatori/tag in chiaro di una nota bloccata non sbloccata. */
+  val visibleNoteDetails: Pair<dev.pampa.pampanotes.core.quaderno.storage.NoteDetailsSummary, String>?
+    get() = noteDetails?.takeIf { (summary, _) ->
+      !summary.info.locked || summary.contentProtected ||
+        summary.info.id in unlockedNoteIds ||
+        (session?.noteId == summary.info.id && !relocked)
+    }
+  fun dismissNoteDetails() {
+    noteDetails = null
+  }
+  /** Lotto E · Elenco dei tag attivi su note non bloccate e classificate (fuori cestino) per `NotebookTags`. */
+  fun allUnlockedTags(folders: LibraryPreferences? = null): List<String> {
+    val seen = LinkedHashMap<String, String>()
+    for (info in catalog.notes) {
+      if (info.locked || info.trashedAt != null) continue
+      if (folders != null && (!folders.classified(info.folderId) || folders.inTrash(info.folderId))) continue
+      for (tag in info.tags) {
+        val label = java.text.Normalizer.normalize(tag.trim(), java.text.Normalizer.Form.NFC)
+        val key = label.lowercase(java.util.Locale.ROOT)
+        if (key.isNotEmpty() && key !in seen) seen[key] = label
+      }
+    }
+    return seen.values.sortedBy { it.lowercase(java.util.Locale.ROOT) }
+  }
   /** BLOCKER-1 / D54 · Difesa in profondità sul confine di resa: mai esporre una nota affiancata bloccata non sbloccata. */
   val visibleReferenceDoc: NotebookDocument?
     get() = referenceDoc?.takeIf { !it.info.locked || it.info.id in unlockedNoteIds }
@@ -287,6 +319,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val secureScreen: Boolean
     get() = activeLocked || closingLocked ||
       referenceDoc?.info?.locked == true ||
+      (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) ||
       unsupportedOpen?.info?.locked == true || closingUnsupported?.info?.locked == true
   /** H11 · Traccia se gli appunti interni provengono da una nota bloccata per ripulirli in background. */
   private var lockedClipboardNoteId: String? = null
@@ -522,7 +555,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (folders.inTrash(createFolder)) throw UnclassifiedFolder()
         val paper = folders.paper(createFolder, device.defaultPaper)
         val spacing = folders.spacing(createFolder, device.defaultSpacing)
-        val first = NotePage(paper = paper).withPaperSpacing(spacing)
+        val first = NotePage(paper = paper)
+          .withPaperSpacing(spacing)
+          .withPaperTint(folders.tint(createFolder))
+          .withPaperTemplate(folders.template(createFolder))
         val fresh = NotebookDocument(info = NoteInfo(folderId = createFolder), pages = listOf(first), paginated = false)
         val created = withContext(Dispatchers.IO) { store.save(fresh) }
         activate(created)
@@ -1085,7 +1121,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Un formato orizzontale misura le righe dal lato corto, come la sua verticale.
       val spacing = folders.spacing(folder, device.defaultSpacing)
       val first = (if (size == null) NotePage(paper = paper) else NotePage(width = size.width, height = size.height,
-        paper = paper).withShortSideRuling()).withPaperSpacing(spacing)
+        paper = paper).withShortSideRuling())
+        .withPaperSpacing(spacing)
+        .withPaperTint(folders.tint(folder))
+        .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
     }
@@ -1112,6 +1151,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
    * sono sempre escluse.
    */
   suspend fun searchDetailed(query: String, folderScope: Set<String>? = null): SearchResponse =
+    searchDetailedFiltered(query, folderScope, null)
+
+  /** Lotto E · Ricerca locale sull'indice incrementale con filtro facoltativo sui tipi di campo (`SearchFieldKind`). */
+  suspend fun searchDetailedFiltered(
+    query: String,
+    folderScope: Set<String>? = null,
+    fields: Set<dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind>? = null,
+  ): SearchResponse =
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
       if (query.isBlank()) return@withContext SearchResponse()
@@ -1142,8 +1189,93 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         folderScope = folderScope,
         incomplete = unreadable > 0,
         checkCancelled = { task.ensureActive() },
+        fields = fields,
       )
     }
+
+  /** Lotto E (`ESPERIENZA.md:26`) · Carica la scheda «Dettagli nota» con difesa D54 fail-closed contro race di background/relock. */
+  fun openNoteDetails(id: String) = operation(R.string.qn_open_failed) {
+    val bgBefore = backgroundGeneration
+    val active = session
+    if (active != null && active.noteId == id) active.flush()
+    val includeProtected = backgroundGeneration == bgBefore &&
+      (id in unlockedNoteIds || (active != null && active.noteId == id && !relocked))
+    val folders = context.notebookFolders()
+    val allowed: (NoteInfo) -> Boolean = { info ->
+      info.trashedAt == null && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+    }
+    val summary = withContext(Dispatchers.IO) {
+      store.inspectDetails(id, includeProtectedContent = includeProtected, allowed = allowed)
+    } ?: return@operation
+    val stillUnlocked = backgroundGeneration == bgBefore &&
+      (id in unlockedNoteIds || (session?.noteId == id && !relocked))
+    val safeSummary = if (summary.info.locked && !summary.contentProtected && !stillUnlocked) {
+      summary.copy(
+        info = summary.info.copy(tags = emptySet()),
+        paginated = false,
+        pageCount = 0,
+        wordCount = 0,
+        strokeCount = 0,
+        tapeCount = 0,
+        imageCount = 0,
+        recordingCount = 0,
+        recordingDurationMs = 0L,
+        hasPdf = false,
+        missingMediaCount = 0,
+        contentProtected = true,
+      )
+    } else summary
+    val folderName = folders.folders[safeSummary.info.folderId]?.name?.takeIf { it.isNotBlank() }
+      ?: context.getString(R.string.qlibrary_root)
+    noteDetails = safeSummary to folderName
+  }
+
+  /** Lotto E · Aggiorna i tag in lotto su più note non bloccate e classificate (D54-safe) e aggiorna il catalogo. */
+  fun batchUpdateTags(ids: List<String>, add: List<String>, remove: List<String>) = operation(R.string.qn_write_failed) {
+    val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
+    val allowed: (NoteInfo) -> Boolean = { info ->
+      info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
+        info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+    }
+    val count = withContext(Dispatchers.IO) { store.batchUpdateTags(ids, add, remove, allowed = allowed) }
+    if (count > 0) {
+      refresh()
+      message = context.resources.getQuantityString(R.plurals.qlottoe_batch_tags_updated, count, count)
+    }
+  }
+
+  /** Lotto E · Rinomina un tag globalmente su tutte le note non bloccate e classificate (D54-safe). */
+  fun renameTagGlobally(from: String, to: String, onCompleted: (Int) -> Unit = {}) = operation(R.string.qn_write_failed) {
+    val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
+    val allowed: (NoteInfo) -> Boolean = { info ->
+      info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
+        info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+    }
+    val count = withContext(Dispatchers.IO) { store.renameTagGlobally(from, to, allowed = allowed) }
+    if (count > 0) {
+      refresh()
+      message = context.resources.getQuantityString(R.plurals.qlottoe_tag_global_updated, count, count)
+    }
+    onCompleted(count)
+  }
+
+  /** Lotto E · Elimina un tag globalmente da tutte le note non bloccate e classificate (D54-safe). */
+  fun deleteTagGlobally(tag: String, onCompleted: (Int) -> Unit = {}) = operation(R.string.qn_write_failed) {
+    val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
+    val allowed: (NoteInfo) -> Boolean = { info ->
+      info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
+        info.trashedAt == null && !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+    }
+    val count = withContext(Dispatchers.IO) { store.deleteTagGlobally(tag, allowed = allowed) }
+    if (count > 0) {
+      refresh()
+      message = context.resources.getQuantityString(R.plurals.qlottoe_tag_global_updated, count, count)
+    }
+    onCompleted(count)
+  }
 
   private fun schedulePdfIndexing(pending: List<PendingPdfPage>) {
     viewModelScope.launch(Dispatchers.Main.immediate) {
@@ -1840,6 +1972,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun clearSensitiveOverlaysAndCaches() {
     conflictPromptOpen = false
     activeBackupTreeUri = null
+    referencePageMemory.clear()
+    if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
+      noteDetails = null
+    }
     if (activeLocked) {
       // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
@@ -1876,8 +2012,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun enforceRelock() {
     unlockedNoteIds = emptySet()
+    referencePageMemory.clear()
     if (referenceDoc?.info?.locked == true) {
       referenceDoc = null
+    }
+    if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
+      noteDetails = null
     }
     if (unsupportedOpen?.info?.locked == true) {
       unsupportedRelocked = true
@@ -2028,7 +2168,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       folders.requireFolder(folder)
       val paper = folders.paper(folder, device.defaultPaper)
       val spacing = folders.spacing(folder, device.defaultSpacing)
-      val first = NotePage(paper = paper).withPaperSpacing(spacing)
+      val first = NotePage(paper = paper)
+        .withPaperSpacing(spacing)
+        .withPaperTint(folders.tint(folder))
+        .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
       activate(withContext(Dispatchers.IO) { store.save(note) })
       refresh()
@@ -2235,7 +2378,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       folders.requireFolder(folder)
       val paper = folders.paper(folder, device.defaultPaper)
       val spacing = folders.spacing(folder, device.defaultSpacing)
-      val template = NotePage(paper = paper).withPaperSpacing(spacing)
+      val template = NotePage(paper = paper)
+        .withPaperSpacing(spacing)
+        .withPaperTint(folders.tint(folder))
+        .withPaperTemplate(folders.template(folder))
       // H2 · Convalida e dispone tutte le foto PRIMA di creare la nota, così non resta mai una nota vuota orfana.
       val placed = withContext(Dispatchers.IO) { stagePlacements(template, share.files) }
       if (placed.isEmpty()) {
@@ -2679,7 +2825,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               message = context.getString(R.string.qlottob_backup_auth_required)
               return@operation
             }
-            if (restored.folders.folders.isNotEmpty() || restored.folders.papers.isNotEmpty() || restored.folders.spacings.isNotEmpty()) {
+            if (restored.folders.folders.isNotEmpty() || restored.folders.papers.isNotEmpty() ||
+              restored.folders.spacings.isNotEmpty() || restored.folders.tints.isNotEmpty() ||
+              restored.folders.templates.isNotEmpty() || restored.folders.sorts.isNotEmpty() ||
+              restored.folders.sortReversed.isNotEmpty() || restored.folders.pinnedFirst
+            ) {
               updateFolders { existing ->
                 LocalBackupManager.mergeLibraryPreferencesSafely(existing, restored.folders)
               }
@@ -2778,20 +2928,40 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  /** N6b · Tinta di sfondo carta della pagina aperta (solo pagine non-PDF). */
+  /** N6b + Lotto E · Tinta di sfondo carta della pagina aperta (ricordata anche per cartella). */
   fun paperTint(tint: PaperTint) {
     val active = session ?: return
     val current = active.state.value
     if (current.page.pdf != null) return
     active.edit(current.page.withPaperTint(tint))
+    viewModelScope.launch {
+      try {
+        context.libraryPreferences.updateData { prefs ->
+          val folderId = current.document.info.folderId
+          if (folderId == NoteInfo.ROOT || folderId in prefs.folders) prefs.withTint(folderId, tint) else prefs
+        }
+      } catch (_: java.io.IOException) {
+        message = context.getString(R.string.qn_write_failed)
+      }
+    }
   }
 
-  /** Lotto 4 (NUCLEO §1.3) · Modello speciale di carta della pagina aperta (solo pagine non-PDF). */
+  /** Lotto 4 + Lotto E · Modello speciale di carta della pagina aperta (ricordato anche per cartella). */
   fun paperTemplate(template: PaperTemplate) {
     val active = session ?: return
     val current = active.state.value
     if (current.page.pdf != null) return
     active.edit(current.page.withPaperTemplate(template))
+    viewModelScope.launch {
+      try {
+        context.libraryPreferences.updateData { prefs ->
+          val folderId = current.document.info.folderId
+          if (folderId == NoteInfo.ROOT || folderId in prefs.folders) prefs.withTemplate(folderId, template) else prefs
+        }
+      } catch (_: java.io.IOException) {
+        message = context.getString(R.string.qn_write_failed)
+      }
+    }
   }
 
   fun chooseMany(uris: List<Uri>) {
@@ -3501,7 +3671,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               folders.requireFolder(target.folderId)
               val paper = folders.paper(target.folderId, device.defaultPaper)
               val spacing = folders.spacing(target.folderId, device.defaultSpacing)
-              val template = NotePage(paper = paper).withPaperSpacing(spacing)
+              val template = NotePage(paper = paper)
+                .withPaperSpacing(spacing)
+                .withPaperTint(folders.tint(target.folderId))
+                .withPaperTemplate(folders.template(target.folderId))
               val copies = withContext(Dispatchers.IO) { stageScanImages(result) }
               if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
               onClearScanner()

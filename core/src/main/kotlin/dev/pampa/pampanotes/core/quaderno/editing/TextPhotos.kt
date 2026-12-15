@@ -54,9 +54,22 @@ internal fun PageText.pinPhotos(ids: Set<String>): PageText {
   return copy(figures = figures.map { if (it.imageId in ids) it.copy(imageId = null) else it })
 }
 
+/**
+ * A full-page locked photo placed at index 0 acts as immutable paper background
+ * (e.g. a converted Samsung annotation page), matching `PaperRenderer.paperFollowsTheme`.
+ */
+fun NotePage.isPaperBackgroundPhoto(image: PageImage): Boolean =
+  images.firstOrNull() == image &&
+    image.locked && image.left == 0f && image.top == 0f &&
+    image.width == width && image.height == height && image.rotation == 0f
+
 internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePage? {
   val index = images.indexOfFirst { it.id == expected.id }
-  if (index < 0 || images[index] != expected || expected.locked) return null
+  if (index < 0 || images[index] != expected) return null
+  if (expected.locked) {
+    // Full-page paper backgrounds stay immutable; user-locked photos can be unlocked (not edited/deleted while locked).
+    if (isPaperBackgroundPhoto(expected) || next == null || next.locked) return null
+  }
   if (next != null && (next.id != expected.id || next.asset != expected.asset)) return null
   val pictures = images.toMutableList()
   if (next == null) pictures.removeAt(index) else pictures[index] = next

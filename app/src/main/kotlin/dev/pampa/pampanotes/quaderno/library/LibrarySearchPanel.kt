@@ -32,28 +32,152 @@ internal enum class LibrarySearchScope {
   CURRENT_FOLDER,
 }
 
+/** Lotto E · Filtro per tipo di contenuto cercato nell'indice locale. */
+internal enum class SearchFieldFilter {
+  ALL,
+  WRITTEN_ONLY,
+  TRANSCRIPTS_ONLY,
+  PDF_ONLY,
+}
+
+/** Lotto E · Filtro rapido temporale per la ricerca locale. */
+internal enum class SearchDateFilter {
+  ANY,
+  LAST_7_DAYS,
+  LAST_30_DAYS,
+}
+
+/** Lotto E · Filtri combinabili nella ricerca biblioteca (100% locali e D54-safe). */
+internal data class LibrarySearchFilters(
+  val hasVoice: Boolean = false,
+  val pinnedOnly: Boolean = false,
+  val field: SearchFieldFilter = SearchFieldFilter.ALL,
+  val date: SearchDateFilter = SearchDateFilter.ANY,
+  val tag: String? = null,
+) {
+  val isActive: Boolean
+    get() = hasVoice || pinnedOnly || this.field != SearchFieldFilter.ALL || date != SearchDateFilter.ANY || tag != null
+
+  fun searchFields(): Set<SearchFieldKind>? = when (this.field) {
+    SearchFieldFilter.ALL -> null
+    SearchFieldFilter.WRITTEN_ONLY -> setOf(SearchFieldKind.TITLE, SearchFieldKind.TAG, SearchFieldKind.TEXT, SearchFieldKind.PDF)
+    SearchFieldFilter.TRANSCRIPTS_ONLY -> setOf(SearchFieldKind.TRANSCRIPT, SearchFieldKind.BOOKMARK)
+    SearchFieldFilter.PDF_ONLY -> setOf(SearchFieldKind.PDF)
+  }
+
+  fun matchesNote(note: NoteInfo, hasAudio: Boolean, nowMs: Long): Boolean {
+    if (hasVoice && !hasAudio) return false
+    if (pinnedOnly && !note.pinned) return false
+    if (tag != null && note.tags.none { canonicalTagKey(it) == canonicalTagKey(tag) }) return false
+    when (date) {
+      SearchDateFilter.ANY -> Unit
+      SearchDateFilter.LAST_7_DAYS -> if (nowMs - note.updatedAt > 7L * 86_400_000L) return false
+      SearchDateFilter.LAST_30_DAYS -> if (nowMs - note.updatedAt > 30L * 86_400_000L) return false
+    }
+    return true
+  }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LibrarySearchScopeBar(
   scope: LibrarySearchScope,
   onScope: (LibrarySearchScope) -> Unit,
   modifier: Modifier = Modifier,
+  showFolderScope: Boolean = true,
+  filters: LibrarySearchFilters = LibrarySearchFilters(),
+  availableTags: List<String> = emptyList(),
+  onFilters: ((LibrarySearchFilters) -> Unit)? = null,
 ) {
-  FlowRow(
+  Column(
     modifier = modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
     verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
   ) {
-    FluidChip(
-      label = stringResource(R.string.qsearch_scope_all),
-      selected = scope == LibrarySearchScope.ALL,
-      onClick = { onScope(LibrarySearchScope.ALL) },
-    )
-    FluidChip(
-      label = stringResource(R.string.qsearch_scope_folder),
-      selected = scope == LibrarySearchScope.CURRENT_FOLDER,
-      onClick = { onScope(LibrarySearchScope.CURRENT_FOLDER) },
-    )
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+      verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+    ) {
+      if (showFolderScope) {
+        FluidChip(
+          label = stringResource(R.string.qsearch_scope_all),
+          selected = scope == LibrarySearchScope.ALL,
+          onClick = { onScope(LibrarySearchScope.ALL) },
+        )
+        FluidChip(
+          label = stringResource(R.string.qsearch_scope_folder),
+          selected = scope == LibrarySearchScope.CURRENT_FOLDER,
+          onClick = { onScope(LibrarySearchScope.CURRENT_FOLDER) },
+        )
+      }
+      if (onFilters != null) {
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_voice),
+          selected = filters.hasVoice,
+          onClick = { onFilters(filters.copy(hasVoice = !filters.hasVoice)) },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_pdf),
+          selected = filters.field == SearchFieldFilter.PDF_ONLY,
+          onClick = {
+            val next = if (filters.field == SearchFieldFilter.PDF_ONLY) SearchFieldFilter.ALL else SearchFieldFilter.PDF_ONLY
+            onFilters(filters.copy(field = next))
+          },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_pinned),
+          selected = filters.pinnedOnly,
+          onClick = { onFilters(filters.copy(pinnedOnly = !filters.pinnedOnly)) },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_written),
+          selected = filters.field == SearchFieldFilter.WRITTEN_ONLY,
+          onClick = {
+            val next = if (filters.field == SearchFieldFilter.WRITTEN_ONLY) SearchFieldFilter.ALL else SearchFieldFilter.WRITTEN_ONLY
+            onFilters(filters.copy(field = next))
+          },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_transcripts),
+          selected = filters.field == SearchFieldFilter.TRANSCRIPTS_ONLY,
+          onClick = {
+            val next = if (filters.field == SearchFieldFilter.TRANSCRIPTS_ONLY) SearchFieldFilter.ALL else SearchFieldFilter.TRANSCRIPTS_ONLY
+            onFilters(filters.copy(field = next))
+          },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_week),
+          selected = filters.date == SearchDateFilter.LAST_7_DAYS,
+          onClick = {
+            val next = if (filters.date == SearchDateFilter.LAST_7_DAYS) SearchDateFilter.ANY else SearchDateFilter.LAST_7_DAYS
+            onFilters(filters.copy(date = next))
+          },
+        )
+        FluidChip(
+          label = stringResource(R.string.qlottoe_filter_month),
+          selected = filters.date == SearchDateFilter.LAST_30_DAYS,
+          onClick = {
+            val next = if (filters.date == SearchDateFilter.LAST_30_DAYS) SearchDateFilter.ANY else SearchDateFilter.LAST_30_DAYS
+            onFilters(filters.copy(date = next))
+          },
+        )
+        for (tag in availableTags.take(6)) {
+          val selected = filters.tag != null && canonicalTagKey(filters.tag) == canonicalTagKey(tag)
+          FluidChip(
+            label = "#$tag",
+            selected = selected,
+            onClick = { onFilters(filters.copy(tag = if (selected) null else tag)) },
+          )
+        }
+        if (filters.isActive) {
+          FluidChip(
+            label = stringResource(R.string.qlottoe_filter_clear),
+            selected = false,
+            onClick = { onFilters(LibrarySearchFilters()) },
+          )
+        }
+      }
+    }
   }
 }
 

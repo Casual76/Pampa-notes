@@ -39,6 +39,8 @@ internal fun librarySelectionToolbar(
   onManage: ((LibraryAction) -> Unit)?,
   onShare: ((String) -> Unit)? = null,
   unsupportedIds: Set<String> = emptySet(),
+  onBatchTags: (() -> Unit)? = null,
+  onDetails: ((String) -> Unit)? = null,
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
   val hasUnsupported = chosen.any { it.id in unsupportedIds || !DocumentKind.isSupported(it.kind) }
@@ -61,6 +63,8 @@ internal fun librarySelectionToolbar(
   val more = stringResource(R.string.qlibrary_more)
   val export = stringResource(R.string.qlibrary_save_as)
   val share = stringResource(R.string.qn6_share)
+  val details = stringResource(R.string.qlottoe_details_action)
+  val batchTags = stringResource(R.string.qlottoe_batch_tags_action)
   val transcribe = stringResource(R.string.qn_transcribe_all)
   val aria = stringResource(R.string.qn_aria_open)
   val duplicate = stringResource(R.string.qlibrary_duplicate)
@@ -124,6 +128,12 @@ internal fun librarySelectionToolbar(
           buildList {
             if (count == 1 && !chosen.single().locked && !hasUnsupported && onShare != null) {
               add(FluidContextAction(share, icon = FluidIcons.Share) { onShare(chosen.single().id) })
+            }
+            if (count == 1 && !hasUnsupported && onDetails != null) {
+              add(FluidContextAction(details, icon = FluidIcons.Info) { onDetails(chosen.single().id) })
+            }
+            if (onBatchTags != null && !hasUnsupported && chosen.any { !it.locked }) {
+              add(FluidContextAction(batchTags, icon = FluidIcons.Label, onClick = onBatchTags))
             }
             add(FluidContextAction(export, icon = FluidIcons.Save, enabled = canAct, onClick = onExport))
             if (onTranscribe != null && !hasUnsupported) {

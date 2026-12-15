@@ -49,6 +49,7 @@ internal class SheetRulerOverlay {
     accent: Int,
     activeEdgeSide: Int = 0,
     dragging: Boolean = false,
+    segmentLengthUnits: Int? = null,
   ) {
     val d = density.coerceAtLeast(0.5f)
     val hw = ruler.halfWidth.toFloat()
@@ -135,9 +136,10 @@ internal class SheetRulerOverlay {
         drawRotateHandle(canvas, handleOffset, glyphRadius, d, darkPaper, accent)
       }
 
-      // Distintivo angolo al centro, contro-ruotato così è sempre perfettamente leggibile dritto (zero allocazioni).
+      // Distintivo angolo al centro, contro-ruotato così è sempre perfettamente leggibile dritto (zero allocazioni a riposo).
       canvas.rotate(-ruler.normalizedDegrees.toFloat())
-      val label = DEGREE_LABELS[ruler.displayDegrees.coerceIn(0, 179)]
+      val degLabel = DEGREE_LABELS[ruler.displayDegrees.coerceIn(0, 179)]
+      val label = if (segmentLengthUnits != null && segmentLengthUnits > 0) "$degLabel · $segmentLengthUnits u" else degLabel
       textPaint.textSize = 12.5f * d
       val textW = textPaint.measureText(label)
       val padX = 10f * d

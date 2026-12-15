@@ -318,10 +318,16 @@ internal object LocalBackupManager {
       }
       sanitized[id] = if (valid) folder else folder.copy(parentId = NoteInfo.ROOT)
     }
+    val validKey: (String) -> Boolean = { it == NoteInfo.ROOT || it in sanitized }
     return local.copy(
       folders = sanitized,
-      papers = restored.papers + local.papers,
-      spacings = restored.spacings + local.spacings,
+      papers = (restored.papers + local.papers).filterKeys(validKey),
+      spacings = (restored.spacings + local.spacings).filterKeys(validKey),
+      sorts = (restored.sorts + local.sorts).filterKeys(validKey),
+      tints = (restored.tints + local.tints).filterKeys(validKey),
+      templates = (restored.templates + local.templates).filterKeys(validKey),
+      sortReversed = (restored.sortReversed + local.sortReversed).filterTo(linkedSetOf(), validKey),
+      pinnedFirst = local.pinnedFirst || restored.pinnedFirst,
     )
   }
 

@@ -128,11 +128,18 @@ internal fun PlaybackBar(
   follow: Boolean,
   onFollow: () -> Unit,
   onAddBookmark: ((String, Long) -> Unit)? = null,
+  bookmarks: List<Bookmark> = emptyList(),
+  onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
 ) {
   val part = status.partId ?: return
   var drag by remember(part) { mutableStateOf<Float?>(null) }
   val time = drag?.toLong() ?: status.positionMs
   val total = status.durationMs.coerceAtLeast(1L)
+  val partBookmarks = remember(bookmarks, part) {
+    bookmarks.filter { it.audio.partId == part }.sortedBy { it.audio.startMs }
+  }
+  val prevBookmark = partBookmarks.lastOrNull { it.audio.startMs < time - 1_500L }
+  val nextBookmark = partBookmarks.firstOrNull { it.audio.startMs > time + 500L }
   Column(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
       if (status.failed) {
@@ -149,16 +156,11 @@ internal fun PlaybackBar(
         FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_listen_earlier), {
           player.seek((time - 10_000).coerceAtLeast(0L))
         }, enabled = !status.loading)
+        FluidBarAction(FluidIcons.SkipNext, stringResource(R.string.qlottoe_playback_forward_10s), {
+          player.seek((time + 10_000).coerceAtMost(total))
+        }, enabled = !status.loading, modifier = Modifier.testTag("qvoice:playback-forward10"))
         Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(time),
           Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
-        if (onAddBookmark != null && !status.loading) {
-          FluidBarAction(
-            FluidIcons.Star,
-            stringResource(R.string.qlottoc_bookmark_add),
-            { onAddBookmark(part, time) },
-            modifier = Modifier.testTag("qvoice:playback-bookmark"),
-          )
-        }
         FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
           stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
           modifier = Modifier.semantics { selected = follow })
@@ -196,6 +198,40 @@ internal fun PlaybackBar(
               }
             }
           })
+      }
+      val showBookmarkRow = !status.loading && (onAddBookmark != null || (onJumpBookmark != null && partBookmarks.isNotEmpty()))
+      if (showBookmarkRow) {
+        Row(
+          Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        ) {
+          if (onJumpBookmark != null && partBookmarks.isNotEmpty()) {
+            FluidBarAction(
+              FluidIcons.ChevronLeft,
+              stringResource(R.string.qlottoe_playback_prev_bookmark),
+              { prevBookmark?.let { onJumpBookmark(it.audio) } },
+              enabled = prevBookmark != null,
+              modifier = Modifier.testTag("qvoice:playback-prev-bm"),
+            )
+            FluidBarAction(
+              FluidIcons.ChevronRight,
+              stringResource(R.string.qlottoe_playback_next_bookmark),
+              { nextBookmark?.let { onJumpBookmark(it.audio) } },
+              enabled = nextBookmark != null,
+              modifier = Modifier.testTag("qvoice:playback-next-bm"),
+            )
+          }
+          Spacer(Modifier.weight(1f))
+          if (onAddBookmark != null) {
+            FluidBarAction(
+              FluidIcons.Star,
+              stringResource(R.string.qlottoc_bookmark_add),
+              { onAddBookmark(part, time) },
+              modifier = Modifier.testTag("qvoice:playback-bookmark"),
+            )
+          }
+        }
       }
       if (status.speedUnavailable) {
         Text(if (status.speedUnconfirmed) stringResource(R.string.qn_speed_unconfirmed)

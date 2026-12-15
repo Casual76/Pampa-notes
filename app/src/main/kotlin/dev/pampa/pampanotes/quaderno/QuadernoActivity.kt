@@ -15,14 +15,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -43,7 +49,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
@@ -67,6 +75,7 @@ import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.NoteTemplateSheet
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
+import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanOverlay
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.PdfPaginationPreviewSheet
@@ -431,6 +440,8 @@ private fun NotebookPages(
         onReducedMotion = model.device::chooseReducedMotion,
         lastBackupLabel = model.device.lastBackupVerified,
         onOpenBackupFolder = model::requestBackupFolderPicker,
+        wheelQuickAction = model.device.wheelQuickAction,
+        onWheelQuickAction = model.device::chooseWheelQuickAction,
       )
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
@@ -484,6 +495,7 @@ private fun NotebookPages(
           defaultPaper = model.device.defaultPaper,
           defaultSpacing = model.device.defaultSpacing,
           searchDetailed = model::searchDetailed,
+          searchDetailedFiltered = model::searchDetailedFiltered,
           searchRevision = model.searchRevision,
           onOpenSearchHit = { jump -> model.openFromSearch(jump, authenticator) },
           initialSearchQuery = model.pendingLibrarySearch,
@@ -495,6 +507,10 @@ private fun NotebookPages(
             if (model.requestNewVoiceNote(folder)) launchMicPermission()
           },
           unsupported = catalog.unsupported,
+          onDetails = model::openNoteDetails,
+          onBatchUpdateTags = model::batchUpdateTags,
+          onRenameTag = { from, to, onDone -> model.renameTagGlobally(from, to, onDone) },
+          onDeleteTag = { tag, onDone -> model.deleteTagGlobally(tag, onDone) },
         ),
       )
     } else {
@@ -525,14 +541,26 @@ private fun NotebookPages(
           ThemeChoice.LIGHT -> false
           ThemeChoice.DARK -> true
         }
+        val foldersState by LocalContext.current.libraryPreferences.data.collectAsStateWithLifecycle(
+          initialValue = dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences(),
+        )
+        val allLibraryTags = remember(model.catalog, foldersState) { model.allUnlockedTags(foldersState) }
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        var splitWidthPx by remember { mutableIntStateOf(0) }
+        var dragRatio by remember { mutableFloatStateOf(model.device.splitRatio) }
+        LaunchedEffect(model.device.splitRatio) { dragRatio = model.device.splitRatio }
+        val splitResizeCd = stringResource(R.string.qlottoe_split_resize_cd)
+        val splitWiderMain = stringResource(R.string.qlottoe_split_wider_main)
+        val splitWiderRef = stringResource(R.string.qlottoe_split_wider_ref)
+        val splitResetLabel = stringResource(R.string.qlottoe_split_reset)
         FluidLockedContent(
           unlocked = !lockedNow,
           title = lockedTitle,
           onView = { model.unlockActiveNote(authenticator) },
           modifier = Modifier.fillMaxSize().statusBarsPadding(),
         ) {
-          Row(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(if (refDoc != null) 0.56f else 1f).fillMaxHeight()) {
+          Row(Modifier.fillMaxSize().onSizeChanged { splitWidthPx = it.width }) {
+            Box(Modifier.weight(if (refDoc != null) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
               NotebookEditor(
                 session = session,
                 reading = model.reading,
@@ -612,11 +640,60 @@ private fun NotebookPages(
                 onOpenReference = { pickingReference = true },
                 onCloseReference = model::closeReference,
                 editorDrafts = model.editorDrafts,
+                wheelQuickAction = model.device.wheelQuickAction,
+                allLibraryTags = allLibraryTags,
+                onShowDetails = { model.openNoteDetails(session.noteId) },
               )
             }
             if (refDoc != null) {
-              VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-              Box(Modifier.weight(0.44f).fillMaxHeight()) {
+              Box(
+                modifier = Modifier
+                  .width(24.dp)
+                  .fillMaxHeight()
+                  .semantics {
+                    contentDescription = splitResizeCd
+                    customActions = listOf(
+                      CustomAccessibilityAction(splitWiderMain) {
+                        val next = (dragRatio + 0.05f).coerceIn(0.35f, 0.65f)
+                        dragRatio = next
+                        model.device.chooseSplitRatio(next)
+                        true
+                      },
+                      CustomAccessibilityAction(splitWiderRef) {
+                        val next = (dragRatio - 0.05f).coerceIn(0.35f, 0.65f)
+                        dragRatio = next
+                        model.device.chooseSplitRatio(next)
+                        true
+                      },
+                      CustomAccessibilityAction(splitResetLabel) {
+                        dragRatio = 0.56f
+                        model.device.chooseSplitRatio(0.56f)
+                        true
+                      },
+                    )
+                  }
+                  .pointerInput(isRtl) {
+                    detectHorizontalDragGestures(
+                      onDragEnd = { model.device.chooseSplitRatio(dragRatio) },
+                      onDragCancel = { model.device.chooseSplitRatio(dragRatio) },
+                    ) { change, dragAmount ->
+                      change.consume()
+                      val total = splitWidthPx.takeIf { it > 0 }?.toFloat() ?: return@detectHorizontalDragGestures
+                      val signed = if (isRtl) -dragAmount else dragAmount
+                      dragRatio = (dragRatio + signed / total).coerceIn(0.35f, 0.65f)
+                    }
+                  }
+                  .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = {
+                      dragRatio = 0.56f
+                      model.device.chooseSplitRatio(0.56f)
+                    })
+                  },
+                contentAlignment = Alignment.Center,
+              ) {
+                VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+              }
+              Box(Modifier.weight((1f - dragRatio).coerceIn(0.35f, 0.65f)).fillMaxHeight()) {
                 ReferenceNotePane(
                   document = refDoc,
                   media = model.media,
@@ -627,6 +704,9 @@ private fun NotebookPages(
                   onClose = model::closeReference,
                   onNotice = { model.message = resources.getString(it) },
                   onOpenLink = onOpenLink,
+                  onPickAnother = { pickingReference = true },
+                  initialPageIndex = model.referencePage(refDoc.info.id),
+                  onPageChanged = { model.rememberReferencePage(refDoc.info.id, it) },
                 )
               }
             }
@@ -692,6 +772,12 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       model.executeLocalBackup(action, passphrase, authenticator)
     },
     onDismiss = model::dismissLocalBackupSheet,
+  )
+  val details = model.visibleNoteDetails
+  NoteDetailsSheet(
+    summary = details?.first,
+    folderName = details?.second.orEmpty(),
+    onDismiss = model::dismissNoteDetails,
   )
   if (model.conflictPromptOpen) {
     val activeState = model.session?.state?.collectAsStateWithLifecycle()?.value

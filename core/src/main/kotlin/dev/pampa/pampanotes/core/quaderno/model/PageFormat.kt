@@ -174,3 +174,36 @@ fun NotePage.withPaperTemplate(template: PaperTemplate): NotePage {
   else LinkedHashMap(attributes).apply { put(PaperTemplate.ATTRIBUTE, template.key) }
   return if (next == attributes) this else copy(attributes = next)
 }
+
+/**
+ * Lotto E · Segnalibro di pagina salvato negli attributi PN v2 ([ATTRIBUTE]), compatibile al bit con le note esistenti
+ * (assente quando non contrassegnato). Un valore vuoto `""` indica segnalibro senza etichetta personalizzata.
+ */
+object PageBookmark {
+  const val ATTRIBUTE = "page.bookmark"
+  const val MAX_LABEL_CHARS = 120
+
+  fun sanitizeLabel(raw: String?): String = raw.orEmpty()
+    .replace(Regex("[\\r\\n\\u000B\\u000C\\u0085\\u2028\\u2029]+"), " ")
+    .trim()
+    .let { text ->
+      if (text.length <= MAX_LABEL_CHARS) text
+      else {
+        var cut = MAX_LABEL_CHARS
+        if (cut > 0 && Character.isHighSurrogate(text[cut - 1])) cut--
+        text.substring(0, cut).trimEnd()
+      }
+    }
+}
+
+val NotePage.isBookmarked: Boolean
+  get() = PageBookmark.ATTRIBUTE in attributes
+
+val NotePage.pageBookmarkLabel: String?
+  get() = attributes[PageBookmark.ATTRIBUTE]?.takeIf { it.isNotBlank() }
+
+fun NotePage.withPageBookmark(bookmarked: Boolean, label: String? = null): NotePage {
+  val next = if (!bookmarked) attributes - PageBookmark.ATTRIBUTE
+  else LinkedHashMap(attributes).apply { put(PageBookmark.ATTRIBUTE, PageBookmark.sanitizeLabel(label)) }
+  return if (next == attributes) this else copy(attributes = next)
+}

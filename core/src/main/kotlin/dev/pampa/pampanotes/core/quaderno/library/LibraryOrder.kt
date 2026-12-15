@@ -54,6 +54,41 @@ object LibraryOrder {
     NoteSort.TITLE -> byTitle(notes, locale)
   }
 
+  /** Lotto E · Ordinamento con direzione invertibile e opzione «Preferiti in cima». */
+  fun sort(
+    notes: List<NoteInfo>,
+    mode: NoteSort,
+    reversed: Boolean,
+    pinnedFirst: Boolean,
+    locale: Locale = Locale.getDefault(),
+  ): List<NoteInfo> {
+    fun ordered(items: List<NoteInfo>): List<NoteInfo> {
+      if (!reversed) return sort(items, mode, locale)
+      return when (mode) {
+        NoteSort.CREATED -> items.sortedWith(compareBy<NoteInfo> { it.createdAt }.thenBy { it.id })
+        NoteSort.MODIFIED -> items.sortedWith(compareBy<NoteInfo> { it.updatedAt }.thenBy { it.id })
+        NoteSort.TITLE -> {
+          val collator = Collator.getInstance(locale).apply { strength = Collator.PRIMARY }
+          items.sortedWith { a, b ->
+            val ta = a.title.trim()
+            val tb = b.title.trim()
+            when {
+              ta.isEmpty() && tb.isEmpty() -> compareValuesBy(b, a) { it.createdAt }.takeIf { it != 0 } ?: a.id.compareTo(b.id)
+              ta.isEmpty() -> 1
+              tb.isEmpty() -> -1
+              else -> collator.compare(tb, ta).takeIf { it != 0 }
+                ?: compareValuesBy(b, a) { it.createdAt }.takeIf { it != 0 }
+                ?: a.id.compareTo(b.id)
+            }
+          }
+        }
+      }
+    }
+    if (!pinnedFirst) return ordered(notes)
+    val (pinned, rest) = notes.partition { it.pinned }
+    return ordered(pinned) + ordered(rest)
+  }
+
   /** «Tutte le note» e le altre viste fra le cartelle: per ultima apertura su questo dispositivo. Una nota mai
    * aperta qui (importata, arrivata da un altro dispositivo) conta dalla sua ultima modifica. */
   fun byLastOpened(notes: List<NoteInfo>, opened: Map<String, Long>): List<NoteInfo> =

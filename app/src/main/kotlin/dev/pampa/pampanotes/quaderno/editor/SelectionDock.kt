@@ -30,6 +30,7 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -61,12 +62,26 @@ internal fun SelectionDock(
   onShare: (() -> Unit)? = null,
   /** N6b · Colori recenti condivisi col selettore colore della selezione. */
   recents: FluidRecentColors = rememberFluidRecentColors(),
+  /** Lotto E (D12) · Riascolta la registrazione dal primo tratto selezionato collegato a un'ancora audio. */
+  onListen: ((AudioAnchor) -> Unit)? = null,
 ) = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
   val working = work.busy
   val counts = remember(page, selected) {
     page.strokes.count { it.id in selected } to page.images.count { !it.locked && it.id in selected }
+  }
+  val linkedAnchor = remember(note.recordings, page, selected) {
+    val partOrder = HashMap<String, Int>()
+    var idx = 0
+    for (rec in note.recordings) {
+      for (part in rec.parts) partOrder[part.id] = idx++
+    }
+    page.strokes.asSequence()
+      .filter { it.id in selected }
+      .mapNotNull { it.audio }
+      .filter { it.partId in partOrder }
+      .minWithOrNull(compareBy<AudioAnchor>({ partOrder[it.partId] ?: Int.MAX_VALUE }, { it.startMs }))
   }
   val description = stringResource(R.string.qn_selected_objects, counts.first, counts.second)
 
@@ -104,6 +119,11 @@ internal fun SelectionDock(
       if (onShare != null) {
         FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
           enabled = !working, grip = grip)
+      }
+      if (onListen != null && linkedAnchor != null) {
+        FluidCapsuleAction(FluidIcons.PlayArrow, stringResource(R.string.qlottoe_selection_listen), {
+          onListen(linkedAnchor)
+        }, enabled = !working, grip = grip)
       }
       FluidCapsuleAction(FluidIcons.Add, stringResource(R.string.qn_duplicate), {
         submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
