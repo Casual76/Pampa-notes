@@ -276,7 +276,9 @@ class NotebookSession private constructor(
     val edited = page.changePhoto(expected, replacement) ?: return false
     // Applying a crop/rotation and pinning in the same gesture should produce
     // exactly the same geometry as doing the two commands individually.
-    val next = if (pin && edited.text.figures.any { it.imageId == expected.id }) {
+    // Locking an inline photo also pins it so text reflow cannot move a locked image.
+    val effectivePin = pin || (replacement?.locked == true)
+    val next = if (effectivePin && edited.text.figures.any { it.imageId == expected.id }) {
       val placed = if (expected == replacement) edited else position(edited, current.value.document.paginated)
       placed.copy(text = placed.text.pinPhotos(setOf(expected.id)))
     } else edited
@@ -552,8 +554,177 @@ class NotebookSession private constructor(
     return true
   }
 
+  /** Lotto E · Inserisce una pagina nuova prima della pagina [index], conservando formato, carta, tinta e modello. */
+  @Synchronized fun insertPageBefore(index: Int = current.value.index): Boolean {
+    val previous = current.value
+    val pages = previous.document.pages.toMutableList()
+    if (finished || !previous.document.paginated || pages.size >= NotebookDocument.MAX_PAGES || index !in pages.indices) {
+      return false
+    }
+    val page = pages[index]
+    val nextHeight = page.height.coerceAtMost(100_000f)
+    pages.add(index, NotePage(width = page.width, height = nextHeight, paper = page.paper).sameRuling(page))
+    replace(previous.document.copy(paginated = true, pages = pages), index = index)
+    return true
+  }
+
   /**
-   * N2a · Sposta [ids] nel loro ordine perché la prima finisca in [target] nell'elenco risultante: un trascinamento
+   * Lotto E · Ruota di 90° la pagina [index] (Verticale <-> Orizzontale) scambiando `width` e `height` in 1 passo Undo.
+   * Rifiutato sulle pagine con sfondo PDF per non disallineare le annotazioni dal documento PDF sorgente.
+   */
+  @Synchronized fun rotatePage(index: Int = current.value.index): Boolean {
+    val previous = current.value
+    val pages = previous.document.pages
+    if (finished || !previous.document.paginated || index !in pages.indices) return false
+    val page = pages[index]
+    if (page.pdf != null) return false
+    val nextWidth = page.height
+    val nextHeight = page.width
+    if (nextWidth == page.width && nextHeight == page.height) return false
+    if (nextWidth !in 1f..100_000f || nextHeight !in 1f..100_000f) return false
+    val rotated = page.copy(width = nextWidth, height = nextHeight).withShortSideRuling()
+    if (rotated.attributes.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return false
+    val positioned = position(rotated, true)
+    val updated = pages.toMutableList().apply {
+      this[index] = positioned
+    }
+    replace(previous.document.copy(pages = updated), index = previous.index, sameAssets = true)
+    return true
+  }
+
+  /**
+   * Lotto E · Applica carta, passo delle righe, tinta e modello a tutte le pagine non-PDF della nota in 1 passo Undo.
+   */
+  @Synchronized fun applyPaperToAllPages(
+    paper: Paper,
+    spacing: Int = current.value.page.paperSpacing,
+    tint: PaperTint = current.value.page.paperTint,
+    template: PaperTemplate = current.value.page.paperTemplate,
+  ): Boolean {
+    val previous = current.value
+    if (finished || spacing !in PaperSpacing.STEPS) return false
+    val updated = previous.document.pages.map { page ->
+      if (page.pdf != null) page
+      else {
+        val next = page.copy(paper = paper)
+          .withPaperSpacing(spacing)
+          .withPaperTint(tint)
+          .withPaperTemplate(template)
+        if (next.attributes.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return false
+        next
+      }
+    }
+    if (updated == previous.document.pages) return false
+    replace(previous.document.copy(pages = updated), index = previous.index, sameAssets = true)
+    return true
+  }
+
+  /**
+   * Lotto E · Attiva/disattiva o aggiorna il segnalibro di pagina (`page.bookmark`) in 1 passo Undo.
+   * Se [bookmarked] è null, inverte lo stato corrente della pagina [index].
+   */
+  @Synchronized fun setPageBookmark(
+    index: Int = current.value.index,
+    bookmarked: Boolean? = null,
+    label: String? = null,
+  ): Boolean {
+    val previous = current.value
+    val pages = previous.document.pages
+    if (finished || index !in pages.indices) return false
+    val page = pages[index]
+    val nextFlag = bookmarked ?: !page.isBookmarked
+    val updatedPage = page.withPageBookmark(nextFlag, label)
+    if (updatedPage == page || updatedPage.attributes.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return false
+    val updated = pages.toMutableList().apply { this[index] = updatedPage }
+    replace(previous.document.copy(pages = updated), index = previous.index, sameAssets = true)
+    return true
+  }
+
+  /**
+   * Lotto E · Inserisce o riduce spazio verticale sotto la quota [y] sulla pagina [pageIndex] in 1 solo passo Undo.
+   * Sposta tutti i tratti con `minY >= y` e tutte le immagini NON bloccate con `top >= y`.
+   * - Rifiutato su pagine PDF per non disallineare le annotazioni dallo sfondo PDF.
+   * - Con [deltaY] negativo (riduzione spazio), limita lo spostamento così nessun elemento sale sopra `max(0f, y)`.
+   * - Su foglio continuo cresce automaticamente l'altezza della pagina se un elemento spostato si avvicina al fondo.
+   */
+  @Synchronized fun insertVerticalSpace(pageIndex: Int, y: Float, deltaY: Float): Boolean {
+    val previous = current.value
+    val pages = previous.document.pages
+    if (finished || pageIndex !in pages.indices || !y.isFinite() || !deltaY.isFinite() || kotlin.math.abs(deltaY) < 1f) {
+      return false
+    }
+    val page = pages[pageIndex]
+    if (page.pdf != null) return false
+    val cutoff = y.coerceAtLeast(0f)
+
+    val movedStrokeIndices = HashSet<Int>()
+    var minMovedTop = Float.POSITIVE_INFINITY
+    var maxMovedBottom = Float.NEGATIVE_INFINITY
+
+    for ((idx, stroke) in page.strokes.withIndex()) {
+      var sMin = Float.POSITIVE_INFINITY
+      var sMax = Float.NEGATIVE_INFINITY
+      for (i in 0 until stroke.points.size) {
+        val py = stroke.points.y(i)
+        if (py < sMin) sMin = py
+        if (py > sMax) sMax = py
+      }
+      if (sMin >= cutoff) {
+        movedStrokeIndices += idx
+        if (sMin < minMovedTop) minMovedTop = sMin
+        if (sMax > maxMovedBottom) maxMovedBottom = sMax
+      }
+    }
+
+    val inlineImageIds = page.text.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+    val movedImageIndices = HashSet<Int>()
+    for ((idx, img) in page.images.withIndex()) {
+      if (!img.locked && img.id !in inlineImageIds && img.top >= cutoff) {
+        movedImageIndices += idx
+        if (img.top < minMovedTop) minMovedTop = img.top
+        val bottom = img.top + img.height
+        if (bottom > maxMovedBottom) maxMovedBottom = bottom
+      }
+    }
+
+    if (movedStrokeIndices.isEmpty() && movedImageIndices.isEmpty()) {
+      // Su foglio continuo consenti comunque di aggiungere spazio bianco in fondo quando deltaY > 0.
+      if (previous.document.paginated || deltaY <= 0f) return false
+      val grown = (page.height + deltaY).coerceAtMost(10_000_000f)
+      if (grown <= page.height) return false
+      val updated = pages.toMutableList().apply { this[pageIndex] = page.copy(height = grown) }
+      replace(previous.document.copy(pages = updated), index = pageIndex, sameAssets = true)
+      return true
+    }
+
+    val maxHeightLimit = if (previous.document.paginated) page.height else 10_000_000f
+    val effectiveDelta = if (deltaY < 0f) {
+      val minAllowedShift = (cutoff - minMovedTop).coerceAtMost(0f)
+      deltaY.coerceAtLeast(minAllowedShift)
+    } else {
+      val maxAllowedShift = (maxHeightLimit - maxMovedBottom).coerceAtLeast(0f)
+      deltaY.coerceAtMost(maxAllowedShift)
+    }
+    if (!effectiveDelta.isFinite() || kotlin.math.abs(effectiveDelta) < 1f) return false
+
+    val nextStrokes = page.strokes.mapIndexed { idx, stroke ->
+      if (idx in movedStrokeIndices) stroke.copy(points = stroke.points.translated(0f, effectiveDelta)) else stroke
+    }
+    val nextImages = page.images.mapIndexed { idx, img ->
+      if (idx in movedImageIndices) img.copy(top = img.top + effectiveDelta) else img
+    }
+    val nextHeight = if (!previous.document.paginated) {
+      maxOf(page.height, (maxMovedBottom + effectiveDelta + 320f).coerceAtMost(maxHeightLimit))
+    } else page.height
+
+    val updatedPage = page.copy(height = nextHeight, strokes = nextStrokes, images = nextImages)
+    if (updatedPage == page) return false
+    val updated = pages.toMutableList().apply { this[pageIndex] = updatedPage }
+    replace(previous.document.copy(pages = updated), index = pageIndex, sameAssets = true)
+    return true
+  }
+
+  /** N2a · Sposta [ids] nel loro ordine perché la prima finisca in [target] nell'elenco risultante: un trascinamento
    * dalla griglia o «Sposta in posizione». Un solo passo di Annulla; resta mostrata la stessa pagina.
    */
   @Synchronized fun movePages(ids: Set<String>, target: Int): Boolean {
@@ -833,9 +1004,10 @@ class NotebookSession private constructor(
   }
 }
 
-/** La pagina nuova ha il passo delle righe e il modello carta di quella da cui nasce; gli altri attributi restano a lei. */
+/** La pagina nuova ha passo righe, modello carta e tinta di quella da cui nasce; gli altri attributi restano a lei. */
 private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)
   .withPaperTemplate(source.paperTemplate)
+  .withPaperTint(source.paperTint)
   .let {
     if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
   }

@@ -80,6 +80,9 @@ internal fun folderRows(
 /** Cosa si può fare su una cartella dal cassetto, tenendola premuta. */
 internal enum class FolderCommand { Rename, Move, Delete }
 
+/** Lotto E · Cosa si può fare su un tag globale dal cassetto, tenendolo premuto. */
+internal enum class TagCommand { Rename, Delete }
+
 /**
  * Quello che il cassetto (telefono, tablet in verticale) e la barra laterale (tablet in orizzontale) mostrano: le
  * stesse righe, così passare da uno all'altra ruotando non sposta niente (D55).
@@ -112,6 +115,7 @@ internal fun LazyListScope.libraryPlaces(
   onImport: (() -> Unit)?,
   onTag: ((String) -> Unit)? = null,
   onToggleCollapse: ((String) -> Unit)? = null,
+  onTagCommand: ((String, TagCommand) -> Unit)? = null,
 ) {
   val comfortable = FluidSidebarDefaults.ComfortableRowHeight
   fun selected(view: LibraryView) = !places.filtered && places.view == view
@@ -219,6 +223,8 @@ internal fun LazyListScope.libraryPlaces(
     val activeKey = places.activeTag?.let(::canonicalTagKey)
     items(places.tags.size, key = { "tag-${canonicalTagKey(places.tags[it].first)}" }) { index ->
       val (tag, count) = places.tags[index]
+      val renameTagLabel = stringResource(R.string.qlottoe_tag_rename_confirm)
+      val deleteTagLabel = stringResource(R.string.qlottoe_tag_delete_confirm)
       FluidSidebarRow(
         label = tag,
         selected = selected(LibraryView.Tag) && activeKey == canonicalTagKey(tag),
@@ -226,6 +232,16 @@ internal fun LazyListScope.libraryPlaces(
         icon = FluidIcons.Label,
         detail = count.toString(),
         minHeight = comfortable,
+        contextActions = if (onTagCommand != null) ({
+          listOf(
+            FluidContextAction(renameTagLabel, icon = FluidIcons.Edit) {
+              go { onTagCommand(tag, TagCommand.Rename) }
+            },
+            FluidContextAction(deleteTagLabel, icon = FluidIcons.Delete, destructive = true) {
+              go { onTagCommand(tag, TagCommand.Delete) }
+            },
+          )
+        }) else null,
       )
     }
   }

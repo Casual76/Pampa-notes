@@ -152,12 +152,33 @@ internal fun librarySections(
   filtered: Boolean,
   sort: NoteSort = NoteSort.CREATED,
   locale: Locale = Locale.getDefault(),
+  reversed: Boolean = false,
+  pinnedFirst: Boolean = false,
 ): List<Pair<YearMonth?, List<NoteInfo>>> = when {
   filtered -> listOf(null to notes)
-  view == LibraryView.Folder -> when (sort) {
-    NoteSort.CREATED -> libraryMonths(notes, zone).toList()
-    NoteSort.MODIFIED -> libraryModifiedMonths(notes, zone).toList()
-    NoteSort.TITLE -> listOf(null to LibraryOrder.byTitle(notes, locale))
+  view == LibraryView.Folder -> {
+    fun groupFolder(items: List<NoteInfo>): List<Pair<YearMonth?, List<NoteInfo>>> {
+      if (items.isEmpty()) return emptyList()
+      return when (sort) {
+        NoteSort.CREATED -> LibraryOrder.sort(items, NoteSort.CREATED, reversed, pinnedFirst = false, locale)
+          .groupBy { YearMonth.from(Instant.ofEpochMilli(it.createdAt).atZone(zone)) }
+          .toList()
+        NoteSort.MODIFIED -> LibraryOrder.sort(items, NoteSort.MODIFIED, reversed, pinnedFirst = false, locale)
+          .groupBy { YearMonth.from(Instant.ofEpochMilli(it.updatedAt).atZone(zone)) }
+          .toList()
+        NoteSort.TITLE -> listOf(null to LibraryOrder.sort(items, NoteSort.TITLE, reversed, pinnedFirst = false, locale))
+      }
+    }
+    if (!pinnedFirst) groupFolder(notes)
+    else {
+      val (pinned, rest) = notes.partition { it.pinned }
+      buildList {
+        if (pinned.isNotEmpty()) {
+          add(null to LibraryOrder.sort(pinned, sort, reversed, pinnedFirst = false, locale))
+        }
+        addAll(groupFolder(rest))
+      }
+    }
   }
   view == LibraryView.Trash -> listOf(null to notes.sortedByDescending { it.trashedAt })
   else -> listOf(null to LibraryOrder.byLastOpened(notes, opened))

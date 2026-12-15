@@ -49,17 +49,21 @@ import dev.antigravity.fluidengine.ui.fluid.fluidColorName
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.ArrowBack
 import dev.antigravity.fluidengine.ui.fluid.icons.FilterList
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Keyboard
 import dev.antigravity.fluidengine.ui.fluid.icons.MoreHoriz
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Redo
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.icons.Undo
+import dev.antigravity.fluidengine.ui.fluid.icons.UnfoldMore
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.quaderno.WheelQuickAction
 
 private enum class WheelPage(val title: Int) {
   Main(R.string.qtools_wheel),
@@ -83,6 +87,8 @@ internal fun NotebookWheel(
   modifier: Modifier = Modifier,
   recents: FluidRecentColors = rememberFluidRecentColors(),
   onEyedropper: (() -> Unit)? = null,
+  quickAction: WheelQuickAction = WheelQuickAction.RULER,
+  onQuickAction: ((WheelQuickAction) -> Unit)? = null,
 ) {
   var page by remember { mutableStateOf(WheelPage.Main) }
   val back = { page = WheelPage.Main }
@@ -107,6 +113,13 @@ internal fun NotebookWheel(
         WheelAction(FluidIcons.MoreHoriz, R.string.qtools_tools) { page = WheelPage.Tools }
         ToolChoice(EditorTool.PEN, tools, dark) { onTools(tools.copy(selected = EditorTool.PEN)) }
         WheelAction(FluidIcons.Palette, R.string.qtools_color) { page = WheelPage.Colors }
+        if (onQuickAction != null) {
+          val (quickIcon, quickLabel) = quickAction.iconAndLabel()
+          WheelAction(quickIcon, quickLabel) {
+            onDismiss()
+            onQuickAction(quickAction)
+          }
+        }
       }
       WheelPage.Tools -> EditorTool.entries.forEach { tool ->
         ToolChoice(tool, tools, dark) {
@@ -288,4 +301,15 @@ private fun FavoriteActions(tools: NotebookTools, dark: Boolean, onSelect: (PenP
     val tool = if (preset.brush == Brush.HIGHLIGHTER) EditorTool.HIGHLIGHTER else EditorTool.PEN
     ToolChoice(tool, tools, dark, favorite = preset) { onSelect(preset) }
   }
+}
+
+internal fun WheelQuickAction.iconAndLabel(): Pair<ImageVector, Int> = when (this) {
+  WheelQuickAction.RULER -> InkSymbols.ruler to R.string.qlottoe_wheel_action_ruler
+  WheelQuickAction.EYEDROPPER -> InkSymbols.eyedropper to R.string.qlottoe_wheel_action_eyedropper
+  WheelQuickAction.LASSO -> InkSymbols.lasso to R.string.qlottoe_wheel_action_lasso
+  WheelQuickAction.TAPE -> InkSymbols.tape to R.string.qlottoe_wheel_action_tape
+  WheelQuickAction.ERASER -> InkSymbols.eraser to R.string.qlottoe_wheel_action_eraser
+  WheelQuickAction.KEYBOARD -> FluidIcons.Keyboard to R.string.qlottoe_wheel_action_keyboard
+  WheelQuickAction.INSERT_SPACE -> FluidIcons.UnfoldMore to R.string.qlottoe_wheel_action_insert_space
+  WheelQuickAction.NEW_PAGE -> FluidIcons.Add to R.string.qlottoe_wheel_action_new_page
 }

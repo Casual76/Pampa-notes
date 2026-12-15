@@ -57,6 +57,7 @@ import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.SearchJump
+import dev.pampa.pampanotes.quaderno.WheelQuickAction
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
@@ -153,6 +154,12 @@ internal fun NotebookEditor(
   moveRecordingCandidates: List<NoteInfo> = emptyList(),
   /** Q6 · Riprova in modo non distruttivo la conversione dal file `.sdocx` privato (se presente). */
   onRetrySamsungConversion: (() -> Unit)? = null,
+  /** Lotto E · Azione rapida configurabile esposta nella ruota S Pen (`ESPERIENZA.md:65`). */
+  wheelQuickAction: WheelQuickAction = WheelQuickAction.RULER,
+  /** Lotto E · Suggerimenti tag esistenti in biblioteca per `NotebookTags`. */
+  allLibraryTags: List<String> = emptyList(),
+  /** Lotto E · Apre la scheda «Dettagli nota» (`ESPERIENZA.md:26`). */
+  onShowDetails: (() -> Unit)? = null,
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -171,9 +178,20 @@ internal fun NotebookEditor(
   var voices by voiceEdits::visible
   var follow by rememberSaveable { mutableStateOf(false) }
   var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
-  val timeline by produceState<ListeningIndex?>(null, note.pages, note.recordings, listening) {
-    value = null
-    if (listening) value = withContext(Dispatchers.Default) { ListeningIndex(note) }
+  // D12 / Lotto E · Indice riascolto attivo non solo durante la riproduzione, ma anche a player fermo appena la nota
+  // contiene ancore audio (disattivato durante una registrazione in corso).
+  val hasAudioAnchors = remember(note.pages, note.recordings, note.draft) {
+    note.draft == null && note.recordings.any { it.parts.isNotEmpty() } &&
+      note.pages.any { it.text.anchors.isNotEmpty() || it.strokes.any { s -> s.audio != null } }
+  }
+  val isListeningNow by rememberUpdatedState(listening)
+  val timeline by produceState<ListeningIndex?>(null, note.pages, note.recordings, hasAudioAnchors) {
+    if (!hasAudioAnchors) {
+      value = null
+      return@produceState
+    }
+    if (!isListeningNow && value != null) kotlinx.coroutines.delay(150L)
+    value = withContext(Dispatchers.Default) { ListeningIndex(note) }
   }
   val accent = MaterialTheme.colorScheme.primary.toArgb()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
@@ -311,6 +329,7 @@ internal fun NotebookEditor(
     }
   }
   var outlineOpen by remember(info.id) { mutableStateOf(false) }
+  var insertSpaceOpen by remember(info.id) { mutableStateOf(false) }
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
@@ -702,7 +721,7 @@ internal fun NotebookEditor(
     .onPreviewKeyEvent { key ->
       val event = key.nativeKeyEvent
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
-        paperTemplates || paperTints || outlineOpen ||
+        paperTemplates || paperTints || outlineOpen || insertSpaceOpen ||
         pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint ||
         createTable || editingTable != null || shareSheet) {
         return@onPreviewKeyEvent false
@@ -726,6 +745,25 @@ internal fun NotebookEditor(
           android.view.KeyEvent.KEYCODE_F -> if (event.repeatCount == 0) openSearch()
           android.view.KeyEvent.KEYCODE_Z -> if (!readingOnly) { if (event.isShiftPressed) redo() else undo() }
           android.view.KeyEvent.KEYCODE_Y -> if (!readingOnly) redo()
+          android.view.KeyEvent.KEYCODE_S -> if (!event.isShiftPressed) {
+            if (event.repeatCount == 0 && !readingOnly) {
+              finish()
+              scope.launch { if (session.flush()) onNotice(R.string.qlottoe_saved_now) }
+            }
+          } else return@onPreviewKeyEvent false
+          android.view.KeyEvent.KEYCODE_P -> if (!event.isShiftPressed) {
+            if (event.repeatCount == 0 && !info.locked) {
+              finish()
+              if (info.conversion == null) onPrint() else confirmPrint = true
+            }
+          } else return@onPreviewKeyEvent false
+          android.view.KeyEvent.KEYCODE_PLUS, android.view.KeyEvent.KEYCODE_EQUALS, android.view.KeyEvent.KEYCODE_NUMPAD_ADD ->
+            canvas?.zoomStep(1.25)
+          android.view.KeyEvent.KEYCODE_MINUS, android.view.KeyEvent.KEYCODE_NUMPAD_SUBTRACT ->
+            canvas?.zoomStep(0.8)
+          android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_NUMPAD_0 -> if (!event.isShiftPressed) {
+            canvas?.resetZoom()
+          } else return@onPreviewKeyEvent false
           else -> return@onPreviewKeyEvent false
         }
         true
@@ -836,6 +874,7 @@ internal fun NotebookEditor(
         )
       }
     }
+    val allBookmarks = remember(note.recordings) { note.recordings.flatMap { it.bookmarks } }
     EditorPlaybackBarHost(
       player = player,
       follow = follow,
@@ -850,9 +889,16 @@ internal fun NotebookEditor(
           }
         }
       }),
+      bookmarks = allBookmarks,
+      onJumpBookmark = { anchor -> playAt(anchor, anchor.startMs) },
     )
     if (note.paginated) {
-      PageStepper(state.index, note.pages.size, { finish(); follow = false; pageList = true }) {
+      PageStepper(
+        index = state.index,
+        count = note.pages.size,
+        bookmarked = page.isBookmarked,
+        open = { finish(); follow = false; pageList = true },
+      ) {
         finish()
         follow = false
         session.showPage(it)
@@ -1078,7 +1124,7 @@ internal fun NotebookEditor(
                   sheet.invalidate()
                 }
                 sheet.setWetHost(wetHostRef[0])
-                sheet.listening.index = timeline.takeIf { listening }
+                sheet.listening.index = timeline
                 sheet.listening.onJump = { choices ->
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
@@ -1176,7 +1222,36 @@ internal fun NotebookEditor(
         }
         val dock = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
         when {
-          readingOnly -> Unit
+          readingOnly -> {
+            val study = canvas?.study
+            if (study != null && study.count > 0) {
+              val revealed = study.revealed.size
+              val total = study.count
+              val allRevealed = revealed >= total
+              FluidFloatingCapsule(
+                modifier = dock.padding(bottom = FluidMetrics.GlassSpacing),
+                label = stringResource(R.string.qlottoe_tape_reading_counter, revealed, total),
+                placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
+              ) {
+                Text(
+                  text = stringResource(R.string.qlottoe_tape_reading_counter, revealed, total),
+                  style = MaterialTheme.typography.labelLarge,
+                  modifier = Modifier.padding(horizontal = FluidMetrics.GlassSpacing),
+                )
+                FluidCapsuleAction(
+                  FluidIcons.SkipNext,
+                  stringResource(R.string.qlottoe_tape_reading_next),
+                  { study.next() },
+                  enabled = !allRevealed,
+                )
+                FluidCapsuleAction(
+                  if (allRevealed) FluidIcons.VisibilityOff else FluidIcons.Visibility,
+                  stringResource(if (allRevealed) R.string.qlottoe_tape_reading_cover_all else R.string.qlottoe_tape_reading_reveal_all),
+                  { if (allRevealed) study.coverAll() else study.revealAll() },
+                )
+              }
+            }
+          }
           selection.isNotEmpty() -> SelectionDock(note, page, selection, canvas?.selectedObjects()?.second,
             { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
             onChange = { requested, next ->
@@ -1191,6 +1266,7 @@ internal fun NotebookEditor(
             onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
             onCopy = { cut -> canvas?.copySelection(cut) },
             recents = recentColors,
+            onListen = if (note.draft == null && note.recordings.any { it.parts.isNotEmpty() }) ::playLinked else null,
             onShare = if (!info.locked && onShareSelection != null) ({
               val render = canvas?.captureSelectionBitmap()
               // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
@@ -1256,9 +1332,52 @@ internal fun NotebookEditor(
         }
         wheel?.let { placement ->
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
-            NotebookWheel(placement, tools, ::setTools, dark && page.paperFollowsTheme,
-              state.canUndo, state.canRedo, undo, redo, onDismiss = { wheel = null },
-              recents = recentColors, onEyedropper = ::startEyedropper)
+            NotebookWheel(
+              placement = placement,
+              tools = tools,
+              onTools = ::setTools,
+              dark = dark && page.paperFollowsTheme,
+              canUndo = state.canUndo,
+              canRedo = state.canRedo,
+              onUndo = undo,
+              onRedo = redo,
+              onDismiss = { wheel = null },
+              recents = recentColors,
+              onEyedropper = ::startEyedropper,
+              quickAction = wheelQuickAction,
+              onQuickAction = { action ->
+                when (action) {
+                  WheelQuickAction.RULER -> {
+                    eyedropperActive = false
+                    canvas?.settleInk()
+                    rulerVisible = !rulerVisible
+                  }
+                  WheelQuickAction.EYEDROPPER -> startEyedropper()
+                  WheelQuickAction.LASSO -> setTools(tools.copy(selected = EditorTool.LASSO))
+                  WheelQuickAction.TAPE -> setTools(tools.copy(selected = EditorTool.TAPE))
+                  WheelQuickAction.ERASER -> setTools(tools.copy(selected = EditorTool.ERASER))
+                  WheelQuickAction.KEYBOARD -> {
+                    setTools(tools.copy(selected = EditorTool.TEXT))
+                    canvas?.editor?.focusForTyping()
+                  }
+                  WheelQuickAction.INSERT_SPACE -> {
+                    finish()
+                    focus.clearFocus()
+                    if (page.pdf == null) insertSpaceOpen = true
+                    else onNotice(R.string.qlottoe_insert_space_unavailable)
+                  }
+                  WheelQuickAction.NEW_PAGE -> {
+                    finish()
+                    focus.clearFocus()
+                    if (note.paginated) {
+                      session.insertPage()
+                    } else {
+                      session.insertVerticalSpace(state.index, page.height, 480f)
+                    }
+                  }
+                }
+              },
+            )
           }
         }
       }
@@ -1333,6 +1452,11 @@ internal fun NotebookEditor(
           if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
         })
         add(NoteCommand(R.string.qn_add_pdf_note, FluidIcons.PictureAsPdf, onAddPdf))
+        if (page.pdf == null) add(NoteCommand(R.string.qlottoe_insert_space, FluidIcons.UnfoldMore) {
+          finish()
+          focus.clearFocus()
+          insertSpaceOpen = true
+        })
         if (note.paginated) add(NoteCommand(R.string.qn_add_page, FluidIcons.Add) { session.insertPage() })
       }
     }
@@ -1374,21 +1498,38 @@ internal fun NotebookEditor(
           follow = false
           readPdf = true
         })
-        if (!readingOnly && page.images.any { !it.locked }) {
+        val editableImages = page.images.filterNot { page.isPaperBackgroundPhoto(it) }
+        if (!readingOnly && editableImages.isNotEmpty()) {
           add(NoteCommand(R.string.qn_manage_photos, FluidIcons.PhotoLibrary) {
             finish()
             focus.clearFocus()
-            val single = page.images.singleOrNull { !it.locked }
+            val single = editableImages.singleOrNull()
             image = single?.let { page.id to it }
             pictures = single == null
           })
         }
         if (!readingOnly) {
+          add(NoteCommand(
+            if (page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add,
+            if (page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
+          ) {
+            val next = !page.isBookmarked
+            if (session.setPageBookmark(state.index, next)) {
+              onNotice(if (next) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
+            }
+          })
           add(NoteCommand(R.string.qn_tags, FluidIcons.Label) {
             onEditorInput()
             focus.clearFocus()
             tagsOpen = true
           })
+          if (onShowDetails != null) {
+            add(NoteCommand(R.string.qlottoe_details_action, FluidIcons.Info) {
+              finish()
+              focus.clearFocus()
+              onShowDetails()
+            })
+          }
           add(NoteCommand(if (info.pinned) R.string.qlibrary_unpin else R.string.qlibrary_pin,
             if (info.pinned) FluidIcons.Filled.Star else FluidIcons.Star) {
             session.favorite(!info.pinned)
@@ -1410,6 +1551,13 @@ internal fun NotebookEditor(
         if (!readingOnly && page.pdf == null) add(NoteCommand(R.string.qn6b_paper_tint, FluidIcons.Palette) { paperTints = true })
         if (!readingOnly && page.pdf == null && (page.paper != Paper.PLAIN || page.paperTemplate != PaperTemplate.STANDARD)) {
           add(NoteCommand(R.string.qpage_spacing, FluidIcons.DragHandle) { spacings = true })
+        }
+        if (!readingOnly && note.paginated && note.pages.size > 1 && page.pdf == null) {
+          add(NoteCommand(R.string.qlottoe_page_apply_paper_all, FluidIcons.Layers) {
+            if (session.applyPaperToAllPages(page.paper, page.paperSpacing, page.paperTint, page.paperTemplate)) {
+              onNotice(R.string.qlottoe_page_apply_paper_all_done)
+            }
+          })
         }
         if (note.paginated) {
           val horizontal = pageScrollMode == PageScrollMode.HORIZONTAL
@@ -1485,10 +1633,59 @@ internal fun NotebookEditor(
         }
       }
     },
+    onJumpPage = { idx ->
+      outlineOpen = false
+      finish()
+      focus.clearFocus()
+      follow = false
+      if (idx in session.state.value.document.pages.indices) {
+        session.showPage(idx)
+        canvas?.scrollToPage(idx)
+      }
+    },
+    onJumpVoice = { anchor ->
+      outlineOpen = false
+      finish()
+      focus.clearFocus()
+      playAt(anchor, anchor.startMs)
+    },
     onDismiss = { outlineOpen = false },
   )
-  if (tagsOpen) NotebookTags(info.tags,
-    add = { session.addTag(it) }, remove = { session.removeTag(it) }, close = { tagsOpen = false })
+  FluidGlassSheet(
+    visible = insertSpaceOpen && !readingOnly && page.pdf == null,
+    onDismissRequest = { insertSpaceOpen = false },
+    paneTitle = stringResource(R.string.qlottoe_insert_space_title),
+  ) {
+    fun runSpace(delta: Float) {
+      insertSpaceOpen = false
+      finish()
+      val y = canvas?.visibleMidpointSheetY() ?: (page.height * 0.5f)
+      if (session.insertVerticalSpace(state.index, y, delta)) {
+        onNotice(R.string.qlottoe_insert_space_done)
+      } else {
+        onNotice(R.string.qlottoe_insert_space_unavailable)
+      }
+    }
+    FluidSheetScaffold(
+      title = stringResource(R.string.qlottoe_insert_space_title),
+      message = stringResource(R.string.qlottoe_insert_space_subtitle),
+      actions = {
+        FluidButton(stringResource(R.string.qn_cancel), { insertSpaceOpen = false }, style = FluidButtonStyle.Plain, fillWidth = true)
+      },
+    ) {
+      FluidButton(stringResource(R.string.qlottoe_insert_space_add_small), { runSpace(240f) }, style = FluidButtonStyle.Tinted, fillWidth = true)
+      FluidButton(stringResource(R.string.qlottoe_insert_space_add_medium), { runSpace(480f) }, style = FluidButtonStyle.Tinted, fillWidth = true)
+      FluidButton(stringResource(R.string.qlottoe_insert_space_add_large), { runSpace(960f) }, style = FluidButtonStyle.Tinted, fillWidth = true)
+      FluidButton(stringResource(R.string.qlottoe_insert_space_remove), { runSpace(-240f) }, style = FluidButtonStyle.Plain, fillWidth = true)
+    }
+  }
+  if (tagsOpen) NotebookTags(
+    tags = info.tags,
+    add = { session.addTag(it) },
+    remove = { session.removeTag(it) },
+    close = { tagsOpen = false },
+    suggestions = allLibraryTags,
+  )
   clearInk?.let { (expected, filter) ->
     FluidAlert(onDismissRequest = { clearInk = null }, title = stringResource(filter.clearLabel),
       message = stringResource(R.string.qtools_clear_keep),
@@ -1540,11 +1737,40 @@ internal fun NotebookEditor(
   image?.let { (imagePageId, selected) ->
     val targetPage = note.pages.firstOrNull { it.id == imagePageId } ?: page
     val linked = targetPage.text.figures.any { it.imageId == selected.id }
-    ImageEditorDialog(selected, info.id, media, linked, selected.asset.sha256 in note.missingMedia,
-      onDismiss = { image = null }) { replacement, pin ->
-      if (!session.reframePicture(targetPage.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
-      image = null
-    }
+    ImageEditorDialog(
+      image = selected,
+      noteId = info.id,
+      media = media,
+      following = linked,
+      waiting = selected.asset.sha256 in note.missingMedia,
+      onDismiss = { image = null },
+      apply = { replacement, pin ->
+        if (!session.reframePicture(targetPage.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
+        image = null
+      },
+      onDuplicate = { sourceImg ->
+        val latestDoc = session.state.value.document
+        val latestPage = latestDoc.pages.firstOrNull { it.id == targetPage.id }
+        if (latestPage != null) {
+          if (latestPage.images.size >= 10_000) {
+            onNotice(R.string.qn_photo_changed)
+          } else {
+            val maxLeft = (latestPage.width - sourceImg.width).coerceAtLeast(0f)
+            val maxTop = if (latestDoc.paginated) {
+              (latestPage.height - sourceImg.height).coerceAtLeast(0f)
+            } else 9_999_000f
+            val copyImg = sourceImg.copy(
+              id = java.util.UUID.randomUUID().toString(),
+              left = (sourceImg.left + 32f).coerceIn(0f, maxLeft),
+              top = (sourceImg.top + 32f).coerceIn(0f, maxTop),
+              locked = false,
+            )
+            session.editFrom(latestPage, latestPage.copy(images = latestPage.images + copyImg))
+          }
+        }
+        image = null
+      },
+    )
   }
   TableCreateSheet(
     visible = createTable && !readingOnly,
@@ -1779,24 +2005,43 @@ private fun EditorPlaybackBarHost(
   follow: Boolean,
   onToggleFollow: () -> Unit,
   onAddBookmark: ((String, Long) -> Unit)? = null,
+  bookmarks: List<Bookmark> = emptyList(),
+  onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
 ) {
   val playback by player.state.collectAsStateWithLifecycle()
-  if (playback.partId != null) PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark)
+  if (playback.partId != null) {
+    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark)
+  }
 }
 
 @Composable
-private fun PageStepper(index: Int, count: Int, open: () -> Unit, onIndex: (Int) -> Unit) {
+private fun PageStepper(
+  index: Int,
+  count: Int,
+  bookmarked: Boolean = false,
+  open: () -> Unit,
+  onIndex: (Int) -> Unit,
+) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
     FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) }, enabled = index > 0)
     val pageListLabel = stringResource(R.string.qn_page_list)
-    Box(
+    Row(
       modifier = Modifier
         .defaultMinSize(minWidth = FluidMetrics.TouchTarget, minHeight = FluidMetrics.TouchTarget)
         .semantics { onClick(label = pageListLabel, action = null) }
         .fluidPressable(onClick = open, role = Role.Button, focusShape = FluidCapsuleShape)
         .padding(horizontal = FluidMetrics.GlassSpacing),
-      contentAlignment = Alignment.Center,
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+      if (bookmarked) {
+        androidx.compose.material3.Icon(
+          imageVector = FluidIcons.Filled.Star,
+          contentDescription = stringResource(R.string.qlottoe_page_bookmark_badge),
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+      }
       Text(stringResource(R.string.qn_page, index + 1, count), style = MaterialTheme.typography.labelLarge)
     }
     FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_next), { onIndex(index + 1) }, enabled = index + 1 < count)

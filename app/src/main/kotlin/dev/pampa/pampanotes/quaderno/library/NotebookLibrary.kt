@@ -1,14 +1,19 @@
 package dev.pampa.pampanotes.quaderno.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,6 +23,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +54,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Cover
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
@@ -134,6 +141,16 @@ internal class LibraryExtras(
   val onRecord: ((String) -> Unit)? = null,
   /** NUCLEO §5.1 · ID dei documenti di tipo o versione futuri (sola visualizzazione in biblioteca). */
   val unsupported: Set<String> = emptySet(),
+  /** Lotto E · Ricerca locale con filtro opzionale sui campi indicizzati. */
+  val searchDetailedFiltered: (suspend (query: String, folderScope: Set<String>?, fields: Set<SearchFieldKind>?) -> SearchResponse)? = null,
+  /** Lotto E · Scheda «Dettagli nota» (`ESPERIENZA.md:26`). */
+  val onDetails: ((String) -> Unit)? = null,
+  /** Lotto E · Aggiunta/rimozione tag in lotto su più note selezionate (D54-safe). */
+  val onBatchUpdateTags: ((ids: List<String>, add: List<String>, remove: List<String>) -> Unit)? = null,
+  /** Lotto E · Rinomina globale di un tag da sidebar (D54-safe), con esito count per aggiornare `activeTag`. */
+  val onRenameTag: ((from: String, to: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
+  /** Lotto E · Eliminazione globale di un tag da sidebar (D54-safe), con esito count per uscire dalla vista tag. */
+  val onDeleteTag: ((tag: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
 )
 
 @Composable
@@ -206,8 +223,10 @@ private fun LibraryBrowser(
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
+  var searchFilters by remember { mutableStateOf(LibrarySearchFilters()) }
   LaunchedEffect(query.isBlank(), view) {
     if (query.isBlank() || view != LibraryView.Folder) searchScope = LibrarySearchScope.ALL
+    if (query.isBlank()) searchFilters = LibrarySearchFilters()
   }
   var sheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
   var sorting by rememberSaveable { mutableStateOf(false) }
@@ -215,7 +234,11 @@ private fun LibraryBrowser(
   var deleting by rememberSaveable { mutableStateOf<String?>(null) }
   var restoring by rememberSaveable { mutableStateOf<String?>(null) }
   var emptying by rememberSaveable { mutableStateOf(false) }
-  val detailedEnabled = extras.searchDetailed != null
+  var folderMenuId by rememberSaveable { mutableStateOf<String?>(null) }
+  var batchTagIds by remember { mutableStateOf<List<String>>(emptyList()) }
+  var renamingTag by remember { mutableStateOf<String?>(null) }
+  var deletingTag by remember { mutableStateOf<String?>(null) }
+  val detailedEnabled = extras.searchDetailedFiltered != null || extras.searchDetailed != null
   // H12 · Usa `library` (albero mostrato senza cestino/orfani) e include `current` così anche ROOT trova le sue note.
   val folderScopeIds = remember(searchScope, library, current, view) {
     if (view == LibraryView.Folder && searchScope == LibrarySearchScope.CURRENT_FOLDER) {
@@ -227,8 +250,11 @@ private fun LibraryBrowser(
     mutableStateOf(Triple(SearchResponse(), false, false))
   }
   var lastSearchedTerm by remember(detailedEnabled) { mutableStateOf("") }
-  LaunchedEffect(query.trim(), folderScopeIds, extras.searchRevision, available, detailedEnabled) {
-    val runner = extras.searchDetailed ?: return@LaunchedEffect
+  val activeSearchFields = searchFilters.searchFields()
+  LaunchedEffect(query.trim(), folderScopeIds, activeSearchFields, extras.searchRevision, available, detailedEnabled) {
+    val runnerFiltered = extras.searchDetailedFiltered
+    val runner = extras.searchDetailed
+    if (runnerFiltered == null && runner == null) return@LaunchedEffect
     val term = query.trim()
     if (term.isEmpty()) {
       lastSearchedTerm = ""
@@ -240,7 +266,8 @@ private fun LibraryBrowser(
     if (typingDelta) kotlinx.coroutines.delay(90L)
     lastSearchedTerm = term
     detailedState = try {
-      val response = runner(term, folderScopeIds)
+      val response = if (runnerFiltered != null) runnerFiltered(term, folderScopeIds, activeSearchFields)
+      else runner!!(term, folderScopeIds)
       Triple(response, false, response.incomplete)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -257,15 +284,30 @@ private fun LibraryBrowser(
   val noteById = remember(available) { available.associateBy { it.id } }
   val filtered = query.isNotBlank()
   val detailedResponse = detailedState.first
-  val detailedNoteHits = remember(detailedResponse.noteHits, noteById, type) {
-    detailedResponse.noteHits.filter { hit -> noteById[hit.noteId]?.let { !it.locked && type.accepts(it) } == true }
+  val searchNow = if (searchFilters.date == SearchDateFilter.ANY) 0L else (extras.now() / 60_000L) * 60_000L
+  val detailedNoteHits = remember(detailedResponse.noteHits, noteById, type, searchFilters, catalog.durations, searchNow) {
+    val allowedFields = searchFilters.searchFields()
+    detailedResponse.noteHits.filter { hit ->
+      val note = noteById[hit.noteId] ?: return@filter false
+      !note.locked && type.accepts(note) &&
+        (allowedFields == null || hit.field in allowedFields) &&
+        searchFilters.matchesNote(note, catalog.durations[note.id] != null, searchNow)
+    }
   }
-  val detailedTranscriptHits = remember(detailedResponse.transcriptHits, noteById, type) {
-    detailedResponse.transcriptHits.filter { hit -> noteById[hit.noteId]?.let { !it.locked && type.accepts(it) } == true }
+  val detailedTranscriptHits = remember(detailedResponse.transcriptHits, noteById, type, searchFilters, catalog.durations, searchNow) {
+    val allowedFields = searchFilters.searchFields()
+    detailedResponse.transcriptHits.filter { hit ->
+      val note = noteById[hit.noteId] ?: return@filter false
+      !note.locked && type.accepts(note) &&
+        (allowedFields == null || hit.field in allowedFields) &&
+        searchFilters.matchesNote(note, catalog.durations[note.id] != null, searchNow)
+    }
   }
   val inFolder = !filtered && view == LibraryView.Folder
   val inTrash = !filtered && view == LibraryView.Trash
   val folderSort = library.sort(current)
+  val folderSortReversed = library.isSortReversed(current)
+  val pinnedFirst = library.pinnedFirst
   val locale = fluidFormatLocale()
   val children = remember(library.folders, names, current, inFolder) {
     if (!inFolder) emptyList() else library.folders.keys.filter { library.folders.getValue(it).parentId == current }
@@ -288,9 +330,9 @@ private fun LibraryBrowser(
     }
   }
   val calendar = rememberLibraryCalendar()
-  // D55 / N3 · Nella cartella di serie mesi di creazione; supportati anche modifica e titolo, ricordati per cartella.
-  val sections = remember(notes, view, extras.opened, calendar.zone, filtered, folderSort, locale) {
-    librarySections(view, notes, extras.opened, calendar.zone, filtered, folderSort, locale)
+  // D55 / N3 / Lotto E · Nella cartella mesi di creazione (o modifica/titolo), con direzione invertibile e Preferiti in cima.
+  val sections = remember(notes, view, extras.opened, calendar.zone, filtered, folderSort, folderSortReversed, pinnedFirst, locale) {
+    librarySections(view, notes, extras.opened, calendar.zone, filtered, folderSort, locale, folderSortReversed, pinnedFirst)
   }
   val coverNote = remember(coverId, notes) {
     coverId?.let { id -> notes.firstOrNull { it.id == id && it.trashedAt == null } }
@@ -472,6 +514,15 @@ private fun LibraryBrowser(
       }
     },
     unsupportedIds = extras.unsupported,
+    onBatchTags = if (extras.onBatchUpdateTags != null && chosen.any { !it.locked }) ({
+      batchTagIds = chosen.filter { !it.locked }.map { it.id }
+    }) else null,
+    onDetails = extras.onDetails?.let { openDetails ->
+      { id ->
+        choice.exit()
+        openDetails(id)
+      }
+    },
   )
 
   // Indietro (ESPERIENZA §1, D55): il cassetto si chiude da sé; poi ricerca, vista, cartella sopra; dalla radice esce.
@@ -548,6 +599,12 @@ private fun LibraryBrowser(
         onImport = if (writes) ({ onImport(current) }) else null,
         onTag = ::browseTag,
         onToggleCollapse = ::toggleCollapse,
+        onTagCommand = if (extras.onRenameTag != null || extras.onDeleteTag != null) ({ tag, cmd ->
+          when (cmd) {
+            TagCommand.Rename -> if (extras.onRenameTag != null) renamingTag = tag
+            TagCommand.Delete -> if (extras.onDeleteTag != null) deletingTag = tag
+          }
+        }) else null,
       )
     }
     val settingsFooter: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? =
@@ -741,6 +798,7 @@ private fun LibraryBrowser(
             count = counts[id] ?: 0,
             enabled = !selecting,
             onClick = { visit(id) },
+            onLongClick = if (storage.readFailed) null else ({ folderMenuId = id }),
           )
         }
       }
@@ -757,10 +815,18 @@ private fun LibraryBrowser(
         }
       }
       if (richSearch) {
-        if (view == LibraryView.Folder && library.folders.isNotEmpty()) {
-          item("search-scope") {
-            LibrarySearchScopeBar(scope = searchScope, onScope = { searchScope = it })
-          }
+        item("search-scope") {
+          val canScopeFolder = view == LibraryView.Folder && library.folders.isNotEmpty()
+          LibrarySearchScopeBar(
+            scope = if (canScopeFolder) searchScope else LibrarySearchScope.ALL,
+            onScope = { next ->
+              if (canScopeFolder) searchScope = next
+            },
+            showFolderScope = canScopeFolder,
+            filters = searchFilters,
+            availableTags = drawerTags.map { it.first },
+            onFilters = { searchFilters = it },
+          )
         }
         if (detailedNoteHits.isNotEmpty()) {
           if (detailedTranscriptHits.isNotEmpty()) {
@@ -992,6 +1058,8 @@ private fun LibraryBrowser(
     onSpacing = { spacing -> storage.update { it.withSpacing(current, spacing, extras.defaultSpacing) } },
     defaultPaper = extras.defaultPaper,
     defaultSpacing = extras.defaultSpacing,
+    onTint = { tint -> storage.update { it.withTint(current, tint) } },
+    onTemplate = { tpl -> storage.update { it.withTemplate(current, tpl) } },
     onMoveNotes = { destination ->
       if (sheet == LibrarySheet.MoveNotes) {
         sheet = null
@@ -1055,14 +1123,242 @@ private fun LibraryBrowser(
             disclosure = false,
             badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
             onClick = {
-              sorting = false
               storage.update { it.withSort(current, mode) }
+            },
+          )
+        }
+      }
+      FluidListGroup {
+        FluidToggleRow(
+          title = stringResource(R.string.qlottoe_sort_direction_title),
+          subtitle = stringResource(R.string.qlottoe_sort_direction_subtitle),
+          checked = folderSortReversed,
+          onCheckedChange = { rev -> storage.update { it.withSortReversed(current, rev) } },
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = stringResource(R.string.qlottoe_sort_pinned_first_title),
+          subtitle = stringResource(R.string.qlottoe_sort_pinned_first_subtitle),
+          checked = pinnedFirst,
+          onCheckedChange = { pinTop -> storage.update { it.withPinnedFirst(pinTop) } },
+        )
+      }
+    }
+  }
+  val activeFolderMenu = folderMenuId?.takeIf { it in library.folders }
+  FluidGlassSheet(
+    visible = activeFolderMenu != null,
+    onDismissRequest = { folderMenuId = null },
+    paneTitle = stringResource(R.string.qlottoe_folder_actions_title),
+  ) {
+    val fid = activeFolderMenu ?: return@FluidGlassSheet
+    val fname = names[fid] ?: ""
+    FluidSheetScaffold(
+      title = fname.ifBlank { stringResource(R.string.qlottoe_folder_actions_title) },
+      actions = {
+        FluidButton(stringResource(R.string.qn_cancel), { folderMenuId = null }, style = FluidButtonStyle.Plain, fillWidth = true)
+      },
+    ) {
+      FluidListGroup {
+        FluidListRow(
+          title = stringResource(R.string.qlibrary_rename),
+          subtitle = "",
+          leading = { Icon(FluidIcons.Edit, contentDescription = null) },
+          disclosure = false,
+          onClick = {
+            folderMenuId = null
+            command(fid, FolderCommand.Rename)
+          },
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.qlottoe_folder_paper_action),
+          subtitle = "",
+          leading = { Icon(FluidIcons.GridView, contentDescription = null) },
+          disclosure = false,
+          onClick = {
+            folderMenuId = null
+            visit(fid)
+            sheet = LibrarySheet.Paper
+          },
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.qlibrary_move),
+          subtitle = "",
+          leading = { Icon(FluidIcons.DriveFileMove, contentDescription = null) },
+          disclosure = false,
+          onClick = {
+            folderMenuId = null
+            command(fid, FolderCommand.Move)
+          },
+        )
+        if (extras.onDeleteFolder != null) {
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.qlibrary_trash),
+            subtitle = "",
+            leading = { Icon(FluidIcons.Delete, contentDescription = null) },
+            disclosure = false,
+            onClick = {
+              folderMenuId = null
+              command(fid, FolderCommand.Delete)
             },
           )
         }
       }
     }
   }
+  FluidGlassSheet(
+    visible = batchTagIds.isNotEmpty() && extras.onBatchUpdateTags != null,
+    onDismissRequest = { batchTagIds = emptyList() },
+    paneTitle = stringResource(R.string.qlottoe_batch_tags_title),
+  ) {
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+      var input by remember(batchTagIds) { mutableStateOf("") }
+      val trimmed = input.trim()
+      val validTag = isValidLibraryTagInput(input)
+      FluidSheetScaffold(
+        title = stringResource(R.string.qlottoe_batch_tags_title),
+        message = stringResource(R.string.qlottoe_batch_tags_subtitle),
+        actions = {
+          FluidButton(
+            text = stringResource(R.string.qlottoe_batch_tags_add_button),
+            onClick = {
+              val targetIds = batchTagIds
+              batchTagIds = emptyList()
+              choice.exit()
+              extras.onBatchUpdateTags?.invoke(targetIds, listOf(trimmed), emptyList())
+            },
+            enabled = validTag,
+            fillWidth = true,
+          )
+          FluidButton(
+            text = stringResource(R.string.qlottoe_batch_tags_remove_button),
+            onClick = {
+              val targetIds = batchTagIds
+              batchTagIds = emptyList()
+              choice.exit()
+              extras.onBatchUpdateTags?.invoke(targetIds, emptyList(), listOf(trimmed))
+            },
+            enabled = trimmed.isNotEmpty(),
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+          )
+          FluidButton(stringResource(R.string.qn_cancel), { batchTagIds = emptyList() }, style = FluidButtonStyle.Plain, fillWidth = true)
+        },
+      ) {
+        FluidTextField(
+          value = input,
+          onValueChange = { input = it },
+          label = stringResource(R.string.qn_tags_new),
+          keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (drawerTags.isNotEmpty()) {
+          Text(
+            text = stringResource(R.string.qlottoe_tags_suggestions),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          @OptIn(ExperimentalLayoutApi::class)
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+            verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+          ) {
+            for ((existingTag, _) in drawerTags.take(16)) {
+              FluidChip(
+                label = existingTag,
+                selected = trimmed.equals(existingTag, ignoreCase = true),
+                onClick = { input = existingTag },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  FluidGlassSheet(
+    visible = renamingTag != null && extras.onRenameTag != null,
+    onDismissRequest = { renamingTag = null },
+    paneTitle = stringResource(R.string.qlottoe_tag_rename_title),
+  ) {
+    val sourceTag = renamingTag ?: return@FluidGlassSheet
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+      var nextName by remember(sourceTag) { mutableStateOf(sourceTag) }
+      val cleaned = nextName.trim()
+      val validTarget = isValidLibraryTagInput(nextName) && cleaned != sourceTag
+      FluidSheetScaffold(
+        title = stringResource(R.string.qlottoe_tag_rename_title),
+        actions = {
+          FluidButton(
+            text = stringResource(R.string.qlottoe_tag_rename_confirm),
+            onClick = {
+              renamingTag = null
+              extras.onRenameTag?.invoke(sourceTag, cleaned) { count ->
+                if (count > 0 && activeTag != null && canonicalTagKey(activeTag!!) == canonicalTagKey(sourceTag)) {
+                  activeTag = cleaned
+                }
+              }
+            },
+            enabled = validTarget,
+            fillWidth = true,
+          )
+          FluidButton(stringResource(R.string.qn_cancel), { renamingTag = null }, style = FluidButtonStyle.Plain, fillWidth = true)
+        },
+      ) {
+        FluidTextField(
+          value = nextName,
+          onValueChange = { nextName = it },
+          label = stringResource(R.string.qlottoe_tag_rename_hint),
+          keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
+  }
+  deletingTag?.let { targetTag ->
+    FluidAlert(
+      onDismissRequest = { deletingTag = null },
+      title = stringResource(R.string.qlottoe_tag_delete_title),
+      message = stringResource(R.string.qlottoe_tag_delete_message, targetTag),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.qn_cancel), { deletingTag = null }),
+        FluidAlertAction(
+          stringResource(R.string.qlottoe_tag_delete_confirm),
+          {
+            deletingTag = null
+            extras.onDeleteTag?.invoke(targetTag) { count ->
+              if (count > 0 && activeTag != null && canonicalTagKey(activeTag!!) == canonicalTagKey(targetTag)) {
+                browse(LibraryView.All)
+              }
+            }
+          },
+          FluidAlertAction.Emphasis.Destructive,
+        ),
+      ),
+    )
+  }
+}
+
+private fun isValidLibraryTagInput(raw: String): Boolean {
+  if (raw.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return false
+  val trimmed = raw.trim()
+  if (trimmed.isEmpty() || trimmed.length > 256) return false
+  var i = 0
+  while (i < trimmed.length) {
+    val ch = trimmed[i]
+    if (ch.isLowSurrogate()) return false
+    if (ch.isHighSurrogate()) {
+      if (i + 1 >= trimmed.length || !trimmed[i + 1].isLowSurrogate()) return false
+      i += 2
+    } else {
+      i++
+    }
+  }
+  val normalized = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFC)
+  return normalized.isNotEmpty() && normalized.length <= 256
 }
 
 /** Nel cestino la riga sotto il titolo dice da dove viene la nota e quanto resta (D52). */

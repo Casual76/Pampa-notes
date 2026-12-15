@@ -32,9 +32,10 @@ import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.ToolPreferences
+import dev.pampa.pampanotes.quaderno.tools.iconAndLabel
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 
-private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll }
+private enum class SettingsPicker { Pen, Paper, Theme, Lead, PageScroll, WheelQuick }
 
 /** R38 · E-121 · Sezioni del guscio adattivo [FluidSettingsPanes] (due pannelli da 840 dp in su, una colonna sotto). */
 internal enum class QuadernoSettingsSection {
@@ -77,6 +78,8 @@ internal fun QuadernoSettingsPage(
   onReducedMotion: ((Boolean) -> Unit)? = null,
   lastBackupLabel: String? = null,
   onOpenBackupFolder: (() -> Unit)? = null,
+  wheelQuickAction: WheelQuickAction = WheelQuickAction.RULER,
+  onWheelQuickAction: ((WheelQuickAction) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val toolPrefs = remember(context) { ToolPreferences(context) }
@@ -252,6 +255,15 @@ internal fun QuadernoSettingsPage(
                   checked = leftHanded,
                   onCheckedChange = onLeftHanded,
                 )
+                if (onWheelQuickAction != null) {
+                  FluidListDivider()
+                  FluidListRow(
+                    title = stringResource(R.string.qlottoe_wheel_quick_title),
+                    subtitle = stringResource(wheelQuickAction.iconAndLabel().second),
+                    onClick = { picker = SettingsPicker.WheelQuick },
+                    modifier = Modifier.testTag("qsettings:wheel-quick"),
+                  )
+                }
               }
             }
           }
@@ -486,6 +498,42 @@ internal fun QuadernoSettingsPage(
               }
             },
           )
+        }
+      }
+    }
+  }
+
+  if (onWheelQuickAction != null) {
+    val wheelQuickTitle = stringResource(R.string.qlottoe_wheel_quick_title)
+    FluidGlassSheet(
+      visible = picker == SettingsPicker.WheelQuick,
+      onDismissRequest = { picker = null },
+      paneTitle = wheelQuickTitle,
+    ) {
+      FluidSheetScaffold(
+        title = wheelQuickTitle,
+        message = stringResource(R.string.qlottoe_wheel_quick_detail),
+      ) {
+        FluidListGroup {
+          WheelQuickAction.entries.forEachIndexed { index, action ->
+            if (index > 0) FluidListDivider()
+            val chosen = wheelQuickAction == action
+            val (icon, labelRes) = action.iconAndLabel()
+            FluidListRow(
+              title = stringResource(labelRes),
+              subtitle = "",
+              leading = { Icon(icon, contentDescription = null) },
+              selected = chosen,
+              disclosure = false,
+              badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+              onClick = {
+                if (picker == SettingsPicker.WheelQuick) {
+                  onWheelQuickAction(action)
+                  picker = null
+                }
+              },
+            )
+          }
         }
       }
     }

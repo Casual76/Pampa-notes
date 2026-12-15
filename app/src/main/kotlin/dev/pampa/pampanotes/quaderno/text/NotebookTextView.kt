@@ -416,16 +416,40 @@ class NotebookTextView(context: Context) : EditText(context) {
       changeIndent(if (event.isShiftPressed) -1 else 1)
       return true
     }
-    if ((!event.isCtrlPressed && !event.isMetaPressed) || event.isAltPressed) return false
+    if (!event.isCtrlPressed && !event.isMetaPressed) return false
+    // Lotto E · Scorciatoie Book Cover Keyboard per titoli (Ctrl+Alt sinistra + 1/2/3/0, mai AltGr destro).
+    if (event.isAltPressed && (event.metaState and KeyEvent.META_ALT_RIGHT_ON) == 0 && !event.isShiftPressed) {
+      val preset = when (keyCode) {
+        KeyEvent.KEYCODE_1 -> TextPreset.TITLE
+        KeyEvent.KEYCODE_2 -> TextPreset.SUBTITLE
+        KeyEvent.KEYCODE_3 -> TextPreset.HEADING_3
+        KeyEvent.KEYCODE_0 -> TextPreset.BODY
+        else -> return false
+      }
+      if (event.repeatCount == 0) applyPreset(preset)
+      return true
+    }
+    if (event.isAltPressed) return false
+    if (event.isShiftPressed) {
+      when (keyCode) {
+        KeyEvent.KEYCODE_X -> if (event.repeatCount == 0) toggleStrike()
+        KeyEvent.KEYCODE_7 -> if (event.repeatCount == 0) toggleList(ParagraphList.NUMBERED)
+        KeyEvent.KEYCODE_8 -> if (event.repeatCount == 0) toggleList(ParagraphList.BULLET)
+        KeyEvent.KEYCODE_9 -> if (event.repeatCount == 0) toggleList(ParagraphList.CHECKLIST)
+        KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        KeyEvent.KEYCODE_Z -> history(true)
+        else -> return false
+      }
+      return true
+    }
     when (keyCode) {
       KeyEvent.KEYCODE_C -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.copy)
       KeyEvent.KEYCODE_X -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.cut)
-      KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(
-        if (event.isShiftPressed) android.R.id.pasteAsPlainText else android.R.id.paste)
+      KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.paste)
       KeyEvent.KEYCODE_B -> toggleBold()
       KeyEvent.KEYCODE_I -> toggleItalic()
       KeyEvent.KEYCODE_U -> toggleUnderline()
-      KeyEvent.KEYCODE_Z -> history(event.isShiftPressed)
+      KeyEvent.KEYCODE_Z -> history(false)
       KeyEvent.KEYCODE_Y -> history(true)
       else -> return false
     }

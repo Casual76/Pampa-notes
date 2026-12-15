@@ -62,6 +62,9 @@ internal fun ReferenceNotePane(
   onClose: () -> Unit,
   onNotice: (Int) -> Unit,
   onOpenLink: ((String) -> Unit)? = null,
+  onPickAnother: (() -> Unit)? = null,
+  initialPageIndex: Int = 0,
+  onPageChanged: ((Int) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val info = document.info
@@ -78,8 +81,9 @@ internal fun ReferenceNotePane(
 
   val systemDark = isSystemInDarkTheme()
   var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
-  var pageIndex by rememberSaveable(info.id) { mutableIntStateOf(0) }
+  var pageIndex by rememberSaveable(info.id) { mutableIntStateOf(initialPageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))) }
   val safeIndex = pageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+  LaunchedEffect(info.id, safeIndex) { onPageChanged?.invoke(safeIndex) }
   val page = document.pages[safeIndex]
   var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
@@ -139,6 +143,14 @@ internal fun ReferenceNotePane(
         contentDescription = stringResource(if (dark) R.string.qn_light else R.string.qn_dark),
         onClick = { dark = !dark },
       )
+      if (onPickAnother != null) {
+        FluidBarAction(
+          icon = FluidIcons.MenuBook,
+          contentDescription = stringResource(R.string.qlottoe_ref_change_note),
+          onClick = onPickAnother,
+          modifier = Modifier.testTag("qsplit:change"),
+        )
+      }
       FluidBarAction(
         icon = FluidIcons.SwapHoriz,
         contentDescription = stringResource(R.string.qlotto6_split_swap),

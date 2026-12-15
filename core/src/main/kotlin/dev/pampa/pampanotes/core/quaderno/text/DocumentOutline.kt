@@ -1,9 +1,12 @@
 package dev.pampa.pampanotes.core.quaderno.text
 
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
+import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
+import dev.pampa.pampanotes.core.quaderno.model.pageBookmarkLabel
 
 /**
  * N6b · Voce dell'indice del documento estratta dai titoli/sottotitoli/intestazioni di ogni pagina.
@@ -17,6 +20,41 @@ data class OutlineItem(
   val level: Int,
   val title: String,
 )
+
+/** Lotto E · Pagina contrassegnata da segnalibro (`page.bookmark`). */
+data class PageBookmarkEntry(
+  val pageIndex: Int,
+  val pageId: String,
+  val label: String?,
+)
+
+/** Lotto E · Riepilogo dei nastri di studio presenti su una pagina. */
+data class TapePageEntry(
+  val pageIndex: Int,
+  val pageId: String,
+  val tapeCount: Int,
+)
+
+/** Lotto E · Segnalibro vocale nel navigatore unificato del documento. */
+data class VoiceBookmarkEntry(
+  val recordingId: String,
+  val recordingTitle: String,
+  val bookmarkId: String,
+  val label: String,
+  val partId: String,
+  val timeMs: Long,
+)
+
+/** Lotto E · Indice unificato del documento (titoli H1–H3, pagine con segnalibro, nastri studio e segnalibri vocali). */
+data class DocumentNavigator(
+  val headings: List<OutlineItem> = emptyList(),
+  val pageBookmarks: List<PageBookmarkEntry> = emptyList(),
+  val tapePages: List<TapePageEntry> = emptyList(),
+  val voiceBookmarks: List<VoiceBookmarkEntry> = emptyList(),
+) {
+  val isEmpty: Boolean
+    get() = headings.isEmpty() && pageBookmarks.isEmpty() && tapePages.isEmpty() && voiceBookmarks.isEmpty()
+}
 
 /**
  * N6b · Estrae in modo deterministico l'indice strutturato (H1/H2/H3) di un [NotebookDocument] leggendo gli stili del
@@ -37,6 +75,41 @@ object DocumentOutline {
       if (result.size >= maxItems) break
     }
     return result
+  }
+
+  /** Lotto E · Estrae l'indice unificato (titoli, segnalibri pagina, nastri studio, segnalibri vocali). */
+  fun extractNavigator(document: NotebookDocument, maxHeadings: Int = DEFAULT_MAX_ITEMS): DocumentNavigator {
+    val headings = extract(document, maxHeadings)
+    val pageBookmarks = ArrayList<PageBookmarkEntry>()
+    val tapePages = ArrayList<TapePageEntry>()
+    for ((index, page) in document.pages.withIndex()) {
+      if (page.isBookmarked) {
+        pageBookmarks += PageBookmarkEntry(index, page.id, page.pageBookmarkLabel)
+      }
+      val tapes = page.strokes.count { it.brush == Brush.TAPE }
+      if (tapes > 0) {
+        tapePages += TapePageEntry(index, page.id, tapes)
+      }
+    }
+    val voiceBookmarks = ArrayList<VoiceBookmarkEntry>()
+    for (rec in document.recordings) {
+      for (bm in rec.bookmarks) {
+        voiceBookmarks += VoiceBookmarkEntry(
+          recordingId = rec.id,
+          recordingTitle = rec.title,
+          bookmarkId = bm.id,
+          label = bm.label,
+          partId = bm.audio.partId,
+          timeMs = bm.audio.startMs,
+        )
+      }
+    }
+    return DocumentNavigator(
+      headings = headings,
+      pageBookmarks = pageBookmarks,
+      tapePages = tapePages,
+      voiceBookmarks = voiceBookmarks,
+    )
   }
 
   private fun extractPage(page: NotePage, pageIndex: Int, maxItems: Int, out: MutableList<OutlineItem>) {

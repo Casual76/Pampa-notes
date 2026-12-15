@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto E · Pilastro 1: Voce D12, Spazio verticale, Azioni pagina, Immagini, Navigatore, Nastri, Ruota, Split -->
+  <string name="qlottoe_playback_forward_10s">Avanti di 10 secondi</string>
+  <string name="qlottoe_playback_prev_bookmark">Segnalibro precedente</string>
+  <string name="qlottoe_playback_next_bookmark">Segnalibro successivo</string>
+  <string name="qlottoe_selection_listen">Riascolta da qui</string>
+
+  <string name="qlottoe_insert_space">Inserisci spazio verticale</string>
+  <string name="qlottoe_insert_space_title">Spazio verticale</string>
+  <string name="qlottoe_insert_space_subtitle">Sposta grafia e immagini non bloccate sotto la metà visibile del foglio.</string>
+  <string name="qlottoe_insert_space_add_small">Aggiungi poco (+240)</string>
+  <string name="qlottoe_insert_space_add_medium">Aggiungi medio (+480)</string>
+  <string name="qlottoe_insert_space_add_large">Aggiungi ampio (+960)</string>
+  <string name="qlottoe_insert_space_remove">Riduci spazio (−240)</string>
+  <string name="qlottoe_insert_space_done">Spazio aggiornato sul foglio</string>
+  <string name="qlottoe_insert_space_unavailable">Non disponibile su pagine PDF o senza elementi sotto</string>
+
+  <string name="qlottoe_page_insert_before">Inserisci pagina prima</string>
+  <string name="qlottoe_page_duplicate_current">Duplica pagina corrente</string>
+  <string name="qlottoe_page_rotate">Ruota pagina 90°</string>
+  <string name="qlottoe_page_rotate_done">Orientamento pagina ruotato</string>
+  <string name="qlottoe_page_rotate_pdf_blocked">Le pagine con sfondo PDF mantengono il formato originale</string>
+  <string name="qlottoe_page_apply_paper_all">Applica carta a tutte le pagine</string>
+  <string name="qlottoe_page_apply_paper_all_done">Carta, tinta e modello applicati a tutte le pagine</string>
+  <string name="qlottoe_page_bookmark_add">Aggiungi segnalibro pagina</string>
+  <string name="qlottoe_page_bookmark_remove">Rimuovi segnalibro pagina</string>
+  <string name="qlottoe_page_bookmarked_notice">Pagina aggiunta ai segnalibri</string>
+  <string name="qlottoe_page_bookmark_removed_notice">Segnalibro pagina rimosso</string>
+  <string name="qlottoe_page_bookmark_badge">Segnalibro pagina</string>
+
+  <string name="qlottoe_image_rotate_left">Ruota a sinistra</string>
+  <string name="qlottoe_image_rotate_right">Ruota a destra</string>
+  <string name="qlottoe_image_lock">Blocca posizione</string>
+  <string name="qlottoe_image_unlock">Sblocca posizione</string>
+  <string name="qlottoe_image_duplicate">Duplica</string>
+  <string name="qlottoe_image_locked_hint">Immagine bloccata sul foglio</string>
+
+  <string name="qlottoe_nav_title">Navigatore</string>
+  <string name="qlottoe_nav_section_headings">Titoli</string>
+  <string name="qlottoe_nav_section_page_bookmarks">Pagine salvate</string>
+  <string name="qlottoe_nav_section_tapes">Nastri di studio</string>
+  <string name="qlottoe_nav_section_voice_bookmarks">Segnalibri vocali</string>
+  <string name="qlottoe_nav_empty">Nessun titolo, segnalibro o nastro in questa nota</string>
+  <string name="qlottoe_nav_page_label">Pagina %1$d</string>
+  <plurals name="qlottoe_nav_tape_count">
+    <item quantity="one">%1$d nastro</item>
+    <item quantity="other">%1$d nastri</item>
+  </plurals>
+
+  <string name="qlottoe_tape_reading_counter">%1$d/%2$d scoperti</string>
+  <string name="qlottoe_tape_reading_next">Prossimo</string>
+  <string name="qlottoe_tape_reading_cover_all">Copri tutti</string>
+  <string name="qlottoe_tape_reading_reveal_all">Scopri tutti</string>
+
+  <string name="qlottoe_wheel_quick_title">Azione rapida ruota</string>
+  <string name="qlottoe_wheel_quick_detail">Comando rapido accessibile direttamente nella ruota S Pen</string>
+  <string name="qlottoe_wheel_action_ruler">Righello</string>
+  <string name="qlottoe_wheel_action_eyedropper">Contagocce</string>
+  <string name="qlottoe_wheel_action_lasso">Lazo</string>
+  <string name="qlottoe_wheel_action_tape">Nastro studio</string>
+  <string name="qlottoe_wheel_action_eraser">Gomma</string>
+  <string name="qlottoe_wheel_action_keyboard">Tastiera</string>
+  <string name="qlottoe_wheel_action_insert_space">Spazio verticale</string>
+  <string name="qlottoe_wheel_action_new_page">Nuova pagina</string>
+
+  <string name="qlottoe_split_resize_cd">Trascina per ridimensionare i pannelli</string>
+  <string name="qlottoe_split_wider_main">Allarga nota principale</string>
+  <string name="qlottoe_split_wider_ref">Allarga nota affiancata</string>
+  <string name="qlottoe_split_reset">Ripristina proporzione predefinita</string>
+  <string name="qlottoe_ref_change_note">Cambia nota affiancata</string>
+  <string name="qlottoe_saved_now">Nota salvata</string>
+
+  <!-- Lotto E · Pilastro 2: Filtri ricerca, Tag in lotto, Gestione tag globale, Dettagli nota, Cartelle -->
+  <string name="qlottoe_filter_voice">Con voce</string>
+  <string name="qlottoe_filter_pdf">Solo PDF</string>
+  <string name="qlottoe_filter_pinned">Preferiti</string>
+  <string name="qlottoe_filter_written">Solo appunti</string>
+  <string name="qlottoe_filter_transcripts">Solo trascrizioni</string>
+  <string name="qlottoe_filter_week">Ultimi 7 giorni</string>
+  <string name="qlottoe_filter_month">Ultimi 30 giorni</string>
+  <string name="qlottoe_filter_clear">Azzera filtri</string>
+
+  <string name="qlottoe_batch_tags_action">Tag in lotto</string>
+  <string name="qlottoe_batch_tags_title">Tag sulle note selezionate</string>
+  <string name="qlottoe_batch_tags_subtitle">Le note bloccate non vengono modificate senza sblocco.</string>
+  <string name="qlottoe_batch_tags_add_button">Aggiungi tag</string>
+  <string name="qlottoe_batch_tags_remove_button">Rimuovi tag</string>
+  <plurals name="qlottoe_batch_tags_updated">
+    <item quantity="one">Tag aggiornati su %1$d nota</item>
+    <item quantity="other">Tag aggiornati su %1$d note</item>
+  </plurals>
+  <string name="qlottoe_tags_suggestions">Tag esistenti</string>
+  <string name="qlottoe_tag_rename_title">Rinomina tag</string>
+  <string name="qlottoe_tag_rename_hint">Nuovo nome del tag</string>
+  <string name="qlottoe_tag_rename_confirm">Rinomina</string>
+  <string name="qlottoe_tag_delete_title">Elimina tag da tutte le note</string>
+  <string name="qlottoe_tag_delete_message">Rimuovere «%1$s» da tutte le note non bloccate?</string>
+  <string name="qlottoe_tag_delete_confirm">Elimina</string>
+  <plurals name="qlottoe_tag_global_updated">
+    <item quantity="one">Aggiornata %1$d nota</item>
+    <item quantity="other">Aggiornate %1$d note</item>
+  </plurals>
+
+  <string name="qlottoe_details_action">Dettagli</string>
+  <string name="qlottoe_details_title">Dettagli nota</string>
+  <string name="qlottoe_details_folder">Cartella</string>
+  <string name="qlottoe_details_size">Dimensione su disco</string>
+  <string name="qlottoe_details_pages">Pagine</string>
+  <string name="qlottoe_details_continuous">Foglio continuo</string>
+  <string name="qlottoe_details_words">Parole</string>
+  <string name="qlottoe_details_strokes">Tratti penna</string>
+  <string name="qlottoe_details_tapes">Nastri di studio</string>
+  <string name="qlottoe_details_images">Immagini</string>
+  <string name="qlottoe_details_recordings">Registrazioni vocali</string>
+  <string name="qlottoe_details_pdf">Sfondo PDF</string>
+  <string name="qlottoe_details_missing_media">Media in attesa</string>
+  <string name="qlottoe_details_created">Creata</string>
+  <string name="qlottoe_details_updated">Modificata</string>
+  <string name="qlottoe_details_tags">Tag</string>
+  <string name="qlottoe_details_protected_note">Nota protetta: i conteggi di contenuto e i tag sono nascosti finché non viene sbloccata.</string>
+  <string name="qlottoe_details_yes">Sì</string>
+  <string name="qlottoe_details_no">No</string>
+
+  <string name="qlottoe_folder_paper_tint">Tinta carta</string>
+  <string name="qlottoe_folder_paper_template">Modello carta</string>
+  <string name="qlottoe_sort_direction_title">Inverti ordine</string>
+  <string name="qlottoe_sort_direction_subtitle">Mostra dalla prima all’ultima (o Z → A)</string>
+  <string name="qlottoe_sort_pinned_first_title">Preferiti in cima</string>
+  <string name="qlottoe_sort_pinned_first_subtitle">Mantieni sempre in alto le note preferite nella cartella</string>
+  <string name="qlottoe_folder_actions_title">Azioni cartella</string>
+  <string name="qlottoe_folder_paper_action">Carta per nuove note</string>
+</resources>

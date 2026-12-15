@@ -161,15 +161,47 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
       field = value
       if (value) {
         if (ruler == null && width > 0 && height > 0) {
-          ruler = SheetRuler.centeredIn(width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble())
+          val w = width.toDouble()
+          val h = height.toDouble()
+          ruler = savedRuler?.let { prev ->
+            prev.copy(
+              cx = prev.cx.coerceIn(0.0, w),
+              cy = prev.cy.coerceIn(0.0, h),
+            )
+          } ?: SheetRuler.centeredIn(w, h, resources.displayMetrics.density.toDouble())
         }
       } else {
+        ruler?.let { savedRuler = it }
         touch.cancelRuler()
         ruler = null
       }
       invalidate()
     }
   internal var ruler: SheetRuler? = null
+  private var savedRuler: SheetRuler? = null
+
+  /** Lotto E · Quota Y sul foglio corrispondente alla metà verticale dell'area visibile della pagina attiva. */
+  fun visibleMidpointSheetY(): Float {
+    val midScreen = ScreenPoint(width * 0.5, height * 0.5)
+    val sheetPt = screenToPage(midScreen)
+    return sheetPt.y.toFloat().coerceIn(0f, page.height)
+  }
+
+  /** Lotto E · Ingrandisce o riduce lo zoom rispetto al centro del foglio (scorciatoie tastiera Ctrl+ / Ctrl−). */
+  fun zoomStep(factor: Double) {
+    val current = transform ?: return
+    val center = ScreenPoint(width * 0.5, height * 0.5)
+    display(current.zoomBy(factor, center, center), fromScroll = true)
+  }
+
+  /** Lotto E · Ripristina lo zoom al 100% centrato (scorciatoia tastiera Ctrl+0). */
+  fun resetZoom() {
+    val current = transform ?: return
+    val center = ScreenPoint(width * 0.5, height * 0.5)
+    if (current.zoom > 0.01) {
+      display(current.zoomBy(1.0 / current.zoom, center, center), fromScroll = true)
+    }
+  }
   /** Lotto 5 · Invocato al passaggio su un angolo magnetico del righello per annunci TalkBack puntuali. */
   var onRulerSnap: (Int) -> Unit = {}
   internal val effectiveRuler: SheetRuler? get() = if (rulerVisible && !readingOnly && !eyedropperActive) ruler else null
@@ -1198,6 +1230,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
         accent = sheetAccent(darkPaper),
         activeEdgeSide = touch.activeRulerEdgeSide(),
         dragging = touch.isManipulatingRuler(),
+        segmentLengthUnits = touch.activeRulerSegmentUnits(),
       )
     }
     scroll.draw(canvas)
@@ -1412,8 +1445,13 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
         return true
       }
     }
+    val wasRuler = touch.isManipulatingRuler()
     val handled = touch.consume(event, stoppedFling)
-    if (study.pending) listening.cancelTap() else listening.input(event)
+    if (study.pending || stoppedFling || wasRuler || touch.isManipulatingRuler()) {
+      listening.cancelTap()
+    } else {
+      listening.input(event)
+    }
     return handled
   }
 

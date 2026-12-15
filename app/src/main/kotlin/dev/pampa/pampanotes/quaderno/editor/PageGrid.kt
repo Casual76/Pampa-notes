@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
@@ -79,8 +81,11 @@ import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectionMark
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.fluidClip
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -454,6 +459,17 @@ private fun TileFace(
     ) {
       bitmap?.let { ready ->
         Image(ready.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+      }
+      if (page.isBookmarked) {
+        Icon(
+          imageVector = FluidIcons.Filled.Star,
+          contentDescription = stringResource(R.string.qlottoe_page_bookmark_badge),
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(FluidMetrics.GlassSpacing / 2)
+            .size(18.dp),
+        )
       }
       if (selected != null) {
         FluidSelectionMark(selected = selected, onPhoto = true, contentDescription = null,

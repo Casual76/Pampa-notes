@@ -52,6 +52,23 @@ internal enum class PageScrollMode {
   }
 }
 
+/** Lotto E (`ESPERIENZA.md:65`) · Azione rapida configurabile esposta direttamente nella ruota della S Pen. */
+internal enum class WheelQuickAction {
+  RULER,
+  EYEDROPPER,
+  LASSO,
+  TAPE,
+  ERASER,
+  KEYBOARD,
+  INSERT_SPACE,
+  NEW_PAGE,
+  ;
+
+  companion object {
+    fun decode(raw: String?): WheelQuickAction = entries.firstOrNull { it.name == raw } ?: RULER
+  }
+}
+
 /**
  * Quello che questo dispositivo ricorda della biblioteca e non entra nelle note: quando è stata aperta ogni nota
  * («Tutte le note» e le recenti, D55), la vista griglia/elenco, le cartelle ripiegate nel cassetto, il tema, il
@@ -118,6 +135,16 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
 
   /** Q9c · Data/esito dell'ultimo backup locale cifrato verificato (mai la passphrase!). */
   var lastBackupVerified by mutableStateOf(preferences.getString(LAST_BACKUP_VERIFIED, null))
+    private set
+
+  /** Lotto E · Azione rapida configurabile nella ruota S Pen (`ESPERIENZA.md:65`). */
+  var wheelQuickAction by mutableStateOf(WheelQuickAction.decode(preferences.getString(WHEEL_QUICK_ACTION, null)))
+    private set
+
+  /** Lotto E · Proporzione del pannello principale nello schermo diviso con nota affiancata (`0.35f..0.65f`). */
+  var splitRatio by mutableStateOf(
+    preferences.getFloat(SPLIT_RATIO, 0.56f).takeIf { it.isFinite() }?.coerceIn(0.35f, 0.65f) ?: 0.56f,
+  )
     private set
 
   fun open(id: String, now: Long = System.currentTimeMillis()) {
@@ -226,6 +253,19 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putString(LAST_BACKUP_VERIFIED, label) }
   }
 
+  fun chooseWheelQuickAction(action: WheelQuickAction) {
+    if (wheelQuickAction == action) return
+    wheelQuickAction = action
+    preferences.edit { putString(WHEEL_QUICK_ACTION, action.name) }
+  }
+
+  fun chooseSplitRatio(ratio: Float) {
+    val clamped = ratio.takeIf { it.isFinite() }?.coerceIn(0.35f, 0.65f) ?: 0.56f
+    if (kotlin.math.abs(splitRatio - clamped) < 1e-4f) return
+    splitRatio = clamped
+    preferences.edit { putFloat(SPLIT_RATIO, clamped) }
+  }
+
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
@@ -241,5 +281,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val LEFT_HANDED = "left_handed"
     const val REDUCED_MOTION = "reduced_motion"
     const val LAST_BACKUP_VERIFIED = "last_backup_verified"
+    const val WHEEL_QUICK_ACTION = "wheel_quick_action"
+    const val SPLIT_RATIO = "split_ratio"
   }
 }

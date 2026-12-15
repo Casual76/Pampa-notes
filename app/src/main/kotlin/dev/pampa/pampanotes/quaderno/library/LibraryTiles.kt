@@ -112,14 +112,27 @@ internal fun LibraryFolderTile(
   count: Int,
   enabled: Boolean,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val subject = subjectIcon(folder.icon, name)
+  val actionsLabel = stringResource(R.string.qlottoe_folder_actions_title)
+  val shape = ContinuousCornerShape(FluidRadius.Card)
   FluidCard(
-    modifier = Modifier.semantics { role = Role.Button },
-    onClick = onClick,
-    enabled = enabled,
+    modifier = Modifier
+      .semantics {
+        role = Role.Button
+        if (onLongClick != null) onLongClick(label = actionsLabel, action = null)
+      }
+      .fluidPressable(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        enabled = enabled,
+        role = Role.Button,
+        focusShape = shape,
+      ),
     animateContent = false,
     glass = true,
+    enabled = enabled,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),

@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
@@ -56,6 +58,7 @@ internal fun NotebookTags(
   add: (String) -> Unit,
   remove: (String) -> Unit,
   close: () -> Unit,
+  suggestions: List<String> = emptyList(),
 ) {
   val title = stringResource(R.string.qn_tags)
   FluidGlassSheet(visible = true, onDismissRequest = close, paneTitle = title) {
@@ -124,6 +127,40 @@ internal fun NotebookTags(
                   )
                   FluidButton(stringResource(R.string.qn_tags_add), ::submit, enabled = entry.name != null,
                     fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
+                  val query = draft.text.trim()
+                  val matchingSuggestions = remember(suggestions, existing, query) {
+                    suggestions.asSequence()
+                      .filter { candidate ->
+                        val norm = candidate.tagName()
+                        norm !in existing && (query.isEmpty() || candidate.contains(query, ignoreCase = true))
+                      }
+                      .take(12)
+                      .toList()
+                  }
+                  if (matchingSuggestions.isNotEmpty() && existing.size < MaxTags) {
+                    Text(
+                      text = stringResource(R.string.qlottoe_tags_suggestions),
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+                      verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
+                    ) {
+                      for (suggested in matchingSuggestions) {
+                        FluidChip(
+                          label = suggested,
+                          selected = false,
+                          onClick = {
+                            draft = TextFieldValue()
+                            add(suggested)
+                          },
+                        )
+                      }
+                    }
+                  }
                 }
               }
               fluidGroupedItems(names, key = { it }, animateItems = false) { tag ->

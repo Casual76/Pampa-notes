@@ -37,6 +37,8 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
+import dev.pampa.pampanotes.core.quaderno.model.PaperTint
 import dev.pampa.pampanotes.quaderno.editor.spacingLabel
 import dev.pampa.pampanotes.ui.common.FolderIcon
 import dev.pampa.pampanotes.ui.common.folderAccent
@@ -115,6 +117,8 @@ internal fun LibraryFolderSheet(
   /** N4b · Carta e passo di serie delle Impostazioni per le cartelle senza scelta propria. */
   defaultPaper: Paper = Paper.PLAIN,
   defaultSpacing: Int = PaperSpacing.DEFAULT,
+  onTint: ((PaperTint) -> Unit)? = null,
+  onTemplate: ((PaperTemplate) -> Unit)? = null,
 ) {
   FluidGlassModalPortal(
     item = sheet,
@@ -257,8 +261,10 @@ internal fun LibraryFolderSheet(
         ) {
           val effectivePaper = library.paper(current, defaultPaper)
           val effectiveSpacing = library.spacing(current, defaultSpacing)
+          val effectiveTint = library.tint(current)
+          val effectiveTemplate = library.template(current)
           PaperChoices(effectivePaper, sheet == mode, onPaper)
-          if (effectivePaper != Paper.PLAIN) {
+          if (effectivePaper != Paper.PLAIN || effectiveTemplate != PaperTemplate.STANDARD) {
             FluidSectionHeader(stringResource(R.string.qpage_spacing))
             FluidListGroup {
               PaperSpacing.STEPS.forEachIndexed { index, step ->
@@ -271,6 +277,55 @@ internal fun LibraryFolderSheet(
                   disclosure = false,
                   badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
                   onClick = { if (sheet == mode) onSpacing(step) },
+                )
+              }
+            }
+          }
+          if (onTint != null) {
+            FluidSectionHeader(stringResource(R.string.qlottoe_folder_paper_tint))
+            FluidListGroup {
+              PaperTint.entries.forEachIndexed { index, tint ->
+                if (index > 0) FluidListDivider()
+                val chosen = effectiveTint == tint
+                val labelRes = when (tint) {
+                  PaperTint.WHITE -> R.string.qn6b_tint_white
+                  PaperTint.CREAM -> R.string.qn6b_tint_cream
+                  PaperTint.SAGE -> R.string.qn6b_tint_sage
+                  PaperTint.SKY -> R.string.qn6b_tint_sky
+                  PaperTint.SAND -> R.string.qn6b_tint_sand
+                  PaperTint.GRAY -> R.string.qn6b_tint_gray
+                }
+                FluidListRow(
+                  title = stringResource(labelRes),
+                  subtitle = "",
+                  selected = chosen,
+                  disclosure = false,
+                  badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+                  onClick = { if (sheet == mode) onTint(tint) },
+                )
+              }
+            }
+          }
+          if (onTemplate != null) {
+            FluidSectionHeader(stringResource(R.string.qlottoe_folder_paper_template))
+            FluidListGroup {
+              PaperTemplate.entries.forEachIndexed { index, template ->
+                if (index > 0) FluidListDivider()
+                val chosen = effectiveTemplate == template
+                val labelRes = when (template) {
+                  PaperTemplate.STANDARD -> R.string.qlotto4_template_standard
+                  PaperTemplate.CORNELL -> R.string.qlotto4_template_cornell
+                  PaperTemplate.STAFF -> R.string.qlotto4_template_staff
+                  PaperTemplate.ISOMETRIC -> R.string.qlotto4_template_isometric
+                  PaperTemplate.WIDE_MARGIN -> R.string.qlotto4_template_wide_margin
+                }
+                FluidListRow(
+                  title = stringResource(labelRes),
+                  subtitle = "",
+                  selected = chosen,
+                  disclosure = false,
+                  badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
+                  onClick = { if (sheet == mode) onTemplate(template) },
                 )
               }
             }
