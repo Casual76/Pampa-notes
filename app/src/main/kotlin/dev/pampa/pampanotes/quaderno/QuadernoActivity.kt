@@ -291,6 +291,7 @@ internal fun QuadernoApp(
             onAcceptGrammar = { id -> model.aria.acceptGrammarEdit(id) },
             onIgnoreGrammar = model.aria::ignoreGrammarEdit,
             onAcceptAllGrammar = { model.aria.acceptAllGrammarEdits() },
+            loadThumbnail = model.aria::loadRegionThumbnail,
           )
         }
         FluidGlassModalHost(state = host, backdrop = backdrop)
@@ -442,6 +443,14 @@ private fun NotebookPages(
         onOpenBackupFolder = model::requestBackupFolderPicker,
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
+        transcribeLocalMode = model.device.transcribeLocalMode,
+        onTranscribeLocalMode = model.device::chooseTranscribeLocalMode,
+        transcribeOnPc = model.device.transcribeOnPc,
+        onTranscribeOnPc = model.device::chooseTranscribeOnPc,
+        readPurgedCount = model::readPurgedCount,
+        onCompactPurged = model::compactPurgedTombstones,
+        onRebuildSearchIndex = model::rebuildSearchIndex,
+        onRunSelfCheck = model::runSelfCheck,
       )
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
@@ -643,6 +652,11 @@ private fun NotebookPages(
                 wheelQuickAction = model.device.wheelQuickAction,
                 allLibraryTags = allLibraryTags,
                 onShowDetails = { model.openNoteDetails(session.noteId) },
+                onShareAudio = model::shareRecordingAudio,
+                onShareTranscript = model::shareRecordingTranscript,
+                loadWaveform = model::loadRecordingWaveform,
+                loadQueueStatuses = model::recordingQueueStatuses,
+                queueVersion = model.transcriptionQueueVersion,
               )
             }
             if (refDoc != null) {
@@ -772,6 +786,13 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       model.executeLocalBackup(action, passphrase, authenticator)
     },
     onDismiss = model::dismissLocalBackupSheet,
+    folderLabel = model.device.backupTreeLabel,
+    catalog = model.backupCatalog,
+    selectedGenerationId = model.selectedBackupGenerationId,
+    onSelectGeneration = model::selectBackupGeneration,
+    onListGenerations = model::loadBackupGenerations,
+    onChangeFolder = model::changeBackupFolder,
+    onForgetFolder = model::forgetBackupFolder,
   )
   val details = model.visibleNoteDetails
   NoteDetailsSheet(
@@ -789,6 +810,8 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       onKeepBoth = model::resolveConflictKeepBoth,
       onUseDisk = { model.resolveConflictUseDisk(authenticator) },
       onDismiss = model::dismissConflictResolution,
+      diff = model.conflictDiff,
+      loadingDiff = model.conflictDiffLoading,
     )
   }
   val message = model.message

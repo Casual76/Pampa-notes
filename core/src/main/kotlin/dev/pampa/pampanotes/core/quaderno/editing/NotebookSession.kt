@@ -395,6 +395,60 @@ class NotebookSession private constructor(
     return removed
   }
 
+  /**
+   * Lotto F (T24) · Applica un ritaglio non distruttivo (`trimStartMs..trimEndMs`) alla parte [partId] in 1 passo Undo.
+   * L'audio originale resta intatto nel `.pn` privato e nei backup; l'export pulito (`CurrentCopy`/`CurrentAudio`)
+   * materializza solo l'intervallo visibile. Rifiutato se è attiva una bozza di registrazione.
+   */
+  @Synchronized fun trimRecordingPart(
+    recordingId: String,
+    partId: String,
+    startMs: Long,
+    endMs: Long?,
+  ): Boolean {
+    val snap = current.value
+    if (finished || snap.save == SaveState.CONFLICT || snap.document.draft != null) return false
+    val missing = snap.document.missingMedia
+    var applied = false
+    changeVoice(recordingId) { rec ->
+      val idx = rec.parts.indexOfFirst { it.id == partId }
+      if (idx < 0) return@changeVoice rec
+      val part = rec.parts[idx]
+      if (part.durationMs <= 0L || part.needsReview || part.asset.sha256 in missing) return@changeVoice rec
+      val minWindow = minOf(500L, part.durationMs)
+      val cleanStart = startMs.coerceIn(0L, (part.durationMs - minWindow).coerceAtLeast(0L))
+      val rawEnd = (endMs ?: part.durationMs).coerceIn(cleanStart + minWindow, part.durationMs)
+      if (rawEnd - cleanStart < minWindow) return@changeVoice rec
+      val normalizedEnd = rawEnd.takeIf { it < part.durationMs }
+      val updated = part.copy(trimStartMs = cleanStart, trimEndMs = normalizedEnd)
+      if (updated == part) return@changeVoice rec
+      applied = true
+      val nextParts = rec.parts.toMutableList().apply { this[idx] = updated }
+      rec.copy(parts = nextParts)
+    }
+    return applied
+  }
+
+  /** Lotto F (T24) · Ripristina l'audio completo non ritagliato della parte [partId] (o di tutte le parti) in 1 passo Undo. */
+  @Synchronized fun resetRecordingTrim(
+    recordingId: String,
+    partId: String? = null,
+  ): Boolean {
+    val snap = current.value
+    if (finished || snap.save == SaveState.CONFLICT || snap.document.draft != null) return false
+    var reset = false
+    changeVoice(recordingId) { rec ->
+      val nextParts = rec.parts.map { part ->
+        if ((partId == null || part.id == partId) && part.isTrimmed) {
+          reset = true
+          part.copy(trimStartMs = 0L, trimEndMs = null)
+        } else part
+      }
+      if (!reset) rec else rec.copy(parts = nextParts)
+    }
+    return reset
+  }
+
   private fun partOrder(recording: Recording, partId: String): Int =
     recording.parts.indexOfFirst { it.id == partId }.let { if (it >= 0) it else Int.MAX_VALUE }
 

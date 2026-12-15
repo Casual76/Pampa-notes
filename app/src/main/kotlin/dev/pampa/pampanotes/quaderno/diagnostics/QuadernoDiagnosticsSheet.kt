@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -21,11 +22,17 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
+import dev.antigravity.fluidengine.ui.fluid.icons.CleaningServices
 import dev.antigravity.fluidengine.ui.fluid.icons.ContentCopy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.fluid.icons.Science
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -48,6 +55,10 @@ import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
 internal fun QuadernoDiagnosticsSheet(
   visible: Boolean,
   onDismiss: () -> Unit,
+  readPurgedCount: (suspend () -> Int)? = null,
+  onCompactPurged: (suspend () -> Pair<Int, Int>)? = null,
+  onRebuildSearchIndex: (suspend () -> SearchIndexRebuildResult)? = null,
+  onRunSelfCheck: (suspend () -> SelfCheckReport)? = null,
 ) {
   val title = stringResource(R.string.qlotto6_diagnostics_title)
   FluidGlassSheet(
@@ -56,8 +67,14 @@ internal fun QuadernoDiagnosticsSheet(
     paneTitle = title,
   ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var feedback by remember(visible) { mutableStateOf<String?>(null) }
+    var feedbackError by remember(visible) { mutableStateOf(false) }
+    var purgedCount by remember(visible) { mutableStateOf<Int?>(null) }
+    var healthBusy by remember(visible) { mutableStateOf(false) }
+    var selfCheck by remember(visible) { mutableStateOf<SelfCheckReport?>(null) }
     val snapshot = remember(visible, revision) { QuadernoMetrics.snapshot() }
     val memory = remember(visible, revision) { QuadernoMetrics.measureMemory() }
     val wetInkState by WetInkStatus.state.collectAsState()
@@ -65,6 +82,15 @@ internal fun QuadernoDiagnosticsSheet(
     LaunchedEffect(visible, revision) {
       if (visible) {
         storage = QuadernoMetrics.measureStorage(context)
+        if (readPurgedCount != null) {
+          purgedCount = try {
+            readPurgedCount()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+        }
       }
     }
 
@@ -94,6 +120,7 @@ internal fun QuadernoDiagnosticsSheet(
                 }.isSuccess
               ) {
                 feedback = copiedText
+                feedbackError = false
               }
             },
             fillWidth = true,
@@ -106,6 +133,7 @@ internal fun QuadernoDiagnosticsSheet(
               QuadernoMetrics.reset()
               revision++
               feedback = resetDoneText
+              feedbackError = false
             },
             style = FluidButtonStyle.Tinted,
             fillWidth = true,
@@ -118,7 +146,7 @@ internal fun QuadernoDiagnosticsSheet(
       feedback?.let { msg ->
         FluidInlineMessage(
           message = msg,
-          tone = FluidTone.Success,
+          tone = if (feedbackError) FluidTone.Danger else FluidTone.Success,
           modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
       }
@@ -197,6 +225,151 @@ internal fun QuadernoDiagnosticsSheet(
           disclosure = false,
           modifier = Modifier.testTag("qdiag:storage"),
         )
+      }
+
+      val hasHealthActions = readPurgedCount != null || onCompactPurged != null ||
+        onRebuildSearchIndex != null || onRunSelfCheck != null
+      if (hasHealthActions) {
+        FluidSectionHeader(stringResource(R.string.qlottof_diag_health_title))
+        if (readPurgedCount != null) {
+          FluidListGroup {
+            FluidListRow(
+              title = stringResource(R.string.qlottof_diag_purged_row),
+              subtitle = purgedCount?.toString() ?: "—",
+              badge = purgedCount?.let { count ->
+                { FluidStatusBadge(label = count.toString(), tone = if (count > 500) FluidTone.Warning else FluidTone.Neutral) }
+              },
+              disclosure = false,
+              modifier = Modifier.testTag("qdiag:purged-count"),
+            )
+          }
+        }
+        if (onCompactPurged != null) {
+          FluidButton(
+            text = stringResource(R.string.qlottof_diag_compact_purged),
+            onClick = {
+              if (healthBusy) return@FluidButton
+              healthBusy = true
+              scope.launch {
+                try {
+                  val (before, after) = onCompactPurged()
+                  purgedCount = after
+                  revision++
+                  feedback = resources.getString(R.string.qlottof_diag_compact_done, before, after)
+                  feedbackError = false
+                } catch (cancelled: CancellationException) {
+                  throw cancelled
+                } catch (_: Exception) {
+                  feedback = resources.getString(R.string.qlottof_diag_health_error)
+                  feedbackError = true
+                } finally {
+                  healthBusy = false
+                }
+              }
+            },
+            enabled = !healthBusy,
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll,
+            leading = { FluidIcon(FluidIcons.CleaningServices, contentDescription = null) },
+            modifier = Modifier.testTag("qdiag:compact-purged"),
+          )
+        }
+        if (onRebuildSearchIndex != null) {
+          FluidButton(
+            text = stringResource(R.string.qlottof_diag_rebuild_search),
+            onClick = {
+              if (healthBusy) return@FluidButton
+              healthBusy = true
+              scope.launch {
+                try {
+                  val result = onRebuildSearchIndex()
+                  revision++
+                  feedback = resources.getQuantityString(
+                    R.plurals.qlottof_diag_rebuild_done,
+                    result.indexed,
+                    result.indexed,
+                    result.elapsedMs,
+                  )
+                  feedbackError = false
+                } catch (cancelled: CancellationException) {
+                  throw cancelled
+                } catch (_: Exception) {
+                  feedback = resources.getString(R.string.qlottof_diag_health_error)
+                  feedbackError = true
+                } finally {
+                  healthBusy = false
+                }
+              }
+            },
+            enabled = !healthBusy,
+            style = FluidButtonStyle.Tinted,
+            fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll,
+            leading = { FluidIcon(FluidIcons.Search, contentDescription = null) },
+            modifier = Modifier.testTag("qdiag:rebuild-search"),
+          )
+        }
+        if (onRunSelfCheck != null) {
+          FluidButton(
+            text = stringResource(R.string.qlottof_diag_selfcheck_run),
+            onClick = {
+              if (healthBusy) return@FluidButton
+              healthBusy = true
+              scope.launch {
+                try {
+                  selfCheck = onRunSelfCheck()
+                  feedback = null
+                  feedbackError = false
+                } catch (cancelled: CancellationException) {
+                  throw cancelled
+                } catch (_: Exception) {
+                  feedback = resources.getString(R.string.qlottof_diag_health_error)
+                  feedbackError = true
+                } finally {
+                  healthBusy = false
+                }
+              }
+            },
+            enabled = !healthBusy,
+            style = FluidButtonStyle.Plain,
+            fillWidth = true,
+            grip = FluidPressGrip.YieldsToScroll,
+            leading = { FluidIcon(FluidIcons.Science, contentDescription = null) },
+            modifier = Modifier.testTag("qdiag:selfcheck"),
+          )
+        }
+        selfCheck?.let { report ->
+          FluidInlineMessage(
+            message = stringResource(
+              if (report.passed) R.string.qlottof_diag_selfcheck_pass else R.string.qlottof_diag_selfcheck_fail,
+              report.totalMs,
+            ),
+            tone = if (report.passed) FluidTone.Success else FluidTone.Danger,
+            modifier = Modifier.testTag("qdiag:selfcheck-result").semantics { liveRegion = LiveRegionMode.Polite },
+          )
+          FluidListGroup {
+            report.items.forEachIndexed { idx, item ->
+              if (idx > 0) FluidListDivider()
+              val labelRes = when (item.kind) {
+                SelfCheckKind.SPATIAL_INDEX -> R.string.qlottof_diag_selfcheck_spatial
+                SelfCheckKind.INCREMENTAL_SAVE -> R.string.qlottof_diag_selfcheck_save
+                SelfCheckKind.Q11_MIGRATION -> R.string.qlottof_diag_selfcheck_q11
+              }
+              FluidListRow(
+                title = stringResource(labelRes),
+                subtitle = item.detail,
+                badge = {
+                  FluidStatusBadge(
+                    label = stringResource(if (item.passed) R.string.qlotto6_diagnostics_status_ok else R.string.qlotto6_diagnostics_status_warn),
+                    tone = if (item.passed) FluidTone.Success else FluidTone.Danger,
+                  )
+                },
+                disclosure = false,
+              )
+            }
+          }
+        }
       }
 
       Text(

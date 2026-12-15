@@ -304,8 +304,9 @@ private class Reconciliation(private val preferFirst: Boolean?) {
         recording.versions.forEach { child(it.id, "versions/${recording.id}") }
         for (part in recording.parts) {
           child(part.id, "parts/${recording.id}")
-          val old = parts.putIfAbsent(part.id, part)
-          if (old != null && old != part) conflicts.add("parts/${part.id}")
+          val normalized = part.copy(trimStartMs = 0L, trimEndMs = null)
+          val old = parts.putIfAbsent(part.id, normalized)
+          if (old != null && old != normalized) conflicts.add("parts/${part.id}")
         }
       }
     }

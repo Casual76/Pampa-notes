@@ -10,12 +10,21 @@ import dev.pampa.pampanotes.core.quaderno.transcription.ConfirmedBatch
 import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.core.quaderno.transcription.Media
 import dev.pampa.pampanotes.core.quaderno.transcription.Origin
+import dev.pampa.pampanotes.core.quaderno.transcription.Phase
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionQueue
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOrder
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionSource
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import java.io.File
+
+/** Lotto F (Q7) · Stato persistito per-registrazione nella coda locale durevole (`TranscriptionLedger`). */
+enum class RecordingQueueState {
+  QUEUED,
+  CHARGING,
+  WAITING_MEDIA,
+  FAILED,
+}
 
 data class TranscriptionPreferences(
   val paired: Boolean,
@@ -166,5 +175,37 @@ class NotebookTranscriptions internal constructor(
     } catch (failure: Exception) {
       throw UnconfirmedPublication(failure)
     }
+  }
+
+  /**
+   * Lotto F (Q7) · Legge in sola lettura lo stato delle registrazioni della nota [noteId] nella coda locale durevole.
+   * Restituisce solo job non terminali (escludendo completati/annullati) così `VoicePanel` mostra badge onesti.
+   */
+  fun pendingStatesForNote(
+    noteId: String,
+    waitingMediaRecordingIds: Set<String> = emptySet(),
+  ): Map<String, RecordingQueueState> {
+    val queue = try {
+      ledger.read()
+    } catch (_: Exception) {
+      return emptyMap()
+    }
+    val out = LinkedHashMap<String, RecordingQueueState>()
+    for (job in queue.jobs.values) {
+      if (job.pending.noteId != noteId || job.finished) continue
+      val recId = job.pending.recordingId
+      val state = when {
+        job.failed -> RecordingQueueState.FAILED
+        recId in waitingMediaRecordingIds -> RecordingQueueState.WAITING_MEDIA
+        job.pc == Phase.SKIPPED && job.local != Phase.SKIPPED && job.localMode == LocalMode.CHARGING ->
+          RecordingQueueState.CHARGING
+        else -> RecordingQueueState.QUEUED
+      }
+      val previous = out[recId]
+      if (previous == null || (previous == RecordingQueueState.FAILED && state != RecordingQueueState.FAILED)) {
+        out[recId] = state
+      }
+    }
+    return out
   }
 }

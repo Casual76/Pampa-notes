@@ -11,6 +11,8 @@ import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
+import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
+import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 
 /** N4b · Scelta del tema su questo dispositivo (Sistema di serie, Chiaro o Scuro). */
 internal enum class ThemeChoice {
@@ -147,6 +149,30 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   )
     private set
 
+  /** Lotto F (Q7) · Preferenze locali di trascrizione (solo coda locale durevole; 0 rete). */
+  var transcribeOnPc by mutableStateOf(preferences.getBoolean(TRANSCRIBE_ON_PC, true))
+    private set
+
+  var transcribeLocalMode by mutableStateOf(
+    LocalMode.entries.firstOrNull { it.name == preferences.getString(TRANSCRIBE_LOCAL_MODE, null) } ?: LocalMode.OFF,
+  )
+    private set
+
+  /** M6 · Snapshot atomico volatile letto dai thread IO di `NotebookStore` senza accoppiarsi allo stato Compose. */
+  @Volatile
+  private var transcriptionSnapshot = TranscriptionPreferences(
+    paired = false,
+    pc = transcribeOnPc,
+    local = transcribeLocalMode,
+  )
+
+  /** Lotto F (Q9c) · URI SAF ed etichetta leggibile della cartella backup locale persistita. */
+  var backupTreeUri by mutableStateOf(preferences.getString(BACKUP_TREE_URI, null))
+    private set
+
+  var backupTreeLabel by mutableStateOf(preferences.getString(BACKUP_TREE_LABEL, null))
+    private set
+
   fun open(id: String, now: Long = System.currentTimeMillis()) {
     opened = opened.record(id, now)
     preferences.edit { putString(OPENED, opened.encode()) }
@@ -266,6 +292,43 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putFloat(SPLIT_RATIO, clamped) }
   }
 
+  fun chooseTranscribeOnPc(enabled: Boolean) {
+    if (transcribeOnPc == enabled) return
+    transcribeOnPc = enabled
+    transcriptionSnapshot = TranscriptionPreferences(paired = false, pc = enabled, local = transcribeLocalMode)
+    preferences.edit { putBoolean(TRANSCRIBE_ON_PC, enabled) }
+  }
+
+  fun chooseTranscribeLocalMode(mode: LocalMode) {
+    if (transcribeLocalMode == mode) return
+    transcribeLocalMode = mode
+    transcriptionSnapshot = TranscriptionPreferences(paired = false, pc = transcribeOnPc, local = mode)
+    preferences.edit { putString(TRANSCRIBE_LOCAL_MODE, mode.name) }
+  }
+
+  fun transcriptionPreferences(paired: Boolean = false): TranscriptionPreferences =
+    transcriptionSnapshot.copy(paired = paired)
+
+  fun rememberBackupTree(uri: String, label: String?) {
+    val cleanLabel = label?.trim()?.takeIf { it.isNotEmpty() }
+    backupTreeUri = uri
+    backupTreeLabel = cleanLabel
+    preferences.edit {
+      putString(BACKUP_TREE_URI, uri)
+      if (cleanLabel != null) putString(BACKUP_TREE_LABEL, cleanLabel) else remove(BACKUP_TREE_LABEL)
+    }
+  }
+
+  fun clearBackupTree() {
+    if (backupTreeUri == null && backupTreeLabel == null) return
+    backupTreeUri = null
+    backupTreeLabel = null
+    preferences.edit {
+      remove(BACKUP_TREE_URI)
+      remove(BACKUP_TREE_LABEL)
+    }
+  }
+
   private companion object {
     const val OPENED = "opened"
     const val PREVIEW_TYPES = "preview_types"
@@ -283,5 +346,9 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val LAST_BACKUP_VERIFIED = "last_backup_verified"
     const val WHEEL_QUICK_ACTION = "wheel_quick_action"
     const val SPLIT_RATIO = "split_ratio"
+    const val TRANSCRIBE_ON_PC = "transcribe_on_pc"
+    const val TRANSCRIBE_LOCAL_MODE = "transcribe_local_mode"
+    const val BACKUP_TREE_URI = "backup_tree_uri"
+    const val BACKUP_TREE_LABEL = "backup_tree_label"
   }
 }

@@ -46,26 +46,71 @@ internal class CurrentCopy(
       val clean = include(prepared, "application/pdf")
       refs.forEachIndexed { index, ref -> pages[ref] = PdfBackground(clean, index) }
     }
+    val trimmedParts = note.recordings.flatMap { it.parts }.filter { it.isTrimmed }.associateBy { it.id }
     return note.copy(
       info = note.info.copy(folderId = NoteInfo.ROOT, locked = false),
       revision = 0,
       originals = emptyList(),
       missingMedia = emptySet(),
       recordings = note.recordings.map { recording ->
+        val cleanedParts = recording.parts.map { cleanAudio(id, it) }
+        val keptVersions = recording.versions
+          .filter { it.id == recording.currentVersion }
+          .map { version ->
+            if (trimmedParts.isEmpty()) version
+            else version.copy(
+              anchors = version.anchors.mapNotNull { anchor ->
+                remapAnchor(anchor.audio, trimmedParts)?.let { anchor.copy(audio = it) }
+              },
+            )
+          }
+        val keptBookmarks = if (trimmedParts.isEmpty()) recording.bookmarks else {
+          recording.bookmarks.mapNotNull { bm ->
+            remapAnchor(bm.audio, trimmedParts)?.let { bm.copy(audio = it) }
+          }
+        }
         recording.copy(
-          parts = recording.parts.map { cleanAudio(id, it) },
+          parts = cleanedParts,
+          bookmarks = keptBookmarks,
           manuallySelected = false,
           deferred = emptyList(),
-          versions = recording.versions.filter { it.id == recording.currentVersion },
+          versions = keptVersions,
         )
       },
       pages = note.pages.map { page ->
+        val nextText = if (trimmedParts.isEmpty()) page.text else {
+          page.text.copy(
+            anchors = page.text.anchors.mapNotNull { anchor ->
+              remapAnchor(anchor.audio, trimmedParts)?.let { anchor.copy(audio = it) }
+            },
+          )
+        }
+        val nextStrokes = if (trimmedParts.isEmpty()) page.strokes else {
+          page.strokes.map { stroke ->
+            val audio = stroke.audio ?: return@map stroke
+            if (audio.partId !in trimmedParts) stroke
+            else stroke.copy(audio = remapAnchor(audio, trimmedParts))
+          }
+        }
         page.copy(
+          text = nextText,
+          strokes = nextStrokes,
           pdf = page.pdf?.let { pages.getValue(it) },
           images = page.images.map { cleanImage(id, it) },
         )
       },
     )
+  }
+
+  private fun remapAnchor(anchor: AudioAnchor, trimmedParts: Map<String, RecordingPart>): AudioAnchor? {
+    val part = trimmedParts[anchor.partId] ?: return anchor
+    val start = part.effectiveStartMs
+    val end = part.effectiveEndMs
+    val duration = part.effectiveDurationMs
+    if (anchor.endMs < start || anchor.startMs > end) return null
+    val nextStart = (anchor.startMs - start).coerceIn(0L, duration)
+    val nextEnd = (anchor.endMs - start).coerceIn(nextStart, duration)
+    return anchor.copy(startMs = nextStart, endMs = nextEnd)
   }
 
   private fun cleanImage(id: String, image: PageImage): PageImage {
@@ -85,7 +130,14 @@ internal class CurrentCopy(
     val target = File.createTempFile("voice", ".audio", scratch)
     val mime = original(id, part.asset) { source -> projector.project(part, source, target) }
     require(mime.startsWith("audio/"))
-    return part.copy(asset = include(target, mime))
+    val clean = include(target, mime)
+    require(!part.isTrimmed || clean.sha256 != part.asset.sha256) { "Unapplied audio trim" }
+    return part.copy(
+      asset = clean,
+      durationMs = if (part.isTrimmed) part.effectiveDurationMs else part.durationMs,
+      trimStartMs = 0L,
+      trimEndMs = null,
+    )
   }
 
   private fun File.requireSignature(bytes: ByteArray) {

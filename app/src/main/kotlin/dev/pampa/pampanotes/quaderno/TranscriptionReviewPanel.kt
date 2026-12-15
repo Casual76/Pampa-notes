@@ -62,6 +62,12 @@ internal fun TranscriptionReviewPanel(
             if (review.waitingMedia > 0) Text(stringResource(R.string.qn_orders_waiting, review.waitingMedia))
             if (review.cancelled > 0) Text(stringResource(R.string.qn_orders_cancelled, review.cancelled))
           }
+          if (!review.route.computer && (review.pending > 0 || review.toAdd > 0 || review.recordings > 0)) {
+            FluidInlineMessage(
+              message = stringResource(R.string.qlottof_q7_offline_notice),
+              tone = FluidTone.Info,
+            )
+          }
           if (review.excluded > 0) FluidInlineMessage(
             message = stringResource(R.string.qn_orders_unchecked, review.excluded), tone = FluidTone.Warning)
           if (review.incompatible > 0) FluidInlineMessage(
