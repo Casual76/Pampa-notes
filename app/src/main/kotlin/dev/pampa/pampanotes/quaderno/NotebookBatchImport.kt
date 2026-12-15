@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -88,9 +89,7 @@ internal suspend fun prepareBatch(
           notes.add(note.info)
           check(revisions.put(note.info.id, note.revision) == null)
           recordingCount += note.recordings.count { it.canTranscribe }
-          if (note.info.locked) {
-            for (recording in note.recordings) recording.parts.mapTo(lockedAudioDigests) { it.asset.sha256 }
-          }
+          if (note.info.locked) lockedAudioDigests.addAll(note.audioDigests())
           if (note.recordings.any { it.parts.any { part -> part.needsReview } }) unverified.add(note.info.id)
         }
       } finally {

@@ -27,7 +27,6 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
-import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoSelfCheck
 import dev.pampa.pampanotes.quaderno.diagnostics.SelfCheckItem
 import dev.pampa.pampanotes.quaderno.diagnostics.SelfCheckKind
@@ -159,9 +158,16 @@ class LottoFDeviceTest {
       val aac = ChunkEncoder.encode(pcm, rate, ChunkSpec(0, 0, 4000), File(dir, "out"))
       assertEquals("audio/mp4", aac.mime)
 
+      var now = 0L
       val wave = RandomAccessFile(aac.file, "r").use { raf ->
         AudioWaveform.extractFromRaf(raf, durationMs = 4000, bars = 32,
-          decode = { _, _ -> throw TranscriptionError.Decode("Codec non disponibile") })
+          nanoTime = { now },
+          onPeaks = { fail("Il ripiego sui pacchetti non va in cache") },
+          decode = { _, checkpoint, _ ->
+            now += 15_000_000_000L
+            checkpoint()
+            fail("Il codec fermo doveva scadere")
+          })
       }
       assertEquals(32, wave.size)
       assertTrue(wave.all { it.isFinite() && it in 0f..1f })

@@ -6,10 +6,12 @@ import android.os.Build
 import dev.pampa.pampanotes.core.audio.PcmDecoder
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import java.io.File
 import java.io.FileDescriptor
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+internal typealias WaveformDecode = (FileDescriptor, () -> Unit, (ShortArray, Int) -> Unit) -> Unit
 
 /**
  * Lotto F (T24) · Estrae fuori dal main thread una forma d'onda compatta ([barCount] barre normalizzate `0f..1f`)
@@ -28,11 +32,20 @@ internal object AudioWaveform {
   private const val PREFIX = "wave-"
   private const val MIN_PACKET_BUFFER = 64 * 1024
   private const val MAX_PACKET_BUFFER = 16 * 1024 * 1024
+  private const val IDLE_TIMEOUT_NS = 15_000_000_000L
   private val decoder = Semaphore(1)
+  private val decodePcm: WaveformDecode = { fd, checkpoint, sink ->
+    PcmDecoder.stream(fd, checkpoint = checkpoint, sink = sink)
+  }
 
   /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
   fun sweepAbandoned(cacheDir: File) {
-    WaveformCache.sweepAbandoned(cacheDir)
+    // Migrazione dalle versioni di sviluppo che scrivevano le barre su disco.
+    fun removeLegacy(file: File) {
+      if (!Files.isSymbolicLink(file.toPath())) file.listFiles()?.forEach(::removeLegacy)
+      file.delete()
+    }
+    removeLegacy(File(cacheDir, "quaderno-waveforms"))
     cacheDir.listFiles()?.forEach { child ->
       if (child.isFile && child.name.startsWith(PREFIX) && child.name.endsWith(".tmp")) {
         runCatching { child.delete() }
@@ -46,16 +59,16 @@ internal object AudioWaveform {
     noteId: String,
     part: RecordingPart,
     barCount: Int = 64,
+    decode: WaveformDecode = decodePcm,
     cacheAllowed: () -> Boolean = { false },
   ): List<Float> = withContext(Dispatchers.IO) {
     val bars = waveformBarCount(barCount)
-    val cache = WaveformCache(cacheDir, allowed = cacheAllowed)
-    val digest = part.asset.sha256
-    cache.read(digest, bars)?.let { return@withContext it }
+    val key = WaveformCache.Key(part.asset.sha256, bars, part.durationMs)
+    WaveformCache.read(key, cacheAllowed)?.let { return@withContext it }
     decoder.withPermit {
       ensureActive()
       // Durante l'attesa un'altra parte con la stessa impronta può aver già prodotto le barre.
-      cache.read(digest, bars)?.let { return@withPermit it }
+      WaveformCache.read(key, cacheAllowed)?.let { return@withPermit it }
       var temp: File? = null
       try {
         val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
@@ -70,7 +83,8 @@ internal object AudioWaveform {
           extractFromRaf(
             raf, part.durationMs, bars,
             checkActive = { ensureActive() },
-            onPeaks = { cache.write(digest, it) },
+            onPeaks = { WaveformCache.write(key, it, cacheAllowed) },
+            decode = decode,
           )
         }
       } catch (cancelled: CancellationException) {
@@ -98,9 +112,8 @@ internal object AudioWaveform {
     bars: Int,
     checkActive: () -> Unit = {},
     onPeaks: (List<Float>) -> Unit = {},
-    decode: (FileDescriptor, (ShortArray, Int) -> Unit) -> Unit = { fd, sink ->
-      PcmDecoder.stream(fd, checkpoint = checkActive, sink = sink)
-    },
+    nanoTime: () -> Long = System::nanoTime,
+    decode: WaveformDecode = decodePcm,
   ): List<Float> {
     if (raf.length() < 4L) return List(bars) { 0.35f }
     raf.seek(0L)
@@ -113,11 +126,20 @@ internal object AudioWaveform {
     } else {
       try {
         val accumulator = WaveformPeaks()
-        decode(raf.fd) { mono, rate ->
+        // Il checkpoint gira anche dopo l'EOS in ingresso, se il codec continua ad aspettare.
+        var lastOutput = nanoTime()
+        fun checkpoint() {
+          checkActive()
+          if (nanoTime() - lastOutput >= IDLE_TIMEOUT_NS) {
+            throw TranscriptionError.Decode("Decoder senza uscita PCM da 15 secondi")
+          }
+        }
+        decode(raf.fd, ::checkpoint) { mono, rate ->
           checkActive()
           accumulator.add(mono, rate)
+          if (mono.isNotEmpty()) lastOutput = nanoTime()
         }
-        // Entro la tolleranza usiamo solo il PCM, così la cache dipende dalla sola impronta.
+        // Entro la tolleranza usiamo la durata del PCM, incluso l'eventuale padding AAC.
         // Altrimenti allineiamo le barre allo slider della parte senza memorizzarle.
         cacheable = durationMs <= 0L || abs(accumulator.decodedDurationMs - durationMs) <= durationMs * 0.05 + 200
         accumulator.bars(bars, timelineMs = if (cacheable) 0L else durationMs)
@@ -179,7 +201,7 @@ internal object AudioWaveform {
     val framesPerBar = maxOf(1L, totalFrames / bars)
     val sampleSteps = 24
     val sampleBuf = ByteArray(bytesPerSample)
-    var maxPeak = 0.001f
+    var maxPeak = 0.0316f // −30 dBFS, come per i picchi PCM di M4A.
     for (b in 0 until bars) {
       val barStartFrame = b * framesPerBar
       val barEndFrame = minOf(totalFrames, barStartFrame + framesPerBar)

@@ -86,6 +86,7 @@ import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -149,9 +150,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     store.onNoteChanged = { doc ->
       // D54 · Sul thread IO del salvataggio, fuori dal monitor e prima che flush() ritorni.
       // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
-      if (doc.info.locked && doc.recordings.isNotEmpty()) {
-        val digests = doc.recordings.flatMap { recording -> recording.parts.map { it.asset.sha256 } }
-        WaveformCache.forget(context.cacheDir, digests)
+      if (doc.info.locked) {
+        val digests = doc.audioDigests()
+        runCatching { WaveformCache.forget(digests) }
       }
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
@@ -364,7 +365,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** H3 · Registra se l'app è andata in background mentre il dialogo di sistema era aperto. */
   private var backgroundedDuringAuth = false
   /** NEW-BLOCKER-1 · Contatore monotono incrementato a ogni `onAppBackground()` per bloccare race post-auth/pre-commit. */
-  private var backgroundGeneration = 0L
+  @Volatile private var backgroundGeneration = 0L
   /** H1/H2 · Stati Compose osservabili per `FLAG_SECURE` sia durante la sessione sia durante l'animazione di chiusura. */
   var activeLocked by mutableStateOf(false)
     private set
@@ -2034,6 +2035,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
+    // Anche la nota di riferimento può essere già stata sganciata. La LRU ha al massimo 256 voci.
+    WaveformCache.clear()
     conflictPromptOpen = false
     conflictDiffJob?.cancel()
     conflictDiffJob = null
@@ -3242,9 +3245,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     check(!transcribe || review.hasAudio)
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
-      review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
-      // La pubblicazione in blocco notifica solo gli ID, senza passare da onNoteChanged.
-      WaveformCache.forget(context.cacheDir, review.lockedAudioDigests)
+      try {
+        review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+      } finally {
+        // La pubblicazione in blocco può precedere un errore e notifica solo gli ID.
+        runCatching { WaveformCache.forget(review.lockedAudioDigests) }
+      }
     }
     batch = null
     refresh()
@@ -4223,7 +4229,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       part.needsReview || part.asset.sha256 in note.missingMedia
     ) return emptyList()
     val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part) {
-      session === active && !active.state.value.document.info.locked && !relocked
+      backgroundGeneration == bgBefore && session === active && !active.state.value.document.info.locked && !relocked
     }
     if (session !== active || relocked || backgroundGeneration != bgBefore ||
       (note.info.locked && note.info.id !in unlockedNoteIds)

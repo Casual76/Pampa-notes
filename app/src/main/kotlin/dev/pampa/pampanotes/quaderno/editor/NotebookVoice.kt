@@ -921,10 +921,10 @@ private fun AudioPartTrimEditor(
 ) {
   val durationF = part.durationMs.coerceAtLeast(1L).toFloat()
   val minWindowF = minOf(500L, part.durationMs).toFloat()
-  var range by remember(part.id, part.trimStartMs, part.trimEndMs) {
+  var range by remember(part.id, part.durationMs, part.trimStartMs, part.trimEndMs) {
     mutableStateOf(part.effectiveStartMs.toFloat()..part.effectiveEndMs.toFloat())
   }
-  val waveform by produceState<List<Float>?>(null, part.id, part.asset.sha256, note.info.locked) {
+  val waveform by produceState<List<Float>?>(null, part.id, part.asset.sha256, part.durationMs, note.info.locked) {
     value = null
     value = loadWaveform?.invoke(part) ?: List(48) { idx ->
       0.28f + 0.55f * kotlin.math.abs(kotlin.math.sin((idx + 1) * 0.65)).toFloat()

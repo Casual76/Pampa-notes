@@ -20,7 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
-import dev.pampa.pampanotes.quaderno.voiceexport.WaveformPeaks
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -54,7 +54,7 @@ class LottoGDeviceTest {
       repeat(seconds / 3) { out.write(tone) }
       repeat(seconds / 3) { out.write(silence) }
     }
-    val encoded = ChunkEncoder.encode(pcm, rate, ChunkSpec(0, 0, seconds * 1000L), File(dir, "out"))
+    val encoded = ChunkEncoder.encode(pcm, rate, ChunkSpec(0, 0, seconds * 1000L), File(dir, "out")) { checkTimeout() }
     pcm.delete()
     assertEquals(ChunkEncoder.M4A_MIME, encoded.mime)
     return encoded.file
@@ -68,8 +68,9 @@ class LottoGDeviceTest {
     assertTrue("Silenzio finale: $wave", wave.takeLast(16).all { it < 0.25f })
   }
 
-  @Test fun m4aPeaksFollowDecodedAudioAndRespectDiskCachePermission() = runBlocking {
+  @Test fun m4aPeaksFollowDecodedAudioAndRespectMemoryCachePermission() = runBlocking {
     val dir = File(cacheDir, "lottog-m4a-${System.nanoTime()}").apply { mkdirs() }
+    WaveformCache.clear()
     try {
       val file = encodeSignal(dir, seconds = 6, rate = 48_000)
       val asset = Asset(NotebookArchive.sha256(file), file.length(), ChunkEncoder.M4A_MIME)
@@ -79,14 +80,15 @@ class LottoGDeviceTest {
         NotebookDocument(info = NoteInfo(title = "Lotto G"), recordings = listOf(Recording(parts = listOf(part)))),
         assets = mapOf(asset.sha256 to file),
       )
-      val cache = File(dir, "quaderno-waveforms").apply { mkdirs() }
+      val key = WaveformCache.Key(asset.sha256, 60, part.durationMs)
       val uncached = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = { false })
       assertEnvelope(uncached)
-      assertTrue(cache.listFiles()!!.isEmpty())
+      assertNull(WaveformCache.read(key) { true })
 
       val first = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = { true })
       assertEnvelope(first)
-      assertTrue(cache.listFiles()!!.single().isFile)
+      assertEquals(first, WaveformCache.read(key) { true })
+      assertFalse(File(dir, "quaderno-waveforms").exists())
       // Lo store vuoto non può fornire l'audio. Solo la cache può restituire le stesse barre.
       val empty = NotebookStore(File(dir, "empty"))
       val second = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = { true })
@@ -94,18 +96,37 @@ class LottoGDeviceTest {
       val blocked = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = { false })
       assertEquals(List(60) { 0.35f }, blocked)
     } finally {
+      WaveformCache.clear()
       dir.deleteRecursively()
     }
   }
 
-  @Test fun logTenMinuteM4aDecodeTime() {
+  private fun decodeAndCheckDuration(file: File, expectedMs: Long): List<Float> {
+    var decodedMs = 0.0
+    var decoded = false
+    val wave = RandomAccessFile(file, "r").use { raf ->
+      AudioWaveform.extractFromRaf(raf, durationMs = expectedMs, bars = 60,
+        checkActive = ::checkTimeout, onPeaks = { decoded = true },
+        decode = { fd, checkpoint, sink ->
+          PcmDecoder.stream(fd, checkpoint = checkpoint) { mono, rate ->
+            decodedMs += mono.size * 1000.0 / rate
+            sink(mono, rate)
+          }
+        })
+    }
+    assertTrue("Decodifica incompleta o ripiego sui pacchetti", decoded)
+    // AAC-LC a 16 kHz usa frame da 64 ms. Un secondo copre ritardo iniziale e padding finale dei codec.
+    assertEquals("Durata dei campioni PCM decodificati", expectedMs.toDouble(), decodedMs, 1000.0)
+    return wave
+  }
+
+  @Test(timeout = 300_000L)
+  fun logTenMinuteM4aDecodeTime() {
     val dir = File(cacheDir, "lottog-long-${System.nanoTime()}").apply { mkdirs() }
     try {
       val file = encodeSignal(dir, seconds = 600, rate = 16_000)
-      val peaks = WaveformPeaks()
       val start = SystemClock.elapsedRealtime()
-      RandomAccessFile(file, "r").use { PcmDecoder.stream(it.fd, sink = peaks::add) }
-      val wave = peaks.bars(60)
+      val wave = decodeAndCheckDuration(file, 600_000L)
       Log.i("QuadernoWaveform", "Decodifica e picchi M4A di 10 minuti in ${SystemClock.elapsedRealtime() - start} ms")
       assertEnvelope(wave)
     } finally {
@@ -125,14 +146,9 @@ class LottoGDeviceTest {
       assertTrue(file.length() in 1L..60_000_000L)
 
       val decodeStart = SystemClock.elapsedRealtime()
-      var decoded = false
-      val wave = RandomAccessFile(file, "r").use { raf ->
-        AudioWaveform.extractFromRaf(raf, durationMs = 3_600_000L, bars = 60,
-          checkActive = ::checkTimeout, onPeaks = { decoded = true })
-      }
+      val wave = decodeAndCheckDuration(file, 3_600_000L)
       val decodeTime = SystemClock.elapsedRealtime() - decodeStart
       Log.i("QuadernoWaveform", "Estrazione barre M4A di 60 minuti in ${decodeTime} ms")
-      assertTrue("Decodifica incompleta o ripiego sui pacchetti", decoded)
       assertEnvelope(wave)
     } finally {
       file.delete()
