@@ -41,8 +41,12 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
   /** How far the strip is uncovered, from 0 to 1, while it crosses between the two states. */
   fun reveal(id: String): Float {
     val target = if (isRevealed(id)) 1f else 0f
+    if (sheet.reducedMotion) {
+      motions.remove(id)
+      return target
+    }
     val motion = motions[id] ?: return target
-    val progress = curve.at(SystemClock.uptimeMillis() - motion.start)
+    val progress = curve.at(SystemClock.uptimeMillis() - motion.start, reducedMotion = false)
     if (progress >= 1f) {
       motions.remove(id)
       return target
@@ -56,15 +60,28 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
    */
   val animating: Boolean
     get() {
+      if (sheet.reducedMotion) {
+        motions.clear()
+        return false
+      }
       if (motions.isEmpty()) return false
       val now = SystemClock.uptimeMillis()
-      motions.values.removeAll { !curve.running(now - it.start) }
+      motions.values.removeAll { !curve.running(now - it.start, reducedMotion = false) }
       return motions.isNotEmpty()
     }
 
+  /** T16 · Annulla subito le transizioni in corso dei nastri quando si attiva il movimento ridotto. */
+  fun snapAnimations() {
+    motions.clear()
+  }
+
   private fun show(next: Set<String>) {
-    val now = SystemClock.uptimeMillis()
-    for (id in (revealed - next) + (next - revealed)) motions[id] = Motion(now, reveal(id))
+    if (sheet.reducedMotion) {
+      motions.clear()
+    } else {
+      val now = SystemClock.uptimeMillis()
+      for (id in (revealed - next) + (next - revealed)) motions[id] = Motion(now, reveal(id))
+    }
     revealed = next
     sheet.invalidate()
   }
@@ -102,8 +119,12 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
   fun revealAll() = show(strips.mapTo(mutableSetOf()) { it.id })
 
   fun coverAll() {
-    val now = SystemClock.uptimeMillis()
-    for (ids in otherRevealed.values) for (id in ids) motions[id] = Motion(now, reveal(id))
+    if (sheet.reducedMotion) {
+      motions.clear()
+    } else {
+      val now = SystemClock.uptimeMillis()
+      for (ids in otherRevealed.values) for (id in ids) motions[id] = Motion(now, reveal(id))
+    }
     otherRevealed.clear()
     show(emptySet())
   }

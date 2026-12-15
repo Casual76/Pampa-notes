@@ -142,11 +142,15 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
       invalidate()
       if (currentHoverPoint != null) invalidateHover()
     }
-  /** D46 · Rispetta la preferenza di movimento ridotto per animazioni leggere sul foglio (es. lazo tratteggiato). */
+  /** D46 / T16 · Rispetta la preferenza di movimento ridotto per animazioni sul foglio (lazo, guida, nastro, laser). */
   var reducedMotion: Boolean = false
     set(value) {
       if (field == value) return
       field = value
+      if (value) {
+        writing.snapAnimations()
+        study.snapAnimations()
+      }
       invalidate()
       if (currentHoverPoint != null) invalidateHover()
     }

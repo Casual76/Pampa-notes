@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Q7 · Voice UX (Quick record from library, bookmark CRUD, append part, move recording, transcript diff) -->
+  <string name="qlottoc_record_quick">Record</string>
+  <string name="qlottoc_record_voice_action">New voice recording</string>
+  <string name="qlottoc_voice_append_part">Add part to this recording</string>
+  <string name="qlottoc_voice_move">Move to another note</string>
+  <string name="qlottoc_voice_move_title">Move recording</string>
+  <string name="qlottoc_voice_move_empty">No other compatible note available to receive this recording.</string>
+  <string name="qlottoc_voice_moved">Recording moved to the selected note.</string>
+  <string name="qlottoc_voice_move_failed">Could not move the recording.</string>
+  <string name="qlottoc_bookmarks_title">Bookmarks (%1$d)</string>
+  <string name="qlottoc_bookmark_add">Add bookmark here</string>
+  <string name="qlottoc_bookmark_added">Bookmark added</string>
+  <string name="qlottoc_bookmark_rename">Rename bookmark</string>
+  <string name="qlottoc_bookmark_delete">Delete bookmark</string>
+  <string name="qlottoc_bookmark_label_hint">Bookmark label</string>
+  <string name="qlottoc_bookmark_save">Save</string>
+  <string name="qlottoc_transcript_compare">Compare with current version</string>
+  <string name="qlottoc_transcript_hide_compare">Hide comparison</string>
+  <string name="qlottoc_transcript_diff_summary">+%1$d words added · −%2$d words removed</string>
+  <string name="qlottoc_transcript_diff_same">Both versions contain the same text.</string>
+  <string name="qlottoc_transcript_diff_truncated">Comparison limited to the first words: further differences exist in the rest of the text.</string>
+
+  <!-- Q6 · Samsung per-page conversion report -->
+  <string name="qlottoc_samsung_report_title">Samsung conversion report</string>
+  <string name="qlottoc_samsung_page_row">Page %1$d</string>
+  <string name="qlottoc_samsung_page_detail">%1$d missing images · %2$d skipped items</string>
+  <string name="qlottoc_samsung_go_page">Go to page %1$d</string>
+  <string name="qlottoc_samsung_retry">Retry conversion</string>
+  <string name="qlottoc_samsung_attach_image">Attach reference image</string>
+  <string name="qlottoc_samsung_attach_pdf">New reference PDF note</string>
+  <string name="qlottoc_samsung_retry_unavailable">Original Samsung file is unavailable on this device.</string>
+
+  <!-- T16 · Reduced motion -->
+  <string name="qlottoc_settings_reduced_motion">Reduce animations</string>
+  <string name="qlottoc_settings_reduced_motion_detail">Replaces springs and fades on the sheet and tool wheel with instant transitions</string>
+</resources>

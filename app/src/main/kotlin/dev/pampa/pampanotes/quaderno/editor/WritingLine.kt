@@ -55,13 +55,13 @@ internal class WritingLine(private val sheet: NotebookSheet) {
 
   // The entrance starts with the pen, so a line found a few samples later is already on its way.
   private fun appear(x: Double) {
-    entering = true
+    entering = !sheet.reducedMotion
     enterStart = SystemClock.uptimeMillis()
     enterX = x
     toY = Double.NaN
   }
 
-  private fun shownY(now: Long) = fromY + (toY - fromY) * slide.at(now - moveStart)
+  private fun shownY(now: Long) = fromY + (toY - fromY) * slide.at(now - moveStart, sheet.reducedMotion)
 
   /** Follow the guide to its line: the first position is taken as is, a new line is reached by a slide. */
   private fun track(now: Long): Double {
@@ -83,10 +83,19 @@ internal class WritingLine(private val sheet: NotebookSheet) {
 
   val animating: Boolean
     get() {
-      if (!visible || !sheet.tools.writingGuide || !toY.isFinite()) return false
+      if (sheet.reducedMotion || !visible || !sheet.tools.writingGuide || !toY.isFinite()) return false
       val now = SystemClock.uptimeMillis()
-      return entering || slide.running(now - moveStart)
+      return entering || slide.running(now - moveStart, reducedMotion = false)
     }
+
+  /** T16 · Chiude subito le molle in corso quando viene attivato il movimento ridotto. */
+  fun snapAnimations() {
+    entering = false
+    if (toY.isFinite()) {
+      fromY = toY
+      moveStart = 0L
+    }
+  }
 
   fun sample(x: Float, y: Float): Boolean {
     if (!drawing) return false
@@ -154,12 +163,13 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       toY.isFinite() -> shownY(now)
       else -> return
     }
-    var animating = toY.isFinite() && slide.running(now - moveStart)
+    val reduced = sheet.reducedMotion
+    var animating = !reduced && toY.isFinite() && slide.running(now - moveStart, reduced)
     var intensity = sheet.tools.guideStrength / 100f
     if (!drawing && !sheet.tools.keepGuide) {
       val elapsed = now - liftedAt - PAUSE_MS
       if (elapsed >= 0) {
-        val gone = leave.at(elapsed)
+        val gone = leave.at(elapsed, reduced)
         if (gone >= 1f) {
           visible = false
           faded = false
@@ -168,13 +178,13 @@ internal class WritingLine(private val sheet: NotebookSheet) {
         }
         faded = true
         intensity *= 1f - gone
-        animating = true
+        animating = !reduced
       }
     }
     var grown = 1f
     if (entering) {
-      grown = enter.at(now - enterStart).coerceIn(0f, 1f)
-      if (enter.running(now - enterStart)) animating = true else entering = false
+      grown = enter.at(now - enterStart, reduced).coerceIn(0f, 1f)
+      if (enter.running(now - enterStart, reduced)) animating = true else entering = false
     }
     if (animating) sheet.postInvalidateOnAnimation()
     val origin = sheet.pageOrigin()

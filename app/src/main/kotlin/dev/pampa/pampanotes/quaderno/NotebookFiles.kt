@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -31,6 +32,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Job
@@ -50,6 +53,7 @@ internal data class ImportPreview(
   val portable: PreparedCurrent? = null,
   val samsungCheckFailed: Boolean = false,
   val samsung: PreparedSamsung? = null,
+  val allowRetryDuplicate: Boolean = false,
 ) {
   val published get() = kind == IncomingKind.PUBLISHED
   val unverifiedRecordings get() = documents.sumOf { it.recordings.count { voice -> voice.parts.any { part -> part.needsReview } } }
@@ -118,13 +122,37 @@ internal class NotebookFiles(
     }
   }
 
-  internal fun title(uri: Uri): String {
-    val label = if (uri.scheme == "file") uri.lastPathSegment.orEmpty() else
-      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+  private fun displayName(uri: Uri): String = if (uri.scheme == "file") uri.lastPathSegment.orEmpty() else
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
       if (cursor.moveToFirst()) cursor.getString(0) else null
     }.orEmpty()
-    return label.substringBeforeLast('.').filterNot(Char::isISOControl).trim().take(200)
+
+  internal fun title(uri: Uri): String {
+    return displayName(uri).substringBeforeLast('.').filterNot(Char::isISOControl).trim().take(200)
       .trimEnd { it.isHighSurrogate() }
+  }
+
+  private fun decodeMarkdownUtf8IfApplicable(uri: Uri, source: File): Pair<String, ByteArray>? {
+    val name = displayName(uri).lowercase()
+    val mime = runCatching { resolver.getType(uri) }.getOrNull()?.substringBefore(';')?.trim()?.lowercase()
+    val looksMarkdown = name.endsWith(".md") || name.endsWith(".markdown") ||
+      mime == "text/markdown" || mime == "text/x-markdown"
+    if (!looksMarkdown) return null
+    val len = source.length()
+    if (len !in 1L..(8L shl 20)) return null
+    val bytes = source.readBytes()
+    if (bytes.any { it == 0.toByte() }) return null
+    return try {
+      val text = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+        .removePrefix("\uFEFF")
+      text to bytes
+    } catch (_: Exception) {
+      null
+    }
   }
 
   suspend fun prepare(
@@ -182,6 +210,25 @@ internal class NotebookFiles(
         }
         return ImportPreview(temp, folder, listOf(voice.document), voice.files, IncomingKind.VOICE)
       }
+      val decodedMarkdown = decodeMarkdownUtf8IfApplicable(uri, source)
+      if (decodedMarkdown != null) {
+        val (markdownText, rawBytes) = decodedMarkdown
+        val prepared = NotebookMarkdownImport.parse(
+          markdown = markdownText,
+          title = title(uri).ifBlank { null },
+          folderId = folder,
+          preserveOriginal = true,
+          rawOriginalBytes = rawBytes,
+        )
+        val origAsset = prepared.originalAsset
+        val origBytes = prepared.originalBytes
+        val assets = if (origAsset != null && origBytes != null) {
+          val rawFile = File(temp, "original.md").apply { writeBytes(origBytes) }
+          mapOf(origAsset.sha256 to rawFile)
+        } else emptyMap()
+        val imported = store.save(prepared.document, assets)
+        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+      }
       val page = if (prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) {
         media.pdfNote(source, title(uri), folder)
       } else {
@@ -205,7 +252,7 @@ internal class NotebookFiles(
     check(!preview.published && (!staging || !transcribe))
     preview.portable?.let { return it.commit(store, preview.folder, transcribe, route) }
     val open = { asset: Asset -> preview.files.getValue(asset.sha256).inputStream() }
-    if (preview.kind == IncomingKind.SAMSUNG && !staging) {
+    if (preview.kind == IncomingKind.SAMSUNG && !staging && !preview.allowRetryDuplicate) {
       return listOf(store.importSamsung(preview.documents.single(), preview.folder, transcribe, route,
         preview.samsungCheckFailed, open))
     }

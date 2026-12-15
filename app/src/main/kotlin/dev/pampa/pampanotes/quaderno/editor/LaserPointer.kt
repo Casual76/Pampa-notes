@@ -131,7 +131,7 @@ internal class LaserPointer(private val sheet: NotebookSheet) {
         trace.opacity = 1f
         continue
       }
-      val progress = fade.at(elapsed)
+      val progress = fade.at(elapsed, sheet.reducedMotion)
       if (progress >= 1f) iterator.remove() else {
         trace.opacity = 1f - progress
         fading = true

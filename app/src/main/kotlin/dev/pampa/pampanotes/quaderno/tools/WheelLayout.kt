@@ -92,7 +92,7 @@ internal fun WheelLayout(
     val compact = accessible || placement.anchor != placement.center ||
       width < minimumWheelDiameter || width > maxHeight
     val height = if (compact) minOf(maxHeight, diameter, FluidFloatingCapsuleDefaults.Height) else width
-    LaunchedEffect(title, compact) {
+    LaunchedEffect(title, compact, motion.allowElasticity) {
       if (compact || !motion.allowElasticity) {
         previousTitle = title
         pageBloom.snapTo(1f)

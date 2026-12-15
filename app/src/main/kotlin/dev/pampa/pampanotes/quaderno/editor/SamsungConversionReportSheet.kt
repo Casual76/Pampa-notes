@@ -1,0 +1,142 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.icons.Description
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Image
+import dev.antigravity.fluidengine.ui.fluid.icons.PictureAsPdf
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
+import dev.antigravity.fluidengine.ui.theme.FluidListGroup
+import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
+import dev.pampa.pampanotes.quaderno.conversionMessage
+
+/**
+ * Q6 (`DOCUMENTO.md` §10) · Foglio azionabile per il report di conversione Samsung Notes:
+ * - mostra l'elenco per pagina delle immagini mancanti / elementi saltati con salto diretto «Vai a pagina N»;
+ * - consente di ritentare la conversione in modo non distruttivo dal file `.sdocx` privato (quando presente e nota non bloccata);
+ * - consente di allegare subito un'immagine o un PDF di riferimento alla nota.
+ */
+@Composable
+internal fun SamsungConversionReportSheet(
+  visible: Boolean,
+  notice: ConversionNotice,
+  hasSource: Boolean,
+  readingOnly: Boolean,
+  locked: Boolean,
+  pageCount: Int,
+  onGoToPage: (Int) -> Unit,
+  onRetryConversion: (() -> Unit)? = null,
+  onAttachImage: (() -> Unit)? = null,
+  onAttachPdf: (() -> Unit)? = null,
+  onDismiss: () -> Unit,
+) {
+  val title = stringResource(R.string.qlottoc_samsung_report_title)
+  FluidGlassSheet(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    paneTitle = title,
+  ) {
+    FluidSheetScaffold(
+      title = title,
+      message = conversionMessage(notice, hasSource = hasSource),
+    ) {
+      val actionablePages = notice.pages.filter { it.pageIndex in 0 until pageCount }
+      if (actionablePages.isNotEmpty()) {
+        FluidListGroup {
+          actionablePages.forEachIndexed { idx, issue ->
+            if (idx > 0) FluidListDivider()
+            val goPageLabel = stringResource(R.string.qlottoc_samsung_go_page, issue.pageIndex + 1)
+            val detailText = if (issue.missingImages == 0 && issue.skippedObjects == 0) {
+              stringResource(R.string.qn_times_unconfirmed)
+            } else {
+              stringResource(R.string.qlottoc_samsung_page_detail, issue.missingImages, issue.skippedObjects)
+            }
+            FluidListRow(
+              title = stringResource(R.string.qlottoc_samsung_page_row, issue.pageIndex + 1),
+              subtitle = detailText,
+              leading = { Icon(FluidIcons.Description, contentDescription = null) },
+              onClick = {
+                onDismiss()
+                onGoToPage(issue.pageIndex)
+              },
+              modifier = Modifier
+                .testTag("qsamsung:page:${issue.pageIndex}")
+                .semantics { onClick(label = goPageLabel, action = null) },
+            )
+          }
+        }
+      }
+
+      if (!readingOnly && !locked && onRetryConversion != null) {
+        if (hasSource) {
+          FluidButton(
+            text = stringResource(R.string.qlottoc_samsung_retry),
+            onClick = {
+              onDismiss()
+              onRetryConversion()
+            },
+            style = FluidButtonStyle.Tinted,
+            leading = { Icon(FluidIcons.Refresh, contentDescription = null) },
+            fillWidth = true,
+            modifier = Modifier.testTag("qsamsung:retry"),
+          )
+        } else {
+          Text(
+            text = stringResource(R.string.qlottoc_samsung_retry_unavailable),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
+
+      if (!readingOnly && onAttachImage != null) {
+        FluidButton(
+          text = stringResource(R.string.qlottoc_samsung_attach_image),
+          onClick = {
+            onDismiss()
+            onAttachImage()
+          },
+          style = FluidButtonStyle.Plain,
+          leading = { Icon(FluidIcons.Image, contentDescription = null) },
+          fillWidth = true,
+          modifier = Modifier.testTag("qsamsung:attach-image"),
+        )
+      }
+
+      if (!readingOnly && !locked && onAttachPdf != null) {
+        FluidButton(
+          text = stringResource(R.string.qlottoc_samsung_attach_pdf),
+          onClick = {
+            onDismiss()
+            onAttachPdf()
+          },
+          style = FluidButtonStyle.Plain,
+          leading = { Icon(FluidIcons.PictureAsPdf, contentDescription = null) },
+          fillWidth = true,
+          modifier = Modifier.testTag("qsamsung:attach-pdf"),
+        )
+      }
+
+      FluidButton(
+        text = stringResource(R.string.qn_close),
+        onClick = onDismiss,
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+      )
+    }
+  }
+}

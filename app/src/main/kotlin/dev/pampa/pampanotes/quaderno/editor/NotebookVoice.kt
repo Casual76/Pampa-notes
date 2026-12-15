@@ -14,27 +14,39 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiff
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffKind
+import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffResult
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.terminal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun elapsedLabel(milliseconds: Long): String {
   val total = milliseconds.coerceAtLeast(0L) / 1000
@@ -112,6 +124,7 @@ internal fun PlaybackBar(
   status: Playback,
   follow: Boolean,
   onFollow: () -> Unit,
+  onAddBookmark: ((String, Long) -> Unit)? = null,
 ) {
   val part = status.partId ?: return
   var drag by remember(part) { mutableStateOf<Float?>(null) }
@@ -130,6 +143,14 @@ internal fun PlaybackBar(
         }, enabled = !status.loading)
         Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(time),
           Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
+        if (onAddBookmark != null && !status.loading) {
+          FluidBarAction(
+            FluidIcons.Star,
+            stringResource(R.string.qlottoc_bookmark_add),
+            { onAddBookmark(part, time) },
+            modifier = Modifier.testTag("qvoice:playback-bookmark"),
+          )
+        }
         FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
           stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
           modifier = Modifier.semantics { selected = follow })
@@ -193,6 +214,9 @@ internal fun VoicePanel(
   playLinked: (AudioAnchor) -> Unit = play,
   correction: VoiceEditing = remember(note.info.id) { VoiceEditing() },
   readingOnly: Boolean = false,
+  onAppendPart: ((String) -> Unit)? = null,
+  onMoveRecording: ((String, String) -> Unit)? = null,
+  moveCandidates: List<NoteInfo> = emptyList(),
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
@@ -206,7 +230,18 @@ internal fun VoicePanel(
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val picked = note.recordings.firstOrNull { it.id == editing }
     if (!readingOnly && picked != null) {
-      VoiceDetails(note, picked, { correction.nameDrafts.remove(picked.id); editing = null }, session, player, correction) { onDismiss(); playLinked(it) }
+      VoiceDetails(
+        note = note,
+        recording = picked,
+        close = { correction.nameDrafts.remove(picked.id); editing = null },
+        session = session,
+        player = player,
+        correction = correction,
+        playLinked = { onDismiss(); playLinked(it) },
+        onAppendPart = onAppendPart?.let { append -> { onDismiss(); append(picked.id) } },
+        onMoveRecording = onMoveRecording?.let { move -> { targetId -> onDismiss(); move(picked.id, targetId) } },
+        moveCandidates = moveCandidates,
+      )
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
@@ -314,8 +349,9 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   var saving by mutableStateOf(false)
   var error by mutableStateOf(false)
   var saved by mutableStateOf<String?>(null)
-  /** H2 · Bozze nome registrazione in memoria (mai nel Bundle SavedInstanceState). */
+  /** H2 · Bozze nome registrazione e segnalibri in memoria (mai nel Bundle SavedInstanceState). */
   val nameDrafts = mutableMapOf<String, String>()
+  val bookmarkDrafts = mutableMapOf<String, String>()
   var memory = TranscriptDraftState()
     private set
 
@@ -334,6 +370,7 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
 
   fun clearSensitiveDrafts() {
     nameDrafts.clear()
+    bookmarkDrafts.clear()
     source = null
     memory = TranscriptDraftState()
     saved = null
@@ -348,19 +385,32 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
     recordingId = null
     expandedTranscriptId = null
     nameDrafts.clear()
+    bookmarkDrafts.clear()
     saved = null
   }
 }
 
 @Composable
 private fun VoiceDetails(
-  note: NotebookDocument, recording: Recording, close: () -> Unit, session: NotebookSession,
-  player: NotebookPlayer, correction: VoiceEditing, playLinked: (AudioAnchor) -> Unit,
+  note: NotebookDocument,
+  recording: Recording,
+  close: () -> Unit,
+  session: NotebookSession,
+  player: NotebookPlayer,
+  correction: VoiceEditing,
+  playLinked: (AudioAnchor) -> Unit,
+  onAppendPart: (() -> Unit)? = null,
+  onMoveRecording: ((String) -> Unit)? = null,
+  moveCandidates: List<NoteInfo> = emptyList(),
 ) {
   var name by remember(recording.id) { mutableStateOf(correction.nameDrafts[recording.id] ?: recording.title) }
   LaunchedEffect(recording.id, name) { correction.nameDrafts[recording.id] = name }
   var remove by remember(recording.id) { mutableStateOf(false) }
+  var pickingMoveTarget by remember(recording.id) { mutableStateOf(false) }
+  var editingBookmarkId by remember(recording.id) { mutableStateOf<String?>(null) }
   var choice by remember(recording.id) { mutableStateOf(recording.currentVersion) }
+  var compareWithCurrent by remember(recording.id, choice) { mutableStateOf(false) }
+  val playback by player.state.collectAsStateWithLifecycle()
   val work = rememberCoroutineScope()
   val original = correction.source
   if (original != null) {
@@ -386,6 +436,46 @@ private fun VoiceDetails(
       partIds = remember(recording.parts) { recording.parts.map { it.id } })
     return
   }
+  if (pickingMoveTarget) {
+    val allowedTargets = remember(moveCandidates, note.info.id, note.info.locked) {
+      moveCandidates.filter { candidate ->
+        candidate.id != note.info.id &&
+          candidate.trashedAt == null &&
+          DocumentKind.isSupported(candidate.kind) &&
+          (!note.info.locked || candidate.locked)
+      }
+    }
+    FluidSheetScaffold(title = stringResource(R.string.qlottoc_voice_move_title)) {
+      if (allowedTargets.isEmpty()) {
+        Text(
+          stringResource(R.string.qlottoc_voice_move_empty),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        FluidListGroup {
+          allowedTargets.forEachIndexed { idx, target ->
+            if (idx > 0) FluidListDivider()
+            FluidListRow(
+              title = target.title.ifBlank { stringResource(R.string.note_untitled) },
+              subtitle = "",
+              leading = { Icon(FluidIcons.DriveFileMove, contentDescription = null) },
+              onClick = {
+                player.stop()
+                pickingMoveTarget = false
+                correction.nameDrafts.remove(recording.id)
+                close()
+                onMoveRecording?.invoke(target.id)
+              },
+              modifier = Modifier.testTag("qvoice:move-target:${target.id}"),
+            )
+          }
+        }
+      }
+      FluidButton(stringResource(R.string.qn_cancel), { pickingMoveTarget = false }, style = FluidButtonStyle.Plain, fillWidth = true)
+    }
+    return
+  }
   if (remove) {
     FluidSheetScaffold(title = stringResource(R.string.qn_voice_confirm),
       message = stringResource(R.string.qn_voice_detail)) {
@@ -407,6 +497,118 @@ private fun VoiceDetails(
       session.renameRecording(recording.id, name)
       close()
     }, enabled = name.isNotBlank() && name.trim() != recording.title, fillWidth = true)
+    if (onAppendPart != null && note.draft == null) {
+      FluidButton(
+        text = stringResource(R.string.qlottoc_voice_append_part),
+        onClick = {
+          close()
+          onAppendPart()
+        },
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+        modifier = Modifier.testTag("qvoice:append-part"),
+      )
+    }
+    if (onMoveRecording != null && note.draft == null) {
+      FluidButton(
+        text = stringResource(R.string.qlottoc_voice_move),
+        onClick = { pickingMoveTarget = true },
+        style = FluidButtonStyle.Plain,
+        fillWidth = true,
+        modifier = Modifier.testTag("qvoice:move-recording"),
+      )
+    }
+    // Q7 · Gestione completa segnalibri (aggiungi, rinomina, elimina con Undo/Redo; bloccata durante bozza attiva)
+    if (recording.parts.isNotEmpty() || recording.bookmarks.isNotEmpty()) {
+      Text(
+        stringResource(R.string.qlottoc_bookmarks_title, recording.bookmarks.size),
+        style = MaterialTheme.typography.titleSmall,
+      )
+      if (recording.parts.isNotEmpty() && note.draft == null) {
+        FluidButton(
+          text = stringResource(R.string.qlottoc_bookmark_add),
+          onClick = {
+            val activePart = playback.partId?.let { pid -> recording.parts.firstOrNull { it.id == pid } }
+            val targetPart = activePart ?: recording.parts.first()
+            val targetTime = if (activePart != null) playback.positionMs.coerceIn(0L, targetPart.durationMs) else 0L
+            session.addBookmark(recording.id, targetPart.id, targetTime, "")
+          },
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+          modifier = Modifier.testTag("qvoice:bookmark-add"),
+        )
+      }
+      if (recording.bookmarks.isNotEmpty()) {
+        FluidListGroup {
+          recording.bookmarks.forEachIndexed { idx, mark ->
+            if (idx > 0) FluidListDivider()
+            key(mark.id) {
+              if (editingBookmarkId == mark.id && note.draft == null) {
+                var bmDraft by remember(mark.id) { mutableStateOf(correction.bookmarkDrafts[mark.id] ?: mark.label) }
+                LaunchedEffect(mark.id, bmDraft) { correction.bookmarkDrafts[mark.id] = bmDraft }
+                Column(Modifier.fillMaxWidth().padding(FluidMetrics.GlassSpacing), verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+                  FluidTextField(
+                    value = bmDraft,
+                    onValueChange = { if (it.length <= 200) bmDraft = it },
+                    label = stringResource(R.string.qlottoc_bookmark_label_hint),
+                    modifier = Modifier.fillMaxWidth().testTag("qvoice:bookmark-input:${mark.id}"),
+                  )
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+                    FluidButton(
+                      text = stringResource(R.string.qlottoc_bookmark_save),
+                      onClick = {
+                        session.renameBookmark(recording.id, mark.id, bmDraft)
+                        correction.bookmarkDrafts.remove(mark.id)
+                        editingBookmarkId = null
+                      },
+                      modifier = Modifier.weight(1f).testTag("qvoice:bookmark-save:${mark.id}"),
+                    )
+                    FluidButton(
+                      text = stringResource(R.string.qn_cancel),
+                      onClick = {
+                        correction.bookmarkDrafts.remove(mark.id)
+                        editingBookmarkId = null
+                      },
+                      style = FluidButtonStyle.Plain,
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
+                }
+              } else {
+                val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                  Box(Modifier.weight(1f)) {
+                    FluidListRow(
+                      title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, idx + 1) },
+                      subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
+                      leading = { Icon(FluidIcons.Star, null) },
+                      onClick = if (issue == null) ({ playLinked(mark.audio) }) else null,
+                    )
+                  }
+                  if (note.draft == null) {
+                    FluidBarAction(
+                      FluidIcons.Edit,
+                      stringResource(R.string.qlottoc_bookmark_rename),
+                      { editingBookmarkId = mark.id },
+                      modifier = Modifier.testTag("qvoice:bookmark-rename:${mark.id}"),
+                    )
+                    FluidBarAction(
+                      FluidIcons.Delete,
+                      stringResource(R.string.qlottoc_bookmark_delete),
+                      {
+                        correction.bookmarkDrafts.remove(mark.id)
+                        session.removeBookmark(recording.id, mark.id)
+                      },
+                      modifier = Modifier.testTag("qvoice:bookmark-delete:${mark.id}"),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     if (recording.versions.isNotEmpty()) {
       Text(stringResource(R.string.qn_transcripts), style = MaterialTheme.typography.titleSmall)
       FluidListGroup {
@@ -421,6 +623,7 @@ private fun VoiceDetails(
         }
       }
       recording.versions.firstOrNull { it.id == choice }?.let { version ->
+        val currentVersion = recording.versions.firstOrNull { it.id == recording.currentVersion }
         if (version.id == recording.currentVersion) {
           if (correction.saved == version.id) Text(stringResource(R.string.qn_transcript_corrected),
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics {
@@ -433,13 +636,79 @@ private fun VoiceDetails(
             session.selectTranscript(recording.id, version.id)
             close()
           }, fillWidth = true)
+          if (currentVersion != null) {
+            FluidButton(
+              text = stringResource(
+                if (compareWithCurrent) R.string.qlottoc_transcript_hide_compare else R.string.qlottoc_transcript_compare,
+              ),
+              onClick = { compareWithCurrent = !compareWithCurrent },
+              style = FluidButtonStyle.Tinted,
+              fillWidth = true,
+              modifier = Modifier.testTag("qvoice:diff-toggle"),
+            )
+            if (compareWithCurrent) {
+              TranscriptVersionDiffView(currentVersion.text, version.text)
+            }
+          }
         }
-        TranscriptText(note, recording, version, session, playLinked)
+        if (!compareWithCurrent || version.id == recording.currentVersion) {
+          TranscriptText(note, recording, version, session, playLinked)
+        }
       }
     }
     FluidButton(stringResource(R.string.qn_voice_remove), { remove = true },
       style = FluidButtonStyle.Destructive, fillWidth = true)
     FluidButton(stringResource(R.string.qn_voice), close, style = FluidButtonStyle.Plain, fillWidth = true)
+  }
+}
+
+@Composable
+private fun TranscriptVersionDiffView(currentText: String, candidateText: String) {
+  val diff by produceState<TranscriptDiffResult?>(null, currentText, candidateText) {
+    value = withContext(Dispatchers.Default) { TranscriptDiff.compare(currentText, candidateText) }
+  }
+  val result = diff ?: return
+  val errorColor = MaterialTheme.colorScheme.error
+  val primaryColor = MaterialTheme.colorScheme.primary
+  Column(
+    modifier = Modifier.fillMaxWidth().testTag("qvoice:diff-view"),
+    verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+  ) {
+    Text(
+      text = when {
+        !result.hasChanges && !result.truncated -> stringResource(R.string.qlottoc_transcript_diff_same)
+        result.truncated && result.addedWords == 0 && result.removedWords == 0 ->
+          stringResource(R.string.qlottoc_transcript_diff_truncated)
+        else -> stringResource(R.string.qlottoc_transcript_diff_summary, result.addedWords, result.removedWords)
+      },
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (result.truncated && (result.addedWords > 0 || result.removedWords > 0)) {
+      Text(
+        text = stringResource(R.string.qlottoc_transcript_diff_truncated),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    if (result.hasChanges) {
+      val styled = remember(result, errorColor, primaryColor) {
+        buildAnnotatedString {
+          result.chunks.forEach { chunk ->
+            when (chunk.kind) {
+              TranscriptDiffKind.EQUAL -> append(chunk.text)
+              TranscriptDiffKind.REMOVED -> withStyle(
+                SpanStyle(color = errorColor, textDecoration = TextDecoration.LineThrough),
+              ) { append("−${chunk.text}") }
+              TranscriptDiffKind.ADDED -> withStyle(
+                SpanStyle(color = primaryColor, fontWeight = FontWeight.SemiBold),
+              ) { append("+${chunk.text}") }
+            }
+          }
+        }
+      }
+      Text(styled, style = MaterialTheme.typography.bodyMedium)
+    }
   }
 }
 

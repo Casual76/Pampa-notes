@@ -85,7 +85,8 @@ class NotebookStore internal constructor(
     require(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
     synchronized(monitor) {
       directory.listFiles()?.filter { it.isDirectory &&
-        (it.name.startsWith(".import-") || it.name.startsWith(".export-")) && it.canonicalFile !in activeScratch
+        (it.name.startsWith(".import-") || it.name.startsWith(".export-") || it.name.startsWith(".move-rec-")) &&
+        it.canonicalFile !in activeScratch
       }?.forEach { it.deleteRecursively() }
     }
   }
@@ -707,6 +708,215 @@ class NotebookStore internal constructor(
     DocumentLocks.hold(directory, listOf(document.info.id)) {
       synchronized(monitor) { saveLocked(document, assets) }
     }.also(::notifyChanged)
+
+  /**
+   * Q7 (`LEZIONE.md` §1) · Sposta una registrazione completa (parti audio, segnalibri e versioni trascrizione)
+   * da [sourceId] a [targetId] in modo atomico e sicuro per D54:
+   * - Blocca entrambe le note in ordine canonico (`DocumentLocks.hold`).
+   * - Vieta spostamenti da nota D54 bloccata a nota non bloccata (mai declassare D54 in silenzio).
+   * - Copia i blob audio disponibili, propaga eventuali `missingMedia` e rimuove dalla sorgente le sole
+   *   ancore audio delle parti spostate (mai inventa timestamp sulla destinazione).
+   * - Salva prima la destinazione e solo poi rimuove dalla sorgente così un guasto I/O non perde mai l'audio.
+   */
+  fun moveRecording(
+    sourceId: String,
+    targetId: String,
+    recordingId: String,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): Pair<NotebookDocument, NotebookDocument> {
+    require(sourceId != targetId && NotebookDocument.validId(sourceId) && NotebookDocument.validId(targetId))
+    var savedTarget: NotebookDocument? = null
+    var savedSource: NotebookDocument? = null
+    DocumentLocks.hold(directory, listOf(sourceId, targetId)) {
+      val (srcZip, dstZip, scratch) = synchronized(monitor) {
+        resumeImport()
+        val srcFile = source(sourceId)
+        val dstFile = source(targetId)
+        require(srcFile.isFile && dstFile.isFile) { "Nota sorgente o destinazione assente" }
+        val sZip = ZipFile(srcFile)
+        val dZip = try {
+          ZipFile(dstFile)
+        } catch (error: Throwable) {
+          sZip.close()
+          throw error
+        }
+        val tmpDir = try {
+          Files.createTempDirectory(directory.toPath(), ".move-rec-").toFile().canonicalFile.also {
+            activeScratch.add(it)
+          }
+        } catch (error: Throwable) {
+          dZip.close()
+          sZip.close()
+          throw error
+        }
+        Triple(sZip, dZip, tmpDir)
+      }
+      val extracted = linkedMapOf<String, File>()
+      try {
+        // H3 · Lettura documenti ed estrazione audio avvengono FUORI da `monitor` (sotto `DocumentLocks` sui due ID).
+        val srcNote: NotebookDocument
+        val dstNote: NotebookDocument
+        val recording: Recording
+        val missingForMoved = hashSetOf<String>()
+        srcZip.use { sZip ->
+          dstZip.use { dZip ->
+            srcNote = NotebookArchive.read(sZip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            dstNote = NotebookArchive.read(dZip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            require(srcNote.info.id == sourceId && dstNote.info.id == targetId) { "Identità archivio incoerente" }
+            if (srcNote.info.trashedAt != null || dstNote.info.trashedAt != null) {
+              throw IllegalStateException("Impossibile spostare registrazioni da o verso il cestino")
+            }
+            if (srcNote.draft != null || dstNote.draft != null) {
+              throw IllegalStateException("Registrazione in corso")
+            }
+            if (!allowed(srcNote.info) || !allowed(dstNote.info)) {
+              throw SecurityException("Nota non accessibile")
+            }
+            if (srcNote.info.locked && !dstNote.info.locked) {
+              throw SecurityException("Impossibile spostare una registrazione da una nota bloccata a una non protetta")
+            }
+            recording = srcNote.recordings.firstOrNull { it.id == recordingId }
+              ?: throw NoSuchElementException("Registrazione non trovata")
+            if (recording.deferred.isNotEmpty()) {
+              throw IllegalStateException("Trascrizione in corso sulla registrazione")
+            }
+            for (part in recording.parts) {
+              val sha = part.asset.sha256
+              if (sha in srcNote.missingMedia) {
+                missingForMoved += sha
+                continue
+              }
+              if (sha in extracted) continue
+              val tmp = File(scratch, "$sha.bin")
+              // H3 / L5 · Estrazione single-pass con verifica lunghezza + CRC + SHA-256; mai mascherare corruzione sorgente.
+              tmp.outputStream().use { out -> NotebookArchive.copyAsset(sZip, part.asset, out) }
+              extracted[sha] = tmp
+            }
+          }
+        }
+
+        // Rimappa gli ID di registrazione/parti/segnalibri/versioni per evitare qualsiasi collisione nella destinazione.
+        val oldPartIds = recording.parts.mapTo(hashSetOf()) { it.id }
+        val movedAudioDigests = recording.parts.mapTo(hashSetOf()) { it.asset.sha256 }
+        val partIdMap = recording.parts.associate { it.id to newId() }
+        val newParts = recording.parts.map { it.copy(id = partIdMap.getValue(it.id)) }
+        val newBookmarks = recording.bookmarks.map { bm ->
+          bm.copy(
+            id = newId(),
+            audio = bm.audio.copy(partId = partIdMap.getValue(bm.audio.partId)),
+          )
+        }
+        val versionIdMap = recording.versions.associate { it.id to newId() }
+        val newVersions = recording.versions.map { ver ->
+          ver.copy(
+            id = versionIdMap.getValue(ver.id),
+            anchors = ver.anchors.map { a ->
+              a.copy(audio = a.audio.copy(partId = partIdMap.getValue(a.audio.partId)))
+            },
+            voices = ver.voices.map { v ->
+              v.copy(partId = partIdMap.getValue(v.partId))
+            },
+          )
+        }
+        val movedRecording = recording.copy(
+          id = newId(),
+          parts = newParts,
+          bookmarks = newBookmarks,
+          versions = newVersions,
+          currentVersion = recording.currentVersion?.let(versionIdMap::get),
+        )
+
+        val now = System.currentTimeMillis()
+        val targetPresentBefore = dstNote.assets().mapTo(hashSetOf()) { it.sha256 } - dstNote.missingMedia
+        val stillMissingOnTarget = missingForMoved - targetPresentBefore
+        // H1 · Sottrae `extracted.keys` da `dstNote.missingMedia` così l'audio presente localmente viene sempre scritto.
+        val updatedTarget = dstNote.copy(
+          info = dstNote.info.copy(updatedAt = now),
+          recordings = dstNote.recordings + movedRecording,
+          missingMedia = (dstNote.missingMedia - extracted.keys) + stillMissingOnTarget,
+        )
+        updatedTarget.validate()
+
+        val remainingRecordings = srcNote.recordings.filterNot { it.id == recordingId }
+        val remainingAudioDigests = remainingRecordings.flatMap { it.parts }.mapTo(hashSetOf()) { it.asset.sha256 }
+        val cleanedSourcePages = srcNote.pages.map { page ->
+          val cleanedAnchors = page.text.anchors.filterNot { it.audio.partId in oldPartIds }
+          val cleanedStrokes = page.strokes.map { s ->
+            if (s.audio?.partId in oldPartIds) s.copy(audio = null) else s
+          }
+          page.copy(text = page.text.copy(anchors = cleanedAnchors), strokes = cleanedStrokes)
+        }
+        // L4 · Rimuove da `srcNote.originals` eventuali asset audio del solo recording spostato non più referenziati.
+        val cleanedOriginals = srcNote.originals.filterNot { orig ->
+          orig.mime.startsWith("audio/") && orig.sha256 in movedAudioDigests && orig.sha256 !in remainingAudioDigests
+        }
+        val rawUpdatedSource = srcNote.copy(
+          info = srcNote.info.copy(updatedAt = now),
+          recordings = remainingRecordings,
+          pages = cleanedSourcePages,
+          originals = cleanedOriginals,
+        )
+        val remainingDigests = rawUpdatedSource.assets().mapTo(hashSetOf()) { it.sha256 }
+        val updatedSource = rawUpdatedSource.copy(
+          missingMedia = rawUpdatedSource.missingMedia.intersect(remainingDigests),
+        )
+        updatedSource.validate()
+
+        // Riacquisisce `monitor` solo per il commit atomico (destinazione prima, poi sorgente).
+        synchronized(monitor) {
+          savedTarget = saveLocked(updatedTarget, extracted, allowed = allowed)
+          savedSource = saveLocked(updatedSource, emptyMap(), allowed = allowed)
+        }
+      } finally {
+        scratch.deleteRecursively()
+        synchronized(monitor) { activeScratch.remove(scratch) }
+        // Notifica fuori da `monitor` anche in caso di commit parziale della sola destinazione.
+        savedTarget?.let(::notifyChanged)
+        savedSource?.let(::notifyChanged)
+      }
+    }
+    return requireNotNull(savedSource) to requireNotNull(savedTarget)
+  }
+
+  /** Q6 · Estrae un asset originale privato (es. `.sdocx` per «Riprova conversione») in [targetFile] verificandone il digest. */
+  fun extractOriginalAsset(
+    noteId: String,
+    asset: Asset,
+    targetFile: File,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ) {
+    require(NotebookDocument.validId(noteId))
+    require(asset.sha256.length == 64 && asset.sha256.all { it in '0'..'9' || it in 'a'..'f' })
+    require(!Files.isSymbolicLink(targetFile.toPath()))
+    val storeCanonical = directory.canonicalFile.toPath()
+    val targetCanonical = targetFile.canonicalFile.toPath()
+    require(!targetCanonical.startsWith(storeCanonical)) { "Destinazione non valida dentro la directory dello store" }
+
+    DocumentLocks.hold(directory, listOf(noteId)) {
+      val zip = synchronized(monitor) {
+        resumeImport()
+        val file = source(noteId)
+        require(file.isFile)
+        ZipFile(file)
+      }
+      zip.use { archive ->
+        val entry = NotebookArchive.privateIndexEntry(archive)
+        if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+        require(entry.info.id == noteId) { "Identità archivio incoerente" }
+        if (entry.info.trashedAt != null || !allowed(entry.info)) throw SecurityException("Note unavailable")
+        val note = NotebookArchive.read(archive, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+        require(asset in note.originals && asset.sha256 !in note.missingMedia) {
+          "Asset originale non appartenente alla nota o non disponibile"
+        }
+        try {
+          targetFile.outputStream().use { out -> NotebookArchive.copyAsset(archive, asset, out) }
+        } catch (error: Throwable) {
+          targetFile.delete()
+          throw error
+        }
+      }
+    }
+  }
 
   /** The incoming operation becomes durable with its PN. Later local edits preserve the
    * receipt, including edits made before the replica journal can acknowledge the operation. */

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Q7 · Voce UX (Registra da biblioteca, segnalibri CRUD, aggiungi parte, sposta registrazione, diff trascrizioni) -->
+  <string name="qlottoc_record_quick">Registra</string>
+  <string name="qlottoc_record_voice_action">Nuova registrazione vocale</string>
+  <string name="qlottoc_voice_append_part">Aggiungi parte a questa registrazione</string>
+  <string name="qlottoc_voice_move">Sposta in un’altra nota</string>
+  <string name="qlottoc_voice_move_title">Sposta registrazione</string>
+  <string name="qlottoc_voice_move_empty">Nessun’altra nota disponibile per ricevere questa registrazione.</string>
+  <string name="qlottoc_voice_moved">Registrazione spostata nella nota scelta.</string>
+  <string name="qlottoc_voice_move_failed">Impossibile spostare la registrazione.</string>
+  <string name="qlottoc_bookmarks_title">Segnalibri (%1$d)</string>
+  <string name="qlottoc_bookmark_add">Aggiungi segnalibro qui</string>
+  <string name="qlottoc_bookmark_added">Segnalibro aggiunto</string>
+  <string name="qlottoc_bookmark_rename">Rinomina segnalibro</string>
+  <string name="qlottoc_bookmark_delete">Elimina segnalibro</string>
+  <string name="qlottoc_bookmark_label_hint">Etichetta segnalibro</string>
+  <string name="qlottoc_bookmark_save">Salva</string>
+  <string name="qlottoc_transcript_compare">Confronta con versione corrente</string>
+  <string name="qlottoc_transcript_hide_compare">Nascondi confronto</string>
+  <string name="qlottoc_transcript_diff_summary">+%1$d parole aggiunte · −%2$d parole rimosse</string>
+  <string name="qlottoc_transcript_diff_same">Le due versioni hanno lo stesso testo.</string>
+  <string name="qlottoc_transcript_diff_truncated">Confronto limitato alle prime parole: ci sono altre differenze nel resto del testo.</string>
+
+  <!-- Q6 · Report Samsung per pagina -->
+  <string name="qlottoc_samsung_report_title">Report conversione Samsung</string>
+  <string name="qlottoc_samsung_page_row">Pagina %1$d</string>
+  <string name="qlottoc_samsung_page_detail">%1$d immagini mancanti · %2$d elementi saltati</string>
+  <string name="qlottoc_samsung_go_page">Vai a pagina %1$d</string>
+  <string name="qlottoc_samsung_retry">Riprova conversione</string>
+  <string name="qlottoc_samsung_attach_image">Allega immagine di riferimento</string>
+  <string name="qlottoc_samsung_attach_pdf">Nuova nota PDF di riferimento</string>
+  <string name="qlottoc_samsung_retry_unavailable">File sorgente Samsung non disponibile su questo dispositivo.</string>
+
+  <!-- T16 · Movimento ridotto -->
+  <string name="qlottoc_settings_reduced_motion">Riduci animazioni</string>
+  <string name="qlottoc_settings_reduced_motion_detail">Sostituisce molle e dissolvenze del foglio e della ruota con cambi istantanei</string>
+</resources>
