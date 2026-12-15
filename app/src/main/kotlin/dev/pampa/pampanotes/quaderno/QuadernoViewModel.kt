@@ -85,6 +85,7 @@ import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
@@ -146,6 +147,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** N5 · Indice di ricerca locale veloce, persistito fuori dal backup e aggiornato al salvataggio. */
   val searchIndex = NotebookSearchIndex(File(application.noBackupFilesDir, "quaderno-search")).also { idx ->
     store.onNoteChanged = { doc ->
+      // D54 · Sul thread IO del salvataggio, fuori dal monitor e prima che flush() ritorni.
+      // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
+      if (doc.info.locked && doc.recordings.isNotEmpty()) {
+        val digests = doc.recordings.flatMap { recording -> recording.parts.map { it.asset.sha256 } }
+        WaveformCache.forget(context.cacheDir, digests)
+      }
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       viewModelScope.launch(searchIndexDispatcher) {
@@ -3236,6 +3243,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
       review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+      // La pubblicazione in blocco notifica solo gli ID, senza passare da onNoteChanged.
+      WaveformCache.forget(context.cacheDir, review.lockedAudioDigests)
     }
     batch = null
     refresh()
@@ -4213,7 +4222,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (relocked || (note.info.locked && note.info.id !in unlockedNoteIds) ||
       part.needsReview || part.asset.sha256 in note.missingMedia
     ) return emptyList()
-    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part, cacheAllowed = !note.info.locked)
+    val peaks = AudioWaveform.extract(context.cacheDir, store, note.info.id, part) {
+      session === active && !active.state.value.document.info.locked && !relocked
+    }
     if (session !== active || relocked || backgroundGeneration != bgBefore ||
       (note.info.locked && note.info.id !in unlockedNoteIds)
     ) return emptyList()

@@ -8,23 +8,26 @@ import java.util.zip.CRC32
 /** Solo barre normalizzate e CRC, mai campioni audio. Per D54 il controllo precede ogni accesso al disco. */
 internal class WaveformCache(
   cacheDir: File,
-  private val allowed: Boolean,
+  private val allowed: () -> Boolean,
   private val version: Int = VERSION,
   private val maxEntries: Int = 512,
 ) {
   private val directory = File(cacheDir, DIRECTORY)
 
   private fun entry(sha256: String, bars: Int): File? {
-    if (!allowed || !DIGEST.matches(sha256) || bars != waveformBarCount(bars)) return null
+    if (!DIGEST.matches(sha256) || bars != waveformBarCount(bars)) return null
     return File(directory, "v$version-$sha256-$bars.bin")
   }
 
   fun read(sha256: String, bars: Int): List<Float>? {
     val file = entry(sha256, bars) ?: return null
     synchronized(lock) {
-      if (!file.isFile) return null
+      if (!allowed() || !file.isFile) return null
       try {
-        readValid(file, bars)?.let { return it }
+        readValid(file, bars)?.let {
+          file.setLastModified(System.currentTimeMillis())
+          return it
+        }
       } catch (_: IOException) {
         // Voce persa o troncata: la si può ricostruire dall'asset.
       }
@@ -51,12 +54,13 @@ internal class WaveformCache(
     for (value in values) buffer.putFloat(value)
     buffer.putInt(checksum(buffer.array(), size))
     synchronized(lock) {
+      if (!allowed()) return
       try {
         directory.mkdirs()
         val tmp = File.createTempFile("wave-", ".tmp", directory)
         try {
           tmp.writeBytes(buffer.array())
-          if (!tmp.renameTo(file)) return
+          if (!allowed() || !tmp.renameTo(file)) return
         } finally {
           tmp.delete()
         }
@@ -72,16 +76,32 @@ internal class WaveformCache(
   }
 
   companion object {
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val DIRECTORY = "quaderno-waveforms"
     private val DIGEST = Regex("[0-9a-f]{64}")
+    private val ENTRY = Regex("v[0-9]+-([0-9a-f]{64})-[0-9]+[.]bin")
     private val lock = Any()
 
     private fun checksum(bytes: ByteArray, size: Int) = CRC32().apply { update(bytes, 0, size) }.value.toInt()
 
+    /** D54 · Rimuove tutte le versioni e risoluzioni, anche se la stessa parte è in altre note. */
+    fun forget(cacheDir: File, digests: Collection<String>) {
+      if (digests.isEmpty()) return
+      val targets = digests.toSet()
+      synchronized(lock) {
+        File(cacheDir, DIRECTORY).listFiles()?.forEach { file ->
+          val digest = ENTRY.matchEntire(file.name)?.groupValues?.get(1) ?: return@forEach
+          if (digest in targets && file.isFile) file.delete()
+        }
+      }
+    }
+
     fun sweepAbandoned(cacheDir: File) {
       synchronized(lock) {
-        File(cacheDir, DIRECTORY).listFiles()?.forEach { if (it.isFile && it.name.endsWith(".tmp")) it.delete() }
+        File(cacheDir, DIRECTORY).listFiles()?.forEach { file ->
+          val obsolete = file.name.endsWith(".bin") && !file.name.startsWith("v$VERSION-")
+          if ((obsolete || file.name.endsWith(".tmp")) && file.isFile) file.delete()
+        }
       }
     }
   }

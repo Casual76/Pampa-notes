@@ -14,7 +14,8 @@ import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -27,6 +28,7 @@ internal object AudioWaveform {
   private const val PREFIX = "wave-"
   private const val MIN_PACKET_BUFFER = 64 * 1024
   private const val MAX_PACKET_BUFFER = 16 * 1024 * 1024
+  private val decoder = Semaphore(1)
 
   /** H6 · Spazza all'avvio eventuali file residui di forma d'onda interrotti da arresti anomali. */
   fun sweepAbandoned(cacheDir: File) {
@@ -44,37 +46,41 @@ internal object AudioWaveform {
     noteId: String,
     part: RecordingPart,
     barCount: Int = 64,
-    cacheAllowed: Boolean = false,
+    cacheAllowed: () -> Boolean = { false },
   ): List<Float> = withContext(Dispatchers.IO) {
     val bars = waveformBarCount(barCount)
     val cache = WaveformCache(cacheDir, allowed = cacheAllowed)
     val digest = part.asset.sha256
     cache.read(digest, bars)?.let { return@withContext it }
-    var temp: File? = null
-    try {
-      val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
-      temp = file
-      // H6 · Scollega il nome file dal filesystem prima di scrivere l'audio (come `LocalTrack.withAudio`), così anche
-      // un SIGKILL non lascia mai audio in chiaro su disco.
-      RandomAccessFile(file, "r").use { raf ->
-        file.outputStream().use { out ->
-          check(file.delete())
-          runInterruptible { store.copyAsset(noteId, part.asset, out) }
-        }
-        ensureActive()
-        extractFromRaf(
-          raf, part.durationMs, bars,
-          checkActive = { ensureActive() },
-          onPeaks = { cache.write(digest, it) },
-        )
-      }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
+    decoder.withPermit {
       ensureActive()
-      List(bars) { 0.35f }
-    } finally {
-      temp?.delete()
+      // Durante l'attesa un'altra parte con la stessa impronta può aver già prodotto le barre.
+      cache.read(digest, bars)?.let { return@withPermit it }
+      var temp: File? = null
+      try {
+        val file = File.createTempFile(PREFIX, ".tmp", cacheDir)
+        temp = file
+        // H6 · Scollega il nome prima di scrivere l'audio, anche in caso di SIGKILL.
+        RandomAccessFile(file, "r").use { raf ->
+          file.outputStream().use { out ->
+            check(file.delete())
+            store.copyAsset(noteId, part.asset, out) { ensureActive() }
+          }
+          ensureActive()
+          extractFromRaf(
+            raf, part.durationMs, bars,
+            checkActive = { ensureActive() },
+            onPeaks = { cache.write(digest, it) },
+          )
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        ensureActive()
+        List(bars) { 0.35f }
+      } finally {
+        temp?.delete()
+      }
     }
   }
 
@@ -92,13 +98,16 @@ internal object AudioWaveform {
     bars: Int,
     checkActive: () -> Unit = {},
     onPeaks: (List<Float>) -> Unit = {},
-    decode: (FileDescriptor, (ShortArray, Int) -> Unit) -> Unit = { fd, sink -> PcmDecoder.stream(fd, sink = sink) },
+    decode: (FileDescriptor, (ShortArray, Int) -> Unit) -> Unit = { fd, sink ->
+      PcmDecoder.stream(fd, checkpoint = checkActive, sink = sink)
+    },
   ): List<Float> {
     if (raf.length() < 4L) return List(bars) { 0.35f }
     raf.seek(0L)
     val head = ByteArray(4)
     raf.readFully(head)
     raf.seek(0L)
+    var cacheable = true
     val peaks = if (String(head, Charsets.US_ASCII) == "RIFF") {
       extractWavePeaks(raf, bars)
     } else {
@@ -108,17 +117,26 @@ internal object AudioWaveform {
           checkActive()
           accumulator.add(mono, rate)
         }
-        accumulator.bars(bars)
+        // Entro la tolleranza usiamo solo il PCM, così la cache dipende dalla sola impronta.
+        // Altrimenti allineiamo le barre allo slider della parte senza memorizzarle.
+        cacheable = durationMs <= 0L || abs(accumulator.decodedDurationMs - durationMs) <= durationMs * 0.05 + 200
+        accumulator.bars(bars, timelineMs = if (cacheable) 0L else durationMs)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         // Un codec temporaneamente indisponibile non deve lasciare una forma piatta in cache.
         checkActive()
-        return extractMp4Energy(raf, durationMs, bars, checkActive)
+        return try {
+          extractMp4Energy(raf, durationMs, bars, checkActive)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          List(bars) { 0.35f }
+        }
       }
     }
     checkActive()
-    onPeaks(peaks)
+    if (cacheable) onPeaks(peaks)
     return peaks
   }
 
@@ -263,10 +281,6 @@ internal object AudioWaveform {
         v
       }
       avgs.map { (it / maxAvg).coerceIn(0.10f, 1f) }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      List(bars) { 0.35f }
     } finally {
       extractor.release()
     }

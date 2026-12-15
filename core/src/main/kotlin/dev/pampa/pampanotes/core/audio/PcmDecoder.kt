@@ -121,18 +121,20 @@ object PcmDecoder {
     source: File,
     onProgress: (fraction: Float) -> Unit = {},
     sink: (mono: ShortArray, sampleRate: Int) -> Unit,
-  ) = streamFrom({ it.setDataSource(source.absolutePath) }, onProgress, sink)
+  ) = streamFrom({ it.setDataSource(source.absolutePath) }, onProgress, {}, sink)
 
   /** Come [stream] da file, ma il descrittore resta di chi chiama anche se il nome è già scollegato. */
   fun stream(
     fd: FileDescriptor,
     onProgress: (fraction: Float) -> Unit = {},
+    checkpoint: () -> Unit = {},
     sink: (mono: ShortArray, sampleRate: Int) -> Unit,
-  ) = streamFrom({ it.setDataSource(fd) }, onProgress, sink)
+  ) = streamFrom({ it.setDataSource(fd) }, onProgress, checkpoint, sink)
 
   private fun streamFrom(
     setSource: (MediaExtractor) -> Unit,
     onProgress: (fraction: Float) -> Unit,
+    checkpoint: () -> Unit,
     sink: (mono: ShortArray, sampleRate: Int) -> Unit,
   ) {
     val extractor = MediaExtractor()
@@ -167,6 +169,7 @@ object PcmDecoder {
       var sawOutputEnd = false
 
       while (!sawOutputEnd) {
+        checkpoint()
         if (!sawInputEnd) {
           val inputIndex = codec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
           if (inputIndex >= 0) {

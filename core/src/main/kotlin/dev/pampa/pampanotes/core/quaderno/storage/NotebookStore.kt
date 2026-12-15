@@ -510,7 +510,8 @@ class NotebookStore internal constructor(
     }
   }
 
-  fun copyAsset(id: String, asset: Asset, output: OutputStream) = readAsset(id, asset, output)
+  fun copyAsset(id: String, asset: Asset, output: OutputStream, check: () -> Unit = {}) =
+    readAsset(id, asset, output, check)
 
   fun verifyAsset(id: String, asset: Asset) = readAsset(id, asset, null)
 
@@ -554,12 +555,12 @@ class NotebookStore internal constructor(
     }
   }
 
-  private fun readAsset(id: String, asset: Asset, output: OutputStream?) {
+  private fun readAsset(id: String, asset: Asset, output: OutputStream?, check: () -> Unit = {}) {
     val snapshot = synchronized(monitor) {
       resumeImport()
       ZipFile(source(id))
     }
-    snapshot.use { zip -> NotebookArchive.copyAsset(zip, asset, output) }
+    snapshot.use { zip -> NotebookArchive.copyAsset(zip, asset, output, check) }
   }
 
   internal fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument {
@@ -1030,7 +1031,7 @@ class NotebookStore internal constructor(
       Files.createTempDirectory(directory.toPath(), ".export-").toFile().canonicalFile.also { activeScratch.add(it) }
     }
     try {
-      val projection = CurrentCopy(scratch, audio, pdf, images, ::copyAsset)
+      val projection = CurrentCopy(scratch, audio, pdf, images) { id, asset, out -> copyAsset(id, asset, out) }
       val revisions = mutableMapOf<String, Long>()
       val budget = NotebookArchive.ReadBudget()
       val projected = ids.map { id ->

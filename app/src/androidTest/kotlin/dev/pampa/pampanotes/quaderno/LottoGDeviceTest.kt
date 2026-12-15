@@ -1,5 +1,10 @@
 package dev.pampa.pampanotes.quaderno
 
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,8 +27,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -31,15 +38,20 @@ import org.junit.runner.RunWith
 class LottoGDeviceTest {
   private val cacheDir get() = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
 
+  private fun toneSecond(rate: Int): ByteArray {
+    val tone = ByteBuffer.allocate(rate * 2).order(ByteOrder.LITTLE_ENDIAN)
+    repeat(rate) { i -> tone.putShort((20_000 * sin(2 * PI * 440 * i / rate)).toInt().toShort()) }
+    return tone.array()
+  }
+
   /** Tre tratti uguali. Si riusa un secondo di PCM anche nella prova da dieci minuti. */
   private fun encodeSignal(dir: File, seconds: Int, rate: Int): File {
     val silence = ByteArray(rate * 2)
-    val tone = ByteBuffer.allocate(silence.size).order(ByteOrder.LITTLE_ENDIAN)
-    repeat(rate) { i -> tone.putShort((20_000 * sin(2 * PI * 440 * i / rate)).toInt().toShort()) }
+    val tone = toneSecond(rate)
     val pcm = File(dir, "signal.pcm")
     pcm.outputStream().use { out ->
       repeat(seconds / 3) { out.write(silence) }
-      repeat(seconds / 3) { out.write(tone.array()) }
+      repeat(seconds / 3) { out.write(tone) }
       repeat(seconds / 3) { out.write(silence) }
     }
     val encoded = ChunkEncoder.encode(pcm, rate, ChunkSpec(0, 0, seconds * 1000L), File(dir, "out"))
@@ -68,18 +80,18 @@ class LottoGDeviceTest {
         assets = mapOf(asset.sha256 to file),
       )
       val cache = File(dir, "quaderno-waveforms").apply { mkdirs() }
-      val uncached = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = false)
+      val uncached = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = { false })
       assertEnvelope(uncached)
       assertTrue(cache.listFiles()!!.isEmpty())
 
-      val first = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = true)
+      val first = AudioWaveform.extract(dir, store, saved.info.id, part, barCount = 60, cacheAllowed = { true })
       assertEnvelope(first)
       assertTrue(cache.listFiles()!!.single().isFile)
       // Lo store vuoto non può fornire l'audio. Solo la cache può restituire le stesse barre.
       val empty = NotebookStore(File(dir, "empty"))
-      val second = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = true)
+      val second = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = { true })
       assertEquals(first, second)
-      val blocked = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = false)
+      val blocked = AudioWaveform.extract(dir, empty, saved.info.id, part, barCount = 60, cacheAllowed = { false })
       assertEquals(List(60) { 0.35f }, blocked)
     } finally {
       dir.deleteRecursively()
@@ -98,6 +110,99 @@ class LottoGDeviceTest {
       assertEnvelope(wave)
     } finally {
       dir.deleteRecursively()
+    }
+  }
+
+  @Test(timeout = 600_000L)
+  fun logOneHourM4aEncodeAndWaveformTimeOnHardware() {
+    assumeFalse(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" || Build.FINGERPRINT.startsWith("generic"))
+    val file = File.createTempFile("lottog-hour-", ".m4a", cacheDir)
+    try {
+      val start = SystemClock.elapsedRealtime()
+      encodeHour(file)
+      val elapsed = SystemClock.elapsedRealtime() - start
+      Log.i("QuadernoWaveform", "Codifica M4A di 60 minuti in ${elapsed} ms, ${file.length()} byte")
+      assertTrue(file.length() in 1L..60_000_000L)
+
+      val decodeStart = SystemClock.elapsedRealtime()
+      var decoded = false
+      val wave = RandomAccessFile(file, "r").use { raf ->
+        AudioWaveform.extractFromRaf(raf, durationMs = 3_600_000L, bars = 60,
+          checkActive = ::checkTimeout, onPeaks = { decoded = true })
+      }
+      val decodeTime = SystemClock.elapsedRealtime() - decodeStart
+      Log.i("QuadernoWaveform", "Estrazione barre M4A di 60 minuti in ${decodeTime} ms")
+      assertTrue("Decodifica incompleta o ripiego sui pacchetti", decoded)
+      assertEnvelope(wave)
+    } finally {
+      file.delete()
+    }
+  }
+
+  private fun checkTimeout() {
+    if (Thread.currentThread().isInterrupted) throw CancellationException("Tempo della prova esaurito")
+  }
+
+  /** Genera il PCM a blocchi per evitare un file intermedio da 115 MB. */
+  private fun encodeHour(file: File) {
+    val rate = 16_000
+    val tone = toneSecond(rate)
+    val silence = ByteArray(tone.size)
+    val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
+      setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+      setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
+    }
+    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+    try {
+      codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      codec.start()
+      val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      try {
+        val info = MediaCodec.BufferInfo()
+        var track = -1
+        var samples = 0
+        var inputEnded = false
+        while (true) {
+          checkTimeout()
+          if (!inputEnded) {
+            val index = codec.dequeueInputBuffer(1_000L)
+            if (index >= 0) {
+              val timeUs = samples * 1_000_000L / rate
+              val second = samples / rate
+              if (second == 3600) {
+                codec.queueInputBuffer(index, 0, 0, timeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                inputEnded = true
+              } else {
+                val pcm = if (second in 1200 until 2400) tone else silence
+                val input = checkNotNull(codec.getInputBuffer(index))
+                input.clear()
+                val offset = samples % rate
+                val count = minOf(input.remaining() / 2, rate - offset, 1024)
+                check(count > 0)
+                input.put(pcm, offset * 2, count * 2)
+                codec.queueInputBuffer(index, 0, count * 2, timeUs, 0)
+                samples += count
+              }
+            }
+          }
+          val output = codec.dequeueOutputBuffer(info, if (inputEnded) 10_000L else 0L)
+          if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            track = muxer.addTrack(codec.outputFormat)
+            muxer.start()
+          } else if (output >= 0) {
+            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+              muxer.writeSampleData(track, checkNotNull(codec.getOutputBuffer(output)), info)
+            }
+            codec.releaseOutputBuffer(output, false)
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+          }
+        }
+        muxer.stop()
+      } finally {
+        muxer.release()
+      }
+    } finally {
+      codec.release()
     }
   }
 }
