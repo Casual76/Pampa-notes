@@ -164,6 +164,8 @@ class LottoFDeviceTest {
           nanoTime = { now },
           onPeaks = { fail("Il ripiego sui pacchetti non va in cache") },
           decode = { _, checkpoint, _ ->
+            // Il primo checkpoint fa partire l'attesa (dopo l'apertura del codec), il secondo la fa scadere.
+            checkpoint()
             now += 15_000_000_000L
             checkpoint()
             fail("Il codec fermo doveva scadere")

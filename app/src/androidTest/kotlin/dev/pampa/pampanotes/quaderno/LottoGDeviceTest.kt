@@ -120,7 +120,9 @@ class LottoGDeviceTest {
     return wave
   }
 
-  @Test(timeout = 300_000L)
+  // Codifica e decodifica di 10 minuti: sotto l'emulazione software (TCG) di un server carico
+  // Android 11 ha superato i 300 s; il limite resta solo una rete di sicurezza, non una soglia.
+  @Test(timeout = 900_000L)
   fun logTenMinuteM4aDecodeTime() {
     val dir = File(cacheDir, "lottog-long-${System.nanoTime()}").apply { mkdirs() }
     try {
