@@ -30,7 +30,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** Local recovery exercise. The caller supplies the authorized computer, key and private destination. */
-internal class NotebookBackup(
+class NotebookBackup(
   private val objects: BackupObjects,
   private val afterRename: () -> Unit = {},
 ) {
@@ -115,14 +115,29 @@ internal class NotebookBackup(
 
   fun verify(id: UUID): BackupVersion {
     val manifest = read(id)
-    checkContent(manifest)
-    return manifest.version()
+    val actualLocked = checkContent(manifest)
+    val v = manifest.version()
+    return v.copy(
+      lockedNotes = maxOf(v.lockedNotes, actualLocked),
+      needsProtection = v.needsProtection || actualLocked > 0,
+    )
   }
 
   fun confirmCapture(id: UUID): BackupVersion = verify(id).also { BackupStage.sync(root) }
 
-  private fun checkContent(manifest: BackupManifest, pending: BackupObjects? = null) {
+  /** Q9c · Restituisce tutte le generazioni `.snapshot` referenziate dalla generazione [id] (inclusa se stessa). */
+  fun requiredGenerations(id: UUID): Set<UUID> {
+    val manifest = read(id)
+    val ids = linkedSetOf(id)
+    for (note in manifest.notes) {
+      for (item in note.entries.values) ids += UUID.fromString(item.generation)
+    }
+    return ids
+  }
+
+  private fun checkContent(manifest: BackupManifest, pending: BackupObjects? = null): Int {
     val checked = hashSetOf<String>()
+    var lockedCount = 0
     for (record in manifest.notes) {
       objects.checkAccess()
       fun readItem(item: BackupItem, sink: OutputStream) {
@@ -137,13 +152,16 @@ internal class NotebookBackup(
         data.toByteArray()
       }
       record.checkDocument(note)
+      if (note.info.locked) lockedCount++
       for (item in record.entries.values) if (item.id !in checked) readItem(item, discard)
     }
     objects.checkAccess()
+    return lockedCount
   }
 
   private fun BackupNote.checkDocument(document: NotebookDocument) {
     require(document.info.id == id && document.revision == revision && document.info.folderId == folder)
+    if (locked) require(document.info.locked)
     requireComplete(document)
   }
 
@@ -200,7 +218,7 @@ internal class NotebookBackup(
         BackupStage.sync(area)
       }
       BackupStage.sync(staging)
-      checkInventory(manifest, staging, guard, compareBytes = false)
+      checkInventory(manifest, staging, guard, compareBytes = false, localProtectionReady = localProtectionReady)
       guard()
       BackupStage.publish(id, staging, destination.absoluteFile, afterRename)
     } finally {
@@ -212,7 +230,7 @@ internal class NotebookBackup(
     val parent = parentOf(destination)
     val manifest = read(id)
     val guard = restoreGuard(manifest, localProtectionReady)
-    checkInventory(manifest, destination, guard, compareBytes = true)
+    checkInventory(manifest, destination, guard, compareBytes = true, localProtectionReady = localProtectionReady)
     guard()
     BackupStage.sync(parent)
   }
@@ -225,7 +243,8 @@ internal class NotebookBackup(
 
   private fun restoreGuard(manifest: BackupManifest, ready: () -> Boolean): () -> Unit = {
     objects.checkAccess()
-    if (manifest.layout.protectedRoots.isNotEmpty() && !ready()) throw SecurityException("Set up local protection first")
+    val needsProtection = manifest.layout.protectedRoots.isNotEmpty() || manifest.notes.any { it.locked }
+    if (needsProtection && !ready()) throw SecurityException("Set up local protection first")
   }
 
   private fun BackupManifest.sections() =
@@ -253,7 +272,13 @@ internal class NotebookBackup(
     }
   }
 
-  private fun checkInventory(manifest: BackupManifest, target: File, guard: () -> Unit, compareBytes: Boolean) {
+  private fun checkInventory(
+    manifest: BackupManifest,
+    target: File,
+    guard: () -> Unit,
+    compareBytes: Boolean,
+    localProtectionReady: () -> Boolean = { false },
+  ) {
     guard()
     require(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS))
     val sections = manifest.sections()
@@ -275,6 +300,7 @@ internal class NotebookBackup(
         ZipFile(file).use { zip ->
           val (info, revision) = NotebookArchive.privateIndex(zip)
           require(info.id == record.id && revision == record.revision && info.folderId == record.folder)
+          if (info.locked && !localProtectionReady()) throw SecurityException("Set up local protection first")
           if (compareBytes) {
             require(zip.size() == record.entries.size)
             for ((name, item) in record.entries) {
@@ -285,6 +311,41 @@ internal class NotebookBackup(
             }
           }
         }
+      }
+    }
+  }
+
+  companion object {
+    /**
+     * Q9c · Legge e verifica un archivio `.pn` estratto da un backup ripristinato (controllando l'assenza
+     * di `publicationMarker`, verificando tutti i digest dei blob e copiando i media in `assetScratch`).
+     */
+    fun readRestoredArchive(
+      archive: File,
+      assetScratch: File,
+      localProtectionReady: () -> Boolean = { false },
+    ): Pair<NotebookDocument, Map<String, File>> {
+      assetScratch.mkdirs()
+      val extracted = linkedMapOf<String, File>()
+      try {
+        ZipFile(archive).use { zip ->
+          require(NotebookArchive.publicationMarker(zip) == null) { "Backup contiene ordine trascrizione non confermato" }
+          val doc = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = true).single()
+          if (doc.info.locked && !localProtectionReady()) {
+            throw SecurityException("Set up local protection first")
+          }
+          for (asset in doc.assets()) {
+            if (asset.sha256 in extracted) continue
+            val entry = zip.getEntry(NotebookArchive.blob(asset.sha256)) ?: continue
+            val tmp = File(assetScratch, "${asset.sha256}.bin")
+            zip.getInputStream(entry).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            extracted[asset.sha256] = tmp
+          }
+          return doc to extracted
+        }
+      } catch (t: Throwable) {
+        extracted.values.forEach { it.delete() }
+        throw t
       }
     }
   }
@@ -325,6 +386,6 @@ private class BackupWriter(private val objects: BackupObjects, private val gener
     for (asset in note.assets()) {
       save(NotebookArchive.blob(asset.sha256), asset.sha256, asset.bytes) { source.copyAsset(note.info.id, asset, it) }
     }
-    return BackupNote(note.info.id, note.revision, note.info.folderId, entries)
+    return BackupNote(note.info.id, note.revision, note.info.folderId, entries, locked = note.info.locked)
   }
 }

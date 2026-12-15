@@ -14,7 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /** An installed generation or directory exists. Reconcile this ID before retrying. */
-internal class BackupUnconfirmed(val id: UUID, cause: IOException) :
+class BackupUnconfirmed(val id: UUID, cause: IOException) :
   IOException("Confirm backup publication", cause)
 
 /** Dedicated private roots with one writer. No staging directory is ever referenced by a published generation. */

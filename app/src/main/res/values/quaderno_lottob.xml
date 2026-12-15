@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Q8 · Esportazione unificata, Markdown, preflight, paginazione A4 -->
+  <string name="qn_format_markdown">Markdown (.md)</string>
+  <string name="qn_delivery_markdown">Solo testo, titoli, elenchi e tabelle in formato Markdown. Immagini, PDF, tratti e audio sono indicati come segnaposto.</string>
+  <string name="qlottob_export_title">Esporta</string>
+  <string name="qlottob_export_format">Formato</string>
+  <string name="qlottob_export_summary_title">Riepilogo prima dell’esportazione</string>
+  <string name="qlottob_export_checking">Analisi dei contenuti in corso…</string>
+  <string name="qlottob_export_stats">%1$d note · %2$d pagine · ~%3$d pagine in uscita</string>
+  <string name="qlottob_export_materials">Materiali: %1$d immagini · %2$d pagine PDF · %3$d registrazioni</string>
+  <string name="qlottob_export_raster_pdf">Gli sfondi PDF saranno salvati come immagini ad alta nitidezza nel documento esportato.</string>
+  <string name="qlottob_export_raster_ink">Alcune pagine con grafia molto densa saranno convertite in immagine per garantire la compatibilità e limiti di memoria sicuri.</string>
+  <string name="qlottob_export_missing_pn">Mancano media necessari (%1$d). Recuperali prima di esportare in .pn: non è possibile esportare un archivio incompleto.</string>
+  <string name="qlottob_export_missing_visual">Mancano sfondi PDF o immagini necessari (%1$d). Recuperali prima di esportare.</string>
+  <string name="qlottob_export_missing_audio_info">%1$d registrazioni hanno audio non ancora disponibile: l’esportazione può comunque procedere senza l’audio.</string>
+  <string name="qlottob_export_figure_outside">Almeno una foto in linea esce dai bordi della pagina: Word (.docx) non la supporta. Scegli PDF oppure ridimensiona la foto.</string>
+  <string name="qlottob_export_oversized_notice">Sono presenti %1$d elementi più alti di una pagina A4.</string>
+  <string name="qlottob_export_oversized_split">Dividi su più pagine</string>
+  <string name="qlottob_export_oversized_fit">Adatta su una pagina A4</string>
+  <string name="qlottob_export_pagination_button">Anteprima e salti pagina A4</string>
+  <string name="qlottob_export_confirm">Esporta ora</string>
+  <string name="qlottob_export_use_pdf">Passa a PDF</string>
+  <string name="qlottob_pagination_title">Salti pagina A4</string>
+  <string name="qlottob_pagination_subtitle">Controlla dove il foglio continuo viene diviso in pagine A4 prima dell’esportazione.</string>
+  <string name="qlottob_pagination_auto">Ripristina tagli automatici</string>
+  <string name="qlottob_pagination_break_label">Taglio %1$d · quota %2$d%%</string>
+  <string name="qlottob_pagination_move_up">Sposta taglio in alto</string>
+  <string name="qlottob_pagination_move_down">Sposta taglio in basso</string>
+  <string name="qlottob_pagination_remove">Rimuovi taglio</string>
+  <string name="qlottob_pagination_add">Aggiungi taglio manuale</string>
+  <string name="qlottob_pagination_page_row">Pagina %1$d · da %2$d a %3$d</string>
+
+  <!-- Q10 · Aria Offline v2 (multi-turno, trascrizione on-demand, Grammar Diff) -->
+  <string name="qlottob_aria_turns_summary">Turni: %1$d · Nuove zone: %2$d · Riusate: %3$d</string>
+  <string name="qlottob_aria_transcript_calls">Trascrizione: %1$d richieste</string>
+  <string name="qlottob_aria_stale_banner">La nota è cambiata rispetto ai turni precedenti: le immagini vecchie sono state invalidate.</string>
+  <string name="qlottob_aria_refresh_context">Aggiorna contesto</string>
+  <string name="qlottob_aria_read_transcript">Leggi trascrizione</string>
+  <string name="qlottob_aria_transcript_heading">Estratto trascrizione (richiesto)</string>
+  <string name="qlottob_aria_transcript_empty">Nessuna frase trovata nell’intervallo scelto.</string>
+  <string name="qlottob_aria_grammar_heading">Proposte di correzione (%1$d)</string>
+  <string name="qlottob_aria_grammar_none">Nessuna correzione tipografica o grammaticale da proporre sul testo digitato.</string>
+  <string name="qlottob_aria_grammar_accept">Accetta</string>
+  <string name="qlottob_aria_grammar_ignore">Ignora</string>
+  <string name="qlottob_aria_grammar_accept_all">Accetta tutte (%1$d)</string>
+  <string name="qlottob_aria_grammar_applied">Correzioni applicate (annullabili in un solo passaggio).</string>
+  <string name="qlottob_aria_grammar_double_space">Spazi doppi</string>
+  <string name="qlottob_aria_grammar_space_punct">Spazio prima della punteggiatura</string>
+  <string name="qlottob_aria_grammar_missing_space">Spazio dopo la punteggiatura</string>
+  <string name="qlottob_aria_grammar_repeated">Parola ripetuta</string>
+  <string name="qlottob_aria_grammar_capital">Maiuscola a inizio frase</string>
+  <string name="qlottob_aria_record_turn">Registra turno nel contesto</string>
+
+  <!-- Q9c · Backup locale cifrato SAF, conflitti, avviso PDF mancante -->
+  <string name="qlottob_backup_title">Backup locale cifrato</string>
+  <string name="qlottob_backup_subtitle">Crea, verifica o ripristina una copia cifrata in una cartella scelta</string>
+  <string name="qlottob_backup_last_ok">Ultimo backup verificato: %1$s</string>
+  <string name="qlottob_backup_passphrase">Frase segreta del backup</string>
+  <string name="qlottob_backup_passphrase_hint">Conserva questa frase: serve anche su un altro dispositivo senza la chiave precedente.</string>
+  <string name="qlottob_backup_create">Crea backup in una cartella</string>
+  <string name="qlottob_backup_verify">Verifica backup in una cartella</string>
+  <string name="qlottob_backup_restore">Ripristina da una cartella</string>
+  <string name="qlottob_backup_passphrase_short">Inserisci almeno 6 caratteri per la frase segreta.</string>
+  <string name="qlottob_backup_created">Backup cifrato creato e verificato (%1$d note).</string>
+  <string name="qlottob_backup_verified">Backup integro: %1$d note (%2$d bloccate), %3$d generazioni.</string>
+  <string name="qlottob_backup_restored">Ripristino completato (%1$d note). Nessuna trascrizione riavviata.</string>
+  <string name="qlottob_backup_failed">Operazione di backup non riuscita. Controlla cartella e frase segreta.</string>
+  <string name="qlottob_backup_auth_required">Autenticati per ripristinare le note bloccate del backup.</string>
+  <string name="qlottob_conflict_title">Conflitto di sincronizzazione</string>
+  <string name="qlottob_conflict_message">La nota ha modifiche diverse su disco rispetto a questa sessione. Scegli come procedere senza perdere nulla.</string>
+  <string name="qlottob_conflict_keep_local">Mantieni versione di questa sessione</string>
+  <string name="qlottob_conflict_use_disk">Carica la versione aggiornata su disco</string>
+  <string name="qlottob_conflict_keep_both">Tieni entrambe (crea copia separata)</string>
+  <string name="qlottob_conflict_resolve_button">Risolvi conflitto</string>
+  <string name="qlottob_missing_pdf_draw_title">Sfondo PDF non disponibile</string>
+  <string name="qlottob_missing_pdf_draw_message">Lo sfondo PDF di questa pagina è ancora in attesa. Se disegni ora, i tratti potrebbero risultare spostati quando arriverà il PDF.</string>
+  <string name="qlottob_missing_pdf_draw_continue">Scrivi comunque</string>
+</resources>

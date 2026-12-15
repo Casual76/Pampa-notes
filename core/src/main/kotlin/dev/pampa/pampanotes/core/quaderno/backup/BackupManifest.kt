@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package dev.pampa.pampanotes.core.quaderno.backup
 
 import dev.pampa.pampanotes.core.importing.PampaNoteContainer
@@ -6,10 +8,11 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 
 /** The owner calls replace under the same change that publishes a new folder or access policy. */
-internal class BackupFolders(initial: BackupLayout) {
+class BackupFolders(initial: BackupLayout) {
   private var state = initial.snapshot()
 
   @Synchronized fun replace(next: BackupLayout) {
@@ -26,7 +29,7 @@ internal class BackupFolders(initial: BackupLayout) {
 
 /** Source policy is supplied by the library owner. Neither names nor the presence of audio imply protection. */
 @Serializable
-internal data class BackupLayout(val preferences: LibraryPreferences, val protectedRoots: Set<String>) {
+data class BackupLayout(val preferences: LibraryPreferences, val protectedRoots: Set<String>) {
   private val root get() = NoteInfo.ROOT
 
   fun snapshot() = BackupLayout(preferences.copy(folders = preferences.folders.toMap(),
@@ -60,16 +63,18 @@ internal data class BackupLayout(val preferences: LibraryPreferences, val protec
   }
 }
 
-internal data class BackupVersion(
+data class BackupVersion(
   val id: UUID,
   val previous: UUID?,
   val createdAt: Long,
   val notes: Int,
   val written: Int,
   val reused: Int,
+  val lockedNotes: Int = 0,
+  val needsProtection: Boolean = lockedNotes > 0,
 )
 
-internal data class BackupCatalog(val versions: List<BackupVersion>, val unreadable: Int)
+data class BackupCatalog(val versions: List<BackupVersion>, val unreadable: Int)
 
 @Serializable
 internal data class BackupItem(val id: String, val size: Long, val hash: String, val generation: String)
@@ -80,6 +85,8 @@ internal data class BackupNote(
   val revision: Long,
   val folder: String,
   val entries: Map<String, BackupItem>,
+  @EncodeDefault(EncodeDefault.Mode.NEVER)
+  val locked: Boolean = false,
 )
 
 @Serializable
@@ -92,8 +99,19 @@ internal data class BackupManifest(
   val notes: List<BackupNote>,
   val written: Int,
 ) {
-  fun version(): BackupVersion = BackupVersion(UUID.fromString(id), previous?.let(UUID::fromString), createdAt,
-    notes.size, written, notes.sumOf { it.entries.size } - written)
+  fun version(): BackupVersion {
+    val lockedCount = notes.count { it.locked }
+    return BackupVersion(
+      UUID.fromString(id),
+      previous?.let(UUID::fromString),
+      createdAt,
+      notes.size,
+      written,
+      notes.sumOf { it.entries.size } - written,
+      lockedCount,
+      needsProtection = layout.protectedRoots.isNotEmpty() || lockedCount > 0,
+    )
+  }
 
   fun validate(expectedId: UUID) {
     require(version == 1 && id == expectedId.toString() && createdAt >= 0L)

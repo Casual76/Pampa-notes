@@ -43,7 +43,71 @@ class NotebookPrint internal constructor(
     val layers: List<PrintLayer>,
   )
 
-  suspend fun writePdf(notes: List<NotebookDocument>, output: OutputStream) = write(output) { destination ->
+  internal data class PdfDryRun(
+    val outputPages: Int,
+    val willRasterizePdf: Boolean,
+    val willRasterizeDenseInk: Boolean,
+    val oversizedElements: List<OversizedElement>,
+    val continuousAutoBreaks: Map<String, List<Float>>,
+  )
+
+  /** Q8 · Stima leggera in memoria del budget PDF (senza allocare bitmap) per il riepilogo pre-esportazione. */
+  internal suspend fun dryRunPdf(
+    notes: List<NotebookDocument>,
+    pageBreaks: Map<String, List<Float>> = emptyMap(),
+    oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
+    separate: Boolean = false,
+  ): PdfDryRun {
+    val oversized = mutableListOf<OversizedElement>()
+    val autoBreaks = linkedMapOf<String, List<Float>>()
+    var hasPdf = false
+    var totalOutputPages = 0
+    var anyDenseInk = false
+    val groups = if (separate && notes.size > 1) notes.map { listOf(it) } else listOf(notes)
+    for (group in groups) {
+      currentCoroutineContext().ensureActive()
+      val budget = pdfBudget()
+      for (note in group) {
+        note.pages.forEach { budget.include(it, text = true) }
+      }
+      val groupLayers = mutableListOf<PrintLayer>()
+      var groupPages = 0
+      for (note in group) for (original in note.pages) {
+        currentCoroutineContext().ensureActive()
+        if (original.pdf != null) hasPdf = true
+        val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
+          else PrintText(app, original)
+        val page = text?.forPrint(original, note.paginated) ?: original
+        val lines = text?.lines.orEmpty()
+        oversized += findOversizedElements(note.info.id, page, note.paginated, lines)
+        val manual = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id].orEmpty()
+        val slices = printSlices(page, note.paginated, lines, manual, oversizedPolicy)
+        groupPages += slices.size
+        require(groupPages <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
+        if (!note.paginated && slices.size > 1) {
+          autoBreaks[breakKey(note.info.id, page.id)] = slices.dropLast(1).map { it.bottom }
+        }
+        groupLayers += budget.plan(page, slices, text)
+      }
+      if (groupLayers.isNotEmpty()) budget.allocate(groupLayers)
+      totalOutputPages += groupLayers.size
+      if (groupLayers.any { it.rasterInk }) anyDenseInk = true
+    }
+    return PdfDryRun(
+      outputPages = totalOutputPages,
+      willRasterizePdf = hasPdf,
+      willRasterizeDenseInk = anyDenseInk,
+      oversizedElements = oversized,
+      continuousAutoBreaks = autoBreaks,
+    )
+  }
+
+  suspend fun writePdf(
+    notes: List<NotebookDocument>,
+    output: OutputStream,
+    pageBreaks: Map<String, List<Float>> = emptyMap(),
+    oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
+  ) = write(output) { destination ->
     require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
     val budget = pdfBudget()
     for (note in notes) {
@@ -58,7 +122,13 @@ class NotebookPrint internal constructor(
       val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
         else PrintText(app, original)
       val page = text?.forPrint(original, note.paginated) ?: original
-      val slices = printSlices(page, note.paginated, text?.lines.orEmpty())
+      val slices = printSlices(
+        page,
+        note.paginated,
+        text?.lines.orEmpty(),
+        manualBreaks = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id].orEmpty(),
+        oversizedPolicy = oversizedPolicy,
+      )
       count += slices.size
       require(count <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
       planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices, text)))
@@ -79,10 +149,21 @@ class NotebookPrint internal constructor(
             try {
               val canvas = target.canvas
               canvas.drawColor(if (page.pdf == null) page.paperTint.lightArgb else Color.WHITE)
-              val scale = slice.width / page.width
-              canvas.scale(scale, if (sheet.paginated) slice.height / page.height else scale)
-              canvas.translate(0f, -slice.top)
-              check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
+              if (slice.fitToPage && slice.bottom > slice.top) {
+                val sliceH = slice.bottom - slice.top
+                val scale = minOf(slice.width / page.width, slice.height / sliceH)
+                val dx = ((slice.width - page.width * scale) / 2f).coerceAtLeast(0f)
+                val dy = ((slice.height - sliceH * scale) / 2f).coerceAtLeast(0f)
+                canvas.translate(dx, dy)
+                canvas.scale(scale, scale)
+                canvas.translate(0f, -slice.top)
+                check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
+              } else {
+                val scale = slice.width / page.width
+                canvas.scale(scale, if (sheet.paginated) slice.height / page.height else scale)
+                canvas.translate(0f, -slice.top)
+                check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
+              }
               graphics.drawPdf(canvas, layer)
               sheet.text?.draw(canvas)
               layer.foreground?.let { graphics.drawTape(canvas, it) }

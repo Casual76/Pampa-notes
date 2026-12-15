@@ -657,6 +657,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
       }
     }
+    val isDrawingTool = !panning && current.selected != EditorTool.ERASER &&
+      current.selected != EditorTool.LASSO && current.selected != EditorTool.LASER &&
+      current.selected != EditorTool.TEXT
+    val tappingExistingTape = current.selected == EditorTool.TAPE && sheet.study.hitsTapeAt(first, stylus)
+    if (isDrawingTool && !tappingExistingTape && sheet.needsMissingPdfDrawWarning()) {
+      rulerEdgeLock = null
+      rulerSheetOrigin = null
+      suppressed = true
+      sheet.updateInteracting()
+      sheet.onMissingPdfDrawAttempt?.invoke(sheet.page.id)
+      return
+    }
     if ((panning && current.selected != EditorTool.TEXT) || current.selected == EditorTool.TAPE) {
       val hitSlot = if (sheet.strip.continuous && panning) sheet.slotAtScreen(last!!) else sheet.activeSlot()
       if (hitSlot != null && hitSlot.index != sheet.activeIndex) {

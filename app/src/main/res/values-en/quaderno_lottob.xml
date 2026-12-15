@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Q8 · Unified export, Markdown, preflight, A4 pagination -->
+  <string name="qn_format_markdown">Markdown (.md)</string>
+  <string name="qn_delivery_markdown">Text, headings, lists and tables in Markdown format. Images, PDFs, ink and audio appear as explicit placeholders.</string>
+  <string name="qlottob_export_title">Export</string>
+  <string name="qlottob_export_format">Format</string>
+  <string name="qlottob_export_summary_title">Pre-export summary</string>
+  <string name="qlottob_export_checking">Analyzing contents…</string>
+  <string name="qlottob_export_stats">%1$d notes · %2$d pages · ~%3$d output pages</string>
+  <string name="qlottob_export_materials">Materials: %1$d images · %2$d PDF pages · %3$d recordings</string>
+  <string name="qlottob_export_raster_pdf">PDF backgrounds will be saved as crisp raster images in the exported document.</string>
+  <string name="qlottob_export_raster_ink">Some pages with very dense ink will be rasterized to preserve compatibility and safe memory bounds.</string>
+  <string name="qlottob_export_missing_pn">Required media are missing (%1$d). Recover them before exporting to .pn: incomplete archives cannot be exported.</string>
+  <string name="qlottob_export_missing_visual">Required PDF backgrounds or images are missing (%1$d). Recover them before exporting.</string>
+  <string name="qlottob_export_missing_audio_info">%1$d recordings have audio not yet available: export can still proceed without audio.</string>
+  <string name="qlottob_export_figure_outside">At least one inline image extends outside the page bounds: Word (.docx) does not support it. Switch to PDF or resize the image.</string>
+  <string name="qlottob_export_oversized_notice">Found %1$d elements taller than one A4 page.</string>
+  <string name="qlottob_export_oversized_split">Split across pages</string>
+  <string name="qlottob_export_oversized_fit">Fit on one A4 page</string>
+  <string name="qlottob_export_pagination_button">A4 page break preview</string>
+  <string name="qlottob_export_confirm">Export now</string>
+  <string name="qlottob_export_use_pdf">Switch to PDF</string>
+  <string name="qlottob_pagination_title">A4 page breaks</string>
+  <string name="qlottob_pagination_subtitle">Review and adjust where the continuous sheet is split into A4 pages before exporting.</string>
+  <string name="qlottob_pagination_auto">Reset automatic breaks</string>
+  <string name="qlottob_pagination_break_label">Break %1$d · at %2$d%%</string>
+  <string name="qlottob_pagination_move_up">Move break up</string>
+  <string name="qlottob_pagination_move_down">Move break down</string>
+  <string name="qlottob_pagination_remove">Remove break</string>
+  <string name="qlottob_pagination_add">Add manual break</string>
+  <string name="qlottob_pagination_page_row">Page %1$d · from %2$d to %3$d</string>
+
+  <!-- Q10 · Aria Offline v2 (multi-turn, on-demand transcript, Grammar Diff) -->
+  <string name="qlottob_aria_turns_summary">Turns: %1$d · New areas: %2$d · Reused: %3$d</string>
+  <string name="qlottob_aria_transcript_calls">Transcript: %1$d requests</string>
+  <string name="qlottob_aria_stale_banner">The note changed since earlier turns: previous images were invalidated.</string>
+  <string name="qlottob_aria_refresh_context">Refresh context</string>
+  <string name="qlottob_aria_read_transcript">Read transcript</string>
+  <string name="qlottob_aria_transcript_heading">Transcript excerpt (requested)</string>
+  <string name="qlottob_aria_transcript_empty">No spoken lines found in the selected window.</string>
+  <string name="qlottob_aria_grammar_heading">Suggested edits (%1$d)</string>
+  <string name="qlottob_aria_grammar_none">No typographical or grammar fixes suggested for the typed text.</string>
+  <string name="qlottob_aria_grammar_accept">Accept</string>
+  <string name="qlottob_aria_grammar_ignore">Ignore</string>
+  <string name="qlottob_aria_grammar_accept_all">Accept all (%1$d)</string>
+  <string name="qlottob_aria_grammar_applied">Edits applied (undoable in one step).</string>
+  <string name="qlottob_aria_grammar_double_space">Double spaces</string>
+  <string name="qlottob_aria_grammar_space_punct">Space before punctuation</string>
+  <string name="qlottob_aria_grammar_missing_space">Missing space after punctuation</string>
+  <string name="qlottob_aria_grammar_repeated">Repeated word</string>
+  <string name="qlottob_aria_grammar_capital">Sentence capitalization</string>
+  <string name="qlottob_aria_record_turn">Record context turn</string>
+
+  <!-- Q9c · Encrypted local SAF backup, conflicts, missing PDF warning -->
+  <string name="qlottob_backup_title">Encrypted local backup</string>
+  <string name="qlottob_backup_subtitle">Create, verify, or restore an encrypted copy in a chosen folder</string>
+  <string name="qlottob_backup_last_ok">Last verified backup: %1$s</string>
+  <string name="qlottob_backup_passphrase">Backup passphrase</string>
+  <string name="qlottob_backup_passphrase_hint">Keep this passphrase safe: it works even on another device without the previous keystore.</string>
+  <string name="qlottob_backup_create">Create backup in a folder</string>
+  <string name="qlottob_backup_verify">Verify backup in a folder</string>
+  <string name="qlottob_backup_restore">Restore from a folder</string>
+  <string name="qlottob_backup_passphrase_short">Enter at least 6 characters for the passphrase.</string>
+  <string name="qlottob_backup_created">Encrypted backup created and verified (%1$d notes).</string>
+  <string name="qlottob_backup_verified">Backup intact: %1$d notes (%2$d locked), %3$d generations.</string>
+  <string name="qlottob_backup_restored">Restore completed (%1$d notes). No transcriptions restarted.</string>
+  <string name="qlottob_backup_failed">Backup operation failed. Check the folder and passphrase.</string>
+  <string name="qlottob_backup_auth_required">Authenticate to restore locked notes from the backup.</string>
+  <string name="qlottob_conflict_title">Sync conflict</string>
+  <string name="qlottob_conflict_message">This note has different changes on disk than in this session. Choose how to continue without losing work.</string>
+  <string name="qlottob_conflict_keep_local">Keep this session’s version</string>
+  <string name="qlottob_conflict_use_disk">Load updated disk version</string>
+  <string name="qlottob_conflict_keep_both">Keep both (create separate copy)</string>
+  <string name="qlottob_conflict_resolve_button">Resolve conflict</string>
+  <string name="qlottob_missing_pdf_draw_title">PDF background unavailable</string>
+  <string name="qlottob_missing_pdf_draw_message">This page’s PDF background is still pending. If you draw now, strokes may end up shifted once the PDF arrives.</string>
+  <string name="qlottob_missing_pdf_draw_continue">Write anyway</string>
+</resources>

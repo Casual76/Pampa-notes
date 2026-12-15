@@ -29,13 +29,17 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.aria.GrammarReason
 import kotlinx.coroutines.launch
 
 @Composable
@@ -46,6 +50,12 @@ internal fun NotebookAriaPanel(
   open: (String) -> Unit,
   toggleImage: (Int) -> Unit,
   dismiss: () -> Unit,
+  onRefreshContext: (() -> Unit)? = null,
+  onRecordTurn: (() -> Unit)? = null,
+  onReadTranscript: ((Int) -> Unit)? = null,
+  onAcceptGrammar: ((String) -> Unit)? = null,
+  onIgnoreGrammar: ((String) -> Unit)? = null,
+  onAcceptAllGrammar: (() -> Unit)? = null,
 ) {
   val window = LocalWindowInfo.current.containerSize
   val density = LocalDensity.current
@@ -60,7 +70,21 @@ internal fun NotebookAriaPanel(
     restore = { TextFieldValue(state.query, TextRange(it[0], it[1])) },
   )) { mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length))) }
   val body = @Composable { sidePanel: Boolean ->
-    AriaContent(state, select, open, toggleImage, dismiss, list, edit.copy(text = state.query)) { next ->
+    AriaContent(
+      state = state,
+      select = select,
+      open = open,
+      toggleImage = toggleImage,
+      dismiss = dismiss,
+      onRefreshContext = onRefreshContext,
+      onRecordTurn = onRecordTurn,
+      onReadTranscript = onReadTranscript,
+      onAcceptGrammar = onAcceptGrammar,
+      onIgnoreGrammar = onIgnoreGrammar,
+      onAcceptAllGrammar = onAcceptAllGrammar,
+      list = list,
+      edit = edit.copy(text = state.query),
+    ) { next ->
       // The outgoing field collapses its selection as it loses focus. Only the new presentation can edit it.
       if (currentLayout == sidePanel) {
         edit = next
@@ -91,6 +115,12 @@ private fun AriaContent(
   open: (String) -> Unit,
   toggleImage: (Int) -> Unit,
   dismiss: () -> Unit,
+  onRefreshContext: (() -> Unit)?,
+  onRecordTurn: (() -> Unit)?,
+  onReadTranscript: ((Int) -> Unit)?,
+  onAcceptGrammar: ((String) -> Unit)?,
+  onIgnoreGrammar: ((String) -> Unit)?,
+  onAcceptAllGrammar: (() -> Unit)?,
   list: LazyListState,
   edit: TextFieldValue,
   change: (TextFieldValue) -> Unit,
@@ -134,7 +164,17 @@ private fun AriaContent(
           }
         }
       }
-      if (searching) searchResults(state, open) else contextPreview(state, toggleImage)
+      if (searching) searchResults(state, open)
+      else contextPreview(
+        state = state,
+        toggleImage = toggleImage,
+        onRefreshContext = onRefreshContext,
+        onRecordTurn = onRecordTurn,
+        onReadTranscript = onReadTranscript,
+        onAcceptGrammar = onAcceptGrammar,
+        onIgnoreGrammar = onIgnoreGrammar,
+        onAcceptAllGrammar = onAcceptAllGrammar,
+      )
     }
   }
 }
@@ -183,8 +223,18 @@ private fun LazyListScope.searchResults(state: AriaReview, open: (String) -> Uni
   }
 }
 
-private fun LazyListScope.contextPreview(state: AriaReview, toggleImage: (Int) -> Unit) {
+private fun LazyListScope.contextPreview(
+  state: AriaReview,
+  toggleImage: (Int) -> Unit,
+  onRefreshContext: (() -> Unit)?,
+  onRecordTurn: (() -> Unit)?,
+  onReadTranscript: ((Int) -> Unit)?,
+  onAcceptGrammar: ((String) -> Unit)?,
+  onIgnoreGrammar: ((String) -> Unit)?,
+  onAcceptAllGrammar: (() -> Unit)?,
+) {
   val chat = state.action == AriaAction.CHAT
+  val grammar = state.action == AriaAction.GRAMMAR
   item {
     Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
       verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
@@ -199,10 +249,35 @@ private fun LazyListScope.contextPreview(state: AriaReview, toggleImage: (Int) -
       }
       Text(scope, style = MaterialTheme.typography.bodyLarge)
       if (!chat) Text(stringResource(R.string.qn_aria_typed), style = MaterialTheme.typography.bodyMedium)
+      if (state.turnCount > 0) {
+        Text(
+          stringResource(R.string.qlottob_aria_turns_summary, state.turnCount, state.newZoneCount, state.reusedZoneCount),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (state.hasStaleTurns) {
+        FluidInlineMessage(
+          message = stringResource(R.string.qlottob_aria_stale_banner),
+          tone = FluidTone.Warning,
+          action = if (onRefreshContext != null) stringResource(R.string.qlottob_aria_refresh_context) else null,
+          onClick = onRefreshContext,
+        )
+      }
       if (state.busy) {
         Text(stringResource(R.string.qn_aria_preparing))
       } else {
-        state.issue?.let { Issue(it, state.action) }
+        state.issue?.let { issue ->
+          Issue(issue, state.action)
+          if (issue == AriaIssue.CHANGED && onRefreshContext != null) {
+            FluidButton(
+              text = stringResource(R.string.qlottob_aria_refresh_context),
+              onClick = onRefreshContext,
+              style = FluidButtonStyle.Tinted,
+              fillWidth = true,
+            )
+          }
+        }
         if (state.issue == null || state.issue == AriaIssue.EMPTY) ContextCounts(state)
       }
     }
@@ -217,6 +292,123 @@ private fun LazyListScope.contextPreview(state: AriaReview, toggleImage: (Int) -
           subtitle = image.title.ifBlank { stringResource(R.string.qn_untitled) },
           checked = image.included, onCheckedChange = { toggleImage(index) },
         )
+      }
+    }
+  }
+  if (chat && onRecordTurn != null) item {
+    Spacer(Modifier.height(FluidSheetScaffoldDefaults.ActionGap))
+    FluidButton(
+      text = stringResource(R.string.qlottob_aria_record_turn),
+      onClick = onRecordTurn,
+      style = FluidButtonStyle.Tinted,
+      fillWidth = true,
+    )
+  }
+  if (chat && state.transcriptCandidates.isNotEmpty() && onReadTranscript != null) item {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(top = FluidSheetScaffoldDefaults.ActionGap),
+      verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+    ) {
+      val defaultLabel = stringResource(R.string.qlottob_aria_read_transcript)
+      state.transcriptCandidates.forEachIndexed { idx, candidate ->
+        val btnText = if (state.transcriptCandidates.size == 1 || candidate.recordingTitle.isBlank()) {
+          defaultLabel
+        } else {
+          "$defaultLabel · ${candidate.recordingTitle}"
+        }
+        FluidButton(
+          text = btnText,
+          onClick = { onReadTranscript(idx) },
+          style = FluidButtonStyle.Plain,
+          fillWidth = true,
+        )
+      }
+    }
+  }
+  if (state.transcriptRequested) item {
+    Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
+      verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
+      Text(stringResource(R.string.qlottob_aria_transcript_heading), style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() })
+      Text(
+        state.transcriptExcerpt.ifBlank { stringResource(R.string.qlottob_aria_transcript_empty) },
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
+  }
+  if (grammar) {
+    val pendingEdits = state.grammarProposal?.edits.orEmpty().filterNot { it.id in state.dismissedGrammarIds }
+    item {
+      Column(Modifier.padding(vertical = FluidSheetScaffoldDefaults.BodyGap),
+        verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
+        if (state.grammarAppliedCount > 0) {
+          FluidInlineMessage(message = stringResource(R.string.qlottob_aria_grammar_applied), tone = FluidTone.Success)
+        }
+        Text(
+          stringResource(R.string.qlottob_aria_grammar_heading, pendingEdits.size),
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.semantics { heading() },
+        )
+        if (pendingEdits.isEmpty()) {
+          Text(stringResource(R.string.qlottob_aria_grammar_none), style = MaterialTheme.typography.bodyMedium)
+        } else {
+          if (pendingEdits.size > 1 && state.canApplyGrammar && onAcceptAllGrammar != null) {
+            FluidButton(
+              text = stringResource(R.string.qlottob_aria_grammar_accept_all, pendingEdits.size),
+              onClick = onAcceptAllGrammar,
+              fillWidth = true,
+            )
+          }
+          for (edit in pendingEdits) {
+            val reasonLabel = when (edit.reason) {
+              GrammarReason.DOUBLE_SPACE -> R.string.qlottob_aria_grammar_double_space
+              GrammarReason.SPACE_BEFORE_PUNCTUATION -> R.string.qlottob_aria_grammar_space_punct
+              GrammarReason.MISSING_SPACE_AFTER_PUNCTUATION -> R.string.qlottob_aria_grammar_missing_space
+              GrammarReason.REPEATED_WORD -> R.string.qlottob_aria_grammar_repeated
+              GrammarReason.SENTENCE_CAPITALIZATION -> R.string.qlottob_aria_grammar_capital
+            }
+            FluidGlassContainer {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(FluidSheetScaffoldDefaults.BodyGap),
+                verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+              ) {
+                Text(stringResource(reasonLabel), style = MaterialTheme.typography.labelLarge)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap),
+                  verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap / 2),
+                ) {
+                  Text(
+                    text = "«${edit.original}»",
+                    style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.LineThrough),
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                  Text(
+                    text = "→ «${edit.replacement}»",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.ActionGap)) {
+                  if (state.canApplyGrammar && onAcceptGrammar != null) {
+                    FluidButton(
+                      text = stringResource(R.string.qlottob_aria_grammar_accept),
+                      onClick = { onAcceptGrammar(edit.id) },
+                      style = FluidButtonStyle.Tinted,
+                    )
+                  }
+                  if (onIgnoreGrammar != null) {
+                    FluidButton(
+                      text = stringResource(R.string.qlottob_aria_grammar_ignore),
+                      onClick = { onIgnoreGrammar(edit.id) },
+                      style = FluidButtonStyle.Plain,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -236,7 +428,10 @@ private fun ContextCounts(state: AriaReview) {
       val included = state.images.count { it.included }
       add(pluralStringResource(R.plurals.qn_aria_areas, included, included))
     }
-    add(stringResource(R.string.qn_aria_no_transcripts))
+    add(
+      if (state.transcriptCalls == 0) stringResource(R.string.qn_aria_no_transcripts)
+      else stringResource(R.string.qlottob_aria_transcript_calls, state.transcriptCalls),
+    )
   }
   Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
