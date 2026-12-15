@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -418,7 +419,11 @@ private fun NotebookPages(
         onTranscribe = if (model.canTranscribe) model::reviewTranscription else null,
         onImport = { folder ->
           model.importFolder = folder
-          select.launch(arrayOf("*/*"))
+          try {
+            select.launch(arrayOf("*/*"))
+          } catch (_: ActivityNotFoundException) {
+            model.message = resources.getString(R.string.qn_import_failed)
+          }
         },
         preview = { noteId ->
           val info = index[noteId]
@@ -529,7 +534,12 @@ private fun NotebookPages(
                 leftHanded = model.device.leftHanded,
                 onImage = { center ->
                   model.expectImage(center)
-                  image.launch(arrayOf("image/*"))
+                  try {
+                    image.launch(arrayOf("image/*"))
+                  } catch (_: ActivityNotFoundException) {
+                    model.insertImage(null)
+                    model.message = resources.getString(R.string.qn_photo_failed)
+                  }
                 },
                 onIncomingPhoto = model::receivePhoto,
                 onNotice = { model.message = resources.getString(it) },
@@ -549,7 +559,8 @@ private fun NotebookPages(
                 onCopiedInk = { model.noteCopiedInk(session.noteId) },
                 onScan = model::startScanInEditor,
                 onSharePdf = model::shareActivePdf,
-                onSharePage = model::shareActivePage,
+                onSharePage = { model.shareActivePage() },
+                onSharePageRegion = { top, height -> model.shareActivePage(top, height) },
                 onShareSelection = model::shareSelection,
                 onOpenLink = onOpenLink,
                 referenceOpen = model.referenceDoc != null,
@@ -557,6 +568,7 @@ private fun NotebookPages(
                 splitAvailable = splitAllowed,
                 onOpenReference = { pickingReference = true },
                 onCloseReference = model::closeReference,
+                editorDrafts = model.editorDrafts,
               )
             }
             if (refDoc != null) {
@@ -726,13 +738,19 @@ private fun NotebookDialogs(model: QuadernoViewModel) {
       var order by rememberSaveable(pending) { mutableStateOf(false) }
       val selected = format
       val uncertain = model.catalog.notes.any { it.id in pending && it.conversion != null }
+      val exportFailedText = stringResource(R.string.qn_export_failed)
       fun save(type: NotebookFormat, separate: Boolean) {
         val name = model.prepareExport(type, separate)
-        if (separate) folder.launch(null)
-        else when (type) {
-          NotebookFormat.PN -> createPn.launch(name)
-          NotebookFormat.PDF -> createPdf.launch(name)
-          NotebookFormat.WORD -> createWord.launch(name)
+        try {
+          if (separate) folder.launch(null)
+          else when (type) {
+            NotebookFormat.PN -> createPn.launch(name)
+            NotebookFormat.PDF -> createPdf.launch(name)
+            NotebookFormat.WORD -> createWord.launch(name)
+          }
+        } catch (_: ActivityNotFoundException) {
+          model.write(null)
+          model.message = exportFailedText
         }
       }
       if (selected == null) {

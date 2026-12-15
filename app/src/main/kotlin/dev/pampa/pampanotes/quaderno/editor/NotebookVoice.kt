@@ -206,7 +206,7 @@ internal fun VoicePanel(
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val picked = note.recordings.firstOrNull { it.id == editing }
     if (!readingOnly && picked != null) {
-      VoiceDetails(note, picked, { editing = null }, session, player, correction) { onDismiss(); playLinked(it) }
+      VoiceDetails(note, picked, { correction.nameDrafts.remove(picked.id); editing = null }, session, player, correction) { onDismiss(); playLinked(it) }
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
     } else FluidSheetScaffold(title = title, message = stringResource(
@@ -314,6 +314,8 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   var saving by mutableStateOf(false)
   var error by mutableStateOf(false)
   var saved by mutableStateOf<String?>(null)
+  /** H2 · Bozze nome registrazione in memoria (mai nel Bundle SavedInstanceState). */
+  val nameDrafts = mutableMapOf<String, String>()
   var memory = TranscriptDraftState()
     private set
 
@@ -330,6 +332,13 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
     memory = TranscriptDraftState()
   }
 
+  fun clearSensitiveDrafts() {
+    nameDrafts.clear()
+    source = null
+    memory = TranscriptDraftState()
+    saved = null
+  }
+
   fun close() {
     if (source != null) {
       if (!saving) closeRequest++
@@ -338,6 +347,7 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
     visible = false
     recordingId = null
     expandedTranscriptId = null
+    nameDrafts.clear()
     saved = null
   }
 }
@@ -347,9 +357,10 @@ private fun VoiceDetails(
   note: NotebookDocument, recording: Recording, close: () -> Unit, session: NotebookSession,
   player: NotebookPlayer, correction: VoiceEditing, playLinked: (AudioAnchor) -> Unit,
 ) {
-  var name by rememberSaveable(recording.id) { mutableStateOf(recording.title) }
-  var remove by rememberSaveable(recording.id) { mutableStateOf(false) }
-  var choice by rememberSaveable(recording.id) { mutableStateOf(recording.currentVersion) }
+  var name by remember(recording.id) { mutableStateOf(correction.nameDrafts[recording.id] ?: recording.title) }
+  LaunchedEffect(recording.id, name) { correction.nameDrafts[recording.id] = name }
+  var remove by remember(recording.id) { mutableStateOf(false) }
+  var choice by remember(recording.id) { mutableStateOf(recording.currentVersion) }
   val work = rememberCoroutineScope()
   val original = correction.source
   if (original != null) {
@@ -380,6 +391,7 @@ private fun VoiceDetails(
       message = stringResource(R.string.qn_voice_detail)) {
       FluidButton(stringResource(R.string.qn_voice_remove), {
         player.stop()
+        correction.nameDrafts.remove(recording.id)
         session.removeRecording(recording.id)
         close()
       }, style = FluidButtonStyle.Destructive, fillWidth = true)
@@ -391,6 +403,7 @@ private fun VoiceDetails(
     FluidTextField(value = name, onValueChange = { if (it.length <= 512) name = it },
       label = stringResource(R.string.qn_voice_title), modifier = Modifier.fillMaxWidth())
     FluidButton(stringResource(R.string.qn_voice_save), {
+      correction.nameDrafts.remove(recording.id)
       session.renameRecording(recording.id, name)
       close()
     }, enabled = name.isNotBlank() && name.trim() != recording.title, fillWidth = true)

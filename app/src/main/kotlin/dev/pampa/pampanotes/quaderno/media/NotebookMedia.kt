@@ -33,6 +33,7 @@ import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,14 +52,35 @@ class NotebookMedia internal constructor(
   private val app = context.applicationContext ?: context
 
   /** Files are private render inputs. Never walk other cache directories or remove an active copy. */
-  internal suspend fun cleanAbandonedCopies() = withContext(Dispatchers.IO) {
+  internal suspend fun cleanAbandonedCopies(force: Boolean = false) = withContext(Dispatchers.IO) {
+    // MEDIUM-6 · Lo sweep ampio dei temporanei di stampa/export/import corre solo una volta all'avvio del processo
+    // (o esplicitamente nei test con force=true), così non cancella mai file temporanei vivi di altri flussi.
+    val broadSweep = force || sweptAbandoned.compareAndSet(false, true)
     mediaLock.withLock {
       for (file in app.cacheDir.listFiles().orEmpty()) {
-        if (file !in openCopies && file.isFile && !Files.isSymbolicLink(file.toPath()) &&
-          (file.name == "quaderno-media.tmp" || OWNED_TEMP.matches(file.name))) file.delete()
+        if (file in openCopies || Files.isSymbolicLink(file.toPath())) continue
+        if (file.isFile && (file.name == "quaderno-media.tmp" || OWNED_MEDIA_TEMP.matches(file.name) ||
+            (broadSweep && OWNED_STARTUP_TEMP.matches(file.name)))) {
+          file.delete()
+        } else if (broadSweep && file.isDirectory && OWNED_TEMP_DIR.matches(file.name)) {
+          deleteDirectorySafe(file)
+        }
       }
       LegacyInkImport.cleanAbandonedSurfaces(app.cacheDir)
     }
+  }
+
+  private fun deleteDirectorySafe(dir: File, maxDepth: Int = 8) {
+    if (maxDepth <= 0 || Files.isSymbolicLink(dir.toPath())) return
+    for (child in dir.listFiles().orEmpty()) {
+      if (Files.isSymbolicLink(child.toPath())) {
+        // MEDIUM-6 · Rimuove il link simbolico senza mai seguirlo, così la directory padre può essere eliminata.
+        Files.deleteIfExists(child.toPath())
+        continue
+      }
+      if (child.isDirectory) deleteDirectorySafe(child, maxDepth - 1) else child.delete()
+    }
+    dir.delete()
   }
 
   /** N1 · Il file di una foto copiata coi tratti, verificato, in [file]: per incollarla in un'altra nota. */
@@ -353,7 +375,13 @@ class NotebookMedia internal constructor(
     const val MAX_EDGE = 2048
     val mediaLock = Mutex()
     val openCopies: MutableSet<File> = ConcurrentHashMap.newKeySet()
-    val OWNED_TEMP = Regex("qn-(pages-[0-9]+[.]pdf|crop-[0-9]+[.]image)")
+    val sweptAbandoned = AtomicBoolean(false)
+    val OWNED_MEDIA_TEMP = Regex("qn-(pages-[0-9]+[.]pdf|crop-[0-9]+[.]image)")
+    // M8 · Temporanei di stampa, export SAF e import interrotti da crash o OOM (puliti solo all'avvio processo).
+    val OWNED_STARTUP_TEMP = Regex(
+      "qn-(print-[0-9]+[.]pdf|pdf-import-[0-9]+[.]tmp|image-[0-9]+[.]tmp)|quaderno-[0-9]+[.](pn|pdf|docx|md)",
+    )
+    val OWNED_TEMP_DIR = Regex("quaderno-import-[0-9]+")
   }
 }
 

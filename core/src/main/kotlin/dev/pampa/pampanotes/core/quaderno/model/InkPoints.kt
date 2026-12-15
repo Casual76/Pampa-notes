@@ -25,6 +25,15 @@ class InkPoints private constructor(private val data: FloatArray) {
     return InkPoints(result)
   }
 
+  /**
+   * H4 · Prepara un builder con i campioni già validati copiati in blocco (`System.arraycopy`) e spazio esatto per
+   * [extra] punti finali (coda predetta dello strato bagnato), evitando il ciclo di copia e convalida O(N).
+   */
+  fun copyForTail(extra: Int): Builder {
+    require(extra in 0..(MAX_POINTS - size))
+    return Builder(size + extra).also { it.copyValidated(data, size) }
+  }
+
   internal fun write(output: DataOutput) {
     output.writeInt(size)
     for (value in data) output.writeFloat(value)
@@ -49,7 +58,7 @@ class InkPoints private constructor(private val data: FloatArray) {
       require(tilt == null || tilt in 0f..1.571f)
       require(orientation == null || orientation in -6.284f..6.284f)
       val offset = size * STRIDE
-      if (offset >= data.size) data = data.copyOf(minOf(data.size * 2, MAX_POINTS * STRIDE))
+      if (offset >= data.size) data = data.copyOf(maxOf(32 * STRIDE, minOf(data.size * 2, MAX_POINTS * STRIDE)))
       data[offset] = x
       data[offset + 1] = y
       data[offset + 2] = timeMs.toFloat()
@@ -59,9 +68,25 @@ class InkPoints private constructor(private val data: FloatArray) {
       size++
     }
 
+    internal fun copyValidated(source: FloatArray, count: Int) {
+      require(size == 0 && count > 0 && source.size == count * STRIDE && data.size >= source.size)
+      System.arraycopy(source, 0, data, 0, source.size)
+      size = count
+    }
+
     fun build(): InkPoints {
       require(size > 0)
       return InkPoints(data.copyOf(size * STRIDE))
+    }
+
+    /** Trasferisce direttamente il buffer quando è esattamente pieno, azzerando la copia finale su `copyForTail`. */
+    fun buildOwned(): InkPoints {
+      require(size > 0)
+      val exact = size * STRIDE
+      val result = if (data.size == exact) data else data.copyOf(exact)
+      data = FloatArray(0)
+      size = 0
+      return InkPoints(result)
     }
   }
 

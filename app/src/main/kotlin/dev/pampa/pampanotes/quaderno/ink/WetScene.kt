@@ -119,6 +119,7 @@ internal class WetScene(private val latency: WetLatency) {
       held.clear()
       drawn = null
       ink.forgetKept()
+      ink.resetLiveNative()
       canvas.drawColor(0, PorterDuff.Mode.CLEAR)
     }
     val frame = token.frame
@@ -146,9 +147,13 @@ internal class WetScene(private val latency: WetLatency) {
       }
       WetToken.FINISH -> {
         drawn = null
+        ink.resetLiveNative()
         if (next != null) held += Held(next.stroke, RectF().also { WetStroke.bounds(next.stroke, 0, it) })
       }
-      else -> drawn = null
+      else -> {
+        drawn = null
+        ink.resetLiveNative()
+      }
     }
     if (token.epoch == activeEpoch) {
       visibleEpoch = token.epoch
@@ -189,7 +194,7 @@ internal class WetScene(private val latency: WetLatency) {
       when {
         // Il tratto finito resta sullo strato: la sua geometria si tiene per i disegni che seguono.
         kind == WetToken.FINISH -> ink.drawKept(canvas, next.stroke, frame.matrix, frame.dark)
-        next.stroke.nativeShape() -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark)
+        next.isNativeShape -> ink.drawLiveWet(canvas, next.stroke, next.real, next.generation, frame.matrix, frame.dark)
         else -> ink.drawLive(canvas, next.stroke, frame.matrix, frame.dark, runsTouching(next.stroke, cleared))
       }
     }

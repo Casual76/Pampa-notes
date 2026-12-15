@@ -126,7 +126,9 @@ internal class SheetListening(private val sheet: NotebookSheet) {
   }
 
   fun follow(moment: WritingMoment?, tint: Int) {
-    if (moment == active && paint.color == tint) return
+    // H3 · Se la pagina attiva è appena cambiata verso `moment.pageId` con `highlight` ancora vuoto, non uscire subito.
+    val needsLocateNow = moment != null && highlight.isEmpty && moment.pageId == sheet.page.id
+    if (moment == active && paint.color == tint && !needsLocateNow) return
     active = moment
     paint.color = tint
     highlight.setEmpty()

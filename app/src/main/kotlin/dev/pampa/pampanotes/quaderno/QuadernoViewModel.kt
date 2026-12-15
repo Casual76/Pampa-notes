@@ -50,7 +50,9 @@ import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
+import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
+import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
@@ -86,21 +88,50 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val store = File(application.filesDir, "quaderno").let { location ->
     if (transcriptions == null) NotebookStore(location) else NotebookStore(location, transcriptions)
   }
+  /** H1 / H3 · Dispatcher ordinato singolo-thread per le mutazioni dell'indice di ricerca (zero race D54 e debounce I/O). */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val searchIndexDispatcher = Dispatchers.IO.limitedParallelism(1)
+  private var searchFlushJob: Job? = null
+
+  private fun scheduleSearchFlush() {
+    searchFlushJob?.cancel()
+    searchFlushJob = viewModelScope.launch(searchIndexDispatcher) {
+      delay(SEARCH_FLUSH_DEBOUNCE_MS)
+      searchIndex.flush()
+    }
+  }
+
+  private fun flushSearchIndexNowAsync() {
+    viewModelScope.launch(searchIndexDispatcher) {
+      searchFlushJob?.cancel()
+      searchFlushJob = null
+      searchIndex.flush()
+    }
+  }
+
   /** N5 · Indice di ricerca locale veloce, persistito fuori dal backup e aggiornato al salvataggio. */
   val searchIndex = NotebookSearchIndex(File(application.noBackupFilesDir, "quaderno-search")).also { idx ->
     store.onNoteChanged = { doc ->
-      // M5 · Verifica classificazione cartella prima di indicizzare, mai esporre cartelle non classificate o nel cestino.
-      viewModelScope.launch(Dispatchers.IO) {
+      // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
+      // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
+      viewModelScope.launch(searchIndexDispatcher) {
         val folders = context.notebookFolders()
         val allowed = DocumentKind.isSupported(doc.info.kind) && doc.info.trashedAt == null && !doc.info.locked &&
           folders.classified(doc.info.folderId) && !folders.inTrash(doc.info.folderId)
-        if (allowed) idx.upsert(doc) else idx.remove(doc.info.id)
+        if (allowed) {
+          idx.upsert(doc, persist = false)
+          scheduleSearchFlush()
+        } else {
+          searchFlushJob?.cancel()
+          idx.remove(doc.info.id, persist = true, minRevision = doc.revision)
+        }
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
       }
     }
     store.onNotePurged = { id ->
-      viewModelScope.launch(Dispatchers.IO) {
-        idx.remove(id)
+      viewModelScope.launch(searchIndexDispatcher) {
+        searchFlushJob?.cancel()
+        idx.remove(id, persist = true, minRevision = Long.MAX_VALUE)
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
       }
     }
@@ -118,6 +149,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val player = NotebookPlayer(application, store)
   var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
     private set
+  /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
+  val editorDrafts = EditorDrafts()
   val aria = NotebookAria(viewModelScope, store) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
 
@@ -467,7 +500,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     store.onNoteChanged = null
     store.onNotePurged = null
     store.onBatchPublished = null
-    searchIndex.close()
+    // HIGH-2 / MEDIUM-2 · Flush e close dell'indice sempre sul dispatcher seriale I/O (mai sul main thread, zero race su searchFlushJob).
+    val idx = searchIndex
+    CoroutineScope(searchIndexDispatcher).launch {
+      searchFlushJob?.cancel()
+      searchFlushJob = null
+      idx.flush()
+      idx.close()
+    }
+    editorDrafts.clear()
+    voiceEdits.clearSensitiveDrafts()
+    TextTableRenderer.clearCache()
     aria.dismiss()
     printPreview?.file?.delete()
     val pendingFile = pendingShare?.file
@@ -1466,7 +1509,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         openedWithoutTitle = false
         openedFirstLine = ""
         titleExplicitlyEdited = true
-        withContext(Dispatchers.IO) { searchIndex.remove(active.noteId) }
+        val lockedRev = active.state.value.document.revision
+        withContext(searchIndexDispatcher) {
+          searchFlushJob?.cancel()
+          searchIndex.remove(active.noteId, persist = true, minRevision = lockedRev)
+        }
+        TextTableRenderer.clearCache()
         // D54 / H11 · Ripulisce subito gli appunti se provengono da questa nota.
         if (InkClipboard.entry?.noteId == active.noteId) {
           InkClipboard.clearAsync(context)
@@ -1496,16 +1544,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (session?.noteId == noteId && activeLocked) lockedClipboardNoteId = noteId
   }
 
-  /** D54 / H3 / H7 / H11 / BLOCKER-1 · Revoca sblocchi, chiude modali sensibili, pulisce appunti bloccati e copre la nota aperta. */
+  /** D54 / H3 / H5 / H7 / H11 / BLOCKER-1 · Revoca sblocchi, chiude modali sensibili, pulisce appunti/cache e copre la nota aperta. */
   fun onAppBackground() {
     backgroundGeneration++
     QuadernoMetrics.cancelOpen()
+    flushSearchIndexNowAsync()
     if (authenticating) {
       backgroundedDuringAuth = true
       unlockedNoteIds = emptySet()
       if (referenceDoc?.info?.locked == true) {
         referenceDoc = null
       }
+      // H5 · Anche durante un dialogo biometrico, non lasciare appunti, modali o cache sensibili scoperti in background.
+      clearSensitiveOverlaysAndCaches()
       return
     }
     enforceRelock()
@@ -1519,10 +1570,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun relockActiveNoteOnly() {
+  private fun clearSensitiveOverlaysAndCaches() {
     if (activeLocked) {
-      relocked = true
-      // H7 / H1 / H2 · Chiude modali/anteprime sensibili e rimuove eventuali cache in chiaro sopra la nota bloccata.
+      // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
       transcriptionReview = null
       printPreview?.let { printFinished(it) }
@@ -1536,6 +1586,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         clearScanCachesAsync()
       }
       aria.dismiss()
+      editorDrafts.clear()
+      voiceEdits.clearSensitiveDrafts()
+      TextTableRenderer.clearCache()
     }
     if ((lockedClipboardNoteId != null && InkClipboard.entry?.noteId == lockedClipboardNoteId) ||
       (activeLocked && InkClipboard.entry?.noteId == session?.noteId)
@@ -1543,6 +1596,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       InkClipboard.clearAsync(context)
       lockedClipboardNoteId = null
     }
+  }
+
+  private fun relockActiveNoteOnly() {
+    if (activeLocked) {
+      relocked = true
+    }
+    clearSensitiveOverlaysAndCaches()
   }
 
   private fun enforceRelock() {
@@ -2101,12 +2161,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(R.string.qn_record_block)
       return@operation
     }
-    // H10 · Se `next` è bloccata, controlla e autentica PRIMA di chiudere la nota attuale.
+    // H10 / M1 · Se `next` è bloccata, controlla i soli metadati (`store.inspect`, senza decodificare testo/tratti in RAM)
+    // e autentica PRIMA di chiudere la nota attuale (vale anche per documenti futuri bloccati).
     var unlockedNext = false
     if (next != null) {
-      val previewDoc = runCatching { loadVisible(next) }.getOrNull()
-      if (previewDoc != null && previewDoc.info.locked && next !in unlockedNoteIds) {
-        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, previewDoc.info.title, targetNoteId = next)) {
+      val previewMeta = withContext(Dispatchers.IO) { runCatching { store.inspect(next) }.getOrNull() }
+      if (previewMeta != null && previewMeta.info.locked && next !in unlockedNoteIds) {
+        if (!authenticateLock(authenticator, R.string.qlock_prompt_open, previewMeta.info.title, targetNoteId = next)) {
           return@operation
         }
         unlockedNoteIds = unlockedNoteIds + next
@@ -2180,6 +2241,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun leaveEditor(active: NotebookSession) {
     voiceEdits = VoiceEditing(::editorInput)
+    editorDrafts.clear()
+    flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id)
     pageObserver?.cancel()
     pageObserver = null
@@ -2190,6 +2253,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<String>("openedFirstLine")
     saved.remove<Boolean>("titleEdited")
     val wasLocked = active.state.value.document.info.locked
+    if (wasLocked) {
+      TextTableRenderer.clearCache()
+    }
     if (wasLocked && InkClipboard.entry?.noteId == active.noteId) {
       InkClipboard.clearAsync(context)
       lockedClipboardNoteId = null
@@ -3073,7 +3139,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     publishShare(prepared)
   }
 
-  fun shareActivePage() = operation(R.string.qn6_share_failed) {
+  fun shareActivePage(viewportTop: Float = 0f, viewportHeight: Float? = null) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
       message = context.getString(R.string.qn_record_block)
@@ -3088,7 +3154,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (note.info.locked) throw LockedNoteActionBlocked()
     requireShareableOnDisk(note.info.id)
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
-    val prepared = share.preparePageImage(note, state.index, title)
+    val prepared = share.preparePageImage(note, state.index, title, viewportTop, viewportHeight)
     if (session !== active || activeLocked || relocked) {
       withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
       throw LockedNoteActionBlocked()
@@ -3143,7 +3209,8 @@ internal class UndoOffer(val title: String, val action: () -> Unit)
 private const val MAX_PREVIOUS = 16
 private const val MAX_RECENT = 12
 private const val MAX_PDF_INDEX_PAGES_PER_PASS = 120
-private class LockedNoteActionBlocked : SecurityException("Locked note")
+private const val SEARCH_FLUSH_DEBOUNCE_MS = 2_500L
+internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20
 private const val MAX_SHARE_TARGETS = 30
 private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20

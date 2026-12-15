@@ -11,6 +11,7 @@ import androidx.ink.brush.Brush as InkBrush
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import androidx.ink.strokes.InProgressStroke
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
@@ -45,7 +46,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   internal val tapeBuilds get() = tapeShape.builds
   private val tapeLook = TapeLook()
   private var scratch = Path()
-  private val cache = HashMap<InkWindow, Geometry>()
+  /** P1 · Cache LRU a budget punti/forme per evitare ricostruzioni Path a 120 Hz su zoom-out 75% e fogli densi (S07). */
+  private val cache = LinkedHashMap<InkWindow, Geometry>(256, 0.75f, true)
   /**
    * Geometrie tenute per identità del tratto: pezzi della gomma (D41), tratti finiti e nastri coprenti dello strato
    * bagnato (D40). Il nastro sotto la penna ha la sua ([liveTape]): non è mai un pezzo né sullo strato.
@@ -55,6 +57,24 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private var frame = 0L
   private var nativeRenderer: CanvasStrokeRenderer? = null
   private var nativeUnavailable = false
+  /** H4 · Stato incrementale `InProgressStroke` sul thread bagnato per evitare ri-tassellazione C++ O(N) ad ogni move. */
+  private var liveNativeStroke: InProgressStroke? = null
+  private var liveNativeId: String? = null
+  private var liveNativeGeneration = -1
+  private var liveNativeColor = 0
+  private var liveNativeBrush: Brush? = null
+  private var liveNativeWidth = 0f
+  private var liveNativeEnqueuedReal = 0
+  private var liveNativeLastTimeMs = 0L
+  private var liveNativeLastX = Float.NaN
+  private var liveNativeLastY = Float.NaN
+  private var liveNativeLastInputTime = -1
+  private var liveNativeFirstX = 0f
+  private var liveNativeFirstY = 0f
+  private var liveNativeRejected = false
+  private val liveRealBatch by lazy { MutableStrokeInputBatch() }
+  private val livePredBatch by lazy { MutableStrokeInputBatch() }
+  private val emptyPredBatch by lazy { MutableStrokeInputBatch() }
   /** Quante geometrie (Path o tratti nativi) sono state costruite: per le prove della cache. */
   internal var geometryBuilds = 0
     private set
@@ -146,10 +166,9 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
           cache[index.fullWindow(stroke)]?.lastFrame = frame
         }
       }
-      cache.entries.removeAll {
-        val expired = it.value.lastFrame != frame
-        if (expired) cachedPoints -= it.key.pointCount
-        expired
+      if (strokes.isEmpty() && cache.isNotEmpty()) {
+        cache.clear()
+        cachedPoints = 0
       }
     }
   }
@@ -249,6 +268,46 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     }
   }
 
+  /**
+   * H4 · Disegno incrementale sul front buffer per tratti nativi (`MONOLINE`/`BRUSH` fino a `NATIVE_POINTS`):
+   * accoda ad `InProgressStroke` solo i nuovi campioni reali e la coda predetta, evitando ri-tassellazione O(N).
+   */
+  internal fun drawLiveWet(
+    canvas: Canvas,
+    stroke: PenStroke,
+    realCount: Int,
+    generation: Int,
+    toScreen: Matrix,
+    dark: Boolean,
+  ) {
+    onSheet(canvas, toScreen) {
+      val color = displayColor(stroke, dark)
+      if (color ushr 24 == 0) return@onSheet
+      if (canvas.isHardwareAccelerated && !nativeUnavailable &&
+        stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+        drawNativeInProgress(canvas, stroke, realCount, generation, toScreen, color)) return@onSheet
+      geometryBuilds++
+      paths.build(stroke, listOf(0 until stroke.points.size), scratch)
+      paint.color = color
+      canvas.drawPath(scratch, paint)
+    }
+  }
+
+  /** Reimposta lo stato `InProgressStroke` a fine tratto, annullamento o cambio epoca. */
+  internal fun resetLiveNative() {
+    liveNativeId = null
+    liveNativeGeneration = -1
+    liveNativeColor = 0
+    liveNativeBrush = null
+    liveNativeWidth = 0f
+    liveNativeEnqueuedReal = 0
+    liveNativeLastTimeMs = 0L
+    liveNativeLastX = Float.NaN
+    liveNativeLastY = Float.NaN
+    liveNativeLastInputTime = -1
+    liveNativeRejected = false
+  }
+
   /** D40 · Solo i tratti [runs] di un tratto in corso (mai un nastro): quelli che toccano l'area da ridisegnare. */
   internal fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, runs: List<IntRange>) {
     if (runs.isEmpty()) return
@@ -277,6 +336,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     kept.clear()
     cachedPoints = 0
     nativeRenderer = null
+    resetLiveNative()
+    liveNativeStroke = null
     paths = InkPaths()
     tapeShape = TapeShape()
     liveTape = null
@@ -304,6 +365,18 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   }
 
   private fun admit(window: InkWindow): Geometry? {
+    if (window.pointCount > MAX_POINTS) return null
+    if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) {
+      val iter = cache.entries.iterator()
+      while (iter.hasNext() && (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS)) {
+        val eldest = iter.next()
+        // M1 · LinkedHashMap accessOrder mette i nodi del frame corrente in coda: appena incontriamo `lastFrame == frame`
+        // tutti i successivi sono del frame corrente → `break` O(1) ammortizzato anziché scansione O(N²).
+        if (eldest.value.lastFrame == frame) break
+        cachedPoints -= eldest.key.pointCount
+        iter.remove()
+      }
+    }
     if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) return null
     cachedPoints += window.pointCount
     return Geometry().also { cache[window] = it }
@@ -323,7 +396,8 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     val color = displayColor(stroke, dark)
     if (stroke.brush == Brush.TAPE) {
       val pattern = if (live) null else geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
-      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry, live), color, reveal, unit, pattern)
+      val skipOutline = live && stroke.points.size > 2
+      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry, live), color, reveal, unit, pattern, skipOutline)
       return
     }
     if (color ushr 24 == 0) return
@@ -394,6 +468,138 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     return false
   }
 
+  private fun drawNativeInProgress(
+    canvas: Canvas,
+    stroke: PenStroke,
+    realCount: Int,
+    generation: Int,
+    toScreen: Matrix,
+    color: Int,
+  ): Boolean {
+    try {
+      if (!FluidInk.nativeAvailable) {
+        nativeUnavailable = true
+        return false
+      }
+      val p = stroke.points
+      val safeReal = realCount.coerceIn(1, p.size)
+      val same = liveNativeId == stroke.id &&
+        liveNativeGeneration == generation &&
+        liveNativeColor == color &&
+        liveNativeBrush == stroke.brush &&
+        liveNativeWidth == stroke.width &&
+        safeReal >= liveNativeEnqueuedReal &&
+        p.x(0) == liveNativeFirstX &&
+        p.y(0) == liveNativeFirstY
+      if (!same) {
+        val inProgress = liveNativeStroke ?: InProgressStroke().also { liveNativeStroke = it }
+        val family = if (stroke.brush == Brush.MONOLINE) marker else pressurePen
+        val epsilon = minOf(stroke.width * 0.1f, 0.05f)
+        inProgress.start(InkBrush.createWithColorIntArgb(family, color, stroke.width, epsilon))
+        liveNativeId = stroke.id
+        liveNativeGeneration = generation
+        liveNativeColor = color
+        liveNativeBrush = stroke.brush
+        liveNativeWidth = stroke.width
+        liveNativeEnqueuedReal = 0
+        liveNativeLastTimeMs = 0L
+        liveNativeLastX = Float.NaN
+        liveNativeLastY = Float.NaN
+        liveNativeLastInputTime = -1
+        liveNativeFirstX = p.x(0)
+        liveNativeFirstY = p.y(0)
+        liveNativeRejected = false
+        geometryBuilds++
+      }
+      if (liveNativeRejected) return false
+      val inProgress = liveNativeStroke ?: return false
+      fun safeOrientation(raw: Float?): Float {
+        val rad = raw ?: return StrokeInput.NO_ORIENTATION
+        val wrapped = rad.mod(TWO_PI_F)
+        // H1 · libink.so impone strettamente [0, 2*pi): valori negativi minuscoli possono arrotondare a 2*pi in IEEE-754.
+        return if (!wrapped.isFinite() || wrapped < 0f || wrapped >= TWO_PI_F) 0f else wrapped
+      }
+      liveRealBatch.clear()
+      var lastX = liveNativeLastX
+      var lastY = liveNativeLastY
+      var lastT = liveNativeLastInputTime
+      for (i in liveNativeEnqueuedReal until safeReal) {
+        val t = p.timeMs(i)
+        if (i > 0 && t - p.timeMs(i - 1) > 1000) {
+          liveNativeRejected = true
+          return false
+        }
+        val x = p.x(i)
+        val y = p.y(i)
+        // H1 · libink.so rifiuta campioni consecutivi con identico (x, y, elapsed_time).
+        if (lastT >= 0 && x == lastX && y == lastY && t == lastT) continue
+        liveRealBatch.add(
+          InputToolType.STYLUS, x, y, t.toLong(),
+          pressure = p.pressure(i) ?: StrokeInput.NO_PRESSURE,
+          tiltRadians = p.tilt(i)?.coerceIn(0f, HALF_PI_F) ?: StrokeInput.NO_TILT,
+          orientationRadians = safeOrientation(p.orientation(i)),
+        )
+        lastX = x
+        lastY = y
+        lastT = t
+      }
+      livePredBatch.clear()
+      var predX = lastX
+      var predY = lastY
+      var predT = lastT
+      for (i in safeReal until p.size) {
+        val t = p.timeMs(i)
+        if (predT >= 0 && (t < predT || t - predT > 1000)) break
+        val x = p.x(i)
+        val y = p.y(i)
+        // H1 · Salta eventuali tip predetti duplicati (es. bordo foglio clampato o afterMs <= 0) senza avvelenare il tratto.
+        if (predT >= 0 && x == predX && y == predY && t == predT) continue
+        livePredBatch.add(
+          InputToolType.STYLUS, x, y, t.toLong(),
+          pressure = p.pressure(i) ?: StrokeInput.NO_PRESSURE,
+          tiltRadians = p.tilt(i)?.coerceIn(0f, HALF_PI_F) ?: StrokeInput.NO_TILT,
+          orientationRadians = safeOrientation(p.orientation(i)),
+        )
+        predX = x
+        predY = y
+        predT = t
+      }
+      try {
+        inProgress.enqueueInputs(liveRealBatch, livePredBatch)
+      } catch (_: RuntimeException) {
+        // H1 · Se un tip predetto viene respinto dal nativo, ritenta coi soli punti reali prima di degradare il tratto.
+        if (livePredBatch.size > 0) {
+          inProgress.enqueueInputs(liveRealBatch, emptyPredBatch)
+        } else {
+          throw IllegalStateException("Real input batch rejected")
+        }
+      }
+      liveNativeEnqueuedReal = safeReal
+      liveNativeLastX = lastX
+      liveNativeLastY = lastY
+      liveNativeLastInputTime = lastT
+      // BLOCKER-1 · `InProgressStroke.updateShape()` richiede un tempo strettamente non-decrescente (`libink.so`):
+      // usare il tempo reale monotonico (mai il timestamp predetto che può accorciarsi al fotogramma successivo!).
+      val elapsedMs = maxOf(liveNativeLastTimeMs, p.timeMs(safeReal - 1).toLong())
+      liveNativeLastTimeMs = elapsedMs
+      inProgress.updateShape(elapsedMs)
+      val renderer = nativeRenderer ?: CanvasStrokeRenderer.create().also { nativeRenderer = it }
+      val saved = canvas.save()
+      try {
+        renderer.draw(canvas, inProgress, toScreen)
+      } finally {
+        canvas.restoreToCount(saved)
+      }
+      return true
+    } catch (_: LinkageError) {
+      nativeUnavailable = true
+    } catch (_: RuntimeException) {
+      liveNativeRejected = true
+      liveNativeStroke = null
+    }
+    return false
+  }
+
   private fun nativeStroke(stroke: PenStroke, color: Int): Stroke? {
     val p = stroke.points
     val batch = MutableStrokeInputBatch()
@@ -417,7 +623,9 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   }
 
   private companion object {
-    const val MAX_SHAPES = 1024
-    const val MAX_POINTS = 65_536
+    const val MAX_SHAPES = 4096
+    const val MAX_POINTS = 262_144
+    const val HALF_PI_F = (PI / 2.0).toFloat()
+    const val TWO_PI_F = (2.0 * PI).toFloat()
   }
 }

@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -207,7 +206,7 @@ private fun SpokenSection(
     }
     if (ranges.isNotEmpty()) FluidButton(stringResource(R.string.qn_transcript_select), { plain = true },
       style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-    SelectionContainer { Text(highlighted, style = MaterialTheme.typography.bodyLarge) }
+    SensitiveSelectionContainer(sensitive = true) { Text(highlighted, style = MaterialTheme.typography.bodyLarge) }
   }
 }
 
@@ -219,7 +218,7 @@ private fun SelectTranscript(text: String, current: () -> Boolean, back: () -> U
   var result by remember(text) { mutableIntStateOf(0) }
   FluidButton(stringResource(R.string.qn_transcript_return), back, style = FluidButtonStyle.Plain,
     fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-  SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
+  SensitiveSelectionContainer(sensitive = true) { Text(text, style = MaterialTheme.typography.bodyLarge) }
   FluidButton(stringResource(R.string.qn_transcript_copy), {
     val copied = try {
       val clipboard = context.getSystemService(ClipboardManager::class.java)

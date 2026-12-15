@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,11 +117,6 @@ internal fun TableCreateSheet(
   }
 }
 
-private val tableRowsSaver: Saver<List<List<String>>, ArrayList<ArrayList<String>>> = Saver(
-  save = { rows -> ArrayList(rows.map { ArrayList(it) }) },
-  restore = { saved -> saved.map { it.toList() } },
-)
-
 /** N6 · Foglio per modificare celle, righe, colonne e intestazione di una [TextTable] in un solo passo Annulla. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,37 +125,62 @@ internal fun TableEditSheet(
   onDismiss: () -> Unit,
   onSave: (rows: List<List<String>>, headerRow: Boolean) -> Unit,
   onDelete: () -> Unit,
+  drafts: EditorDrafts? = null,
 ) {
   val title = stringResource(R.string.qn6_table_edit_title)
   // M6 · FluidGlassModalPortal(item = ...) mantiene il contenuto durante l'animazione di uscita senza lampi vuoti.
   FluidGlassModalPortal(
     item = table,
-    onDismissRequest = onDismiss,
+    onDismissRequest = {
+      drafts?.clearTable()
+      onDismiss()
+    },
     presentation = FluidGlassModalPresentation.Sheet,
     paneTitle = title,
   ) { active ->
-    // M6 · Key su `active` (id + contenuto + headerRow) e `rememberSaveable`: sopravvive alla rotazione e si riallinea su Undo/riapertura.
-    var rows by rememberSaveable(active, stateSaver = tableRowsSaver) { mutableStateOf(active.rows) }
-    var headerRow by rememberSaveable(active) { mutableStateOf(active.headerRow) }
+    // H2 · Bozze in memoria sul ViewModel (`drafts`) anziché `rememberSaveable`: sopravvive alla rotazione senza
+    // scrivere mai fino a 100k caratteri o testi D54 nel Bundle di SavedInstanceState (`TransactionTooLargeException`).
+    val hasMatchingDraft = drafts != null && drafts.tableKey == active && drafts.tableRows != null
+    var rows by remember(active) { mutableStateOf(if (hasMatchingDraft) drafts!!.tableRows!! else active.rows) }
+    var headerRow by remember(active) { mutableStateOf(if (hasMatchingDraft) drafts!!.tableHeaderRow ?: active.headerRow else active.headerRow) }
+    LaunchedEffect(active, rows, headerRow) {
+      if (drafts != null) {
+        drafts.tableKey = active
+        drafts.tableRows = rows
+        drafts.tableHeaderRow = headerRow
+      }
+    }
     val cols = rows.firstOrNull()?.size ?: 1
     FluidSheetScaffold(
       title = title,
-      modifier = Modifier.dismissPageSheetOnEscape(onDismiss),
+      modifier = Modifier.dismissPageSheetOnEscape {
+        drafts?.clearTable()
+        onDismiss()
+      },
       actions = {
         FluidButton(
           text = stringResource(R.string.qn_apply),
-          onClick = { onSave(sanitizeTableRows(rows), headerRow) },
+          onClick = {
+            drafts?.clearTable()
+            onSave(sanitizeTableRows(rows), headerRow)
+          },
           fillWidth = true,
         )
         FluidButton(
           text = stringResource(R.string.qn6_table_delete),
-          onClick = onDelete,
+          onClick = {
+            drafts?.clearTable()
+            onDelete()
+          },
           style = FluidButtonStyle.Destructive,
           fillWidth = true,
         )
         FluidButton(
           text = stringResource(R.string.qn_cancel),
-          onClick = onDismiss,
+          onClick = {
+            drafts?.clearTable()
+            onDismiss()
+          },
           style = FluidButtonStyle.Plain,
           fillWidth = true,
         )

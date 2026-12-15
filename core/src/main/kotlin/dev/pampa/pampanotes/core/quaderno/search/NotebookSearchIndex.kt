@@ -54,11 +54,18 @@ class NotebookSearchIndex(
   private val postings = HashMap<Long, BitSet>()
   private val pdfTextCache = HashMap<String, String>()
   private val lastMutationGen = HashMap<String, Long>()
+  /** H1 · Revisione più alta osservata per nota (impedisce a revisioni stantie di sovrascrivere o resuscitare note bloccate D54). */
+  private val highestRevision = HashMap<String, Long>()
+  /** H1 · Revisione fino alla quale la nota è stata rimossa/bloccata/cestinata (esclude ogni upsert <= di questa revisione). */
+  private val removedRevision = HashMap<String, Long>()
   private var mutationGen = 0L
   private var loaded = false
   private var dirty = false
+  private var contentDirty = false
   private var pdfDirty = false
   @Volatile private var closed = false
+  internal var persistCount = 0
+    private set
 
   private val indexFile = File(directory, INDEX_FILE)
   private val pdfFile = File(directory, PDF_FILE)
@@ -81,15 +88,28 @@ class NotebookSearchIndex(
     synchronized(lock) {
       if (closed) return
       ensureLoadedLocked()
-      markMutatedLocked(document.info.id)
+      val id = document.info.id
+      val rev = document.revision
+      // H1 · Scarta revisioni stantie arrivate fuori ordine (es. salvataggio precedente completato dopo un blocco D54).
+      val prevHighest = highestRevision[id] ?: -1L
+      if (rev < prevHighest) return
       if (document.info.trashedAt != null || document.info.locked) {
-        val removed = removeLocked(document.info.id)
-        if (removed) dirty = true
+        highestRevision[id] = rev
+        removedRevision[id] = maxOf(removedRevision[id] ?: -1L, rev)
+        markMutatedLocked(id)
+        val removed = removeLocked(id)
+        if (removed) {
+          dirty = true
+          contentDirty = true
+        }
         // L4 · Purga la cache PDF anche se l'indice era appena stato azzerato mentre pdf-text sopravviveva.
         if (pruneUnusedPdfLocked()) pdfDirty = true
         if (persist) persistIfDirtyLocked()
         return
       }
+      if (rev <= (removedRevision[id] ?: -1L)) return
+      highestRevision[id] = rev
+      markMutatedLocked(id)
       var pdfChanged = false
       for ((key, value) in pdfPages) {
         if (value.isNotBlank() && pdfTextCache.size < MAX_PDF_CACHE_ENTRIES) {
@@ -102,26 +122,57 @@ class NotebookSearchIndex(
       }
       val extracted = extractor.extract(document, pdfTextCache)
       if (extracted == null) {
-        val removed = removeLocked(document.info.id)
-        if (removed) dirty = true
+        val removed = removeLocked(id)
+        if (removed) {
+          dirty = true
+          contentDirty = true
+        }
         if (pruneUnusedPdfLocked()) pdfDirty = true
         if (persist) persistIfDirtyLocked()
         return
       }
+      // H3 · Fast-path per salvataggi solo-grafia (D53): se il contenuto indicizzabile non è cambiato,
+      // aggiorna solo revisione/updatedAt in memoria senza ricostruire trigrammi né forzare fsync su disco.
+      val existing = entries[id]
+      if (existing != null && !pdfChanged && sameSearchContent(existing.doc, extracted)) {
+        if (existing.doc.revision != extracted.revision || existing.doc.updatedAt != extracted.updatedAt) {
+          entries[id] = Entry(extracted, existing.compiled, existing.trigrams, existing.slot)
+          dirty = true
+        }
+        // L2 · Se c'era già un vero cambio di contenuto/PDF pendente (da `persist = false`) e qui `persist = true`, non saltarlo.
+        if (persist && (contentDirty || pdfDirty)) persistIfDirtyLocked()
+        return
+      }
       putLocked(extracted)
       dirty = true
+      contentDirty = true
       if (pdfChanged || pruneUnusedPdfLocked()) pdfDirty = true
       if (persist) persistIfDirtyLocked()
     }
   }
 
+  private fun sameSearchContent(a: IndexedDocument, b: IndexedDocument): Boolean =
+    a.folderId == b.folderId &&
+      a.documentKind == b.documentKind &&
+      a.segments == b.segments &&
+      a.pdfAssets == b.pdfAssets &&
+      a.pdfPageKeys == b.pdfPageKeys
+
   /** Rimuove subito una nota dall'indice in memoria e su disco (es. eliminazione definitiva, cestino o blocco D54). */
-  fun remove(noteId: String, persist: Boolean = true) {
+  fun remove(noteId: String, persist: Boolean = true, minRevision: Long? = null) {
     synchronized(lock) {
       if (closed) return
       ensureLoadedLocked()
+      val floor = minRevision ?: (entries[noteId]?.doc?.revision ?: highestRevision[noteId] ?: -1L)
+      if (floor >= 0L) {
+        highestRevision[noteId] = maxOf(highestRevision[noteId] ?: -1L, floor)
+        removedRevision[noteId] = maxOf(removedRevision[noteId] ?: -1L, floor)
+      }
       markMutatedLocked(noteId)
-      if (removeLocked(noteId)) dirty = true
+      if (removeLocked(noteId)) {
+        dirty = true
+        contentDirty = true
+      }
       if (pruneUnusedPdfLocked()) pdfDirty = true
       if (persist) persistIfDirtyLocked()
     }
@@ -177,6 +228,7 @@ class NotebookSearchIndex(
     }
     putLocked(current.doc.copy(segments = nextSegments))
     dirty = true
+    contentDirty = true
     if (persist) persistIfDirtyLocked()
     true
   }
@@ -227,7 +279,17 @@ class NotebookSearchIndex(
         id !in eligible && (lastMutationGen[id] ?: 0L) <= startGen
       }
       removedAny = toRemove.isNotEmpty()
-      for (id in toRemove) removeLocked(id)
+      for (id in toRemove) {
+        // M3 · Segna mutazione e watermark di revisione anche per le note rimosse dal sync (es. cartella cestinata),
+        // impedendo a un `onNoteChanged` in volo con la vecchia revisione di resuscitarle nell'indice.
+        val removedRev = entries[id]?.doc?.revision ?: highestRevision[id] ?: -1L
+        if (removedRev >= 0L) {
+          highestRevision[id] = maxOf(highestRevision[id] ?: -1L, removedRev)
+          removedRevision[id] = maxOf(removedRevision[id] ?: -1L, removedRev)
+        }
+        markMutatedLocked(id)
+        removeLocked(id)
+      }
       staleIds = eligible.values.mapNotNull { info ->
         if ((lastMutationGen[info.id] ?: 0L) > startGen) return@mapNotNull null
         val rev = catalog.revisions[info.id] ?: -1L
@@ -282,6 +344,8 @@ class NotebookSearchIndex(
         if (current != null && current.doc.revision > doc.revision) continue
         val extracted = extractor.extract(doc, pdfTextCache)
         if (extracted != null) {
+          removedRevision.remove(doc.info.id)
+          highestRevision[doc.info.id] = maxOf(highestRevision[doc.info.id] ?: -1L, doc.revision)
           putLocked(extracted)
           changed = true
         } else if (removeLocked(doc.info.id)) {
@@ -307,8 +371,8 @@ class NotebookSearchIndex(
   /** Scrive su disco eventuali aggiornamenti ancora solo in memoria (es. dopo un lotto con `persist = false`). */
   fun flush() {
     synchronized(lock) {
-      if (closed) return
-      ensureLoadedLocked()
+      // H2 · Non caricare mai i file da disco solo per scoprire che non c'è nulla di sporco da scrivere.
+      if (closed || !loaded || (!dirty && !pdfDirty)) return
       persistIfDirtyLocked()
     }
   }
@@ -421,6 +485,8 @@ class NotebookSearchIndex(
       if (closed) return
       mutationGen++
       lastMutationGen.clear()
+      highestRevision.clear()
+      removedRevision.clear()
       entries.clear()
       slotToId.clear()
       freeSlots.clear()
@@ -428,6 +494,7 @@ class NotebookSearchIndex(
       pdfTextCache.clear()
       loaded = true
       dirty = false
+      contentDirty = false
       pdfDirty = false
       indexFile.delete()
       pdfFile.delete()
@@ -445,6 +512,8 @@ class NotebookSearchIndex(
       postings.clear()
       pdfTextCache.clear()
       lastMutationGen.clear()
+      highestRevision.clear()
+      removedRevision.clear()
     }
   }
 
@@ -652,6 +721,8 @@ class NotebookSearchIndex(
         }
       }
       dirty = false
+      contentDirty = false
+      persistCount++
     } catch (_: IOException) {
       // L'indice è una cache derivata: un errore I/O non interrompe mai il salvataggio delle note.
     }
@@ -715,6 +786,7 @@ class NotebookSearchIndex(
             segments += IndexedSegment(kinds[ordinal], text, pageIndex, pageId, recId, timeMs)
           }
           if (DocumentKind.isSupported(docKind)) {
+            highestRevision[noteId] = maxOf(highestRevision[noteId] ?: -1L, revision)
             putLocked(IndexedDocument(noteId, revision, folderId, updatedAt, docKind, segments, assets, pageKeys))
           }
         }
@@ -724,6 +796,8 @@ class NotebookSearchIndex(
       slotToId.clear()
       freeSlots.clear()
       postings.clear()
+      highestRevision.clear()
+      removedRevision.clear()
       indexFile.delete()
     }
   }

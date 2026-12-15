@@ -202,6 +202,7 @@ private fun SelectionOptions(
               val brushLabel = stringResource(labelRes)
               Box(
                 modifier = Modifier
+                  .heightIn(min = FluidMetrics.TouchTarget)
                   .clip(FluidCapsuleShape)
                   .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
                   .semantics { selected = isSelected }
@@ -224,10 +225,15 @@ private fun SelectionOptions(
           }
         }
       }
-      sample.strokes.firstOrNull()?.let { first ->
-        val display = visibleTextColor(tint ?: first.color, dark) or 0xff000000.toInt()
+      // MEDIUM-4 · In selezioni miste (penna + nastro), usa il primo tratto non-nastro come colore di riferimento così
+      // da non mostrare invertito (bianco) un nastro nero.
+      val colorReference = editableInk.firstOrNull() ?: sample.strokes.firstOrNull()
+      colorReference?.let { first ->
+        // M4 · I nastri studio non invertono mai bianco/nero in modalità scura (`NotebookInkRenderer.displayColor`).
+        val invertForDark = dark && editableInk.isNotEmpty()
+        val display = visibleTextColor(tint ?: first.color, invertForDark) or 0xff000000.toInt()
         FluidColorRow(title = stringResource(R.string.qn_selection_ink), color = Color(display),
-          supportsOpacity = false, recents = recents, onColorChange = { tint = visibleTextColor(it.toArgb(), dark) })
+          supportsOpacity = false, recents = recents, onColorChange = { tint = visibleTextColor(it.toArgb(), invertForDark) })
       }
       FluidButton(stringResource(R.string.qn_cancel), dismiss, fillWidth = true)
     }
