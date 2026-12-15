@@ -4,8 +4,10 @@ import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -18,7 +20,9 @@ import kotlin.math.sin
  * bordo; durante il trascinamento (`live = true`) evita le onde di bordo così il nastro resta
  * fermo e fluido senza vibrare.
  */
-internal class TapeShape {
+internal class TapeShape(private val optimize: Boolean = true) {
+  private val branches = ArrayList<Path>()
+  private var accepted = IntArray(0)
   private val rounder = Paint().apply { style = Paint.Style.FILL }
   private val body = Path()
   private val simple = Path()
@@ -41,7 +45,8 @@ internal class TapeShape {
   internal var segments = 0
     private set
 
-  fun build(stroke: PenStroke, out: Path, live: Boolean = false) {
+  fun build(stroke: PenStroke, out: Path, live: Boolean = false, stats: ColdDrawStats? = null) {
+    val building = stats.startNs()
     builds++
     segments = 0
     out.rewind()
@@ -53,8 +58,8 @@ internal class TapeShape {
     // upright square geometry that hit-testing, the eraser and «Adatta spessore al testo» use.
     val wide = w * (1 + 2 * EXPAND)
     val r = wide / 2
-    val movingSegments = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = 1e-3f)
     if (live) {
+      val movingSegments = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = MIN_MOVE)
       // M6 · Su nastri a mano libera multi-segmento saltiamo Path.Op.UNION O(K²) sul main thread a 120–240 Hz;
       // WINDING fonde il riempimento senza cuciture interne e l'unione/roughen gira una sola volta al rilascio.
       body.fillType = Path.FillType.WINDING
@@ -69,20 +74,119 @@ internal class TapeShape {
       out.fillType = Path.FillType.WINDING
       return
     }
-    // A single square or 2-point straight strip is already one simple convex polygon; multi-segment
-    // freehand scribbles still union into a single outer contour so internal edges never cross the fill.
-    val source = if (movingSegments > 1) {
-      simple.rewind()
-      if (simple.op(body, empty, Path.Op.UNION) && !simple.isEmpty) simple else body
-    } else {
-      body
-    }
+    val source = outline(p, r, stats)
     rounder.pathEffect = CornerPathEffect(w * CORNER)
     rounded.rewind()
     val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
+    val start = stats.startNs()
     roughen(cornered, out, w, stroke.id.hashCode())
+    stats?.let { it.roughenNs += System.nanoTime() - start }
     if (out.isEmpty) out.set(cornered)
     out.fillType = source.fillType
+    stats?.geometry(stroke, building)
+  }
+
+  private enum class Sweep { ORIGINAL, STRAIGHT, BALANCED }
+
+  private fun sweep(p: InkPoints, r: Float): Sweep {
+    if (!optimize || p.size < 5 || !r.isFinite() || r <= 0f) return Sweep.ORIGINAL
+    val last = p.size - 1
+    var horizontal = true
+    var vertical = true
+    for (i in 1..last) {
+      if (p.y(i) != p.y(0)) horizontal = false
+      if (p.x(i) != p.x(0)) vertical = false
+      if (!horizontal && !vertical) return if (last >= MIN_BALANCED) Sweep.BALANCED else Sweep.ORIGINAL
+    }
+    val start = if (horizontal) p.x(0) else p.y(0)
+    val end = if (horizontal) p.x(last) else p.y(last)
+    val fixed = if (horizontal) p.y(0) else p.x(0)
+    // A coordinate grandi il passo deve restare distinguibile anche dopo l'espansione.
+    val precision = 64f * Math.ulp(maxOf(abs(start), abs(end), abs(fixed)) + r)
+    val minimum = maxOf(.5f, precision)
+    val direction = if (end > start) 1f else -1f
+    if (precision > r) return Sweep.ORIGINAL
+    var previous = start
+    for (i in 1..last) {
+      val next = if (horizontal) p.x(i) else p.y(i)
+      if ((next - previous) * direction < minimum) return Sweep.ORIGINAL
+      previous = next
+    }
+    return Sweep.STRAIGHT
+  }
+
+  private fun outline(p: InkPoints, r: Float, stats: ColdDrawStats?): Path {
+    val mode = sweep(p, r)
+    val last = p.size - 1
+    if (mode == Sweep.BALANCED) {
+      // Si spezza SOLO in corrispondenza di campioni accettati. Ogni foglia riparte quindi
+      // dallo stesso punto dell'unico addSquareSweep, anche con duplicati e passi sub-soglia.
+      if (accepted.size < p.size) accepted = IntArray(p.size)
+      var count = 0
+      for (i in 1..last) {
+        val prev = accepted[count]
+        if (abs(p.x(i) - p.x(prev)) <= MIN_MOVE && abs(p.y(i) - p.y(prev)) <= MIN_MOVE) continue
+        accepted[++count] = i
+      }
+      if (count >= MIN_BALANCED) {
+        // Skia può invertire il verso del contorno a ogni UNION. Livelli pari per conservare
+        // l'origine e il verso di campionamento delle onde. Nessuna semplificazione (ε = 0).
+        var levels = 0
+        while ((MAX_LEAF shl levels) < count) levels += 2
+        if (combine(p, r, 0, count, levels, simple, stats)) {
+          stats?.let {
+            it.inputSegments += count
+            it.emittedSegments += count
+          }
+          return simple
+        }
+        // Un'operazione intermedia rifiutata da Skia non deve perdere una parte del nastro.
+        body.rewind()
+      }
+    }
+    val emitted = if (mode == Sweep.STRAIGHT) {
+      // Un solo rettangolo cambia l'inizio del contorno e dunque la fase di roughen.
+      addSquareSegment(p.x(0), p.y(0), p.x(1), p.y(1), r, body)
+      addSquareSegment(p.x(1), p.y(1), p.x(last - 1), p.y(last - 1), r, body)
+      addSquareSegment(p.x(last - 1), p.y(last - 1), p.x(last), p.y(last), r, body)
+      3
+    } else addSquareSweep(p, listOf(0..last), r, body, minStep = MIN_MOVE)
+    stats?.let {
+      it.inputSegments += if (mode == Sweep.STRAIGHT) last else emitted
+      it.emittedSegments += emitted
+    }
+    return if (emitted > 1 && union(simple, body, empty, stats)) simple else body
+  }
+
+  /** Un Path di lavoro per livello, riusato nel ramo successivo e fra nastri. */
+  private fun combine(
+    p: InkPoints, r: Float, first: Int, last: Int, levels: Int, out: Path, stats: ColdDrawStats?,
+  ): Boolean {
+    if (levels == 0) {
+      body.rewind()
+      for (j in first until last) {
+        val a = accepted[j]
+        val b = accepted[j + 1]
+        addSquareSegment(p.x(a), p.y(a), p.x(b), p.y(b), r, body)
+      }
+      return union(out, body, empty, stats)
+    }
+    val mid = (first + last) ushr 1
+    if (!combine(p, r, first, mid, levels - 1, out, stats)) return false
+    if (branches.size < levels) branches.add(Path())
+    val right = branches[levels - 1]
+    return combine(p, r, mid, last, levels - 1, right, stats) && union(out, out, right, stats)
+  }
+
+  private fun union(out: Path, a: Path, b: Path, stats: ColdDrawStats?): Boolean {
+    if (out !== a) out.rewind()
+    val start = stats.startNs()
+    val ok = out.op(a, b, Path.Op.UNION) && !out.isEmpty
+    stats?.let {
+      it.unionNs += System.nanoTime() - start
+      it.unions++
+    }
+    return ok
   }
 
   /**
@@ -165,6 +269,9 @@ internal class TapeShape {
   }
 
   internal companion object {
+    private const val MIN_MOVE = 1e-3f
+    private const val MIN_BALANCED = 32
+    private const val MAX_LEAF = 16
     /** Corner radius of the squared ends, as a fraction of the width. */
     const val CORNER = .22f
     /**

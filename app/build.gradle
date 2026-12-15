@@ -159,8 +159,8 @@ android {
   sourceSets {
     main.java.setSrcDirs(['src/main/kotlin'])
     test.java.setSrcDirs(['src/test/kotlin', rootProject.file('core/src/sharedTest/kotlin')])
-    testDebug.java.setSrcDirs(['src/testDebug/kotlin'])
-    androidTest.java.setSrcDirs(['src/androidTest/kotlin', rootProject.file('core/src/sharedTest/kotlin')])
+    testDebug.java.setSrcDirs(['src/testDebug/kotlin', 'src/sharedTest/kotlin'])
+    androidTest.java.setSrcDirs(['src/androidTest/kotlin', 'src/sharedTest/kotlin', rootProject.file('core/src/sharedTest/kotlin')])
   }
 }
 

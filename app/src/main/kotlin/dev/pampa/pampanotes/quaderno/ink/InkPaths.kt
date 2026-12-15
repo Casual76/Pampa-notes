@@ -127,7 +127,7 @@ internal fun addSquareSweep(
   return movingSegments
 }
 
-private fun addSquareSegment(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, out: Path) {
+internal fun addSquareSegment(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, out: Path) {
   val ax: Float
   val ay: Float
   val bx: Float

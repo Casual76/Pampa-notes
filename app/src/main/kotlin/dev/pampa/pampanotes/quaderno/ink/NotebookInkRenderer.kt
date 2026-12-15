@@ -113,7 +113,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       val drawStroke = { stroke: PenStroke, window: InkWindow ->
         val tape = stroke.brush == Brush.TAPE
         if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
-          val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+          val geometry = if (cachePaths) cached(window) else null
           geometry?.lastFrame = frame
           val reveal = uncovered?.invoke(stroke.id) ?: 0f
           val replaced = pieces?.invoke(stroke)
@@ -133,7 +133,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
           if (replaced != null) replaced.forEach {
             tapeLook.drawUnder(canvas, tapePath(it, keptGeometry(it)), displayColor(it, dark), reveal)
           } else {
-            val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+            val geometry = if (cachePaths) cached(window) else null
             geometry?.lastFrame = frame
             tapeLook.drawUnder(canvas, tapePath(stroke, geometry), displayColor(stroke, dark), reveal)
           }
@@ -184,7 +184,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     onSheet(canvas, toScreen) {
       index.visitTapes { stroke, window ->
         if (lifted?.ids?.contains(stroke.id) == true) return@visitTapes
-        val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+        val geometry = if (cachePaths) cached(window) else null
         geometry?.lastFrame = frame
         val reveal = uncovered?.invoke(stroke.id) ?: 0f
         val replaced = pieces?.invoke(stroke)
@@ -208,7 +208,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       return
     }
     val window = index.fullWindow(stroke)
-    val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+    val geometry = if (cachePaths) cached(window) else null
     geometry?.lastFrame = frame
     liftedScreen.set(toScreen)
     liftedScreen.preConcat(matrix)
@@ -225,7 +225,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     val geometry = if (matrix == null) keptGeometry(stroke)
       else if (cachePaths) {
         val window = index.fullWindow(stroke)
-        cache[window] ?: admit(window)
+        cached(window)
       } else null
     geometry?.lastFrame = frame
     val saved = canvas.save()
@@ -364,6 +364,16 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     var pattern: TapePatternCache? = null
   }
 
+  private fun cached(window: InkWindow): Geometry? {
+    val stats = index.stats ?: return cache[window] ?: admit(window)
+    val start = System.nanoTime()
+    val found = cache[window]
+    if (found == null) stats.misses++ else stats.hits++
+    val result = found ?: admit(window)
+    stats.cacheNs += System.nanoTime() - start
+    return result
+  }
+
   private fun admit(window: InkWindow): Geometry? {
     if (window.pointCount > MAX_POINTS) return null
     if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) {
@@ -375,6 +385,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         if (eldest.value.lastFrame == frame) break
         cachedPoints -= eldest.key.pointCount
         iter.remove()
+        index.stats?.let { it.evictions++ }
       }
     }
     if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) return null
@@ -397,7 +408,11 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     if (stroke.brush == Brush.TAPE) {
       val pattern = if (live) null else geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
       val skipOutline = live && stroke.points.size > 2
-      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry, live), color, reveal, unit, pattern, skipOutline)
+      val path = tapePath(stroke, geometry, live)
+      val stats = index.stats
+      val start = stats.startNs()
+      tapeLook.draw(canvas, stroke, path, color, reveal, unit, pattern, skipOutline)
+      stats?.let { it.tapeRasterNs += System.nanoTime() - start }
       return
     }
     if (color ushr 24 == 0) return
@@ -406,7 +421,10 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       drawNative(canvas, stroke, toScreen, color, geometry)) return
     val path = geometry?.path ?: (if (geometry == null) scratch else Path()).also {
       geometryBuilds++
+      val stats = index.stats
+      val start = stats.startNs()
       paths.build(stroke, runs, it)
+      stats?.geometry(stroke, start)
       geometry?.path = it
     }
     paint.color = color
@@ -416,7 +434,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   // A tape's outline depends on the whole strip, so a cached window keeps the whole shape.
   private fun tapePath(stroke: PenStroke, geometry: Geometry?, live: Boolean = false): Path =
     geometry?.path ?: (if (geometry == null) scratch else Path()).also {
-      tapeShape.build(stroke, it, live)
+      tapeShape.build(stroke, it, live, index.stats)
       geometry?.path = it
     }
 
@@ -446,7 +464,14 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         return false
       }
       val renderer = nativeRenderer ?: CanvasStrokeRenderer.create().also { nativeRenderer = it }
-      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: nativeStroke(stroke, color).also { geometryBuilds++ }
+      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: run {
+        val stats = index.stats
+        val start = stats.startNs()
+        nativeStroke(stroke, color).also {
+          geometryBuilds++
+          stats?.geometry(stroke, start)
+        }
+      }
       if (native == null) {
         geometry?.rejected = true
         return false

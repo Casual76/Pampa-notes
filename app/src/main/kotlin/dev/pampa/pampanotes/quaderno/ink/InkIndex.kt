@@ -15,6 +15,7 @@ internal class InkWindow(val runs: List<IntRange>) {
 }
 
 internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
+  var stats: ColdDrawStats? = null
   private val entries = IdentityHashMap<PenStroke, Entry>()
   private val markers = ArrayList<Entry>()
   private val pens = ArrayList<Entry>()
@@ -49,7 +50,11 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     snapshot = null
     spatial = null
     resetLayers()
+    val observer = stats
+    val start = observer.startNs()
+    val indexedBefore = observer?.indexNs ?: 0L
     scan(strokes) { select(it, clip) }
+    observer?.let { it.queryNs += System.nanoTime() - start - (it.indexNs - indexedBefore) }
   }
 
   internal fun prepareSnapshot(strokes: List<PenStroke>, clip: Rect): Int {
@@ -58,13 +63,12 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       return strokes.size
     }
     resetLayers()
+    val observer = stats
+    val indexing = if (snapshot !== strokes) observer.startNs() else 0L
     val tree = spatial ?: InkSpatialIndex().also { spatial = it }
     if (strokes is StrokeAppend && strokes.follows(snapshot)) {
       val stroke = strokes.appended
-      val entry = entries[stroke] ?: Entry(stroke).also {
-        entries[stroke] = it
-        onIndexed?.invoke()
-      }
+      val entry = entryFor(stroke)
       tree.append(entry)
       snapshot = strokes
     } else if (snapshot !== strokes) {
@@ -75,16 +79,17 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       rebuilds++
       snapshot = strokes
     }
-    return tree.visit(clip) { select(it, clip) }
+    val start = observer.startNs()
+    if (indexing != 0L) observer?.let { it.indexNs += start - indexing }
+    val checks = tree.visit(clip) { select(it, clip) }
+    observer?.let { it.queryNs += System.nanoTime() - start }
+    return checks
   }
 
   private inline fun scan(strokes: List<PenStroke>, accept: (Entry) -> Unit) {
     var distinct = 0
     for (stroke in strokes) {
-      val entry = entries[stroke] ?: Entry(stroke).also {
-        entries[stroke] = it
-        onIndexed?.invoke()
-      }
+      val entry = entryFor(stroke)
       if (entry.lastFrame != frame) distinct++
       entry.lastFrame = frame
       accept(entry)
@@ -92,8 +97,31 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     if (entries.size > distinct) entries.values.removeAll { it.lastFrame != frame }
   }
 
+  private fun entryFor(stroke: PenStroke): Entry = entries[stroke] ?: run {
+    // Solo nella scansione lineare indicizzazione e query sono intercalate.
+    val observer = stats
+    val start = if (spatial == null) observer.startNs() else 0L
+    val entry = Entry(stroke)
+    entries[stroke] = entry
+    onIndexed?.invoke()
+    observer?.let {
+      it.indexed++
+      it.blocks += entry.blocks
+      // I due blocchi adiacenti leggono entrambi il campione alla giunzione.
+      it.samples += stroke.points.size + entry.blocks - 1
+      if (spatial == null) it.indexNs += System.nanoTime() - start
+    }
+    entry
+  }
+
   private fun select(entry: Entry, clip: Rect) {
-    if (!entry.select(clip, frame)) return
+    val observer = stats
+    observer?.let { it.candidates++ }
+    if (!entry.select(clip, observer)) return
+    observer?.let {
+      it.visible++
+      it.points += entry.window.pointCount
+    }
     when (entry.stroke.brush) {
       Brush.HIGHLIGHTER -> markers.add(entry)
       Brush.TAPE -> tapes.add(entry)
@@ -121,10 +149,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       return
     }
     for (stroke in strokes) {
-      val entry = entries[stroke] ?: Entry(stroke).also {
-        entries[stroke] = it
-        onIndexed?.invoke()
-      }
+      val entry = entryFor(stroke)
       if (entry.touches(left, top, right, bottom)) visit(stroke)
     }
   }
@@ -133,13 +158,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
    * N1 · The whole of [stroke], for a selection that moves: a short stroke gets the window of its frames (and its cached
    * geometry), a long one a window of its own, kept with its entry.
    */
-  fun fullWindow(stroke: PenStroke): InkWindow {
-    val entry = entries[stroke] ?: Entry(stroke).also {
-      entries[stroke] = it
-      onIndexed?.invoke()
-    }
-    return entry.full
-  }
+  fun fullWindow(stroke: PenStroke): InkWindow = entryFor(stroke).full
 
   /** The strips the last frame drew, for the low-latency layer that must stay below them (D40). */
   fun visibleTapes(): List<PenStroke> = tapes.map { it.stroke }
@@ -191,21 +210,17 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
 
   class Entry(val stroke: PenStroke) {
     var lastFrame = 0L
-    lateinit var window: InkWindow
-      private set
     private val last = stroke.points.size - 1
-    private val blocks = maxOf(1, (last + STEP - 1) / STEP)
+    val blocks = maxOf(1, (last + STEP - 1) / STEP)
     private val bounds = FloatArray(4 * blocks)
     private val visibility = if (blocks > 1) Visibility(blocks) else null
     val top: Float
     val bottom: Float
-    /** Every point of the stroke: the same window as the frames for a stroke of one block. */
-    val full: InkWindow by lazy(LazyThreadSafetyMode.NONE) {
-      if (visibility == null) window else InkWindow(listOf(0..last))
-    }
+    val full = InkWindow(listOf(0..last))
+    var window = full
+      private set
 
     init {
-      if (visibility == null) window = InkWindow(listOf(0..last))
       val p = stroke.points
       val margin = stroke.width * 2f
       var minY = Float.POSITIVE_INFINITY
@@ -260,24 +275,36 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
 
     private class Visibility(blocks: Int) {
       val flags = BooleanArray(blocks)
-      var lastCheck = 0L
+      // Solo chiavi, mai Path o geometrie. Non condividere fra Entry con gli stessi intervalli.
+      private val recent = ArrayList<InkWindow>(3)
+
+      fun remember(runs: List<IntRange>, observer: ColdDrawStats?): InkWindow {
+        val i = recent.indexOfFirst { it.runs == runs }
+        val window = if (i >= 0) recent.removeAt(i) else {
+          if (recent.size == 3) recent.removeAt(0)
+          observer?.let { it.newWindows++ }
+          InkWindow(runs)
+        }
+        recent.add(window)
+        return window
+      }
     }
 
-    fun select(clip: Rect, frame: Long): Boolean {
+    fun select(clip: Rect, observer: ColdDrawStats?): Boolean {
       if (visibility == null) return intersects(0, clip)
-      // Skipping a whole stroke is equivalent to clearing all of its visible blocks.
+      // Anche dopo un salto dell'albero si confrontano tutti i blocchi con l'ultima visita.
       val visible = visibility.flags
-      var changed = frame - visibility.lastCheck > 1
-      visibility.lastCheck = frame
-      var any = false
+      var changed = false
+      var count = 0
       for (i in visible.indices) {
         val hit = intersects(i, clip)
         if (hit != visible[i]) changed = true
         visible[i] = hit
-        if (hit) any = true
+        if (hit) count++
       }
-      if (!any) return false
-      if (changed) {
+      if (count == 0) return false
+      if (count == blocks) window = full
+      else if (changed) {
         val runs = ArrayList<IntRange>()
         var i = 0
         while (i < blocks) {
@@ -291,13 +318,13 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
           } while (i < blocks && visible[i])
           runs.add(start..minOf(i * STEP, last))
         }
-        window = InkWindow(runs)
+        window = visibility.remember(runs, observer)
       }
       return true
     }
   }
 
-  private companion object {
+  internal companion object {
     const val MIN_INDEX_SIZE = 64
     const val STEP = 512
   }
