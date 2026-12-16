@@ -381,7 +381,14 @@ class NotebookInkRenderer internal constructor(
     var native: Stroke? = null
     var nativeColor = 0
     var rejected = false
-    var pattern: TapePatternCache? = null
+    private var pattern: TapePatternCache? = null
+
+    fun patternCache(): TapePatternCache? {
+      // Dopo tapePath, solo una geometria LRU rifiutata ha chiave e peso zero.
+      // I pezzi di keptGeometry, senza chiave, conservano il motivo per identità.
+      if (tapeKey != null && weight == 0) return null
+      return pattern ?: TapePatternCache().also { pattern = it }
+    }
   }
 
   // Anche il passaggio che rinvia il nastro legge la LRU (senza ammettere una nuova forma).
@@ -437,9 +444,9 @@ class NotebookInkRenderer internal constructor(
   ) {
     val color = displayColor(stroke, dark)
     if (stroke.brush == Brush.TAPE) {
-      val pattern = if (live) null else geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
       val skipOutline = live && stroke.points.size > 2
       val path = tapePath(stroke, geometry, observer, live)
+      val pattern = if (live || stroke.tape?.isDefault != false) null else geometry?.patternCache()
       val start = observer.startNs
       tapeLook.draw(canvas, stroke, path, color, reveal, unit, pattern, skipOutline)
       observer?.let { it.tapeRasterNs += System.nanoTime() - start }

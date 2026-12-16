@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno
 import android.graphics.Path
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.pampa.pampanotes.core.quaderno.S07
+import dev.pampa.pampanotes.core.quaderno.ink.TapePlacement
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
@@ -71,6 +72,13 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       "full" to { p: NotePage -> p },
       "hand" to ColdTapeCases::handPage,
       "handFull" to ColdTapeCases::handPage,
+      "handPlaced" to { page: NotePage ->
+        val hand = ColdTapeCases.handPage(page)
+        hand.copy(strokes = hand.strokes.map { stroke ->
+          if (stroke.brush == Brush.TAPE) stroke.copy(points = TapePlacement.smooth(stroke.points, stroke.width))
+          else stroke
+        })
+      },
       "noTape" to { p: NotePage -> p.copy(strokes = p.strokes.filterNot { it.brush == Brush.TAPE }) },
       "tapeOnly" to { p: NotePage -> p.copy(strokes = p.strokes.filter { it.brush == Brush.TAPE }, images = emptyList()) },
       "noPhotos" to { p: NotePage -> p.copy(images = emptyList()) },
@@ -78,7 +86,7 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
     )
     // Tre coppie, invertendo la seconda. Ogni misura riapre il PN con una cache nuova.
     val order = listOf("full", "hand", "handFull", "handFull", "hand", "hand", "handFull",
-      "noTape", "tapeOnly", "noPhotos", "noCrossing")
+      "handPlaced", "noTape", "tapeOnly", "noPhotos", "noCrossing")
     val firstDraws = mutableMapOf<String, MutableList<Long>>()
     for ((i, key) in order.withIndex()) {
       variantLabel = key
@@ -91,7 +99,8 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
         assertEquals(sheet.page.strokes.size, stats.indexed)
         assertEquals(if (key == "noTape") 0 else 4, stats.builds[Brush.TAPE.ordinal])
         if (key.startsWith("hand")) {
-          assertEquals(1256L, stats.inputSegments)
+          // Dopo smooth restano sette punti per ciascuno dei quattro nastri visibili.
+          assertEquals(if (key == "handPlaced") 24L else 1256L, stats.inputSegments)
           assertEquals(stats.inputSegments, stats.emittedSegments)
           assertEquals(4, stats.unions)
         } else if (key != "noTape") {

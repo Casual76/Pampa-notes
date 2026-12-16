@@ -117,9 +117,15 @@ Il viewport software è di 1.600 × 2.400 px. Su emulatore rimangono i conteggi 
 
 #### Quando cambia il disegno
 
-I 57 nastri di S07 sono assiali e monotoni. Per questi nastri [TapeShape](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/ink/TapeShape.kt) costruisce **un solo rettangolo senza chiamare `Path.op`**. Due segmenti consecutivi condividono il quadrato alla giunzione. L’unione degli sweep coincide quindi con il rettangolo fra il primo e l’ultimo campione accettato, espanso su tutti i lati del raggio abituale `w × (1 + 2 × 0,08) / 2`.
+I 57 nastri di S07 sono assiali e monotoni. Per questi nastri [TapeShape](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/ink/TapeShape.kt) costruisce **un solo rettangolo senza chiamare `Path.op`**. Due segmenti consecutivi condividono il quadrato alla giunzione. L’unione degli sweep coincide quindi con il rettangolo fra il primo e l’ultimo campione accettato, espanso su tutti i lati del raggio abituale `r = w × (1 + 2 × 0,08) / 2`.
 
-Il rettangolo richiede un nastro consolidato largo almeno 10 unità e **almeno 32 segmenti accettati**. Come nel disegno, `squareSteps` scarta un campione quando entrambe le distanze dall’ultimo accettato sono ≤ 0,001 unità. Sui campioni rimasti una coordinata deve essere esattamente costante e l’altra deve procedere sempre nello stesso verso. Per la precisione della coordinata fissa si richiede `64 × ulp(abs(fissa) + r) ≤ r`, dove `r` è il raggio espanso.
+Il rettangolo richiede un nastro consolidato a tinta unita largo almeno 10 unità e **almeno 32 segmenti accettati**. Come nel disegno, `squareSteps` scarta un campione quando entrambe le distanze dall’ultimo accettato sono ≤ 0,001 unità. Sui campioni rimasti una coordinata deve essere esattamente costante e l’altra deve procedere sempre nello stesso verso.
+
+- L’estensione `L` fra gli estremi accettati deve essere almeno `4 × w`. Sui nastri più corti la fase del bordo può spostare l’area di oltre l’1% anche con molti punti. In S07 l’estensione è 120 o 121 unità per una larghezza di 16.
+- Si richiede `2 × L + 8 × r ≤ 3.584 × passo`, con il passo di `roughen` pari a `0,16 × w` limitato fra 1,2 e 10. Il perimetro prima dell’arrotondamento sovrastima quello da campionare. Il margine di 512 campioni sui 4.096 disponibili evita che il limite diradi i campioni agli angoli.
+- Per prudenza si richiede `64 × ulp(M + r) ≤ r`, dove `M` è il massimo valore assoluto fra le coordinate dei due estremi. Questo filtro restringe il ramo quando i Float sono poco precisi. L’identità geometrica degli sweep deriva già da asse e monotonia.
+
+I nastri con motivo restano su G. In [TapeLook](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/ink/TapeLook.kt) il limite inferiore della sagoma determina la fase di `STRIPES`. Per tutti i motivi i limiti determinano la scala oltre 6.000 celle e la traslazione della `Picture`. Se la LRU rifiuta la geometria, il motivo viene disegnato direttamente anche durante una transizione. Le geometrie ammesse e i pezzi conservati per identità mantengono la cache del motivo.
 
 Il rettangolo parte in alto a sinistra e gira in senso orario in entrambi i versi del tratto. Conserva `EVEN_ODD`, `CornerPathEffect` e le onde di `roughen` a piena ampiezza con il seme dell’identificativo. Rispetto a G può cambiare la fase dell’irregolarità lungo il bordo.
 
@@ -133,7 +139,7 @@ Il rettangolo parte in alto a sinistra e gira in senso orario in entrambi i vers
 - La somma degli alpha differisce al massimo dell’1% da G.
 - Ogni differenza cade nella fascia del bordo di G, misurata dai pixel semitrasparenti e dalle transizioni di alpha. Il raggio è `(ampiezza + 0,22 × w) × zoom + 1 px`, con ampiezza `0,022 × w` limitata fra 0,2 e 2,4.
 
-Di serie si provano primo e ultimo S07 in entrambi i versi e su entrambi gli assi, i casi a y ≈ 38.000 e il verticale `almost` largo 16. I cinque punti originali di `almost` restano su G, mentre gli stessi intervalli suddivisi in 32 segmenti esercitano il rettangolo. Fuori da questo ramo si confrontano i comandi e il riempimento al bit, anche per la sinusoide di ampiezza 0,001, il live e le quattro densità a mano libera. **`PAMPA_QUADERNO_STRESS=1`** estende le prove a tutti i 57 nastri S07 e a tutte le 57 varianti a mano libera.
+Di serie si provano primo e ultimo S07 in entrambi i versi e su entrambi gli assi, i casi a y ≈ 38.000 e la soglia di quattro larghezze. Il verticale `almost` largo 16 resta su G sia con i cinque punti originali sia con 32 segmenti. Per i nastri consolidati fuori dal ramo si confrontano i comandi e il riempimento al bit, anche per la sinusoide di ampiezza 0,001, le quattro densità a mano libera e le estensioni oltre il budget. Per il live si confrontano il riempimento e i valori di `Path.approximate(0.01f)` con tolleranza zero. Ritagli interni a 800% verificano tutti i motivi con e senza cache. Il confronto di `CHECKS` a metà transizione distingue LRU piena, LRU libera e pezzi della gomma. **`PAMPA_QUADERNO_STRESS=1`** estende le prove a tutti i 57 nastri S07 e a tutte le 57 varianti a mano libera.
 
 Si controllano separatamente coperto, velatura e primo piano, miniatura, ramo vettoriale PDF, immagine di stampa e conteggi di `TapeCost` e `PrintBudget`. Sul dispositivo [TapeOutputDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/output/TapeOutputDeviceTest.kt) scrive e riapre il PDF con un nastro da 120 segmenti sulla pagina vettoriale e uno breve sulla pagina densa.
 
@@ -143,6 +149,8 @@ Si controllano separatamente coperto, velatura e primo piano, miniatura, ramo ve
 
 Con rettangoli sovrapposti quasi degeneri Skia può restituire successo da `Path.Op.UNION` e perdere parte dell’interno. Il problema è stato osservato anche nell’unione completa di G su `s07-388` e `s07-485` a mano libera nella Skia di Robolectric. La prova `recordLegacySkiaSweepLossOnHand388And485` registra `unionOk`, i pixel dello sweep scoperti dopo l’unione (`missedUnion`) e quelli scoperti dopo le onde (`missedFinal`). È una misura diagnostica. Un’altra Skia può restituire zero perdite e la prova resta valida.
 
+[TapePlacer.place](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/TapePlacer.kt) salva i nastri raddrizzati con due punti. A mano libera applica [TapePlacement.smooth](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/ink/TapePlacement.kt), che sui campioni sintetici riduce 120–540 punti a circa sette. I nastri importati da Samsung e i pezzi rimasti dopo la gomma possono invece conservare molti punti.
+
 La velocizzazione dei nastri a mano libera è rinviata. Un lotto futuro potrà calcolare direttamente il contorno senza `Path.op`, oppure mostrare una copertura provvisoria e calcolare il bordo in background.
 
 #### Come leggere i risultati sul dispositivo
@@ -150,11 +158,13 @@ La velocizzazione dei nastri a mano libera è rinviata. Un lotto futuro potrà c
 | Metodo | Cosa leggere |
 |---|---|
 | `h01TapeUnionAndPixels` | Primo e ultimo S07 in entrambi i versi, più campioni a mano libera inclusi 388 e 485. Alterna G e percorso attuale, 20 misure per configurazione (2 su emulatore). `geometry` misura la sagoma intera, `union` la sola unione. `phase=pixels` riporta le somme degli alpha, le perdite dello sweep e le differenze fuori fascia. |
-| `h02FirstBandByContent` | Primo disegno e ridisegno con foto a cache vuota per variante. Pagina completa, tre coppie `hand` e `handFull` invertendo la seconda, pagina senza nastri, soli nastri, tutti i tratti senza foto, pagina senza gli otto tratti a cavallo. Le varianti si applicano in memoria dopo la lettura del PN. |
+| `h02FirstBandByContent` | Primo disegno e ridisegno con foto a cache vuota per variante. Pagina completa, tre coppie `hand` e `handFull` invertendo la seconda, `handPlaced`, pagina senza nastri, soli nastri, tutti i tratti senza foto, pagina senza gli otto tratti a cavallo. Le varianti si applicano in memoria dopo la lettura del PN. |
 | `h03OpenToFirstUsableBandByPhase` | G01 con osservatore. 20 aperture (2 su emulatore). La visita preliminare di `prepareSnapshot` ha una riga `phase=prepare` con `samples=680489` da `preparation.samples` (680.481 punti più otto giunzioni). Il tempo complessivo include la preparazione. I contatori di disegno comprendono solo le due visite successive. |
 | `h04FiveOffscreenTripsByPhase` | Cinque giri di G03 per variante. `newTapes` e `newOrdinary` possono sovrapporsi. `onlyLongWindows` isola le sole ricostruzioni dei tratti a più blocchi. Una serie vuota riporta il conteggio zero. |
 
 Sul solo hardware e sulla **S07 originale** valgono p95 ≤ 2.000 ms per la prima zona utilizzabile con foto (G01/H03) e p95 ≤ 500 ms per il disegno a freddo (G03/H04). Il disegno a caldo e le varianti a mano libera hanno solo misure. Con `-e quadernoNoThresholds true` restano attivi i controlli di correttezza.
+
+Le varianti `hand` e `handFull` di H02 e H04 saltano `smooth` e sovrastimano quindi il costo dei nastri creati nell’app. Per misurare il primo disegno dopo la posa, H02 include `handPlaced`, che applica `smooth` a ciascun nastro di `hand` prima del disegno. Nella prima fascia i quattro nastri passano da 1.256 a 24 segmenti complessivi, con quattro unioni. Questa misura resta separata dalle tre coppie usate per il rapporto dei tempi.
 
 Le righe `phase=gain variant=hand baseline=handFull` di H02 e H04 confrontano pagine con le stesse posizioni e larghezze dei 57 nastri S07, tremolio deterministico e 120, 240, 360 o 540 punti. `handFull` forza G, `hand` esegue il codice attuale. Entrambe eseguono l’unione completa, quindi il guadagno atteso è circa zero. Leggere i tempi effettivi e il rapporto `speedup = fullMs / optimizedMs` (atteso vicino a 1) per la mediana del primo disegno in H02 e i p95 `cold` e `newTapes` in H04.
 

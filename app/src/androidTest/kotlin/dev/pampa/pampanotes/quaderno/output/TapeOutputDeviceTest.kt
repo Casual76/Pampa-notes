@@ -26,13 +26,15 @@ class TapeOutputDeviceTest {
   private fun page(label: String, tapeColor: Int?, dense: Boolean = false, denseTape: Boolean = false): NotePage {
     val ink = buildList {
       if (tapeColor != null) {
-        add(PenStroke(brush = Brush.TAPE, color = tapeColor, width = 80f, points = InkPoints.Builder().apply {
-          // Stessi estremi. La pagina vettoriale usa il rettangolo di H, quella densa il tratto breve di G.
-          if (dense || denseTape) {
+        val short = dense || denseTape
+        val width = if (short) 80f else 72f
+        add(PenStroke(brush = Brush.TAPE, color = tapeColor, width = width, points = InkPoints.Builder().apply {
+          // Il campione vettoriale supera quattro larghezze e resta interamente sulla pagina.
+          if (short) {
             add(72f, 88f, 0)
             add(312f, 88f, 10)
           } else {
-            repeat(121) { add(72f + 2f * it, 88f, it) }
+            repeat(121) { add(48f + 2.5f * it, 88f, it) }
           }
         }.build()))
       }
@@ -91,11 +93,15 @@ class TapeOutputDeviceTest {
             assertTrue((64..116).any { y -> (64..200).any { x -> bitmap.getPixel(x, y) == Color.BLACK } })
           } else {
             val color = if (i == 0) Color.GREEN else Color.MAGENTA
-            // The square-ended geometry 6 units in, corners included.
-            for (y in 54..122) for (x in 38..346) {
-              val pixel = bitmap.getPixel(x, y)
-              if (pixel != color) assertEquals("Page ${i + 1}, tape at ($x, $y)", color, pixel)
+            fun assertCovered(xs: IntRange, ys: IntRange) {
+              for (y in ys) for (x in xs) {
+                val pixel = bitmap.getPixel(x, y)
+                if (pixel != color) assertEquals("Page ${i + 1}, tape at ($x, $y)", color, pixel)
+              }
             }
+            assertCovered(38..346, 54..122)
+            // Anche i quattro angoli a sei unità dal bordo del nuovo campione vettoriale.
+            if (i == 0) assertCovered(18..378, 58..118)
           }
           if (Build.VERSION.SDK_INT >= 35) {
             val extracted = printed.textContents.joinToString("") { it.text }

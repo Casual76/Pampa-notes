@@ -61,8 +61,11 @@ internal class TapeShape(private val optimize: Boolean = true) {
     // upright square geometry that hit-testing, the eraser and «Adatta spessore al testo» use.
     val wide = w * (1 + 2 * EXPAND)
     val r = wide / 2
-    val rectangleSegments = if (!live && optimize && w >= MIN_WIDTH && p.size > MIN_SEGMENTS) {
-      addRectangle(p, r)
+    // STRIPES si appoggia al bordo inferiore. Per tutti i motivi i limiti della sagoma
+    // determinano anche la scala oltre MAX_CELLS e la traslazione della Picture.
+    val rectangleSegments = if (!live && optimize && w >= MIN_WIDTH && p.size > MIN_SEGMENTS &&
+      stroke.tape?.isDefault != false) {
+      addRectangle(p, w, r)
     } else 0
     val movingSegments = if (rectangleSegments > 0) 1 else {
       addSquareSweep(p, listOf(0 until p.size), r, body, minStep = MIN_MOVE)
@@ -112,7 +115,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
 
   /** Restituisce il numero di segmenti sostituiti, oppure zero senza modificare body.
    * Ogni coppia di sweep consecutivi condivide il quadrato al punto di giunzione. */
-  private fun addRectangle(p: InkPoints, r: Float): Int {
+  private fun addRectangle(p: InkPoints, w: Float, r: Float): Int {
     if (!r.isFinite()) return 0
     var last = 0
     var horizontal = false
@@ -121,9 +124,6 @@ internal class TapeShape(private val optimize: Boolean = true) {
       if (a == 0) {
         horizontal = p.y(b) == p.y(0)
         forward = if (horizontal) p.x(b) > p.x(0) else p.y(b) > p.y(0)
-        val fixed = if (horizontal) p.y(0) else p.x(0)
-        // Il raggio deve restare distinguibile anche dopo l’espansione della coordinata fissa.
-        if (64f * Math.ulp(abs(fixed) + r) > r) return 0
       }
       // Uguaglianza esatta in coordinate del foglio, anche per scarti inferiori a MIN_MOVE.
       if (horizontal) {
@@ -134,6 +134,15 @@ internal class TapeShape(private val optimize: Boolean = true) {
       last = b
     }
     if (count < MIN_SEGMENTS) return 0
+    val span = if (horizontal) abs(p.x(last) - p.x(0)) else abs(p.y(last) - p.y(0))
+    if (span < MIN_SPAN_WIDTHS * w) return 0
+    // Il perimetro prima di arrotondare è un limite superiore. Lasciamo un ottavo
+    // del budget libero per evitare che roughen diradi i campioni agli angoli.
+    if (2f * span + 8f * r > RECTANGLE_SAMPLES * sampleStep(w)) return 0
+    // Filtro prudenziale sulla risoluzione dei Float, non necessario per l'identità
+    // degli sweep. Per monotonia il valore assoluto massimo si trova a un estremo.
+    val extent = maxOf(maxOf(abs(p.x(0)), abs(p.y(0))), maxOf(abs(p.x(last)), abs(p.y(last))))
+    if (64f * Math.ulp(extent + r) > r) return 0
     // addRect parte in alto a sinistra e procede in senso orario in entrambi i versi.
     addSquareSegment(p.x(0), p.y(0), p.x(last), p.y(last), r, body)
     body.fillType = Path.FillType.EVEN_ODD
@@ -146,7 +155,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
    */
   private fun roughen(source: Path, out: Path, w: Float, seed: Int) {
     val amplitude = (w * ROUGHNESS).coerceIn(MIN_ROUGHNESS, MAX_ROUGHNESS)
-    val step = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
+    val step = sampleStep(w)
     measure.setPath(source, true)
     val starts = ArrayList<Int>()
     var total = 0
@@ -210,6 +219,8 @@ internal class TapeShape(private val optimize: Boolean = true) {
     }
   }
 
+  private fun sampleStep(w: Float) = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
+
   private fun grow(size: Int) {
     if (xs.size >= size) return
     val next = maxOf(size, xs.size * 2)
@@ -223,6 +234,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
   internal companion object {
     private const val MIN_MOVE = 1e-3f
     private const val MIN_SEGMENTS = 32
+    private const val MIN_SPAN_WIDTHS = 4f
     internal const val MIN_WIDTH = 10f
     /** Corner radius of the squared ends, as a fraction of the width. */
     const val CORNER = .22f
@@ -239,6 +251,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
     private const val MIN_STEP = 1.2f
     private const val MAX_STEP = 10f
     private const val MAX_SAMPLES = 4096
+    private const val RECTANGLE_SAMPLES = MAX_SAMPLES * 7 / 8
     private const val MAX_TOTAL = 16_384
     private const val TWO_PI = (2 * PI).toFloat()
     // Cycles per width of the three ripples, and their weights (they add up to one).

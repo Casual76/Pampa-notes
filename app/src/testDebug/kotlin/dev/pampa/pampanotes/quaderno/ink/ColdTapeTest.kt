@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PathIterator
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.S07
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
@@ -111,14 +110,14 @@ class ColdTapeTest {
 
   @Test fun almostWidthAndBottomOfPageCoverSweepAtFourZooms() {
     val short = ColdTapeCases.almostWidth()
-    for (stroke in listOf(short, ColdTapeCases.reversed(short))) {
+    val dense = ColdTapeCases.almostWidth(steps = 8)
+    for (stroke in listOf(short, ColdTapeCases.reversed(short), dense, ColdTapeCases.reversed(dense))) {
       val current = historical(stroke)
       val legacy = Path().also { LegacyTapeShape().build(stroke, it) }
       for (zoom in ColdTapeCases.zooms) {
         ColdTapeCases.coverage(stroke, legacy, current, zoom).assertRectangle("${stroke.id} zoom=$zoom")
       }
     }
-    bothDirections(ColdTapeCases.almostWidth(steps = 8))
     bothDirections(ColdTapeCases.tape("bottom", 122) { 20f + it to 38_000f })
     bothDirections(ColdTapeCases.tape("vertical", 33) { 50f to 38_000f + it * 2f })
   }
@@ -178,16 +177,16 @@ class ColdTapeTest {
   }
 
   @Test fun shortThinDiagonalReversingAndNearlyAxialTapesKeepLottoGCommands() {
-    val straight = ColdTapeCases.tape("straight", 33) { 20f + it to 50f }
+    val straight = ColdTapeCases.tape("straight", 33) { 20f + 2f * it to 50f }
     rectangle(straight.copy(width = TapeShape.MIN_WIDTH))
     for (stroke in listOf(
       straight.copy(width = TapeShape.MIN_WIDTH - .01f),
       ColdTapeCases.tape("dot", 1) { 20f to 50f },
       ColdTapeCases.tape("single", 2) { 20f + it to 50f },
-      ColdTapeCases.tape("short", 32) { 20f + it to 50f },
+      ColdTapeCases.tape("short", 32) { 20f + 3f * it to 50f },
       ColdTapeCases.tape("diagonal", 33) { 20f + it to 50f + it },
       ColdTapeCases.tape("back", 33) { 20f + (if (it == 5) 3 else it) to 50f },
-      ColdTapeCases.tape("ulp", 33) { 20f + it to 9_000_000f },
+      ColdTapeCases.tape("ulp", 33) { 20f + 2f * it to 9_000_000f },
       ColdTapeCases.tape("drift", 33) { 20f + it to if (it == 31) 50.0001f else 50f },
       ColdTapeCases.tape("a", 33) { i -> 50f + 2 * i to (50 + .001 * sin(.036 * i)).toFloat() }.copy(width = 10.01f),
       ColdTapeCases.square(40f, "a").copy(width = 2f),
@@ -197,9 +196,42 @@ class ColdTapeTest {
     historical(ColdTapeCases.tape("still", 50) { 20f to 50f }, accepted = 0)
   }
 
+  @Test fun tapesBeyondRoughenBudgetKeepLottoGCommands() {
+    // Confronto dei comandi senza rasterizzare decine di migliaia di unità.
+    for (stroke in listOf(
+      ColdTapeCases.tape("a", 33) { 50f to 50f + 1000f * it },
+      ColdTapeCases.tape("a", 33) { 50f to 50f + 2000f * it }.copy(width = 10f),
+      // A 144 unità per segmento si supera il margine, pur restando sotto 4096.
+      ColdTapeCases.tape("margin", 33) { 50f + 144f * it to 50f },
+    )) {
+      historical(stroke)
+      historical(ColdTapeCases.reversed(stroke))
+    }
+    rectangle(ColdTapeCases.tape("inside", 33) { 50f + 142f * it to 50f })
+  }
+
+  @Test fun denseShortTapesAndCoarseEndpointsKeepLottoGCommands() {
+    for (stroke in listOf(
+      ColdTapeCases.tape("a", 33) { 50f to 38_000f + .01f * it },
+      ColdTapeCases.tape("a", 33) { 50f + .04f * it to 50f },
+      ColdTapeCases.tape("below", 33) { 50f + 1.249f * it to 50f },
+      // Solo l'estremo maggiore supera la soglia ULP per w = 10.
+      ColdTapeCases.tape("far", 33) { 50f to 1_048_544f + 2f * it },
+    )) {
+      val thin = stroke.copy(width = 10f)
+      historical(thin)
+      historical(ColdTapeCases.reversed(thin))
+    }
+  }
+
+  @Test fun fourWidthsCoverSweepAndMatchLegacyAreaAndBorder() {
+    bothDirections(ColdTapeCases.tape("a", 33) { 50f + 1.25f * it to 50f }.copy(width = 10f))
+    bothDirections(ColdTapeCases.tape("a", 33) { 50f to 38_000f + 1.25f * it }.copy(width = 10f))
+  }
+
   @Test fun discardedSamplesCannotChangeAxisDirectionThresholdOrEndpoint() {
     for (count in listOf(32, 33)) {
-      val tape = ColdTapeCases.tape("straight", count) { 20f + it to 50f }
+      val tape = ColdTapeCases.tape("straight", count) { 20f + 2f * it to 50f }
       val p = tape.points
       val dense = InkPoints.Builder(3 * p.size)
       repeat(p.size) { i ->
@@ -226,28 +258,9 @@ class ColdTapeTest {
       val reference = Path().also { LegacyTapeShape().build(stroke, it, live = true) }
       assertEquals(0, stats.unions)
       assertEquals(reference.fillType, path.fillType)
-      // Il live usa Path.set. Su API 34 leggiamo i verbi direttamente, senza appiattire le curve.
-      val expected = reference.pathIterator
-      val actual = path.pathIterator
-      val a = FloatArray(8)
-      val b = FloatArray(8)
-      assertTrue(expected.hasNext())
-      while (expected.hasNext()) {
-        assertTrue(actual.hasNext())
-        val verb = expected.next(a, 0)
-        assertEquals(verb, actual.next(b, 0))
-        val size = when (verb) {
-          PathIterator.VERB_MOVE -> 2
-          PathIterator.VERB_LINE -> 4
-          PathIterator.VERB_QUAD -> 6
-          PathIterator.VERB_CONIC -> 7
-          PathIterator.VERB_CUBIC -> 8
-          PathIterator.VERB_CLOSE -> 0
-          else -> error("Verbo inatteso $verb")
-        }
-        for (i in 0 until size) assertEquals(stroke.id, a[i].toRawBits(), b[i].toRawBits())
-      }
-      assertFalse(actual.hasNext())
+      // Il live usa Path.set, quindi Outline non intercetta i comandi copiati.
+      assertFalse(reference.isEmpty)
+      assertArrayEquals(stroke.id, reference.approximate(.01f), path.approximate(.01f), 0f)
     }
   }
 
@@ -279,17 +292,78 @@ class ColdTapeTest {
     assertEquals(1, renderer.tapeBuilds)
   }
 
+  @Test fun patternedInteriorsMatchLottoGAtEightTimesZoom() {
+    val short = ColdTapeCases.tape("a", 33) { 50f + it to 50f }
+    val long = ColdTapeCases.tape("a", 33) { 50f + 3f * it to 50f }
+    rectangle(long)
+    rectangle(long.copy(tape = TapeStyle(TapePattern.PLAIN)))
+    fun checkInterior(tape: PenStroke) {
+      val reference = Path().also { LegacyTapeShape().build(tape, it) }
+      val current = historical(tape)
+      // Ritaglio interno al corpo, incluso il pixel (521, 388) di STRIPES.
+      fun crop(path: Path, cached: Boolean) = ColdTapeCases.pixels(192, 80) { canvas ->
+        canvas.translate(-432f, -360f)
+        canvas.scale(8f, 8f)
+        TapeLook().draw(canvas, tape, path, tape.color, cache = if (cached) TapePatternCache() else null)
+      }
+      for (cached in listOf(false, true)) {
+        val label = "${tape.tape} cached=$cached"
+        val expected = crop(reference, cached)
+        assertTrue(label, expected.any { it != tape.color })
+        assertArrayEquals(label, expected, crop(current, cached))
+      }
+    }
+    checkInterior(short.copy(tape = TapeStyle(TapePattern.STRIPES)))
+    for (pattern in TapePattern.entries) {
+      if (pattern != TapePattern.PLAIN) checkInterior(long.copy(tape = TapeStyle(pattern)))
+    }
+  }
+
+  @Test fun fullCacheDrawsTransitionLikeLottoGAndKeptPiecesStillUsePictures() {
+    val tape = strip().copy(tape = TapeStyle(TapePattern.CHECKS))
+    val reference = Path().also { LegacyTapeShape().build(tape, it) }
+    fun expected(cache: TapePatternCache?) = ColdTapeCases.pixels(320, 80) { canvas ->
+      TapeLook().draw(canvas, tape, reference, tape.color, reveal = .5f, cache = cache)
+    }
+    val direct = expected(null)
+    val recorded = expected(TapePatternCache())
+    assertFalse(direct.contentEquals(recorded))
+    val point = InkPoints.Builder().apply { add(10f, 20f, 0) }.build()
+    val pens = List(4096) { PenStroke("p$it", Brush.MONOLINE, color = 0, points = point) }
+    fun render(full: Boolean, kept: Boolean): IntArray {
+      val renderer = NotebookInkRenderer()
+      val matrix = Matrix()
+      val strokes = if (full) pens + tape else listOf(tape)
+      return ColdTapeCases.pixels(320, 80) { canvas ->
+        // Prima occupiamo la LRU con le penne trasparenti, senza anticipare il nastro nella velatura.
+        renderer.drawSnapshot(canvas, strokes, matrix, false, deferTape = true)
+        renderer.foreground(canvas, matrix, false, uncovered = { .5f }, pieces = { if (kept) listOf(tape) else null })
+      }
+    }
+    assertArrayEquals("LRU piena", direct, render(full = true, kept = false))
+    assertArrayEquals("LRU libera", recorded, render(full = false, kept = false))
+    assertArrayEquals("pezzi della gomma", recorded, render(full = true, kept = true))
+  }
+
   private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
 
   @Test fun patternedRectangleMatchesThumbnailPrintPdfAndTapeCost() = runBlocking {
+    val tape = strip().copy(tape = TapeStyle(TapePattern.DOTS))
+    checkOutput(tape, historical(tape))
+  }
+
+  @Test fun plainRectangleMatchesThumbnailPrintPdfAndTapeCost() = runBlocking {
+    val tape = strip()
+    checkOutput(tape, rectangle(tape))
+  }
+
+  private suspend fun checkOutput(tape: PenStroke, original: Outline) {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val media = NotebookMedia(app, NotebookStore(folder.newFolder()))
-    val tape = strip().copy(tape = TapeStyle(TapePattern.DOTS))
     val page = NotePage(width = 320f, height = 80f, strokes = listOf(tape))
-    val original = rectangle(tape)
     val motifs = TapeLook().patternOperations(tape, original)
-    assertTrue(motifs > 0)
-    val operations = original.curves * 3L + motifs
+    if (tape.tape == null) assertEquals(0, motifs) else assertTrue(motifs > 0)
+    val operations = original.curves * (if (motifs > 0) 3L else 2L) + motifs
     assertEquals(operations, TapeCost().operations(tape))
     val budget = PrintBudget()
     val plan = budget.plan(page.copy(text = PageText("a")), listOf(PrintSlice(0f, 80f, 320, 80)))
