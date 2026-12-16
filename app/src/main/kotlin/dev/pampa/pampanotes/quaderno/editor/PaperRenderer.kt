@@ -99,7 +99,9 @@ internal class PaperRenderer {
       if (!canvas.getClipBounds(clip)) return
       val themed = dark && page.paperFollowsTheme
       val observer = stats
+      val photos = observer.startNs
       for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia, observer)
+      observer?.let { it.photoNs += System.nanoTime() - photos }
     } finally {
       canvas.restoreToCount(saved)
     }

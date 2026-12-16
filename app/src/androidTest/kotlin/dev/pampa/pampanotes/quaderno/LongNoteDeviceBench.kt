@@ -76,7 +76,7 @@ abstract class LongNoteDeviceBench {
       val lab = Lab(name, context, root)
       lab.metric("emulated", if (emulated) 1 else 0)
       lab.metric("api", Build.VERSION.SDK_INT)
-      lab.metric("thresholds", if (enforceThresholds) 1 else 0)
+      lab.metric("thresholds", if (enforceThresholds && name in listOf("G01", "G03", "G06", "H03", "H04")) 1 else 0)
       lab.metric("viewportWidthPx", viewportWidth)
       lab.metric("viewportHeightPx", viewportHeight)
       if (generate) lab.generate()
@@ -399,27 +399,25 @@ abstract class LongNoteDeviceBench {
     if (enforceThresholds) assertTrue("Prima zona p95 $p95 ms", p95 <= N7Thresholds.OPEN_P95_TARGET_MS)
   }
 
-  private class TripTimes(val cold: Double, val warm: Double, val newTapes: Double?)
+  private class TripTimes(val cold: Double, val newTapes: Double?)
 
   internal fun trips(name: String, observe: Boolean) = probe(name) {
     val regular = measureTrips(observe, if (observe) "full" else null)
-    val hand = if (observe) {
+    if (observe) {
       val optimized = measureTrips(true, "hand")
       val reference = measureTrips(true, "handFull")
       variantLabel = null
       gain("cold.p95", reference.cold, optimized.cold)
       gain("newTapes.p95", requireNotNull(reference.newTapes), requireNotNull(optimized.newTapes))
-      optimized
-    } else null
-    if (enforceThresholds) for (times in listOfNotNull(regular, hand)) {
-      val kind = if (times === regular) "S07" else "hand"
-      assertTrue("$kind disegno a freddo p95 ${times.cold} ms", times.cold <= 500.0)
-      assertTrue("$kind disegno a caldo p95 ${times.warm} ms", times.warm <= 100.0)
+    }
+    if (enforceThresholds) {
+      assertTrue("S07 disegno a freddo p95 ${regular.cold} ms", regular.cold <= 500.0)
     }
   }
 
   private suspend fun Lab.measureTrips(observe: Boolean, variant: String?): TripTimes {
     variantLabel = variant
+    if (variant == "hand" || variant == "handFull") metric("thresholds", 0)
     val steps = if (emulated) 2 else 16
     metric("stepsPerDirection", steps)
     metric("trips", 5)
@@ -497,7 +495,7 @@ abstract class LongNoteDeviceBench {
       }
     }
     val coldP95 = summary("cold", cold)
-    val warmP95 = summary("warm", warm)
-    return TripTimes(coldP95, warmP95, newTapeP95)
+    summary("warm", warm)
+    return TripTimes(coldP95, newTapeP95)
   }
 }

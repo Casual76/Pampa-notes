@@ -11,7 +11,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Riferimento del Lotto G (fda71b2^), solo per misurare la copertura storica.
+/** Riferimento del Lotto G (fda71b2^), per i confronti di comandi e copertura.
  * Congelati sweep completo, arrotondamento e onde. Nessuna normalizzazione. */
 internal class LegacyTapeShape {
   private val rounder = Paint().apply { style = Paint.Style.FILL }
@@ -28,7 +28,12 @@ internal class LegacyTapeShape {
   private var ny = FloatArray(512)
   private var waves = FloatArray(512)
 
-  fun build(stroke: PenStroke, out: Path) {
+  /** Prima delle onde, per distinguere una UNION riuscita dal ripiego WINDING. */
+  var unionResult: Path? = null
+    private set
+
+  fun build(stroke: PenStroke, out: Path, live: Boolean = false) {
+    unionResult = null
     out.rewind()
     val w = stroke.width
     if (!w.isFinite() || w <= 0f) return
@@ -52,11 +57,24 @@ internal class LegacyTapeShape {
       movingSegments++
     }
     if (movingSegments == 0) body.addRect(x - r, y - r, x + r, y + r, Path.Direction.CW)
+    if (live) {
+      body.fillType = Path.FillType.WINDING
+      if (movingSegments <= 1) {
+        rounder.pathEffect = CornerPathEffect(w * CORNER)
+        rounded.rewind()
+        val cornered = if (rounder.getFillPath(body, rounded) && !rounded.isEmpty) rounded else body
+        out.set(cornered)
+      } else {
+        out.set(body)
+      }
+      out.fillType = Path.FillType.WINDING
+      return
+    }
     // A single square or 2-point straight strip is already one simple convex polygon; multi-segment
     // freehand scribbles still union into a single outer contour so internal edges never cross the fill.
     val source = if (movingSegments > 1) {
       simple.rewind()
-      if (simple.op(body, empty, Path.Op.UNION) && !simple.isEmpty) simple else body
+      if (simple.op(body, empty, Path.Op.UNION) && !simple.isEmpty) simple.also { unionResult = it } else body
     } else {
       body
     }

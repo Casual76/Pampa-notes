@@ -1,18 +1,24 @@
 package dev.pampa.pampanotes.quaderno.ink
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import dev.pampa.pampanotes.core.quaderno.S07
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
+import java.time.Duration
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -136,6 +142,41 @@ class ColdDrawStatsTest {
     assertTrue(stats.geometryNs[Brush.TAPE.ordinal] >= stats.unionNs + stats.roughenNs)
     assertTrue(listOf(stats.indexNs, stats.queryNs, stats.cacheNs, stats.tapeRasterNs, stats.paperNs, stats.photoNs)
       .all { it >= 0L })
+  }
+
+  @Test fun deferredWashAndSelectedPhotosChargeTheCapturedObserver() {
+    val stats = ColdDrawStats()
+    val next = ColdDrawStats()
+    val index = InkIndex().also { it.stats = stats }
+    val renderer = NotebookInkRenderer(index, cachePaths = true)
+    val bitmap = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+    try {
+      val canvas = object : Canvas(bitmap) {
+        override fun drawPath(path: Path, paint: Paint) {
+          index.stats = next
+          ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+          super.drawPath(path, paint)
+        }
+      }
+      // Nessun primo piano, qui il solo disegno del nastro è la velatura.
+      renderer.drawSnapshot(canvas, listOf(ColdTapeCases.elbow()), Matrix(), false,
+        deferTape = true, uncovered = { .5f })
+      assertTrue(stats.tapeRasterNs > 0L)
+      assertEquals(0L, next.tapeRasterNs)
+
+      val paper = PaperRenderer().also { it.stats = stats }
+      val image = PageImage(id = "photo", asset = Asset("a".repeat(64), 100L, "image/png"),
+        left = 5f, top = 5f, width = 20f, height = 30f)
+      val page = NotePage(images = listOf(image))
+      paper.drawImages(canvas, page, page.images, Matrix(), null, false, { _, _ ->
+        paper.stats = next
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+        null
+      }, emptySet())
+      assertEquals(1, stats.photosVisible)
+      assertTrue(stats.photoNs > 0L)
+      assertEquals(0L, next.photoNs)
+    } finally { bitmap.recycle() }
   }
 
   @Test fun longTapesShareOneFullShapeAcrossClipsWashAndDeferredForeground() {

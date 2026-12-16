@@ -134,11 +134,11 @@ class NotebookInkRenderer internal constructor(
         if (reveal > 0f && lifted?.ids?.contains(stroke.id) != true) {
           val replaced = pieces?.invoke(stroke)
           if (replaced != null) replaced.forEach {
-            tapeLook.drawUnder(canvas, tapePath(it, keptGeometry(it), observer), displayColor(it, dark), reveal)
+            drawWash(canvas, it, keptGeometry(it), dark, reveal, observer)
           } else {
             val geometry = if (cachePaths) cached(window, observer) else null
             geometry?.lastFrame = frame
-            tapeLook.drawUnder(canvas, tapePath(stroke, geometry, observer), displayColor(stroke, dark), reveal)
+            drawWash(canvas, stroke, geometry, dark, reveal, observer)
           }
         }
       }
@@ -226,6 +226,16 @@ class NotebookInkRenderer internal constructor(
     }
   }
 
+  private fun drawWash(
+    canvas: Canvas, stroke: PenStroke, geometry: Geometry?, dark: Boolean, reveal: Float, observer: ColdDrawStats?,
+  ) {
+    val path = tapePath(stroke, geometry, observer)
+    val color = displayColor(stroke, dark)
+    val start = observer.startNs
+    tapeLook.drawUnder(canvas, path, color, reveal)
+    observer?.let { it.tapeRasterNs += System.nanoTime() - start }
+  }
+
   private fun drawLiftedWash(
     canvas: Canvas, stroke: PenStroke, matrix: Matrix?, dark: Boolean, reveal: Float, observer: ColdDrawStats?,
   ) {
@@ -238,7 +248,7 @@ class NotebookInkRenderer internal constructor(
     val saved = canvas.save()
     try {
       if (matrix != null) canvas.concat(matrix)
-      tapeLook.drawUnder(canvas, tapePath(stroke, geometry, observer), displayColor(stroke, dark), reveal)
+      drawWash(canvas, stroke, geometry, dark, reveal, observer)
     } finally {
       canvas.restoreToCount(saved)
     }

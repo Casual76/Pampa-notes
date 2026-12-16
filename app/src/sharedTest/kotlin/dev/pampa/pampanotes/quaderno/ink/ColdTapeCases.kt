@@ -67,6 +67,8 @@ internal object ColdTapeCases {
 
   /** I comandi emessi da roughen con tutti i bit dei punti di controllo, senza appiattire le curve. */
   class Outline : Path() {
+    var curves = 0
+      private set
     val bytes = ByteArrayOutputStream()
     private val data = DataOutputStream(bytes)
 
@@ -78,6 +80,7 @@ internal object ColdTapeCases {
     }
 
     override fun quadTo(x1: Float, y1: Float, x2: Float, y2: Float) {
+      curves++
       data.writeByte(1)
       data.writeFloat(x1)
       data.writeFloat(y1)
@@ -91,9 +94,6 @@ internal object ColdTapeCases {
       super.close()
     }
   }
-
-  fun sameCommands(reference: Outline, current: Outline) =
-    reference.fillType == current.fillType && reference.bytes.toByteArray().contentEquals(current.bytes.toByteArray())
 
   fun assertSamePath(label: String, reference: Outline, current: Outline) {
     assertTrue("$label vuoto", reference.bytes.size() > 0)
@@ -140,16 +140,6 @@ internal object ColdTapeCases {
     281f to 38145f, 112f to 38038f, 45f to 38208f, 207f to 38148f, 192f to 38100f,
   ))
 
-  class Masks(private val before: IntArray, private val after: IntArray) {
-    val covered get() = before.count { it ushr 24 != 0 }
-    val changed get() = before.indices.count { before[it] != after[it] }
-
-    fun assertSamePixels(label: String) {
-      assertTrue("$label vuoto", covered > 0)
-      assertArrayEquals(label, before, after)
-    }
-  }
-
   fun pixels(width: Int, height: Int, draw: (Canvas) -> Unit): IntArray {
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     try {
@@ -160,85 +150,71 @@ internal object ColdTapeCases {
     }
   }
 
-  fun compare(before: Path, after: Path, zoom: Float): Masks {
-    val area = RectF().also { before.computeBounds(it, true) }
-    area.union(RectF().also { after.computeBounds(it, true) })
-    val left = floor(area.left * zoom) - 3f
-    val top = floor(area.top * zoom) - 3f
-    val width = ceil(area.right * zoom - left).toInt() + 3
-    val height = ceil(area.bottom * zoom - top).toInt() + 3
-    fun render(path: Path) = pixels(width, height) { canvas ->
-      canvas.translate(-left, -top)
-      canvas.scale(zoom, zoom)
-      canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG))
+  data class Coverage(
+    val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
+    val missedLegacy: Int, val missedSweep: Int,
+  ) {
+    fun assertRectangle(label: String) {
+      assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
+      assertEquals("$label diversi lontano dal bordo", 0, far)
+      assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
+      assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
     }
-    return Masks(render(before), render(after))
   }
 
-  /** Tasselli con alone per leggere l'alpha storico anche oltre la giunzione. Ogni pixel
-   * entra una volta nell'area, calcolata in Long sull'intera sagoma, senza carta né motivi. */
-  fun assertCoverage(stroke: PenStroke, legacy: Path, current: Path, zoom: Float, checkSweep: Boolean = true) {
+  /** Tre maschere indipendenti su trasparenza. Solo l'alpha di G definisce la fascia del bordo. */
+  fun coverage(stroke: PenStroke, legacy: Path, current: Path, zoom: Float): Coverage {
     val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
     val radius = (wave + stroke.width * TapeShape.CORNER) * zoom + 1f
-    val halo = ceil(radius).toInt()
-    val sweep = if (checkSweep) Path().also {
-      addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, it)
-    } else null
+    val halo = ceil(radius).toInt() + 2
+    val sweep = Path()
+    addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
     val area = RectF().also { legacy.computeBounds(it, true) }
     area.union(RectF().also { current.computeBounds(it, true) })
-    if (sweep != null) area.union(RectF().also { sweep.computeBounds(it, true) })
-    val left = floor(area.left * zoom).toInt() - 3
-    val top = floor(area.top * zoom).toInt() - 3
-    val right = ceil(area.right * zoom).toInt() + 3
-    val bottom = ceil(area.bottom * zoom).toInt() + 3
-    val label = "${stroke.id} w=${stroke.width} zoom=$zoom"
+    area.union(RectF().also { sweep.computeBounds(it, true) })
+    val left = floor(area.left * zoom).toInt() - halo
+    val top = floor(area.top * zoom).toInt() - halo
+    val width = ceil(area.right * zoom).toInt() - left + halo
+    val height = ceil(area.bottom * zoom).toInt() - top + halo
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun render(path: Path) = pixels(width, height) { canvas ->
+      canvas.translate(-left.toFloat(), -top.toFloat())
+      canvas.scale(zoom, zoom)
+      canvas.drawPath(path, paint)
+    }
+    val before = render(legacy)
+    val after = render(current)
+    val hit = render(sweep)
+    fun border(i: Int, alpha: Int): Boolean {
+      if (alpha in 1..254) return true
+      for (dy in 0..halo) {
+        if (dy > radius) break
+        for (dx in -halo..halo) {
+          if (dx * dx + dy * dy > radius * radius) continue
+          if (before[i + dy * width + dx] ushr 24 != alpha ||
+            before[i - dy * width + dx] ushr 24 != alpha) return true
+        }
+      }
+      return false
+    }
     var oldArea = 0L
     var newArea = 0L
     var far = 0
-    var uncovered = 0
+    var sweepPixels = 0
+    var missedLegacy = 0
     var missedSweep = 0
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    for (y in top until bottom step 512) for (x in left until right step 1024) {
-      val width = minOf(1024, right - x) + 2 * halo
-      val height = minOf(512, bottom - y) + 2 * halo
-      fun render(path: Path) = pixels(width, height) { canvas ->
-        canvas.translate((halo - x).toFloat(), (halo - y).toFloat())
-        canvas.scale(zoom, zoom)
-        canvas.drawPath(path, paint)
+    for (i in before.indices) {
+      val old = before[i] ushr 24
+      val new = after[i] ushr 24
+      oldArea += old
+      newArea += new
+      if (hit[i] ushr 24 != 0) {
+        sweepPixels++
+        if (old == 0) missedLegacy++
+        if (new == 0) missedSweep++
       }
-      val before = render(legacy)
-      val after = render(current)
-      val hit = sweep?.let { render(it) }
-      fun border(i: Int, alpha: Int): Boolean {
-        if (alpha in 1..254) return true
-        // Di solito basta la riga centrale. L’alone permette di leggere anche oltre il tassello.
-        for (dy in 0..halo) {
-          if (dy > radius) break
-          for (dx in -halo..halo) {
-            if (dx * dx + dy * dy > radius * radius) continue
-            if (before[i + dy * width + dx] ushr 24 != alpha ||
-              before[i - dy * width + dx] ushr 24 != alpha) return true
-          }
-        }
-        return false
-      }
-      for (row in halo until height - halo) for (column in halo until width - halo) {
-        val i = row * width + column
-        val old = before[i] ushr 24
-        val new = after[i] ushr 24
-        oldArea += old
-        newArea += new
-        if (hit != null && hit[i] ushr 24 != 0 && new == 0) missedSweep++
-        if (before[i] != after[i] && !border(i, old)) {
-          far++
-          if (old > 0 && new == 0) uncovered++
-        }
-      }
+      if (old != new && !border(i, old)) far++
     }
-    assertTrue("$label vuoto", oldArea > 0)
-    assertEquals("$label scoperti lontano dal bordo", 0, uncovered)
-    assertEquals("$label diversi lontano dal bordo", 0, far)
-    assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
-    assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
+    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep)
   }
 }

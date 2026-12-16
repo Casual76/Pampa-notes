@@ -27,8 +27,13 @@ class TapeOutputDeviceTest {
     val ink = buildList {
       if (tapeColor != null) {
         add(PenStroke(brush = Brush.TAPE, color = tapeColor, width = 80f, points = InkPoints.Builder().apply {
-          add(72f, 88f, 0)
-          add(312f, 88f, 10)
+          // Stessi estremi. La pagina vettoriale usa il rettangolo di H, quella densa il tratto breve di G.
+          if (dense || denseTape) {
+            add(72f, 88f, 0)
+            add(312f, 88f, 10)
+          } else {
+            repeat(121) { add(72f + 2f * it, 88f, it) }
+          }
         }.build()))
       }
       add(PenStroke(brush = Brush.MONOLINE, color = Color.RED, width = 20f, points = InkPoints.Builder().apply {

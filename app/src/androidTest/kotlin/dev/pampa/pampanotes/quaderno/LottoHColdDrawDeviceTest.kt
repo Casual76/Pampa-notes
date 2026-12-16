@@ -10,7 +10,6 @@ import dev.pampa.pampanotes.quaderno.ink.ColdTapeCases
 import dev.pampa.pampanotes.quaderno.ink.LegacyTapeShape
 import dev.pampa.pampanotes.quaderno.ink.TapeShape
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -21,67 +20,50 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
     val tapes = page.strokes.filter { it.brush == Brush.TAPE }
     val hand = ColdTapeCases.handPage(page).strokes.filter { it.brush == Brush.TAPE }
     val shapes = listOf(
-      "S07" to tapes.first(), "S07Bottom" to tapes.last(), "handBottom" to hand[55],
-      "elbow" to ColdTapeCases.elbow(), "square" to ColdTapeCases.square(), "loop" to ColdTapeCases.loop(),
-      "eight" to ColdTapeCases.eight(), "almost" to ColdTapeCases.almostWidth(),
-      "almostDense" to ColdTapeCases.almostWidth(8), "sine" to ColdTapeCases.sine(), "bottom" to ColdTapeCases.bottom(),
-    ) + listOf(2f, 4f, 6f, 8f, 10f, 16f, 24f).map { "hand" to ColdTapeCases.freehand(it) }
-    val straight = mutableListOf<Long>()
+      "S07" to tapes.first(), "S07Bottom" to tapes.last(),
+      "hand" to hand.first(), "handBottom" to hand[55], "hand" to hand[4], "hand" to hand[5],
+    )
     val full = TapeShape(optimize = false)
     val current = TapeShape()
     var run = 0
     for ((sample, tape) in shapes) for (reverse in listOf(false, true)) {
       val stroke = if (reverse) ColdTapeCases.reversed(tape) else tape
-      val label = "run=${++run} sample=$sample width=${stroke.width} reverse=$reverse"
-      val before = ColdDrawStats()
-      val reference = ColdTapeCases.Outline().also { full.build(stroke, it, stats = before) }
+      val label = "run=${++run} sample=$sample id=${stroke.id} reverse=$reverse"
+      val rectangle = sample.startsWith("S07")
+      val before = mutableListOf<ColdDrawStats>()
+      val after = mutableListOf<ColdDrawStats>()
       val path = Path()
-      val samples = List(if (emulated) 2 else 20) {
-        ColdDrawStats().also { current.build(stroke, path, stats = it) }
+      fun measure(shape: TapeShape) = ColdDrawStats().also { shape.build(stroke, path, stats = it) }
+      repeat(if (emulated) 2 else 20) { i ->
+        if (i % 2 == 0) before += measure(full)
+        after += measure(current)
+        if (i % 2 != 0) before += measure(full)
       }
-      val times = samples.map { it.unionNs }
-      if (sample.startsWith("S07")) straight.addAll(times)
-      val stats = samples.first()
-      val compact = sample.startsWith("S07") || sample == "almostDense"
-      val historical = sample == "almost" || stroke.width < TapeShape.MIN_WIDTH
-      val unions = when {
-        compact -> 0
-        historical -> 1
-        sample == "handBottom" -> 127
-        sample == "hand" -> 31
-        else -> 3
+      val stats = after.first()
+      report("$label phase=tape inputSegments=${stats.inputSegments} emittedSegments=${stats.emittedSegments} " +
+        "beforeUnions=${before.first().unions} unions=${stats.unions}")
+      for ((key, series) in listOf("legacy" to before, "current" to after)) {
+        summary("sample$run.$key.geometry", series.map { it.geometryNs[Brush.TAPE.ordinal] })
+        summary("sample$run.$key.union", series.map { it.unionNs })
       }
-      report("$label phase=tape inputSegments=${before.inputSegments} emittedSegments=${stats.emittedSegments} " +
-        "normalized=${current.normalized} unions=${stats.unions} beforeUnionMs=${before.unionNs / 1e6} " +
-        "unionMs=${stats.unionNs / 1e6}")
-      summary("sample$run.union", times)
-      if (sample == "hand") {
-        val fullTimes = List(samples.size) {
-          ColdDrawStats().also { full.build(stroke, path, stats = it) }.unionNs
-        }
-        summary("sample$run.fullUnion", fullTimes)
-      }
-      assertEquals(stroke.points.size - 1L, before.inputSegments)
-      assertEquals(before.inputSegments, stats.inputSegments)
-      assertEquals(if (compact) 1L else before.inputSegments, stats.emittedSegments)
-      assertEquals(label, unions, stats.unions)
-      assertEquals(label, !historical, current.normalized)
-      val commands = ColdTapeCases.Outline().also { current.build(stroke, it) }
+      assertEquals(label, stroke.points.size - 1L, stats.inputSegments)
+      assertEquals(label, if (rectangle) 1L else stats.inputSegments, stats.emittedSegments)
+      assertEquals(label, 1, before.first().unions)
+      assertEquals(label, if (rectangle) 0 else 1, stats.unions)
       val legacy = ColdTapeCases.Outline().also { LegacyTapeShape().build(stroke, it) }
-      if (historical) ColdTapeCases.assertSamePath(label, legacy, commands)
-      if (compact) ColdTapeCases.assertSamePath(label, reference, commands)
-      assertEquals(label, full.contours, current.contours)
-      report("$label phase=path equal=${ColdTapeCases.sameCommands(reference, commands)} " +
-        "contours=${current.contours} segments=${current.segments} bytes=${commands.bytes.size()}")
+      val baseline = ColdTapeCases.Outline().also { full.build(stroke, it) }
+      ColdTapeCases.assertSamePath(label, legacy, baseline)
+      val commands = ColdTapeCases.Outline().also { current.build(stroke, it) }
+      if (!rectangle) ColdTapeCases.assertSamePath(label, legacy, commands)
       for (zoom in ColdTapeCases.zooms) {
-        val diff = ColdTapeCases.compare(reference, commands, zoom)
-        report("$label phase=pixels zoom=$zoom changed=${diff.changed} covered=${diff.covered}")
-        diff.assertSamePixels("$label zoom=$zoom")
-        if (!historical || sample == "almost") ColdTapeCases.assertCoverage(stroke, legacy, commands, zoom)
+        val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)
+        with(coverage) {
+          report("$label phase=pixels zoom=$zoom legacyAlpha=$oldArea currentAlpha=$newArea " +
+            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep far=$far")
+          if (rectangle) assertRectangle("$label zoom=$zoom")
+        }
       }
     }
-    val p95 = summary("S07.union", straight)
-    if (enforceThresholds) assertTrue("Unione S07 p95 $p95 ms", p95 <= 5.0)
   }
 
   @Test fun h02FirstBandByContent() = probe("H02") {
@@ -111,7 +93,11 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
         if (key.startsWith("hand")) {
           assertEquals(1256L, stats.inputSegments)
           assertEquals(stats.inputSegments, stats.emittedSegments)
-          assertEquals(if (key == "hand") 236 else 4, stats.unions)
+          assertEquals(4, stats.unions)
+        } else if (key != "noTape") {
+          assertEquals(484L, stats.inputSegments)
+          assertEquals(4L, stats.emittedSegments)
+          assertEquals(0, stats.unions)
         }
         if (sheet.page.images.isEmpty()) assertEquals(0L, media.photoDecodes)
         if (key == "tapeOnly") assertEquals(0, stats.ordinaryBuilds)
