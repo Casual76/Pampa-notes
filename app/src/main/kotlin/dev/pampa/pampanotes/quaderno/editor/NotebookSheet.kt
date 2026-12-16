@@ -41,7 +41,11 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal open class NotebookSheet(context: Context) : ViewGroup(context) {
+internal open class NotebookSheet(
+  context: Context,
+  /** Il banco può riaprire lo stesso foglio con l'unione completa di riferimento. */
+  private val optimizeTapes: Boolean = true,
+) : ViewGroup(context) {
   val editor = NotebookTextView(context)
   var readingOnly = false
     set(value) {
@@ -298,10 +302,10 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private val toScreen = Matrix()
   private val slotMatrix = Matrix()
   private val slotRect = RectF()
-  private class PageInk(
-    val index: InkIndex = InkIndex(),
-    val renderer: NotebookInkRenderer = NotebookInkRenderer(index, cachePaths = true),
-  )
+  private class PageInk(optimizeTapes: Boolean) {
+    val index = InkIndex()
+    val renderer = NotebookInkRenderer(index, cachePaths = true, optimizeTapes = optimizeTapes)
+  }
   private class CachedText(val width: Float, val text: PageText, val dark: Boolean, val layout: PrintText?)
   private var evictedInkBuilds = 0
   private var evictedTapeBuilds = 0
@@ -409,7 +413,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     }
 
   private fun inkFor(pageId: String): PageInk = pageInks.getOrPut(pageId) {
-    PageInk().also { it.index.stats = drawStats }
+    PageInk(optimizeTapes).also { it.index.stats = drawStats }
   }
 
   private fun activeInk(): PageInk = inkFor(page.id)

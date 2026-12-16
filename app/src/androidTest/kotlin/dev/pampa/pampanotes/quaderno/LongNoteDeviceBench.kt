@@ -25,6 +25,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.SheetBitmaps
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
+import dev.pampa.pampanotes.quaderno.ink.ColdTapeCases
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.io.File
@@ -101,10 +102,19 @@ abstract class LongNoteDeviceBench {
     val id = "s07"
     val pn = File(library, "$id.pn")
 
-    /** Anche con am instrument -w senza -r. Una sola consegna Binder per gruppo, fuori misura. */
+    var variantLabel: String? = null
+
+    /** Un Bundle per chiamata, una riga stream per misura. G01/G03 e H usano lo stesso
+     * prefisso. Il runner trasmette le righe con sendStatus, fuori dai tempi dei disegni. */
     fun report(vararg rows: String) {
-      val lines = rows.joinToString("\n", prefix = "\n", postfix = "\n") { "QUADERNO_H test=$name $it" }
+      val variant = variantLabel?.let { " variant=$it" }.orEmpty()
+      val lines = rows.joinToString("\n", prefix = "\n", postfix = "\n") { "QUADERNO_H test=$name$variant $it" }
       InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("stream", lines) })
+    }
+
+    fun gain(metric: String, fullMs: Double, optimizedMs: Double) {
+      report("phase=gain variant=hand baseline=handFull metric=$metric fullMs=$fullMs optimizedMs=$optimizedMs " +
+        "speedup=${fullMs / optimizedMs}")
     }
 
     fun phases(run: Int, stats: ColdDrawStats, details: String) = with(stats) {
@@ -192,6 +202,7 @@ abstract class LongNoteDeviceBench {
       cacheBytes: Int? = null,
       stats: ColdDrawStats? = null,
       variant: ((NotePage) -> NotePage)? = null,
+      optimizeTapes: Boolean = true,
       body: suspend ViewportRun.() -> Unit,
     ) {
       val start = System.nanoTime()
@@ -210,7 +221,7 @@ abstract class LongNoteDeviceBench {
       times["session"] = System.nanoTime() - sessionStart
       withCleanup({ closeSession(session) }) {
         withContext(Dispatchers.Main.immediate) {
-          val run = ViewportRun(this@Lab, media, session, start, cacheBytes, stats)
+          val run = ViewportRun(this@Lab, media, session, start, cacheBytes, stats, optimizeTapes)
           withCleanup({
             run.close()
             Log.i("QuadernoLongNote", "$name.viewportClosed=true")
@@ -250,7 +261,7 @@ abstract class LongNoteDeviceBench {
 
   internal inner class ViewportRun(
     lab: Lab, val media: NotebookMedia, val session: NotebookSession, val startNs: Long, cacheBytes: Int?,
-    stats: ColdDrawStats?,
+    stats: ColdDrawStats?, optimizeTapes: Boolean,
   ) {
     private val jobs = SupervisorJob()
     private val scope = CoroutineScope(jobs + Dispatchers.Main.immediate)
@@ -264,7 +275,7 @@ abstract class LongNoteDeviceBench {
     var readyAtNs = 0L
       private set
     private var failed = false
-    val sheet = NotebookSheet(lab.context).apply {
+    val sheet = NotebookSheet(lab.context, optimizeTapes).apply {
       drawStats = stats
       cache.onFailure = { failed = true }
       onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = this) }
@@ -351,19 +362,32 @@ abstract class LongNoteDeviceBench {
     val samples = List(count) { mutableMapOf<String, Long>() }
     for ((i, sample) in samples.withIndex()) {
       val stats = if (observe) ColdDrawStats() else null
-      openNote(sample, stats = stats) {
+      val preparation = if (observe) ColdDrawStats() else null
+      openNote(sample) {
         var checked = 0
         sample["index"] = measureNanoTime {
-          checked = sheet.inkIndex.prepareSnapshot(sheet.page.strokes, Rect(0, 0, 1600, 2400))
+          checked = sheet.inkIndex.prepareSnapshot(sheet.page.strokes, Rect(0, 0, 1600, 2400), preparation)
         }
         assertTrue(checked in 1 until S07.STROKES)
         assertEquals(1, sheet.inkIndex.rebuilds)
+        if (stats != null) sheet.drawStats = stats
         sample["firstDraw"] = draw()
+        val firstCandidates = stats?.candidates
         sample["readyDraw"] = ready()
         sample["usable"] = readyAtNs - startNs
+        if (stats != null && preparation != null) {
+          assertEquals(S07.STROKES, preparation.indexed)
+          assertEquals(checked, preparation.candidates)
+          assertEquals(0, stats.indexed)
+          assertEquals(2 * requireNotNull(firstCandidates), stats.candidates)
+        }
         assertTrue(media.photoDecodes in 1L until S07.IMAGES.toLong())
       }
       val times = sample.entries.joinToString(" ") { "${it.key}Ms=${it.value / 1e6}" }
+      if (preparation != null) with(preparation) {
+        report("run=${i + 1} phase=prepare strokes=$indexed blocks=$blocks samples=$samples indexMs=${indexNs / 1e6} " +
+          "candidates=$candidates visible=$visible newWindows=$newWindows points=$points queryMs=${queryNs / 1e6}")
+      }
       if (stats != null) phases(i + 1, stats, times) else report("run=${i + 1} phase=total $times")
     }
     for (key in samples.first().keys) {
@@ -374,7 +398,27 @@ abstract class LongNoteDeviceBench {
     if (enforceThresholds) assertTrue("Prima zona p95 $p95 ms", p95 <= N7Thresholds.OPEN_P95_TARGET_MS)
   }
 
+  private class TripTimes(val cold: Double, val warm: Double, val newTapes: Double?)
+
   internal fun trips(name: String, observe: Boolean) = probe(name) {
+    val regular = measureTrips(observe, if (observe) "full" else null)
+    val hand = if (observe) {
+      val optimized = measureTrips(true, "hand")
+      val reference = measureTrips(true, "handFull")
+      variantLabel = null
+      gain("cold.p95", reference.cold, optimized.cold)
+      gain("newTapes.p95", requireNotNull(reference.newTapes), requireNotNull(optimized.newTapes))
+      optimized
+    } else null
+    if (enforceThresholds) for (times in listOfNotNull(regular, hand)) {
+      val kind = if (times === regular) "S07" else "hand"
+      assertTrue("$kind disegno a freddo p95 ${times.cold} ms", times.cold <= 500.0)
+      assertTrue("$kind disegno a caldo p95 ${times.warm} ms", times.warm <= 100.0)
+    }
+  }
+
+  private suspend fun Lab.measureTrips(observe: Boolean, variant: String?): TripTimes {
+    variantLabel = variant
     val steps = if (emulated) 2 else 16
     metric("stepsPerDirection", steps)
     metric("trips", 5)
@@ -384,7 +428,10 @@ abstract class LongNoteDeviceBench {
     val cold = mutableListOf<Long>()
     val warm = mutableListOf<Long>()
     val frames = mutableListOf<ColdDrawStats>()
-    openNote {
+    val pageVariant: ((NotePage) -> NotePage)? = if (variant == "hand" || variant == "handFull") {
+      ColdTapeCases::handPage
+    } else null
+    openNote(variant = pageVariant, optimizeTapes = variant != "handFull") {
       suspend fun frame(y: Double, zoom: Double = 1.0) {
         fun observeDraw() {
           if (observe) sheet.drawStats = ColdDrawStats().also { frames.add(it) }
@@ -420,6 +467,7 @@ abstract class LongNoteDeviceBench {
     summary("move", moves)
     summary("draw", draws)
     summary("moveAndDraw", totals)
+    var newTapeP95: Double? = null
     if (observe) {
       val newTapes = mutableListOf<Long>()
       val onlyLong = mutableListOf<Long>()
@@ -441,14 +489,14 @@ abstract class LongNoteDeviceBench {
         phases(i + 1, stats, "step=${step + 1} pass=${i % 2 + 1} kind=$kind moveMs=${move / 1e6}")
       }
       for ((key, times) in listOf("newTapes" to newTapes, "onlyLongWindows" to onlyLong, "newOrdinary" to ordinary)) {
-        if (times.isEmpty()) metric("$key.count", 0) else summary(key, times)
+        if (times.isEmpty()) metric("$key.count", 0) else {
+          val p95 = summary(key, times)
+          if (key == "newTapes") newTapeP95 = p95
+        }
       }
     }
     val coldP95 = summary("cold", cold)
     val warmP95 = summary("warm", warm)
-    if (enforceThresholds) {
-      assertTrue("Disegno a freddo p95 $coldP95 ms", coldP95 <= 500.0)
-      assertTrue("Disegno a caldo p95 $warmP95 ms", warmP95 <= 100.0)
-    }
+    return TripTimes(coldP95, warmP95, newTapeP95)
   }
 }

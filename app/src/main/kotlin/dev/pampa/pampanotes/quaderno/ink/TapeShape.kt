@@ -20,7 +20,15 @@ import kotlin.math.sin
  * bordo; durante il trascinamento (`live = true`) evita le onde di bordo così il nastro resta
  * fermo e fluido senza vibrare.
  */
-internal class TapeShape(private val optimize: Boolean = true) {
+internal class TapeShape(
+  private val optimize: Boolean = true,
+  /** Solo per le prove, da uno e per singola costruzione. Zero disattiva il guasto. */
+  private val failUnionAt: Int = 0,
+) {
+  private var unionAttempt = 0
+  private val canonical = Path()
+  private var originX = 0f
+  private var originY = 0f
   private val branches = ArrayList<Path>()
   private var accepted = IntArray(0)
   private val rounder = Paint().apply { style = Paint.Style.FILL }
@@ -46,7 +54,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
     private set
 
   fun build(stroke: PenStroke, out: Path, live: Boolean = false, stats: ColdDrawStats? = null) {
-    val building = stats.startNs()
+    val building = stats.startNs
     builds++
     segments = 0
     out.rewind()
@@ -74,12 +82,13 @@ internal class TapeShape(private val optimize: Boolean = true) {
       out.fillType = Path.FillType.WINDING
       return
     }
+    unionAttempt = 0
     val source = outline(p, r, stats)
     rounder.pathEffect = CornerPathEffect(w * CORNER)
     rounded.rewind()
     val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
-    val start = stats.startNs()
-    roughen(cornered, out, w, stroke.id.hashCode())
+    val start = stats.startNs
+    roughen(cornered, out, w, stroke.id.hashCode(), normalized = source === canonical)
     stats?.let { it.roughenNs += System.nanoTime() - start }
     if (out.isEmpty) out.set(cornered)
     out.fillType = source.fillType
@@ -88,74 +97,82 @@ internal class TapeShape(private val optimize: Boolean = true) {
 
   private enum class Sweep { ORIGINAL, STRAIGHT, BALANCED }
 
-  private fun sweep(p: InkPoints, r: Float): Sweep {
-    if (!optimize || p.size < 5 || !r.isFinite() || r <= 0f) return Sweep.ORIGINAL
-    val last = p.size - 1
-    var horizontal = true
-    var vertical = true
-    for (i in 1..last) {
-      if (p.y(i) != p.y(0)) horizontal = false
-      if (p.x(i) != p.x(0)) vertical = false
-      if (!horizontal && !vertical) return if (last >= MIN_BALANCED) Sweep.BALANCED else Sweep.ORIGINAL
-    }
-    val start = if (horizontal) p.x(0) else p.y(0)
-    val end = if (horizontal) p.x(last) else p.y(last)
+  private fun sweep(p: InkPoints, count: Int, r: Float): Sweep {
+    if (!optimize || count <= 3) return Sweep.ORIGINAL
+    val other = if (count >= MIN_BALANCED) Sweep.BALANCED else Sweep.ORIGINAL
+    val end = accepted[count]
+    val horizontal = p.y(end) == p.y(0)
+    if (!horizontal && p.x(end) != p.x(0)) return other
     val fixed = if (horizontal) p.y(0) else p.x(0)
-    // A coordinate grandi il passo deve restare distinguibile anche dopo l'espansione.
-    val precision = 64f * Math.ulp(maxOf(abs(start), abs(end), abs(fixed)) + r)
-    val minimum = maxOf(.5f, precision)
-    val direction = if (end > start) 1f else -1f
-    if (precision > r) return Sweep.ORIGINAL
-    var previous = start
-    for (i in 1..last) {
+    val from = if (horizontal) p.x(0) else p.y(0)
+    val to = if (horizontal) p.x(end) else p.y(end)
+    // Dopo l'espansione il passo deve restare distinguibile anche a coordinate grandi.
+    val precision = 64f * Math.ulp(maxOf(abs(from), abs(to), abs(fixed)) + r)
+    if (precision > r) return other
+    val direction = if (to > from) 1f else -1f
+    var previous = from
+    for (j in 1..count) {
+      val i = accepted[j]
+      if ((if (horizontal) p.y(i) else p.x(i)) != fixed) return other
       val next = if (horizontal) p.x(i) else p.y(i)
-      if ((next - previous) * direction < minimum) return Sweep.ORIGINAL
+      if ((next - previous) * direction < precision) return other
       previous = next
     }
     return Sweep.STRAIGHT
   }
 
   private fun outline(p: InkPoints, r: Float, stats: ColdDrawStats?): Path {
-    val mode = sweep(p, r)
-    val last = p.size - 1
-    if (mode == Sweep.BALANCED) {
-      // Si spezza SOLO in corrispondenza di campioni accettati. Ogni foglia riparte quindi
-      // dallo stesso punto dell'unico addSquareSweep, anche con duplicati e passi sub-soglia.
-      if (accepted.size < p.size) accepted = IntArray(p.size)
-      var count = 0
-      for (i in 1..last) {
-        val prev = accepted[count]
-        if (abs(p.x(i) - p.x(prev)) <= MIN_MOVE && abs(p.y(i) - p.y(prev)) <= MIN_MOVE) continue
-        accepted[++count] = i
-      }
-      if (count >= MIN_BALANCED) {
-        // Skia può invertire il verso del contorno a ogni UNION. Livelli pari per conservare
-        // l'origine e il verso di campionamento delle onde. Nessuna semplificazione (ε = 0).
+    if (p.size == 0 || !r.isFinite() || r <= 0f) return body
+    if (accepted.size < p.size) accepted = IntArray(p.size)
+    accepted[0] = 0
+    originX = p.x(0)
+    originY = p.y(0)
+    var count = 0
+    squareSteps(p, 0 until p.size, MIN_MOVE) { _, i ->
+      accepted[++count] = i
+      originX = minOf(originX, p.x(i))
+      originY = minOf(originY, p.y(i))
+    }
+    stats?.let { it.inputSegments += count }
+    val mode = sweep(p, count, r)
+    if (mode != Sweep.ORIGINAL) {
+      val success = if (mode == Sweep.STRAIGHT) {
+        segment(p, r, 0, 1)
+        segment(p, r, 1, count - 1)
+        segment(p, r, count - 1, count)
+        union(simple, body, empty, stats)
+      } else {
         var levels = 0
-        while ((MAX_LEAF shl levels) < count) levels += 2
-        if (combine(p, r, 0, count, levels, simple, stats)) {
-          stats?.let {
-            it.inputSegments += count
-            it.emittedSegments += count
-          }
-          return simple
-        }
-        // Un'operazione intermedia rifiutata da Skia non deve perdere una parte del nastro.
-        body.rewind()
+        while ((MAX_LEAF shl levels) < count) levels++
+        combine(p, r, 0, count, levels, simple, stats)
       }
+      if (success) {
+        stats?.let { it.emittedSegments += if (mode == Sweep.STRAIGHT) 3 else count }
+        return finishUnion()
+      }
+      // Nessun frammento parziale nel ripiego, nemmeno se fallisce l'unione dei tre rettangoli.
+      body.rewind()
     }
-    val emitted = if (mode == Sweep.STRAIGHT) {
-      // Un solo rettangolo cambia l'inizio del contorno e dunque la fase di roughen.
-      addSquareSegment(p.x(0), p.y(0), p.x(1), p.y(1), r, body)
-      addSquareSegment(p.x(1), p.y(1), p.x(last - 1), p.y(last - 1), r, body)
-      addSquareSegment(p.x(last - 1), p.y(last - 1), p.x(last), p.y(last), r, body)
-      3
-    } else addSquareSweep(p, listOf(0..last), r, body, minStep = MIN_MOVE)
-    stats?.let {
-      it.inputSegments += if (mode == Sweep.STRAIGHT) last else emitted
-      it.emittedSegments += emitted
+    val emitted = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = MIN_MOVE)
+    stats?.let { it.emittedSegments += emitted }
+    if (emitted <= 1) return TapeContours.canonical(body, canonical)
+    // Se anche Skia rifiuta l'unione completa resta lo sweep WINDING: EVEN_ODD aprirebbe buchi.
+    if (!union(simple, body, empty, stats)) {
+      body.offset(originX, originY)
+      return body
     }
-    return if (emitted > 1 && union(simple, body, empty, stats)) simple else body
+    return finishUnion()
+  }
+
+  private fun finishUnion(): Path {
+    simple.offset(originX, originY)
+    return TapeContours.canonical(simple, canonical)
+  }
+
+  private fun segment(p: InkPoints, r: Float, first: Int, last: Int) {
+    val a = accepted[first]
+    val b = accepted[last]
+    addSquareSegment(p.x(a), p.y(a), p.x(b), p.y(b), r, body)
   }
 
   /** Un Path di lavoro per livello, riusato nel ramo successivo e fra nastri. */
@@ -164,11 +181,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
   ): Boolean {
     if (levels == 0) {
       body.rewind()
-      for (j in first until last) {
-        val a = accepted[j]
-        val b = accepted[j + 1]
-        addSquareSegment(p.x(a), p.y(a), p.x(b), p.y(b), r, body)
-      }
+      for (j in first until last) segment(p, r, j, j + 1)
       return union(out, body, empty, stats)
     }
     val mid = (first + last) ushr 1
@@ -180,8 +193,12 @@ internal class TapeShape(private val optimize: Boolean = true) {
 
   private fun union(out: Path, a: Path, b: Path, stats: ColdDrawStats?): Boolean {
     if (out !== a) out.rewind()
-    val start = stats.startNs()
-    val ok = out.op(a, b, Path.Op.UNION) && !out.isEmpty
+    // Stessa origine per tutte le foglie e per lo sweep completo. Lontano dallo zero Skia
+    // può rifiutare l'unione di lati quasi paralleli anche se i vertici sono distinguibili.
+    if (a === body) a.offset(-originX, -originY)
+    val start = stats.startNs
+    val failed = failUnionAt > 0 && ++unionAttempt == failUnionAt
+    val ok = !failed && out.op(a, b, Path.Op.UNION) && !out.isEmpty
     stats?.let {
       it.unionNs += System.nanoTime() - start
       it.unions++
@@ -190,10 +207,12 @@ internal class TapeShape(private val optimize: Boolean = true) {
   }
 
   /**
-   * Resample every contour and push it gently outwards, never inwards: first the samples and the
-   * orientation of each contour, then the push away from the fill, so holes widen as well.
+   * Lo sweep continuo di quadrati forma una sola regione connessa. Dopo la normalizzazione
+   * il primo anello è il bordo esterno, gli altri sono fori. Prima il verso arbitrario di Skia
+   * poteva allargarli o restringerli di mezza ampiezza in media. Centriamo l'onda sui fori per
+   * evitare uno scarto di un'ampiezza intera. Il bordo esterno si spinge sempre verso l'esterno.
    */
-  private fun roughen(source: Path, out: Path, w: Float, seed: Int) {
+  private fun roughen(source: Path, out: Path, w: Float, seed: Int, normalized: Boolean) {
     val amplitude = (w * ROUGHNESS).coerceIn(MIN_ROUGHNESS, MAX_ROUGHNESS)
     val step = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
     measure.setPath(source, true)
@@ -211,6 +230,14 @@ internal class TapeShape(private val optimize: Boolean = true) {
       // Whole periods around each contour, so the edge closes without a step.
       val cycles = IntArray(WAVES.size) { maxOf(1, (length * WAVES[it] / w).roundToInt()) }
       val phases = FloatArray(WAVES.size) { (((seed ushr (it * 9)) and 0x1ff) / 512f + contour * .37f) * TWO_PI }
+      // Nei nastri quasi quadrati la rimozione di un vertice vicino all'angolo fa perdere
+      // fino all'1,5% di area. Compensiamo solo nell'onda, senza superare l'ampiezza prevista.
+      val bias = when {
+        !normalized -> .5f
+        contour > 0 -> 0f
+        length < 6f * w -> .5f + minOf(1f / 16f, w * ROUGHNESS / (16f * amplitude))
+        else -> .5f
+      }
       var area = 0.0
       for (k in 0 until n) {
         val t = k.toFloat() / n
@@ -222,7 +249,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
         ny[i] = tan[0]
         var wave = 0f
         for (j in WAVES.indices) wave += WEIGHTS[j] * sin(TWO_PI * cycles[j] * t + phases[j])
-        waves[i] = (wave + 1f) / 2f
+        waves[i] = minOf(1f, wave / 2f + bias)
         if (k > 0) area += xs[i - 1].toDouble() * ys[i] - xs[i].toDouble() * ys[i - 1]
       }
       area += xs[total + n - 1].toDouble() * ys[total] - xs[total].toDouble() * ys[total + n - 1]
@@ -234,7 +261,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
       total += n
       contour++
     } while (measure.nextContour())
-    // With a positive outer area the left normal (-ty, tx) points into the fill, for holes too.
+    // Positive area means the normal (-ty, tx) points into the polygon, including a hole.
     val away = if (outerSign > 0) -1f else 1f
     starts.add(total)
     for (c in 0 until starts.size - 1) {

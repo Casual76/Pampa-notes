@@ -6,7 +6,9 @@ import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 /**
  * Lotto H · Un intervallo del banco, confinato al thread che disegna. Nessun identificativo,
  * riferimento ai tratti o callback. Nel foglio normale il riferimento è null, anche gli orologi
- * sono spenti. I tempi delle fasi sono inclusivi (es. l'unione è parte della geometria TAPE).
+ * sono spenti. Nei cicli resta solo il controllo locale di null per ciascun punto di misura.
+ * Il riferimento si legge una volta all'ingresso del disegno e si passa anche all'indice.
+ * I tempi delle fasi sono inclusivi (es. l'unione è parte della geometria TAPE).
  */
 internal class ColdDrawStats {
   var indexNs = 0L
@@ -49,4 +51,5 @@ internal class ColdDrawStats {
   }
 }
 
-internal fun ColdDrawStats?.startNs(): Long = if (this == null) 0L else System.nanoTime()
+internal inline val ColdDrawStats?.startNs: Long
+  get() = if (this == null) 0L else System.nanoTime()

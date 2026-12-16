@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Matrix
 import android.graphics.Rect
 import dev.pampa.pampanotes.core.quaderno.S07
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
 import org.junit.Assert.*
@@ -120,8 +121,9 @@ class ColdDrawStatsTest {
     assertEquals(count * 2, stats.candidates)
     assertEquals(count * 2, stats.visible)
     assertEquals(count * 18L, stats.points)
-    assertEquals(count, stats.hits)
-    assertEquals(count, stats.misses)
+    // Al primo passaggio il rinvio cerca senza inserire, il primo piano ammette il nastro.
+    assertEquals(count + 1, stats.hits)
+    assertEquals(count + 1, stats.misses)
     assertEquals(0, stats.evictions)
     assertEquals(count - 1, stats.ordinaryBuilds)
     assertEquals(0, stats.longBuilds)
@@ -134,6 +136,53 @@ class ColdDrawStatsTest {
     assertTrue(stats.geometryNs[Brush.TAPE.ordinal] >= stats.unionNs + stats.roughenNs)
     assertTrue(listOf(stats.indexNs, stats.queryNs, stats.cacheNs, stats.tapeRasterNs, stats.paperNs, stats.photoNs)
       .all { it >= 0L })
+  }
+
+  @Test fun longTapesShareOneFullShapeAcrossClipsWashAndDeferredForeground() {
+    val stats = ColdDrawStats()
+    val index = InkIndex().also { it.stats = stats }
+    val renderer = NotebookInkRenderer(index, cachePaths = true)
+    val tape = crossing().copy(brush = Brush.TAPE, width = 16f)
+    val strokes = listOf(tape)
+    ColdTapeCases.pixels(80, 80) { canvas ->
+      for (y in listOf(0f, 800f, 480f, 0f)) {
+        val matrix = Matrix().apply { setTranslate(0f, -y) }
+        renderer.drawSnapshot(canvas, strokes, matrix, false, deferTape = true, uncovered = { .5f })
+        renderer.foreground(canvas, matrix, false, uncovered = { .5f })
+        index.visitTapeShapes { _, key -> assertSame(index.fullWindow(tape), key) }
+        assertEquals(tape.id, index.tapeAt(SheetPoint(10.0, y + 20.0), 0.0, emptySet()))
+        if (y == 0f) assertNull(index.tapeAt(SheetPoint(10.0, 900.0), 0.0, emptySet()))
+      }
+    }
+    assertEquals(1, renderer.tapeBuilds)
+    assertEquals(1, stats.builds[Brush.TAPE.ordinal])
+    assertEquals(1, stats.misses)
+    assertEquals(11, stats.hits)
+    assertEquals(3L * 513 + 1025, stats.points)
+    assertEquals(1024L, stats.inputSegments)
+  }
+
+  @Test fun observerIsCapturedBeforeVisitingStrokesAndPhotos() {
+    val first = ColdDrawStats()
+    val next = ColdDrawStats()
+    val index = InkIndex().apply { stats = first }
+    val renderer = NotebookInkRenderer(index, cachePaths = true)
+    val strokes = listOf(crossing(), ColdTapeCases.elbow())
+    val paper = PaperRenderer().apply { stats = first }
+    val image = PageImage(id = "photo", asset = Asset("a".repeat(64), 100L, "image/png"),
+      left = 5f, top = 5f, width = 20f, height = 30f)
+    ColdTapeCases.pixels(120, 120) { canvas ->
+      renderer.drawSnapshot(canvas, strokes, Matrix(), false, uncovered = { index.stats = next; 0f })
+      paper.draw(canvas, NotePage(images = listOf(image, image.copy(id = "second"))), Matrix(), false) { _, _ ->
+        paper.stats = next
+        null
+      }
+    }
+    assertEquals(2, first.misses)
+    assertEquals(2, first.builds.sum())
+    assertEquals(2, first.photosExamined)
+    assertEquals(2, first.photosVisible)
+    assertEquals(0, next.misses + next.hits + next.builds.sum() + next.photosExamined + next.photosVisible)
   }
 
   @Test fun movingPastTheShapeBudgetCountsAnEviction() {

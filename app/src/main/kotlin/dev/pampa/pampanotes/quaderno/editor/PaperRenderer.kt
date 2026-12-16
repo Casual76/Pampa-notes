@@ -60,7 +60,7 @@ internal class PaperRenderer {
       canvas.concat(matrix)
       if (!canvas.clipRect(0f, 0f, page.width, page.height) || !canvas.getClipBounds(clip)) return
       val observer = stats
-      val start = observer.startNs()
+      val start = observer.startNs
       val follows = page.paperFollowsTheme
       val themed = dark && follows
       canvas.drawColor(if (follows) page.paperTint.backgroundArgb(themed) else Color.WHITE)
@@ -76,9 +76,9 @@ internal class PaperRenderer {
           else missing(canvas, dark = false)
         }
       }
-      val photos = observer.startNs()
+      val photos = observer.startNs
       observer?.let { it.paperNs += photos - start }
-      for (image in page.images) if (image.id !in hidden) place(canvas, image, page.width, themed, bitmap, missingMedia)
+      for (image in page.images) if (image.id !in hidden) place(canvas, image, page.width, themed, bitmap, missingMedia, observer)
       observer?.let { it.photoNs += System.nanoTime() - photos }
     } finally {
       canvas.restoreToCount(saved)
@@ -98,7 +98,8 @@ internal class PaperRenderer {
       if (extra != null) canvas.concat(extra)
       if (!canvas.getClipBounds(clip)) return
       val themed = dark && page.paperFollowsTheme
-      for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia)
+      val observer = stats
+      for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia, observer)
     } finally {
       canvas.restoreToCount(saved)
     }
@@ -106,8 +107,9 @@ internal class PaperRenderer {
 
   private fun place(
     canvas: Canvas, image: PageImage, pageWidth: Float, themed: Boolean, bitmap: AssetBitmap, missingMedia: Set<String>,
+    observer: ColdDrawStats?,
   ) {
-    stats?.let { it.photosExamined++ }
+    observer?.let { it.photosExamined++ }
     val centerX = image.left + image.width / 2f
     val centerY = image.top + image.height / 2f
     val radius = hypot(image.width, image.height) / 2f
@@ -116,7 +118,7 @@ internal class PaperRenderer {
     canvas.withRotation(image.rotation, centerX, centerY) {
       area.set(image.left, image.top, image.left + image.width, image.top + image.height)
       if (!canvas.quickRejectCompat(area)) {
-        stats?.let { it.photosVisible++ }
+        observer?.let { it.photosVisible++ }
         if (image.asset.sha256 in missingMedia) waiting(canvas, pageWidth, themed)
         else {
           val original = bitmap(image.asset, null)
