@@ -154,6 +154,8 @@ Il rettangolo ripete il contorno antiorario osservato nelle unioni pulite di G s
 
 Su Android 8 (emulatore, `5df44e0`) il primo giro di H01 si è fermato su `S07Erased` all’800%. I comandi sono identici a G e l’area è la stessa, ma due pixel dello sweep restano scoperti sia in G sia in H. Non è un peggioramento del Lotto H, era il criterio a chiedere più del disegno attuale. Ora H01 pretende zero pixel scoperti rispetto a G (`uncovered`) in ogni caso e lo sweep intero (`missedSweep = 0`) quando il contorno cambia. `missedAlpha` è l’alpha massimo dello sweep fra i pixel scoperti. In JVM lo sweep intero resta richiesto sempre.
 
+Con il criterio nuovo H01 passa su Android 8 (`048e1af` e `165df23`, 24 casi e 96 confronti). Tutti i casi hanno gli stessi comandi di G e la stessa area. All’800% i pixel scoperti, gli stessi di G, sono 2 in `S07Erased`, 7 in `nearMinimum`, 1 e 2 nei due nastri di `startSensitive`. Nei nastri a mano libera `s07-388` e `s07-485` manca parte dell’interno a tutti gli zoom, anche qui come in G.
+
 Se l’unione di G perde lo sweep (`missedLegacy > 0`) la copertura prevale. Area e `far` contro un riferimento già rotto si stampano e non si valutano. La deroga vale solo in `ColdTapeTest`. H01 applica sempre i tre criteri.
 
 Di serie si provano primo e ultimo S07 nei due versi e su entrambi gli assi, i due tagli della gomma, i passi estremi appena sopra 0,001 e i due limiti di estensione. Il verticale `almost` largo 16 resta su G sia con i cinque punti originali sia con 32 segmenti. Fuori dal ramo si confrontano comandi e riempimento al bit, anche per la sinusoide di ampiezza 0,001, le quattro densità a mano libera e le estensioni oltre il budget. Per il live si confrontano il riempimento e i valori di `Path.approximate(0.01f)` con tolleranza zero.
@@ -178,8 +180,10 @@ Al 75% `test-13` (33 punti, `w = 11`, `L = 46`) con il rettangolo di `48157d3` s
 
 | Fuzz | Rettangoli | Di cui identici a G | Ripieghi | Scarto massimo di area |
 | --- | ---: | ---: | ---: | ---: |
-| 200 di serie | 161 | 141 | 39 | 0,559% |
-| 2.400 in stress | 2.067 | 1.835 | 333 | 0,829% |
+| 200 di serie | 160 | 140 | 40 | 0,479% |
+| 2.400 in stress | 2.041 | 1.809 | 359 | 0,819% |
+
+Misure su `165df23`. Il termine `4 × ulp(|f| + r)` può solo togliere rettangoli: prima erano 161 e 2.067. Da ogni nastro tolto slitta la rotazione delle nove partenze, quindi gli scarti massimi non si confrontano direttamente con quelli di prima (0,559% e 0,829%). In stress passano tutte le 33 prove di `ColdTapeTest`, in circa 14 minuti.
 
 **`PAMPA_QUADERNO_STRESS=1`** abilita anche le nove partenze sul campione storico `wide` e alle larghezze da 128 a 1024 vicino alla soglia. Estende la prova S07 a tutti i 57 nastri su entrambi gli assi e nei due versi e quella a mano libera a tutte le 57 varianti.
 
@@ -203,6 +207,8 @@ Il problema è stato osservato anche nell’unione completa di G su `s07-388` e 
 
 [TapePlacer.place](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/TapePlacer.kt) salva i nastri raddrizzati con due punti. A mano libera applica [TapePlacement.smooth](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/ink/TapePlacement.kt), che sui campioni sintetici riduce 120–540 punti a circa sette. I nastri importati da Samsung e i pezzi rimasti dopo la gomma possono invece conservare molti punti.
 
+**Succede anche sui dispositivi.** H01 trova la stessa perdita in G e in H su Android 17 (Galaxy Tab S9) e su Android 8. Sul tablet, a tutti gli zoom, resta scoperto circa il 34% dello sweep di `s07-388` e il 63% di `s07-485`. I due campioni sono sintetici e saltano `smooth`. Quanto capiti sui nastri veri importati da Samsung è ancora da misurare.
+
 La velocizzazione dei nastri a mano libera è rinviata. Un lotto futuro potrà calcolare direttamente il contorno senza `Path.op`, oppure mostrare una copertura provvisoria e calcolare il bordo in background.
 
 #### Come leggere i risultati sul dispositivo
@@ -219,5 +225,7 @@ Sul solo hardware e sulla **S07 originale** valgono p95 ≤ 2.000 ms per la prim
 Le varianti `hand` e `handFull` di H02 e H04 saltano `smooth` e sovrastimano quindi il costo dei nastri creati nell’app. Per misurare il primo disegno dopo la posa, H02 include `handPlaced`, che applica `smooth` a ciascun nastro di `hand` prima del disegno. Nella prima fascia i quattro nastri passano da 1.256 a 24 segmenti complessivi, con quattro unioni. Questa misura resta separata dalle tre coppie usate per il rapporto dei tempi.
 
 Le righe `phase=gain variant=hand baseline=handFull` di H02 e H04 confrontano pagine con le stesse posizioni e larghezze dei 57 nastri S07, tremolio deterministico e 120, 240, 360 o 540 punti. `handFull` forza G, `hand` esegue il codice attuale. Entrambe eseguono l’unione completa, quindi il guadagno atteso è circa zero. Leggere i tempi effettivi e il rapporto `speedup = fullMs / optimizedMs` (atteso vicino a 1) per la mediana del primo disegno in H02 e i p95 `cold` e `newTapes` in H04.
+
+**Esito sul Galaxy Tab S9 (`165df23`, 16/12).** Quattro prove su quattro passate. H03: prima zona utilizzabile p50 708 ms, p95 **809 ms**, massimo 1.115 ms alla prima apertura (nel Lotto G p95 12,8 s). H04 su S07 originale: disegno a freddo p50 91 ms, p95 **114 ms**, massimo 396 ms (nel Lotto G p95 12,2 s), a caldo p50 66 ms. H01: 24 casi identici a G, 96 confronti con area uguale e nessun pixel scoperto in più; la sagoma di un nastro S07 passa da circa 2,9 s a 0,6 ms al massimo. H02: primo disegno della pagina completa 372 ms. A mano libera il tempo non cambia, come atteso: a freddo p95 364 ms in `hand` e 359 ms in `handFull`. Durante la corsa era acceso lo streaming dello schermo (`scrcpy`), che può solo aver allungato i tempi.
 
 Nell’output di `am instrument -w` cercare righe come `QUADERNO_H test=H03 run=1 phase=tape builds=4 inputSegments=484 emittedSegments=4 unions=0 …`. Anche G01 e G03 usano `QUADERNO_H`. H02 e H03 aggregano i due disegni per apertura, H04 distingue ogni passaggio (`variant`, `step`, `pass`, `kind`). `index` conta anche il campione comune a due blocchi. `query` conta finestre parziali nuove e punti visibili. `cache` include le letture della LRU durante il rinvio dei nastri. `geometry` comprende eventuale unione e onde. `tape.rasterMs` include la velatura `drawUnder`. `paper` esclude le foto, `photos` include quelle selezionate e separa l’attesa dei caricamenti da `total.drawMs`. Le fasi si sovrappongono e non vanno sommate.
