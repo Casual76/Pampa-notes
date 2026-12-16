@@ -202,12 +202,16 @@ internal object ColdTapeCases {
   data class Coverage(
     val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
     val missedLegacy: Int, val missedSweep: Int, val lostOpaque: Int,
+    /** Pixel dello sweep che G copre e H no, e alpha massimo dello sweep fra quelli scoperti in H. */
+    val uncovered: Int, val missedAlpha: Int,
   ) {
     /** [areaLimit] è falso solo contro una partenza ipotetica di G da cui si discosta già G stesso. */
     fun assertRectangle(label: String, identicalToLegacy: Boolean, areaLimit: Boolean = true) {
       assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
       assertEquals("$label diversi lontano dal bordo", 0, far)
-      assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
+      assertEquals("$label scoperti rispetto a G", 0, uncovered)
+      // Su Android 8 G stesso lascia scoperti due pixel all'800%. Si accettano solo a parità di comandi.
+      if (!identicalToLegacy) assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
       // L'opacità esatta verifica l'identità di rendering solo a parità di comandi.
       if (identicalToLegacy) assertEquals("$label pixel opachi persi nello sweep", 0, lostOpaque)
       if (areaLimit) assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
@@ -240,6 +244,8 @@ internal object ColdTapeCases {
     var missedLegacy = 0
     var missedSweep = 0
     var lostOpaque = 0
+    var uncovered = 0
+    var missedAlpha = 0
     // A w=1024 e zoom 8 una singola maschera ARGB supera il GiB. Su ogni tassello
     // disegniamo anche il contorno circostante di G ma contiamo solo il centro, una volta.
     val tile = 3072
@@ -285,12 +291,16 @@ internal object ColdTapeCases {
         if (hit[i] ushr 24 != 0) {
           sweepPixels++
           if (old == 0) missedLegacy++
-          if (new == 0) missedSweep++
+          if (new == 0) {
+            missedSweep++
+            missedAlpha = maxOf(missedAlpha, hit[i] ushr 24)
+            if (old != 0) uncovered++
+          }
           if (old == 255 && new != 255) lostOpaque++
         }
         if (old != new && !border(i, old, x0 + x + .5f, y0 + y + .5f)) far++
       }
     }
-    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, lostOpaque)
+    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, lostOpaque, uncovered, missedAlpha)
   }
 }

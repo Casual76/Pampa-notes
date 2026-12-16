@@ -144,11 +144,13 @@ Il rettangolo ripete il contorno antiorario osservato nelle unioni pulite di G s
 
 [ColdTapeTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/ink/ColdTapeTest.kt) e H01 usano [LegacyTapeShape](../../app/src/sharedTest/kotlin/dev/pampa/pampanotes/quaderno/ink/LegacyTapeShape.kt) come riferimento di G, inclusa la copia privata di `addSquareSegment` da `56a535d`. Ai quattro zoom (75%, 100%, 300% e 800%) si disegnano separatamente su trasparenza il solo riempimento di G, quello attuale e lo sweep quadrato di raggio `w/2`. Per il rettangolo diretto contano tre proprietà. **L’identità dei comandi e del riempimento con G è un risultato osservato, non un requisito.**
 
-- Ogni pixel dello sweep di tocco e gomma ha alpha positivo nella sagoma attuale.
+- Ogni pixel dello sweep di tocco e gomma ha alpha positivo nella sagoma attuale. Se i comandi sono quelli di G si accettano solo i pixel che anche G lascia scoperti (`uncovered = 0`).
 - La somma degli alpha differisce al massimo dell’1% da G.
 - Ogni differenza cade nella fascia del bordo di G, misurata dai pixel semitrasparenti e dalle transizioni di alpha. Sui lati il raggio è `ampiezza × zoom + 1 px`, con ampiezza `0,022 × w` limitata fra 0,2 e 2,4. Si aggiunge `0,22 × w × zoom` solo se il centro del pixel dista al massimo altrettanto da un angolo del rettangolo prima dell’arrotondamento.
 
 `lostOpaque` conta i pixel dello sweep opachi in G che in H hanno alpha inferiore a 255. È una guardia d’identità. Solo a parità di comandi e riempimento si richiede zero. Quando il contorno cambia si registra il numero e si controlla comunque la copertura con `missedSweep`.
+
+Su Android 8 (emulatore, `5df44e0`) il primo giro di H01 si è fermato su `S07Erased` all’800%. I comandi sono identici a G e l’area è la stessa, ma due pixel dello sweep restano scoperti sia in G sia in H. Non è un peggioramento del Lotto H, era il criterio a chiedere più del disegno attuale. Ora H01 pretende zero pixel scoperti rispetto a G (`uncovered`) in ogni caso e lo sweep intero (`missedSweep = 0`) quando il contorno cambia. `missedAlpha` è l’alpha massimo dello sweep fra i pixel scoperti. In JVM lo sweep intero resta richiesto sempre.
 
 Se l’unione di G perde lo sweep (`missedLegacy > 0`) la copertura prevale. Area e `far` contro un riferimento già rotto si stampano e non si valutano. La deroga vale solo in `ColdTapeTest`. H01 applica sempre i tre criteri.
 

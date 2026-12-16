@@ -96,6 +96,8 @@ class ColdTapeTest {
         println("QUADERNO_H $name missedLegacy=${result.missedLegacy} missedSweep=${result.missedSweep} " +
           "legacyAlpha=${result.oldArea} currentAlpha=${result.newArea} far=${result.far}")
       } else {
+        // Su questo banco lo sweep è coperto per intero anche a parità di comandi.
+        assertEquals(name, 0, result.missedSweep)
         result.assertRectangle(name, identicalToLegacy = identical, areaLimit = areaLimit)
         maxDelta = maxOf(maxDelta, 100.0 * abs(result.newArea - result.oldArea) / result.oldArea)
       }
@@ -144,6 +146,23 @@ class ColdTapeTest {
     assertEquals(4000L * 29 * 255, result.oldArea)
     assertEquals(result.oldArea, result.newArea)
     result.assertRectangle(stroke.id, identicalToLegacy = true)
+  }
+
+  @Test fun rectangleMayOnlyMissWhatLottoGAlreadyMissesWithTheSameCommands() {
+    val stroke = ColdTapeCases.tape("corner", 33) { 24.5f + 100f * it / 32 to 54.5f }.copy(width = 25f)
+    // Lo sweep comincia a (12, 42). Al riferimento manca già il pixel d'angolo.
+    fun path(corner: Float) = Path().apply {
+      fillType = Path.FillType.EVEN_ODD
+      addRect(10f, 40f, 139f, 69f, Path.Direction.CW)
+      addRect(12f, 42f, 12f + corner, 43f, Path.Direction.CW)
+    }
+    val same = ColdTapeCases.coverage(stroke, path(1f), path(1f), 1f)
+    assertEquals(listOf(1, 1, 0, 255), listOf(same.missedLegacy, same.missedSweep, same.uncovered, same.missedAlpha))
+    same.assertRectangle("same", identicalToLegacy = true)
+    assertThrows(AssertionError::class.java) { same.assertRectangle("same", identicalToLegacy = false) }
+    val worse = ColdTapeCases.coverage(stroke, path(1f), path(2f), 1f)
+    assertEquals(1, worse.uncovered)
+    assertThrows(AssertionError::class.java) { worse.assertRectangle("worse", identicalToLegacy = true) }
   }
 
   private fun test13() = ColdTapeCases.tape("test-13", 33) { i -> 50.5f + 46f * i / 32 to 50.375f }.copy(width = 11f)

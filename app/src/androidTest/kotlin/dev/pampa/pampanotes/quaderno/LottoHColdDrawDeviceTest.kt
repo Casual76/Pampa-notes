@@ -71,7 +71,8 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
         val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)
         with(coverage) {
           report("$label phase=pixels zoom=$zoom legacyAlpha=$oldArea currentAlpha=$newArea " +
-            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep far=$far lostOpaque=$lostOpaque")
+            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep " +
+            "uncovered=$uncovered missedAlpha=$missedAlpha far=$far lostOpaque=$lostOpaque")
           if (rectangle) assertRectangle("$label zoom=$zoom", identicalToLegacy = identical)
         }
       }
