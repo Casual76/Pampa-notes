@@ -147,6 +147,23 @@ class ColdTapeTest {
     assertEquals(result.oldArea, result.newArea)
     assertEquals(0, result.missedSweep)
     result.assertRectangle(stroke.id, identicalToLegacy = true)
+    val vertical = ColdTapeCases.tape("tiles-vertical", 33) { 54.5f to 24.5f + 3971f * it / 32 }.copy(width = 25f)
+    val tall = Path().apply { addRect(40f, 10f, 69f, 4010f, Path.Direction.CW) }
+    val down = ColdTapeCases.coverage(vertical, tall, tall, 1f)
+    assertEquals(result, down)
+    // Un foro 4 × 4 all'incrocio dei quattro tasselli da 3072 px, che partono da (8, 8).
+    val corner = 3080f
+    val square = ColdTapeCases.tape("tiles-cross", 33) { 24.5f + 3971f * it / 32 to 24.5f + 3971f * it / 32 }
+      .copy(width = 25f)
+    fun block(hole: Boolean) = Path().apply {
+      fillType = Path.FillType.EVEN_ODD
+      addRect(10f, 10f, 4010f, 4010f, Path.Direction.CW)
+      if (hole) addRect(corner - 2f, corner - 2f, corner + 2f, corner + 2f, Path.Direction.CW)
+    }
+    val cross = ColdTapeCases.coverage(square, block(hole = false), block(hole = true), 1f)
+    assertEquals(4000L * 4000 * 255, cross.oldArea)
+    assertEquals(cross.oldArea - 16 * 255, cross.newArea)
+    assertEquals(listOf(0, 16, 16), listOf(cross.missedLegacy, cross.missedSweep, cross.uncovered))
   }
 
   @Test fun rectangleMayOnlyMissWhatLottoGAlreadyMissesWithTheSameCommands() {
@@ -217,6 +234,27 @@ class ColdTapeTest {
         if (step == 16 && ulps < 18) historical(sample, accepted = 32)
         else assertLegacyCoverage(sample, rectangle(sample, accepted = 32), label)
       }
+    }
+  }
+
+  @Test fun interiorStepsTooFineForTheFixedAxisKeepLottoGCommands() {
+    // In fondo a una nota lunga la UNION di G fallisce sui passi fitti rispetto alla ulp dell'asse fisso.
+    fun tape(fixed: Float, step: Float, vertical: Boolean): PenStroke {
+      var position = 50f
+      return ColdTapeCases.tape("fixed-$fixed-$step-$vertical", 71) { i ->
+        if (i > 0) position += if (i in 26..55) step else 3f
+        if (vertical) fixed to position else position to fixed
+      }.copy(width = 16f)
+    }
+    for (vertical in listOf(false, true)) {
+      for (step in listOf(.0011f, .0155f)) {
+        val fine = tape(37_500f, step, vertical)
+        historical(fine)
+        historical(ColdTapeCases.reversed(fine))
+      }
+      // Vicino all'origine gli stessi passi non danno problemi, e a 37.500 restano i passi Samsung da 1/32.
+      bothDirections(tape(50f, .0011f, vertical))
+      bothDirections(tape(37_500f, 1f / 32, vertical))
     }
   }
 

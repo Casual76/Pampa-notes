@@ -128,11 +128,13 @@ internal class TapeShape(private val optimize: Boolean = true) {
     var previousTooClose = false
     var horizontal = false
     var forward = false
+    var acrossMargin = 0f
     val count = squareSteps(p, 0 until p.size, MIN_MOVE) { a, b ->
       if (a == 0) {
         second = b
         horizontal = p.y(b) == p.y(0)
         forward = if (horizontal) p.x(b) > p.x(0) else p.y(b) > p.y(0)
+        acrossMargin = 4f * Math.ulp(abs(if (horizontal) p.y(0) else p.x(0)) + r)
       }
       // Uguaglianza esatta in coordinate del foglio, anche per scarti inferiori a MIN_MOVE.
       val aligned = if (horizontal) p.y(b) == p.y(0) else p.x(b) == p.x(0)
@@ -145,7 +147,9 @@ internal class TapeShape(private val optimize: Boolean = true) {
       if (previousTooClose) return 0
       // Con passi interni sotto 16 ulp locali G può ripiegare su WINDING.
       // Lasciamo una ulp per estremo per le traslazioni di ±r nello sweep.
-      previousTooClose = a != 0 && abs(to - from) < 18f * Math.ulp(maxOf(abs(from), abs(to)) + r)
+      // Lontano sull'asse fisso G ripiega anche con passi fitti rispetto alla sua ulp.
+      previousTooClose = a != 0 && abs(to - from) <
+        maxOf(18f * Math.ulp(maxOf(abs(from), abs(to)) + r), acrossMargin)
       penultimate = a
       last = b
     }
