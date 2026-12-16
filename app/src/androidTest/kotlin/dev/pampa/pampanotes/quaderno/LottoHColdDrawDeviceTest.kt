@@ -56,6 +56,11 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       ColdTapeCases.assertSamePath(label, legacy, baseline)
       val commands = ColdTapeCases.Outline().also { current.build(stroke, it) }
       if (!rectangle) ColdTapeCases.assertSamePath(label, legacy, commands)
+      // La partenza del contorno imita la UNION di Skia misurata su Robolectric (SDK 34):
+      // sul dispositivo si registra se coincide anche qui, i criteri sotto restano quelli che contano.
+      val identical = legacy.fillType == commands.fillType &&
+        legacy.bytes.toByteArray().contentEquals(commands.bytes.toByteArray())
+      report("$label phase=commands identicalToLegacy=$identical")
       for (zoom in ColdTapeCases.zooms) {
         val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)
         with(coverage) {
