@@ -4,6 +4,7 @@ import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.RectF
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.PI
@@ -22,11 +23,13 @@ import kotlin.math.sin
  */
 internal class TapeShape(
   private val optimize: Boolean = true,
-  /** Solo per le prove, da uno e per singola costruzione. Zero disattiva il guasto. */
+  /** Solo per le prove, da uno e per singola costruzione. Zero disattiva il guasto, -1 rifiuta ogni unione. */
   private val failUnionAt: Int = 0,
 ) {
   private var unionAttempt = 0
   private val canonical = Path()
+  private val bounds = RectF()
+  private val local = TapeContours.Sweep()
   private var originX = 0f
   private var originY = 0f
   private val branches = ArrayList<Path>()
@@ -53,15 +56,23 @@ internal class TapeShape(
   internal var segments = 0
     private set
 
+  internal var contours = 0
+    private set
+  internal var normalized = false
+    private set
+
   fun build(stroke: PenStroke, out: Path, live: Boolean = false, stats: ColdDrawStats? = null) {
     val building = stats.startNs
     builds++
     segments = 0
+    contours = 0
+    normalized = false
     out.rewind()
     val w = stroke.width
     if (!w.isFinite() || w <= 0f) return
     val p = stroke.points
     body.rewind()
+    body.fillType = Path.FillType.WINDING
     // Covered means covered: the base is wide enough that its rounded corners still contain the
     // upright square geometry that hit-testing, the eraser and «Adatta spessore al testo» use.
     val wide = w * (1 + 2 * EXPAND)
@@ -83,121 +94,115 @@ internal class TapeShape(
       return
     }
     unionAttempt = 0
-    val source = outline(p, r, stats)
-    rounder.pathEffect = CornerPathEffect(w * CORNER)
-    rounded.rewind()
-    val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
-    val start = stats.startNs
-    roughen(cornered, out, w, stroke.id.hashCode(), normalized = source === canonical)
-    stats?.let { it.roughenNs += System.nanoTime() - start }
-    if (out.isEmpty) out.set(cornered)
-    out.fillType = source.fillType
+    val eligible = p.size > MIN_SEGMENTS && w >= MIN_WIDTH && prepare(p, w, r)
+    val localPath = if (eligible) outline(r, stats) else null
+    if (localPath != null && finish(stroke, localPath, out, stats, inLocalSpace = true)) {
+      stats?.let {
+        it.inputSegments += local.count
+        it.emittedSegments += if (optimize && local.straight) 1 else local.count
+      }
+    } else {
+      // Lotto G, incluse origine, ordine degli anelli e arrotondamenti Float. Se il controllo
+      // finale del budget ha rifiutato il risultato locale, roughen non ha emesso comandi.
+      body.rewind()
+      val emitted = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = MIN_MOVE)
+      stats?.let {
+        it.inputSegments += emitted
+        it.emittedSegments += emitted
+      }
+      val source = if (emitted > 1 && union(simple, body, empty, stats)) simple else body
+      finish(stroke, source, out, stats, inLocalSpace = false)
+    }
     stats?.geometry(stroke, building)
   }
 
-  private enum class Sweep { ORIGINAL, STRAIGHT, BALANCED }
-
-  private fun sweep(p: InkPoints, count: Int, r: Float): Sweep {
-    if (!optimize || count <= 3) return Sweep.ORIGINAL
-    val other = if (count >= MIN_BALANCED) Sweep.BALANCED else Sweep.ORIGINAL
-    val end = accepted[count]
-    val horizontal = p.y(end) == p.y(0)
-    if (!horizontal && p.x(end) != p.x(0)) return other
-    val fixed = if (horizontal) p.y(0) else p.x(0)
-    val from = if (horizontal) p.x(0) else p.y(0)
-    val to = if (horizontal) p.x(end) else p.y(end)
-    // Dopo l'espansione il passo deve restare distinguibile anche a coordinate grandi.
-    val precision = 64f * Math.ulp(maxOf(abs(from), abs(to), abs(fixed)) + r)
-    if (precision > r) return other
-    val direction = if (to > from) 1f else -1f
-    var previous = from
-    for (j in 1..count) {
-      val i = accepted[j]
-      if ((if (horizontal) p.y(i) else p.x(i)) != fixed) return other
-      val next = if (horizontal) p.x(i) else p.y(i)
-      if ((next - previous) * direction < precision) return other
-      previous = next
-    }
-    return Sweep.STRAIGHT
+  private fun finish(
+    stroke: PenStroke, source: Path, out: Path, stats: ColdDrawStats?, inLocalSpace: Boolean,
+  ): Boolean {
+    normalized = source === canonical
+    rounder.pathEffect = CornerPathEffect(stroke.width * CORNER)
+    rounded.rewind()
+    val cornered = if (rounder.getFillPath(source, rounded) && !rounded.isEmpty) rounded else source
+    val start = stats.startNs
+    val ok = roughen(cornered, out, stroke.width, stroke.id.hashCode(), inLocalSpace)
+    stats?.let { it.roughenNs += System.nanoTime() - start }
+    if (!ok) return false
+    if (out.isEmpty) out.set(cornered)
+    out.fillType = source.fillType
+    if (inLocalSpace) out.offset(originX, originY)
+    return true
   }
 
-  private fun outline(p: InkPoints, r: Float, stats: ColdDrawStats?): Path {
-    if (p.size == 0 || !r.isFinite() || r <= 0f) return body
+  /** Ogni segmento condivide il quadrato iniziale con lo sweep precedente. Il perimetro
+   * cresce al più di due volte la lunghezza, qui maggiorata con la distanza Manhattan.
+   * In roughen ricontrolliamo i singoli anelli, inclusi arrotondamento e minimo di 8. */
+  private fun prepare(p: InkPoints, w: Float, r: Float): Boolean {
     if (accepted.size < p.size) accepted = IntArray(p.size)
     accepted[0] = 0
     originX = p.x(0)
     originY = p.y(0)
+    var perimeter = 8.0 * r
     var count = 0
-    squareSteps(p, 0 until p.size, MIN_MOVE) { _, i ->
+    squareSteps(p, 0 until p.size, MIN_MOVE) { a, i ->
       accepted[++count] = i
       originX = minOf(originX, p.x(i))
       originY = minOf(originY, p.y(i))
+      perimeter += 2.0 * (abs(p.x(i).toDouble() - p.x(a)) + abs(p.y(i).toDouble() - p.y(a)))
     }
-    stats?.let { it.inputSegments += count }
-    val mode = sweep(p, count, r)
-    if (mode != Sweep.ORIGINAL) {
-      val success = if (mode == Sweep.STRAIGHT) {
-        segment(p, r, 0, 1)
-        segment(p, r, 1, count - 1)
-        segment(p, r, count - 1, count)
-        union(simple, body, empty, stats)
-      } else {
-        var levels = 0
-        while ((MAX_LEAF shl levels) < count) levels++
-        combine(p, r, 0, count, levels, simple, stats)
-      }
-      if (success) {
-        stats?.let { it.emittedSegments += if (mode == Sweep.STRAIGHT) 3 else count }
-        return finishUnion()
-      }
-      // Nessun frammento parziale nel ripiego, nemmeno se fallisce l'unione dei tre rettangoli.
-      body.rewind()
-    }
-    val emitted = addSquareSweep(p, listOf(0 until p.size), r, body, minStep = MIN_MOVE)
-    stats?.let { it.emittedSegments += emitted }
-    if (emitted <= 1) return TapeContours.canonical(body, canonical)
-    // Se anche Skia rifiuta l'unione completa resta lo sweep WINDING: EVEN_ODD aprirebbe buchi.
-    if (!union(simple, body, empty, stats)) {
-      body.offset(originX, originY)
-      return body
-    }
-    return finishUnion()
+    if (count < MIN_SEGMENTS || perimeter > SAMPLE_LIMIT * step(w)) return false
+    local.set(p, accepted, count, originX, originY, r)
+    return true
   }
 
-  private fun finishUnion(): Path {
-    simple.offset(originX, originY)
-    return TapeContours.canonical(simple, canonical)
+  private fun outline(r: Float, stats: ColdDrawStats?): Path? {
+    val count = local.count
+    if (optimize && local.straight) {
+      // Un solo rettangolo tra gli estremi. Skia può restituire successo ma perdere
+      // parte del riempimento nell'unione di tre rettangoli quasi coincidenti.
+      local.segment(0, count, body)
+      return TapeContours.canonical(body, canonical)
+    }
+    if (optimize) {
+      var levels = 0
+      while ((MAX_LEAF shl levels) < count) levels++
+      if (combine(0, count, levels, simple, stats) && complete(r)) {
+        return TapeContours.canonical(simple, canonical, local)
+      }
+    }
+    // Stesse coordinate locali anche per l'unione di riferimento e la riprova completa.
+    body.rewind()
+    for (j in 0 until count) local.segment(j, j + 1, body)
+    if (!union(simple, body, empty, stats)) return body // WINDING conserva le sovrapposizioni.
+    if (!complete(r)) return null
+    return TapeContours.canonical(simple, canonical, if (local.straight) null else local)
   }
 
-  private fun segment(p: InkPoints, r: Float, first: Int, last: Int) {
-    val a = accepted[first]
-    val b = accepted[last]
-    addSquareSegment(p.x(a), p.y(a), p.x(b), p.y(b), r, body)
+  private fun complete(r: Float): Boolean {
+    simple.computeBounds(bounds, true)
+    return bounds.left <= -r && bounds.top <= -r &&
+      bounds.right >= local.maxX + r && bounds.bottom >= local.maxY + r
   }
 
   /** Un Path di lavoro per livello, riusato nel ramo successivo e fra nastri. */
   private fun combine(
-    p: InkPoints, r: Float, first: Int, last: Int, levels: Int, out: Path, stats: ColdDrawStats?,
+    first: Int, last: Int, levels: Int, out: Path, stats: ColdDrawStats?,
   ): Boolean {
     if (levels == 0) {
       body.rewind()
-      for (j in first until last) segment(p, r, j, j + 1)
+      for (j in first until last) local.segment(j, j + 1, body)
       return union(out, body, empty, stats)
     }
     val mid = (first + last) ushr 1
-    if (!combine(p, r, first, mid, levels - 1, out, stats)) return false
+    if (!combine(first, mid, levels - 1, out, stats)) return false
     if (branches.size < levels) branches.add(Path())
     val right = branches[levels - 1]
-    return combine(p, r, mid, last, levels - 1, right, stats) && union(out, out, right, stats)
+    return combine(mid, last, levels - 1, right, stats) && union(out, out, right, stats)
   }
 
   private fun union(out: Path, a: Path, b: Path, stats: ColdDrawStats?): Boolean {
     if (out !== a) out.rewind()
-    // Stessa origine per tutte le foglie e per lo sweep completo. Lontano dallo zero Skia
-    // può rifiutare l'unione di lati quasi paralleli anche se i vertici sono distinguibili.
-    if (a === body) a.offset(-originX, -originY)
     val start = stats.startNs
-    val failed = failUnionAt > 0 && ++unionAttempt == failUnionAt
+    val failed = failUnionAt < 0 || (failUnionAt > 0 && ++unionAttempt == failUnionAt)
     val ok = !failed && out.op(a, b, Path.Op.UNION) && !out.isEmpty
     stats?.let {
       it.unionNs += System.nanoTime() - start
@@ -212,9 +217,9 @@ internal class TapeShape(
    * poteva allargarli o restringerli di mezza ampiezza in media. Centriamo l'onda sui fori per
    * evitare uno scarto di un'ampiezza intera. Il bordo esterno si spinge sempre verso l'esterno.
    */
-  private fun roughen(source: Path, out: Path, w: Float, seed: Int, normalized: Boolean) {
+  private fun roughen(source: Path, out: Path, w: Float, seed: Int, inLocalSpace: Boolean): Boolean {
     val amplitude = (w * ROUGHNESS).coerceIn(MIN_ROUGHNESS, MAX_ROUGHNESS)
-    val step = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
+    val step = step(w)
     measure.setPath(source, true)
     val starts = ArrayList<Int>()
     var total = 0
@@ -224,7 +229,9 @@ internal class TapeShape(
     do {
       val length = measure.length
       if (length <= 0f) continue
-      val n = ceil(length / step).toInt().coerceIn(8, MAX_SAMPLES)
+      val needed = maxOf(8, ceil(length / step).toInt())
+      if (inLocalSpace && (needed > SAMPLE_LIMIT || total + needed > TOTAL_LIMIT)) return false
+      val n = minOf(needed, MAX_SAMPLES)
       if (total + n > MAX_TOTAL) break
       grow(total + n)
       // Whole periods around each contour, so the edge closes without a step.
@@ -249,7 +256,7 @@ internal class TapeShape(
         ny[i] = tan[0]
         var wave = 0f
         for (j in WAVES.indices) wave += WEIGHTS[j] * sin(TWO_PI * cycles[j] * t + phases[j])
-        waves[i] = minOf(1f, wave / 2f + bias)
+        waves[i] = if (normalized) minOf(1f, wave / 2f + bias) else (wave + 1f) / 2f
         if (k > 0) area += xs[i - 1].toDouble() * ys[i] - xs[i].toDouble() * ys[i - 1]
       }
       area += xs[total + n - 1].toDouble() * ys[total] - xs[total].toDouble() * ys[total + n - 1]
@@ -263,13 +270,18 @@ internal class TapeShape(
     } while (measure.nextContour())
     // Positive area means the normal (-ty, tx) points into the polygon, including a hole.
     val away = if (outerSign > 0) -1f else 1f
+    // Se G non riusciva a unire lo sweep, arrotondava ogni segmento. Sulle strisce
+    // lunghe senza fori l'onda a piena ampiezza può aggiungere oltre l'1% rispetto
+    // a quel profilo. Riduciamo solo la spinta esterna, sempre non negativa.
+    val pushAmplitude = if (normalized && contour == 1 && !local.straight &&
+      maxOf(local.maxX, local.maxY) >= 2 * w) amplitude * .75f else amplitude
     starts.add(total)
     for (c in 0 until starts.size - 1) {
       val from = starts[c]
       val n = starts[c + 1] - from
       for (k in 0 until n) {
         val i = from + k
-        val push = away * waves[i] * amplitude
+        val push = away * waves[i] * pushAmplitude
         xs[i] += nx[i] * push
         ys[i] += ny[i] * push
       }
@@ -282,8 +294,12 @@ internal class TapeShape(
       }
       out.close()
       segments += n
+      contours++
     }
+    return true
   }
+
+  private fun step(w: Float) = (w * STEP).coerceIn(MIN_STEP, MAX_STEP)
 
   private fun grow(size: Int) {
     if (xs.size >= size) return
@@ -297,7 +313,8 @@ internal class TapeShape(
 
   internal companion object {
     private const val MIN_MOVE = 1e-3f
-    private const val MIN_BALANCED = 32
+    private const val MIN_SEGMENTS = 32
+    internal const val MIN_WIDTH = 10f
     private const val MAX_LEAF = 16
     /** Corner radius of the squared ends, as a fraction of the width. */
     const val CORNER = .22f
@@ -315,6 +332,9 @@ internal class TapeShape(
     private const val MAX_STEP = 10f
     private const val MAX_SAMPLES = 4096
     private const val MAX_TOTAL = 16_384
+    // Lascia libero un ottavo di ciascun budget prima di cambiare l'ordine degli anelli.
+    private const val SAMPLE_LIMIT = MAX_SAMPLES * 7 / 8
+    private const val TOTAL_LIMIT = MAX_TOTAL * 7 / 8
     private const val TWO_PI = (2 * PI).toFloat()
     // Cycles per width of the three ripples, and their weights (they add up to one).
     private val WAVES = floatArrayOf(.35f, .85f, 1.9f)

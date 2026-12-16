@@ -11,6 +11,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sin
@@ -91,6 +92,9 @@ internal object ColdTapeCases {
     }
   }
 
+  fun sameCommands(reference: Outline, current: Outline) =
+    reference.fillType == current.fillType && reference.bytes.toByteArray().contentEquals(current.bytes.toByteArray())
+
   fun assertSamePath(label: String, reference: Outline, current: Outline) {
     assertTrue("$label vuoto", reference.bytes.size() > 0)
     assertEquals(label, reference.fillType, current.fillType)
@@ -110,21 +114,33 @@ internal object ColdTapeCases {
     if (i <= 16) 20f + 4 * i to 50f else 84f to 50f + 4 * (i - 16)
   }
 
-  fun square() = tape("square", 33) { i ->
-    when {
-      i <= 8 -> 56f + i * 20 to 56f
-      i <= 16 -> 216f to 56f + (i - 8) * 20
-      i <= 24 -> 216f - (i - 16) * 20 to 216f
-      else -> 56f to 216f - (i - 24) * 20
+  fun polyline(id: String, nodes: List<Pair<Float, Float>>, steps: Int = 8): PenStroke =
+    tape(id, nodes.lastIndex * steps + 1) { i ->
+      val side = minOf(i / steps, nodes.lastIndex - 1)
+      val t = (i - side * steps).toFloat() / steps
+      val (x, y) = nodes[side]
+      val (u, v) = nodes[side + 1]
+      x + (u - x) * t to y + (v - y) * t
     }
-  }
 
-  fun almostWidth(): PenStroke {
-    val ys = floatArrayOf(50f, 51f, 69.5599f, 70.5599f, 74.5599f)
-    return tape("almost", ys.size) { 50f to ys[it] }
-  }
+  fun square(side: Float = 160f, id: String = "square") = polyline(id, listOf(
+    56f to 56f, 56f + side to 56f, 56f + side to 56f + side, 56f to 56f + side, 56f to 56f,
+  ))
 
-  class Masks(val before: IntArray, val after: IntArray, val width: Int) {
+  fun loop() = polyline("loop", listOf(20f to 40f, 100f to 40f, 100f to 120f, 40f to 120f, 40f to 20f))
+
+  fun eight() = polyline("eight", listOf(40f to 40f, 160f to 160f, 40f to 160f, 160f to 40f, 40f to 40f))
+
+  fun almostWidth(steps: Int = 1) = polyline("almost",
+    listOf(50f, 51f, 60f, 69.5598f, 70.5598f).map { 50f to it }, steps)
+
+  fun sine() = tape("sine", 33) { i -> 20f + 4 * i to (50 + 20 * sin(.36 * i + 4.5)).toFloat() }
+
+  fun bottom() = polyline("bottom", listOf(
+    281f to 38145f, 112f to 38038f, 45f to 38208f, 207f to 38148f, 192f to 38100f,
+  ))
+
+  class Masks(private val before: IntArray, private val after: IntArray) {
     val covered get() = before.count { it ushr 24 != 0 }
     val changed get() = before.indices.count { before[it] != after[it] }
 
@@ -156,6 +172,73 @@ internal object ColdTapeCases {
       canvas.scale(zoom, zoom)
       canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG))
     }
-    return Masks(render(before), render(after), width)
+    return Masks(render(before), render(after))
+  }
+
+  /** Tasselli con alone per leggere l'alpha storico anche oltre la giunzione. Ogni pixel
+   * entra una volta nell'area, calcolata in Long sull'intera sagoma, senza carta né motivi. */
+  fun assertCoverage(stroke: PenStroke, legacy: Path, current: Path, zoom: Float, checkSweep: Boolean = true) {
+    val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
+    val radius = (wave + stroke.width * TapeShape.CORNER) * zoom + 1f
+    val halo = ceil(radius).toInt()
+    val sweep = if (checkSweep) Path().also {
+      addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, it)
+    } else null
+    val area = RectF().also { legacy.computeBounds(it, true) }
+    area.union(RectF().also { current.computeBounds(it, true) })
+    if (sweep != null) area.union(RectF().also { sweep.computeBounds(it, true) })
+    val left = floor(area.left * zoom).toInt() - 3
+    val top = floor(area.top * zoom).toInt() - 3
+    val right = ceil(area.right * zoom).toInt() + 3
+    val bottom = ceil(area.bottom * zoom).toInt() + 3
+    val label = "${stroke.id} w=${stroke.width} zoom=$zoom"
+    var oldArea = 0L
+    var newArea = 0L
+    var far = 0
+    var uncovered = 0
+    var missedSweep = 0
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    for (y in top until bottom step 512) for (x in left until right step 1024) {
+      val width = minOf(1024, right - x) + 2 * halo
+      val height = minOf(512, bottom - y) + 2 * halo
+      fun render(path: Path) = pixels(width, height) { canvas ->
+        canvas.translate((halo - x).toFloat(), (halo - y).toFloat())
+        canvas.scale(zoom, zoom)
+        canvas.drawPath(path, paint)
+      }
+      val before = render(legacy)
+      val after = render(current)
+      val hit = sweep?.let { render(it) }
+      fun border(i: Int, alpha: Int): Boolean {
+        if (alpha in 1..254) return true
+        // Di solito basta la riga centrale. L’alone permette di leggere anche oltre il tassello.
+        for (dy in 0..halo) {
+          if (dy > radius) break
+          for (dx in -halo..halo) {
+            if (dx * dx + dy * dy > radius * radius) continue
+            if (before[i + dy * width + dx] ushr 24 != alpha ||
+              before[i - dy * width + dx] ushr 24 != alpha) return true
+          }
+        }
+        return false
+      }
+      for (row in halo until height - halo) for (column in halo until width - halo) {
+        val i = row * width + column
+        val old = before[i] ushr 24
+        val new = after[i] ushr 24
+        oldArea += old
+        newArea += new
+        if (hit != null && hit[i] ushr 24 != 0 && new == 0) missedSweep++
+        if (before[i] != after[i] && !border(i, old)) {
+          far++
+          if (old > 0 && new == 0) uncovered++
+        }
+      }
+    }
+    assertTrue("$label vuoto", oldArea > 0)
+    assertEquals("$label scoperti lontano dal bordo", 0, uncovered)
+    assertEquals("$label diversi lontano dal bordo", 0, far)
+    assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
+    assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
   }
 }

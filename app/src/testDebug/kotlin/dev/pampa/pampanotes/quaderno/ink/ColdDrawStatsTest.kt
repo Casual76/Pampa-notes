@@ -129,7 +129,7 @@ class ColdDrawStatsTest {
     assertEquals(0, stats.longBuilds)
     assertArrayEquals(IntArray(count) { 1 }, stats.builds)
     assertEquals(8L, stats.inputSegments)
-    assertEquals(3L, stats.emittedSegments)
+    assertEquals(8L, stats.emittedSegments)
     assertEquals(1, stats.unions)
     assertEquals(4, stats.photosExamined)
     assertEquals(2, stats.photosVisible)
@@ -160,6 +160,28 @@ class ColdDrawStatsTest {
     assertEquals(11, stats.hits)
     assertEquals(3L * 513 + 1025, stats.points)
     assertEquals(1024L, stats.inputSegments)
+  }
+
+  @Test fun twoVisibleTapesOf140000PointsAreAdmittedByOutlineSize() {
+    val stats = ColdDrawStats()
+    val renderer = NotebookInkRenderer(InkIndex().also { it.stats = stats }, cachePaths = true)
+    val strokes = listOf(20f, 60f).map { x ->
+      val points = InkPoints.Builder(140_000)
+      repeat(140_000) { points.add(x, it * .01f, it) }
+      PenStroke(id = "long-$x", brush = Brush.TAPE, width = 16f, points = points.buildOwned())
+    }
+    ColdTapeCases.pixels(80, 80) { canvas ->
+      for (y in listOf(0f, 0f, 1200f, 0f)) {
+        renderer.drawSnapshot(canvas, strokes, Matrix().apply { setTranslate(0f, -y) }, false)
+        assertEquals(2, renderer.tapeBuilds)
+      }
+    }
+    assertEquals(2, stats.misses)
+    assertEquals(6, stats.hits)
+    assertEquals(0, stats.evictions)
+    assertEquals(279_998L, stats.inputSegments)
+    assertEquals(2L, stats.emittedSegments)
+    assertEquals(0, stats.unions)
   }
 
   @Test fun observerIsCapturedBeforeVisitingStrokesAndPhotos() {

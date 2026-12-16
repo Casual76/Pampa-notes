@@ -10,7 +10,7 @@ import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 
-internal class InkWindow(val runs: List<IntRange>) {
+internal class InkWindow(val runs: List<IntRange>, val tape: Boolean = false) {
   val pointCount = runs.sumOf { it.last - it.first + 1 }
 }
 
@@ -219,7 +219,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     private val visibility = if (blocks > 1) Visibility(blocks) else null
     val top: Float
     val bottom: Float
-    val full = InkWindow(listOf(0..last))
+    val full = InkWindow(listOf(0..last), tape = stroke.brush == Brush.TAPE)
     var window = full
       private set
 

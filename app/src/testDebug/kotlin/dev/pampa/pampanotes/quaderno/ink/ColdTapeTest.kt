@@ -19,8 +19,6 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.output.PrintBudget
 import dev.pampa.pampanotes.quaderno.output.PrintGraphics
 import dev.pampa.pampanotes.quaderno.output.PrintSlice
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -37,9 +35,11 @@ import org.robolectric.annotation.GraphicsMode
 class ColdTapeTest {
   @get:Rule val folder = TemporaryFolder()
 
-  private fun exact(
-    stroke: PenStroke, emitted: Int, unions: Int? = null, pixels: Boolean = true, failAt: Int = 0,
-    accepted: Int = stroke.points.size - 1,
+  private val stress = System.getenv("PAMPA_QUADERNO_STRESS") == "1"
+
+  private fun strategies(
+    stroke: PenStroke, emitted: Int = stroke.points.size - 1, unions: Int? = null,
+    commands: Boolean = false, failAt: Int = 0, accepted: Int = stroke.points.size - 1,
   ): Outline {
     val reference = Outline()
     val current = Outline()
@@ -49,32 +49,60 @@ class ColdTapeTest {
     full.build(stroke, reference)
     optimized.build(stroke, current, stats = stats)
     val label = "${stroke.id} w=${stroke.width} failAt=$failAt"
-    ColdTapeCases.assertSamePath(label, reference, current)
-    assertEquals(label, full.segments, optimized.segments)
+    assertTrue("$label percorso completo", full.normalized)
+    assertTrue("$label percorso ottimizzato", optimized.normalized)
+    assertEquals(label, full.contours, optimized.contours)
     assertEquals(label, accepted.toLong(), stats.inputSegments)
     assertEquals(label, emitted.toLong(), stats.emittedSegments)
     if (unions != null) assertEquals(label, unions, stats.unions)
-    if (pixels) for (zoom in ColdTapeCases.zooms) {
+    if (commands) ColdTapeCases.assertSamePath(label, reference, current)
+    for (zoom in ColdTapeCases.zooms) {
       ColdTapeCases.compare(reference, current, zoom).assertSamePixels("$label zoom=$zoom")
     }
     return current
   }
 
-  private fun s07(): List<PenStroke> {
-    val tapes = S07.page().strokes.filter { it.brush == Brush.TAPE }
+  private fun historical(stroke: PenStroke, accepted: Int = stroke.points.size - 1): Outline {
+    val reference = Outline().also { LegacyTapeShape().build(stroke, it) }
+    val shape = TapeShape()
+    val stats = ColdDrawStats()
+    val current = Outline().also { shape.build(stroke, it, stats = stats) }
+    val label = "${stroke.id} w=${stroke.width} n=$accepted"
+    assertFalse(label, shape.normalized)
+    assertEquals(label, accepted.toLong(), stats.inputSegments)
+    assertEquals(label, accepted.toLong(), stats.emittedSegments)
+    assertEquals(label, if (accepted > 1) 1 else 0, stats.unions)
+    ColdTapeCases.assertSamePath(label, reference, current)
+    return current
+  }
+
+  private fun s07(hand: Boolean = false): List<PenStroke> {
+    val page = S07.page()
+    val tapes = (if (hand) ColdTapeCases.handPage(page) else page).strokes.filter { it.brush == Brush.TAPE }
     assertEquals(57, tapes.size)
-    return if (System.getenv("PAMPA_QUADERNO_STRESS") == "1") tapes else listOf(tapes.first(), tapes.last())
+    if (hand) assertEquals(listOf(120, 240, 360, 540), tapes.take(4).map { it.points.size })
+    return when {
+      stress -> tapes
+      hand -> tapes.take(4) + tapes[55]
+      else -> listOf(tapes.first(), tapes.last())
+    }
   }
 
-  @Test fun s07CanonicalCommandsMatchTheFullUnion() {
-    for (stroke in s07()) exact(stroke, 3, 1)
+  @Test fun s07UsesOneRectangleAndMatchesFullUnionCommands() {
+    for (stroke in s07()) strategies(stroke, 1, 0, commands = true)
   }
 
-  @Test fun denseHandVariantMatchesTheFullUnionAtBothEndsOfThePage() {
-    val tapes = ColdTapeCases.handPage(S07.page()).strokes.filter { it.brush == Brush.TAPE }
-    assertEquals(listOf(120, 240, 360, 540), tapes.take(4).map { it.points.size })
-    val cases = if (System.getenv("PAMPA_QUADERNO_STRESS") == "1") tapes else listOf(tapes[3], tapes[55])
-    for (stroke in cases) exact(stroke, stroke.points.size - 1)
+  @Test fun handPageUsesBalancedUnionAtEveryDensityAndAtTheBottom() {
+    for (stroke in s07(hand = true)) {
+      val unions = when (stroke.points.size) {
+        120 -> 15
+        240 -> 31
+        360 -> 63
+        540 -> 127
+        else -> error("densità inattesa")
+      }
+      strategies(stroke, unions = unions)
+    }
   }
 
   @Test fun canonicalOrderIgnoresSeamsDuplicatesNearCollinearityAndRingOrder() {
@@ -120,32 +148,49 @@ class ColdTapeTest {
     return erased.strokes
   }
 
-  @Test fun freehandAndErasedPiecesMatchEveryCommandAndPixel() {
-    for (stroke in hand()) exact(stroke, 239, 31)
-    for (piece in fragments()) exact(piece, piece.points.size - 1)
-  }
-
-  private fun bends(): List<PenStroke> {
-    fun polyline(id: String, vararg nodes: Pair<Int, Int>) = ColdTapeCases.tape(id, 33) { i ->
-      val side = minOf(i / 8, 3)
-      val t = (i - side * 8) / 8f
-      val (x, y) = nodes[side]
-      val (u, v) = nodes[side + 1]
-      x + (u - x) * t to y + (v - y) * t
+  @Test fun nearVerticesAcrossAFormerGridBoundaryMergeByDistance() {
+    val left = 20.00006f
+    val right = 20.00007f
+    fun box(duplicate: Boolean) = Path().apply {
+      moveTo(left, 0f)
+      if (duplicate) lineTo(right, .00001f)
+      lineTo(40f, 0f)
+      lineTo(40f, 20f)
+      lineTo(left, 20f)
+      close()
     }
-    return listOf(
-      ColdTapeCases.elbow(),
-      ColdTapeCases.square(),
-      polyline("loop", 20 to 40, 100 to 40, 100 to 120, 40 to 120, 40 to 20),
-      polyline("eight", 40 to 40, 160 to 160, 40 to 160, 160 to 40, 40 to 40),
-      polyline("flip", 30 to 30, 150 to 30, 70 to 30, 70 to 100, 70 to 50),
-    )
+    val expected = TapeContours.canonical(box(false), Path())
+    val actual = TapeContours.canonical(box(true), Path())
+    assertArrayEquals(expected.approximate(0f), actual.approximate(0f), 0f)
   }
 
-  @Test fun elbowSquareLoopCrossingAndReversalsMatchTheFullUnion() {
+  @Test fun shallowArcCannotDriftBeyondTheChordTolerance() {
+    val curve = Path().apply {
+      moveTo(0f, 0f)
+      for (i in 1..100) lineTo(i.toFloat(), i * (100 - i) * .000001f)
+      lineTo(100f, 20f)
+      lineTo(0f, 20f)
+      close()
+    }
+    val polygon = TapeContours.canonical(curve, Path()).approximate(0f)
+    assertTrue((polygon.indices step 3).any { polygon[it + 2] in .00225f..0.00251f })
+  }
+
+  @Test fun freehandAndErasedPiecesMatchFullUnionPixels() {
+    for (stroke in hand()) strategies(stroke, unions = 31)
+    for (piece in fragments()) strategies(piece)
+  }
+
+  private fun bends() = listOf(
+    ColdTapeCases.elbow(), ColdTapeCases.square(), ColdTapeCases.loop(), ColdTapeCases.eight(),
+    ColdTapeCases.polyline("flip", listOf(30f to 30f, 150f to 30f, 70f to 30f, 70f to 100f, 70f to 50f)),
+    ColdTapeCases.sine(), ColdTapeCases.bottom(),
+  )
+
+  @Test fun bendsCrossingsSineAndBottomOfPageMatchPixelsAndContoursInBothDirections() {
     for (stroke in bends()) {
-      val path = exact(stroke, 32, 3)
-      exact(ColdTapeCases.reversed(stroke), 32, 3)
+      val path = strategies(stroke, unions = 3)
+      strategies(ColdTapeCases.reversed(stroke), unions = 3)
       if (stroke.id == "square") {
         assertEquals(Path.FillType.EVEN_ODD, path.fillType)
         val pixels = ColdTapeCases.pixels(256, 256) { it.drawPath(path, Paint()) }
@@ -153,41 +198,98 @@ class ColdTapeTest {
         assertEquals(255, pixels[56 * 256 + 136] ushr 24)
         val shape = TapeShape()
         shape.build(stroke, Path())
+        assertEquals(2, shape.contours)
         assertEquals(shape.segments * 2L, TapeCost().operations(stroke))
       }
     }
   }
 
   private fun straight() = listOf(
-    ColdTapeCases.tape("horizontal", 12) { 20f + it * .5f to 50f },
-    ColdTapeCases.tape("vertical", 12) { 50f to 20f + it * 2f },
-    ColdTapeCases.tape("tiny", 12) { 20f + .005f * it to 50f },
-    ColdTapeCases.almostWidth(),
+    ColdTapeCases.tape("horizontal", 33) { 20f + it * .5f to 50f },
+    ColdTapeCases.tape("vertical", 33) { 50f to 20f + it * 2f },
+    ColdTapeCases.almostWidth(steps = 8),
   )
 
-  @Test fun axisAlignedInBothDirectionsMatchesAtAllFourZooms() {
+  @Test fun almostWidthKeepsTheWholeVerticalStripInBothDirections() {
+    val short = ColdTapeCases.almostWidth()
+    for (stroke in listOf(short, ColdTapeCases.reversed(short))) {
+      val current = historical(stroke)
+      val legacy = Path().also { LegacyTapeShape().build(stroke, it) }
+      for (zoom in ColdTapeCases.zooms) ColdTapeCases.assertCoverage(stroke, legacy, current, zoom)
+    }
     for (stroke in straight()) {
-      exact(stroke, 3, 1)
-      exact(ColdTapeCases.reversed(stroke), 3, 1)
+      strategies(stroke, 1, 0, commands = true)
+      strategies(ColdTapeCases.reversed(stroke), 1, 0, commands = true)
     }
   }
 
-  @Test fun smallBendsAndImpreciseStepsKeepTheFullSweepAndLiveSkipsTheUnion() {
+  @Test fun shortThinAndStationaryTapesKeepLottoGCommandsAndLiveSkipsUnion() {
     for (stroke in listOf(
+      ColdTapeCases.tape("dot", 1) { 20f to 50f },
+      ColdTapeCases.tape("single", 2) { 20f + it to 50f },
       ColdTapeCases.tape("curve", 12) { 20f + it to if (it == 4) 50.0001f else 50f },
       ColdTapeCases.tape("diagonal", 12) { 20f + it to 50f + it },
       ColdTapeCases.tape("back", 12) { 20f + (if (it == 5) 3 else it) to 50f },
       ColdTapeCases.tape("ulp", 12) { 9_000_000f + it to 50f },
-    )) exact(stroke, 11, pixels = false)
-    val straight = ColdTapeCases.tape("live", 12) { 20f + it to 50f }
-    val shape = Path()
+      ColdTapeCases.square(40f, "a").copy(width = 2f),
+      ColdTapeCases.square(40f, "a").copy(width = 4f),
+      ColdTapeCases.polyline("a", listOf(50f to 50f, 50.2f to 50f, 50.2f to 50.066667f), 1).copy(width = 2f),
+      ColdTapeCases.freehand(TapeShape.MIN_WIDTH - .01f),
+    )) historical(stroke)
+    historical(ColdTapeCases.tape("still", 50) { 20f to 50f }, accepted = 0)
+    strategies(ColdTapeCases.freehand(TapeShape.MIN_WIDTH), unions = 31)
+    val live = ColdTapeCases.freehand(16f)
     val stats = ColdDrawStats()
-    TapeShape().build(straight, shape, live = true, stats = stats)
+    val path = Path()
+    TapeShape().build(live, path, live = true, stats = stats)
     val reference = Path()
-    TapeShape(optimize = false).build(straight, reference, live = true)
-    assertEquals(Path.FillType.WINDING, shape.fillType)
+    TapeShape(optimize = false).build(live, reference, live = true)
+    assertEquals(Path.FillType.WINDING, path.fillType)
     assertEquals(0, stats.unions)
-    assertArrayEquals(reference.approximate(.01f), shape.approximate(.01f), 0f)
+    assertArrayEquals(reference.approximate(.01f), path.approximate(.01f), 0f)
+  }
+
+  @Test fun perimeterGateReservesOneEighthBeforeResampling() {
+    // w=16, r=9,28 e passo 2,56. Il limite cade a (3584 × 2,56 − 8r) / 2 = 4550,4.
+    fun line(length: Float) = ColdTapeCases.tape("limit", 33) { 20f to 50f + it * length / 32f }
+    val shape = TapeShape()
+    shape.build(line(4550f), Path())
+    assertTrue(shape.normalized)
+    historical(line(4551f))
+  }
+
+  private fun stackedHoles(): PenStroke {
+    var y = 100f
+    val nodes = mutableListOf(100f to y)
+    for (height in listOf(5400f, 5700f, 5800f, 5900f)) {
+      nodes.addAll(listOf(400f to y, 400f to y + height, 100f to y + height, 100f to y, 100f to y + height))
+      y += height
+    }
+    return ColdTapeCases.polyline("holes", nodes, steps = 2)
+  }
+
+  @Test fun roughenBudgetsPreserveFourthHoleAndLongHairpinCommands() {
+    val nodes = listOf(100f to 100f, 100f to 38200f, 130f to 38200f, 130f to 100f)
+    val holes = stackedHoles()
+    val hairpin = ColdTapeCases.polyline("a", nodes, steps = 1)
+    val dense = ColdTapeCases.polyline("a", nodes, steps = 16)
+    for (stroke in listOf(holes, hairpin, dense)) {
+      val path = historical(stroke)
+      val legacy = Outline().also { LegacyTapeShape().build(stroke, it) }
+      val x = if (stroke === holes) 250f else 97.8125f
+      val y = if (stroke === holes) 19950f else 38198.3125f
+      fun patch(shape: Path) = ColdTapeCases.pixels(64, 64) { canvas ->
+        canvas.translate(32f - kotlin.math.floor(x * 8), 32f - kotlin.math.floor(y * 8))
+        canvas.scale(8f, 8f)
+        canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG))
+      }
+      val reference = patch(legacy)
+      assertArrayEquals(reference, patch(path))
+      if (stroke !== dense) assertTrue(stroke.id, reference[32 * 64 + 32] ushr 24 != 0)
+      if (stress) for (zoom in ColdTapeCases.zooms) {
+        ColdTapeCases.assertCoverage(stroke, legacy, path, zoom, checkSweep = false)
+      }
+    }
   }
 
   @Test fun discardedSamplesCannotChangeAxisMonotonicityThresholdOrSplit() {
@@ -199,77 +301,67 @@ class ColdTapeTest {
         dense.add(p.x(i), p.y(i), i)
         dense.add(p.x(i) - .0005f, p.y(i) + .0005f, i)
       }
-      val clean = exact(tape, emitted, unions, pixels = false)
-      val noisy = exact(tape.copy(points = dense.buildOwned()), emitted, unions, accepted = p.size - 1)
-      ColdTapeCases.assertSamePath(tape.id, clean, noisy)
+      val noisy = tape.copy(points = dense.buildOwned())
+      if (p.size == 32) {
+        ColdTapeCases.assertSamePath(tape.id, historical(tape), historical(noisy, 31))
+      } else {
+        ColdTapeCases.assertSamePath(tape.id, strategies(tape, emitted, unions),
+          strategies(noisy, emitted, unions, accepted = p.size - 1))
+      }
     }
     val straight = ColdTapeCases.tape("straight", 33) { 20f + it to 50f }
-    // Un solo campione fuori asse in coda, scartato dal filtro e invisibile alla strategia.
     val tail = straight.points.copyForTail(1).apply { add(51.9995f, 50.0005f, 33) }.buildOwned()
-    val clean = exact(straight, 3, 1)
-    val noisy = exact(straight.copy(points = tail), 3, 1, accepted = 32)
-    ColdTapeCases.assertSamePath(straight.id, clean, noisy)
-    check(straight, 3, 1)
+    ColdTapeCases.assertSamePath(straight.id, strategies(straight, 1, 0),
+      strategies(straight.copy(points = tail), 1, 0, accepted = 32))
+    check(straight, 1, 0)
     check(ColdTapeCases.tape("below", 32) { 20f + it to 50f + it }, 31, 1)
     check(ColdTapeCases.elbow(), 32, 3)
     check(ColdTapeCases.freehand(16f), 239, 31)
   }
 
-  @Test fun failedStraightLeafBranchAndRootRetryTheCompleteSweep() {
-    exact(ColdTapeCases.almostWidth(), 4, unions = 2, failAt = 1)
+  @Test fun failedLeafBranchAndRootRetryFullUnionAndDoubleFailureKeepsWinding() {
     val stroke = ColdTapeCases.freehand(16f)
-    for (k in listOf(1, 7, 31)) exact(stroke, 239, unions = k + 1, pixels = false, failAt = k)
-  }
-
-  /** La maschera deriva esclusivamente dal riempimento storico su trasparenza.
-   * L'area è l'integrale dell'alpha, così un pixel di antialias pesa solo per la parte coperta. */
-  private fun coverage(stroke: PenStroke) {
-    val legacy = Path().also { LegacyTapeShape().build(stroke, it) }
-    val current = Path().also { TapeShape().build(stroke, it) }
-    val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
-    for (zoom in ColdTapeCases.zooms) {
-      val label = "${stroke.id} w=${stroke.width} zoom=$zoom"
-      val mask = ColdTapeCases.compare(legacy, current, zoom)
-      val radius = (wave + stroke.width * TapeShape.CORNER) * zoom + 1f
-      val limit = ceil(radius).toInt()
-      val width = mask.width
-      val height = mask.before.size / width
-      fun border(i: Int, alpha: Int): Boolean {
-        if (alpha in 1..254) return true
-        val x = i % width
-        val y = i / width
-        for (dy in -limit..limit) {
-          if (y + dy !in 0 until height) continue
-          for (dx in -limit..limit) {
-            if (x + dx !in 0 until width || dx * dx + dy * dy > radius * radius) continue
-            if (mask.before[i + dy * width + dx] ushr 24 != alpha) return true
-          }
-        }
-        return false
-      }
-      var oldArea = 0L
-      var newArea = 0L
-      var far = 0
-      var uncovered = 0
-      for (i in mask.before.indices) {
-        val old = mask.before[i] ushr 24
-        val new = mask.after[i] ushr 24
-        oldArea += old
-        newArea += new
-        if (mask.before[i] != mask.after[i] && !border(i, old)) {
-          far++
-          if (old > 0 && new == 0) uncovered++
-        }
-      }
-      assertTrue("$label vuoto", oldArea > 0)
-      assertEquals("$label scoperti lontano dal bordo", 0, uncovered)
-      assertEquals("$label diversi lontano dal bordo", 0, far)
-      assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
+    for (k in listOf(1, 7, 31)) strategies(stroke, unions = k + 1, commands = true, failAt = k)
+    val elbow = ColdTapeCases.elbow()
+    val path = Path()
+    val stats = ColdDrawStats()
+    val shape = TapeShape(failUnionAt = -1)
+    shape.build(elbow, path, stats = stats)
+    assertEquals(2, stats.unions)
+    assertFalse(shape.normalized)
+    assertEquals(Path.FillType.WINDING, path.fillType)
+    assertEquals(32, shape.contours)
+    val pixels = ColdTapeCases.pixels(128, 128) { it.drawPath(path, Paint()) }
+    for (i in 0 until elbow.points.size) {
+      assertEquals(255, pixels[elbow.points.y(i).toInt() * 128 + elbow.points.x(i).toInt()] ushr 24)
     }
   }
 
-  @Test fun legacyCoverageChangesOnlyAtTheEdgeAndByAtMostOnePercent() {
-    for (stroke in s07() + hand() + bends() + straight() + fragments()) coverage(stroke)
+  @Test fun legacyAreaAndInteriorArePreservedAtFourZooms() {
+    val cases = s07() + s07(hand = true) + hand() + bends() + straight() + fragments() +
+      listOf(ColdTapeCases.freehand(TapeShape.MIN_WIDTH), ColdTapeCases.square(40f, "a"))
+    for (stroke in cases) {
+      val legacy = Path().also { LegacyTapeShape().build(stroke, it) }
+      val shape = TapeShape()
+      val current = Path().also { shape.build(stroke, it) }
+      assertTrue(stroke.id, shape.normalized)
+      for (zoom in ColdTapeCases.zooms) ColdTapeCases.assertCoverage(stroke, legacy, current, zoom)
+    }
+  }
+
+  @Test fun squareLoopAndEightCoverTheHitAndEraserSweepAlsoAtWidthFour() {
+    for (stroke in listOf(ColdTapeCases.square(), ColdTapeCases.loop(), ColdTapeCases.eight())) {
+      val path = Path().also { TapeShape().build(stroke, it) }
+      val sweep = Path()
+      addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
+      val difference = Path()
+      assertTrue(stroke.id, difference.op(sweep, path, Path.Op.DIFFERENCE))
+      assertTrue(stroke.id, difference.isEmpty)
+      val thin = stroke.copy(width = 4f)
+      val legacy = Path().also { LegacyTapeShape().build(thin, it) }
+      val current = historical(thin)
+      for (zoom in ColdTapeCases.zooms) ColdTapeCases.assertCoverage(thin, legacy, current, zoom)
+    }
   }
 
   @Test fun coveredAndRevealedTapeUseTheCanonicalPathBelowAndAboveText() {

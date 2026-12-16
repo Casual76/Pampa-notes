@@ -377,6 +377,7 @@ abstract class LongNoteDeviceBench {
         sample["usable"] = readyAtNs - startNs
         if (stats != null && preparation != null) {
           assertEquals(S07.STROKES, preparation.indexed)
+          assertEquals(680_489L, preparation.samples)
           assertEquals(checked, preparation.candidates)
           assertEquals(0, stats.indexed)
           assertEquals(2 * requireNotNull(firstCandidates), stats.candidates)
@@ -385,7 +386,7 @@ abstract class LongNoteDeviceBench {
       }
       val times = sample.entries.joinToString(" ") { "${it.key}Ms=${it.value / 1e6}" }
       if (preparation != null) with(preparation) {
-        report("run=${i + 1} phase=prepare strokes=$indexed blocks=$blocks samples=$samples indexMs=${indexNs / 1e6} " +
+        report("run=${i + 1} phase=prepare strokes=$indexed blocks=$blocks samples=${preparation.samples} indexMs=${indexNs / 1e6} " +
           "candidates=$candidates visible=$visible newWindows=$newWindows points=$points queryMs=${queryNs / 1e6}")
       }
       if (stats != null) phases(i + 1, stats, times) else report("run=${i + 1} phase=total $times")

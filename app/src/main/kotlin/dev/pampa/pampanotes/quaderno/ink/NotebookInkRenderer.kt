@@ -364,7 +364,8 @@ class NotebookInkRenderer internal constructor(
     }
   }
 
-  private class Geometry {
+  private class Geometry(val tapeKey: InkWindow? = null) {
+    var weight = 0
     var lastFrame = 0L
     var path: Path? = null
     var native: Stroke? = null
@@ -378,7 +379,12 @@ class NotebookInkRenderer internal constructor(
   private inline fun cached(window: InkWindow, observer: ColdDrawStats?, create: Boolean = true): Geometry? {
     val start = observer.startNs
     val found = cache[window]
-    val result = if (found == null && create) admit(window, observer) else found
+    val result = when {
+      found != null || !create -> found
+      // Ammissione solo quando tapePath conosce il numero di comandi della sagoma.
+      window.tape -> Geometry(tapeKey = window)
+      else -> admit(window, Geometry(), window.pointCount, observer)
+    }
     observer?.let {
       if (found == null) it.misses++ else it.hits++
       it.cacheNs += System.nanoTime() - start
@@ -386,23 +392,25 @@ class NotebookInkRenderer internal constructor(
     return result
   }
 
-  private fun admit(window: InkWindow, observer: ColdDrawStats?): Geometry? {
-    if (window.pointCount > MAX_POINTS) return null
-    if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) {
+  private fun admit(window: InkWindow, geometry: Geometry, weight: Int, observer: ColdDrawStats?): Geometry? {
+    if (weight > MAX_POINTS) return null
+    if (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS) {
       val iter = cache.entries.iterator()
-      while (iter.hasNext() && (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS)) {
+      while (iter.hasNext() && (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS)) {
         val eldest = iter.next()
         // M1 · LinkedHashMap accessOrder mette i nodi del frame corrente in coda: appena incontriamo `lastFrame == frame`
         // tutti i successivi sono del frame corrente → `break` O(1) ammortizzato anziché scansione O(N²).
         if (eldest.value.lastFrame == frame) break
-        cachedPoints -= eldest.key.pointCount
+        cachedPoints -= eldest.value.weight
         iter.remove()
         observer?.let { it.evictions++ }
       }
     }
-    if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) return null
-    cachedPoints += window.pointCount
-    return Geometry().also { cache[window] = it }
+    if (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS) return null
+    cachedPoints += weight
+    geometry.weight = weight
+    cache[window] = geometry
+    return geometry
   }
 
   private fun render(
@@ -447,6 +455,13 @@ class NotebookInkRenderer internal constructor(
     geometry?.path ?: (if (geometry == null) scratch else Path()).also {
       tapeShape.build(stroke, it, live, observer)
       geometry?.path = it
+      if (geometry != null && geometry.tapeKey != null) {
+        val start = observer.startNs
+        // Un quadTo per campione, un moveTo e un close per contorno.
+        val verbs = tapeShape.segments + 2 * tapeShape.contours
+        admit(geometry.tapeKey, geometry, maxOf(1, verbs), observer)
+        observer?.let { stats -> stats.cacheNs += System.nanoTime() - start }
+      }
     }
 
   private fun displayColor(stroke: PenStroke, dark: Boolean): Int {
