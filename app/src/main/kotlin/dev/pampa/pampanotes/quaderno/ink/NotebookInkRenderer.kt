@@ -385,10 +385,10 @@ class NotebookInkRenderer internal constructor(
     var rejected = false
     private var pattern: TapePatternCache? = null
 
-    fun patternCache(): TapePatternCache? {
-      // Dopo tapePath, solo una geometria LRU rifiutata ha chiave e peso zero.
-      // I pezzi di keptGeometry, senza chiave, conservano il motivo per identità.
-      if (tapeKey != null && weight == 0) return null
+    fun patternCache(): TapePatternCache {
+      // Anche se la LRU rifiuta la sagoma, componi il motivo in una Picture per
+      // questo solo disegno. La registrazione copia il clip di pendingTape.
+      if (tapeKey != null && weight == 0) return TapePatternCache()
       return pattern ?: TapePatternCache().also { pattern = it }
     }
   }

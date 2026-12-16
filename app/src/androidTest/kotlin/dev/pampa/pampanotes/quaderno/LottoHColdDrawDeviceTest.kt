@@ -22,6 +22,8 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
     val hand = ColdTapeCases.handPage(page).strokes.filter { it.brush == Brush.TAPE }
     val shapes = listOf(
       "S07" to tapes.first(), "S07Bottom" to tapes.last(),
+      "S07Vertical" to ColdTapeCases.vertical(tapes.first()),
+      "S07BottomVertical" to ColdTapeCases.vertical(tapes.last()),
       "hand" to hand.first(), "handBottom" to hand[55], "hand" to hand[4], "hand" to hand[5],
     )
     val full = TapeShape(optimize = false)
@@ -65,8 +67,8 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
         val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)
         with(coverage) {
           report("$label phase=pixels zoom=$zoom legacyAlpha=$oldArea currentAlpha=$newArea " +
-            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep far=$far")
-          if (rectangle) assertRectangle("$label zoom=$zoom")
+            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep far=$far lostOpaque=$lostOpaque")
+          if (rectangle) assertRectangle("$label zoom=$zoom", identicalToLegacy = identical)
         }
       }
     }

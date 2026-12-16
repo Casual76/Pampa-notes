@@ -4,6 +4,7 @@ import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import androidx.annotation.VisibleForTesting
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.PI
@@ -45,6 +46,10 @@ internal class TapeShape(private val optimize: Boolean = true) {
 
   internal var contours = 0
     private set
+
+  /** Solo per provare altre partenze della UNION di Skia, prima di arrotondamento e onde. */
+  @VisibleForTesting
+  internal var rectangleForTest: (Path.(left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null
 
   fun build(stroke: PenStroke, out: Path, live: Boolean = false, stats: ColdDrawStats? = null) {
     val building = stats.startNs
@@ -120,6 +125,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
     var second = 0
     var penultimate = 0
     var last = 0
+    var minStep = Float.POSITIVE_INFINITY
     var horizontal = false
     var forward = false
     val count = squareSteps(p, 0 until p.size, MIN_MOVE) { a, b ->
@@ -129,11 +135,17 @@ internal class TapeShape(private val optimize: Boolean = true) {
         forward = if (horizontal) p.x(b) > p.x(0) else p.y(b) > p.y(0)
       }
       // Uguaglianza esatta in coordinate del foglio, anche per scarti inferiori a MIN_MOVE.
-      if (horizontal) {
-        if (p.y(b) != p.y(0) || (p.x(b) > p.x(a)) != forward) return 0
-      } else {
-        if (p.x(b) != p.x(0) || (p.y(b) > p.y(a)) != forward) return 0
-      }
+      val aligned = if (horizontal) p.y(b) == p.y(0) else p.x(b) == p.x(0)
+      if (!aligned) return 0
+      val from = if (horizontal) p.x(a) else p.y(a)
+      val to = if (horizontal) p.x(b) else p.y(b)
+      if ((to > from) != forward) return 0
+      val step = abs(to - from)
+      // Nei nastri larghi Skia lascia talvolta vertici collineari anche a 36 ulp
+      // locali. Usiamo il margine del raggio sull'asse mobile, alla quota del passo,
+      // per conservare le giunzioni vicine all'origine anche con un estremo lontano.
+      if (step < 64f * Math.ulp(maxOf(abs(from), abs(to)) + r)) return 0
+      minStep = minOf(minStep, step)
       penultimate = a
       last = b
     }
@@ -148,11 +160,10 @@ internal class TapeShape(private val optimize: Boolean = true) {
     val extent = maxOf(maxOf(abs(p.x(0)), abs(p.y(0))), maxOf(abs(p.x(last)), abs(p.y(last))))
     val ulp = Math.ulp(extent + r)
     if (64f * ulp > r) return 0
-    // Sotto 16 ulp Skia può fondere le giunzioni con gli estremi. Cambia la fase
-    // delle onde e al 75% alcuni pixel dello sweep possono perdere opacità.
-    val firstStep = if (horizontal) abs(p.x(second) - p.x(0)) else abs(p.y(second) - p.y(0))
-    val lastStep = if (horizontal) abs(p.x(last) - p.x(penultimate)) else abs(p.y(last) - p.y(penultimate))
-    if (minOf(firstStep, lastStep) < 16f * ulp) return 0
+    // Anche giunzioni interne troppo vicine possono far fallire la UNION di G.
+    // Oltre alle 16 ulp misurate su Skia lasciamo una ulp per estremo del passo
+    // per l'arrotondamento delle coordinate traslate di ±r in addSquareSegment.
+    if (minStep < 18f * ulp) return 0
     // UNION di G su Skia gira in senso antiorario dal lato alto. In orizzontale
     // parte dalla giunzione più a sinistra, anche disegnando a ritroso.
     // Il punto collineare e il ritorno esplicito fissano la fase delle onde.
@@ -160,6 +171,11 @@ internal class TapeShape(private val optimize: Boolean = true) {
     val right = maxOf(p.x(0), p.x(last)) + r
     val top = minOf(p.y(0), p.y(last)) - r
     val bottom = maxOf(p.y(0), p.y(last)) + r
+    body.fillType = Path.FillType.EVEN_ODD
+    rectangleForTest?.let { draw ->
+      body.draw(left, top, right, bottom)
+      return count
+    }
     val start = if (horizontal) p.x(if (forward) second else penultimate) - r else right
     body.moveTo(start, top)
     body.lineTo(left, top)
@@ -168,7 +184,6 @@ internal class TapeShape(private val optimize: Boolean = true) {
     body.lineTo(right, top)
     if (horizontal) body.lineTo(start, top)
     body.close()
-    body.fillType = Path.FillType.EVEN_ODD
     return count
   }
 

@@ -55,6 +55,13 @@ internal object ColdTapeCases {
     return page.copy(strokes = strokes)
   }
 
+  fun vertical(stroke: PenStroke): PenStroke {
+    val p = stroke.points
+    val points = InkPoints.Builder(p.size)
+    repeat(p.size) { i -> points.add(p.x(0), p.y(0) + (p.x(i) - p.x(0)), p.timeMs(i)) }
+    return stroke.copy(points = points.buildOwned())
+  }
+
   fun reversed(stroke: PenStroke): PenStroke {
     val p = stroke.points
     val points = InkPoints.Builder(p.size)
@@ -154,11 +161,12 @@ internal object ColdTapeCases {
     val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
     val missedLegacy: Int, val missedSweep: Int, val lostOpaque: Int,
   ) {
-    fun assertRectangle(label: String) {
+    fun assertRectangle(label: String, identicalToLegacy: Boolean) {
       assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
       assertEquals("$label diversi lontano dal bordo", 0, far)
       assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
-      assertEquals("$label pixel dello sweep opachi in G diventati traslucidi", 0, lostOpaque)
+      // L'opacità esatta verifica l'identità di rendering solo a parità di comandi.
+      if (identicalToLegacy) assertEquals("$label pixel opachi persi nello sweep", 0, lostOpaque)
       assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
     }
   }
