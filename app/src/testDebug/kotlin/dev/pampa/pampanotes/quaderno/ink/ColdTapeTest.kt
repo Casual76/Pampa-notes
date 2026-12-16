@@ -145,24 +145,31 @@ class ColdTapeTest {
     val result = ColdTapeCases.coverage(stroke, path, path, 1f)
     assertEquals(4000L * 29 * 255, result.oldArea)
     assertEquals(result.oldArea, result.newArea)
+    assertEquals(0, result.missedSweep)
     result.assertRectangle(stroke.id, identicalToLegacy = true)
   }
 
   @Test fun rectangleMayOnlyMissWhatLottoGAlreadyMissesWithTheSameCommands() {
     val stroke = ColdTapeCases.tape("corner", 33) { 24.5f + 100f * it / 32 to 54.5f }.copy(width = 25f)
     // Lo sweep comincia a (12, 42). Al riferimento manca già il pixel d'angolo.
-    fun path(corner: Float) = Path().apply {
+    fun path(width: Float, left: Float = 12f) = Path().apply {
       fillType = Path.FillType.EVEN_ODD
       addRect(10f, 40f, 139f, 69f, Path.Direction.CW)
-      addRect(12f, 42f, 12f + corner, 43f, Path.Direction.CW)
+      addRect(left, 42f, left + width, 43f, Path.Direction.CW)
     }
     val same = ColdTapeCases.coverage(stroke, path(1f), path(1f), 1f)
     assertEquals(listOf(1, 1, 0, 255), listOf(same.missedLegacy, same.missedSweep, same.uncovered, same.missedAlpha))
     same.assertRectangle("same", identicalToLegacy = true)
     assertThrows(AssertionError::class.java) { same.assertRectangle("same", identicalToLegacy = false) }
-    val worse = ColdTapeCases.coverage(stroke, path(1f), path(2f), 1f)
-    assertEquals(1, worse.uncovered)
+    // Il pixel perso è semitrasparente in G: lo ferma solo `uncovered`, non `lostOpaque` né la fascia.
+    val worse = ColdTapeCases.coverage(stroke, path(1.5f), path(2f), 1f)
+    assertEquals(listOf(1, 2, 1, 0, 0),
+      listOf(worse.missedLegacy, worse.missedSweep, worse.uncovered, worse.lostOpaque, worse.far))
     assertThrows(AssertionError::class.java) { worse.assertRectangle("worse", identicalToLegacy = true) }
+    // Stesso numero di pixel scoperti, ma in un altro punto.
+    val moved = ColdTapeCases.coverage(stroke, path(1f), path(1f, left = 13f), 1f)
+    assertEquals(listOf(1, 1, 1), listOf(moved.missedLegacy, moved.missedSweep, moved.uncovered))
+    assertThrows(AssertionError::class.java) { moved.assertRectangle("moved", identicalToLegacy = true) }
   }
 
   private fun test13() = ColdTapeCases.tape("test-13", 33) { i -> 50.5f + 46f * i / 32 to 50.375f }.copy(width = 11f)
