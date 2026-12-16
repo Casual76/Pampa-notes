@@ -184,8 +184,9 @@ class ColdTapeTest {
       listOf(worse.missedLegacy, worse.missedSweep, worse.uncovered, worse.lostOpaque, worse.far))
     assertThrows(AssertionError::class.java) { worse.assertRectangle("worse", identicalToLegacy = true) }
     // Stesso numero di pixel scoperti, ma in un altro punto.
-    val moved = ColdTapeCases.coverage(stroke, path(1f), path(1f, left = 13f), 1f)
-    assertEquals(listOf(1, 1, 1), listOf(moved.missedLegacy, moved.missedSweep, moved.uncovered))
+    val moved = ColdTapeCases.coverage(stroke, path(1.5f), path(1f, left = 13f), 1f)
+    assertEquals(listOf(1, 1, 1, 0, 0),
+      listOf(moved.missedLegacy, moved.missedSweep, moved.uncovered, moved.lostOpaque, moved.far))
     assertThrows(AssertionError::class.java) { moved.assertRectangle("moved", identicalToLegacy = true) }
   }
 
