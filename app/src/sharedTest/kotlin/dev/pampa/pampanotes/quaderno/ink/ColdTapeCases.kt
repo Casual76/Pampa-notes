@@ -188,13 +188,14 @@ internal object ColdTapeCases {
     val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
     val missedLegacy: Int, val missedSweep: Int, val lostOpaque: Int,
   ) {
-    fun assertRectangle(label: String, identicalToLegacy: Boolean) {
+    /** [areaLimit] è falso solo contro una partenza ipotetica di G da cui si discosta già G stesso. */
+    fun assertRectangle(label: String, identicalToLegacy: Boolean, areaLimit: Boolean = true) {
       assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
       assertEquals("$label diversi lontano dal bordo", 0, far)
       assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
       // L'opacità esatta verifica l'identità di rendering solo a parità di comandi.
       if (identicalToLegacy) assertEquals("$label pixel opachi persi nello sweep", 0, lostOpaque)
-      assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
+      if (areaLimit) assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
     }
   }
 

@@ -82,6 +82,7 @@ class ColdTapeTest {
 
   private fun compare(
     stroke: PenStroke, reference: Outline, production: Outline, label: String, legacy: Boolean,
+    areaLimit: Boolean = true,
   ): Double {
     val identical = reference.identicalTo(production)
     var maxDelta = 0.0
@@ -89,11 +90,13 @@ class ColdTapeTest {
       val name = "$label zoom=$zoom"
       val result = ColdTapeCases.coverage(stroke, reference, production, zoom)
       if (legacy && result.missedLegacy > 0) {
-        // La UNION storica può perdere lo sweep. In quel caso prevale la copertura.
+        // La UNION storica può perdere lo sweep. In quel caso prevale la copertura
+        // e area e fascia, misurate contro un riferimento già rotto, si registrano soltanto.
         assertEquals(name, 0, result.missedSweep)
-        println("QUADERNO_H $name missedLegacy=${result.missedLegacy} missedSweep=${result.missedSweep}")
+        println("QUADERNO_H $name missedLegacy=${result.missedLegacy} missedSweep=${result.missedSweep} " +
+          "legacyAlpha=${result.oldArea} currentAlpha=${result.newArea} far=${result.far}")
       } else {
-        result.assertRectangle(name, identicalToLegacy = identical)
+        result.assertRectangle(name, identicalToLegacy = identical, areaLimit = areaLimit)
         maxDelta = maxOf(maxDelta, 100.0 * abs(result.newArea - result.oldArea) / result.oldArea)
       }
     }
@@ -337,18 +340,19 @@ class ColdTapeTest {
   }
 
   private fun compareAlternative(
-    stroke: PenStroke, production: Outline, start: RectangleStart, label: String,
+    stroke: PenStroke, production: Outline, start: RectangleStart, label: String, areaLimit: Boolean = true,
   ): Double {
     val shape = TapeShape().apply { rectangleForTest = start::draw }
     val alternative = rectangle(stroke, shape = shape)
-    return compare(stroke, alternative, production, "$label start=$start", legacy = false)
+    return compare(stroke, alternative, production, "$label start=$start", legacy = false,
+      areaLimit = areaLimit)
   }
 
-  private fun allStarts(stroke: PenStroke, production: Outline) {
+  private fun allStarts(stroke: PenStroke, production: Outline, areaLimit: Boolean = true) {
     val vertical = stroke.points.x(0) == stroke.points.x(1)
     val label = "id=${stroke.id} w=${stroke.width} vertical=$vertical"
-    val maxDelta = RectangleStart.entries.maxOf { compareAlternative(stroke, production, it, label) }
-    println("QUADERNO_H $label maxDeltaPercent=$maxDelta")
+    val maxDelta = RectangleStart.entries.maxOf { compareAlternative(stroke, production, it, label, areaLimit) }
+    println("QUADERNO_H $label areaLimit=$areaLimit maxDeltaPercent=$maxDelta")
   }
 
   @Test fun alternativeRectangleStartsMeetAllCriteriaAtFourZooms() {
@@ -365,6 +369,27 @@ class ColdTapeTest {
     val widths = listOf(10f, 11f, 12f, 16f, 18.75f, 19f, 24f, 32f, 64f) +
       if (stress) listOf(128f, 256f, 512f, 1024f) else emptyList()
     for (stroke in widths.map(ColdTapeCases::nearMinimum)) allStarts(stroke, rectangle(stroke))
+  }
+
+  /** Vicino al minimo, su larghezze frazionarie, una partenza diversa sposta G da solo di oltre l'1% al 75%.
+   * Dove H coincide con G non vi aggiunge niente e lo scarto si registra. Altrimenti resta il limite dell'1%. */
+  @Test fun narrowTapesWhereLottoGItselfDependsOnTheStartAddNothingToLottoG() {
+    val tape = ColdTapeCases.tape("143635161", 33) { 48.375f + 2.5f * it to 37_500.34375f }.copy(width = 11.015625f)
+    var page = NotePage(id = "page", strokes = listOf(tape))
+    for (x in listOf(41.3046875, 136.6328125)) {
+      page = InkEdits.erase(page, listOf(SheetPoint(x, 37_470.0), SheetPoint(x, 37_530.0)), 4f,
+        highlighterOnly = false, wholeStroke = false, tapeOnly = true)
+    }
+    val erased = page.strokes.single()
+    assertEquals(33, erased.points.size)
+    val even = ColdTapeCases.tape("-217007006", 33) { 51.13672f + 76.34375f * it / 32 to 120.28516f }
+      .copy(width = 13.1953125f)
+    for (stroke in listOf(erased, even)) {
+      bothDirections(stroke)
+      val production = rectangle(stroke)
+      val identical = Outline().also { LegacyTapeShape().build(stroke, it) }.identicalTo(production)
+      allStarts(stroke, production, areaLimit = !identical)
+    }
   }
 
   @Test fun erasedS07EndsUseRectangleAndMeetAllCriteriaForEveryStart() {
