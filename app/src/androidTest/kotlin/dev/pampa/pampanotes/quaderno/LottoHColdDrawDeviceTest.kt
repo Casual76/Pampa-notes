@@ -24,6 +24,8 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       "S07" to tapes.first(), "S07Bottom" to tapes.last(),
       "S07Vertical" to ColdTapeCases.vertical(tapes.first()),
       "S07BottomVertical" to ColdTapeCases.vertical(tapes.last()),
+      "S07Erased" to ColdTapeCases.erasedTail(tapes.single { it.id == "s07-5432" }, vertical = false, cut = .9375),
+      "nearMinimum" to ColdTapeCases.nearMinimum(),
       "hand" to hand.first(), "handBottom" to hand[55], "hand" to hand[4], "hand" to hand[5],
     )
     val full = TapeShape(optimize = false)
@@ -32,7 +34,7 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
     for ((sample, tape) in shapes) for (reverse in listOf(false, true)) {
       val stroke = if (reverse) ColdTapeCases.reversed(tape) else tape
       val label = "run=${++run} sample=$sample id=${stroke.id} reverse=$reverse"
-      val rectangle = sample.startsWith("S07")
+      val rectangle = !sample.startsWith("hand")
       val before = mutableListOf<ColdDrawStats>()
       val after = mutableListOf<ColdDrawStats>()
       val path = Path()
@@ -60,8 +62,7 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       if (!rectangle) ColdTapeCases.assertSamePath(label, legacy, commands)
       // La partenza del contorno imita la UNION di Skia misurata su Robolectric (SDK 34):
       // sul dispositivo si registra se coincide anche qui, i criteri sotto restano quelli che contano.
-      val identical = legacy.fillType == commands.fillType &&
-        legacy.bytes.toByteArray().contentEquals(commands.bytes.toByteArray())
+      val identical = legacy.identicalTo(commands)
       report("$label phase=commands identicalToLegacy=$identical")
       for (zoom in ColdTapeCases.zooms) {
         val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)

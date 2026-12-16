@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
@@ -62,6 +64,28 @@ internal object ColdTapeCases {
     return stroke.copy(points = points.buildOwned())
   }
 
+  /** Pezzo successivo al taglio trasversale, a distanza cut dal primo punto di S07. */
+  fun erasedTail(tape: PenStroke, vertical: Boolean, cut: Double): PenStroke {
+    val stroke = if (vertical) vertical(tape) else tape
+    val x = stroke.points.x(0).toDouble()
+    val y = stroke.points.y(0).toDouble()
+    val radius = 4f
+    val offset = cut - stroke.width / 2 - radius
+    val path = if (vertical) {
+      listOf(SheetPoint(x - 30, y + offset), SheetPoint(x + 30, y + offset))
+    } else {
+      listOf(SheetPoint(x + offset, y - 30), SheetPoint(x + offset, y + 30))
+    }
+    val page = NotePage(id = "s07-page", strokes = listOf(stroke))
+    return InkEdits.erase(page, path, radius, highlighterOnly = false, wholeStroke = false, tapeOnly = true)
+      .strokes.last()
+  }
+
+  fun nearMinimum(width: Float = 11f): PenStroke {
+    val length = maxOf(75f, 4f * width) + .0625f
+    return tape("near-minimum", 33) { i -> 50.5f + length * i / 32 to 50.375f }.copy(width = width)
+  }
+
   fun reversed(stroke: PenStroke): PenStroke {
     val p = stroke.points
     val points = InkPoints.Builder(p.size)
@@ -78,6 +102,9 @@ internal object ColdTapeCases {
       private set
     val bytes = ByteArrayOutputStream()
     private val data = DataOutputStream(bytes)
+
+    fun identicalTo(other: Outline) =
+      fillType == other.fillType && bytes.toByteArray().contentEquals(other.bytes.toByteArray())
 
     override fun moveTo(x: Float, y: Float) {
       data.writeByte(0)
@@ -176,7 +203,6 @@ internal object ColdTapeCases {
     val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
     val side = wave * zoom + 1f
     val corner = stroke.width * TapeShape.CORNER * zoom
-    val halo = ceil(side + corner).toInt() + 2
     val sweep = Path()
     addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
     val area = RectF().also { legacy.computeBounds(it, true) }
@@ -186,36 +212,11 @@ internal object ColdTapeCases {
     // Angoli del rettangolo prima di CornerPathEffect, indipendenti dalle onde.
     val extra = stroke.width * TapeShape.EXPAND
     rectangle.inset(-extra, -extra)
-    val left = floor(area.left * zoom).toInt() - halo
-    val top = floor(area.top * zoom).toInt() - halo
-    val width = ceil(area.right * zoom).toInt() - left + halo
-    val height = ceil(area.bottom * zoom).toInt() - top + halo
+    val left = floor(area.left * zoom).toInt() - 2
+    val top = floor(area.top * zoom).toInt() - 2
+    val right = ceil(area.right * zoom).toInt() + 2
+    val bottom = ceil(area.bottom * zoom).toInt() + 2
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    fun render(path: Path) = pixels(width, height) { canvas ->
-      canvas.translate(-left.toFloat(), -top.toFloat())
-      canvas.scale(zoom, zoom)
-      canvas.drawPath(path, paint)
-    }
-    val before = render(legacy)
-    val after = render(current)
-    val hit = render(sweep)
-    fun border(i: Int, alpha: Int): Boolean {
-      if (alpha in 1..254) return true
-      val x = left + i % width + .5f
-      val y = top + i / width + .5f
-      val cx = minOf(abs(x - rectangle.left * zoom), abs(x - rectangle.right * zoom))
-      val cy = minOf(abs(y - rectangle.top * zoom), abs(y - rectangle.bottom * zoom))
-      val radius = if (cx * cx + cy * cy <= corner * corner) side + corner else side
-      val limit = radius.toInt()
-      for (dy in 0..limit) {
-        for (dx in -limit..limit) {
-          if (dx * dx + dy * dy > radius * radius) continue
-          if (before[i + dy * width + dx] ushr 24 != alpha ||
-            before[i - dy * width + dx] ushr 24 != alpha) return true
-        }
-      }
-      return false
-    }
     var oldArea = 0L
     var newArea = 0L
     var far = 0
@@ -223,18 +224,56 @@ internal object ColdTapeCases {
     var missedLegacy = 0
     var missedSweep = 0
     var lostOpaque = 0
-    for (i in before.indices) {
-      val old = before[i] ushr 24
-      val new = after[i] ushr 24
-      oldArea += old
-      newArea += new
-      if (hit[i] ushr 24 != 0) {
-        sweepPixels++
-        if (old == 0) missedLegacy++
-        if (new == 0) missedSweep++
-        if (old == 255 && new != 255) lostOpaque++
+    // A w=1024 e zoom 8 una singola maschera ARGB supera il GiB. Su ogni tassello
+    // disegniamo anche il contorno circostante di G ma contiamo solo il centro, una volta.
+    val tile = 3072
+    for (y0 in top until bottom step tile) for (x0 in left until right step tile) {
+      val width = minOf(right - x0, tile)
+      val height = minOf(bottom - y0, tile)
+      val nearEndX = x0 <= rectangle.left * zoom + corner || x0 + width >= rectangle.right * zoom - corner
+      val nearEndY = y0 <= rectangle.top * zoom + corner || y0 + height >= rectangle.bottom * zoom - corner
+      val pad = ceil(if (nearEndX && nearEndY) side + corner else side).toInt() + 2
+      val stride = width + 2 * pad
+      fun render(path: Path) = pixels(stride, height + 2 * pad) { canvas ->
+        canvas.translate((pad - x0).toFloat(), (pad - y0).toFloat())
+        canvas.scale(zoom, zoom)
+        canvas.drawPath(path, paint)
       }
-      if (old != new && !border(i, old)) far++
+      val before = render(legacy)
+      val after = render(current)
+      val hit = render(sweep)
+      fun border(i: Int, alpha: Int, x: Float, y: Float): Boolean {
+        if (alpha in 1..254) return true
+        val cx = minOf(abs(x - rectangle.left * zoom), abs(x - rectangle.right * zoom))
+        val cy = minOf(abs(y - rectangle.top * zoom), abs(y - rectangle.bottom * zoom))
+        val radius = if (cx * cx + cy * cy <= corner * corner) side + corner else side
+        val limit = radius.toInt()
+        // Sui tratti lunghi quasi sempre basta il diametro orizzontale o verticale.
+        if (before[i - limit] ushr 24 != alpha || before[i + limit] ushr 24 != alpha ||
+          before[i - limit * stride] ushr 24 != alpha || before[i + limit * stride] ushr 24 != alpha) return true
+        for (dy in 0..limit) {
+          for (dx in -limit..limit) {
+            if (dx * dx + dy * dy > radius * radius) continue
+            if (before[i + dy * stride + dx] ushr 24 != alpha ||
+              before[i - dy * stride + dx] ushr 24 != alpha) return true
+          }
+        }
+        return false
+      }
+      for (y in 0 until height) for (x in 0 until width) {
+        val i = (y + pad) * stride + x + pad
+        val old = before[i] ushr 24
+        val new = after[i] ushr 24
+        oldArea += old
+        newArea += new
+        if (hit[i] ushr 24 != 0) {
+          sweepPixels++
+          if (old == 0) missedLegacy++
+          if (new == 0) missedSweep++
+          if (old == 255 && new != 255) lostOpaque++
+        }
+        if (old != new && !border(i, old, x0 + x + .5f, y0 + y + .5f)) far++
+      }
     }
     return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, lostOpaque)
   }

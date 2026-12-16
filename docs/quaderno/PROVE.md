@@ -121,13 +121,18 @@ I 57 nastri di S07 sono assiali e monotoni. Per questi nastri [TapeShape](../../
 
 Il rettangolo richiede un nastro consolidato a tinta unita largo almeno 10 unità e **almeno 32 segmenti accettati**. Come nel disegno, `squareSteps` scarta un campione quando entrambe le distanze dall’ultimo accettato sono ≤ 0,001 unità. Sui campioni rimasti una coordinata deve essere esattamente costante e l’altra deve procedere sempre nello stesso verso.
 
-- L’estensione `L` fra gli estremi accettati deve essere almeno `4 × w`. Sui nastri più corti la fase del bordo può spostare l’area di oltre l’1% anche con molti punti. In S07 l’estensione è 120 o 121 unità per una larghezza di 16.
+- L’estensione `L` fra gli estremi accettati deve essere almeno **`max(75, 4 × w)`** in unità del foglio. Il minimo assoluto conta fino a `w = 18,75`. A `w = 10` richiede 7,5 larghezze. Per S07, con `w = 16`, la soglia è 75 e le estensioni originali sono 120 o 121. Per `w = 128` bastano ancora 512 unità.
 - Si richiede `2 × L + 8 × r ≤ 3.584 × passo`, con il passo di `roughen` pari a `0,16 × w` limitato fra 1,2 e 10. Il perimetro prima dell’arrotondamento sovrastima quello da campionare. Il margine di 512 campioni sui 4.096 disponibili evita che il limite diradi i campioni agli angoli.
 - Per prudenza si richiede `64 × ulp(M + r) ≤ r`, dove `M` è il massimo valore assoluto fra le coordinate dei due estremi. Questo filtro restringe il ramo quando i Float sono poco precisi. L’identità geometrica degli sweep deriva già da asse e monotonia.
-- Il minimo di **tutti** i passi accettati da `squareSteps` deve essere almeno `18 × ulp(M + r)`. Alle 16 ULP osservate su Skia si aggiunge una ULP prudenziale per ciascun estremo del passo, perché `addSquareSegment` trasla le coordinate di ±`r` prima dell’unione. A quota 38.000 la soglia globale è 0,0703125 unità.
-- Sull’asse mobile, per ogni passo da `a` a `b`, si richiede anche `|b − a| ≥ 64 × ulp(max(|a|, |b|) + r)`. A larghezza 128 il fuzz ha trovato vertici collineari aggiuntivi nell’unione di G a 18 e 36 ULP locali (`fuzz-1206` e `fuzz-3067`). Si usa lo stesso margine del raggio alla scala del passo. Questo conserva il rettangolo per `skew-775702`, con giunzioni vicine all’origine e un estremo lontano. La soglia locale è 0,0078125 a x ≈ 1.500 e 0,25 sull’asse a quota 38.000. Il passo 1 di S07 vale almeno 256 ULP su entrambi gli assi.
+- Soltanto i passi **interni** devono rispettare `|b − a| ≥ 18 × ulp(max(|a|, |b|) + r)`, con `a` e `b` sull’asse mobile. Un passo diventa interno quando ha un predecessore e un successore accettati. Per il primo e l’ultimo vale il solo filtro di movimento. La quota dell’asse fisso interviene ancora nel controllo del raggio.
 
-In `s-60` i passi interni di 0,03125 unità valgono solo 8 ULP. Su Robolectric nativo SDK 34 G ripiega su `WINDING`. Con il solo controllo agli estremi il rettangolo perdeva l’1,18% di area al 75% e l’1,31% al 100%. Ora entrambi i versi conservano i comandi di G e la copertura ai quattro zoom.
+La soglia dei passi riguarda gli addensamenti che possono far fallire l’unione di G e produrre tanti contorni `WINDING`. A quota 38.000 un passo da 8 ULP vale 0,03125. In `s-60` l’estensione originale di 40 esclude già il rettangolo. La variante di 80 conserva gli stessi passi interni e prova il ripiego su G nei due versi. Sul banco SDK 34, forzando il rettangolo nella variante lunga, a 8 e 15 ULP l’area cambia di −1,082% al 75% in avanti e −1,003% al 100% a ritroso. A 16, 17 e 18 ULP l’unione riesce e lo scarto è zero ai quattro zoom. Alle 16 ULP misurate si aggiunge una ULP per estremo per l’arrotondamento delle coordinate traslate di ±`r` durante lo sweep.
+
+I campioni fissi `fuzz-1206` e `fuzz-3067` a larghezza 128 hanno passi da 18 e 36 ULP locali. I vertici collineari aggiuntivi di G cambiano i comandi e rispettano i tre criteri.
+
+`erasedS07EndsUseRectangleAndMeetAllCriteriaForEveryStart` taglia `s07-5432` con `InkEdits.erase` e raggio 4. In orizzontale il centro della gomma va da (322,9375 · 37477) a (322,9375 · 37537), in verticale da (304 · 37495,875) a (364 · 37495,875). Restano 121 punti e un primo passo rispettivamente di 0,0625 e 0,125. Entrambi i frammenti emettono un solo rettangolo senza unioni. A quota 37.500 la vecchia soglia globale di 0,0703125 escludeva il primo. La vecchia soglia locale di 0,25 sull’asse verticale escludeva il secondo. Contro le nove partenze gli scarti massimi di area sono 0,174% e 0,117% rispettivamente.
+
+Sul banco esterno Robolectric SDK 34 con grafica nativa, la mediana di `geometryNs[TAPE]` su cinque coppie alternate è scesa da 2.618,083 a 0,099 ms in orizzontale e da 2.239,257 a 0,095 ms in verticale rispetto a `48157d3`. Sono misure a JVM calda sullo stesso host carico. Per le misure sul dispositivo si usa H01.
 
 I nastri con motivo conservano la sagoma di G. In [TapeLook](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/ink/TapeLook.kt) il limite inferiore della sagoma determina la fase di `STRIPES`. Per tutti i motivi i limiti determinano la scala oltre 6.000 celle e la traslazione della `Picture`.
 
@@ -137,7 +142,7 @@ Il rettangolo ripete il contorno antiorario osservato nelle unioni pulite di G s
 
 #### Come controllare il contorno
 
-[ColdTapeTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/ink/ColdTapeTest.kt) e H01 usano [LegacyTapeShape](../../app/src/sharedTest/kotlin/dev/pampa/pampanotes/quaderno/ink/LegacyTapeShape.kt) come riferimento di G, inclusa la copia privata di `addSquareSegment` da `56a535d`. Ai quattro zoom (75%, 100%, 300% e 800%) si disegnano separatamente su trasparenza il solo riempimento di G, quello attuale e lo sweep quadrato di raggio `w/2`. Per ogni rettangolo e zoom si controllano tre proprietà anche quando Skia cambia il punto di partenza.
+[ColdTapeTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/ink/ColdTapeTest.kt) e H01 usano [LegacyTapeShape](../../app/src/sharedTest/kotlin/dev/pampa/pampanotes/quaderno/ink/LegacyTapeShape.kt) come riferimento di G, inclusa la copia privata di `addSquareSegment` da `56a535d`. Ai quattro zoom (75%, 100%, 300% e 800%) si disegnano separatamente su trasparenza il solo riempimento di G, quello attuale e lo sweep quadrato di raggio `w/2`. Per il rettangolo diretto contano tre proprietà. **L’identità dei comandi e del riempimento con G è un risultato osservato, non un requisito.**
 
 - Ogni pixel dello sweep di tocco e gomma ha alpha positivo nella sagoma attuale.
 - La somma degli alpha differisce al massimo dell’1% da G.
@@ -145,11 +150,28 @@ Il rettangolo ripete il contorno antiorario osservato nelle unioni pulite di G s
 
 `lostOpaque` conta i pixel dello sweep opachi in G che in H hanno alpha inferiore a 255. È una guardia d’identità. Solo a parità di comandi e riempimento si richiede zero. Quando il contorno cambia si registra il numero e si controlla comunque la copertura con `missedSweep`.
 
-Di serie si provano primo e ultimo S07 in entrambi i versi e su entrambi gli assi, i casi a y ≈ 38.000 e la soglia di quattro larghezze anche con passi da 0,002 agli estremi. Il caso `test-13` (33 punti, larghezza 11, estensione 46) verifica i comandi di G al bit e la copertura ai quattro zoom. Il verticale `almost` largo 16 resta su G sia con i cinque punti originali sia con 32 segmenti. Per i nastri consolidati fuori dal ramo si confrontano i comandi e il riempimento al bit, anche per la sinusoide di ampiezza 0,001, le quattro densità a mano libera e le estensioni oltre il budget. Per il live si confrontano il riempimento e i valori di `Path.approximate(0.01f)` con tolleranza zero.
+Di serie si provano primo e ultimo S07 nei due versi e su entrambi gli assi, i due tagli della gomma, i passi estremi appena sopra 0,001 e i due limiti di estensione. Il verticale `almost` largo 16 resta su G sia con i cinque punti originali sia con 32 segmenti. Fuori dal ramo si confrontano comandi e riempimento al bit, anche per la sinusoide di ampiezza 0,001, le quattro densità a mano libera e le estensioni oltre il budget. Per il live si confrontano il riempimento e i valori di `Path.approximate(0.01f)` con tolleranza zero.
 
-`seededAxialFuzzMatchesLottoGCommandsForRectanglesAndFallbacks` usa il seme `0x507_0060` e varia asse, verso, larghezza, quota e passi corti agli estremi o interni. Su SDK 34 i comandi e il riempimento coincidono con G in tutti i 200 casi di serie (69 rettangoli, 131 unioni complete). **`PAMPA_QUADERNO_STRESS=1`** estende il fuzz a 4.096 casi (1.540 rettangoli, 2.556 unioni complete, nessuna differenza), la prova S07 a tutti i 57 nastri su entrambi gli assi e nei due versi, e quella a mano libera a tutte le 57 varianti.
+`alternativeRectangleStartsMeetAllCriteriaAtFourZooms` simula un’unione di G rettangolare con partenza da ciascuno dei quattro vertici nei due versi, più `addRect` orario, prima dell’arrotondamento e delle onde. Il riferimento per l’area e la fascia è sempre **G alternativo** e il candidato è H di produzione. La verifica del cambio di partenza copre queste nove configurazioni sui campioni provati. Lo scarto massimo misurato sui quattro S07 (primo e ultimo, sui due assi) è 0,141%. Sul campione storico `wide` a larghezza 128 è 0,107%. Per i casi in cui G restituisce più contorni o perde lo sweep si usa il confronto con l’unione effettiva.
 
-`alternativeRectangleStartsCoverS07AndReportAreaAndBorderAtFourZooms` forza i quattro vertici nei due versi e `addRect` orario prima dell’arrotondamento. Su SDK 34 i 144 confronti S07 rispettano le tre proprietà, con area tra −0,141% e +0,077% rispetto a G. Per sette partenze un pixel dell’ultimo S07 orizzontale al 75% perde parte dell’opacità e resta coperto. Si registrano anche due casi diagnostici. A larghezza 128 lo scarto resta entro lo 0,108%. In `test-13` al 75% supera l’1% con partenza in alto a sinistra in senso orario (−1,215%, anche con `addRect`) e in alto a destra in senso antiorario (−1,246%). Con la partenza di produzione su SDK 34 `test-13` coincide con G.
+Al 75% `test-13` (33 punti, `w = 11`, `L = 46`) con il rettangolo di `48157d3` supera l’1% rispetto a due partenze di G. Lo scarto è +1,230% dall’alto a sinistra in senso orario (anche con `addRect`) e +1,261% dall’alto a destra in senso antiorario. Ora resta su G. Su SDK 34 nativo, variando il minimo assoluto su 480 nastri per soglia (larghezze 10–48, due zoom 75 e 100%, nove partenze), il massimo scarto assoluto misurato è 0,830% a 64, 0,727% a 72 e 0,599% a 75. Si usa 75 per conservare margine anche sulle larghezze piccole.
+
+`allNineStartsMeetAreaSweepAndBorderJustAboveMinimumSpan` usa `L = max(75, 4 × w) + 0,0625` con nove partenze e quattro zoom per larghezza. La tabella riporta i massimi scarti assoluti di area su SDK 34. I pixel scoperti in H e quelli diversi fuori fascia sono zero. Le maschere grandi si confrontano a tasselli, con il margine per misurare il bordo e senza contare due volte la sovrapposizione.
+
+| Larghezze | Massimo per larghezza, nello stesso ordine |
+| --- | --- |
+| 10 · 11 · 12 · 16 | 0,154% · 0,301% · 0,130% · 0,176% |
+| 18,75 · 19 · 24 · 32 · 64 | 0,386% · 0,326% · 0,159% · 0,231% · 0,133% |
+| 128 · 256 · 512 · 1024 (stress) | 0,124% · 0,102% · 0,100% · 0,098% |
+
+`seededAxialFuzzChecksCoverageAndExactFallbacks` usa il seme `0x507_0060`. Alterna tagli reali di S07, passi di 18–40 ULP globali raggruppati a un estremo seguiti da un salto lungo, addensamenti interni, passi estremi e larghezze grandi. Per ogni rettangolo verifica i tre criteri contro G canonico e contro una delle nove partenze a rotazione ai quattro zoom. Per ogni ripiego verifica l’identità con G. Su SDK 34 tutti i ripieghi hanno gli stessi comandi e riempimento di G. Nei rettangoli si osservano i risultati seguenti.
+
+| Fuzz | Rettangoli | Di cui identici a G | Ripieghi | Scarto massimo di area |
+| --- | ---: | ---: | ---: | ---: |
+| 200 di serie | 161 | 141 | 39 | 0,559% |
+| 2.400 in stress | 2.067 | 1.835 | 333 | 0,829% |
+
+**`PAMPA_QUADERNO_STRESS=1`** abilita anche le nove partenze sul campione storico `wide` e alle larghezze da 128 a 1024 vicino alla soglia. Estende la prova S07 a tutti i 57 nastri su entrambi gli assi e nei due versi e quella a mano libera a tutte le 57 varianti.
 
 Si controllano separatamente coperto, velatura e primo piano, miniatura, ramo vettoriale PDF, immagine di stampa e conteggi di `TapeCost` e `PrintBudget`. Sul dispositivo [TapeOutputDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/output/TapeOutputDeviceTest.kt) scrive e riapre il PDF con un nastro da 120 segmenti sulla pagina vettoriale e uno breve sulla pagina densa.
 
@@ -163,7 +185,9 @@ Ritagli interni all’800% confrontano il primo disegno e il ridisegno di `Noteb
 
 #### Difetto storico di Skia e mano libera
 
-Con rettangoli sovrapposti quasi degeneri Skia può restituire successo da `Path.Op.UNION` e perdere parte dell’interno. **In questo caso prevale la copertura dello sweep.** Con larghezza 128, 31 passi da 0,0011 e un ultimo passo da 512, al 75% G ha lasciato scoperti 36.180 pixel dello sweep e H nessuno. La somma degli alpha di H è risultata circa il 347% più alta di G. La prova `unbalancedStepsCoverSweepAndRecordLegacySkiaLoss` richiede la copertura in H e registra la perdita di G senza imporla ad altre versioni di Skia.
+Con rettangoli sovrapposti quasi degeneri Skia può restituire successo da `Path.Op.UNION` e perdere parte dell’interno. **In questo caso prevale la copertura dello sweep.** In `skew-775702` (larghezza 128, 31 passi da 0,0011 e un ultimo passo da 512) al 75% su SDK 34 G lascia scoperti 36.180 pixel dello sweep e H nessuno. La somma degli alpha di H è circa il 347% più alta di G. `unbalancedStepsCoverSweepAtOriginAndAfterTranslation` controlla la copertura sia all’origine sia dopo la traslazione di (192, 500). La perdita di G resta diagnostica.
+
+**La protezione dipende dalla posizione.** Nella traslazione di (192, 500) i piccoli passi valgono almeno 36 ULP sull’asse mobile dopo l’espansione del raggio e H costruisce il rettangolo. Traslando di (1500, 50) possono valere solo 9 ULP e si usa G. Il ramo non ripara quindi ogni possibile perdita storica di Skia.
 
 Il problema è stato osservato anche nell’unione completa di G su `s07-388` e `s07-485` a mano libera nella Skia di Robolectric. La prova `recordLegacySkiaSweepLossOnHand388And485` registra `unionOk`, i pixel dello sweep scoperti dopo l’unione (`missedUnion`) e quelli scoperti dopo le onde (`missedFinal`). È una misura diagnostica. Un’altra Skia può restituire zero perdite e la prova resta valida.
 
@@ -175,7 +199,7 @@ La velocizzazione dei nastri a mano libera è rinviata. Un lotto futuro potrà c
 
 | Metodo | Cosa leggere |
 |---|---|
-| `h01TapeUnionAndPixels` | Primo e ultimo S07 su entrambi gli assi e in entrambi i versi, più campioni a mano libera inclusi 388 e 485. Alterna G e percorso attuale, 20 misure per configurazione (2 su emulatore). `geometry` misura la sagoma intera, `union` la sola unione. Annotare l’esito di `phase=commands identicalToLegacy=…` per ciascun campione su Android 8, 11 e 17. `phase=pixels` riporta le somme degli alpha, le perdite dello sweep, `lostOpaque` e le differenze fuori fascia. |
+| `h01TapeUnionAndPixels` | Primo e ultimo S07 su entrambi gli assi, il frammento orizzontale della gomma, un nastro largo 11 ed esteso 75,0625 e i campioni a mano libera inclusi 388 e 485, tutti in entrambi i versi. Alterna G e percorso attuale, 20 misure per configurazione (2 su emulatore). `geometry` misura la sagoma intera, `union` la sola unione. Annotare l’esito di `phase=commands identicalToLegacy=…` per ciascun campione su Android 8, 11 e 17. `phase=pixels` riporta le somme degli alpha, le perdite dello sweep, `lostOpaque` e le differenze fuori fascia. |
 | `h02FirstBandByContent` | Primo disegno e ridisegno con foto a cache vuota per variante. Pagina completa, tre coppie `hand` e `handFull` invertendo la seconda, `handPlaced`, pagina senza nastri, soli nastri, tutti i tratti senza foto, pagina senza gli otto tratti a cavallo. Le varianti si applicano in memoria dopo la lettura del PN. |
 | `h03OpenToFirstUsableBandByPhase` | G01 con osservatore. 20 aperture (2 su emulatore). La visita preliminare di `prepareSnapshot` ha una riga `phase=prepare` con `samples=680489` da `preparation.samples` (680.481 punti più otto giunzioni). Il tempo complessivo include la preparazione. I contatori di disegno comprendono solo le due visite successive. |
 | `h04FiveOffscreenTripsByPhase` | Cinque giri di G03 per variante. `newTapes` e `newOrdinary` possono sovrapporsi. `onlyLongWindows` isola le sole ricostruzioni dei tratti a più blocchi. Una serie vuota riporta il conteggio zero. |

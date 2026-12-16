@@ -125,7 +125,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
     var second = 0
     var penultimate = 0
     var last = 0
-    var minStep = Float.POSITIVE_INFINITY
+    var previousTooClose = false
     var horizontal = false
     var forward = false
     val count = squareSteps(p, 0 until p.size, MIN_MOVE) { a, b ->
@@ -140,30 +140,27 @@ internal class TapeShape(private val optimize: Boolean = true) {
       val from = if (horizontal) p.x(a) else p.y(a)
       val to = if (horizontal) p.x(b) else p.y(b)
       if ((to > from) != forward) return 0
-      val step = abs(to - from)
-      // Nei nastri larghi Skia lascia talvolta vertici collineari anche a 36 ulp
-      // locali. Usiamo il margine del raggio sull'asse mobile, alla quota del passo,
-      // per conservare le giunzioni vicine all'origine anche con un estremo lontano.
-      if (step < 64f * Math.ulp(maxOf(abs(from), abs(to)) + r)) return 0
-      minStep = minOf(minStep, step)
+      // Il primo e l'ultimo passo possono essere ritagli della gomma appena
+      // sopra MIN_MOVE. Un passo è interno solo quando ne arriva un altro.
+      if (previousTooClose) return 0
+      // Con passi interni sotto 16 ulp locali G può ripiegare su WINDING.
+      // Lasciamo una ulp per estremo per le traslazioni di ±r nello sweep.
+      previousTooClose = a != 0 && abs(to - from) < 18f * Math.ulp(maxOf(abs(from), abs(to)) + r)
       penultimate = a
       last = b
     }
     if (count < MIN_SEGMENTS) return 0
     val span = if (horizontal) abs(p.x(last) - p.x(0)) else abs(p.y(last) - p.y(0))
-    if (span < MIN_SPAN_WIDTHS * w) return 0
+    // Su nastri stretti e corti basta cambiare la partenza di Skia per spostare
+    // l'area oltre l'1% al 75%. Per quelli larghi bastano quattro larghezze.
+    if (span < maxOf(MIN_SPAN, MIN_SPAN_WIDTHS * w)) return 0
     // Il perimetro prima di arrotondare è un limite superiore. Lasciamo un ottavo
     // del budget libero per evitare che roughen diradi i campioni agli angoli.
     if (2f * span + 8f * r > RECTANGLE_SAMPLES * sampleStep(w)) return 0
     // Filtro prudenziale sulla risoluzione dei Float, non necessario per l'identità
     // degli sweep. Per monotonia il valore assoluto massimo si trova a un estremo.
     val extent = maxOf(maxOf(abs(p.x(0)), abs(p.y(0))), maxOf(abs(p.x(last)), abs(p.y(last))))
-    val ulp = Math.ulp(extent + r)
-    if (64f * ulp > r) return 0
-    // Anche giunzioni interne troppo vicine possono far fallire la UNION di G.
-    // Oltre alle 16 ulp misurate su Skia lasciamo una ulp per estremo del passo
-    // per l'arrotondamento delle coordinate traslate di ±r in addSquareSegment.
-    if (minStep < 18f * ulp) return 0
+    if (64f * Math.ulp(extent + r) > r) return 0
     // UNION di G su Skia gira in senso antiorario dal lato alto. In orizzontale
     // parte dalla giunzione più a sinistra, anche disegnando a ritroso.
     // Il punto collineare e il ritorno esplicito fissano la fase delle onde.
@@ -272,6 +269,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
   internal companion object {
     private const val MIN_MOVE = 1e-3f
     private const val MIN_SEGMENTS = 32
+    private const val MIN_SPAN = 75f
     private const val MIN_SPAN_WIDTHS = 4f
     internal const val MIN_WIDTH = 10f
     /** Corner radius of the squared ends, as a fraction of the width. */
