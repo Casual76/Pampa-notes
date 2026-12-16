@@ -30,7 +30,9 @@ internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
  */
 internal class Lifted(val ids: Set<String>, val strokes: List<PenStroke>, val matrix: Matrix?)
 
-class NotebookInkRenderer internal constructor(private val index: InkIndex, private val cachePaths: Boolean) {
+class NotebookInkRenderer internal constructor(
+  private val index: InkIndex, private val cachePaths: Boolean, private val optimizeTapes: Boolean = true,
+) {
   constructor() : this(InkIndex(), true)
   private val clip = Rect()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -42,10 +44,11 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
   }
   private var paths = InkPaths()
-  private var tapeShape = TapeShape()
+  private var tapeShape = TapeShape(optimizeTapes)
   internal val tapeBuilds get() = tapeShape.builds
   private val tapeLook = TapeLook()
   private var scratch = Path()
+  private var pendingTape = Path()
   /** P1 · Cache LRU a budget punti/forme per evitare ricostruzioni Path a 120 Hz su zoom-out 75% e fogli densi (S07). */
   private val cache = LinkedHashMap<InkWindow, Geometry>(256, 0.75f, true)
   /**
@@ -106,6 +109,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     layer: InkLayer, snapshot: Boolean = false, uncovered: ((String) -> Float)? = null,
     skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
   ) {
+    val observer = index.stats
     onSheet(canvas, toScreen) {
       // I pezzi della gomma che l'ultimo fotogramma non ha usato non servono più.
       if (kept.isNotEmpty()) kept.entries.removeAll { it.value.lastFrame != frame }
@@ -113,17 +117,17 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
       val drawStroke = { stroke: PenStroke, window: InkWindow ->
         val tape = stroke.brush == Brush.TAPE
         if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
-          val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+          val geometry = if (cachePaths) cached(window, observer) else null
           geometry?.lastFrame = frame
           val reveal = uncovered?.invoke(stroke.id) ?: 0f
           val replaced = pieces?.invoke(stroke)
           when {
-            replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, 0f) }
+            replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, 0f, observer) }
             stroke.id in skip || lifted?.ids?.contains(stroke.id) == true -> Unit
-            else -> render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal)
+            else -> render(canvas, stroke, window.runs, toScreen, dark, geometry, observer, reveal)
           }
         } else if (cachePaths && tape) {
-          cache[window]?.lastFrame = frame
+          cached(window, observer, create = false)?.lastFrame = frame
         }
       }
       val wash = if (uncovered == null || layer == InkLayer.TAPE) null else { stroke: PenStroke, window: InkWindow ->
@@ -131,39 +135,39 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         if (reveal > 0f && lifted?.ids?.contains(stroke.id) != true) {
           val replaced = pieces?.invoke(stroke)
           if (replaced != null) replaced.forEach {
-            tapeLook.drawUnder(canvas, tapePath(it, keptGeometry(it)), displayColor(it, dark), reveal)
+            drawWash(canvas, it, keptGeometry(it), dark, reveal, observer)
           } else {
-            val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+            val geometry = if (cachePaths) cached(window, observer) else null
             geometry?.lastFrame = frame
-            tapeLook.drawUnder(canvas, tapePath(stroke, geometry), displayColor(stroke, dark), reveal)
+            drawWash(canvas, stroke, geometry, dark, reveal, observer)
           }
         }
       }
-      if (snapshot) index.prepareSnapshot(strokes, clip) else index.prepare(strokes, clip)
+      if (snapshot) index.prepareSnapshot(strokes, clip, observer) else index.prepare(strokes, clip, observer)
       // L9 · Ogni tratto sollevato resta nel proprio piano: velature, evidenziatori, penne, nastri.
       if (wash != null) {
-        index.visitTapes(wash)
+        index.visitTapeShapes(wash)
         if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
           val reveal = uncovered?.invoke(stroke.id) ?: 0f
-          if (reveal > 0f) drawLiftedWash(canvas, stroke, lifted.matrix, dark, reveal)
+          if (reveal > 0f) drawLiftedWash(canvas, stroke, lifted.matrix, dark, reveal, observer)
         }
       }
       if (layer != InkLayer.TAPE) {
         index.visitMarkers(drawStroke)
         if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.HIGHLIGHTER) {
-          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f)
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f, observer)
         }
         index.visitPens(drawStroke)
         if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush != Brush.HIGHLIGHTER && stroke.brush != Brush.TAPE) {
-          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f)
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f, observer)
         }
       }
-      index.visitTapes(drawStroke)
+      index.visitTapeShapes(drawStroke)
       if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
         if (layer == InkLayer.ALL || layer == InkLayer.TAPE) {
-          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, 0f)
+          drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, 0f, observer)
         } else if (cachePaths && lifted.matrix != null) {
-          cache[index.fullWindow(stroke)]?.lastFrame = frame
+          cached(index.fullWindow(stroke, observer), observer, create = false)?.lastFrame = frame
         }
       }
       if (strokes.isEmpty() && cache.isNotEmpty()) {
@@ -181,18 +185,19 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     canvas: Canvas, toScreen: Matrix, dark: Boolean, uncovered: ((String) -> Float)? = null, unit: Float = 0f,
     pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
   ) {
+    val observer = index.stats
     onSheet(canvas, toScreen) {
-      index.visitTapes { stroke, window ->
-        if (lifted?.ids?.contains(stroke.id) == true) return@visitTapes
-        val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+      index.visitTapeShapes { stroke, window ->
+        if (lifted?.ids?.contains(stroke.id) == true) return@visitTapeShapes
+        val geometry = if (cachePaths) cached(window, observer) else null
         geometry?.lastFrame = frame
         val reveal = uncovered?.invoke(stroke.id) ?: 0f
         val replaced = pieces?.invoke(stroke)
-        if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, unit) }
-        else render(canvas, stroke, window.runs, toScreen, dark, geometry, reveal, unit)
+        if (replaced != null) replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, unit, observer) }
+        else render(canvas, stroke, window.runs, toScreen, dark, geometry, observer, reveal, unit)
       }
       if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.TAPE) {
-        drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, unit)
+        drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, uncovered?.invoke(stroke.id) ?: 0f, unit, observer)
       }
     }
   }
@@ -202,36 +207,49 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   /** N1 · Un tratto di una selezione in movimento, sul foglio già trasformato da [onSheet]. */
   private fun drawLifted(
     canvas: Canvas, stroke: PenStroke, matrix: Matrix?, toScreen: Matrix, dark: Boolean, reveal: Float, unit: Float,
+    observer: ColdDrawStats?,
   ) {
     if (matrix == null) {
-      renderKept(canvas, stroke, toScreen, dark, reveal, unit)
+      renderKept(canvas, stroke, toScreen, dark, reveal, unit, observer)
       return
     }
-    val window = index.fullWindow(stroke)
-    val geometry = if (cachePaths) cache[window] ?: admit(window) else null
+    val window = index.fullWindow(stroke, observer)
+    val geometry = if (cachePaths) cached(window, observer) else null
     geometry?.lastFrame = frame
     liftedScreen.set(toScreen)
     liftedScreen.preConcat(matrix)
     val saved = canvas.save()
     try {
       canvas.concat(matrix)
-      render(canvas, stroke, window.runs, liftedScreen, dark, geometry, reveal, unit)
+      render(canvas, stroke, window.runs, liftedScreen, dark, geometry, observer, reveal, unit)
     } finally {
       canvas.restoreToCount(saved)
     }
   }
 
-  private fun drawLiftedWash(canvas: Canvas, stroke: PenStroke, matrix: Matrix?, dark: Boolean, reveal: Float) {
+  private fun drawWash(
+    canvas: Canvas, stroke: PenStroke, geometry: Geometry?, dark: Boolean, reveal: Float, observer: ColdDrawStats?,
+  ) {
+    val path = tapePath(stroke, geometry, observer)
+    val color = displayColor(stroke, dark)
+    val start = observer.startNs
+    tapeLook.drawUnder(canvas, path, color, reveal)
+    observer?.let { it.tapeRasterNs += System.nanoTime() - start }
+  }
+
+  private fun drawLiftedWash(
+    canvas: Canvas, stroke: PenStroke, matrix: Matrix?, dark: Boolean, reveal: Float, observer: ColdDrawStats?,
+  ) {
     val geometry = if (matrix == null) keptGeometry(stroke)
       else if (cachePaths) {
-        val window = index.fullWindow(stroke)
-        cache[window] ?: admit(window)
+        val window = index.fullWindow(stroke, observer)
+        cached(window, observer)
       } else null
     geometry?.lastFrame = frame
     val saved = canvas.save()
     try {
       if (matrix != null) canvas.concat(matrix)
-      tapeLook.drawUnder(canvas, tapePath(stroke, geometry), displayColor(stroke, dark), reveal)
+      drawWash(canvas, stroke, geometry, dark, reveal, observer)
     } finally {
       canvas.restoreToCount(saved)
     }
@@ -243,7 +261,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
    */
   internal fun cover(canvas: Canvas, stroke: PenStroke, toScreen: Matrix) {
     onSheet(canvas, toScreen) {
-      val shape = tapePath(stroke, keptGeometry(stroke))
+      val shape = tapePath(stroke, keptGeometry(stroke), index.stats)
       canvas.drawPath(shape, hole)
       holeEdge.strokeWidth = (stroke.width * TapeLook.COVERED_EDGE).coerceIn(TapeLook.MIN_EDGE, TapeLook.MAX_EDGE)
       canvas.drawPath(shape, holeEdge)
@@ -264,7 +282,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         }
         liveGeometry
       }
-      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry, live = true)
+      render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, geometry, index.stats, live = true)
     }
   }
 
@@ -311,12 +329,12 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   /** D40 · Solo i tratti [runs] di un tratto in corso (mai un nastro): quelli che toccano l'area da ridisegnare. */
   internal fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, runs: List<IntRange>) {
     if (runs.isEmpty()) return
-    onSheet(canvas, toScreen) { render(canvas, stroke, runs, toScreen, dark, null) }
+    onSheet(canvas, toScreen) { render(canvas, stroke, runs, toScreen, dark, null, index.stats) }
   }
 
   /** Un tratto ridisegnato spesso, con la geometria tenuta per identità finché [forgetKept] non la lascia andare. */
   internal fun drawKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
-    onSheet(canvas, toScreen) { renderKept(canvas, stroke, toScreen, dark, 0f, 0f) }
+    onSheet(canvas, toScreen) { renderKept(canvas, stroke, toScreen, dark, 0f, 0f, index.stats) }
   }
 
   internal fun forgetKept(stroke: PenStroke? = null) {
@@ -326,8 +344,10 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
   private fun keptGeometry(stroke: PenStroke): Geometry =
     kept.getOrPut(stroke) { Geometry() }.also { it.lastFrame = frame }
 
-  private fun renderKept(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, reveal: Float, unit: Float) {
-    render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, keptGeometry(stroke), reveal, unit)
+  private fun renderKept(
+    canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean, reveal: Float, unit: Float, observer: ColdDrawStats?,
+  ) {
+    render(canvas, stroke, listOf(0 until stroke.points.size), toScreen, dark, keptGeometry(stroke), observer, reveal, unit)
   }
 
   fun clear() {
@@ -339,10 +359,11 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     resetLiveNative()
     liveNativeStroke = null
     paths = InkPaths()
-    tapeShape = TapeShape()
+    tapeShape = TapeShape(optimizeTapes)
     liveTape = null
     liveGeometry = Geometry()
     scratch = Path()
+    pendingTape = Path()
   }
 
   private inline fun onSheet(canvas: Canvas, toScreen: Matrix, block: () -> Unit) {
@@ -355,31 +376,60 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     }
   }
 
-  private class Geometry {
+  private class Geometry(val tapeKey: InkWindow? = null) {
+    var weight = 0
     var lastFrame = 0L
     var path: Path? = null
     var native: Stroke? = null
     var nativeColor = 0
     var rejected = false
-    var pattern: TapePatternCache? = null
+    private var pattern: TapePatternCache? = null
+
+    fun patternCache(): TapePatternCache {
+      // Anche se la LRU rifiuta la sagoma, componi il motivo in una Picture per
+      // questo solo disegno. La registrazione copia il clip di pendingTape.
+      if (tapeKey != null && weight == 0) return TapePatternCache()
+      return pattern ?: TapePatternCache().also { pattern = it }
+    }
   }
 
-  private fun admit(window: InkWindow): Geometry? {
-    if (window.pointCount > MAX_POINTS) return null
-    if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) {
+  // Anche il passaggio che rinvia il nastro legge la LRU (senza ammettere una nuova forma).
+  @Suppress("NOTHING_TO_INLINE")
+  private inline fun cached(window: InkWindow, observer: ColdDrawStats?, create: Boolean = true): Geometry? {
+    val start = observer.startNs
+    val found = cache[window]
+    val result = when {
+      found != null || !create -> found
+      // Ammissione solo quando tapePath conosce il numero di comandi della sagoma.
+      window.tape -> Geometry(tapeKey = window)
+      else -> admit(window, Geometry(), window.pointCount, observer)
+    }
+    observer?.let {
+      if (found == null) it.misses++ else it.hits++
+      it.cacheNs += System.nanoTime() - start
+    }
+    return result
+  }
+
+  private fun admit(window: InkWindow, geometry: Geometry, weight: Int, observer: ColdDrawStats?): Geometry? {
+    if (weight > MAX_POINTS) return null
+    if (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS) {
       val iter = cache.entries.iterator()
-      while (iter.hasNext() && (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS)) {
+      while (iter.hasNext() && (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS)) {
         val eldest = iter.next()
         // M1 · LinkedHashMap accessOrder mette i nodi del frame corrente in coda: appena incontriamo `lastFrame == frame`
         // tutti i successivi sono del frame corrente → `break` O(1) ammortizzato anziché scansione O(N²).
         if (eldest.value.lastFrame == frame) break
-        cachedPoints -= eldest.key.pointCount
+        cachedPoints -= eldest.value.weight
         iter.remove()
+        observer?.let { it.evictions++ }
       }
     }
-    if (cache.size >= MAX_SHAPES || cachedPoints + window.pointCount > MAX_POINTS) return null
-    cachedPoints += window.pointCount
-    return Geometry().also { cache[window] = it }
+    if (cache.size >= MAX_SHAPES || cachedPoints + weight > MAX_POINTS) return null
+    cachedPoints += weight
+    geometry.weight = weight
+    cache[window] = geometry
+    return geometry
   }
 
   private fun render(
@@ -389,36 +439,59 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     toScreen: Matrix,
     dark: Boolean,
     geometry: Geometry?,
+    observer: ColdDrawStats?,
     reveal: Float = 0f,
     unit: Float = 0f,
     live: Boolean = false,
   ) {
     val color = displayColor(stroke, dark)
     if (stroke.brush == Brush.TAPE) {
-      val pattern = if (live) null else geometry?.let { it.pattern ?: TapePatternCache().also { cache -> it.pattern = cache } }
       val skipOutline = live && stroke.points.size > 2
-      tapeLook.draw(canvas, stroke, tapePath(stroke, geometry, live), color, reveal, unit, pattern, skipOutline)
+      val path = tapePath(stroke, geometry, observer, live)
+      val pattern = if (live || stroke.tape?.isDefault != false) null else geometry?.patternCache()
+      val start = observer.startNs
+      tapeLook.draw(canvas, stroke, path, color, reveal, unit, pattern, skipOutline)
+      observer?.let { it.tapeRasterNs += System.nanoTime() - start }
       return
     }
     if (color ushr 24 == 0) return
     if (canvas.isHardwareAccelerated && !nativeUnavailable && geometry?.rejected != true &&
       stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
-      drawNative(canvas, stroke, toScreen, color, geometry)) return
+      drawNative(canvas, stroke, toScreen, color, geometry, observer)) return
     val path = geometry?.path ?: (if (geometry == null) scratch else Path()).also {
       geometryBuilds++
+      val start = observer.startNs
       paths.build(stroke, runs, it)
+      observer?.geometry(stroke, start)
       geometry?.path = it
     }
     paint.color = color
     canvas.drawPath(path, paint)
   }
 
-  // A tape's outline depends on the whole strip, so a cached window keeps the whole shape.
-  private fun tapePath(stroke: PenStroke, geometry: Geometry?, live: Boolean = false): Path =
-    geometry?.path ?: (if (geometry == null) scratch else Path()).also {
-      tapeShape.build(stroke, it, live)
-      geometry?.path = it
+  // Per i nastri anche la chiave è quella del tratto intero, indipendente dalla zona visibile.
+  private fun tapePath(stroke: PenStroke, geometry: Geometry?, observer: ColdDrawStats?, live: Boolean = false): Path {
+    geometry?.path?.let { return it }
+    val key = geometry?.tapeKey
+    val path = when {
+      geometry == null -> scratch
+      key != null -> pendingTape
+      else -> Path() // live o pezzo conservato per identità
     }
+    tapeShape.build(stroke, path, live, observer)
+    if (key != null) {
+      val start = observer.startNs
+      // Un quadTo per campione, un moveTo e un close per contorno.
+      val verbs = tapeShape.segments + 2 * tapeShape.contours
+      val admitted = admit(key, geometry, maxOf(1, verbs), observer)
+      observer?.let { it.cacheNs += System.nanoTime() - start }
+      // In caso di rifiuto solo il disegno corrente usa il Path, senza conservarlo.
+      if (admitted == null) return path
+      pendingTape = Path()
+    }
+    geometry?.path = path
+    return path
+  }
 
   private fun displayColor(stroke: PenStroke, dark: Boolean): Int {
     val rgb = stroke.color and 0xffffff
@@ -439,6 +512,7 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
     toScreen: Matrix,
     color: Int,
     geometry: Geometry?,
+    observer: ColdDrawStats?,
   ): Boolean {
     try {
       if (!FluidInk.nativeAvailable) {
@@ -446,7 +520,13 @@ class NotebookInkRenderer internal constructor(private val index: InkIndex, priv
         return false
       }
       val renderer = nativeRenderer ?: CanvasStrokeRenderer.create().also { nativeRenderer = it }
-      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: nativeStroke(stroke, color).also { geometryBuilds++ }
+      val native = geometry?.takeIf { it.nativeColor == color }?.native ?: run {
+        val start = observer.startNs
+        nativeStroke(stroke, color).also {
+          geometryBuilds++
+          observer?.geometry(stroke, start)
+        }
+      }
       if (native == null) {
         geometry?.rejected = true
         return false

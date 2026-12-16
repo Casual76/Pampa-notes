@@ -16,6 +16,8 @@ import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
+import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
+import dev.pampa.pampanotes.quaderno.ink.startNs
 import dev.pampa.pampanotes.quaderno.media.setCrop
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -35,6 +37,7 @@ internal val NotePage.paperFollowsTheme: Boolean
   } != true
 
 internal class PaperRenderer {
+  var stats: ColdDrawStats? = null
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val clock = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
@@ -56,6 +59,8 @@ internal class PaperRenderer {
     try {
       canvas.concat(matrix)
       if (!canvas.clipRect(0f, 0f, page.width, page.height) || !canvas.getClipBounds(clip)) return
+      val observer = stats
+      val start = observer.startNs
       val follows = page.paperFollowsTheme
       val themed = dark && follows
       canvas.drawColor(if (follows) page.paperTint.backgroundArgb(themed) else Color.WHITE)
@@ -71,7 +76,10 @@ internal class PaperRenderer {
           else missing(canvas, dark = false)
         }
       }
-      for (image in page.images) if (image.id !in hidden) place(canvas, image, page.width, themed, bitmap, missingMedia)
+      val photos = observer.startNs
+      observer?.let { it.paperNs += photos - start }
+      for (image in page.images) if (image.id !in hidden) place(canvas, image, page.width, themed, bitmap, missingMedia, observer)
+      observer?.let { it.photoNs += System.nanoTime() - photos }
     } finally {
       canvas.restoreToCount(saved)
     }
@@ -90,7 +98,10 @@ internal class PaperRenderer {
       if (extra != null) canvas.concat(extra)
       if (!canvas.getClipBounds(clip)) return
       val themed = dark && page.paperFollowsTheme
-      for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia)
+      val observer = stats
+      val photos = observer.startNs
+      for (image in images) place(canvas, image, page.width, themed, bitmap, missingMedia, observer)
+      observer?.let { it.photoNs += System.nanoTime() - photos }
     } finally {
       canvas.restoreToCount(saved)
     }
@@ -98,7 +109,9 @@ internal class PaperRenderer {
 
   private fun place(
     canvas: Canvas, image: PageImage, pageWidth: Float, themed: Boolean, bitmap: AssetBitmap, missingMedia: Set<String>,
+    observer: ColdDrawStats?,
   ) {
+    observer?.let { it.photosExamined++ }
     val centerX = image.left + image.width / 2f
     val centerY = image.top + image.height / 2f
     val radius = hypot(image.width, image.height) / 2f
@@ -107,6 +120,7 @@ internal class PaperRenderer {
     canvas.withRotation(image.rotation, centerX, centerY) {
       area.set(image.left, image.top, image.left + image.width, image.top + image.height)
       if (!canvas.quickRejectCompat(area)) {
+        observer?.let { it.photosVisible++ }
         if (image.asset.sha256 in missingMedia) waiting(canvas, pageWidth, themed)
         else {
           val original = bitmap(image.asset, null)

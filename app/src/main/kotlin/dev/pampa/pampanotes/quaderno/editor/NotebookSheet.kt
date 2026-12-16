@@ -30,6 +30,7 @@ import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.InkClipboard
+import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
@@ -40,7 +41,11 @@ import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal open class NotebookSheet(context: Context) : ViewGroup(context) {
+internal open class NotebookSheet(
+  context: Context,
+  /** Il banco può riaprire lo stesso foglio con l'unione completa di riferimento. */
+  private val optimizeTapes: Boolean = true,
+) : ViewGroup(context) {
   val editor = NotebookTextView(context)
   var readingOnly = false
     set(value) {
@@ -297,12 +302,13 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
   private val toScreen = Matrix()
   private val slotMatrix = Matrix()
   private val slotRect = RectF()
-  private class PageInk(
-    val index: InkIndex = InkIndex(),
-    val renderer: NotebookInkRenderer = NotebookInkRenderer(index, cachePaths = true),
-  )
+  private class PageInk(optimizeTapes: Boolean) {
+    val index = InkIndex()
+    val renderer = NotebookInkRenderer(index, cachePaths = true, optimizeTapes = optimizeTapes)
+  }
   private class CachedText(val width: Float, val text: PageText, val dark: Boolean, val layout: PrintText?)
   private var evictedInkBuilds = 0
+  private var evictedTapeBuilds = 0
   private val pageInks = LinkedHashMap<String, PageInk>(8, 0.75f, true)
   private val pageTexts = LinkedHashMap<String, CachedText>(8, 0.75f, true)
   private val paper = PaperRenderer()
@@ -399,13 +405,23 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
     }
   }
 
-  private fun inkFor(pageId: String): PageInk = pageInks.getOrPut(pageId) { PageInk() }
+  internal var drawStats: ColdDrawStats? = null
+    set(value) {
+      field = value
+      paper.stats = value
+      for (ink in pageInks.values) ink.index.stats = value
+    }
+
+  private fun inkFor(pageId: String): PageInk = pageInks.getOrPut(pageId) {
+    PageInk(optimizeTapes).also { it.index.stats = drawStats }
+  }
 
   private fun activeInk(): PageInk = inkFor(page.id)
 
   private fun clearInkCaches() {
     for (entry in pageInks.values) {
       evictedInkBuilds += entry.renderer.geometryBuilds
+      evictedTapeBuilds += entry.renderer.tapeBuilds
       entry.renderer.clear()
     }
     pageInks.clear()
@@ -460,6 +476,7 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
         val entry = it.next()
         if (entry.key !in keep) {
           evictedInkBuilds += entry.value.renderer.geometryBuilds
+          evictedTapeBuilds += entry.value.renderer.tapeBuilds
           entry.value.renderer.clear()
           it.remove()
         }
@@ -1827,6 +1844,8 @@ internal open class NotebookSheet(context: Context) : ViewGroup(context) {
 
   /** Per le prove: quante geometrie d'inchiostro il foglio ha costruito finora. */
   internal val inkGeometryBuilds: Int get() = evictedInkBuilds + pageInks.values.sumOf { it.renderer.geometryBuilds }
+
+  internal val inkTapeBuilds: Int get() = evictedTapeBuilds + pageInks.values.sumOf { it.renderer.tapeBuilds }
 
   /** D40 · I nastri che coprono la carta in vista: lo strato bagnato resta sotto di loro. */
   internal fun coveringTapes(): List<PenStroke> = activeInk().index.visibleTapes().filter { study.reveal(it.id) <= 0f }

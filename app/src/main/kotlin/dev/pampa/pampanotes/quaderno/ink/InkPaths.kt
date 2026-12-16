@@ -105,29 +105,33 @@ internal fun addSquareSweep(
   var movingSegments = 0
   for (run in runs) {
     if (run.isEmpty()) continue
-    var x = points.x(run.first)
-    var y = points.y(run.first)
-    var moved = false
-    for (i in run.first + 1..run.last) {
-      val nextX = points.x(i)
-      val nextY = points.y(i)
-      val dx = abs(nextX - x)
-      val dy = abs(nextY - y)
-      if (dx <= minStep && dy <= minStep) continue
-      moved = true
-      movingSegments++
-      addSquareSegment(x, y, nextX, nextY, radius, out)
-      x = nextX
-      y = nextY
+    val count = squareSteps(points, run, minStep) { a, b ->
+      addSquareSegment(points.x(a), points.y(a), points.x(b), points.y(b), radius, out)
     }
-    if (!moved) {
+    movingSegments += count
+    if (count == 0) {
+      val x = points.x(run.first)
+      val y = points.y(run.first)
       out.addRect(x - radius, y - radius, x + radius, y + radius, Path.Direction.CW)
     }
   }
   return movingSegments
 }
 
-private fun addSquareSegment(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, out: Path) {
+/** Il confronto è sempre con l'ultimo campione accettato, anche per la scelta dell'unione. */
+internal inline fun squareSteps(points: InkPoints, run: IntRange, minStep: Float, emit: (Int, Int) -> Unit): Int {
+  var last = run.first
+  var count = 0
+  for (i in run.first + 1..run.last) {
+    if (abs(points.x(i) - points.x(last)) <= minStep && abs(points.y(i) - points.y(last)) <= minStep) continue
+    emit(last, i)
+    last = i
+    count++
+  }
+  return count
+}
+
+internal fun addSquareSegment(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, out: Path) {
   val ax: Float
   val ay: Float
   val bx: Float

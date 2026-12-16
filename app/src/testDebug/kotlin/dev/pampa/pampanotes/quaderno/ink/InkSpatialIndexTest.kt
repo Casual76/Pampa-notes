@@ -143,7 +143,7 @@ class InkSpatialIndexTest {
     assertNotSame(restored, visible(page))
   }
 
-  @Test fun leavingThePageInvalidatesDisjointRunsEvenWhenTheTreeSkipsTheStroke() {
+  @Test fun returningToDisjointRunsReusesTheirWindowEvenWhenTheTreeSkipsTheStroke() {
     val line = stroke(0, Brush.HIGHLIGHTER, count = 3073) {
       add(if (it == 0 || it == 3072) 10f else 500f, 100f, it)
     }
@@ -156,7 +156,7 @@ class InkSpatialIndexTest {
       index.visitSnapshot(strokes, Rect(0, 8000, 40, 8100)) { _, _ -> error("Outside page") }
     }
     assertEquals(2, windows.size)
-    assertNotSame(windows.first(), windows.last())
+    assertSame(windows.first(), windows.last())
     windows.forEach { assertEquals(listOf(0..512, 2560..3072), it.runs) }
   }
 
