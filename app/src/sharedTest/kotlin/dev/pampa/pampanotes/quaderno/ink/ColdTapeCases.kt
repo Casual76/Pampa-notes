@@ -86,6 +86,21 @@ internal object ColdTapeCases {
     return tape("near-minimum", 33) { i -> 50.5f + length * i / 32 to 50.375f }.copy(width = width)
   }
 
+  /** Due nastri stretti in cui G, al 75%, dipende da solo dalla partenza per più dell'1%.
+   * Il primo è il pezzo centrale lasciato da due tagli reali della gomma. */
+  fun startSensitive(): List<PenStroke> {
+    val tape = tape("143635161", 33) { 48.375f + 2.5f * it to 37_500.34375f }.copy(width = 11.015625f)
+    var page = NotePage(id = "page", strokes = listOf(tape))
+    for (x in listOf(41.3046875, 136.6328125)) {
+      page = InkEdits.erase(page, listOf(SheetPoint(x, 37_470.0), SheetPoint(x, 37_530.0)), 4f,
+        highlighterOnly = false, wholeStroke = false, tapeOnly = true)
+    }
+    val erased = page.strokes.single()
+    assertEquals(33, erased.points.size)
+    val even = tape("-217007006", 33) { 51.13672f + 76.34375f * it / 32 to 120.28516f }.copy(width = 13.1953125f)
+    return listOf(erased, even)
+  }
+
   fun reversed(stroke: PenStroke): PenStroke {
     val p = stroke.points
     val points = InkPoints.Builder(p.size)

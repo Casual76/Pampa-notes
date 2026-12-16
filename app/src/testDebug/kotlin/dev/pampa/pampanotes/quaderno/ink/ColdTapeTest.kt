@@ -374,17 +374,7 @@ class ColdTapeTest {
   /** Vicino al minimo, su larghezze frazionarie, una partenza diversa sposta G da solo di oltre l'1% al 75%.
    * Dove H coincide con G non vi aggiunge niente e lo scarto si registra. Altrimenti resta il limite dell'1%. */
   @Test fun narrowTapesWhereLottoGItselfDependsOnTheStartAddNothingToLottoG() {
-    val tape = ColdTapeCases.tape("143635161", 33) { 48.375f + 2.5f * it to 37_500.34375f }.copy(width = 11.015625f)
-    var page = NotePage(id = "page", strokes = listOf(tape))
-    for (x in listOf(41.3046875, 136.6328125)) {
-      page = InkEdits.erase(page, listOf(SheetPoint(x, 37_470.0), SheetPoint(x, 37_530.0)), 4f,
-        highlighterOnly = false, wholeStroke = false, tapeOnly = true)
-    }
-    val erased = page.strokes.single()
-    assertEquals(33, erased.points.size)
-    val even = ColdTapeCases.tape("-217007006", 33) { 51.13672f + 76.34375f * it / 32 to 120.28516f }
-      .copy(width = 13.1953125f)
-    for (stroke in listOf(erased, even)) {
+    for (stroke in ColdTapeCases.startSensitive()) {
       bothDirections(stroke)
       val production = rectangle(stroke)
       val identical = Outline().also { LegacyTapeShape().build(stroke, it) }.identicalTo(production)
@@ -439,7 +429,7 @@ class ColdTapeTest {
       if (result.missedLegacy == 0) result.assertRectangle(label, identicalToLegacy = false)
       println("QUADERNO_H $label zoom=0.75 unionOk=${legacy.unionResult != null} " +
         "missedLegacy=${result.missedLegacy} missedSweep=${result.missedSweep} " +
-        "legacyAlpha=${result.oldArea} currentAlpha=${result.newArea}")
+        "legacyAlpha=${result.oldArea} currentAlpha=${result.newArea} far=${result.far}")
     }
   }
 

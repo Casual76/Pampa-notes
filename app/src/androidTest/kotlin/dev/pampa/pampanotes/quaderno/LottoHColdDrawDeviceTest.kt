@@ -26,6 +26,9 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       "S07BottomVertical" to ColdTapeCases.vertical(tapes.last()),
       "S07Erased" to ColdTapeCases.erasedTail(tapes.single { it.id == "s07-5432" }, vertical = false, cut = .9375),
       "nearMinimum" to ColdTapeCases.nearMinimum(),
+      // Senza deroga: contro la G vera di questo dispositivo vale il limite fisso dell'1%.
+      "startSensitiveErased" to ColdTapeCases.startSensitive().first(),
+      "startSensitiveEven" to ColdTapeCases.startSensitive().last(),
       "hand" to hand.first(), "handBottom" to hand[55], "hand" to hand[4], "hand" to hand[5],
     )
     val full = TapeShape(optimize = false)
