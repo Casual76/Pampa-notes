@@ -11,7 +11,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Riferimento del Lotto G (fda71b2^), per i confronti di comandi e copertura.
+/** Riferimento del Lotto G (56a535d), per i confronti di comandi e copertura.
  * Congelati sweep completo, arrotondamento e onde. Nessuna normalizzazione. */
 internal class LegacyTapeShape {
   private val rounder = Paint().apply { style = Paint.Style.FILL }
@@ -84,6 +84,41 @@ internal class LegacyTapeShape {
     roughen(cornered, out, w, stroke.id.hashCode())
     if (out.isEmpty) out.set(cornered)
     out.fillType = source.fillType
+  }
+
+  // Copia privata di InkPaths.kt (56a535d), indipendente dallo sweep attuale.
+  private fun addSquareSegment(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, out: Path) {
+    val ax: Float
+    val ay: Float
+    val bx: Float
+    val by: Float
+    if (x0 <= x1) {
+      ax = x0; ay = y0; bx = x1; by = y1
+    } else {
+      ax = x1; ay = y1; bx = x0; by = y0
+    }
+    when {
+      ax == bx -> out.addRect(ax - r, minOf(ay, by) - r, ax + r, maxOf(ay, by) + r, Path.Direction.CW)
+      ay == by -> out.addRect(ax - r, ay - r, bx + r, ay + r, Path.Direction.CW)
+      ay < by -> {
+        out.moveTo(ax - r, ay - r)
+        out.lineTo(ax + r, ay - r)
+        out.lineTo(bx + r, by - r)
+        out.lineTo(bx + r, by + r)
+        out.lineTo(bx - r, by + r)
+        out.lineTo(ax - r, ay + r)
+        out.close()
+      }
+      else -> {
+        out.moveTo(ax - r, ay - r)
+        out.lineTo(bx - r, by - r)
+        out.lineTo(bx + r, by - r)
+        out.lineTo(bx + r, by + r)
+        out.lineTo(ax + r, ay + r)
+        out.lineTo(ax - r, ay + r)
+        out.close()
+      }
+    }
   }
 
   /**

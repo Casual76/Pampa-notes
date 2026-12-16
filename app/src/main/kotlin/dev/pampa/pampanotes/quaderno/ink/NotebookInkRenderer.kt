@@ -48,6 +48,7 @@ class NotebookInkRenderer internal constructor(
   internal val tapeBuilds get() = tapeShape.builds
   private val tapeLook = TapeLook()
   private var scratch = Path()
+  private var pendingTape = Path()
   /** P1 · Cache LRU a budget punti/forme per evitare ricostruzioni Path a 120 Hz su zoom-out 75% e fogli densi (S07). */
   private val cache = LinkedHashMap<InkWindow, Geometry>(256, 0.75f, true)
   /**
@@ -362,6 +363,7 @@ class NotebookInkRenderer internal constructor(
     liveTape = null
     liveGeometry = Geometry()
     scratch = Path()
+    pendingTape = Path()
   }
 
   private inline fun onSheet(canvas: Canvas, toScreen: Matrix, block: () -> Unit) {
@@ -468,18 +470,28 @@ class NotebookInkRenderer internal constructor(
   }
 
   // Per i nastri anche la chiave è quella del tratto intero, indipendente dalla zona visibile.
-  private fun tapePath(stroke: PenStroke, geometry: Geometry?, observer: ColdDrawStats?, live: Boolean = false): Path =
-    geometry?.path ?: (if (geometry == null) scratch else Path()).also {
-      tapeShape.build(stroke, it, live, observer)
-      geometry?.path = it
-      if (geometry != null && geometry.tapeKey != null) {
-        val start = observer.startNs
-        // Un quadTo per campione, un moveTo e un close per contorno.
-        val verbs = tapeShape.segments + 2 * tapeShape.contours
-        admit(geometry.tapeKey, geometry, maxOf(1, verbs), observer)
-        observer?.let { stats -> stats.cacheNs += System.nanoTime() - start }
-      }
+  private fun tapePath(stroke: PenStroke, geometry: Geometry?, observer: ColdDrawStats?, live: Boolean = false): Path {
+    geometry?.path?.let { return it }
+    val key = geometry?.tapeKey
+    val path = when {
+      geometry == null -> scratch
+      key != null -> pendingTape
+      else -> Path() // live o pezzo conservato per identità
     }
+    tapeShape.build(stroke, path, live, observer)
+    if (key != null) {
+      val start = observer.startNs
+      // Un quadTo per campione, un moveTo e un close per contorno.
+      val verbs = tapeShape.segments + 2 * tapeShape.contours
+      val admitted = admit(key, geometry, maxOf(1, verbs), observer)
+      observer?.let { it.cacheNs += System.nanoTime() - start }
+      // In caso di rifiuto solo il disegno corrente usa il Path, senza conservarlo.
+      if (admitted == null) return path
+      pendingTape = Path()
+    }
+    geometry?.path = path
+    return path
+  }
 
   private fun displayColor(stroke: PenStroke, dark: Boolean): Int {
     val rgb = stroke.color and 0xffffff

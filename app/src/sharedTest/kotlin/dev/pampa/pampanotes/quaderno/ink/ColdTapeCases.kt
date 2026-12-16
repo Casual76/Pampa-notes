@@ -152,26 +152,32 @@ internal object ColdTapeCases {
 
   data class Coverage(
     val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
-    val missedLegacy: Int, val missedSweep: Int,
+    val missedLegacy: Int, val missedSweep: Int, val lostOpaque: Int,
   ) {
     fun assertRectangle(label: String) {
       assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
       assertEquals("$label diversi lontano dal bordo", 0, far)
       assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
+      assertEquals("$label pixel dello sweep opachi in G diventati traslucidi", 0, lostOpaque)
       assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
     }
   }
 
-  /** Tre maschere indipendenti su trasparenza. Solo l'alpha di G definisce la fascia del bordo. */
+  /** Tre maschere indipendenti su trasparenza. L'alpha di G individua il bordo, lo sweep gli angoli. */
   fun coverage(stroke: PenStroke, legacy: Path, current: Path, zoom: Float): Coverage {
     val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
-    val radius = (wave + stroke.width * TapeShape.CORNER) * zoom + 1f
-    val halo = ceil(radius).toInt() + 2
+    val side = wave * zoom + 1f
+    val corner = stroke.width * TapeShape.CORNER * zoom
+    val halo = ceil(side + corner).toInt() + 2
     val sweep = Path()
     addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
     val area = RectF().also { legacy.computeBounds(it, true) }
     area.union(RectF().also { current.computeBounds(it, true) })
-    area.union(RectF().also { sweep.computeBounds(it, true) })
+    val rectangle = RectF().also { sweep.computeBounds(it, true) }
+    area.union(rectangle)
+    // Angoli del rettangolo prima di CornerPathEffect, indipendenti dalle onde.
+    val extra = stroke.width * TapeShape.EXPAND
+    rectangle.inset(-extra, -extra)
     val left = floor(area.left * zoom).toInt() - halo
     val top = floor(area.top * zoom).toInt() - halo
     val width = ceil(area.right * zoom).toInt() - left + halo
@@ -187,9 +193,14 @@ internal object ColdTapeCases {
     val hit = render(sweep)
     fun border(i: Int, alpha: Int): Boolean {
       if (alpha in 1..254) return true
-      for (dy in 0..halo) {
-        if (dy > radius) break
-        for (dx in -halo..halo) {
+      val x = left + i % width + .5f
+      val y = top + i / width + .5f
+      val cx = minOf(abs(x - rectangle.left * zoom), abs(x - rectangle.right * zoom))
+      val cy = minOf(abs(y - rectangle.top * zoom), abs(y - rectangle.bottom * zoom))
+      val radius = if (cx * cx + cy * cy <= corner * corner) side + corner else side
+      val limit = radius.toInt()
+      for (dy in 0..limit) {
+        for (dx in -limit..limit) {
           if (dx * dx + dy * dy > radius * radius) continue
           if (before[i + dy * width + dx] ushr 24 != alpha ||
             before[i - dy * width + dx] ushr 24 != alpha) return true
@@ -203,6 +214,7 @@ internal object ColdTapeCases {
     var sweepPixels = 0
     var missedLegacy = 0
     var missedSweep = 0
+    var lostOpaque = 0
     for (i in before.indices) {
       val old = before[i] ushr 24
       val new = after[i] ushr 24
@@ -212,9 +224,10 @@ internal object ColdTapeCases {
         sweepPixels++
         if (old == 0) missedLegacy++
         if (new == 0) missedSweep++
+        if (old == 255 && new != 255) lostOpaque++
       }
       if (old != new && !border(i, old)) far++
     }
-    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep)
+    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, lostOpaque)
   }
 }

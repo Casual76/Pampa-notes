@@ -117,11 +117,14 @@ internal class TapeShape(private val optimize: Boolean = true) {
    * Ogni coppia di sweep consecutivi condivide il quadrato al punto di giunzione. */
   private fun addRectangle(p: InkPoints, w: Float, r: Float): Int {
     if (!r.isFinite()) return 0
+    var second = 0
+    var penultimate = 0
     var last = 0
     var horizontal = false
     var forward = false
     val count = squareSteps(p, 0 until p.size, MIN_MOVE) { a, b ->
       if (a == 0) {
+        second = b
         horizontal = p.y(b) == p.y(0)
         forward = if (horizontal) p.x(b) > p.x(0) else p.y(b) > p.y(0)
       }
@@ -131,6 +134,7 @@ internal class TapeShape(private val optimize: Boolean = true) {
       } else {
         if (p.x(b) != p.x(0) || (p.y(b) > p.y(a)) != forward) return 0
       }
+      penultimate = a
       last = b
     }
     if (count < MIN_SEGMENTS) return 0
@@ -142,9 +146,28 @@ internal class TapeShape(private val optimize: Boolean = true) {
     // Filtro prudenziale sulla risoluzione dei Float, non necessario per l'identità
     // degli sweep. Per monotonia il valore assoluto massimo si trova a un estremo.
     val extent = maxOf(maxOf(abs(p.x(0)), abs(p.y(0))), maxOf(abs(p.x(last)), abs(p.y(last))))
-    if (64f * Math.ulp(extent + r) > r) return 0
-    // addRect parte in alto a sinistra e procede in senso orario in entrambi i versi.
-    addSquareSegment(p.x(0), p.y(0), p.x(last), p.y(last), r, body)
+    val ulp = Math.ulp(extent + r)
+    if (64f * ulp > r) return 0
+    // Sotto 16 ulp Skia può fondere le giunzioni con gli estremi. Cambia la fase
+    // delle onde e al 75% alcuni pixel dello sweep possono perdere opacità.
+    val firstStep = if (horizontal) abs(p.x(second) - p.x(0)) else abs(p.y(second) - p.y(0))
+    val lastStep = if (horizontal) abs(p.x(last) - p.x(penultimate)) else abs(p.y(last) - p.y(penultimate))
+    if (minOf(firstStep, lastStep) < 16f * ulp) return 0
+    // UNION di G su Skia gira in senso antiorario dal lato alto. In orizzontale
+    // parte dalla giunzione più a sinistra, anche disegnando a ritroso.
+    // Il punto collineare e il ritorno esplicito fissano la fase delle onde.
+    val left = minOf(p.x(0), p.x(last)) - r
+    val right = maxOf(p.x(0), p.x(last)) + r
+    val top = minOf(p.y(0), p.y(last)) - r
+    val bottom = maxOf(p.y(0), p.y(last)) + r
+    val start = if (horizontal) p.x(if (forward) second else penultimate) - r else right
+    body.moveTo(start, top)
+    body.lineTo(left, top)
+    body.lineTo(left, bottom)
+    body.lineTo(right, bottom)
+    body.lineTo(right, top)
+    if (horizontal) body.lineTo(start, top)
+    body.close()
     body.fillType = Path.FillType.EVEN_ODD
     return count
   }
