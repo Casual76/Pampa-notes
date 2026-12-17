@@ -2,13 +2,20 @@ package dev.pampa.pampanotes.quaderno.tools
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -17,13 +24,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
-import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsule
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContentAnchor
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContentTransition
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassNested
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidIconSize
+import dev.antigravity.fluidengine.ui.fluid.currentGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.fluidCapsuleInsets
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassContentAnchor
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassId
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassPanel
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassTouchShield
+import dev.antigravity.fluidengine.ui.fluid.fluidNotificationAvoidance
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 
 internal enum class DockKind { Tools, Formatting, Selection, Eyedropper, Reading }
 
@@ -37,51 +63,84 @@ internal class DockFace(
   val content: @Composable RowScope.() -> Unit,
 )
 
-/**
- * Le capsule in fondo al foglio. [lower] non si muove mai: quando c'è posto per due, [upper] spunta da dietro di lei e
- * ci rientra.
- */
-@Composable
-internal fun DockStack(
-  modifier: Modifier = Modifier,
-  upper: @Composable () -> DockFace?,
-  lower: @Composable () -> DockFace?,
-) {
-  Column(
-    modifier = modifier,
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-  ) {
-    DockCapsule(placement = FluidFloatingCapsulePlacement.Free, face = upper)
-    DockCapsule(placement = FluidFloatingCapsulePlacement.Free, face = lower)
-  }
-}
+/** Lo spazio di due capsule, una sopra l'altra. */
+private val DockRoom = FluidFloatingCapsuleDefaults.Height * 2 + FluidMetrics.GlassSpacing
 
 /**
- * La capsula in fondo al foglio è un vetro solo, che cambia larghezza e comandi: passando dagli strumenti alla
- * selezione non ne sparisce una e non ne compare un'altra. Con un [face] nullo si ritira come ogni capsula dell'engine.
+ * Quello che sta in fondo al foglio: una capsula che cambia larghezza e comandi con [face] e, quando c'è posto per due,
+ * quella di [below] sotto di lei. Sono due pezzi dello stesso piano di vetro dell'engine: la seconda si stacca dalla
+ * prima, che intanto sale a farle posto, e andandosene ci rientra. Un volto nullo se ne va come ogni vetro dell'engine.
  *
- * [face] è una lambda perché lo stato dei singoli dock (un pannello aperto, un lavoro in corso) ricomponga la capsula
- * e non la pagina che la contiene.
+ * I volti sono lambda perché lo stato dei singoli dock (un pannello aperto, un lavoro in corso) ricomponga le capsule e
+ * non la pagina che le contiene.
  */
 @Composable
 internal fun DockCapsule(
   modifier: Modifier = Modifier,
-  placement: FluidFloatingCapsulePlacement = FluidFloatingCapsulePlacement.ReplacingTabBar,
+  below: @Composable () -> DockFace? = { null },
   face: @Composable () -> DockFace?,
 ) {
-  val now = face()
-  val last = remember { arrayOfNulls<DockFace>(1) }
-  if (now != null) last[0] = now
-  val shown = last[0]
-  FluidFloatingCapsule(modifier = modifier, visible = now != null, placement = placement, label = shown?.label) {
-    if (shown != null) DockContent(shown, live = now != null)
+  // Fuori dal piano: i pannelli che un dock apre non sono pezzi del suo vetro.
+  val above = face()
+  val under = below()
+  val names = rememberFluidGlassNamespace()
+  var height by remember { mutableIntStateOf(0) }
+  CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    FluidGlassContainer(
+      modifier
+        .fluidCapsuleInsets(FluidFloatingCapsulePlacement.ReplacingTabBar, avoidKeyboard = true)
+        // Viaggia solo ciò che si sposta dentro il piano: il suo riquadro tiene sempre il posto di due capsule, e la
+        // tastiera lo porta con sé senza cambiarlo. Alla pagina si dice l'altezza di quelle che ci sono.
+        .layout { measurable, constraints ->
+          val plane = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+          val taken = constraints.constrainHeight(height)
+          layout(plane.width, taken) { plane.place(0, taken - plane.height) }
+        }
+        // Il vetro in viaggio non lascia passare i tocchi al foglio.
+        .fluidGlassTouchShield(),
+    ) {
+      Box(Modifier.fillMaxWidth().heightIn(min = DockRoom), contentAlignment = Alignment.BottomCenter) {
+        Column(
+          modifier = Modifier.onSizeChanged { height = it.height },
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+        ) {
+          if (above != null) DockGlass(above, Modifier.fluidGlassId("dock", names))
+          if (under != null) DockGlass(under, Modifier.fluidGlassId("below", names))
+        }
+      }
+    }
+  }
+}
+
+/** Una capsula del piano, fatta come `FluidFloatingCapsule`, che però ha un piano suo e non può nascere da un'altra. */
+@Composable
+private fun DockGlass(face: DockFace, id: Modifier) {
+  Row(
+    modifier = Modifier
+      .heightIn(min = FluidFloatingCapsuleDefaults.Height)
+      .fluidNotificationAvoidance()
+      // Un tocco fra due comandi non arriva al foglio.
+      .pointerInput(Unit) { detectTapGestures { } }
+      .then(id)
+      .fluidGlassContentAnchor(FluidGlassContentAnchor.Start)
+      .fluidGlassPanel(currentGlassBackdrop(), GlassDefaults.floatingTint(), FluidCapsuleShape)
+      .padding(FluidFloatingCapsuleDefaults.ContentPadding)
+      .semantics {
+        isTraversalGroup = true
+        if (face.label != null) paneTitle = face.label
+      },
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    FluidGlassNested {
+      CompositionLocalProvider(LocalFluidIconSize provides FluidMetrics.CapsuleIconSize) { DockContent(face) }
+    }
   }
 }
 
 /** Chi esce si sfoca mentre chi entra si fa nitido, e la capsula prende subito la misura di chi entra. */
 @Composable
-private fun DockContent(shown: DockFace, live: Boolean) {
+private fun DockContent(shown: DockFace) {
   var width by remember { mutableIntStateOf(0) }
   // Tornando a un volto che sta ancora uscendo, l'engine ne apre uno strato nuovo: di due uguali vale l'ultimo.
   val changes = remember { intArrayOf(0) }
@@ -112,7 +171,7 @@ private fun DockContent(shown: DockFace, live: Boolean) {
         face.trailing?.invoke(this)
       }
       // I comandi che se ne vanno sono ancora a schermo per un istante, ma parlano di uno stato che non c'è più.
-      if (!arriving || !live) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
+      if (!arriving) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
         awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
       })
     }

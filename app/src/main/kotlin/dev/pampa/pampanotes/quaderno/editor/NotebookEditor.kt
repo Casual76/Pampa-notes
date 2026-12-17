@@ -1228,17 +1228,16 @@ internal fun NotebookEditor(
         val typing = !readingOnly && selection.isEmpty() && tools.selected == EditorTool.TEXT
         val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
         // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
-        DockStack(
+        DockCapsule(
           // Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta va a capo.
-          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { if (!eyedropperActive) dockHeight = it.height }
-            .fluidCapsuleInsets(FluidFloatingCapsulePlacement.ReplacingTabBar, avoidKeyboard = true),
-          upper = {
+          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { if (!eyedropperActive) dockHeight = it.height },
+          below = {
             if (stack) formattingDock(
               canvas?.editor, formatting, dark && page.paperFollowsTheme,
               { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
             else null
           },
-          lower = {
+          face = {
             when {
               readingOnly -> tapeReadingDock(canvas?.study)
               selection.isNotEmpty() -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,

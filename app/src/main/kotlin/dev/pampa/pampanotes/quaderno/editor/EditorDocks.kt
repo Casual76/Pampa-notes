@@ -33,7 +33,7 @@ import dev.pampa.pampanotes.quaderno.tools.DockFace
 import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
-/** Il formato del testo: sopra gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
+/** Il formato del testo: sotto gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
 @Composable
 internal fun formattingDock(
   editor: NotebookTextView?,

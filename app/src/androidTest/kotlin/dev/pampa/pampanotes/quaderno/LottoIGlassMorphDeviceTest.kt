@@ -47,7 +47,7 @@ import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.editor.*
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
-import dev.pampa.pampanotes.quaderno.tools.DockStack
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.toolDock
@@ -208,10 +208,10 @@ class LottoIGlassMorphDeviceTest {
     var reading by mutableStateOf(false)
     var typing by mutableStateOf(false)
     film(160.dp, {
-      DockStack(Modifier.align(Alignment.BottomCenter), upper = {
+      DockCapsule(Modifier.align(Alignment.BottomCenter), below = {
         if (typing) formattingDock(null, TextFormatting(TextStyle()), dark = false, pen = {}, undo = {}, redo = {},
           canUndo = false, canRedo = false, stacked = true) else null
-      }, lower = {
+      }, face = {
         when {
           reading -> null
           selected.isNotEmpty() -> selectionDock(NotebookDocument(pages = listOf(page)), page, selected,

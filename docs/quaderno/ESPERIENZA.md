@@ -119,11 +119,12 @@ Aprire e chiudere il pannello deve lasciare intatti punto di lettura, strumento,
 1. **Da chi nasce?** Le frecce fra i segnalibri nascono dalla stella, «Segna» dalla pausa, «Modifica» prende il posto di «Inserisci». Un tasto senza vicini compare per lente, non di colpo.
 2. **È lo stesso tasto che cambia?** Se il posto è quello e cambia solo l'azione, è un vetro solo con un'altra icona. Una capsula che cambia contenuto resta la stessa capsula: in fondo al foglio strumenti, formato, selezione, contagocce e lettura sono un vetro unico che cambia larghezza ([`DockCapsule.kt`](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/tools/DockCapsule.kt)).
 3. **Cosa resta fermo?** I tasti che non c'entrano non si spostano. Una riga allineata a destra cresce verso sinistra. Se ne nascono due, il tasto che resta sta in mezzo: chi è a due posti di distanza non nasce da lui, compare e basta.
-4. **E quando se ne va?** Fa la strada al contrario, mai sparire di colpo. Una seconda barra spunta da dietro quella che c’è già e lì dietro rientra: con la tastiera il formato del testo sale sopra gli strumenti, che restano fermi (`DockStack`).
+4. **E quando se ne va?** Fa la strada al contrario, mai sparire di colpo. Vale anche per una barra intera: con la tastiera il formato del testo si stacca dagli strumenti e va a stare **sotto** di loro, nell'ordine dei riferimenti del 12 dicembre. Gli strumenti salgono a fargli posto e, quando se ne va, lo riprendono dentro.
 
 Come si scrive, con `FluidGlassContainer` dell'engine:
 
-- il contenitore è **sempre montato** e non cambia misura: tutta la riga, o tutto il foglio. Se nascesse col tasto o si allargasse con lui, il viaggio partirebbe dal punto sbagliato;
+- il contenitore è **sempre montato** e non cambia misura: tutta la riga, o tutto il foglio. Se nascesse col tasto o si allargasse con lui, il viaggio partirebbe dal punto sbagliato. Se dentro può nascere una seconda barra, il posto per lei c'è da subito;
+- due `FluidFloatingCapsule` non nascono una dall'altra, perché ognuna ha un piano suo. Due barre vicine sono due `fluidGlassPanel` nello stesso contenitore, e i margini della tastiera stanno fuori;
 - ogni tasto ha un `fluidGlassId` stabile, scritto prima del vetro. Stesso id vuol dire stesso vetro;
 - la distanza fra vicini resta sotto i 16 dp, o l'engine non li riconosce come tali;
 - un vetro sopra il foglio sta fuori dalla sorgente che rifrange. La maniglia di un cursore resta fuori dal contenitore;

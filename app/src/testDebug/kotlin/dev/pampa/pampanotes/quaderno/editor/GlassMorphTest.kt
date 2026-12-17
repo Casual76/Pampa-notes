@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.RectF
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -34,7 +37,7 @@ import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
-import dev.pampa.pampanotes.quaderno.tools.DockStack
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.toolDock
@@ -205,6 +208,8 @@ class GlassMorphTest {
   private var eyedropper by mutableStateOf(false)
   private var typing by mutableStateOf(false)
   private var toolCalls = 0
+  private var sheetCalls = 0
+  private var dockHeight = 0
 
   private fun now(ms: Long, change: () -> Unit) {
     change()
@@ -217,11 +222,12 @@ class GlassMorphTest {
     val stroke = PenStroke(id = "s", points = InkPoints.Builder().apply { add(20f, 20f, 0); add(120f, 40f, 12) }.build())
     val page = NotePage(strokes = listOf(stroke))
     scene {
+      Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { sheetCalls++ } })
       val scroll = rememberScrollState()
-      DockStack(Modifier.align(Alignment.BottomCenter), upper = {
+      DockCapsule(Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }, below = {
         if (typing) formattingDock(null, TextFormatting(TextStyle()), dark = false, pen = {}, undo = {}, redo = {},
           canUndo = false, canRedo = false, stacked = true) else null
-      }, lower = {
+      }, face = {
         when {
           reading -> null
           selected.isNotEmpty() -> selectionDock(NotebookDocument(pages = listOf(page)), page, selected,
@@ -236,25 +242,29 @@ class GlassMorphTest {
     }
   }
 
-  @Test fun theFormatCapsuleComesOutFromBehindTheToolsAndGoesBackThere() {
+  @Test fun theFormatCapsuleComesOutOfTheToolsWhichMakeRoomForIt() {
     dock()
-    val tools = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    fun tools() = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
     fun format() = action(R.string.qn_bold).getUnclippedBoundsInRoot()
-    now(32) { typing = true }
-    val coming = format()
-    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    val before = tools()
+    val alone = dockHeight
+    val coming = journey { typing = true }
+    assertEquals(coming.toString(), "dock", coming.born("below"))
+    // Gli strumenti ci salgono da dov'erano, non ci saltano.
+    assertEquals(coming.toString(), setOf<Any?>("dock"), coming.kept())
     settle()
-    val rest = format()
-    assertTrue("$coming → $rest", coming.top > rest.top)
-    assertTrue("$rest sopra $tools", rest.bottom < tools.top)
-    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
-    // Uscendo dal testo non sparisce: torna giù, dietro agli strumenti che restano fermi.
-    now(32) { typing = false }
-    assertTrue("${format()} → $tools", format().top > rest.top)
-    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
-    settle()
+    assertEquals("${tools()} sopra ${format()}", before.top, format().top)
+    val step = format().top - tools().top
+    assertEquals(before.top - step, tools().top)
+    assertEquals(before.left, tools().left)
+    assertEquals(alone + with(rule.density) { step.roundToPx() }, dockHeight)
+    val leaving = journey { typing = false }
+    assertEquals(leaving.toString(), "dock", leaving.left("below"))
+    assertEquals(leaving.toString(), setOf<Any?>("dock"), leaving.kept())
     action(R.string.qn_bold).assertDoesNotExist()
-    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    settle()
+    assertEquals(before, tools())
+    assertEquals(alone, dockHeight)
   }
 
   @Test fun comingBackAtOnceLeavesOneOfEachCommand() {
@@ -275,13 +285,15 @@ class GlassMorphTest {
     fun tapWhereTheyWere() = places.forEach { place ->
       rule.onRoot().performTouchInput { click(Offset(place.left.toPx() + place.width.toPx() / 2, place.top.toPx() + place.height.toPx() / 2)) }
     }
+    // La capsula si ritira coi suoi comandi ancora dentro: si vedono, ma non rispondono più e non li riceve il foglio.
     now(16) { reading = true }
-    // La capsula si ritira coi suoi comandi ancora dentro: si vedono, ma non rispondono più.
-    action(R.string.qtools_undo).assertExists()
     tapWhereTheyWere()
+    assertEquals(0, sheetCalls)
     assertEquals(0, toolCalls)
     settle()
     action(R.string.qtools_undo).assertDoesNotExist()
+    tapWhereTheyWere()
+    assertEquals("il posto è tornato del foglio", places.size, sheetCalls)
     now(1_000) { reading = false }
     now(16) { selected = setOf("s") }
     tapWhereTheyWere()
