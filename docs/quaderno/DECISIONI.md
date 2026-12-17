@@ -73,6 +73,7 @@
 | D63 | Il nastro disegnato resta circa l'8% più largo dello spessore nominale, così gli angoli arrotondati coprono tutto. | D45 |
 | D64 | Duplicare dalla griglia delle pagine **apre la copia**, come il vecchio «Duplica questa pagina» (con più pagine scelte, la prima copia). | N2 |
 | D65 | Il foglio «Carta per le nuove note» **resta aperto** dopo la scelta della carta: carta e passo delle righe si scelgono insieme, e lo chiude l'utente. | N2 |
+| D66 | **Un tasto nasce da un vicino e ci rientra.** Quando un tasto si aggiunge, se ne va o va messo in risalto si usa il piano flottante dell'engine, con il layout pensato per questo. Mai un tasto che compare dal niente. Vale per tutte le app. | Alessio, 17/12 |
 
 ## Scelte affidate al progetto
 

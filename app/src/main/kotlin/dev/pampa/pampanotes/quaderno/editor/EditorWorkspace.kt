@@ -97,61 +97,73 @@ internal fun NoteHeader(
   /** D55 · ⇄: le altre note aperte di recente, senza passare dalla biblioteca. */
   switch: (() -> Unit)? = null,
 ) {
-  Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 12.dp else 2.dp),
-    verticalAlignment = Alignment.CenterVertically) {
-    FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back)
-    val title = stringResource(R.string.qn_title)
-    val baseField = Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
-    val style = (if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(
-      fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-    if (reading) {
-      // T16 · In lettura TalkBack deve pronunciare il vero titolo della nota (senza sovrascriverlo con "Titolo").
-      Text(
-        text = info.title.ifEmpty { stringResource(R.string.note_untitled) },
-        modifier = baseField.semantics { heading() },
-        style = style,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    } else {
-      BasicTextField(
-        value = info.title, onValueChange = { rename(it.replace('\n', ' ')) },
-        modifier = baseField.semantics { contentDescription = title }, singleLine = true,
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style,
-        decorationBox = { content ->
-          if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),
-            style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-          content()
-        },
-      )
-    }
-    if (info.conversion != null && wide) {
-      FluidBarAction(FluidIcons.Info, stringResource(R.string.qn_converted), review)
-    }
-    FluidBarAction(FluidIcons.AutoAwesome, stringResource(R.string.qn_aria_open), aria)
-    if (voice != null) FluidBarAction(FluidIcons.GraphicEq, stringResource(R.string.qn_voice), voice)
-    if (wide || reading) {
-      FluidBarAction(if (reading) FluidIcons.Edit else FluidIcons.MenuBook,
-        stringResource(if (reading) R.string.qn_reading_leave else R.string.qn_reading), toggleReading)
-    }
-    if (!reading) ToolAnchor(WorkspacePanel.Insert, namespace) {
-      FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_insert), { menu(WorkspacePanel.Insert) })
-    }
-    if (wide) FluidBarAction(InkSymbols.expand, stringResource(R.string.qn_fullscreen), fullScreen)
-    if (switch != null) FluidBarAction(FluidIcons.SwapHoriz, stringResource(R.string.qnav_switch), switch)
-    ToolAnchor(WorkspacePanel.Options, namespace) {
-      FluidBarAction(FluidIcons.MoreVert, stringResource(R.string.qn_options), { menu(WorkspacePanel.Options) })
+  // Tutta la riga sta nel contenitore, che così resta fermo: un tasto in più nasce dal vicino, uno in meno ci rientra.
+  val glass = rememberFluidGlassNamespace()
+  fun id(name: String) = Modifier.fluidGlassId(name, glass)
+  FluidGlassContainer(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 12.dp else 2.dp),
+      verticalAlignment = Alignment.CenterVertically) {
+      FluidBarAction(FluidIcons.ArrowBack, stringResource(R.string.qn_back), back, id("back"))
+      val title = stringResource(R.string.qn_title)
+      val baseField = Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
+      val style = (if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+      if (reading) {
+        // T16 · In lettura TalkBack deve pronunciare il vero titolo della nota (senza sovrascriverlo con "Titolo").
+        Text(
+          text = info.title.ifEmpty { stringResource(R.string.note_untitled) },
+          modifier = baseField.semantics { heading() },
+          style = style,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      } else {
+        BasicTextField(
+          value = info.title, onValueChange = { rename(it.replace('\n', ' ')) },
+          modifier = baseField.semantics { contentDescription = title }, singleLine = true,
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style,
+          decorationBox = { content ->
+            if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),
+              style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+            content()
+          },
+        )
+      }
+      if (info.conversion != null && wide) {
+        FluidBarAction(FluidIcons.Info, stringResource(R.string.qn_converted), review, id("info"))
+      }
+      FluidBarAction(FluidIcons.AutoAwesome, stringResource(R.string.qn_aria_open), aria, id("aria"))
+      if (voice != null) FluidBarAction(FluidIcons.GraphicEq, stringResource(R.string.qn_voice), voice, id("voice"))
+      if (wide) FluidBarAction(if (reading) FluidIcons.Edit else FluidIcons.MenuBook,
+        stringResource(if (reading) R.string.qn_reading_leave else R.string.qn_reading), toggleReading, id("reading"))
+      // Su uno schermo stretto «Inserisci» diventa «Modifica» mentre si legge: lo stesso tasto, un'altra icona.
+      if (!wide || !reading) ToolAnchor(WorkspacePanel.Insert, namespace) {
+        FluidBarAction(if (reading) FluidIcons.Edit else FluidIcons.Add,
+          stringResource(if (reading) R.string.qn_reading_leave else R.string.qn_insert),
+          { if (reading) toggleReading() else menu(WorkspacePanel.Insert) }, id("insert"))
+      }
+      if (wide) FluidBarAction(InkSymbols.expand, stringResource(R.string.qn_fullscreen), fullScreen, id("fullscreen"))
+      if (switch != null) FluidBarAction(FluidIcons.SwapHoriz, stringResource(R.string.qnav_switch), switch, id("switch"))
+      ToolAnchor(WorkspacePanel.Options, namespace) {
+        FluidBarAction(FluidIcons.MoreVert, stringResource(R.string.qn_options), { menu(WorkspacePanel.Options) }, id("options"))
+      }
     }
   }
 }
 
+/** A schermo intero restano due tasti. Il contenitore è sempre montato: compaiono per lente, non di colpo. */
 @Composable
-internal fun FocusActions(voice: (() -> Unit)?, leave: () -> Unit, modifier: Modifier) {
-  Row(modifier.padding(horizontal = FluidMetrics.GroupSpacing, vertical = 2.dp),
-    horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-    if (voice != null) FluidBarAction(FluidIcons.GraphicEq, stringResource(R.string.qn_voice), voice)
-    FluidBarAction(InkSymbols.collapse, stringResource(R.string.qn_fullscreen_leave), leave)
+internal fun FocusActions(visible: Boolean, voice: (() -> Unit)?, leave: () -> Unit, atStart: Boolean, modifier: Modifier = Modifier) {
+  val glass = rememberFluidGlassNamespace()
+  FluidGlassContainer(modifier.fillMaxWidth()) {
+    if (visible) Row(Modifier.fillMaxWidth().padding(horizontal = FluidMetrics.GroupSpacing, vertical = 2.dp),
+      horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, if (atStart) Alignment.Start else Alignment.End)) {
+      if (voice != null) FluidBarAction(FluidIcons.GraphicEq, stringResource(R.string.qn_voice), voice,
+        Modifier.fluidGlassId("voice", glass))
+      FluidBarAction(InkSymbols.collapse, stringResource(R.string.qn_fullscreen_leave), leave,
+        Modifier.fluidGlassId("leave", glass))
+    }
   }
 }
 

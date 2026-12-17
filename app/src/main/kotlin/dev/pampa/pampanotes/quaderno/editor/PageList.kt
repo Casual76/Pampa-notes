@@ -83,72 +83,78 @@ internal fun PageList(
     selecting = false
     chosen = emptyList()
   }
+  val glass = rememberFluidGlassNamespace()
+  fun id(name: String) = Modifier.fluidGlassId(name, glass)
   FluidGlassModalPortal(visible = visible && !moving && !formats, onDismissRequest = close,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
-      if (!readingOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        if (!selecting) {
-          FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), { formats = true })
-          FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottoe_page_insert_before), {
-            if (session.insertPageBefore(state.index)) {
-              onJump(state.index)
-              close()
-            }
-          })
-          FluidBarAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoe_page_duplicate_current), {
-            busy = true
-            scope.launch {
-              val done = try {
-                session.duplicatePageAsync(state.page)
-              } finally {
-                busy = false
-              }
-              if (done) close() else onNotice(R.string.qn_page_duplicate_refused)
-            }
-          }, enabled = !busy)
-          FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
-            if (session.rotatePage(state.index)) {
-              onNotice(R.string.qlottoe_page_rotate_done)
-            } else if (state.page.pdf != null) {
-              onNotice(R.string.qlottoe_page_rotate_pdf_blocked)
-            }
-          }, enabled = state.page.pdf == null && state.page.width != state.page.height)
-          FluidBarAction(
-            if (state.page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
-            stringResource(if (state.page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
-            {
-              val willBookmark = !state.page.isBookmarked
-              if (session.setPageBookmark(state.index, willBookmark)) {
-                onNotice(if (willBookmark) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
-              }
-            },
-          )
-          FluidBarAction(FluidIcons.CheckCircle, stringResource(R.string.qpage_select), {
-            selecting = true
-            chosen = listOf(state.page.id)
-          })
-        } else {
-          FluidBarAction(FluidIcons.ContentCopy, stringResource(R.string.qpage_duplicate), {
-            busy = true
-            scope.launch {
-              val done = try {
-                session.duplicatePagesAsync(chosen)
-              } finally {
-                busy = false
-              }
-              if (done) {
-                // D64 · Duplicare apre la copia (con più pagine, la prima): il foglio si chiude su di lei.
-                leaveSelection()
+      // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
+      if (!readingOnly) FluidGlassContainer(Modifier.fillMaxWidth()) {
+        val count = if (selecting) 4 else 6
+        Row(
+          Modifier.fillMaxWidth().wrapContentWidth()
+            .widthIn(max = FluidMetrics.TouchTarget * count + FluidMetrics.GlassSpacing * (count - 1)).fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          if (!selecting) {
+            FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), { formats = true }, id("add"))
+            FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottoe_page_insert_before), {
+              if (session.insertPageBefore(state.index)) {
+                onJump(state.index)
                 close()
-              } else onNotice(R.string.qn_page_duplicate_refused)
-            }
-          }, enabled = chosen.isNotEmpty() && !busy)
-          FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), { moving = true },
-            enabled = chosen.isNotEmpty() && chosen.size < pages.size)
-          FluidBarAction(FluidIcons.Delete, stringResource(R.string.qpage_delete), { deleting = true },
-            enabled = chosen.isNotEmpty() && chosen.size < pages.size)
-          FluidBarAction(FluidIcons.Check, stringResource(R.string.qpage_done), ::leaveSelection)
+              }
+            }, id("before"))
+          }
+          FluidBarAction(FluidIcons.ContentCopy,
+            stringResource(if (selecting) R.string.qpage_duplicate else R.string.qlottoe_page_duplicate_current), {
+              val many = chosen.takeIf { selecting }
+              busy = true
+              scope.launch {
+                val done = try {
+                  if (many != null) session.duplicatePagesAsync(many) else session.duplicatePageAsync(state.page)
+                } finally {
+                  busy = false
+                }
+                // D64 · Duplicare apre la copia (con più pagine, la prima): il foglio si chiude su di lei.
+                if (done) {
+                  if (many != null) leaveSelection()
+                  close()
+                } else onNotice(R.string.qn_page_duplicate_refused)
+              }
+            }, id("duplicate"), enabled = !busy && (!selecting || chosen.isNotEmpty()))
+          if (!selecting) {
+            FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
+              if (session.rotatePage(state.index)) {
+                onNotice(R.string.qlottoe_page_rotate_done)
+              } else if (state.page.pdf != null) {
+                onNotice(R.string.qlottoe_page_rotate_pdf_blocked)
+              }
+            }, id("rotate"), enabled = state.page.pdf == null && state.page.width != state.page.height)
+            FluidBarAction(
+              if (state.page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
+              stringResource(if (state.page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
+              {
+                val willBookmark = !state.page.isBookmarked
+                if (session.setPageBookmark(state.index, willBookmark)) {
+                  onNotice(if (willBookmark) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
+                }
+              },
+              id("bookmark"),
+            )
+          } else {
+            FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), { moving = true }, id("move"),
+              enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+            FluidBarAction(FluidIcons.Delete, stringResource(R.string.qpage_delete), { deleting = true }, id("delete"),
+              enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+          }
+          FluidBarAction(if (selecting) FluidIcons.Check else FluidIcons.CheckCircle,
+            stringResource(if (selecting) R.string.qpage_done else R.string.qpage_select), {
+              if (selecting) leaveSelection() else {
+                selecting = true
+                chosen = listOf(state.page.id)
+              }
+            }, id("select"))
         }
       }
       PageGrid(

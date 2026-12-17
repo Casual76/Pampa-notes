@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NoteDetailsSummary
@@ -24,7 +25,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextPreset
 import dev.pampa.pampanotes.quaderno.editor.OutlineSheet
 import dev.pampa.pampanotes.quaderno.editor.PlaybackBar
-import dev.pampa.pampanotes.quaderno.editor.SelectionDock
+import dev.pampa.pampanotes.quaderno.editor.selectionDock
 import dev.pampa.pampanotes.quaderno.editor.SelectionWork
 import dev.pampa.pampanotes.quaderno.editor.cropToVisual
 import dev.pampa.pampanotes.quaderno.editor.visualToCrop
@@ -151,20 +152,21 @@ class LottoEAppTest {
     rule.setContent {
       PampaTheme(EngineSettings(themeMode = ThemeMode.DARK)) {
         Box(Modifier.fillMaxSize()) {
-          SelectionDock(
-            note = doc,
-            page = page,
-            selected = setOf(s1.id),
-            frame = RectF(20f, 20f, 120f, 40f),
-            bitmap = { _, _ -> null },
-            dark = true,
-            work = SelectionWork(),
-            onChange = { _, _ -> },
-            onFailure = {},
-            dismiss = {},
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onListen = { listened = it },
-          )
+          DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+            selectionDock(
+              note = doc,
+              page = page,
+              selected = setOf(s1.id),
+              frame = RectF(20f, 20f, 120f, 40f),
+              bitmap = { _, _ -> null },
+              dark = true,
+              work = SelectionWork(),
+              onChange = { _, _ -> },
+              onFailure = {},
+              dismiss = {},
+              onListen = { listened = it },
+            )
+          }
         }
       }
     }

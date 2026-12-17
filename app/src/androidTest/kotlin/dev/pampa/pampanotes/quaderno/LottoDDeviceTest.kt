@@ -26,6 +26,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.AudioProjection
@@ -33,7 +34,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.NoteHeader
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
-import dev.pampa.pampanotes.quaderno.editor.SelectionDock
+import dev.pampa.pampanotes.quaderno.editor.selectionDock
 import dev.pampa.pampanotes.quaderno.editor.SelectionWork
 import dev.pampa.pampanotes.quaderno.text.RunSpan
 import dev.pampa.pampanotes.ui.theme.PampaTheme
@@ -96,22 +97,23 @@ class LottoDDeviceTest {
                   fullScreen = {},
                   menu = {},
                 )
-                SelectionDock(
-                  note = doc,
-                  page = page,
-                  selected = setOf(stroke.id),
-                  frame = android.graphics.RectF(10f, 10f, 110f, 60f),
-                  bitmap = { _, _ -> null },
-                  dark = true,
-                  work = SelectionWork(),
-                  onChange = { _, _ -> },
-                  onFailure = {},
-                  dismiss = { closed = true },
-                  modifier = Modifier.align(Alignment.BottomCenter),
-                  onCopy = {},
-                  onShare = {},
-                  onTransfer = { _, _, _ -> },
-                )
+                DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+                  selectionDock(
+                    note = doc,
+                    page = page,
+                    selected = setOf(stroke.id),
+                    frame = android.graphics.RectF(10f, 10f, 110f, 60f),
+                    bitmap = { _, _ -> null },
+                    dark = true,
+                    work = SelectionWork(),
+                    onChange = { _, _ -> },
+                    onFailure = {},
+                    dismiss = { closed = true },
+                    onCopy = {},
+                    onShare = {},
+                    onTransfer = { _, _, _ -> },
+                  )
+                }
                 PageFormatDialog(
                   visible = showFormats,
                   current = page,

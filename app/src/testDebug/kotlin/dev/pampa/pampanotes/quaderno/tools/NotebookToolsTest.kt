@@ -90,10 +90,12 @@ class NotebookToolsTest {
         val backdrop = rememberGlassBackdrop()
         CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
           Box(Modifier.fillMaxSize()) {
-            NotebookToolDock(
-              tools, { tools = it }, dark = false, canUndo = false, canRedo = false,
-              onUndo = {}, onRedo = {}, onWheel = {}, modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+              toolDock(
+                tools, { tools = it }, dark = false, canUndo = false, canRedo = false,
+                onUndo = {}, onRedo = {}, onWheel = {},
+              )
+            }
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
         }

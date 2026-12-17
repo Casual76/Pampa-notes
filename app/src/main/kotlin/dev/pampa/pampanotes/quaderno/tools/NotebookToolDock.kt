@@ -29,9 +29,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidColorRow
 import dev.antigravity.fluidengine.ui.fluid.FluidColorWell
-import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsule
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
-import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRecentColors
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
@@ -49,8 +47,9 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
 
+/** Gli strumenti della capsula in fondo al foglio; il pannello di uno strumento nasce dal suo tasto. */
 @Composable
-internal fun NotebookToolDock(
+internal fun toolDock(
   tools: NotebookTools,
   onTools: (NotebookTools) -> Unit,
   dark: Boolean,
@@ -59,11 +58,9 @@ internal fun NotebookToolDock(
   onUndo: () -> Unit,
   onRedo: () -> Unit,
   onWheel: () -> Unit,
-  modifier: Modifier = Modifier,
   study: TapeStudy? = null,
   clearPage: (() -> Unit)? = null,
   clearTapes: (() -> Unit)? = null,
-  stacked: Boolean = false,
   onKeyboard: (() -> Unit)? = null,
   /** N6b · Colori recenti condivisi e persistiti fra riavvii. */
   recents: FluidRecentColors = rememberFluidRecentColors(),
@@ -74,7 +71,7 @@ internal fun NotebookToolDock(
   onToggleRuler: (() -> Unit)? = null,
   /** Lotto 4 · Attiva il contagocce live sul foglio per campionare un colore. */
   onEyedropper: (() -> Unit)? = null,
-) {
+): DockFace {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
   val source = remember(origin, namespace) { origin?.let { FluidTransitionSource(it, namespace) } }
@@ -91,66 +88,6 @@ internal fun NotebookToolDock(
     }
   }
   val physicalLeading = leftHanded != (LocalLayoutDirection.current == LayoutDirection.Rtl)
-  FluidFloatingCapsule(
-    modifier = modifier,
-    placement = if (stacked) FluidFloatingCapsulePlacement.Free else FluidFloatingCapsulePlacement.ReplacingTabBar,
-    avoidKeyboard = !stacked,
-    label = stringResource(R.string.qtools_tools),
-    leading = if (physicalLeading) sideControls else null,
-    trailing = if (physicalLeading) null else sideControls,
-  ) {
-    Row(
-      modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(FluidFloatingCapsuleDefaults.Spacing),
-    ) {
-      Row(Modifier.selectableGroup()) {
-        for (tool in dockOrder) {
-          ToolAnchor(tool, namespace) {
-            ToolChoice(tool, tools, dark) {
-              if (tools.selected != tool) onTools(tools.copy(selected = tool))
-              else if (tool == EditorTool.TEXT && onKeyboard != null) onKeyboard()
-              else origin = tool
-            }
-          }
-        }
-      }
-      ToolAnchor(Options.Guide, namespace) {
-        FluidCapsuleAction(
-          InkSymbols.guide, stringResource(R.string.qtools_guide), { origin = Options.Guide },
-          selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
-        )
-      }
-      if (onToggleRuler != null) {
-        FluidCapsuleAction(
-          icon = InkSymbols.ruler,
-          contentDescription = stringResource(if (rulerVisible) R.string.qlotto4_ruler_hide else R.string.qlotto4_ruler),
-          onClick = onToggleRuler,
-          selected = rulerVisible,
-          grip = FluidPressGrip.YieldsToScroll,
-        )
-      }
-      val pen = tools.activePen
-      val supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER
-      val rawWellColor = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark)
-      FluidColorWell(
-        color = if (supportsOpacity) rawWellColor else rawWellColor.copy(alpha = 1f),
-        onColorChange = { onTools(tools.pickInk(it, dark)) },
-        label = stringResource(if (tools.selected == EditorTool.TEXT) R.string.qtools_pen_color else R.string.qtools_color),
-        supportsOpacity = supportsOpacity,
-        recents = recents,
-      )
-      FluidCapsuleAction(
-        FluidIcons.Undo, stringResource(R.string.qtools_undo), onUndo,
-        enabled = canUndo, grip = FluidPressGrip.YieldsToScroll,
-      )
-      FluidCapsuleAction(
-        FluidIcons.Redo, stringResource(R.string.qtools_redo), onRedo,
-        enabled = canRedo, grip = FluidPressGrip.YieldsToScroll,
-      )
-    }
-  }
-
   val guide = origin == Options.Guide
   val panelIcon = when {
     guide -> InkSymbols.guide
@@ -216,6 +153,64 @@ internal fun NotebookToolDock(
           clearPage()
         }, style = FluidButtonStyle.Destructive, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
       }
+    }
+  }
+
+  return DockFace(
+    kind = DockKind.Tools,
+    label = stringResource(R.string.qtools_tools),
+    leading = if (physicalLeading) sideControls else null,
+    trailing = if (physicalLeading) null else sideControls,
+  ) {
+    Row(
+      modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(FluidFloatingCapsuleDefaults.Spacing),
+    ) {
+      Row(Modifier.selectableGroup()) {
+        for (tool in dockOrder) {
+          ToolAnchor(tool, namespace) {
+            ToolChoice(tool, tools, dark) {
+              if (tools.selected != tool) onTools(tools.copy(selected = tool))
+              else if (tool == EditorTool.TEXT && onKeyboard != null) onKeyboard()
+              else origin = tool
+            }
+          }
+        }
+      }
+      ToolAnchor(Options.Guide, namespace) {
+        FluidCapsuleAction(
+          InkSymbols.guide, stringResource(R.string.qtools_guide), { origin = Options.Guide },
+          selected = tools.writingGuide, grip = FluidPressGrip.YieldsToScroll,
+        )
+      }
+      if (onToggleRuler != null) {
+        FluidCapsuleAction(
+          icon = InkSymbols.ruler,
+          contentDescription = stringResource(if (rulerVisible) R.string.qlotto4_ruler_hide else R.string.qlotto4_ruler),
+          onClick = onToggleRuler,
+          selected = rulerVisible,
+          grip = FluidPressGrip.YieldsToScroll,
+        )
+      }
+      val pen = tools.activePen
+      val supportsOpacity = tools.selected != EditorTool.LASER && pen.brush != Brush.TAPE && pen.brush != Brush.HIGHLIGHTER
+      val rawWellColor = if (tools.selected == EditorTool.LASER) Color(tools.laserColor) else pen.displayColor(dark)
+      FluidColorWell(
+        color = if (supportsOpacity) rawWellColor else rawWellColor.copy(alpha = 1f),
+        onColorChange = { onTools(tools.pickInk(it, dark)) },
+        label = stringResource(if (tools.selected == EditorTool.TEXT) R.string.qtools_pen_color else R.string.qtools_color),
+        supportsOpacity = supportsOpacity,
+        recents = recents,
+      )
+      FluidCapsuleAction(
+        FluidIcons.Undo, stringResource(R.string.qtools_undo), onUndo,
+        enabled = canUndo, grip = FluidPressGrip.YieldsToScroll,
+      )
+      FluidCapsuleAction(
+        FluidIcons.Redo, stringResource(R.string.qtools_redo), onRedo,
+        enabled = canRedo, grip = FluidPressGrip.YieldsToScroll,
+      )
     }
   }
 }

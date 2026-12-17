@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -34,7 +35,7 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
-import dev.pampa.pampanotes.quaderno.editor.EyedropperHintCapsule
+import dev.pampa.pampanotes.quaderno.editor.eyedropperDock
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
 import dev.pampa.pampanotes.quaderno.editor.SheetRulerOverlay
@@ -45,6 +46,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.PrintBudget
 import dev.pampa.pampanotes.quaderno.output.PrintSlice
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.PenPreset
@@ -626,7 +628,7 @@ class Lotto4StudioAppTest {
       assertTrue("PrintBudget must count vector cost for $template", layers.single().vectorCost > 0L)
     }
 
-    // H7 + L4 · EyedropperHintCapsule keeps Close button visible at 2.0x font scale on 320dp phone,
+    // H7 + L4 · the eyedropper dock keeps its Close button visible at 2.0x font scale on 320dp phone,
     // AND LibraryFolderSheet Edit preserves reconstructed/trashedAt/unknown future color on rename.
     var edited: LibraryFolder? = null
     val futureFolder = LibraryFolder("Storia", parentId = NoteInfo.ROOT, icon = "history", reconstructed = false, color = "aurora_v99")
@@ -641,7 +643,7 @@ class Lotto4StudioAppTest {
         ) {
           Box(Modifier.width(320.dp).fillMaxHeight()) {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) {
-              EyedropperHintCapsule(onCancel = {})
+              DockCapsule(Modifier.align(Alignment.BottomCenter)) { eyedropperDock {} }
               LibraryFolderSheet(
                 sheet = LibrarySheet.Edit,
                 library = prefs,

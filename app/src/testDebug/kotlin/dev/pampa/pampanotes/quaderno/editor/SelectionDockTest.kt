@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -54,9 +55,11 @@ class SelectionDockTest {
         CompositionLocalProvider(LocalFluidGlassModalHostState provides host,
           LocalDensity provides Density(1f, 2f), LocalLayoutDirection provides LayoutDirection.Rtl) {
           Box(Modifier.fillMaxSize()) {
-            SelectionDock(if (mixed) note.copy(pages = listOf(sample)) else note, sample, selected, RectF(358f, 208f, 462f, 212f), { _, _ -> null },
-              dark = true, onChange = { _, changed -> results.add(changed) }, onFailure = { fail("Unexpected selection failure") },
-              dismiss = {}, modifier = Modifier.align(Alignment.BottomCenter))
+            DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+              selectionDock(if (mixed) note.copy(pages = listOf(sample)) else note, sample, selected, RectF(358f, 208f, 462f, 212f), { _, _ -> null },
+                dark = true, onChange = { _, changed -> results.add(changed) }, onFailure = { fail("Unexpected selection failure") },
+                dismiss = {})
+            }
             FluidGlassModalHost(state = host, backdrop = background)
           }
         }

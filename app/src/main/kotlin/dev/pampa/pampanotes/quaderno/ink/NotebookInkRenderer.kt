@@ -31,7 +31,7 @@ internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
 internal class Lifted(val ids: Set<String>, val strokes: List<PenStroke>, val matrix: Matrix?)
 
 class NotebookInkRenderer internal constructor(
-  private val index: InkIndex, private val cachePaths: Boolean, private val optimizeTapes: Boolean = true,
+  private val index: InkIndex, private val cachePaths: Boolean,
 ) {
   constructor() : this(InkIndex(), true)
   private val clip = Rect()
@@ -44,7 +44,7 @@ class NotebookInkRenderer internal constructor(
     xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
   }
   private var paths = InkPaths()
-  private var tapeShape = TapeShape(optimizeTapes)
+  private var tapeShape = TapeShape()
   internal val tapeBuilds get() = tapeShape.builds
   private val tapeLook = TapeLook()
   private var scratch = Path()
@@ -359,7 +359,7 @@ class NotebookInkRenderer internal constructor(
     resetLiveNative()
     liveNativeStroke = null
     paths = InkPaths()
-    tapeShape = TapeShape(optimizeTapes)
+    tapeShape = TapeShape()
     liveTape = null
     liveGeometry = Geometry()
     scratch = Path()

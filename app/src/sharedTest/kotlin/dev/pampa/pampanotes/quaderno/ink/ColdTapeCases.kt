@@ -86,7 +86,7 @@ internal object ColdTapeCases {
     return tape("near-minimum", 33) { i -> 50.5f + length * i / 32 to 50.375f }.copy(width = width)
   }
 
-  /** Due nastri stretti in cui G, al 75%, dipende da solo dalla partenza per più dell'1%.
+  /** Due nastri stretti in cui l'area al 75% dipende dalla sola partenza delle onde.
    * Il primo è il pezzo centrale lasciato da due tagli reali della gomma. */
   fun startSensitive(): List<PenStroke> {
     val tape = tape("143635161", 33) { 48.375f + 2.5f * it to 37_500.34375f }.copy(width = 11.015625f)
@@ -117,9 +117,6 @@ internal object ColdTapeCases {
       private set
     val bytes = ByteArrayOutputStream()
     private val data = DataOutputStream(bytes)
-
-    fun identicalTo(other: Outline) =
-      fillType == other.fillType && bytes.toByteArray().contentEquals(other.bytes.toByteArray())
 
     override fun moveTo(x: Float, y: Float) {
       data.writeByte(0)
@@ -199,39 +196,46 @@ internal object ColdTapeCases {
     }
   }
 
+  /** Un nastro lungo quattro riquadri chiusi uno sotto l'altro, fino in fondo a una nota lunga. */
+  fun stackedHoles(): PenStroke {
+    var y = 100f
+    val nodes = mutableListOf(100f to y)
+    for (height in listOf(5400f, 5700f, 5800f, 5900f)) {
+      nodes.addAll(listOf(400f to y, 400f to y + height, 100f to y + height, 100f to y, 100f to y + height))
+      y += height
+    }
+    return polyline("holes", nodes, steps = 2)
+  }
+
   data class Coverage(
-    val oldArea: Long, val newArea: Long, val far: Int, val sweepPixels: Int,
-    val missedLegacy: Int, val missedSweep: Int, val lostOpaque: Int,
-    /** Pixel dello sweep che G copre e H no, e alpha massimo dello sweep fra quelli scoperti in H. */
-    val uncovered: Int, val missedAlpha: Int,
+    val oldArea: Long, val newArea: Long,
+    /** Pixel diversi da G più lontano dal bordo di quanto possano spostarlo onde e angoli. */
+    val far: Int,
+    val sweepPixels: Int, val missedLegacy: Int, val missedSweep: Int,
+    /** Quanta opacità manca al pixel più scoperto di tocco e gomma, in G e adesso. */
+    val legacyShortfall: Int, val shortfall: Int,
   ) {
-    /** [areaLimit] è falso solo contro una partenza ipotetica di G da cui si discosta già G stesso. */
-    fun assertRectangle(label: String, identicalToLegacy: Boolean, areaLimit: Boolean = true) {
+    val areaDelta get() = 100.0 * (newArea - oldArea) / oldArea
+
+    /** Il percorso è coperto sempre. Area e interno si confrontano con G solo dove G non ne perde. */
+    fun assertCovers(label: String, maxAreaDelta: Double = 1.0) {
       assertTrue("$label vuoto", oldArea > 0 && sweepPixels > 0)
+      assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
+      if (missedLegacy > 0) return
       assertEquals("$label diversi lontano dal bordo", 0, far)
-      assertEquals("$label scoperti rispetto a G", 0, uncovered)
-      // Su Android 8 G stesso lascia scoperti due pixel all'800%. Si accettano solo a parità di comandi.
-      if (!identicalToLegacy) assertEquals("$label scoperti nello sweep di tocco e gomma", 0, missedSweep)
-      // L'opacità esatta verifica l'identità di rendering solo a parità di comandi.
-      if (identicalToLegacy) assertEquals("$label pixel opachi persi nello sweep", 0, lostOpaque)
-      if (areaLimit) assertTrue("$label area $oldArea → $newArea", abs(newArea - oldArea) * 100L <= oldArea)
+      assertTrue("$label area $oldArea → $newArea", abs(areaDelta) <= maxAreaDelta)
     }
   }
 
-  /** Tre maschere indipendenti su trasparenza. L'alpha di G individua il bordo, lo sweep gli angoli. */
+  /** Tre maschere indipendenti su trasparenza. */
   fun coverage(stroke: PenStroke, legacy: Path, current: Path, zoom: Float): Coverage {
     val wave = (stroke.width * TapeShape.ROUGHNESS).coerceIn(TapeShape.MIN_ROUGHNESS, TapeShape.MAX_ROUGHNESS)
-    val side = wave * zoom + 1f
-    val corner = stroke.width * TapeShape.CORNER * zoom
+    // L'arrotondamento è una quadratica: sposta un angolo di al più mezzo raggio, se è acuto.
+    val band = (wave + stroke.width * TapeShape.CORNER * .5f) * zoom + 1f
     val sweep = Path()
     addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
-    val area = RectF().also { legacy.computeBounds(it, true) }
-    area.union(RectF().also { current.computeBounds(it, true) })
-    val rectangle = RectF().also { sweep.computeBounds(it, true) }
-    area.union(rectangle)
-    // Angoli del rettangolo prima di CornerPathEffect, indipendenti dalle onde.
-    val extra = stroke.width * TapeShape.EXPAND
-    rectangle.inset(-extra, -extra)
+    val area = RectF()
+    for (path in listOf(legacy, current, sweep)) area.union(RectF().also { path.computeBounds(it, true) })
     val left = floor(area.left * zoom).toInt() - 2
     val top = floor(area.top * zoom).toInt() - 2
     val right = ceil(area.right * zoom).toInt() + 2
@@ -243,18 +247,15 @@ internal object ColdTapeCases {
     var sweepPixels = 0
     var missedLegacy = 0
     var missedSweep = 0
-    var lostOpaque = 0
-    var uncovered = 0
-    var missedAlpha = 0
+    var legacyShortfall = 0
+    var shortfall = 0
     // A w=1024 e zoom 8 una singola maschera ARGB supera il GiB. Su ogni tassello
     // disegniamo anche il contorno circostante di G ma contiamo solo il centro, una volta.
     val tile = 3072
     for (y0 in top until bottom step tile) for (x0 in left until right step tile) {
       val width = minOf(right - x0, tile)
       val height = minOf(bottom - y0, tile)
-      val nearEndX = x0 <= rectangle.left * zoom + corner || x0 + width >= rectangle.right * zoom - corner
-      val nearEndY = y0 <= rectangle.top * zoom + corner || y0 + height >= rectangle.bottom * zoom - corner
-      val pad = ceil(if (nearEndX && nearEndY) side + corner else side).toInt() + 2
+      val pad = ceil(band).toInt() + 2
       val stride = width + 2 * pad
       fun render(path: Path) = pixels(stride, height + 2 * pad) { canvas ->
         canvas.translate((pad - x0).toFloat(), (pad - y0).toFloat())
@@ -264,18 +265,15 @@ internal object ColdTapeCases {
       val before = render(legacy)
       val after = render(current)
       val hit = render(sweep)
-      fun border(i: Int, alpha: Int, x: Float, y: Float): Boolean {
+      val limit = band.toInt()
+      fun border(i: Int, alpha: Int): Boolean {
         if (alpha in 1..254) return true
-        val cx = minOf(abs(x - rectangle.left * zoom), abs(x - rectangle.right * zoom))
-        val cy = minOf(abs(y - rectangle.top * zoom), abs(y - rectangle.bottom * zoom))
-        val radius = if (cx * cx + cy * cy <= corner * corner) side + corner else side
-        val limit = radius.toInt()
         // Sui tratti lunghi quasi sempre basta il diametro orizzontale o verticale.
         if (before[i - limit] ushr 24 != alpha || before[i + limit] ushr 24 != alpha ||
           before[i - limit * stride] ushr 24 != alpha || before[i + limit * stride] ushr 24 != alpha) return true
         for (dy in 0..limit) {
           for (dx in -limit..limit) {
-            if (dx * dx + dy * dy > radius * radius) continue
+            if (dx * dx + dy * dy > band * band) continue
             if (before[i + dy * stride + dx] ushr 24 != alpha ||
               before[i - dy * stride + dx] ushr 24 != alpha) return true
           }
@@ -288,19 +286,17 @@ internal object ColdTapeCases {
         val new = after[i] ushr 24
         oldArea += old
         newArea += new
-        if (hit[i] ushr 24 != 0) {
+        val swept = hit[i] ushr 24
+        if (swept != 0) {
           sweepPixels++
           if (old == 0) missedLegacy++
-          if (new == 0) {
-            missedSweep++
-            missedAlpha = maxOf(missedAlpha, hit[i] ushr 24)
-            if (old != 0) uncovered++
-          }
-          if (old == 255 && new != 255) lostOpaque++
+          if (new == 0) missedSweep++
+          legacyShortfall = maxOf(legacyShortfall, swept - old)
+          shortfall = maxOf(shortfall, swept - new)
         }
-        if (old != new && !border(i, old, x0 + x + .5f, y0 + y + .5f)) far++
+        if (old != new && !border(i, old)) far++
       }
     }
-    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, lostOpaque, uncovered, missedAlpha)
+    return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, legacyShortfall, shortfall)
   }
 }

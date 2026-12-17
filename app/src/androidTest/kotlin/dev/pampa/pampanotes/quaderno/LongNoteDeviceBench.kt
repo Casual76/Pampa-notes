@@ -112,11 +112,6 @@ abstract class LongNoteDeviceBench {
       InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("stream", lines) })
     }
 
-    fun gain(metric: String, fullMs: Double, optimizedMs: Double) {
-      report("phase=gain variant=hand baseline=handFull metric=$metric fullMs=$fullMs optimizedMs=$optimizedMs " +
-        "speedup=${fullMs / optimizedMs}")
-    }
-
     fun phases(run: Int, stats: ColdDrawStats, details: String) = with(stats) {
       val prefix = "run=$run"
       val brushes = Brush.entries.joinToString(" ") { "${it.name}=${builds[it.ordinal]} ${it.name}Ms=${geometryNs[it.ordinal] / 1e6}" }
@@ -202,7 +197,6 @@ abstract class LongNoteDeviceBench {
       cacheBytes: Int? = null,
       stats: ColdDrawStats? = null,
       variant: ((NotePage) -> NotePage)? = null,
-      optimizeTapes: Boolean = true,
       body: suspend ViewportRun.() -> Unit,
     ) {
       val start = System.nanoTime()
@@ -221,7 +215,7 @@ abstract class LongNoteDeviceBench {
       times["session"] = System.nanoTime() - sessionStart
       withCleanup({ closeSession(session) }) {
         withContext(Dispatchers.Main.immediate) {
-          val run = ViewportRun(this@Lab, media, session, start, cacheBytes, stats, optimizeTapes)
+          val run = ViewportRun(this@Lab, media, session, start, cacheBytes, stats)
           withCleanup({
             run.close()
             Log.i("QuadernoLongNote", "$name.viewportClosed=true")
@@ -261,7 +255,7 @@ abstract class LongNoteDeviceBench {
 
   internal inner class ViewportRun(
     lab: Lab, val media: NotebookMedia, val session: NotebookSession, val startNs: Long, cacheBytes: Int?,
-    stats: ColdDrawStats?, optimizeTapes: Boolean,
+    stats: ColdDrawStats?,
   ) {
     private val jobs = SupervisorJob()
     private val scope = CoroutineScope(jobs + Dispatchers.Main.immediate)
@@ -275,7 +269,7 @@ abstract class LongNoteDeviceBench {
     var readyAtNs = 0L
       private set
     private var failed = false
-    val sheet = NotebookSheet(lab.context, optimizeTapes).apply {
+    val sheet = NotebookSheet(lab.context).apply {
       drawStats = stats
       cache.onFailure = { failed = true }
       onVisiblePages = { pages, prefetch -> cache.bindVisible(pages, prefetch, sheet = this) }
@@ -399,25 +393,18 @@ abstract class LongNoteDeviceBench {
     if (enforceThresholds) assertTrue("Prima zona p95 $p95 ms", p95 <= N7Thresholds.OPEN_P95_TARGET_MS)
   }
 
-  private class TripTimes(val cold: Double, val newTapes: Double?)
-
   internal fun trips(name: String, observe: Boolean) = probe(name) {
     val regular = measureTrips(observe, if (observe) "full" else null)
-    if (observe) {
-      val optimized = measureTrips(true, "hand")
-      val reference = measureTrips(true, "handFull")
-      variantLabel = null
-      gain("cold.p95", reference.cold, optimized.cold)
-      gain("newTapes.p95", requireNotNull(reference.newTapes), requireNotNull(optimized.newTapes))
-    }
+    val hand = if (observe) measureTrips(true, "hand") else null
+    variantLabel = null
     if (enforceThresholds) {
-      assertTrue("S07 disegno a freddo p95 ${regular.cold} ms", regular.cold <= 500.0)
+      assertTrue("S07 disegno a freddo p95 $regular ms", regular <= 500.0)
+      if (hand != null) assertTrue("Nastri a mano libera p95 $hand ms", hand <= 500.0)
     }
   }
 
-  private suspend fun Lab.measureTrips(observe: Boolean, variant: String?): TripTimes {
+  private suspend fun Lab.measureTrips(observe: Boolean, variant: String?): Double {
     variantLabel = variant
-    if (variant == "hand" || variant == "handFull") metric("thresholds", 0)
     val steps = if (emulated) 2 else 16
     metric("stepsPerDirection", steps)
     metric("trips", 5)
@@ -427,10 +414,7 @@ abstract class LongNoteDeviceBench {
     val cold = mutableListOf<Long>()
     val warm = mutableListOf<Long>()
     val frames = mutableListOf<ColdDrawStats>()
-    val pageVariant: ((NotePage) -> NotePage)? = if (variant == "hand" || variant == "handFull") {
-      ColdTapeCases::handPage
-    } else null
-    openNote(variant = pageVariant, optimizeTapes = variant != "handFull") {
+    openNote(variant = if (variant == "hand") ColdTapeCases::handPage else null) {
       suspend fun frame(y: Double, zoom: Double = 1.0) {
         fun observeDraw() {
           if (observe) sheet.drawStats = ColdDrawStats().also { frames.add(it) }
@@ -466,7 +450,6 @@ abstract class LongNoteDeviceBench {
     summary("move", moves)
     summary("draw", draws)
     summary("moveAndDraw", totals)
-    var newTapeP95: Double? = null
     if (observe) {
       val newTapes = mutableListOf<Long>()
       val onlyLong = mutableListOf<Long>()
@@ -488,14 +471,10 @@ abstract class LongNoteDeviceBench {
         phases(i + 1, stats, "step=${step + 1} pass=${i % 2 + 1} kind=$kind moveMs=${move / 1e6}")
       }
       for ((key, times) in listOf("newTapes" to newTapes, "onlyLongWindows" to onlyLong, "newOrdinary" to ordinary)) {
-        if (times.isEmpty()) metric("$key.count", 0) else {
-          val p95 = summary(key, times)
-          if (key == "newTapes") newTapeP95 = p95
-        }
+        if (times.isEmpty()) metric("$key.count", 0) else summary(key, times)
       }
     }
-    val coldP95 = summary("cold", cold)
     summary("warm", warm)
-    return TripTimes(coldP95, newTapeP95)
+    return summary("cold", cold)
   }
 }

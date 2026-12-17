@@ -37,13 +37,16 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.tools.DockFace
+import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 import dev.pampa.pampanotes.quaderno.tools.sizeText
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/** I comandi di ciò che è selezionato, nella capsula in fondo al foglio. */
 @Composable
-internal fun SelectionDock(
+internal fun selectionDock(
   note: NotebookDocument,
   page: NotePage,
   selected: Set<String>,
@@ -53,7 +56,6 @@ internal fun SelectionDock(
   onChange: (Set<String>, NotePage) -> Unit,
   onFailure: (Int) -> Unit,
   dismiss: () -> Unit,
-  modifier: Modifier,
   work: SelectionWork = remember { SelectionWork() },
   onTransfer: ((Set<String>, String, Boolean) -> Unit)? = null,
   /** N1 · Copia (`false`) o taglia (`true`) negli appunti dei tratti. */
@@ -64,7 +66,7 @@ internal fun SelectionDock(
   recents: FluidRecentColors = rememberFluidRecentColors(),
   /** Lotto E (D12) · Riascolta la registrazione dal primo tratto selezionato collegato a un'ancora audio. */
   onListen: ((AudioAnchor) -> Unit)? = null,
-) = key(page.id, selected) {
+): DockFace = key(page.id, selected) {
   val scope = rememberCoroutineScope()
   var adjusting by remember { mutableStateOf(false) }
   val working = work.busy
@@ -93,55 +95,60 @@ internal fun SelectionDock(
     }
   }
 
-  FluidFloatingCapsule(
-    modifier = modifier, label = description,
-    placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
-    trailing = {
-      FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
-    },
-  ) {
-    // T16 · Scorrimento orizzontale come NotebookToolDock/FormattingDock: 9 azioni non vengono mai tagliate su 360 dp,
-    // mentre «Chiudi selezione» resta fisso nel trailing per l'uscita a un tocco.
-    Row(
-      modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      val grip = FluidPressGrip.YieldsToScroll
-      FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
-        adjusting = true
-      }, enabled = !working && frame != null, grip = grip)
-      if (onCopy != null) {
-        FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
-          enabled = !working, grip = grip)
-        FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
-          enabled = !working, grip = grip)
-      }
-      if (onShare != null) {
-        FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
-          enabled = !working, grip = grip)
-      }
-      if (onListen != null && linkedAnchor != null) {
-        FluidCapsuleAction(FluidIcons.PlayArrow, stringResource(R.string.qlottoe_selection_listen), {
-          onListen(linkedAnchor)
-        }, enabled = !working, grip = grip)
-      }
-      FluidCapsuleAction(FluidIcons.Add, stringResource(R.string.qn_duplicate), {
-        submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
-      }, enabled = !working, grip = grip)
-      if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
-        key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
-      }
-      FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
-        onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
-          images = page.images.filterNot { it.id in selected && !it.locked }))
-      }, destructive = true, enabled = !working, grip = grip)
-    }
-  }
   if (adjusting && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description, recents,
     dismiss = { adjusting = false },
     apply = { size, angle, rgb, strokeWidth, brush ->
       submit { requested -> SelectionEdits.adjust(page, requested, size, angle, rgb, strokeWidth, brush) }
     })
+
+  DockFace(
+    kind = DockKind.Selection,
+    label = description,
+    trailing = {
+      FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss)
+    },
+  ) {
+    // La capsula compone questi comandi fuori da selectionDock: il pannello aperto e lo scorrimento sono di questa
+    // selezione, e con un'altra ricominciano.
+    key(page.id, selected) {
+      // T16 · Scorrimento orizzontale come NotebookToolDock/FormattingDock: 9 azioni non vengono mai tagliate su 360 dp,
+      // mentre «Chiudi selezione» resta fisso nel trailing per l'uscita a un tocco.
+      Row(
+        modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val grip = FluidPressGrip.YieldsToScroll
+        FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
+          adjusting = true
+        }, enabled = !working && frame != null, grip = grip)
+        if (onCopy != null) {
+          FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
+            enabled = !working, grip = grip)
+          FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
+            enabled = !working, grip = grip)
+        }
+        if (onShare != null) {
+          FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
+            enabled = !working, grip = grip)
+        }
+        if (onListen != null && linkedAnchor != null) {
+          FluidCapsuleAction(FluidIcons.PlayArrow, stringResource(R.string.qlottoe_selection_listen), {
+            onListen(linkedAnchor)
+          }, enabled = !working, grip = grip)
+        }
+        FluidCapsuleAction(FluidIcons.Add, stringResource(R.string.qn_duplicate), {
+          submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
+        }, enabled = !working, grip = grip)
+        if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
+          key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
+        }
+        FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
+          onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
+            images = page.images.filterNot { it.id in selected && !it.locked }))
+        }, destructive = true, enabled = !working, grip = grip)
+      }
+    }
+  }
 }
 
 @Composable

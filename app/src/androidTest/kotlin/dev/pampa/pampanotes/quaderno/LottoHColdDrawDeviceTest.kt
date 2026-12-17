@@ -10,7 +10,9 @@ import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.ColdTapeCases
 import dev.pampa.pampanotes.quaderno.ink.LegacyTapeShape
 import dev.pampa.pampanotes.quaderno.ink.TapeShape
+import kotlin.system.measureNanoTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -30,51 +32,42 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       "startSensitiveErased" to ColdTapeCases.startSensitive().first(),
       "startSensitiveEven" to ColdTapeCases.startSensitive().last(),
       "hand" to hand.first(), "handBottom" to hand[55], "hand" to hand[4], "hand" to hand[5],
+      // Angoli, giri chiusi e fori: qui il contorno del Lotto I sostituisce la UNION di Skia.
+      "elbow" to ColdTapeCases.elbow(), "square" to ColdTapeCases.square(), "loop" to ColdTapeCases.loop(),
+      "eight" to ColdTapeCases.eight(), "sine" to ColdTapeCases.sine(), "bottom" to ColdTapeCases.bottom(),
     )
-    val full = TapeShape(optimize = false)
+    val straight = setOf("S07", "S07Bottom", "S07Vertical", "S07BottomVertical", "S07Erased", "nearMinimum",
+      "startSensitiveErased", "startSensitiveEven")
+    val legacy = LegacyTapeShape()
     val current = TapeShape()
-    var run = 0
-    for ((sample, tape) in shapes) for (reverse in listOf(false, true)) {
+    for ((run, sample) in shapes.flatMap { (name, tape) -> listOf(false, true).map { Triple(name, tape, it) } }.withIndex()) {
+      val (name, tape, reverse) = sample
       val stroke = if (reverse) ColdTapeCases.reversed(tape) else tape
-      val label = "run=${++run} sample=$sample id=${stroke.id} reverse=$reverse"
-      val rectangle = !sample.startsWith("hand")
-      val before = mutableListOf<ColdDrawStats>()
+      val label = "run=${run + 1} sample=$name id=${stroke.id} reverse=$reverse"
+      val before = mutableListOf<Long>()
       val after = mutableListOf<ColdDrawStats>()
       val path = Path()
-      fun measure(shape: TapeShape) = ColdDrawStats().also { shape.build(stroke, path, stats = it) }
+      fun old() { before += measureNanoTime { legacy.build(stroke, path) } }
       repeat(if (emulated) 2 else 20) { i ->
-        if (i % 2 == 0) before += measure(full)
-        after += measure(current)
-        if (i % 2 != 0) before += measure(full)
+        if (i % 2 == 0) old()
+        after += ColdDrawStats().also { current.build(stroke, path, stats = it) }
+        if (i % 2 != 0) old()
       }
       val stats = after.first()
-      report("$label phase=tape inputSegments=${stats.inputSegments} emittedSegments=${stats.emittedSegments} " +
-        "beforeUnions=${before.first().unions} unions=${stats.unions}")
-      for ((key, series) in listOf("legacy" to before, "current" to after)) {
-        summary("sample$run.$key.geometry", series.map { it.geometryNs[Brush.TAPE.ordinal] })
-        summary("sample$run.$key.union", series.map { it.unionNs })
-      }
+      report("$label phase=tape inputSegments=${stats.inputSegments} emittedSegments=${stats.emittedSegments} unions=${stats.unions}")
+      summary("sample${run + 1}.legacy.geometry", before)
+      summary("sample${run + 1}.current.geometry", after.map { it.geometryNs[Brush.TAPE.ordinal] })
+      summary("sample${run + 1}.current.union", after.map { it.unionNs })
       assertEquals(label, stroke.points.size - 1L, stats.inputSegments)
-      assertEquals(label, if (rectangle) 1L else stats.inputSegments, stats.emittedSegments)
-      assertEquals(label, 1, before.first().unions)
-      assertEquals(label, if (rectangle) 0 else 1, stats.unions)
-      val legacy = ColdTapeCases.Outline().also { LegacyTapeShape().build(stroke, it) }
-      val baseline = ColdTapeCases.Outline().also { full.build(stroke, it) }
-      ColdTapeCases.assertSamePath(label, legacy, baseline)
-      val commands = ColdTapeCases.Outline().also { current.build(stroke, it) }
-      if (!rectangle) ColdTapeCases.assertSamePath(label, legacy, commands)
-      // La partenza del contorno imita la UNION di Skia misurata su Robolectric (SDK 34):
-      // sul dispositivo si registra se coincide anche qui, i criteri sotto restano quelli che contano.
-      val identical = legacy.identicalTo(commands)
-      report("$label phase=commands identicalToLegacy=$identical")
-      for (zoom in ColdTapeCases.zooms) {
-        val coverage = ColdTapeCases.coverage(stroke, legacy, commands, zoom)
-        with(coverage) {
-          report("$label phase=pixels zoom=$zoom legacyAlpha=$oldArea currentAlpha=$newArea " +
-            "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep " +
-            "uncovered=$uncovered missedAlpha=$missedAlpha far=$far lostOpaque=$lostOpaque")
-          if (rectangle) assertRectangle("$label zoom=$zoom", identicalToLegacy = identical)
-        }
+      assertTrue(label, stats.emittedSegments in 1..stats.inputSegments)
+      if (name in straight) assertEquals(label, 1L, stats.emittedSegments)
+      val reference = Path().also { legacy.build(stroke, it) }
+      current.build(stroke, path)
+      for (zoom in ColdTapeCases.zooms) with(ColdTapeCases.coverage(stroke, reference, path, zoom)) {
+        report("$label phase=pixels zoom=$zoom legacyAlpha=$oldArea currentAlpha=$newArea areaDelta=$areaDelta " +
+          "sweep=$sweepPixels missedLegacy=$missedLegacy missedSweep=$missedSweep " +
+          "legacyShortfall=$legacyShortfall shortfall=$shortfall far=$far")
+        assertCovers("$label zoom=$zoom")
       }
     }
   }
@@ -83,7 +76,6 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
     val variants = linkedMapOf<String, (NotePage) -> NotePage>(
       "full" to { p: NotePage -> p },
       "hand" to ColdTapeCases::handPage,
-      "handFull" to ColdTapeCases::handPage,
       "handPlaced" to { page: NotePage ->
         val hand = ColdTapeCases.handPage(page)
         hand.copy(strokes = hand.strokes.map { stroke ->
@@ -96,15 +88,14 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       "noPhotos" to { p: NotePage -> p.copy(images = emptyList()) },
       "noCrossing" to { p: NotePage -> p.copy(strokes = p.strokes.filterNot { it.id.startsWith("cross-") }) },
     )
-    // Tre coppie, invertendo la seconda. Ogni misura riapre il PN con una cache nuova.
-    val order = listOf("full", "hand", "handFull", "handFull", "hand", "hand", "handFull",
-      "handPlaced", "noTape", "tapeOnly", "noPhotos", "noCrossing")
+    // Ogni misura riapre il PN con una cache nuova. Tre giri a mano libera, per una mediana.
+    val order = listOf("full", "hand", "hand", "hand", "handPlaced", "noTape", "tapeOnly", "noPhotos", "noCrossing")
     val firstDraws = mutableMapOf<String, MutableList<Long>>()
     for ((i, key) in order.withIndex()) {
       variantLabel = key
       val stats = ColdDrawStats()
       val times = mutableMapOf<String, Long>()
-      openNote(times, stats = stats, variant = variants.getValue(key), optimizeTapes = key != "handFull") {
+      openNote(times, stats = stats, variant = variants.getValue(key)) {
         times["firstDraw"] = draw()
         times["readyDraw"] = ready(requirePhotos = sheet.page.images.isNotEmpty())
         times["usable"] = readyAtNs - startNs
@@ -113,8 +104,7 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
         if (key.startsWith("hand")) {
           // Dopo smooth restano sette punti per ciascuno dei quattro nastri visibili.
           assertEquals(if (key == "handPlaced") 24L else 1256L, stats.inputSegments)
-          assertEquals(stats.inputSegments, stats.emittedSegments)
-          assertEquals(4, stats.unions)
+          assertTrue(stats.emittedSegments in 4..stats.inputSegments)
         } else if (key != "noTape") {
           assertEquals(484L, stats.inputSegments)
           assertEquals(4L, stats.emittedSegments)
@@ -128,13 +118,7 @@ class LottoHColdDrawDeviceTest : LongNoteDeviceBench() {
       phases(i + 1, stats, times.entries.joinToString(" ") { "${it.key}Ms=${it.value / 1e6}" })
     }
     variantLabel = null
-    fun median(key: String): Double {
-      val runs = firstDraws.getValue(key)
-      assertEquals(3, runs.size)
-      summary("$key.firstDraw", runs)
-      return runs.sorted()[1] / 1e6
-    }
-    gain("firstDraw.p50", median("handFull"), median("hand"))
+    summary("hand.firstDraw", firstDraws.getValue("hand"))
   }
 
   @Test fun h03OpenToFirstUsableBandByPhase() = openings("H03", observe = true)

@@ -36,6 +36,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.SheetRuler
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -44,7 +45,7 @@ import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
-import dev.pampa.pampanotes.quaderno.editor.SelectionDock
+import dev.pampa.pampanotes.quaderno.editor.selectionDock
 import dev.pampa.pampanotes.quaderno.editor.SensitiveSelectionContainer
 import dev.pampa.pampanotes.quaderno.editor.SheetRulerOverlay
 import dev.pampa.pampanotes.quaderno.editor.TableEditSheet
@@ -265,18 +266,19 @@ class HardeningAppAndVisualAuditTest {
         val backdrop = rememberGlassBackdrop()
         CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
           Box(Modifier.fillMaxSize()) {
-            SelectionDock(
-              note = doc,
-              page = page,
-              selected = setOf("tape-dark"),
-              frame = RectF(28f, 68f, 232f, 92f),
-              bitmap = { _, _ -> null },
-              dark = true,
-              onChange = { _, _ -> },
-              onFailure = {},
-              dismiss = {},
-              modifier = Modifier,
-            )
+            DockCapsule {
+              selectionDock(
+                note = doc,
+                page = page,
+                selected = setOf("tape-dark"),
+                frame = RectF(28f, 68f, 232f, 92f),
+                bitmap = { _, _ -> null },
+                dark = true,
+                onChange = { _, _ -> },
+                onFailure = {},
+                dismiss = {},
+              )
+            }
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
         }
