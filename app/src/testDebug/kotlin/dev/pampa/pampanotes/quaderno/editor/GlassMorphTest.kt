@@ -248,11 +248,18 @@ class GlassMorphTest {
     fun format() = action(R.string.qn_bold).getUnclippedBoundsInRoot()
     val before = tools()
     val alone = dockHeight
+    fun glass(id: String) = FluidGlassContainerDiagnostics.lastRest.single { it.id == id }.bounds
+    val where = glass("dock")
     val coming = journey { typing = true }
     assertEquals(coming.toString(), "dock", coming.born("below"))
     // Gli strumenti ci salgono da dov'erano, non ci saltano.
     assertEquals(coming.toString(), setOf<Any?>("dock"), coming.kept())
     settle()
+    // Nel piano il vetro degli strumenti sale e quello nuovo sta dove stava lui: se il piano crescesse con le capsule,
+    // gli strumenti ci salterebbero su senza viaggio.
+    assertEquals(where.top, glass("below").top)
+    assertEquals(where.bottom, glass("below").bottom)
+    assertTrue("${glass("dock")} sopra $where", glass("dock").bottom < where.top)
     assertEquals("${tools()} sopra ${format()}", before.top, format().top)
     val step = format().top - tools().top
     assertEquals(before.top - step, tools().top)
@@ -264,6 +271,7 @@ class GlassMorphTest {
     action(R.string.qn_bold).assertDoesNotExist()
     settle()
     assertEquals(before, tools())
+    assertEquals(where, glass("dock"))
     assertEquals(alone, dockHeight)
   }
 
