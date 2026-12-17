@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -376,6 +377,7 @@ internal fun NotebookEditor(
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
   var dockHeight by remember { mutableIntStateOf(0) }
+  val toolScroll = rememberScrollState()
   var returnToText by rememberSaveable { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(false) }
   LaunchedEffect(info.id, canvas) {
@@ -1225,14 +1227,18 @@ internal fun NotebookEditor(
         }
         val typing = !readingOnly && selection.isEmpty() && tools.selected == EditorTool.TEXT
         val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
-        Column(
-          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
+        // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
+        DockStack(
+          // Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta va a capo.
+          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { if (!eyedropperActive) dockHeight = it.height }
             .fluidCapsuleInsets(FluidFloatingCapsulePlacement.ReplacingTabBar, avoidKeyboard = true),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-        ) {
-          // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
-          DockCapsule(placement = FluidFloatingCapsulePlacement.Free) {
+          upper = {
+            if (stack) formattingDock(
+              canvas?.editor, formatting, dark && page.paperFollowsTheme,
+              { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
+            else null
+          },
+          lower = {
             when {
               readingOnly -> tapeReadingDock(canvas?.study)
               selection.isNotEmpty() -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,
@@ -1300,18 +1306,13 @@ internal fun NotebookEditor(
                     canvas?.settleInk()
                     rulerVisible = !rulerVisible
                   },
-                  onEyedropper = ::startEyedropper)
+                  onEyedropper = ::startEyedropper, scroll = toolScroll)
                 // Gli strumenti restano composti: il pannello da cui si è scelto il contagocce deve potersi richiudere.
                 if (eyedropperActive) eyedropperDock { eyedropperActive = false } else tool
               }
             }
-          }
-          if (stack) DockCapsule(placement = FluidFloatingCapsulePlacement.Free, arrives = true) {
-            formattingDock(
-              canvas?.editor, formatting, dark && page.paperFollowsTheme,
-              { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
-          }
-        }
+          },
+        )
         wheel?.let { placement ->
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
             NotebookWheel(

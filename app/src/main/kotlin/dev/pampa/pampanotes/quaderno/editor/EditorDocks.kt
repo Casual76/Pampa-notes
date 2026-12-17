@@ -33,7 +33,7 @@ import dev.pampa.pampanotes.quaderno.tools.DockFace
 import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
-/** Il formato del testo: accanto agli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
+/** Il formato del testo: sopra gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
 @Composable
 internal fun formattingDock(
   editor: NotebookTextView?,
@@ -126,7 +126,7 @@ internal fun eyedropperDock(cancel: () -> Unit): DockFace {
   val hint = stringResource(R.string.qlotto4_eyedropper_hint)
   return DockFace(
     kind = DockKind.Eyedropper,
-    label = hint,
+    label = null,
     leading = {
       FluidIcon(InkSymbols.eyedropper, contentDescription = null, modifier = Modifier.padding(start = FluidMetrics.GlassSpacing))
     },

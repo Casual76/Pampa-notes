@@ -4,6 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
@@ -71,6 +72,8 @@ internal fun toolDock(
   onToggleRuler: (() -> Unit)? = null,
   /** Lotto 4 · Attiva il contagocce live sul foglio per campionare un colore. */
   onEyedropper: (() -> Unit)? = null,
+  /** Dove sono scorsi gli strumenti su un telefono: chi tiene la capsula lo ritrova dopo selezione e contagocce. */
+  scroll: ScrollState = rememberScrollState(),
 ): DockFace {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
@@ -163,7 +166,7 @@ internal fun toolDock(
     trailing = if (physicalLeading) null else sideControls,
   ) {
     Row(
-      modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+      modifier = Modifier.weight(1f, fill = false).horizontalScroll(scroll),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(FluidFloatingCapsuleDefaults.Spacing),
     ) {

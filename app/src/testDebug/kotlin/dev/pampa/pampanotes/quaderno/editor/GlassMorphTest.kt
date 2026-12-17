@@ -8,14 +8,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -25,10 +30,11 @@ import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
-import dev.pampa.pampanotes.quaderno.tools.DockCapsule
+import dev.pampa.pampanotes.quaderno.tools.DockStack
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.toolDock
@@ -194,26 +200,117 @@ class GlassMorphTest {
     action(R.string.qpage_done).assertIsDisplayed()
   }
 
-  @Test fun theDockIsOneGlassThatChangesWidthAndCommands() {
+  private var selected by mutableStateOf(emptySet<String>())
+  private var reading by mutableStateOf(false)
+  private var eyedropper by mutableStateOf(false)
+  private var typing by mutableStateOf(false)
+  private var toolCalls = 0
+
+  private fun now(ms: Long, change: () -> Unit) {
+    change()
+    Snapshot.sendApplyNotifications()
+    advance(ms)
+  }
+
+  /** Le capsule come le monta l'editor. */
+  private fun dock() {
     val stroke = PenStroke(id = "s", points = InkPoints.Builder().apply { add(20f, 20f, 0); add(120f, 40f, 12) }.build())
     val page = NotePage(strokes = listOf(stroke))
-    var selected by mutableStateOf(emptySet<String>())
-    var reading by mutableStateOf(false)
-    var eyedropper by mutableStateOf(false)
     scene {
-      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+      val scroll = rememberScrollState()
+      DockStack(Modifier.align(Alignment.BottomCenter), upper = {
+        if (typing) formattingDock(null, TextFormatting(TextStyle()), dark = false, pen = {}, undo = {}, redo = {},
+          canUndo = false, canRedo = false, stacked = true) else null
+      }, lower = {
         when {
           reading -> null
           selected.isNotEmpty() -> selectionDock(NotebookDocument(pages = listOf(page)), page, selected,
             RectF(20f, 20f, 120f, 40f), { _, _ -> null }, false, onChange = { _, _ -> }, onFailure = {}, dismiss = {})
           else -> {
-            val tools = toolDock(NotebookTools(EditorTool.PEN), {}, dark = false, canUndo = true, canRedo = true,
-              onUndo = {}, onRedo = {}, onWheel = {})
+            val tools = toolDock(NotebookTools(EditorTool.PEN), { toolCalls++ }, dark = false, canUndo = true, canRedo = true,
+              onUndo = { toolCalls++ }, onRedo = { toolCalls++ }, onWheel = { toolCalls++ }, scroll = scroll)
             if (eyedropper) eyedropperDock {} else tools
           }
         }
-      }
+      })
     }
+  }
+
+  @Test fun theFormatCapsuleComesOutFromBehindTheToolsAndGoesBackThere() {
+    dock()
+    val tools = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    fun format() = action(R.string.qn_bold).getUnclippedBoundsInRoot()
+    now(32) { typing = true }
+    val coming = format()
+    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    settle()
+    val rest = format()
+    assertTrue("$coming → $rest", coming.top > rest.top)
+    assertTrue("$rest sopra $tools", rest.bottom < tools.top)
+    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    // Uscendo dal testo non sparisce: torna giù, dietro agli strumenti che restano fermi.
+    now(32) { typing = false }
+    assertTrue("${format()} → $tools", format().top > rest.top)
+    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    settle()
+    action(R.string.qn_bold).assertDoesNotExist()
+    assertEquals(tools, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+  }
+
+  @Test fun comingBackAtOnceLeavesOneOfEachCommand() {
+    dock()
+    now(96) { selected = setOf("s") }
+    now(16) { selected = emptySet() }
+    rule.onAllNodesWithContentDescription(app.getString(R.string.qtools_undo)).assertCountEquals(1)
+    action(R.string.qn_delete).assertDoesNotExist()
+    action(R.string.qtools_undo).performTouchInput { click() }
+    advance(16)
+    assertEquals(1, toolCalls)
+  }
+
+  @Test fun commandsOnTheirWayOutDoNotTakeTouches() {
+    dock()
+    val places = listOf(R.string.qtools_wheel, R.string.qtools_redo, R.string.qtools_undo, R.string.qtools_eraser)
+      .map { action(it).getUnclippedBoundsInRoot() }
+    fun tapWhereTheyWere() = places.forEach { place ->
+      rule.onRoot().performTouchInput { click(Offset(place.left.toPx() + place.width.toPx() / 2, place.top.toPx() + place.height.toPx() / 2)) }
+    }
+    now(16) { reading = true }
+    // La capsula si ritira coi suoi comandi ancora dentro: si vedono, ma non rispondono più.
+    action(R.string.qtools_undo).assertExists()
+    tapWhereTheyWere()
+    assertEquals(0, toolCalls)
+    settle()
+    action(R.string.qtools_undo).assertDoesNotExist()
+    now(1_000) { reading = false }
+    now(16) { selected = setOf("s") }
+    tapWhereTheyWere()
+    assertEquals(0, toolCalls)
+    now(1_000) { selected = emptySet() }
+    tapWhereTheyWere()
+    assertEquals(places.size, toolCalls)
+  }
+
+  @Test @Config(qualifiers = "it-w360dp-h740dp-mdpi")
+  fun onAPhoneTheToolsStayWhereTheyWereScrolled() {
+    dock()
+    rule.mainClock.autoAdvance = true
+    action(R.string.qtools_redo).performScrollTo()
+    rule.mainClock.autoAdvance = false
+    settle()
+    val redo = action(R.string.qtools_redo).getUnclippedBoundsInRoot()
+    now(1_000) { eyedropper = true }
+    // «Contagocce attivo» lo dice già la pagina.
+    rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).assertCountEquals(0)
+    now(1_000) { eyedropper = false }
+    assertEquals(redo, action(R.string.qtools_redo).getUnclippedBoundsInRoot())
+    now(1_000) { selected = setOf("s") }
+    now(1_000) { selected = emptySet() }
+    assertEquals(redo, action(R.string.qtools_redo).getUnclippedBoundsInRoot())
+  }
+
+  @Test fun theDockIsOneGlassThatChangesWidthAndCommands() {
+    dock()
     fun one(flights: List<FluidGlassFlightRecord>) {
       val flight = flights.single()
       assertEquals(flights.toString(), "Matched", flight.change)
@@ -231,15 +328,6 @@ class GlassMorphTest {
     action(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
     action(R.string.qtools_undo).assertDoesNotExist()
     one(journey { eyedropper = false })
-    settle()
-    reading = true
-    Snapshot.sendApplyNotifications()
-    settle()
-    action(R.string.qtools_undo).assertDoesNotExist()
-    reading = false
-    Snapshot.sendApplyNotifications()
-    settle()
-    action(R.string.qtools_undo).assertIsDisplayed()
   }
 
   @Test fun offersOverTheSheetComeAndGoThroughTheLens() {

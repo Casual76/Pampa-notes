@@ -27,7 +27,10 @@ import kotlin.math.min
 internal class TapeOutline {
   private val path = Line()
   private val out = Line()
-  private var contours = 0
+  /** Contorni e vertici dell'ultimo nastro. */
+  var contours = 0
+    private set
+  val corners get() = out.size
   private var starts = IntArray(16)
   private var areas = DoubleArray(16)
 

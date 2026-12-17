@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.ink
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -207,6 +208,14 @@ internal object ColdTapeCases {
     return polyline("holes", nodes, steps = 2)
   }
 
+  /** A mano libera G allargava il bordo di 0,5–1,65% secondo il tremolio; adesso è sempre la mezza onda. */
+  const val HAND_AREA = 1.25
+  /** In un anello le onde di G possono mangiare il nastro invece di allargarlo: dipende da come Skia gira il buco. */
+  const val RING_AREA = 2.0
+
+  /** Sotto il 300% la somma dei pixel di due contorni con la stessa area geometrica può già differire dell'1,1%. */
+  fun areaLimit(zoom: Float, limit: Double = 1.0) = if (zoom < 3) maxOf(2.5, limit) else limit
+
   data class Coverage(
     val oldArea: Long, val newArea: Long,
     /** Pixel diversi da G più lontano dal bordo di quanto possano spostarlo onde e angoli. */
@@ -234,6 +243,8 @@ internal object ColdTapeCases {
     val band = (wave + stroke.width * TapeShape.CORNER * .5f) * zoom + 1f
     val sweep = Path()
     addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
+    // Android 8 disegna un percorso fatto di soli addRect come Region, arrotondato alle unità intere. Trasformato, no.
+    sweep.transform(Matrix())
     val area = RectF()
     for (path in listOf(legacy, current, sweep)) area.union(RectF().also { path.computeBounds(it, true) })
     val left = floor(area.left * zoom).toInt() - 2

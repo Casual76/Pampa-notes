@@ -119,6 +119,7 @@ Aprire e chiudere il pannello deve lasciare intatti punto di lettura, strumento,
 1. **Da chi nasce?** Le frecce fra i segnalibri nascono dalla stella, «Segna» dalla pausa, «Modifica» prende il posto di «Inserisci». Un tasto senza vicini compare per lente, non di colpo.
 2. **È lo stesso tasto che cambia?** Se il posto è quello e cambia solo l'azione, è un vetro solo con un'altra icona. Una capsula che cambia contenuto resta la stessa capsula: in fondo al foglio strumenti, formato, selezione, contagocce e lettura sono un vetro unico che cambia larghezza ([`DockCapsule.kt`](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/tools/DockCapsule.kt)).
 3. **Cosa resta fermo?** I tasti che non c'entrano non si spostano. Una riga allineata a destra cresce verso sinistra. Se ne nascono due, il tasto che resta sta in mezzo: chi è a due posti di distanza non nasce da lui, compare e basta.
+4. **E quando se ne va?** Fa la strada al contrario, mai sparire di colpo. Una seconda barra spunta da dietro quella che c’è già e lì dietro rientra: con la tastiera il formato del testo sale sopra gli strumenti, che restano fermi (`DockStack`).
 
 Come si scrive, con `FluidGlassContainer` dell'engine:
 

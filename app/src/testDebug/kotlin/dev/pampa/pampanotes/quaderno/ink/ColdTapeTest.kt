@@ -64,15 +64,14 @@ class ColdTapeTest {
   private var legacyShortfall = 0
   private var legacyLosses = 0
 
-  /**
-   * Ai quattro zoom il percorso è coperto, e dove il Lotto G lo copriva area e interno sono i suoi. Sotto il 300%
-   * la somma dei pixel di due contorni con la stessa area geometrica può già differire dell'1,1% (s07-194).
-   */
+  /** Ai quattro zoom il percorso è coperto del tutto, e dove il Lotto G lo copriva area e interno sono i suoi. */
   private fun covers(stroke: PenStroke, path: Outline = build(stroke), maxAreaDelta: Double = 1.0) {
     val legacy = Path().also { LegacyTapeShape().build(stroke, it) }
     for (zoom in ColdTapeCases.zooms) {
       val result = ColdTapeCases.coverage(stroke, legacy, path, zoom)
-      result.assertCovers("${stroke.id} w=${stroke.width} zoom=$zoom", if (zoom < 3) maxOf(2.5, maxAreaDelta) else maxAreaDelta)
+      val label = "${stroke.id} w=${stroke.width} zoom=$zoom"
+      result.assertCovers(label, ColdTapeCases.areaLimit(zoom, maxAreaDelta))
+      assertEquals("$label velato", 0, result.shortfall)
       worstShortfall = maxOf(worstShortfall, result.shortfall)
       if (result.missedLegacy > 0) legacyLosses++ else {
         worstArea = maxOf(worstArea, abs(result.areaDelta))
@@ -192,9 +191,7 @@ class ColdTapeTest {
       ColdTapeCases.loop(), ColdTapeCases.eight(), ColdTapeCases.sine(), ColdTapeCases.bottom(),
       ColdTapeCases.almostWidth(), ColdTapeCases.almostWidth(steps = 8),
     ) + erased.strokes) bothDirections(stroke)
-    // Nell'anello quadrato l'unione di G lasciava il buco nello stesso verso del contorno esterno, e le onde
-    // mangiavano il nastro invece di allargarlo: qui il nastro è più largo di mezza onda per lato.
-    bothDirections(ColdTapeCases.square(), maxAreaDelta = 2.0)
+    bothDirections(ColdTapeCases.square(), maxAreaDelta = ColdTapeCases.RING_AREA)
     for (width in listOf(2f, 4f)) bothDirections(ColdTapeCases.square(40f, "a").copy(width = width), maxAreaDelta = 14.0)
   }
 
@@ -219,17 +216,46 @@ class ColdTapeTest {
     val tapes = s07(hand = true)
     val lost = tapes.filter { it.id in listOf("s07-388", "s07-485") }
     assertEquals(2, lost.size)
-    for (stroke in if (stress) tapes else tapes.take(6) + tapes[55] + lost) covers(stroke)
+    for (stroke in if (stress) tapes else tapes.take(6) + tapes[55] + lost) {
+      covers(stroke, maxAreaDelta = ColdTapeCases.HAND_AREA)
+      val squares = Path().also {
+        addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width * (1 + 2 * TapeShape.EXPAND) / 2, it)
+      }
+      val edge = ColdTapeCases.coverage(stroke, squares, build(stroke), 3f).areaDelta
+      assertTrue("${stroke.id} bordo $edge%", edge in 1.4..1.9)
+    }
   }
 
   @Test fun closedRingsDownTheLongestNoteKeepTheirHoles() {
     val shape = TapeShape()
     shape.build(ColdTapeCases.stackedHoles(), Path())
-    // Il quarto buco, il più piccolo, supera il tetto dei campioni: resta coperto, come in G.
-    assertEquals(4, shape.contours)
+    // G copriva il quarto buco: col tetto dei campioni esaurito lo lasciava fuori dal disegno.
+    assertEquals(5, shape.contours)
     for ((stroke, contours) in listOf(ColdTapeCases.square() to 2, ColdTapeCases.loop() to 2, ColdTapeCases.eight() to 3)) {
       shape.build(stroke, Path())
       assertEquals(stroke.id, contours, shape.contours)
+    }
+  }
+
+  /** Pagine intere coperte senza alzare la penna: coi campioni contati il bordo tagliava gli angoli di ogni ritorno. */
+  @Test fun veryLongTapesKeepTheirCorners() {
+    for ((rows, waves) in listOf(30 to true, 80 to false)) for (width in listOf(15f, 36f)) {
+      val nodes = (0 until rows).flatMap { row ->
+        val y = 30f + row * width * 1.5f
+        if (row % 2 == 0) listOf(50f to y, 750f to y) else listOf(750f to y, 50f to y)
+      }
+      val stroke = ColdTapeCases.polyline("righe-$rows", nodes, steps = 3).copy(width = width)
+      val shape = TapeShape()
+      val path = Path().also { shape.build(stroke, it) }
+      val squares = Path().also {
+        addSquareSweep(stroke.points, listOf(0 until stroke.points.size), width * (1 + 2 * TapeShape.EXPAND) / 2, it)
+      }
+      val result = ColdTapeCases.coverage(stroke, squares, path, 1f)
+      result.assertCovers("righe=$rows w=$width", 2.5)
+      assertTrue("righe=$rows w=$width ${result.shortfall}", result.shortfall <= 24)
+      // Oltre il tetto il bordo resta liscio, ma è quello giusto.
+      if (width == 15f) assertEquals(waves, result.areaDelta > 0)
+      assertTrue(shape.segments > 0)
     }
   }
 

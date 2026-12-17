@@ -87,7 +87,11 @@ internal class TapeShape {
     val start = stats.startNs
     roughen(cornered, out, w, stroke.id.hashCode())
     stats?.let { it.roughenNs += System.nanoTime() - start }
-    if (out.isEmpty) out.set(cornered)
+    if (out.isEmpty) {
+      out.set(cornered)
+      segments = 2 * outline.corners
+      contours = outline.contours
+    }
     // WINDING: i buchi girano al contrario, e dove le onde di due bordi vicini si incrociano il nastro resta pieno.
     out.fillType = body.fillType
     stats?.geometry(stroke, building)
@@ -96,6 +100,7 @@ internal class TapeShape {
   /**
    * Resample every contour and push it gently outwards, never inwards: first the samples and the
    * orientation of each contour, then the push away from the fill, so holes widen as well.
+   * A tape that needs more than [MAX_SAMPLES] stays smooth: fewer samples would cut its corners and uncover the page.
    */
   private fun roughen(source: Path, out: Path, w: Float, seed: Int) {
     val amplitude = (w * ROUGHNESS).coerceIn(MIN_ROUGHNESS, MAX_ROUGHNESS)
@@ -109,8 +114,8 @@ internal class TapeShape {
     do {
       val length = measure.length
       if (length <= 0f) continue
-      val n = ceil(length / step).toInt().coerceIn(8, MAX_SAMPLES)
-      if (total + n > MAX_TOTAL) break
+      val n = ceil(length / step).toInt().coerceAtLeast(8)
+      if (total + n > MAX_SAMPLES) return
       grow(total + n)
       // Whole periods around each contour, so the edge closes without a step.
       val cycles = IntArray(WAVES.size) { maxOf(1, (length * WAVES[it] / w).roundToInt()) }
@@ -194,8 +199,8 @@ internal class TapeShape {
     /** Un nastro sottile tiene lo stesso passo in proporzione, o i campioni gli tagliano gli angoli. */
     private const val MIN_STEP = .3f
     private const val MAX_STEP = 10f
-    private const val MAX_SAMPLES = 4096
-    private const val MAX_TOTAL = 16_384
+    /** Un nastro da 15 unità ci arriva dopo una quarantina di righe di una pagina, senza mai alzare la penna. */
+    private const val MAX_SAMPLES = 32_768
     private const val TWO_PI = (2 * PI).toFloat()
     // Cycles per width of the three ripples, and their weights (they add up to one).
     private val WAVES = floatArrayOf(.35f, .85f, 1.9f)

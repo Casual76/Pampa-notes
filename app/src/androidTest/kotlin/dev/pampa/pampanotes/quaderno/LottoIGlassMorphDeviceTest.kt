@@ -1,9 +1,15 @@
 package dev.pampa.pampanotes.quaderno
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -30,20 +36,24 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.MonitoringInstrumentation
+import androidx.test.runner.intercepting.InterceptingActivityFactory
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.editor.*
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
-import dev.pampa.pampanotes.quaderno.tools.DockCapsule
+import dev.pampa.pampanotes.quaderno.tools.DockStack
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.toolDock
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -54,7 +64,8 @@ import org.junit.runner.RunWith
 /**
  * I provini dei tasti che nascono da un vicino, col vetro vero del dispositivo: una striscia per cambio, dall'istante
  * del tocco a quando tutto è fermo. Solo con `-e quadernoFilmstrips true`. Le immagini restano in `cache/lotto-i`
- * finché chi lancia la prova non le ha lette e tolte; non contengono dati dell'utente.
+ * finché chi lancia la prova non le ha lette e tolte; non contengono dati dell'utente. [QuadernoActivity] presta solo
+ * la finestra: al suo posto si crea un'attività vuota, così la biblioteca non si apre.
  */
 @RunWith(AndroidJUnit4::class)
 class LottoIGlassMorphDeviceTest {
@@ -62,10 +73,30 @@ class LottoIGlassMorphDeviceTest {
   private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
   private val instants = listOf(0L, 48L, 96L, 160L, 240L, 320L, 420L, 560L, 800L, 1_100L)
 
+  class Blank : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+      super.onCreate(savedInstanceState)
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      if (Build.VERSION.SDK_INT >= 27) {
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+      }
+    }
+  }
+
+  private val runner get() = InstrumentationRegistry.getInstrumentation() as MonitoringInstrumentation
+
+  @After fun restore() = runner.useDefaultInterceptingActivityFactory()
+
   private fun film(height: Dp, content: @Composable BoxScope.() -> Unit, changes: List<Pair<String, () -> Unit>>) {
     assumeTrue(InstrumentationRegistry.getArguments().getString("quadernoFilmstrips") == "true")
     val directory = File(context.cacheDir, "lotto-i").apply { mkdirs() }
-    ActivityScenario.launch(QuadernoActivity::class.java).use { scenario ->
+    runner.interceptActivityUsing(object : InterceptingActivityFactory {
+      override fun shouldIntercept(loader: ClassLoader, name: String, intent: Intent) =
+        name == QuadernoActivity::class.java.name
+      override fun create(loader: ClassLoader, name: String, intent: Intent): Activity = Blank()
+    })
+    ActivityScenario.launch<Blank>(Intent(context, QuadernoActivity::class.java)).use { scenario ->
       scenario.onActivity { activity ->
         activity.setContent {
           PampaTheme(remember { EngineSettings() }) {
@@ -89,7 +120,12 @@ class LottoIGlassMorphDeviceTest {
           }
         }
       }
-      rule.waitForIdle()
+      fun focused(): Boolean {
+        var focused = false
+        scenario.onActivity { focused = it.hasWindowFocus() }
+        return focused
+      }
+      rule.waitUntil(10_000) { focused() }
       rule.mainClock.autoAdvance = false
       for ((name, change) in changes) {
         val frames = ArrayList<Bitmap>()
@@ -103,6 +139,8 @@ class LottoIGlassMorphDeviceTest {
             rule.mainClock.advanceTimeBy(16)
             now += 16
           }
+          // Solo la nostra finestra, e solo se è davanti: con una notifica o un'altra app sopra la striscia si butta.
+          assertTrue("$name a $instant ms: la finestra ha perso il fuoco", focused())
           frames += rule.onNodeWithTag("film").captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
         }
         write(File(directory, "$name.png"), frames)
@@ -168,8 +206,12 @@ class LottoIGlassMorphDeviceTest {
     var selected by mutableStateOf(emptySet<String>())
     var eyedropper by mutableStateOf(false)
     var reading by mutableStateOf(false)
-    film(120.dp, {
-      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+    var typing by mutableStateOf(false)
+    film(160.dp, {
+      DockStack(Modifier.align(Alignment.BottomCenter), upper = {
+        if (typing) formattingDock(null, TextFormatting(TextStyle()), dark = false, pen = {}, undo = {}, redo = {},
+          canUndo = false, canRedo = false, stacked = true) else null
+      }, lower = {
         when {
           reading -> null
           selected.isNotEmpty() -> selectionDock(NotebookDocument(pages = listOf(page)), page, selected,
@@ -180,11 +222,12 @@ class LottoIGlassMorphDeviceTest {
             if (eyedropper) eyedropperDock {} else tools
           }
         }
-      }
+      })
     }, listOf(
       "dock-1-selezione" to { selected = setOf("s") }, "dock-2-strumenti" to { selected = emptySet() },
       "dock-3-contagocce" to { eyedropper = true }, "dock-4-strumenti" to { eyedropper = false },
       "dock-5-lettura" to { reading = true }, "dock-6-scrittura" to { reading = false },
+      "dock-7-formato" to { typing = true }, "dock-8-strumenti" to { typing = false },
     ))
   }
 
