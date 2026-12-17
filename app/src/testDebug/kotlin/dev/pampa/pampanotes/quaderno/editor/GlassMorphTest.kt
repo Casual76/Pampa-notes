@@ -278,6 +278,26 @@ class GlassMorphTest {
     assertEquals(1, toolCalls)
   }
 
+  @Test fun aBurstOfChangesSettlesOnOneOfEachCommand() {
+    dock()
+    val undo = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    repeat(3) {
+      now(64) { eyedropper = true }
+      now(48) { selected = setOf("s") }
+      now(32) { eyedropper = false; selected = emptySet() }
+      now(16) { reading = true }
+      now(80) { typing = true; reading = false }
+      now(48) { typing = false }
+    }
+    settle()
+    rule.onAllNodesWithContentDescription(app.getString(R.string.qtools_undo)).assertCountEquals(1)
+    assertEquals(undo, action(R.string.qtools_undo).getUnclippedBoundsInRoot())
+    action(R.string.qn_bold).assertDoesNotExist()
+    action(R.string.qtools_undo).performTouchInput { click() }
+    advance(16)
+    assertEquals(1, toolCalls)
+  }
+
   @Test fun commandsOnTheirWayOutDoNotTakeTouches() {
     dock()
     val places = listOf(R.string.qtools_wheel, R.string.qtools_redo, R.string.qtools_undo, R.string.qtools_eraser)
@@ -285,8 +305,10 @@ class GlassMorphTest {
     fun tapWhereTheyWere() = places.forEach { place ->
       rule.onRoot().performTouchInput { click(Offset(place.left.toPx() + place.width.toPx() / 2, place.top.toPx() + place.height.toPx() / 2)) }
     }
-    // La capsula si ritira coi suoi comandi ancora dentro: si vedono, ma non rispondono più e non li riceve il foglio.
+    // La capsula si ritira coi suoi comandi ancora dentro: si vedono, ma non rispondono più, nemmeno a TalkBack, e il
+    // tocco non lo riceve il foglio.
     now(16) { reading = true }
+    action(R.string.qtools_undo).assertDoesNotExist()
     tapWhereTheyWere()
     assertEquals(0, sheetCalls)
     assertEquals(0, toolCalls)

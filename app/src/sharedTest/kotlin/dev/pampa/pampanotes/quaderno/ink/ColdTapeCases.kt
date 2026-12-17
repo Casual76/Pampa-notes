@@ -243,7 +243,7 @@ internal object ColdTapeCases {
     val band = (wave + stroke.width * TapeShape.CORNER * .5f) * zoom + 1f
     val sweep = Path()
     addSquareSweep(stroke.points, listOf(0 until stroke.points.size), stroke.width / 2f, sweep)
-    // Android 8 disegna un percorso fatto di soli addRect come Region, arrotondato alle unità intere. Trasformato, no.
+    // Android 8 disegna un percorso fatto di soli addRect come Region, troncato alle unità intere. Trasformato, no.
     sweep.transform(Matrix())
     val area = RectF()
     for (path in listOf(legacy, current, sweep)) area.union(RectF().also { path.computeBounds(it, true) })

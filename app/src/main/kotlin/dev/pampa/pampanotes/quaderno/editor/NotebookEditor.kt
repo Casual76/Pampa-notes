@@ -81,6 +81,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
 
+/**
+ * Quanto foglio prende la barra in fondo. Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta
+ * va a capo o la tastiera si chiude; la misura nuova però non si perde, e finito il contagocce vale quella.
+ */
+private class DockHeight {
+  var now by mutableIntStateOf(0)
+  private var kept = 0
+
+  fun seen(frozen: Boolean): Int {
+    if (!frozen) kept = now
+    return kept
+  }
+}
+
 @Composable
 internal fun NotebookEditor(
   session: NotebookSession,
@@ -376,7 +390,7 @@ internal fun NotebookEditor(
   LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
-  var dockHeight by remember { mutableIntStateOf(0) }
+  val dock = remember { DockHeight() }
   val toolScroll = rememberScrollState()
   var returnToText by rememberSaveable { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(false) }
@@ -999,7 +1013,7 @@ internal fun NotebookEditor(
             )
           }
         }
-        val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
+        val bottom = if (readingOnly) 0.dp else with(density) { dock.seen(frozen = eyedropperActive).toDp() }
         val sheetInset = Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)
         // D40 · Lo strato SurfaceView bagnato sta fuori dal layer Offscreen di `glassBackdropSource` (come
         // `FluidInkCanvas`), prima del foglio nell'ordine di hit-test Compose così non intercetta mai tocchi o hover.
@@ -1194,7 +1208,7 @@ internal fun NotebookEditor(
         RevertShapeCapsule(
           visible = shapeRevert != null && !readingOnly && selection.isEmpty(),
           modifier = Modifier.fillMaxSize()
-            .padding(bottom = with(density) { dockHeight.toDp() } + FluidMetrics.GroupSpacing),
+            .padding(bottom = with(density) { dock.seen(frozen = eyedropperActive).toDp() } + FluidMetrics.GroupSpacing),
           onRevert = {
             shapeRevert?.let { (pid, raw, straight) ->
               shapeRevert = null
@@ -1229,8 +1243,7 @@ internal fun NotebookEditor(
         val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
         // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
         DockCapsule(
-          // Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta va a capo.
-          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { if (!eyedropperActive) dockHeight = it.height },
+          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dock.now = it.height },
           below = {
             if (stack) formattingDock(
               canvas?.editor, formatting, dark && page.paperFollowsTheme,
