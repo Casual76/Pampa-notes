@@ -8,18 +8,22 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,6 +39,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
 import dev.pampa.pampanotes.core.quaderno.aria.LocalGrammarChecker
 import dev.pampa.pampanotes.core.quaderno.aria.NoteRevision
@@ -58,11 +63,11 @@ import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.SamsungConversionReportSheet
-import dev.pampa.pampanotes.quaderno.editor.SelectionDock
+import dev.pampa.pampanotes.quaderno.editor.SelectionWork
 import dev.pampa.pampanotes.quaderno.editor.TableEditSheet
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.editor.VoicePanel
-import dev.pampa.pampanotes.quaderno.editor.SelectionWork
+import dev.pampa.pampanotes.quaderno.editor.selectionDock
 import dev.pampa.pampanotes.quaderno.library.CoverArt
 import dev.pampa.pampanotes.quaderno.library.LibraryCoverSheet
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
@@ -77,10 +82,11 @@ import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PdfPaginationPreviewSheet
 import dev.pampa.pampanotes.quaderno.output.QuadernoExportSheet
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
-import dev.pampa.pampanotes.quaderno.tools.NotebookToolDock
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.NotebookWheel
+import dev.pampa.pampanotes.quaderno.tools.toolDock
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -164,7 +170,11 @@ class QuadernoVisualAuditTest {
           rootView = LocalView.current
           val host = rememberFluidGlassModalHostState()
           val backdrop = rememberGlassBackdrop()
-          CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+          // Il colore del testo nell'app lo dà `FluidPageHost`.
+          CompositionLocalProvider(
+            LocalFluidGlassModalHostState provides host,
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+          ) {
             Box(
               Modifier
                 .fillMaxSize()
@@ -501,20 +511,21 @@ class QuadernoVisualAuditTest {
     val view = renderHost(dark = true) {
       val tools = NotebookTools(selected = EditorTool.PEN)
       Box(Modifier.fillMaxSize()) {
-        NotebookToolDock(
-          tools = tools,
-          onTools = {},
-          dark = true,
-          canUndo = true,
-          canRedo = true,
-          onUndo = {},
-          onRedo = {},
-          onWheel = {},
-          rulerVisible = true,
-          onToggleRuler = {},
-          onEyedropper = {},
-          modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+          toolDock(
+            tools = tools,
+            onTools = {},
+            dark = true,
+            canUndo = true,
+            canRedo = true,
+            onUndo = {},
+            onRedo = {},
+            onWheel = {},
+            rulerVisible = true,
+            onToggleRuler = {},
+            onEyedropper = {},
+          )
+        }
         NotebookWheel(
           placement = WheelPlacement(
             anchor = ScreenPoint(640.0, 380.0),
@@ -577,6 +588,54 @@ class QuadernoVisualAuditTest {
       player.close()
     }
   }
+
+  /** Le barre dell'editor in tutti i loro stati: la stessa pagina che passa dall'uno all'altro, non schermate separate. */
+  private fun editorStates(prefix: String, fontScale: Float = 1f, rtl: Boolean = false, dark: Boolean = false) {
+    val store = NotebookStore(temp.newFolder("ed-$prefix"))
+    val session = NotebookSession(sampleDocument(store), { p, _ -> p }, store::save)
+    val player = NotebookPlayer(app, store)
+    val reading = ReadingPositions(context.getSharedPreferences("audit-$prefix", Context.MODE_PRIVATE))
+    fun tap(id: Int) {
+      rule.onNodeWithContentDescription(app.getString(id)).performClick()
+      rule.waitForIdle()
+    }
+    try {
+      val view = renderHost(dark = dark, fontScale = fontScale, rtl = rtl) {
+        NotebookEditor(
+          session = session, reading = reading, media = NotebookMedia(context, store), player = player,
+          voiceEdits = remember { VoiceEditing() }, onRecord = {}, onRecover = {}, onKeepLocal = {}, onBack = {}, onPaper = {},
+          onEditorInput = {}, onAddPdf = {}, onImage = {}, onIncomingPhoto = { _, _, _ -> false }, onNotice = {}, onExport = {},
+          onPrint = {}, onAria = {}, ariaVisible = false, onTranscribe = null, initialDark = dark,
+        )
+      }
+      captureView(view, "24_${prefix}_1_penna.png")
+      tap(R.string.qtools_keyboard)
+      captureView(view, "24_${prefix}_2_testo.png")
+      rule.onAllNodesWithContentDescription(app.getString(R.string.qtools_pen)).let { pens ->
+        if (pens.fetchSemanticsNodes().isNotEmpty()) pens[0].performClick()
+      }
+      rule.waitForIdle()
+      val wide = rule.onAllNodesWithContentDescription(app.getString(R.string.qn_reading)).fetchSemanticsNodes().isNotEmpty()
+      if (wide) {
+        tap(R.string.qn_reading)
+        captureView(view, "24_${prefix}_3_lettura.png")
+        tap(R.string.qn_reading_leave)
+        tap(R.string.qn_fullscreen)
+        captureView(view, "24_${prefix}_4_intero.png")
+      }
+    } finally {
+      session.finishIfSaved(session.state.value.document.revision)
+      player.close()
+    }
+  }
+
+  @Test fun audit24EditorStatesTablet() = editorStates("tablet")
+
+  @Test @Config(qualifiers = "it-w390dp-h844dp-port-hdpi")
+  fun audit24EditorStatesPhone() = editorStates("telefono")
+
+  @Test @Config(qualifiers = "it-w360dp-h640dp-port-hdpi")
+  fun audit24EditorStatesSmallPhone200PctRtlDark() = editorStates("piccolo", fontScale = 2f, rtl = true, dark = true)
 
   // ── 4. Export Sheet & PDF Pagination Preview (Tablet Light, Phone 200% Dark) ───────────────────────────────
 
@@ -980,22 +1039,23 @@ class QuadernoVisualAuditTest {
     val doc = NotebookDocument(paginated = true, pages = listOf(page, NotePage(width = 1080f, height = 1528f)))
     val view = renderHost(dark = true) {
       Box(Modifier.fillMaxSize()) {
-        SelectionDock(
-          note = doc,
-          page = page,
-          selected = setOf(stroke.id),
-          frame = android.graphics.RectF(40f, 40f, 220f, 90f),
-          bitmap = { _, _ -> null },
-          dark = true,
-          work = SelectionWork(),
-          onChange = { _, _ -> },
-          onFailure = {},
-          dismiss = {},
-          modifier = Modifier.align(Alignment.BottomCenter),
-          onCopy = {},
-          onShare = {},
-          onTransfer = { _, _, _ -> },
-        )
+        DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+          selectionDock(
+            note = doc,
+            page = page,
+            selected = setOf(stroke.id),
+            frame = android.graphics.RectF(40f, 40f, 220f, 90f),
+            bitmap = { _, _ -> null },
+            dark = true,
+            work = SelectionWork(),
+            onChange = { _, _ -> },
+            onFailure = {},
+            dismiss = {},
+            onCopy = {},
+            onShare = {},
+            onTransfer = { _, _, _ -> },
+          )
+        }
       }
     }
     captureView(view, "18_selection_dock_360dp_dark.png")

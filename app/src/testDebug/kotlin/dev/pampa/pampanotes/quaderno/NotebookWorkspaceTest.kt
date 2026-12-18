@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.*
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -48,12 +52,12 @@ class NotebookWorkspaceTest {
     assertNull(model.message)
   }
 
-  private fun open(big: Boolean = false, transcript: Boolean = false) {
+  private fun open(big: Boolean = false, transcript: Boolean = false, rtl: Boolean = big) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
     rule.setContent {
       CompositionLocalProvider(
         LocalDensity provides Density(1f, if (big) 2f else 1f),
-        LocalLayoutDirection provides if (big) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
       ) { QuadernoApp(model) }
     }
     ready()
@@ -110,6 +114,64 @@ class NotebookWorkspaceTest {
       assertEquals(0, text.paragraphs.single().style.indent)
       assertEquals(EditorTool.HIGHLIGHTER, sheet().tools.selected)
     }
+  }
+
+  private fun insets(keyboard: Int) {
+    rule.runOnUiThread {
+      var view: View = sheet()
+      while (view !is ComposeView) view = view.parent as View
+      view.dispatchApplyWindowInsets(WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+        .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0).build().toWindowInsets())
+    }
+    rule.waitForIdle()
+  }
+
+  @Test fun theSheetGoesBackToItsSizeWhenTheEyedropperHasClosedTheKeyboard() {
+    open()
+    insets(keyboard = 0)
+    action(R.string.qtools_keyboard)
+    val still = rule.runOnIdle { sheet().height }
+    insets(keyboard = 320)
+    val typing = rule.runOnIdle { sheet().height }
+    assertNotEquals(still, typing)
+    rule.runOnUiThread { sheet().showWheel() }
+    button(R.string.qtools_color).performClick()
+    button(R.string.qlotto4_eyedropper).performClick()
+    button(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
+    insets(keyboard = 0)
+    button(R.string.qlotto4_eyedropper_cancel).performClick()
+    assertEquals(still, rule.runOnIdle { sheet().height })
+  }
+
+  @Config(qualifiers = "it-w360dp-h740dp-mdpi")
+  @Test fun aTallerEyedropperCapsuleDoesNotMoveTheSheetUnderThePen() {
+    open(big = true, rtl = false)
+    val still = rule.runOnIdle { sheet().height }
+    rule.runOnUiThread { sheet().showWheel() }
+    // A testo doppio la ruota esce in parte dallo schermo del telefono: si scelgono le sue voci come fa TalkBack.
+    button(R.string.qtools_color).performSemanticsAction(SemanticsActions.OnClick)
+    button(R.string.qlotto4_eyedropper).performSemanticsAction(SemanticsActions.OnClick)
+    button(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
+    // Il suggerimento va su due righe: la capsula è più alta di quella degli strumenti, il foglio resta com'era.
+    assertEquals(still, rule.runOnIdle { sheet().height })
+    button(R.string.qlotto4_eyedropper_cancel).performClick()
+    assertEquals(still, rule.runOnIdle { sheet().height })
+  }
+
+  @Config(qualifiers = "it-w360dp-h740dp-mdpi")
+  @Test fun onAPhoneASelectionLeavesTheToolsWhereTheyWereScrolled() {
+    open()
+    val stroke = PenStroke(id = "s", points = InkPoints.Builder().apply { add(80f, 80f, 0); add(240f, 120f, 12) }.build())
+    rule.runOnIdle { session.edit(session.state.value.page.copy(strokes = listOf(stroke))) }
+    ready()
+    val undo = button(R.string.qtools_undo).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+    rule.runOnIdle { sheet().selectWhenShown(setOf("s")) }
+    button(R.string.qn_delete).assertExists()
+    button(R.string.qtools_undo).assertDoesNotExist()
+    rule.runOnIdle { sheet().clearSelection() }
+    assertEquals(undo, button(R.string.qtools_undo).assertIsDisplayed().getUnclippedBoundsInRoot())
   }
 
   @Test fun fullScreenKeepsKeyboardSelectionToolsAndTheVoiceAction() {

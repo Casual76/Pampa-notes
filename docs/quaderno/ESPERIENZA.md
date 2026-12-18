@@ -111,3 +111,26 @@ Nei riferimenti del 12 dicembre il foglio in orizzontale occupa quasi tutto lo s
 | 3 · Lezione affiancata | Stato su richiesta | Sul tablet largo si può aprire il pannello per riascolto e segnalibri o per Aria. Negli spazi stretti compare dal basso. La barra resta in basso, senza duplicarsi. |
 
 Aprire e chiudere il pannello deve lasciare intatti punto di lettura, strumento, selezione e geometria della nota. La regola del tasto S Pen rimane quella di D07. **Per ora ci fermiamo qui**, senza nuove tavole né simulazioni. Le verifiche di usabilità restano future, non eseguite sulle immagini.
+
+## 7. I tasti che vanno e vengono
+
+**Deciso da Alessio il 17/12 (D66).** L'engine sa far nascere un vetro da quello accanto e farcelo rientrare. È una delle cose che rendono l'app curata, quindi la posizione di un tasto nuovo si sceglie anche per questo: **accanto a un tasto che resta**, non in un angolo vuoto. Prima di aggiungere, togliere o mettere in risalto un tasto si passa da queste domande:
+
+1. **Da chi nasce?** Le frecce fra i segnalibri nascono dalla stella, «Segna» dalla pausa, «Modifica» prende il posto di «Inserisci». Un tasto senza vicini compare per lente, non di colpo.
+2. **È lo stesso tasto che cambia?** Se il posto è quello e cambia solo l'azione, è un vetro solo con un'altra icona. Una capsula che cambia contenuto resta la stessa capsula: in fondo al foglio strumenti, formato, selezione, contagocce e lettura sono un vetro unico che cambia larghezza ([`DockCapsule.kt`](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/tools/DockCapsule.kt)).
+3. **Cosa resta fermo?** I tasti che non c'entrano non si spostano. Una riga allineata a destra cresce verso sinistra. Se ne nascono due, il tasto che resta sta in mezzo: chi è a due posti di distanza non nasce da lui, compare e basta.
+4. **E quando se ne va?** Fa la strada al contrario, mai sparire di colpo. Vale anche per una barra intera: con la tastiera il formato del testo si stacca dagli strumenti e va a stare **sotto** di loro, nell'ordine dei riferimenti del 12 dicembre. Gli strumenti salgono a fargli posto e, quando se ne va, lo riprendono dentro.
+
+Come si scrive, con `FluidGlassContainer` dell'engine:
+
+- il contenitore è **sempre montato** e non cambia misura: tutta la riga, o tutto il foglio. Se nascesse col tasto o si allargasse con lui, il viaggio partirebbe dal punto sbagliato. Se dentro può nascere una seconda barra, il posto per lei c'è da subito;
+- due `FluidFloatingCapsule` non nascono una dall'altra, perché ognuna ha un piano suo. Due barre vicine sono due `fluidGlassPanel` nello stesso contenitore, e i margini della tastiera stanno fuori;
+- ogni tasto ha un `fluidGlassId` stabile, scritto prima del vetro. Stesso id vuol dire stesso vetro;
+- la distanza fra vicini resta sotto i 16 dp, o l'engine non li riconosce come tali;
+- un vetro sopra il foglio sta fuori dalla sorgente che rifrange. La maniglia di un cursore resta fuori dal contenitore;
+- chi se ne va non risponde più al tocco né a TalkBack, anche se per un istante si vede ancora;
+- mentre un vetro nasce e sposta i vicini, il layout è già all'arrivo e il vetro no: per quel viaggio i comandi che si spostano non rispondono, o il tocco andrebbe a quello che sta lì nel layout;
+  il fermo segue la scala delle animazioni del sistema, e da Android 13 c'è anche col vetro spento, perché l'engine non dice se il piano sta disegnando un viaggio. Quando cambia solo la larghezza della capsula (contagocce → strumenti) il fermo non c'è: i comandi nuovi scivolano col vetro per circa 300 ms e un tocco va dove arrivano, cioè dove punta chi tocca a memoria;
+- con Riduci movimento o senza vetro ci pensa l'engine: nessuna animazione scritta da noi.
+
+`GlassMorphTest` controlla da quale vetro nasce ogni tasto e in quale rientra. Una barra nuova aggiunge lì il suo caso.

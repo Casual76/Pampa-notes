@@ -58,11 +58,13 @@ class NotebookToolPanelTest {
         ) {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.matchParentSize().clickable { touches++ })
-            NotebookToolDock(
-              tools, { tools = it }, dark = rtl, canUndo = false, canRedo = false,
-              onUndo = {}, onRedo = {}, onWheel = {}, modifier = Modifier.align(Alignment.BottomCenter),
-              clearTapes = if (removable) ({ tapesRemoved++ }) else null,
-            )
+            DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+              toolDock(
+                tools, { tools = it }, dark = rtl, canUndo = false, canRedo = false,
+                onUndo = {}, onRedo = {}, onWheel = {},
+                clearTapes = if (removable) ({ tapesRemoved++ }) else null,
+              )
+            }
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
         }

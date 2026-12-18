@@ -29,6 +29,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.aria.LocalGrammarChecker
 import dev.pampa.pampanotes.core.quaderno.aria.NoteRevision
@@ -41,11 +42,11 @@ import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.quaderno.aria.AriaAction
 import dev.pampa.pampanotes.quaderno.aria.AriaReview
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
-import dev.pampa.pampanotes.quaderno.editor.FormattingDock
+import dev.pampa.pampanotes.quaderno.editor.formattingDock
 import dev.pampa.pampanotes.quaderno.editor.NoteHeader
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
-import dev.pampa.pampanotes.quaderno.editor.SelectionDock
+import dev.pampa.pampanotes.quaderno.editor.selectionDock
 import dev.pampa.pampanotes.quaderno.editor.SelectionWork
 import dev.pampa.pampanotes.quaderno.library.LibraryPlaces
 import dev.pampa.pampanotes.quaderno.library.LibraryView
@@ -151,22 +152,23 @@ class LottoDAcceptanceAppTest {
     rule.setContent {
       PampaTheme(EngineSettings(themeMode = ThemeMode.DARK)) {
         Box(Modifier.fillMaxSize()) {
-          SelectionDock(
-            note = doc,
-            page = page,
-            selected = setOf(stroke.id),
-            frame = android.graphics.RectF(20f, 20f, 120f, 80f),
-            bitmap = { _, _ -> null },
-            dark = true,
-            work = SelectionWork(),
-            onChange = { _, next -> if (next.strokes.isEmpty()) deleted = true },
-            onFailure = {},
-            dismiss = { closed = true },
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onCopy = {},
-            onShare = {},
-            onTransfer = { _, _, _ -> },
-          )
+          DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+            selectionDock(
+              note = doc,
+              page = page,
+              selected = setOf(stroke.id),
+              frame = android.graphics.RectF(20f, 20f, 120f, 80f),
+              bitmap = { _, _ -> null },
+              dark = true,
+              work = SelectionWork(),
+              onChange = { _, next -> if (next.strokes.isEmpty()) deleted = true },
+              onFailure = {},
+              dismiss = { closed = true },
+              onCopy = {},
+              onShare = {},
+              onTransfer = { _, _, _ -> },
+            )
+          }
         }
       }
     }
@@ -216,17 +218,18 @@ class LottoDAcceptanceAppTest {
             fullScreen = {},
             menu = {},
           )
-          FormattingDock(
-            editor = null,
-            formatting = TextFormatting(style = TextStyle(strike = true)),
-            dark = false,
-            pen = {},
-            undo = {},
-            redo = {},
-            canUndo = false,
-            canRedo = false,
-            modifier = Modifier,
-          )
+          DockCapsule {
+            formattingDock(
+              editor = null,
+              formatting = TextFormatting(style = TextStyle(strike = true)),
+              dark = false,
+              pen = {},
+              undo = {},
+              redo = {},
+              canUndo = false,
+              canRedo = false,
+            )
+          }
           LazyColumn {
             libraryPlaces(
               places = places,

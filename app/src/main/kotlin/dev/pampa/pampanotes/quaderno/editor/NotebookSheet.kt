@@ -43,8 +43,6 @@ import kotlin.math.roundToInt
 
 internal open class NotebookSheet(
   context: Context,
-  /** Il banco può riaprire lo stesso foglio con l'unione completa di riferimento. */
-  private val optimizeTapes: Boolean = true,
 ) : ViewGroup(context) {
   val editor = NotebookTextView(context)
   var readingOnly = false
@@ -302,9 +300,9 @@ internal open class NotebookSheet(
   private val toScreen = Matrix()
   private val slotMatrix = Matrix()
   private val slotRect = RectF()
-  private class PageInk(optimizeTapes: Boolean) {
+  private class PageInk {
     val index = InkIndex()
-    val renderer = NotebookInkRenderer(index, cachePaths = true, optimizeTapes = optimizeTapes)
+    val renderer = NotebookInkRenderer(index, cachePaths = true)
   }
   private class CachedText(val width: Float, val text: PageText, val dark: Boolean, val layout: PrintText?)
   private var evictedInkBuilds = 0
@@ -413,7 +411,7 @@ internal open class NotebookSheet(
     }
 
   private fun inkFor(pageId: String): PageInk = pageInks.getOrPut(pageId) {
-    PageInk(optimizeTapes).also { it.index.stats = drawStats }
+    PageInk().also { it.index.stats = drawStats }
   }
 
   private fun activeInk(): PageInk = inkFor(page.id)

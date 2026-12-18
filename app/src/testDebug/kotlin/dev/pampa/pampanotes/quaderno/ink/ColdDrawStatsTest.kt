@@ -135,8 +135,9 @@ class ColdDrawStatsTest {
     assertEquals(0, stats.longBuilds)
     assertArrayEquals(IntArray(count) { 1 }, stats.builds)
     assertEquals(8L, stats.inputSegments)
-    assertEquals(8L, stats.emittedSegments)
-    assertEquals(1, stats.unions)
+    // Nove punti in fila sono un pezzo solo: niente unione.
+    assertEquals(1L, stats.emittedSegments)
+    assertEquals(0, stats.unions)
     assertEquals(4, stats.photosExamined)
     assertEquals(2, stats.photosVisible)
     assertTrue(stats.geometryNs[Brush.TAPE.ordinal] >= stats.unionNs + stats.roughenNs)

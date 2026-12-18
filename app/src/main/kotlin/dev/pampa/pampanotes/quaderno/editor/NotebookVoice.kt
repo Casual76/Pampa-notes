@@ -104,32 +104,37 @@ internal fun RecordingBar(
     paused -> R.string.qn_record_paused
     else -> R.string.qn_working
   }
-  Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
-    verticalAlignment = Alignment.CenterVertically) {
-    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-      Text(elapsedLabel(elapsed), style = MaterialTheme.typography.titleSmall,
-        color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-      Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
-      if (draft.bookmarks.isNotEmpty()) {
-        Text(stringResource(R.string.qn_record_marks, draft.bookmarks.size), style = MaterialTheme.typography.labelMedium)
+  // Il contenitore tiene tutta la riga: «Segna» nasce dalla pausa e «Riprova» prende il posto di chi se ne va.
+  val glass = rememberFluidGlassNamespace()
+  FluidGlassContainer(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding),
+      verticalAlignment = Alignment.CenterVertically) {
+      Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
+        Text(elapsedLabel(elapsed), style = MaterialTheme.typography.titleSmall,
+          color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+        if (draft.bookmarks.isNotEmpty()) {
+          Text(stringResource(R.string.qn_record_marks, draft.bookmarks.size), style = MaterialTheme.typography.labelMedium)
+        }
       }
-    }
-    if (recording || paused) {
-      if (!readingOnly) FluidBarAction(FluidIcons.Star, stringResource(R.string.qn_record_mark), {
-        session.mark(part, NotebookCapture.elapsedMs())
-      })
-      FluidBarAction(if (recording) FluidIcons.Pause else FluidIcons.PlayArrow,
-        stringResource(if (recording) R.string.qn_record_pause else R.string.qn_record_resume), {
+      if (recording || paused) {
+        if (!readingOnly) FluidBarAction(FluidIcons.Star, stringResource(R.string.qn_record_mark), {
+          session.mark(part, NotebookCapture.elapsedMs())
+        }, Modifier.fluidGlassId("mark", glass))
+        FluidBarAction(if (recording) FluidIcons.Pause else FluidIcons.PlayArrow,
+          stringResource(if (recording) R.string.qn_record_pause else R.string.qn_record_resume), {
+            finishText()
+            if (recording) NotebookCapture.pause(part) else NotebookCapture.resume(part)
+          }, Modifier.fluidGlassId("toggle", glass))
+        FluidBarAction(FluidIcons.Stop, stringResource(R.string.qn_record_finish), {
           finishText()
-          if (recording) NotebookCapture.pause(part) else NotebookCapture.resume(part)
-        })
-      FluidBarAction(FluidIcons.Stop, stringResource(R.string.qn_record_finish), {
-        finishText()
-        NotebookCapture.finish(part)
-      })
-    } else if (live.partId != part || live.terminal) {
-      FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_record_retry), recover)
+          NotebookCapture.finish(part)
+        }, Modifier.fluidGlassId("stop", glass))
+      } else if (live.partId != part || live.terminal) {
+        FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_record_retry), recover,
+          Modifier.fluidGlassId("retry", glass))
+      }
     }
   }
 }
@@ -156,32 +161,37 @@ internal fun PlaybackBar(
   }
   val prevBookmark = partBookmarks.lastOrNull { it.audio.startMs < time - 1_500L }
   val nextBookmark = partBookmarks.firstOrNull { it.audio.startMs > time + 500L }
+  val glass = rememberFluidGlassNamespace()
+  fun id(name: String) = Modifier.fluidGlassId(name, glass)
   Column(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      if (status.failed) {
-        Text(
-          stringResource(R.string.qn_listen_failed),
-          Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-          color = MaterialTheme.colorScheme.error,
-          style = MaterialTheme.typography.bodyMedium,
-        )
-      } else {
-        FluidBarAction(if (status.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
-          stringResource(if (status.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
-          player::toggle, enabled = !status.loading)
-        FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_listen_earlier), {
-          player.seek((time - 10_000).coerceAtLeast(minTime))
-        }, enabled = !status.loading)
-        FluidBarAction(FluidIcons.SkipNext, stringResource(R.string.qlottoe_playback_forward_10s), {
-          player.seek((time + 10_000).coerceAtMost(maxTime))
-        }, enabled = !status.loading, modifier = Modifier.testTag("qvoice:playback-forward10"))
-        Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
-          Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
-        FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
-          stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
-          modifier = Modifier.semantics { selected = follow })
+    // Due contenitori, sopra e sotto il cursore: la maniglia di vetro del cursore non è un pezzo di nessuno dei due.
+    FluidGlassContainer(Modifier.fillMaxWidth()) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (status.failed) {
+          Text(
+            stringResource(R.string.qn_listen_failed),
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        } else {
+          FluidBarAction(if (status.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
+            stringResource(if (status.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
+            player::toggle, id("toggle"), enabled = !status.loading)
+          FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_listen_earlier), {
+            player.seek((time - 10_000).coerceAtLeast(minTime))
+          }, id("back10"), enabled = !status.loading)
+          FluidBarAction(FluidIcons.SkipNext, stringResource(R.string.qlottoe_playback_forward_10s), {
+            player.seek((time + 10_000).coerceAtMost(maxTime))
+          }, id("forward10").testTag("qvoice:playback-forward10"), enabled = !status.loading)
+          Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
+          FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
+            stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
+            id("follow").semantics { selected = follow })
+        }
+        FluidBarAction(FluidIcons.Close, stringResource(R.string.qn_listen_stop), player::stop, id("close"))
       }
-      FluidBarAction(FluidIcons.Close, stringResource(R.string.qn_listen_stop), player::stop)
     }
     if (!status.failed) {
       val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
@@ -215,38 +225,34 @@ internal fun PlaybackBar(
             }
           })
       }
-      val showBookmarkRow = !status.loading && (onAddBookmark != null || (onJumpBookmark != null && partBookmarks.isNotEmpty()))
-      if (showBookmarkRow) {
-        Row(
+      // La stella sta in mezzo e non si muove: al primo segno le due frecce nascono da lei, una per lato.
+      FluidGlassContainer(Modifier.fillMaxWidth()) {
+        if (!status.loading) Row(
           Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally),
         ) {
-          if (onJumpBookmark != null && partBookmarks.isNotEmpty()) {
-            FluidBarAction(
-              FluidIcons.ChevronLeft,
-              stringResource(R.string.qlottoe_playback_prev_bookmark),
-              { prevBookmark?.let { onJumpBookmark(it.audio) } },
-              enabled = prevBookmark != null,
-              modifier = Modifier.testTag("qvoice:playback-prev-bm"),
-            )
-            FluidBarAction(
-              FluidIcons.ChevronRight,
-              stringResource(R.string.qlottoe_playback_next_bookmark),
-              { nextBookmark?.let { onJumpBookmark(it.audio) } },
-              enabled = nextBookmark != null,
-              modifier = Modifier.testTag("qvoice:playback-next-bm"),
-            )
-          }
-          Spacer(Modifier.weight(1f))
-          if (onAddBookmark != null) {
-            FluidBarAction(
-              FluidIcons.Star,
-              stringResource(R.string.qlottoc_bookmark_add),
-              { onAddBookmark(part, time) },
-              modifier = Modifier.testTag("qvoice:playback-bookmark"),
-            )
-          }
+          val jump = onJumpBookmark?.takeIf { partBookmarks.isNotEmpty() }
+          if (jump != null) FluidBarAction(
+            FluidIcons.ChevronLeft,
+            stringResource(R.string.qlottoe_playback_prev_bookmark),
+            { prevBookmark?.let { jump(it.audio) } },
+            id("previous").testTag("qvoice:playback-prev-bm"),
+            enabled = prevBookmark != null,
+          )
+          if (onAddBookmark != null) FluidBarAction(
+            FluidIcons.Star,
+            stringResource(R.string.qlottoc_bookmark_add),
+            { onAddBookmark(part, time) },
+            id("add").testTag("qvoice:playback-bookmark"),
+          )
+          if (jump != null) FluidBarAction(
+            FluidIcons.ChevronRight,
+            stringResource(R.string.qlottoe_playback_next_bookmark),
+            { nextBookmark?.let { jump(it.audio) } },
+            id("next").testTag("qvoice:playback-next-bm"),
+            enabled = nextBookmark != null,
+          )
         }
       }
       if (status.speedUnavailable) {

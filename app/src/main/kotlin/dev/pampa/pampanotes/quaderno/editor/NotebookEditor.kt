@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -79,6 +80,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
+
+/**
+ * Quanto foglio prende la barra in fondo. Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta
+ * va a capo o la tastiera si chiude; la misura nuova però non si perde, e finito il contagocce vale quella.
+ */
+private class DockHeight {
+  var now by mutableIntStateOf(0)
+  private var kept = 0
+
+  fun seen(frozen: Boolean): Int {
+    if (!frozen) kept = now
+    return kept
+  }
+}
 
 @Composable
 internal fun NotebookEditor(
@@ -375,7 +390,8 @@ internal fun NotebookEditor(
   LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
-  var dockHeight by remember { mutableIntStateOf(0) }
+  val dock = remember { DockHeight() }
+  val toolScroll = rememberScrollState()
   var returnToText by rememberSaveable { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(false) }
   LaunchedEffect(info.id, canvas) {
@@ -970,11 +986,7 @@ internal fun NotebookEditor(
     }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val physicalLeft = leftHanded != isRtl
-    if (reserveControls) FocusActions(
-      voiceAction,
-      ::toggleFullScreen,
-      Modifier.align(if (physicalLeft) Alignment.Start else Alignment.End),
-    )
+    FocusActions(reserveControls, voiceAction, ::toggleFullScreen, atStart = physicalLeft)
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
       Box(Modifier.fillMaxWidth().weight(1f).imePadding().onSizeChanged { availableHeight = it.height }) {
         val baseCanvas = stringResource(R.string.qn_canvas, page.strokes.size, page.images.size)
@@ -1001,7 +1013,7 @@ internal fun NotebookEditor(
             )
           }
         }
-        val bottom = if (readingOnly) 0.dp else with(density) { dockHeight.toDp() }
+        val bottom = if (readingOnly) 0.dp else with(density) { dock.seen(frozen = eyedropperActive).toDp() }
         val sheetInset = Modifier.fillMaxSize().padding(start = gutter, end = gutter, bottom = bottom)
         // D40 · Lo strato SurfaceView bagnato sta fuori dal layer Offscreen di `glassBackdropSource` (come
         // `FluidInkCanvas`), prima del foglio nell'ordine di hit-test Compose così non intercetta mai tocchi o hover.
@@ -1166,9 +1178,6 @@ internal fun NotebookEditor(
                 canvas = null
               },
             )
-            pasteOffer?.let { (_, at, screen) ->
-              PasteOfferCapsule(screen, onPaste = { pasteInk(at) })
-            }
           }
         }
         // Cursore hover S Pen su un livello puro `drawBehind` fuori da `glassBackdropSource`: zero ridisegni del foglio
@@ -1180,11 +1189,9 @@ internal fun NotebookEditor(
             canvas?.drawHoverOverlay(drawContext.canvas.nativeCanvas)
           },
         )
-        if (fullScreen && !reserveControls) FocusActions(
-          voiceAction,
-          ::toggleFullScreen,
-          Modifier.align(if (physicalLeft) Alignment.TopStart else Alignment.TopEnd),
-        )
+        // I vetri che compaiono sopra il foglio stanno fuori dalla sorgente che rifrangono.
+        PasteOfferCapsule(pasteOffer?.third, onPaste = { pasteInk(pasteOffer?.second) }, modifier = sheetInset)
+        FocusActions(fullScreen && !reserveControls, voiceAction, ::toggleFullScreen, atStart = physicalLeft)
         val showFloatingPagePill = note.paginated && (fullScreen || note.pages.size > 1)
         if (note.paginated) {
           // N2a/D46 · Il nodo resta sempre montato per continuità della regione viva TalkBack,
@@ -1198,45 +1205,32 @@ internal fun NotebookEditor(
               .padding(end = if (fullScreen) 0.dp else FluidMetrics.GlassSpacing),
           )
         }
-        if (eyedropperActive && !readingOnly) {
-          EyedropperHintCapsule(
-            onCancel = { eyedropperActive = false },
-            modifier = Modifier
-              .align(Alignment.TopCenter)
-              .padding(
-                start = FluidMetrics.ScreenEdgeMargin,
-                end = FluidMetrics.ScreenEdgeMargin,
-                top = if (showFloatingPagePill) FluidMetrics.TouchTarget else FluidMetrics.GroupSpacing,
-              ),
-          )
-        }
-        shapeRevert?.let { (pid, raw, straight) ->
-          if (!readingOnly && selection.isEmpty()) {
-            val revertBottom = with(density) { dockHeight.toDp() } + FluidMetrics.GroupSpacing
-            RevertShapeCapsule(
-              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = revertBottom),
-              onRevert = {
-                shapeRevert = null
-                onEditorInput()
-                canvas?.settleInk()
-                val current = session.state.value.page
-                if (current.id == pid) {
-                  val idx = current.strokes.indexOfFirst { it.id == straight.id }
-                  val existing = current.strokes.getOrNull(idx)
-                  // MEDIUM #8 · Verifica integrità del tratto e preserva `existing.audio` così non resuscita mai ancore scartate.
-                  if (existing != null &&
-                    existing.points == straight.points &&
-                    existing.brush == straight.brush &&
-                    existing.color == straight.color &&
-                    existing.width == straight.width) {
-                    val replaced = current.strokes.toMutableList().apply { set(idx, raw.copy(audio = existing.audio)) }
-                    session.editFrom(current, current.copy(strokes = replaced))
-                  }
+        RevertShapeCapsule(
+          visible = shapeRevert != null && !readingOnly && selection.isEmpty(),
+          modifier = Modifier.fillMaxSize()
+            .padding(bottom = with(density) { dock.seen(frozen = eyedropperActive).toDp() } + FluidMetrics.GroupSpacing),
+          onRevert = {
+            shapeRevert?.let { (pid, raw, straight) ->
+              shapeRevert = null
+              onEditorInput()
+              canvas?.settleInk()
+              val current = session.state.value.page
+              if (current.id == pid) {
+                val idx = current.strokes.indexOfFirst { it.id == straight.id }
+                val existing = current.strokes.getOrNull(idx)
+                // MEDIUM #8 · Verifica integrità del tratto e preserva `existing.audio` così non resuscita mai ancore scartate.
+                if (existing != null &&
+                  existing.points == straight.points &&
+                  existing.brush == straight.brush &&
+                  existing.color == straight.color &&
+                  existing.width == straight.width) {
+                  val replaced = current.strokes.toMutableList().apply { set(idx, raw.copy(audio = existing.audio)) }
+                  session.editFrom(current, current.copy(strokes = replaced))
                 }
-              },
-            )
-          }
-        }
+              }
+            }
+          },
+        )
         val busy = selectionWork.busy || slowSave && state.save == SaveState.SAVING
         // D40: la barra di avanzamento sta sopra il foglio, e lo strato bagnato sopra a tutto.
         LaunchedEffect(busy) { if (busy) canvas?.settleInk() }
@@ -1245,116 +1239,92 @@ internal fun NotebookEditor(
           LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter)
             .semantics { contentDescription = saving })
         }
-        val dock = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }
-        when {
-          readingOnly -> {
-            val study = canvas?.study
-            if (study != null && study.count > 0) {
-              val revealed = study.revealed.size
-              val total = study.count
-              val allRevealed = revealed >= total
-              FluidFloatingCapsule(
-                modifier = dock.padding(bottom = FluidMetrics.GlassSpacing),
-                label = stringResource(R.string.qlottoe_tape_reading_counter, revealed, total),
-                placement = FluidFloatingCapsulePlacement.ReplacingTabBar,
-              ) {
-                Text(
-                  text = stringResource(R.string.qlottoe_tape_reading_counter, revealed, total),
-                  style = MaterialTheme.typography.labelLarge,
-                  modifier = Modifier.padding(horizontal = FluidMetrics.GlassSpacing),
-                )
-                FluidCapsuleAction(
-                  FluidIcons.SkipNext,
-                  stringResource(R.string.qlottoe_tape_reading_next),
-                  { study.next() },
-                  enabled = !allRevealed,
-                )
-                FluidCapsuleAction(
-                  if (allRevealed) FluidIcons.VisibilityOff else FluidIcons.Visibility,
-                  stringResource(if (allRevealed) R.string.qlottoe_tape_reading_cover_all else R.string.qlottoe_tape_reading_reveal_all),
-                  { if (allRevealed) study.coverAll() else study.revealAll() },
-                )
-              }
-            }
-          }
-          selection.isNotEmpty() -> SelectionDock(note, page, selection, canvas?.selectedObjects()?.second,
-            { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
-            onChange = { requested, next ->
-              val current = session.state.value
-              if (current.page !== page || current.document.pages !== note.pages ||
-                canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
-              else {
-                canvas?.clearSelection()
-                session.editFrom(page, next)
-              }
-            },
-            onFailure = onNotice, dismiss = { canvas?.clearSelection() }, modifier = dock, work = selectionWork,
-            onCopy = { cut -> canvas?.copySelection(cut) },
-            recents = recentColors,
-            onListen = if (note.draft == null && note.recordings.any { it.parts.isNotEmpty() }) ::playLinked else null,
-            onShare = if (!info.locked && onShareSelection != null) ({
-              val render = canvas?.captureSelectionBitmap()
-              // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
-              if (render != null && onShareSelection(render)) {
-                canvas?.clearSelection()
-              }
-            }) else null,
-            onTransfer = { requested, target, copy ->
-              val latest = session.state.value
-              if (latest.page !== page || latest.document.pages !== note.pages ||
-                canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
-              else {
-                follow = false
-                selectionWork.transfer(scope, requested, {
-                  session.transferSelectionAsync(page, it, target, copy)
-                }) { success ->
-                  if (success) canvas?.clearSelection() else onNotice(R.string.qn_page_transfer_refused)
-                }
-              }
-            })
-          else -> {
-            val typing = tools.selected == EditorTool.TEXT
-            val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
-            val placement = FluidFloatingCapsulePlacement.ReplacingTabBar
-            Column(
-              modifier = if (!typing || stack) dock.fluidCapsuleInsets(placement, avoidKeyboard = true) else dock,
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-            ) {
-              if (!typing || stack) NotebookToolDock(
-                tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
-                onWheel = {
-                  eyedropperActive = false
-                  canvas?.eyedropperActive = false
-                  canvas?.showWheel()
-                }, study = canvas?.study,
-                stacked = true, onKeyboard = { canvas?.editor?.focusForTyping() },
-                clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
-                  StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
-                  { clearInk = page to tools }
-                } else null,
-                // «Rimuovi tutto il nastro»: the same confirmed, single undoable step as the eraser's.
-                clearTapes = if (tools.selected == EditorTool.TAPE && !selectionWork.busy &&
-                  StudyTape.canClear(page, highlighterOnly = false, tapeOnly = true)) {
-                  { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
-                } else null,
-                recents = recentColors,
-                leftHanded = leftHanded,
-                rulerVisible = rulerVisible,
-                onToggleRuler = {
-                  onEditorInput()
-                  eyedropperActive = false
-                  canvas?.settleInk()
-                  rulerVisible = !rulerVisible
+        val typing = !readingOnly && selection.isEmpty() && tools.selected == EditorTool.TEXT
+        val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
+        // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
+        DockCapsule(
+          modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dock.now = it.height },
+          below = {
+            if (stack) formattingDock(
+              canvas?.editor, formatting, dark && page.paperFollowsTheme,
+              { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
+            else null
+          },
+          face = {
+            when {
+              readingOnly -> tapeReadingDock(canvas?.study)
+              selection.isNotEmpty() -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,
+                { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
+                onChange = { requested, next ->
+                  val current = session.state.value
+                  if (current.page !== page || current.document.pages !== note.pages ||
+                    canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
+                  else {
+                    canvas?.clearSelection()
+                    session.editFrom(page, next)
+                  }
                 },
-                onEyedropper = ::startEyedropper)
-              if (typing) FormattingDock(
+                onFailure = onNotice, dismiss = { canvas?.clearSelection() }, work = selectionWork,
+                onCopy = { cut -> canvas?.copySelection(cut) },
+                recents = recentColors,
+                onListen = if (note.draft == null && note.recordings.any { it.parts.isNotEmpty() }) ::playLinked else null,
+                onShare = if (!info.locked && onShareSelection != null) ({
+                  val render = canvas?.captureSelectionBitmap()
+                  // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
+                  if (render != null && onShareSelection(render)) {
+                    canvas?.clearSelection()
+                  }
+                }) else null,
+                onTransfer = { requested, target, copy ->
+                  val latest = session.state.value
+                  if (latest.page !== page || latest.document.pages !== note.pages ||
+                    canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
+                  else {
+                    follow = false
+                    selectionWork.transfer(scope, requested, {
+                      session.transferSelectionAsync(page, it, target, copy)
+                    }) { success ->
+                      if (success) canvas?.clearSelection() else onNotice(R.string.qn_page_transfer_refused)
+                    }
+                  }
+                })
+              typing && !stack && !eyedropperActive -> formattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,
-                { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo,
-                state.canUndo, state.canRedo, Modifier, stacked = stack)
+                { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo)
+              else -> {
+                val tool = toolDock(
+                  tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
+                  onWheel = {
+                    eyedropperActive = false
+                    canvas?.eyedropperActive = false
+                    canvas?.showWheel()
+                  }, study = canvas?.study,
+                  onKeyboard = { canvas?.editor?.focusForTyping() },
+                  clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
+                    StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
+                    { clearInk = page to tools }
+                  } else null,
+                  // «Rimuovi tutto il nastro»: the same confirmed, single undoable step as the eraser's.
+                  clearTapes = if (tools.selected == EditorTool.TAPE && !selectionWork.busy &&
+                    StudyTape.canClear(page, highlighterOnly = false, tapeOnly = true)) {
+                    { clearInk = page to tools.copy(eraseHighlighterOnly = false, eraseTapeOnly = true) }
+                  } else null,
+                  recents = recentColors,
+                  leftHanded = leftHanded,
+                  rulerVisible = rulerVisible,
+                  onToggleRuler = {
+                    onEditorInput()
+                    eyedropperActive = false
+                    canvas?.settleInk()
+                    rulerVisible = !rulerVisible
+                  },
+                  onEyedropper = ::startEyedropper, scroll = toolScroll)
+                // Gli strumenti restano composti: il pannello da cui si è scelto il contagocce deve potersi richiudere.
+                if (eyedropperActive) eyedropperDock { eyedropperActive = false } else tool
+              }
             }
-          }
-        }
+          },
+        )
         wheel?.let { placement ->
           Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
             NotebookWheel(
@@ -1957,71 +1927,53 @@ internal fun NotebookEditor(
   )
 }
 
+/**
+ * Un tasto che si offre per qualche secondo sopra il foglio compare e si ritira per lente: il contenitore c'è sempre e
+ * occupa tutto il foglio, così il vetro che se ne va resta dov'era. I tocchi altrove passano alla pagina.
+ */
 @Composable
-internal fun EyedropperHintCapsule(onCancel: () -> Unit, modifier: Modifier = Modifier) {
-  FluidGlassContainer(modifier = modifier) {
-    Row(
-      modifier = Modifier.padding(start = FluidMetrics.GroupSpacing, end = FluidMetrics.GlassSpacing / 2, top = 2.dp, bottom = 2.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-    ) {
-      FluidIcon(InkSymbols.eyedropper, contentDescription = null)
-      Text(
-        text = stringResource(R.string.qlotto4_eyedropper_hint),
-        modifier = Modifier.weight(1f, fill = false),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      FluidBarAction(
-        icon = FluidIcons.Close,
-        contentDescription = stringResource(R.string.qlotto4_eyedropper_cancel),
-        onClick = onCancel,
+internal fun RevertShapeCapsule(visible: Boolean, onRevert: () -> Unit, modifier: Modifier = Modifier) {
+  val glass = rememberFluidGlassNamespace()
+  FluidGlassContainer(modifier) {
+    if (visible) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+      FluidGlassButton(
+        text = stringResource(R.string.qn6b_revert_shape),
+        onClick = onRevert,
+        modifier = Modifier.fluidGlassId("revert", glass),
+        leading = { FluidIcon(FluidIcons.Undo, contentDescription = null) },
       )
     }
   }
 }
 
 @Composable
-internal fun RevertShapeCapsule(onRevert: () -> Unit, modifier: Modifier = Modifier) {
-  FluidGlassContainer(modifier = modifier) {
-    FluidButton(
-      text = stringResource(R.string.qn6b_revert_shape),
-      onClick = onRevert,
-      style = FluidButtonStyle.Tinted,
-      leading = { FluidIcon(FluidIcons.Undo, contentDescription = null) },
-    )
-  }
-}
-
-@Composable
-internal fun PasteOfferCapsule(at: ScreenPoint, onPaste: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PasteOfferCapsule(at: ScreenPoint?, onPaste: () -> Unit, modifier: Modifier = Modifier) {
   // N1, L10 · Sopra il punto in cui il lazo si è fermato (sotto se in cima non c'è posto), dentro i bordi, in misure
   // dell'engine e con coordinate fisiche perché `at` arriva da MotionEvent (sempre dal bordo sinistro, anche in RTL).
+  val glass = rememberFluidGlassNamespace()
   val gap = FluidMetrics.ScreenEdgeMargin
   val margin = FluidMetrics.CapsuleSideMargin
-  Layout(
-    modifier = modifier.fillMaxSize(),
-    content = {
-      FluidGlassContainer {
-        FluidCapsuleAction(FluidIcons.Inbox, stringResource(R.string.qn_paste_ink), onPaste)
-      }
-    },
-  ) { measurables, constraints ->
-    val capsule = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
-    val maxW = constraints.maxWidth
-    val maxH = constraints.maxHeight
-    val gapPx = gap.roundToPx()
-    val marginPx = minOf(margin.roundToPx(), ((maxW - capsule.width) / 2).coerceAtLeast(0))
-    val x = (at.x.roundToInt() - capsule.width / 2)
-      .coerceIn(marginPx, (maxW - capsule.width - marginPx).coerceAtLeast(marginPx))
-    val above = at.y.roundToInt() - capsule.height - gapPx
-    val below = at.y.roundToInt() + gapPx
-    val maxY = (maxH - capsule.height).coerceAtLeast(0)
-    val y = (if (above >= 0) above else below).coerceIn(0, maxY)
-    layout(maxW, maxH) {
-      capsule.place(x, y)
+  FluidGlassContainer(modifier) {
+    if (at != null) Layout(
+      content = {
+        FluidGlassIconButton(onPaste, Modifier.fluidGlassId("paste", glass)) {
+          FluidIcon(FluidIcons.Inbox, stringResource(R.string.qn_paste_ink))
+        }
+      },
+      modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+      val button = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+      val maxW = constraints.maxWidth
+      val maxH = constraints.maxHeight
+      val gapPx = gap.roundToPx()
+      val marginPx = minOf(margin.roundToPx(), ((maxW - button.width) / 2).coerceAtLeast(0))
+      val x = (at.x.roundToInt() - button.width / 2)
+        .coerceIn(marginPx, (maxW - button.width - marginPx).coerceAtLeast(marginPx))
+      val above = at.y.roundToInt() - button.height - gapPx
+      val below = at.y.roundToInt() + gapPx
+      val maxY = (maxH - button.height).coerceAtLeast(0)
+      val y = (if (above >= 0) above else below).coerceIn(0, maxY)
+      layout(maxW, maxH) { button.place(x, y) }
     }
   }
 }

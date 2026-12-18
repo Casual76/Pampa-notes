@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
@@ -28,9 +29,13 @@ import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.tools.DockFace
+import dev.pampa.pampanotes.quaderno.tools.DockKind
+import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
+/** Il formato del testo: sotto gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
 @Composable
-internal fun FormattingDock(
+internal fun formattingDock(
   editor: NotebookTextView?,
   formatting: TextFormatting,
   dark: Boolean,
@@ -39,14 +44,13 @@ internal fun FormattingDock(
   redo: () -> Unit,
   canUndo: Boolean,
   canRedo: Boolean,
-  modifier: Modifier,
   stacked: Boolean = false,
-) {
+): DockFace {
   val style = formatting.style
   val size = style.fontSize ?: NotebookTextView.BASE_SIZE
-  FluidFloatingCapsule(
-    modifier = modifier, label = stringResource(R.string.qn_format),
-    placement = if (stacked) FluidFloatingCapsulePlacement.Free else FluidFloatingCapsulePlacement.ReplacingTabBar,
+  return DockFace(
+    kind = DockKind.Formatting,
+    label = stringResource(R.string.qn_format),
     leading = if (stacked) null else {
       { FluidCapsuleAction(FluidIcons.Edit, stringResource(R.string.qn_use_pen), pen) }
     },
@@ -113,5 +117,54 @@ internal fun FormattingDock(
         FluidCapsuleAction(FluidIcons.Redo, stringResource(R.string.qtools_redo), redo, enabled = canRedo, grip = grip)
       }
     }
+  }
+}
+
+/** Il contagocce prende il posto degli strumenti finché non si tocca il foglio o si annulla. */
+@Composable
+internal fun eyedropperDock(cancel: () -> Unit): DockFace {
+  val hint = stringResource(R.string.qlotto4_eyedropper_hint)
+  return DockFace(
+    kind = DockKind.Eyedropper,
+    label = null,
+    leading = {
+      FluidIcon(InkSymbols.eyedropper, contentDescription = null, modifier = Modifier.padding(start = FluidMetrics.GlassSpacing))
+    },
+    trailing = { FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qlotto4_eyedropper_cancel), cancel) },
+  ) {
+    Text(
+      text = hint,
+      modifier = Modifier.weight(1f, fill = false),
+      style = MaterialTheme.typography.labelLarge,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+/** I nastri da scoprire mentre si studia in sola lettura; senza nastri la capsula si ritira. */
+@Composable
+internal fun tapeReadingDock(study: TapeStudy?): DockFace? {
+  if (study == null || study.count <= 0) return null
+  val revealed = study.revealed.size
+  val allRevealed = revealed >= study.count
+  val counter = stringResource(R.string.qlottoe_tape_reading_counter, revealed, study.count)
+  return DockFace(DockKind.Reading, counter) {
+    Text(
+      text = counter,
+      style = MaterialTheme.typography.labelLarge,
+      modifier = Modifier.padding(horizontal = FluidMetrics.GlassSpacing),
+    )
+    FluidCapsuleAction(
+      FluidIcons.SkipNext,
+      stringResource(R.string.qlottoe_tape_reading_next),
+      { study.next() },
+      enabled = !allRevealed,
+    )
+    FluidCapsuleAction(
+      if (allRevealed) FluidIcons.VisibilityOff else FluidIcons.Visibility,
+      stringResource(if (allRevealed) R.string.qlottoe_tape_reading_cover_all else R.string.qlottoe_tape_reading_reveal_all),
+      { if (allRevealed) study.coverAll() else study.revealAll() },
+    )
   }
 }

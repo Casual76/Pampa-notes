@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -77,10 +78,12 @@ class PageTransferPanelTest {
   }
 
   private fun dock(rtl: Boolean = true) = show(rtl) {
-    SelectionDock(note, source, selection, RectF(18f, 18f, 72f, 22f), { _, _ -> null }, false,
-      onChange = { _, _ -> fail("Unexpected local edit") }, onFailure = { fail("Unexpected error") },
-      dismiss = { fail("Selection cleared") }, modifier = Modifier.align(Alignment.BottomCenter),
-      work = work, onTransfer = { ids, page, copy -> requests.add(Triple(ids, page, copy)) })
+    DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+      selectionDock(note, source, selection, RectF(18f, 18f, 72f, 22f), { _, _ -> null }, false,
+        onChange = { _, _ -> fail("Unexpected local edit") }, onFailure = { fail("Unexpected error") },
+        dismiss = { fail("Selection cleared") },
+        work = work, onTransfer = { ids, page, copy -> requests.add(Triple(ids, page, copy)) })
+    }
   }
 
   private fun action(id: Int) = rule.onNodeWithContentDescription(app.getString(id))
@@ -118,9 +121,10 @@ class PageTransferPanelTest {
     val session = NotebookSession(note) { _, _ -> error("Unexpected edit") }
     var visible by mutableStateOf(true)
     show {
-      SelectionDock(note, source, selection, null, { _, _ -> null }, false,
-        onChange = { _, _ -> fail() }, onFailure = { fail() }, dismiss = {},
-        modifier = Modifier.align(Alignment.BottomCenter))
+      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+        selectionDock(note, source, selection, null, { _, _ -> null }, false,
+          onChange = { _, _ -> fail() }, onFailure = { fail() }, dismiss = {})
+      }
       PageList(session.state.value, session, visible, media) { visible = false }
     }
     action(R.string.qn_page_duplicate).assertDoesNotExist()
