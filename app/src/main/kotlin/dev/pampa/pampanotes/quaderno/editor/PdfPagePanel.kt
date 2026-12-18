@@ -1,9 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.icu.text.BreakIterator
-import android.os.PersistableBundle
 import java.util.Locale
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -17,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -29,6 +25,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import dev.pampa.pampanotes.quaderno.media.PdfMatches
 import dev.pampa.pampanotes.quaderno.media.PdfTextPage
@@ -79,7 +76,7 @@ internal fun PdfResults(note: NotebookDocument, query: String, reader: NotebookP
         FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
           { selected = (index + 1) % hits.size }, enabled = hits.size > 1)
       }
-      SensitiveSelectionContainer(note.info.locked) { Text(current.snippet, style = MaterialTheme.typography.bodyMedium) }
+      SensitiveSelectionContainer(note.info.locked, note.info.id) { Text(current.snippet, style = MaterialTheme.typography.bodyMedium) }
       if (current.bounds.isEmpty()) {
         Text(stringResource(R.string.qn_pdf_find_no_position), style = MaterialTheme.typography.bodySmall)
       }
@@ -103,7 +100,7 @@ internal fun PdfPagePanel(
   val number = remember(note.pages, page.id) { note.pages.indexOfFirst { it.id == page.id } + 1 }
   val title = stringResource(R.string.qn_pdf_page_title, number)
   FluidGlassModalPortal(visible = visible, onDismissRequest = close,
-    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
+    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title, content = editorSheetContent {
     var attempt by remember { mutableIntStateOf(0) }
     var shown by remember(page.id, note.pages, note.missingMedia, attempt) { mutableStateOf<PdfTextPage?>(null) }
     var failed by remember(page.id, note.pages, note.missingMedia, attempt) { mutableStateOf(false) }
@@ -130,15 +127,15 @@ internal fun PdfPagePanel(
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
       }
     } else {
-      PdfPageContent(title, ready, close, visit, placement, sensitive)
+      PdfPageContent(title, ready, close, visit, placement, note.info.id, sensitive || note.info.locked)
     }
-  }
+  })
 }
 
 @Composable
 private fun PdfPageContent(
   title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
-  sensitive: Boolean,
+  noteId: String, sensitive: Boolean,
 ) {
   val options = buildList {
     add(PdfTab.Text)
@@ -159,7 +156,7 @@ private fun PdfPageContent(
         if (tab == PdfTab.Text) {
           item {
             if (ready.textFailed) Text(stringResource(R.string.qn_pdf_text_failed))
-            else SelectablePdfText(ready.text, sensitive)
+            else SelectablePdfText(noteId, ready.text, sensitive)
           }
         } else {
           val targets = if (tab == PdfTab.Outline) ready.outline else ready.links
@@ -180,27 +177,19 @@ private fun PdfPageContent(
 }
 
 @Composable
-private fun SelectablePdfText(text: String, sensitive: Boolean) {
+private fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) {
   if (text.isBlank()) {
     Text(stringResource(R.string.qn_pdf_missing_text))
     return
   }
-  val context = LocalContext.current
+  val copy = noteTextCopy(noteId, sensitive)
   var copied by remember(text) { mutableStateOf<Boolean?>(null) }
   val chunks = remember(text) { pdfTextChunks(text) }
   var section by rememberSaveable { mutableIntStateOf(0) }
   val index = section.coerceIn(chunks.indices)
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap)) {
     FluidButton(stringResource(R.string.qn_pdf_copy_page), {
-      copied = try {
-        val service = checkNotNull(context.getSystemService(ClipboardManager::class.java))
-        val data = ClipData.newPlainText(null, text)
-        if (sensitive) {
-          data.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        }
-        service.setPrimaryClip(data)
-        true
-      } catch (_: RuntimeException) { false }
+      copied = copy(text)
     }, fillWidth = true)
     copied?.let {
       Text(stringResource(if (it) R.string.qn_pdf_copied else R.string.qn_clipboard_failed),
@@ -215,7 +204,7 @@ private fun SelectablePdfText(text: String, sensitive: Boolean) {
           { section = index + 1 }, enabled = index < chunks.lastIndex)
       }
     }
-    key(index) { SensitiveSelectionContainer(sensitive) { Text(chunks[index], style = MaterialTheme.typography.bodyLarge) } }
+    key(index) { SensitiveSelectionContainer(sensitive, noteId) { Text(chunks[index], style = MaterialTheme.typography.bodyLarge) } }
   }
 }
 

@@ -138,21 +138,42 @@ class NotebookSession private constructor(
     replace(note.copy(info = note.info.copy(pinned = pinned)), sameAssets = true)
   }
 
-  /** D54 · Blocca o sblocca la nota fuori dalla cronologia di Annulla: Ctrl+Z non deve mai sbloccare una nota. */
-  @Synchronized fun lock(enabled: Boolean): Boolean {
-    val old = current.value
-    if (finished || old.save == SaveState.CONFLICT) return false
-    if (old.document.info.locked == enabled) return true
-    apply(Snapshot(old.document.copy(info = old.document.info.copy(locked = enabled)), old.index), sameAssets = true)
-    return true
+  data class LockPublication(val published: Boolean?, val commandSaved: Boolean)
+
+  private class LockCommand(
+    val sequence: Long, val target: Boolean, val matches: (NotebookDocument) -> Boolean, val readPublished: () -> Boolean,
+  ) {
+    val result = CompletableDeferred<LockPublication>()
   }
 
-  /** M4 · Ripristina il flag `locked` in memoria senza rilanciare un salvataggio quando `flush()` fallisce. */
-  @Synchronized fun revertLockLocal(previous: Boolean) {
-    val old = current.value
-    if (old.document.info.locked == previous) return
-    current.value = old.copy(document = old.document.copy(info = old.document.info.copy(locked = previous)))
+  private var pendingLock: LockCommand? = null
+  private class Unverified(val candidate: NotebookDocument, val matches: (NotebookDocument) -> Boolean)
+  private var unverified: Unverified? = null
+
+  /**
+   * D54 · La rimozione è visibile solo allo scrittore finché non è confermata. La risposta riguarda
+   * la prima pubblicazione che comprende il comando, anche se una modifica successiva fallisce.
+   * In caso di errore lo stesso scrittore rilegge il flag prima di accettare qualunque riprova.
+   */
+  suspend fun changeLock(
+    enabled: Boolean, matches: (NotebookDocument) -> Boolean = { false }, readPublished: () -> Boolean,
+  ): LockPublication {
+    val command = synchronized(this) {
+      val old = current.value
+      if (finished || old.save == SaveState.CONFLICT || pendingLock != null) {
+        return LockPublication(old.document.info.locked, false)
+      }
+      if (old.document.info.locked == enabled) return LockPublication(enabled, old.save == SaveState.SAVED)
+      LockCommand(changes + 1, enabled, matches, readPublished).also {
+        pendingLock = it
+        apply(Snapshot(old.document.withProtection(true), old.index), sameAssets = true)
+      }
+    }
+    return command.result.await()
   }
+
+  private fun NotebookDocument.withProtection(locked: Boolean): NotebookDocument =
+    if (info.locked == locked) this else copy(info = info.copy(locked = locked))
 
   @Synchronized fun addTag(value: String): Boolean {
     if (finished || value.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) return false
@@ -180,6 +201,12 @@ class NotebookSession private constructor(
     val before = current.value.page
     if (page.id == before.id) editFrom(before, page, now)
   }
+
+  /** Un taglio differito non può eliminare una selezione modificata durante la copia delle foto. */
+  @Synchronized fun cutFrom(before: NotePage, edited: NotePage, missingMedia: Set<String>): NotePage? =
+    if (current.value.page === before && current.value.document.missingMedia == missingMedia) {
+      editFrom(before, edited)
+    } else null
 
   @Synchronized fun editFrom(before: NotePage, edited: NotePage, now: Long = System.nanoTime() / 1_000_000): NotePage? {
     if (finished || before.id != edited.id) return null
@@ -244,8 +271,11 @@ class NotebookSession private constructor(
     }
     if (strokeCount > minOf(maxStrokes, NotebookDocument.editableStrokes) ||
       pointCount > minOf(maxPoints, NotebookDocument.editablePoints)) return PasteResult.LIMIT
-    val missing = images.map { it.asset }.distinctBy { it.sha256 }.filter { it.sha256 !in retained }
-    if (missing.any { files[it.sha256]?.isFile != true }) return PasteResult.MISSING_FILES
+    val missing = images.map { it.asset }.distinctBy { it.sha256 }.filterNot { retains(it.sha256) }
+    if (missing.any { asset ->
+        val file = files[asset.sha256]
+        file == null || !file.isFile || file.length() != asset.bytes
+      }) return PasteResult.MISSING_FILES
     val next = page.copy(strokes = page.strokes + strokes, images = page.images + images)
     try {
       state.document.copy(pages = state.document.pages.toMutableList().apply { set(index, next) }).validate()
@@ -262,7 +292,7 @@ class NotebookSession private constructor(
     if (editFrom(page, next) == null) {
       for (asset in missing) {
         pendingFiles.remove(asset.sha256)
-        retained.remove(asset.sha256)
+        if (asset.sha256 !in state.document.missingMedia) retained.remove(asset.sha256)
       }
       if (cleanup != null) pendingCleanup.remove(cleanup)
       return PasteResult.INVALID
@@ -272,7 +302,12 @@ class NotebookSession private constructor(
   }
 
   /** N1 · La nota ha già il contenuto di questa foto (nel documento o nella sua storia): incollarla non chiede file. */
-  @Synchronized fun retains(sha256: String): Boolean = sha256 in retained
+  @Synchronized fun retains(sha256: String): Boolean {
+    val asset = retained[sha256] ?: return false
+    if (sha256 in current.value.document.missingMedia) return false
+    val pending = pendingFiles[sha256] ?: return true
+    return pending.isFile && pending.length() == asset.bytes
+  }
 
   @Synchronized fun addTextPhoto(
     pageId: String,
@@ -1060,44 +1095,91 @@ class NotebookSession private constructor(
     }
   }
 
+  /** Chiamata sotto il monitor. Nessuna riprova può ripubblicare uno sblocco smentito o non verificabile. */
+  private fun failWrite(attempt: Attempt, error: Exception, protection: Boolean? = null) {
+    if (error is UnconfirmedPublication) unconfirmed = attempt
+    if (error is StaleRevision || (protection != null && unconfirmed?.document?.info?.locked != protection)) {
+      unconfirmed = null
+    }
+    if (unconfirmed == null && observeSave != null) firstPendingNs = attempt.firstCommandNs
+    val latest = current.value
+    writing = false
+    current.value = latest.copy(
+      document = if (protection != null) latest.document.withProtection(protection) else latest.document,
+      save = if (error is StaleRevision) SaveState.CONFLICT else SaveState.FAILED,
+    )
+  }
+
+  /**
+   * Se anche la rilettura è fallita, la vecchia richiesta di sblocco non può più essere eseguita.
+   * Alla riprova riconosciamo il file già installato solo se coincide integralmente, compresa la
+   * revisione. Ogni altro cambiamento resta soggetto al controllo di concorrenza dello store.
+   */
+  private fun reconcileBeforeWrite(attempt: Attempt): Attempt {
+    val check = unverified ?: return attempt
+    val matches = check.matches(check.candidate)
+    unverified = null
+    if (!matches) return attempt
+    val revision = check.candidate.revision
+    synchronized(this) {
+      val latest = current.value
+      current.value = latest.copy(document = latest.document.copy(revision = revision))
+    }
+    return attempt.copy(document = attempt.document.copy(revision = revision))
+  }
+
   private fun schedule() {
     if (writing) return
     writing = true
     writer.launch {
       while (true) {
-        val attempt = synchronized(this@NotebookSession) {
+        var attempt = synchronized(this@NotebookSession) {
           // Un tentativo incerto va riconciliato da solo. I comandi arrivati dopo restano nella finestra seguente.
-          unconfirmed ?: Attempt(changes, current.value.document, pendingFiles.toMap(), pendingCleanup.toMap(),
+          val doc = current.value.document
+          unconfirmed ?: Attempt(changes, pendingLock?.let { doc.withProtection(it.target) } ?: doc,
+            pendingFiles.toMap(), pendingCleanup.toMap(),
             firstPendingNs ?: lastPendingNs, lastPendingNs).also { firstPendingNs = null }
         }
         val (number, _, files, committed) = attempt
         try {
+          attempt = reconcileBeforeWrite(attempt)
           val stored = write(attempt)
           for (cleanup in committed.values) runCatching { cleanup() }
-          synchronized(this@NotebookSession) {
+          val (completed, caughtUp) = synchronized(this@NotebookSession) {
             unconfirmed = null
             committed.forEach { (id, cleanup) -> pendingCleanup.remove(id, cleanup) }
             files.forEach { (digest, source) -> pendingFiles.remove(digest, source) }
             val latest = current.value
+            val completed = pendingLock?.takeIf { it.sequence <= number }
+            if (completed != null) pendingLock = null
             val caughtUp = number == changes
+            if (caughtUp) writing = false
+            val doc = if (completed != null) latest.document.withProtection(stored.info.locked) else latest.document
             current.value = latest.copy(
-              document = latest.document.copy(revision = stored.revision),
+              document = doc.copy(revision = stored.revision),
               save = if (caughtUp) SaveState.SAVED else SaveState.SAVING,
             )
-            if (caughtUp) {
-              writing = false
+            completed to caughtUp
+          }
+          completed?.result?.complete(LockPublication(stored.info.locked, true))
+          if (caughtUp) return@launch
+        } catch (error: Exception) {
+          val command = synchronized(this@NotebookSession) {
+            pendingLock ?: run {
+              failWrite(attempt, error)
               return@launch
             }
           }
-        } catch (error: Exception) {
+          // Lettura fuori dal monitor. Le modifiche ricevute intanto restano in memoria.
+          val published = try { command.readPublished() } catch (_: Exception) { null }
           synchronized(this@NotebookSession) {
-            if (error is UnconfirmedPublication) unconfirmed = attempt
-            if (error is StaleRevision) unconfirmed = null
-            // Una riprova ordinaria include anche gli eventuali comandi arrivati durante il tentativo fallito.
-            if (unconfirmed == null && observeSave != null) firstPendingNs = attempt.firstCommandNs
-            current.value = current.value.copy(save = if (error is StaleRevision) SaveState.CONFLICT else SaveState.FAILED)
-            writing = false
+            pendingLock = null
+            if (published == null && error is UnconfirmedPublication && !attempt.document.info.locked) {
+              unverified = Unverified(attempt.document.copy(revision = attempt.document.revision + 1), command.matches)
+            }
+            failWrite(attempt, error, protection = published != false)
           }
+          command.result.complete(LockPublication(published, false))
           return@launch
         }
       }

@@ -11,7 +11,7 @@ import java.security.MessageDigest
 
 internal enum class PublicationStep { STAGED, PREPARED, INSTALLED }
 
-internal class UnconfirmedPublication(cause: Throwable) : IOException("Notebook publication unconfirmed", cause)
+class UnconfirmedPublication(cause: Throwable) : IOException("Notebook publication unconfirmed", cause)
 
 /** The delta already contains the final central directory with absolute entry offsets. */
 internal class PreparedSave(

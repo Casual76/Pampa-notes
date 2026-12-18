@@ -97,6 +97,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
 
   /** Sceglie gli oggetti [ids] della pagina attuale e ne misura l'ingombro. */
   fun select(ids: Set<String>, page: NotePage = sheet.page) {
+    sheet.commands.cancelCut()
     this.ids = ids
     measure(page)
     if (page.images.isNotEmpty()) sheet.onPhotoTransformChanged()
@@ -129,6 +130,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   fun clear() {
     cancel(notify = false)
     if (ids.isEmpty()) return
+    sheet.commands.cancelCut()
     ids = emptySet()
     area.setEmpty()
     if (sheet.page.images.isNotEmpty()) sheet.onPhotoTransformChanged()
@@ -220,6 +222,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   }
 
   fun begin(grip: Grip, at: SheetPoint) {
+    sheet.commands.cancelCut()
     val page = sheet.page
     this.grip = grip
     base = page

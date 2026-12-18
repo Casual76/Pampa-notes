@@ -53,6 +53,9 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var clipboardError: () -> Unit = {}
   /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
   internal var sensitiveClipboard: Boolean = false
+  internal var clipboardNoteId: String? = null
+  internal var clipboardProtected: (() -> Boolean)? = null
+  internal var clipboardAllowed: (() -> Boolean)? = null
   /** N6 · Invocato al tocco su un collegamento esterno sicuro (`https://`, `http://`, `mailto:`). */
   internal var onOpenLink: ((String) -> Unit)? = null
   /** N6 · Invocato al tocco su una tabella nel testo per aprire il foglio di modifica. */

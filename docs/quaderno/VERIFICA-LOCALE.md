@@ -24,6 +24,18 @@ Con la tastiera attiva, nella prima fila restano gli strumenti di scrittura. Sot
 - **Schermo intero** nasconde il titolo e le barre di sistema. In alto restano l’ascolto e l’uscita, con i controlli di una registrazione o riproduzione già in corso. Su uno schermo piccolo o sopra un PDF i comandi hanno uno spazio proprio. Puoi anche usare F11 ed Esc.
 - Sul telefono **Schermo intero** e **Lettura** sono in **Opzioni della nota**. Nello stesso menu puoi aggiungere la nota ai preferiti e attivare il disegno col dito.
 
+## Blocco della nota e appunti
+
+Usa una nota di prova con testo, una foto e qualche tratto. Per provare l'impronta o il PIN serve un dispositivo su cui il blocco schermo sia già configurato.
+
+1. Copia una frase, poi scegli **Blocca nota**. Dopo la conferma verifica che la frase non si possa più incollare. Torna in biblioteca e cerca una parola del testo. La nota deve restare senza anteprima e la ricerca deve escluderla.
+2. Riapri la nota con l'impronta o il PIN. Copia una frase e passa alla schermata Home. Al rientro la nota deve essere coperta. Ripeti copiando nel frattempo un altro testo da un'altra app. Quella nuova copia deve restare disponibile.
+3. Nella nota protetta usa il lazo per copiare e incollare un tratto. La selezione rimane nell'app. Dopo la chiusura della nota non deve essere possibile incollarla altrove.
+4. In una nota libera seleziona insieme tratti e foto ritagliate. L'immagine per le altre app deve mostrare tutte le foto con i rispettivi ritagli. Se manca una foto, controlla l'avviso e verifica che non esca un'immagine incompleta.
+5. Con una foto grande prova **Taglia** e, prima che finisca la copia, cambia selezione, ruota lo schermo oppure copia altro. Se il taglio viene annullato gli oggetti devono restare sulla pagina. Un taglio completato si annulla in un solo passo.
+
+La rimozione riguarda la voce corrente degli appunti di sistema. Se Android ne impedisce l'accesso, Quaderno riprova al ritorno del focus. Le copie già incollate o conservate nella cronologia di altre app restano fuori dal controllo di Quaderno.
+
 ## Guida alla scrittura
 
 Scrivi alcune lettere su una pagina bianca. Dopo il primo tratto verticale o la prima curva compare una riga sottile, che nasce dalla punta e si allarga fino ai bordi. Prova a scrivere una parola in corsivo con lettere alte e discendenti, aggiungi un accento e vai a capo. Quando inizi la riga nuova la guida resta dov'era finché non ne trova la base, poi scivola giù senza sparire. Con le animazioni spente nelle opzioni di sistema compare e si sposta di colpo. Il riconoscimento si basa sulla posizione dei tratti e può sbagliare con grafie molto irregolari o formule.

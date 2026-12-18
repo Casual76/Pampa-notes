@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.content.ClipboardManager
 import android.os.PersistableBundle
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,6 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import dev.pampa.pampanotes.quaderno.NoteClipboardScope
+import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 
 /**
  * H2 · Bozze in memoria della nota aperta (tabelle, ricerca nel testo), di proprietà del `ViewModel`:
@@ -55,6 +58,26 @@ internal class EditorDrafts {
   }
 }
 
+/**
+ * Il portale Fluid compone il contenuto alla radice dell'app. Portiamo nel foglio solo gli
+ * appunti dell'editor che lo ha aperto, anche durante l'animazione di uscita o un cambio nota.
+ */
+@Composable
+internal fun editorSheetContent(
+  content: @Composable ColumnScope.() -> Unit,
+): @Composable ColumnScope.() -> Unit {
+  val clipboard = LocalClipboard.current
+  return { CompositionLocalProvider(LocalClipboard provides clipboard) { content() } }
+}
+
+@Composable
+internal fun <T> editorItemContent(
+  content: @Composable ColumnScope.(T) -> Unit,
+): @Composable ColumnScope.(T) -> Unit {
+  val clipboard = LocalClipboard.current
+  return { item -> CompositionLocalProvider(LocalClipboard provides clipboard) { content(item) } }
+}
+
 private class SensitiveClipboard(private val delegate: Clipboard) : Clipboard {
   override suspend fun getClipEntry(): ClipEntry? = delegate.getClipEntry()
 
@@ -78,13 +101,18 @@ private class SensitiveClipboard(private val delegate: Clipboard) : Clipboard {
 @Composable
 internal fun SensitiveSelectionContainer(
   sensitive: Boolean,
+  noteId: String? = null,
   content: @Composable () -> Unit,
 ) {
+  val outer = LocalClipboard.current
+  if (noteId != null && outer !is NoteTextClipboard.Scoped) {
+    NoteClipboardScope(noteId, { sensitive }) { SelectionContainer(content = content) }
+    return
+  }
   if (!sensitive) {
     SelectionContainer(content = content)
     return
   }
-  val outer = LocalClipboard.current
   val wrapped = remember(outer) { SensitiveClipboard(outer) }
   CompositionLocalProvider(LocalClipboard provides wrapped) {
     SelectionContainer(content = content)

@@ -20,6 +20,11 @@ internal class IncomingPhoto(
 ) : Closeable {
   // Only pasting while typing carries a cursor. Drops and the photo picker retain sheet coordinates.
   var cursor: PhotoCursor? = null
+  // Gli appunti e la tastiera mirano alla pagina attiva. Il selettore e il trascinamento
+  // hanno invece una destinazione esplicita, anche quando si naviga durante la copia.
+  var paste: Boolean = false
+    private set
+  var destinationAvailable: () -> Boolean = { true }
   private var offered = false
   private var closed = false
 
@@ -56,7 +61,7 @@ internal class IncomingPhoto(
       val item = clip.getItemAt(0)
       val uri = item.uri ?: return null
       if (item.intent != null || !supported(clip.description, uri)) return null
-      return IncomingPhoto(uri)
+      return IncomingPhoto(uri).apply { paste = true }
     }
 
     fun fromKeyboard(content: InputContentInfo, flags: Int): IncomingPhoto? {
@@ -69,7 +74,7 @@ internal class IncomingPhoto(
           return null
         }
       }
-      return IncomingPhoto(content.contentUri) { if (request) content.releasePermission() }
+      return IncomingPhoto(content.contentUri) { if (request) content.releasePermission() }.apply { paste = true }
     }
 
     fun fromDrop(context: Context, event: DragEvent): IncomingPhoto? {

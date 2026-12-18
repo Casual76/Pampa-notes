@@ -49,13 +49,13 @@ class QuadernoFlowTest {
     await()
   }
 
-  private fun await() {
+  private fun await(expectedMessage: String? = null) {
     rule.waitUntil(10_000L) {
       org.robolectric.shadows.ShadowLooper.idleMainLooper()
       !model.busy && model.session?.state?.value?.save != SaveState.SAVING
     }
     rule.waitForIdle()
-    assertNull(model.message)
+    assertEquals(expectedMessage, model.message)
   }
 
   private fun create() {
@@ -1088,7 +1088,16 @@ class QuadernoFlowTest {
   }
 
   @Config(sdk = [34])
-  @Test fun pastingDuringAPageChangeKeepsTheNewPageVisibleAndReleasesTheGrantOnce() {
+  @Test fun placementDuringAPageChangeKeepsTheTargetAndReleasesTheGrantOnce() =
+    delayedPhoto(fromClipboard = false)
+
+  @Config(sdk = [34])
+  @Test fun clipboardPhotoCannotChangeThePageWeLeft() = delayedPhoto(fromClipboard = true)
+
+  @Config(sdk = [34])
+  @Test fun clipboardPhotoCannotModifyAReadOnlyPage() = delayedPhoto(fromClipboard = true, readOnly = true)
+
+  private fun delayedPhoto(fromClipboard: Boolean, readOnly: Boolean = false) {
     launch()
     rule.runOnIdle { model.createPaged(NoteInfo.ROOT, Paper.PLAIN) }
     await()
@@ -1110,18 +1119,26 @@ class QuadernoFlowTest {
       check(finish.await(10, java.util.concurrent.TimeUnit.SECONDS))
       png.toByteArray().inputStream()
     }
-    val entry = dev.pampa.pampanotes.quaderno.media.IncomingPhoto(uri) { released++ }
+    var editable = true
+    val entry = if (fromClipboard) {
+      requireNotNull(dev.pampa.pampanotes.quaderno.media.IncomingPhoto.fromClip(
+        android.content.ClipData("foto", arrayOf("image/png"), android.content.ClipData.Item(uri)),
+      )).apply { destinationAvailable = { editable } }
+    } else dev.pampa.pampanotes.quaderno.media.IncomingPhoto(uri) { released++ }
     val position = dev.pampa.pampanotes.core.quaderno.input.SheetPoint(500.0, 550.0)
     try {
       rule.runOnIdle { assertTrue(entry.offer { model.receivePhoto(first.id, position, it) }) }
       assertTrue(start.await(5, java.util.concurrent.TimeUnit.SECONDS))
-      rule.runOnUiThread { session.showPage(1) }
+      rule.runOnUiThread { if (readOnly) editable = false else session.showPage(1) }
       assertEquals(0, released)
     } finally { finish.countDown() }
-    await()
-    assertEquals(1, released)
-    assertEquals(second, session.state.value.page)
-    assertEquals(1, model.store.load(session.noteId).pages[0].images.size)
+    await(if (fromClipboard) application.getString(R.string.qn_photo_retry) else null)
+    if (!fromClipboard) assertEquals(1, released)
+    assertEquals(if (readOnly) first else second, session.state.value.page)
+    assertEquals(if (fromClipboard) 0 else 1, model.store.load(session.noteId).pages[0].images.size)
+    if (fromClipboard) {
+      assertTrue(application.cacheDir.listFiles()!!.none { it.name.startsWith("qn-image-") })
+    }
     assertTrue(session.state.value.page.images.isEmpty())
   }
 

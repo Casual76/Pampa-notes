@@ -236,7 +236,6 @@ class N5SearchAndLockTest {
 
     // H11: gli appunti interni copiati dalla nota bloccata vengono svuotati allo sfondo.
     InkClipboard.copy(context, note.info.id, InkClip.Content(emptyList(), emptyList(), 0f, 0f, 10f, 10f), null)
-    fresh.noteCopiedInk(note.info.id)
     assertNotNull(InkClipboard.entry)
 
     // H7 · Export e stampa rifiutano anche la nota bloccata aperta finché non si rimuove il blocco.

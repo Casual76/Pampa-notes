@@ -61,7 +61,7 @@ internal fun NotebookTags(
   suggestions: List<String> = emptyList(),
 ) {
   val title = stringResource(R.string.qn_tags)
-  FluidGlassSheet(visible = true, onDismissRequest = close, paneTitle = title) {
+  FluidGlassSheet(visible = true, onDismissRequest = close, paneTitle = title, content = editorSheetContent {
     val names = tags.toList()
     val existing = remember(names) { names.map { it.tagName() } }
     var draft by remember { mutableStateOf(TextFieldValue()) }
@@ -173,7 +173,7 @@ internal fun NotebookTags(
         }
       }
     }
-  }
+  })
 }
 
 @Composable
