@@ -4,11 +4,13 @@ import android.app.Application
 import android.graphics.RectF
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
@@ -38,6 +40,8 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.tools.DockCapsule
+import dev.pampa.pampanotes.quaderno.tools.DockFace
+import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.toolDock
@@ -273,6 +277,62 @@ class GlassMorphTest {
     assertEquals(before, tools())
     assertEquals(where, glass("dock"))
     assertEquals(alone, dockHeight)
+  }
+
+  @Test fun aTapWhileTheToolsRiseIsLostRatherThanGivenToTheWrongCommand() {
+    var formatCalls = 0
+    scene {
+      Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { sheetCalls++ } })
+      val scroll = rememberScrollState()
+      DockCapsule(Modifier.align(Alignment.BottomCenter), below = {
+        if (typing) DockFace(DockKind.Formatting, "f") { Box(Modifier.size(700.dp, 48.dp).clickable { formatCalls++ }) }
+        else null
+      }, face = {
+        toolDock(NotebookTools(EditorTool.PEN), { toolCalls++ }, dark = false, canUndo = true, canRedo = true,
+          onUndo = { toolCalls++ }, onRedo = { toolCalls++ }, onWheel = { toolCalls++ }, scroll = scroll)
+      })
+    }
+    val undo = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    fun tapWhereUndoWas() = rule.onRoot().performTouchInput {
+      click(Offset(undo.left.toPx() + undo.width.toPx() / 2, undo.top.toPx() + undo.height.toPx() / 2))
+    }
+    // A metà viaggio gli strumenti si vedono ancora lì, ma nel layout lì c'è già la capsula nuova.
+    now(48) { typing = true }
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals("strumenti $toolCalls, formato $formatCalls, foglio $sheetCalls", listOf(0, 0, 0), listOf(toolCalls, formatCalls, sheetCalls))
+    settle()
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals(1, formatCalls)
+    // Anche al ritorno, e appena arrivati si torna a rispondere.
+    now(48) { typing = false }
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals(listOf(0, 1), listOf(toolCalls, formatCalls))
+    settle()
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals(1, toolCalls)
+  }
+
+  @Test fun theEmptyRoomAboveASingleCapsuleBelongsToTheSheet() {
+    dock()
+    val undo = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    rule.onRoot().performTouchInput { click(Offset(undo.left.toPx() + undo.width.toPx() / 2, undo.top.toPx() - 40.dp.toPx())) }
+    rule.onRoot().performTouchInput { click(Offset(20.dp.toPx(), undo.top.toPx() + undo.height.toPx() / 2)) }
+    assertEquals(2, sheetCalls)
+    assertEquals(0, toolCalls)
+  }
+
+  @Test @Config(sdk = [30])
+  fun belowAndroid13TheEdgeOfTheCapsuleIsNotTheSheets() {
+    dock()
+    val undo = action(R.string.qtools_undo).getUnclippedBoundsInRoot()
+    // 3 dp sopra il bersaglio di «Annulla»: dentro il margine della capsula, fuori da ogni comando, e senza piano.
+    rule.onRoot().performTouchInput { click(Offset(undo.left.toPx() + undo.width.toPx() / 2, undo.top.toPx() - 3.dp.toPx())) }
+    advance(16)
+    assertEquals(0, sheetCalls)
   }
 
   @Test fun comingBackAtOnceLeavesOneOfEachCommand() {

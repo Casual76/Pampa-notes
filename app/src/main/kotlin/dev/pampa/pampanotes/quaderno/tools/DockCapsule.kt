@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.tools
 
+import android.os.Build
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -16,6 +17,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +34,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
+import kotlinx.coroutines.delay
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
@@ -40,6 +43,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassContentAnchor
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContentTransition
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassNested
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidIconSize
 import dev.antigravity.fluidengine.ui.fluid.currentGlassBackdrop
@@ -85,6 +90,21 @@ internal fun DockCapsule(
   val under = below()
   val names = rememberFluidGlassNamespace()
   var height by remember { mutableIntStateOf(0) }
+  // Quando la seconda capsula nasce o rientra il layout ha già spostato gli strumenti, ma il piano li mostra ancora dov'erano:
+  // un tocco andrebbe al comando che sta lì nel layout, non a quello che si vede. Per quel viaggio le capsule non rispondono.
+  val two = if (under != null) 1 else 0
+  val turns = remember { intArrayOf(0, two) }
+  if (turns[1] != two) {
+    turns[0]++
+    turns[1] = two
+  }
+  val turn = turns[0]
+  var rested by remember { mutableIntStateOf(turn) }
+  val travels = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !LocalFluidMotionPolicy.current.reducedMotion
+  LaunchedEffect(turn) {
+    if (travels) delay(FluidMotion.PlaneReleaseMillis.toLong())
+    rested = turn
+  }
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     FluidGlassContainer(
       modifier
@@ -100,13 +120,18 @@ internal fun DockCapsule(
         .fluidGlassTouchShield(),
     ) {
       Box(Modifier.fillMaxWidth().heightIn(min = DockRoom), contentAlignment = Alignment.BottomCenter) {
-        Column(
-          modifier = Modifier.onSizeChanged { height = it.height },
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-        ) {
-          if (above != null) DockGlass(above, Modifier.fluidGlassId("dock", names))
-          if (under != null) DockGlass(under, Modifier.fluidGlassId("below", names))
+        Box {
+          Column(
+            modifier = Modifier.onSizeChanged { height = it.height },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          ) {
+            if (above != null) DockGlass(above, Modifier.fluidGlassId("dock", names))
+            if (under != null) DockGlass(under, Modifier.fluidGlassId("below", names))
+          }
+          if (turn != rested) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
+            awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+          })
         }
       }
     }

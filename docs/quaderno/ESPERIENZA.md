@@ -129,6 +129,7 @@ Come si scrive, con `FluidGlassContainer` dell'engine:
 - la distanza fra vicini resta sotto i 16 dp, o l'engine non li riconosce come tali;
 - un vetro sopra il foglio sta fuori dalla sorgente che rifrange. La maniglia di un cursore resta fuori dal contenitore;
 - chi se ne va non risponde più al tocco né a TalkBack, anche se per un istante si vede ancora;
+- mentre un vetro nasce e sposta i vicini, il layout è già all'arrivo e il vetro no: per quel viaggio i comandi che si spostano non rispondono, o il tocco andrebbe a quello che sta lì nel layout;
 - con Riduci movimento o senza vetro ci pensa l'engine: nessuna animazione scritta da noi.
 
 `GlassMorphTest` controlla da quale vetro nasce ogni tasto e in quale rientra. Una barra nuova aggiunge lì il suo caso.

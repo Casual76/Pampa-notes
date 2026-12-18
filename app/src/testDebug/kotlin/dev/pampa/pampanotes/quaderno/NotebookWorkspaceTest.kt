@@ -7,6 +7,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.*
@@ -51,12 +52,12 @@ class NotebookWorkspaceTest {
     assertNull(model.message)
   }
 
-  private fun open(big: Boolean = false, transcript: Boolean = false) {
+  private fun open(big: Boolean = false, transcript: Boolean = false, rtl: Boolean = big) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
     rule.setContent {
       CompositionLocalProvider(
         LocalDensity provides Density(1f, if (big) 2f else 1f),
-        LocalLayoutDirection provides if (big) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
       ) { QuadernoApp(model) }
     }
     ready()
@@ -140,6 +141,21 @@ class NotebookWorkspaceTest {
     button(R.string.qlotto4_eyedropper).performClick()
     button(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
     insets(keyboard = 0)
+    button(R.string.qlotto4_eyedropper_cancel).performClick()
+    assertEquals(still, rule.runOnIdle { sheet().height })
+  }
+
+  @Config(qualifiers = "it-w360dp-h740dp-mdpi")
+  @Test fun aTallerEyedropperCapsuleDoesNotMoveTheSheetUnderThePen() {
+    open(big = true, rtl = false)
+    val still = rule.runOnIdle { sheet().height }
+    rule.runOnUiThread { sheet().showWheel() }
+    // A testo doppio la ruota esce in parte dallo schermo del telefono: si scelgono le sue voci come fa TalkBack.
+    button(R.string.qtools_color).performSemanticsAction(SemanticsActions.OnClick)
+    button(R.string.qlotto4_eyedropper).performSemanticsAction(SemanticsActions.OnClick)
+    button(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
+    // Il suggerimento va su due righe: la capsula è più alta di quella degli strumenti, il foglio resta com'era.
+    assertEquals(still, rule.runOnIdle { sheet().height })
     button(R.string.qlotto4_eyedropper_cancel).performClick()
     assertEquals(still, rule.runOnIdle { sheet().height })
   }
