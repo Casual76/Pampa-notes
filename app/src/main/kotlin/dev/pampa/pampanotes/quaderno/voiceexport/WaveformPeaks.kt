@@ -46,21 +46,35 @@ internal class WaveformPeaks {
     }
   }
 
+  /** Esclude l'ultima finestra finché un altro blocco può ancora alzarne il picco. */
+  internal val completeWindows get() = completed
+
+  internal fun maximum(start: Int, end: Int): Float {
+    var peak = 0f
+    for (window in start until end) peak = maxOf(peak, peaks[window])
+    return peak
+  }
+
   fun bars(barCount: Int, timelineMs: Long = 0L): List<Float> {
     val bars = waveformBarCount(barCount)
     val decoded = decodedWindows
     check(decoded > 0)
     val duration = if (timelineMs > 0L) timelineMs.toDouble() * windowsPerSecond / 1000 else decoded
     val values = FloatArray(bars)
-    var maximum = MIN_NORMALIZATION_PEAK * 32768f
     for (bar in values.indices) {
       val start = duration * bar / bars
       if (start >= decoded) break // Il resto dello slider rimane al minimo, anche con una coda parziale.
       val end = ceil(minOf(decoded, duration * (bar + 1) / bars)).toInt()
       // Se una finestra copre più barre (registrazioni brevi), tutte ne condividono il picco.
-      for (window in start.toInt() until end) values[bar] = maxOf(values[bar], peaks[window])
-      maximum = maxOf(maximum, values[bar])
+      values[bar] = maximum(start.toInt(), end)
     }
-    return values.map { (it / maximum).coerceIn(0.08f, 1f) }
+    return values.normalizedPeaks()
   }
+}
+
+/** Zero distingue una barra ancora ignota dal minimo visibile del silenzio misurato. */
+internal fun FloatArray.normalizedPeaks(known: Int = size): List<Float> {
+  var maximum = MIN_NORMALIZATION_PEAK * 32768f
+  for (i in 0 until known) maximum = maxOf(maximum, this[i])
+  return List(size) { i -> if (i < known) (this[i] / maximum).coerceIn(0.08f, 1f) else 0f }
 }

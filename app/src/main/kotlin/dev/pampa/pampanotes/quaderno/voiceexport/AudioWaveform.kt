@@ -83,6 +83,7 @@ internal object AudioWaveform {
     part: RecordingPart,
     barCount: Int = 64,
     decode: WaveformDecode = decodePcm,
+    onDraft: ((WaveformDraft) -> Unit)? = null,
     cacheAllowed: () -> Boolean = { false },
   ): List<Float> = withContext(Dispatchers.IO) {
     val bars = waveformBarCount(barCount)
@@ -103,8 +104,18 @@ internal object AudioWaveform {
             store.copyAsset(noteId, part.asset, out) { ensureActive() }
           }
           ensureActive()
+          val progress = if (onDraft != null && part.durationMs >= 600_000L &&
+              part.durationMs >= bars * 5000L && decode === decodePcm && raf.length() >= 4) {
+            val riff = raf.readInt() == 0x52494646
+            raf.seek(0)
+            if (riff) null else WaveformProgress(bars, part.durationMs).also { progress ->
+              val sample = WaveformPreview.sample(raf, cacheDir, part.durationMs, bars) { ensureActive() }
+              ensureActive()
+              if (sample != null) progress.initial(sample)?.let(onDraft)
+            }
+          } else null
           extractFromRaf(
-            raf, part.durationMs, bars,
+            raf, part.durationMs, bars, progress = progress, onDraft = onDraft,
             checkActive = { ensureActive() },
             onPeaks = { WaveformCache.write(key, it, cacheAllowed) },
             decode = decode,
@@ -114,7 +125,7 @@ internal object AudioWaveform {
         throw cancelled
       } catch (_: Exception) {
         ensureActive()
-        List(bars) { 0.35f }
+        if (onDraft != null) emptyList() else List(bars) { 0.35f }
       } finally {
         temp?.delete()
       }
@@ -136,9 +147,11 @@ internal object AudioWaveform {
     checkActive: () -> Unit = {},
     onPeaks: (List<Float>) -> Unit = {},
     nanoTime: () -> Long = System::nanoTime,
+    progress: WaveformProgress? = null,
+    onDraft: ((WaveformDraft) -> Unit)? = null,
     decode: WaveformDecode = decodePcm,
   ): List<Float> {
-    if (raf.length() < 4L) return List(bars) { 0.35f }
+    if (raf.length() < 4L) return if (onDraft != null) emptyList() else List(bars) { 0.35f }
     raf.seek(0L)
     val head = ByteArray(4)
     raf.readFully(head)
@@ -163,7 +176,11 @@ internal object AudioWaveform {
         decode(raf.fd, ::checkpoint) { mono, rate ->
           checkActive()
           accumulator.add(mono, rate)
-          if (mono.isNotEmpty() && lastOutput != null) lastOutput = nanoTime()
+          if (mono.isNotEmpty()) {
+            val now = nanoTime()
+            if (lastOutput != null) lastOutput = now
+            if (progress != null && onDraft != null) progress.update(accumulator, now)?.let(onDraft)
+          }
         }
         // Entro la tolleranza usiamo la durata del PCM, incluso l'eventuale padding AAC.
         // Altrimenti allineiamo le barre allo slider della parte senza memorizzarle.
@@ -174,6 +191,9 @@ internal object AudioWaveform {
       } catch (_: Exception) {
         // Un codec temporaneamente indisponibile non deve lasciare una forma piatta in cache.
         checkActive()
+        // Il ritaglio progressivo conferma solo ampiezze PCM. Le dimensioni dei pacchetti
+        // possono essere costanti anche con un'ora di parlato a volume variabile.
+        if (onDraft != null) return emptyList()
         return try {
           extractMp4Energy(raf, durationMs, bars, checkActive)
         } catch (cancelled: CancellationException) {

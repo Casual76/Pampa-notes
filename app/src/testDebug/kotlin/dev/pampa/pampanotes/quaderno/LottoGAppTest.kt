@@ -30,6 +30,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformProgress
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformPeaks
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import java.io.ByteArrayOutputStream
@@ -87,6 +89,65 @@ class LottoGAppTest {
     val recording = Recording(parts = listOf(part))
     val note = store.save(NotebookDocument(recordings = listOf(recording)), mapOf(asset.sha256 to file))
     return Triple(store, note.info.id, part)
+  }
+
+  @Test fun onlyFullDecodingCanPopulateTheCacheAndReplaceAnEstimatedPeak() {
+    val progress = WaveformProgress(16, 160_000)
+    val first = requireNotNull(progress.initial(IntArray(16) { 16_000 }))
+    val drafts = mutableListOf(first)
+    val cached = mutableListOf<List<Float>>()
+    val pcm = ShortArray(10_000)
+    var now = 0L
+    val result = RandomAccessFile(temp.newFile().also { it.writeBytes(ByteArray(10)) }, "r").use { file ->
+      AudioWaveform.extractFromRaf(file, 160_000, 16, nanoTime = { now },
+        progress = progress, onDraft = { drafts.add(it) }, onPeaks = { cached.add(it) },
+        decode = { _, checkpoint, sink ->
+          repeat(16) { i ->
+            checkpoint()
+            now += 1_000_000_000L
+            sink(if (i == 9) pcm.copyOf().apply { set(11, Short.MIN_VALUE) } else pcm, 1000)
+            assertTrue(cached.isEmpty())
+          }
+        })
+    }
+    assertEquals((0..16).toList(), drafts.map { it.decoded })
+    assertEquals(List(16) { if (it == 9) 1f else .08f }, result)
+    assertEquals(result, cached.single())
+    assertEquals(result, drafts.last().peaks)
+  }
+
+  @Test fun failedPcmAfterAValidDraftNeverPublishesPacketSizesAsAudio() {
+    val file = temp.newFile().also { it.writeBytes(ByteArray(10)) }
+    val drafts = mutableListOf<WaveformDraft>()
+    val result = RandomAccessFile(file, "r").use { input ->
+      AudioWaveform.extractFromRaf(input, 160_000, 16, progress = WaveformProgress(16, 160_000),
+        onDraft = { drafts.add(it) }, onPeaks = { fail("Nessuna conferma dopo un errore PCM") },
+        decode = { _, _, sink ->
+          sink(ShortArray(10_000) { 2000 }, 1000)
+          throw IOException("Decoder interrotto")
+        })
+    }
+    assertEquals(1, drafts.single().decoded)
+    assertTrue(result.isEmpty())
+  }
+
+  @Test fun cancellationAfterFirstBarCannotCacheAnIncompletePreview() {
+    val file = temp.newFile().also { it.writeBytes(ByteArray(10)) }
+    val cached = mutableListOf<List<Float>>()
+    val drafts = mutableListOf<WaveformDraft>()
+    assertThrows(CancellationException::class.java) {
+      RandomAccessFile(file, "r").use { input ->
+        AudioWaveform.extractFromRaf(input, 160_000, 16,
+          progress = WaveformProgress(16, 160_000), onDraft = { drafts.add(it) }, onPeaks = { cached.add(it) },
+          checkActive = { if (drafts.isNotEmpty()) throw CancellationException() },
+          decode = { _, checkpoint, sink ->
+            sink(ShortArray(10_000) { 2000 }, 1000)
+            checkpoint()
+          })
+      }
+    }
+    assertTrue(cached.isEmpty())
+    assertEquals(1, drafts.single().decoded)
   }
 
   @Test fun peaksFollowSilenceToneSilenceAcrossBlocks() {
