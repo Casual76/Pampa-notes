@@ -86,6 +86,7 @@ import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
@@ -4174,30 +4175,47 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     publishShare(prepared)
   }
 
-  /** Lotto F (Q7) · Calcola in background le barre di forma d'onda per il ritaglio non distruttivo (D54 fail-closed). */
-  suspend fun loadRecordingWaveform(part: RecordingPart): List<Float> =
-    waveformInForeground(part) { id, allowed ->
-      AudioWaveform.extract(context.cacheDir, store, id, part, cacheAllowed = allowed)
+  /** Ogni fotogramma, compresa la prima stima, appartiene alla sessione e alla parte correnti. */
+  suspend fun loadRecordingWaveform(
+    part: RecordingPart, showDraft: ((WaveformDraft) -> Unit)? = null,
+  ): List<Float> = waveformInForeground(part) { id, allowed ->
+    val owner = session ?: return@waveformInForeground emptyList()
+    val generation = waveformForeground.value
+    coroutineScope {
+      val progress: ((WaveformDraft) -> Unit)? = showDraft?.let { show ->
+        { draft ->
+          launch(Dispatchers.Main.immediate) {
+            if (generation != null && waveformForeground.value == generation && canHear(owner, part)) show(draft)
+          }
+          Unit
+        }
+      }
+      AudioWaveform.extract(context.cacheDir, store, id, part, onDraft = progress, cacheAllowed = allowed)
     }
+  }
+
+  private fun canHear(active: NotebookSession, part: RecordingPart): Boolean {
+    val note = active.state.value.document
+    return session === active && !relocked && (!note.info.locked || note.info.id in unlockedNoteIds) &&
+      !part.needsReview && part.asset.sha256 !in note.missingMedia &&
+      note.recordings.any { recording ->
+        recording.parts.any { it.id == part.id && it.asset == part.asset && it.durationMs == part.durationMs && !it.needsReview }
+      }
+  }
 
   internal suspend fun waveformInForeground(
     part: RecordingPart, extract: suspend (String, () -> Boolean) -> List<Float>,
   ): List<Float> {
     val active = session ?: return emptyList()
-    fun accessible(): Boolean {
-      val note = active.state.value.document
-      return session === active && !relocked && (!note.info.locked || note.info.id in unlockedNoteIds) &&
-        !part.needsReview && part.asset.sha256 !in note.missingMedia
-    }
     while (true) {
       val generation = waveformForeground.filterNotNull().first()
-      if (!accessible()) return emptyList()
+      if (!canHear(active, part)) return emptyList()
       val peaks = extract(active.noteId) {
-        waveformForeground.value == generation && session === active && !activeLocked && !active.state.value.document.info.locked
+        waveformForeground.value == generation && canHear(active, part) && !activeLocked && !active.state.value.document.info.locked
       }
       // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
       if (waveformForeground.value != generation) continue
-      return if (accessible()) peaks else emptyList()
+      return if (canHear(active, part)) peaks else emptyList()
     }
   }
 

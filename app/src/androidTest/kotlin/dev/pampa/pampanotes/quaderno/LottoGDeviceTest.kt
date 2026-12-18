@@ -152,9 +152,43 @@ class LottoGDeviceTest {
       val decodeTime = SystemClock.elapsedRealtime() - decodeStart
       Log.i("QuadernoWaveform", "Estrazione barre M4A di 60 minuti in ${decodeTime} ms")
       assertEnvelope(wave)
+      if (InstrumentationRegistry.getArguments().getString("quadernoWaveform") == "preview") {
+        measurePreview(file, wave)
+      }
     } finally {
       file.delete()
     }
+  }
+
+  /** Include l'accesso al PN, la copia verificata e l'esecuzione delle sonde, escluso il disegno. */
+  private fun measurePreview(file: File, expected: List<Float>) {
+    val directory = File(cacheDir, "qn-preview-${System.nanoTime()}").apply { check(mkdirs()) }
+    try {
+      val store = NotebookStore(File(directory, "store"))
+      val asset = Asset(NotebookArchive.sha256(file), file.length(), ChunkEncoder.M4A_MIME)
+      val part = RecordingPart(asset = asset, durationMs = 3_600_000)
+      val note = store.save(NotebookDocument(recordings = listOf(Recording(parts = listOf(part)))), mapOf(asset.sha256 to file))
+      var estimate: List<Float>? = null
+      var estimatedMs: Long? = null
+      var measuredMs: Long? = null
+      val start = SystemClock.elapsedRealtime()
+      val final = runBlocking {
+        AudioWaveform.extract(directory, store, note.info.id, part, barCount = 60, onDraft = { draft ->
+          checkTimeout()
+          val elapsed = SystemClock.elapsedRealtime() - start
+          if (draft.sampled && estimatedMs == null) {
+            estimatedMs = elapsed
+            estimate = draft.peaks
+          }
+          if (draft.decoded > 0 && measuredMs == null) measuredMs = elapsed
+        })
+      }
+      val full = SystemClock.elapsedRealtime() - start
+      Log.i("QuadernoWaveform", "Ora da PN, ms stima=$estimatedMs primaBarra=$measuredMs integrale=$full")
+      assertEquals(expected, final)
+      assertNotNull("La lettura integrale deve aggiornare il grafico", measuredMs)
+      assertEnvelope(requireNotNull(estimate) { "Sonde non disponibili su questo codec" })
+    } finally { directory.deleteRecursively() }
   }
 
   private fun checkTimeout() {

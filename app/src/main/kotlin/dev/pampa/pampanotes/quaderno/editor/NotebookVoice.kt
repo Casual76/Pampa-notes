@@ -31,7 +31,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -290,7 +294,7 @@ internal fun VoicePanel(
   moveCandidates: List<NoteInfo> = emptyList(),
   onShareAudio: ((recordingId: String, partId: String) -> Unit)? = null,
   onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
-  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
+  loadWaveform: WaveformLoader? = null,
   queueStatuses: Map<String, LocalQueueBadge> = emptyMap(),
 ) {
   val title = stringResource(R.string.qn_voice)
@@ -512,7 +516,7 @@ private fun VoiceDetails(
   moveCandidates: List<NoteInfo> = emptyList(),
   onShareAudio: ((partId: String) -> Unit)? = null,
   onShareTranscript: ((versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
-  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
+  loadWaveform: WaveformLoader? = null,
 ) {
   var name by remember(recording.id) { mutableStateOf(correction.nameDrafts[recording.id] ?: recording.title) }
   LaunchedEffect(recording.id, name) { correction.nameDrafts[recording.id] = name }
@@ -902,6 +906,8 @@ private fun VoiceDetails(
   }
 }
 
+internal typealias WaveformLoader = suspend (RecordingPart, (WaveformDraft) -> Unit) -> List<Float>
+
 @Composable
 private fun AudioPartTrimEditor(
   note: NotebookDocument,
@@ -910,21 +916,33 @@ private fun AudioPartTrimEditor(
   partLabel: String?,
   session: NotebookSession,
   player: NotebookPlayer,
-  loadWaveform: (suspend (RecordingPart) -> List<Float>)?,
+  loadWaveform: WaveformLoader?,
 ) {
   val durationF = part.durationMs.coerceAtLeast(1L).toFloat()
   val minWindowF = minOf(500L, part.durationMs).toFloat()
   var range by remember(part.id, part.durationMs, part.trimStartMs, part.trimEndMs) {
     mutableStateOf(part.effectiveStartMs.toFloat()..part.effectiveEndMs.toFloat())
   }
-  val waveform by produceState<List<Float>?>(null, part.id, part.asset.sha256, part.durationMs, note.info.locked) {
-    // Se lo sfondo invalida la lettura, il caricatore attende il rientro e riprova lasciando visibile il segnaposto.
-    value = null
-    value = loadWaveform?.invoke(part) ?: List(48) { idx ->
-      0.28f + 0.55f * kotlin.math.abs(kotlin.math.sin((idx + 1) * 0.65)).toFloat()
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val available = !part.needsReview && part.asset.sha256 !in note.missingMedia
+  // Ogni richiesta ha uno stato proprio. Un vecchio decoder può terminare dopo il suo successore.
+  val waveform by key(lifecycle, session, part.id, part.asset.sha256, part.durationMs, note.info.locked, available) {
+    produceState<WaveformDraft?>(null) {
+      if (!available || loadWaveform == null) return@produceState
+      lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        try {
+          val final = loadWaveform(part) { value = it }
+          value = WaveformDraft(final, decoded = final.size, sampled = false, complete = true)
+          kotlinx.coroutines.awaitCancellation()
+        } finally {
+          value = null
+        }
+      }
     }
   }
-  val peaks = waveform.orEmpty()
+  val peaks = waveform?.peaks.orEmpty()
+  val decoded = waveform?.decoded ?: 0
+  val partial = waveform?.complete == false
   val startMs = range.start.toLong().coerceIn(0L, part.durationMs)
   val endMs = range.endInclusive.toLong().coerceIn(startMs, part.durationMs)
   val activeColor = MaterialTheme.colorScheme.primary
@@ -948,7 +966,16 @@ private fun AudioPartTrimEditor(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      if (waveform == null) {
+      if (partial) {
+        Text(
+          stringResource(if (waveform?.sampled == true && decoded < peaks.size) R.string.qn_waveform_estimated else R.string.qn_waveform_partial),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (!available || loadWaveform == null || waveform != null && peaks.isEmpty()) {
+        Text(stringResource(R.string.qn_waveform_missing), style = MaterialTheme.typography.bodySmall)
+      } else if (waveform == null) {
         Box(Modifier.fillMaxWidth().heightIn(min = FluidMetrics.TouchTarget), contentAlignment = Alignment.Center) {
           Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -961,12 +988,17 @@ private fun AudioPartTrimEditor(
         val startFrac = (range.start / durationF).coerceIn(0f, 1f)
         val endFrac = (range.endInclusive / durationF).coerceIn(startFrac, 1f)
         for (i in 0 until count) {
+          if (peaks[i] <= 0f) continue
           val frac = (i + 0.5f) / count
           val h = (peaks[i] * size.height).coerceAtLeast(4f)
           val x = i * step + (step - barWidth) / 2f
           val y = (size.height - h) / 2f
           drawRoundRect(
-            color = if (frac in startFrac..endFrac) activeColor else dimmedColor,
+            color = when {
+              frac !in startFrac..endFrac -> dimmedColor
+              i >= decoded -> activeColor.copy(alpha = 0.5f)
+              else -> activeColor
+            },
             topLeft = Offset(x, y),
             size = Size(barWidth, h),
             cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),

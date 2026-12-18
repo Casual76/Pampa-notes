@@ -1,0 +1,5 @@
+<resources>
+  <string name="qn_waveform_estimated">Estimated preview. Brief sounds may be missing.</string>
+  <string name="qn_waveform_partial">Partial waveform. Reading audio…</string>
+  <string name="qn_waveform_missing">Waveform unavailable.</string>
+</resources>

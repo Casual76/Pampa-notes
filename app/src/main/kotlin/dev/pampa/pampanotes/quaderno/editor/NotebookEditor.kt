@@ -179,7 +179,7 @@ internal fun NotebookEditor(
   /** Lotto F (Q7) · Condivisione audio pulito / trascrizione (.txt/.md), forma d'onda e badge coda locale. */
   onShareAudio: ((recordingId: String, partId: String) -> Unit)? = null,
   onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
-  loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
+  loadWaveform: WaveformLoader? = null,
   loadQueueStatuses: (suspend (NotebookDocument) -> Map<String, LocalQueueBadge>)? = null,
   queueVersion: Long = 0L,
 ) {

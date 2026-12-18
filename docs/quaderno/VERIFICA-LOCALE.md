@@ -107,6 +107,14 @@ Nella configurazione di prova autorizzata, **Trascrivi tutto** è nel pannello d
 
 Quando una replica dichiara che una foto o uno sfondo PDF è ancora in attesa, il foglio e la miniatura possono comunque mostrare il testo e l'inchiostro. La voce in attesa non interrompe la riproduzione di una parte valida. Le prove tra emulatori sono descritte nel [registro dello scambio](SYNC.md#10-ricezione-dopo-una-scrittura-interrotta).
 
+### Controllare il grafico durante il ritaglio
+
+Apri una registrazione M4A di almeno dieci minuti e scegli il ritaglio. Puoi regolare gli estremi anche mentre Quaderno legge l’audio.
+
+- **Anteprima stimata** indica che le barre più chiare derivano da brevi campioni presi in diversi punti. Un suono breve può cadere fra due campioni. Ascolta il punto prima di decidere il taglio.
+- **Forma d’onda parziale** indica che la lettura sta proseguendo. Il grafico può cambiare fino a quando scompare l’avviso. Se un tratto è ancora vuoto, non è ancora stato misurato.
+- Ripeti la prova chiudendo il ritaglio prima della fine e riaprendolo. Il grafico della registrazione precedente non deve ricomparire e gli estremi già salvati devono restare gli stessi.
+
 ### Riascoltare una parola della trascrizione
 
 Tocca il microfono, poi **Trascrizione**. Se la versione corrente contiene tempi utilizzabili, le parole sottolineate portano al passaggio corrispondente. Vale lo stesso anticipo dei tocchi sul foglio, due secondi di serie. Puoi regolarlo da zero a dieci secondi nel pannello delle registrazioni. Se ci sono più punti possibili, scegli quello da ascoltare. Le parti in attesa o da verificare non avviano il lettore.

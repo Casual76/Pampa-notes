@@ -1,0 +1,5 @@
+<resources>
+  <string name="qn_waveform_estimated">Anteprima stimata. I suoni brevi possono mancare.</string>
+  <string name="qn_waveform_partial">Forma d’onda parziale. Lettura in corso…</string>
+  <string name="qn_waveform_missing">Forma d’onda non disponibile.</string>
+</resources>
