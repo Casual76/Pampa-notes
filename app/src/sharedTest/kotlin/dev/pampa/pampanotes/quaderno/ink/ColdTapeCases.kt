@@ -276,21 +276,7 @@ internal object ColdTapeCases {
       val before = render(legacy)
       val after = render(current)
       val hit = render(sweep)
-      val limit = band.toInt()
-      fun border(i: Int, alpha: Int): Boolean {
-        if (alpha in 1..254) return true
-        // Sui tratti lunghi quasi sempre basta il diametro orizzontale o verticale.
-        if (before[i - limit] ushr 24 != alpha || before[i + limit] ushr 24 != alpha ||
-          before[i - limit * stride] ushr 24 != alpha || before[i + limit * stride] ushr 24 != alpha) return true
-        for (dy in 0..limit) {
-          for (dx in -limit..limit) {
-            if (dx * dx + dy * dy > band * band) continue
-            if (before[i + dy * stride + dx] ushr 24 != alpha ||
-              before[i - dy * stride + dx] ushr 24 != alpha) return true
-          }
-        }
-        return false
-      }
+      val border = Border(before, stride, band)
       for (y in 0 until height) for (x in 0 until width) {
         val i = (y + pad) * stride + x + pad
         val old = before[i] ushr 24
@@ -305,9 +291,52 @@ internal object ColdTapeCases {
           legacyShortfall = maxOf(legacyShortfall, swept - old)
           shortfall = maxOf(shortfall, swept - new)
         }
-        if (old != new && !border(i, old)) far++
+        if (old != new && !border.near(i, old)) far++
       }
     }
     return Coverage(oldArea, newArea, far, sweepPixels, missedLegacy, missedSweep, legacyShortfall, shortfall)
+  }
+
+  /** Same lattice disk as the exhaustive reference. Cache one run of identical alpha per row.
+   * For large uncovered regions, adjacent pixels otherwise re-read the same neighbourhood. */
+  internal class Border(private val pixels: IntArray, private val stride: Int, band: Float) {
+    private val limit = band.toInt()
+    private val start = IntArray(pixels.size / stride)
+    private val end = IntArray(start.size)
+    private val radius = IntArray(limit + 1).apply {
+      var dx = limit
+      for (dy in indices) {
+        while (dx > 0 && dx * dx + dy * dy > band * band) dx--
+        this[dy] = dx
+      }
+    }
+
+    private fun differs(row: Int, center: Int, radius: Int, alpha: Int): Boolean {
+      val first = center - radius
+      if (pixels[first] ushr 24 != alpha) return true
+      if (first < start[row] || first >= end[row]) {
+        val base = row * stride
+        var left = first
+        var right = first + 1
+        while (left > base && pixels[left - 1] ushr 24 == alpha) left--
+        while (right < base + stride && pixels[right] ushr 24 == alpha) right++
+        start[row] = left
+        end[row] = right
+      }
+      return center + radius >= end[row]
+    }
+
+    fun near(i: Int, alpha: Int): Boolean {
+      if (alpha in 1..254) return true
+      if (pixels[i - limit] ushr 24 != alpha || pixels[i + limit] ushr 24 != alpha ||
+        pixels[i - limit * stride] ushr 24 != alpha || pixels[i + limit * stride] ushr 24 != alpha) return true
+      val row = i / stride
+      for (dy in radius.indices) {
+        val dx = radius[dy]
+        if (differs(row + dy, i + dy * stride, dx, alpha) ||
+          dy != 0 && differs(row - dy, i - dy * stride, dx, alpha)) return true
+      }
+      return false
+    }
   }
 }

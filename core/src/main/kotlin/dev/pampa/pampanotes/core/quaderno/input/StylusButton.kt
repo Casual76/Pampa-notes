@@ -21,7 +21,7 @@ class StylusButton {
   enum class Effect { NONE, TEMPORARY_ERASER, SHOW_OR_MOVE_WHEEL }
 
   // Solo ARMED può aprire la ruota. HELD include il rientro con tasto già abbassato.
-  private enum class Button { UNKNOWN, UP, ARMED, HELD }
+  private enum class Button { UNKNOWN, UP, ARMED, HELD, RELEASED_HIGH }
   private enum class Tip { HOVER, TOOL, ERASER }
 
   private var pointerId: Int? = null
@@ -51,11 +51,12 @@ class StylusButton {
       // Lo strumento scelto al primo punto resta lo stesso fino all'ultimo.
       if (action == Action.DOWN || tip == Tip.HOVER) {
         // Un MOVE o UP tardivo dopo cancel, da solo, non può iniziare una cancellazione.
-        val erase = button == Button.ARMED || (action == Action.DOWN && buttonDown)
+        val erase = button == Button.ARMED || (action == Action.DOWN && buttonDown && button != Button.RELEASED_HIGH)
         tip = if (erase) Tip.ERASER else Tip.TOOL
       }
       // Tra UP e il primo hover il bit può mancare. Non sintetizzare un nuovo fronte.
       button = when {
+        buttonDown && button == Button.RELEASED_HIGH -> Button.RELEASED_HIGH
         buttonDown -> Button.HELD
         action == Action.UP -> Button.UNKNOWN
         else -> Button.UP
@@ -70,11 +71,14 @@ class StylusButton {
     val pressed = action == Action.BUTTON_PRESS || (action == Action.HOVER && buttonDown)
     if (!pressed) {
       val show = button == Button.ARMED
-      button = Button.UP
+      // A dedicated release can precede the low bit. A further high hover sample
+      // does not establish a new press, but an explicit BUTTON_PRESS still can.
+      button = if (action == Action.BUTTON_RELEASE && (buttonDown || tip != Tip.HOVER)) Button.RELEASED_HIGH else Button.UP
       return if (show) Effect.SHOW_OR_MOVE_WHEEL else Effect.NONE
     }
 
     button = when {
+      button == Button.RELEASED_HIGH && action == Action.HOVER -> Button.RELEASED_HIGH
       tip != Tip.HOVER || button == Button.HELD -> Button.HELD
       button == Button.UNKNOWN && action == Action.HOVER -> Button.HELD
       else -> Button.ARMED
