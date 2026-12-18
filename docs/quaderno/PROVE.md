@@ -128,6 +128,22 @@ Eseguire [M01](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/Lo
 
 M01 misura la lettura e il primo comando nell'editor. Per il tempo fino alla prima zona utilizzabile resta valida H03, che comprende anche la sessione, l'indicizzazione, il disegno e le immagini. Vedi le [misure JVM e i limiti](PROVA-PN.md#lettura-e-primo-salvataggio-di-s07).
 
+## Guida sotto la grafia del Lotto N
+
+[WritingGuide](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/input/WritingGuide.kt) segue una sola riga in coordinate del foglio. Si orienta con la discesa della penna, le curve e il ritorno dopo una parola. Una coda o un accento aggiunto in seguito devono lasciare ferma la linea. Un'iniziale alta dopo una riga corta può richiedere la curva successiva per distinguere una nuova riga da una discendente. La guida è visiva. I campioni originali, la cronologia e le ancore vocali rimangono invariati.
+
+[WritingLine](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/WritingLine.kt) apre la riga dalla posizione della penna quando c'è una base. Dopo 3,2 secondi di pausa ne avvia la dissolvenza, salvo che sia stata scelta la permanenza. Con movimento ridotto mostra subito la posizione finale.
+
+Con [NotebookWritingDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/NotebookWritingDeviceTest.kt) verificare tre sequenze su un foglio di prova.
+
+| Prova | Metodo | Controllo |
+|---|---|---|
+| N01 | `oneWritingLineBelowCursiveStaysStillUntilTheNextRowAtBothZoomLevels` | Un'unica fascia sotto il corsivo a 1× e 3×. La coda resta intatta. |
+| N02 | `aShortLineAndALateAccentStillPermitAConnectedReturn` | Iniziale dal basso, coda e accento a ritroso. La riga cambia già a penna appoggiata. |
+| N03 | `repeatedShortRowsFollowTheSameHandwritingHeightAcrossZoom` | Quattro righe corte con iniziale dall'alto a distanza regolare e ritorno alla precedente con lettere più piccole. |
+
+N02 e N03 leggono la posizione finale senza attendere l'animazione. Le [prove della vista](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/editor/WritingLineTest.kt) osservano anche ingresso, pausa fuori schermo, riduzione del movimento e zoom dopo un punto isolato. Con lo strato a bassa latenza simulato, la guida deve aggiornarsi anche se la prima curva si completa al distacco. I [tracciati sintetici](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/input/GuidePenTest.kt) includono direzioni speculari e frequenze di campionamento diverse. Su tablet restano da confrontare scorrevolezza e leggibilità con scrittura spontanea.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

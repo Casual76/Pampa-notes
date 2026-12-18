@@ -101,6 +101,91 @@ class NotebookWritingDeviceTest {
     }
   }
 
+  @Test fun aShortLineAndALateAccentStillPermitAConnectedReturn() {
+    onSheet(NotebookTools(keepGuide = true, shapes = false)) { pixels ->
+      val canvas = Canvas(pixels)
+      fun reference(): Int {
+        writing.snapAnimations()
+        draw(canvas)
+        val rows = (0 until pixels.height).filter { row -> pixels.getPixel(844, row) != Color.WHITE }
+        assertTrue(rows.isNotEmpty())
+        assertTrue(rows.last() - rows.first() < 5)
+        return rows.first()
+      }
+      fun initial(x: Int, y: Int) {
+        send(MotionEvent.ACTION_DOWN, x, y)
+        send(MotionEvent.ACTION_MOVE, x + 12, y - 33)
+        send(MotionEvent.ACTION_MOVE, x + 9, y)
+        send(MotionEvent.ACTION_MOVE, x + 21, y - 15)
+      }
+      send(MotionEvent.ACTION_DOWN, 120, 180)
+      send(MotionEvent.ACTION_MOVE, 121, 200)
+      send(MotionEvent.ACTION_UP, 143, 186)
+      val first = reference()
+      assertTrue(first in 200..205)
+      initial(120, 231)
+      val second = reference()
+      assertTrue(second in 232..236)
+      send(MotionEvent.ACTION_MOVE, 147, 247)
+      send(MotionEvent.ACTION_UP, 160, 226)
+      assertEquals(second, reference())
+
+      send(MotionEvent.ACTION_DOWN, 520, 211)
+      send(MotionEvent.ACTION_MOVE, 521, 231)
+      send(MotionEvent.ACTION_UP, 543, 216)
+      send(MotionEvent.ACTION_DOWN, 128, 203)
+      send(MotionEvent.ACTION_UP, 123, 207)
+      assertEquals(second, reference())
+      restore(SheetPoint(265.0, 231.0), 3.0)
+      val zoomed = reference()
+      send(MotionEvent.ACTION_DOWN, 135, 229)
+      send(MotionEvent.ACTION_MOVE, 147, 267)
+      send(MotionEvent.ACTION_MOVE, 156, 252)
+      val third = reference()
+      assertTrue("zoomed $zoomed, next $third", third - zoomed in 106..111)
+      send(MotionEvent.ACTION_UP, 166, 278)
+      assertEquals(third, reference())
+      assertEquals(5, page.strokes.size)
+      assertEquals(247f, page.strokes[1].points.y(4), .01f)
+    }
+  }
+
+  @Test fun repeatedShortRowsFollowTheSameHandwritingHeightAcrossZoom() {
+    onSheet(NotebookTools(keepGuide = true, shapes = false)) { pixels ->
+      val canvas = Canvas(pixels)
+      fun reference(base: Int) {
+        writing.snapAnimations()
+        draw(canvas)
+        val rows = (0 until pixels.height).filter { row -> pixels.getPixel(844, row) != Color.WHITE }
+        assertTrue("No guide for $base", rows.isNotEmpty())
+        assertTrue(rows.last() - rows.first() < 5)
+        val y = transform!!.toScreen(SheetPoint(120.0, base + 3.0)).y
+        assertTrue("base=$base expected=$y actual=$rows", kotlin.math.abs(rows.first() - y) < 4)
+      }
+      send(MotionEvent.ACTION_DOWN, 120, 180)
+      send(MotionEvent.ACTION_MOVE, 121, 200)
+      send(MotionEvent.ACTION_UP, 143, 186)
+      reference(200)
+      for (y in listOf(231, 262, 293, 324)) {
+        if (y == 293) restore(SheetPoint(200.0, 293.0), 3.0)
+        send(MotionEvent.ACTION_DOWN, 120, y - 33)
+        send(MotionEvent.ACTION_MOVE, 121, y)
+        send(MotionEvent.ACTION_MOVE, 134, y - 15)
+        send(MotionEvent.ACTION_MOVE, 143, y + 3)
+        send(MotionEvent.ACTION_MOVE, 149, y - 10)
+        reference(y)
+        send(MotionEvent.ACTION_UP, 154, y + 14)
+        reference(y)
+      }
+      send(MotionEvent.ACTION_DOWN, 158, 283)
+      send(MotionEvent.ACTION_MOVE, 159, 293)
+      send(MotionEvent.ACTION_MOVE, 181, 283)
+      send(MotionEvent.ACTION_UP, 197, 293)
+      reference(293)
+      assertEquals(6, page.strokes.size)
+    }
+  }
+
   @Test fun readingTurnsPenAndFingerIntoNavigationAndRejectsLateKeyboardCommands() {
     onSheet(NotebookTools(selected = EditorTool.TEXT, drawWithFinger = true)) {
       val input = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
