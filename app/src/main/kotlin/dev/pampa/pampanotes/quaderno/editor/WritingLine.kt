@@ -43,20 +43,28 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   fun begin(at: SheetPoint, width: Float): Boolean {
     if (!sheet.tools.writingGuide) return false
     sheet.removeCallbacks(expire)
-    previouslyVisible = visible
+    // An off-screen rule may have had no frames during the entire pause.
+    val elapsed = SystemClock.uptimeMillis() - liftedAt - PAUSE_MS
+    if (!drawing && visible && !sheet.tools.keepGuide && elapsed >= 0 &&
+      leave.at(elapsed, sheet.reducedMotion) >= 1f
+    ) hide()
+    previouslyVisible = active
     val wasFaded = faded
     faded = false
     drawing = true
-    if (!visible) appear(at.x)
+    if (!visible || !toY.isFinite()) appear(at.x)
     visible = true
     guide.begin(at.x, at.y, sheet.page.width.toDouble(), width.toDouble())
+    if (toY.isNaN() && guide.line.isFinite()) {
+      track(SystemClock.uptimeMillis())
+      return true
+    }
     return wasFaded && toY.isFinite()
   }
 
-  // The entrance starts with the pen, so a line found a few samples later is already on its way.
+  // Remember the tip's origin. A slow first stroke must not consume the entrance before a base exists.
   private fun appear(x: Double) {
     entering = !sheet.reducedMotion
-    enterStart = SystemClock.uptimeMillis()
     enterX = x
     toY = Double.NaN
   }
@@ -67,7 +75,11 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   private fun track(now: Long): Double {
     val target = guide.line
     if (!target.isFinite()) return target
-    if (toY.isNaN()) {
+    if (sheet.reducedMotion) {
+      toY = target
+      snapAnimations()
+    } else if (toY.isNaN()) {
+      enterStart = now
       fromY = target
       toY = target
       moveStart = 0L
@@ -120,7 +132,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
 
   fun schedule() {
     sheet.removeCallbacks(expire)
-    if (!drawing && visible && guide.line.isFinite() && !sheet.tools.keepGuide && sheet.isAttachedToWindow) {
+    if (!drawing && visible && toY.isFinite() && !sheet.tools.keepGuide && sheet.isAttachedToWindow) {
       val remaining = PAUSE_MS - (SystemClock.uptimeMillis() - liftedAt)
       sheet.postDelayed(expire, remaining.coerceAtLeast(0L))
     }
@@ -139,13 +151,17 @@ internal class WritingLine(private val sheet: NotebookSheet) {
   fun cancel(): Boolean {
     val hadVisible = visible && toY.isFinite()
     drawing = false
+    hide()
+    guide.cancel()
+    sheet.removeCallbacks(expire)
+    return hadVisible
+  }
+
+  private fun hide() {
     visible = false
     faded = false
     toY = Double.NaN
     entering = false
-    guide.cancel()
-    sheet.removeCallbacks(expire)
-    return hadVisible
   }
 
   fun reset() {
@@ -171,9 +187,7 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       if (elapsed >= 0) {
         val gone = leave.at(elapsed, reduced)
         if (gone >= 1f) {
-          visible = false
-          faded = false
-          toY = Double.NaN
+          hide()
           return
         }
         faded = true
@@ -186,11 +200,17 @@ internal class WritingLine(private val sheet: NotebookSheet) {
       grown = enter.at(now - enterStart, reduced).coerceIn(0f, 1f)
       if (enter.running(now - enterStart, reduced)) animating = true else entering = false
     }
-    if (animating) sheet.postInvalidateOnAnimation()
     val origin = sheet.pageOrigin()
     val scale = sheet.pageScale()
     val y = (origin.y + line * scale).toFloat()
-    if (y < 0 || y > sheet.height || sheet.width <= 0 || grown <= 0f) return
+    val target = (origin.y + toY * scale).toFloat()
+    // A slide can start outside the viewport. Keep it running if it will enter the visible page.
+    if (sheet.width <= 0 || y < 0 && target < 0 || y > sheet.height && target > sheet.height) {
+      if (faded) hide()
+      return
+    }
+    if (animating) sheet.postInvalidateOnAnimation()
+    if (y < 0 || y > sheet.height || grown <= 0f) return
     val density = sheet.resources.displayMetrics.density
     val color = if (sheet.dark && sheet.page.paperFollowsTheme) DARK_PAPER else LIGHT_PAPER
     if (lastWidth != sheet.width || lastColor != color) {

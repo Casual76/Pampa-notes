@@ -1135,7 +1135,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           if (ids.isNotEmpty()) sheet.selection.select(ids)
         }
         else -> {
-          sample(event, index)
+          // The up event may carry the first turn that gives the writing guide its baseline.
+          val guideOnUp = sample(event, index)
           // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
           if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
           val rawOriginal = if (shape != null) rawBeforeShape else null
@@ -1157,7 +1158,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
                 sheet.wet.drop()
                 false
               }
-              skipSheetInvalidate = heldOnWet && !writingChanged && next.height == previous.height
+              skipSheetInvalidate = heldOnWet && !guideOnUp && !writingChanged && next.height == previous.height
             }
             wet = false
             if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {

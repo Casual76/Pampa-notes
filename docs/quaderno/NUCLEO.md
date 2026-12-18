@@ -65,7 +65,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Anteprima al passaggio | Samsung mostra la punta o la gomma sotto la penna sospesa | Cursore live hover S Pen differenziato per ogni punta, evidenziatore, nastro, lazo, laser e gomma (`SheetTouch.kt`, Lotto 2 N6b + Lotto 3 D46) | **Chiuso in Lotto 2 + Lotto 3** | — | — |
 | Righello e linee dritte | OneNote ha il righello su Windows e iPad (da ricontrollare su Android). Samsung raddrizza tenendo ferma la punta | Raddrizzamento per pausa + **righello virtuale interattivo Liquid Glass** (`C/input/SheetRuler.kt`, `A/editor/SheetRulerOverlay.kt`, `SheetTouch.kt`, Lotto 4): 1 dito sposta, 2 dita/maniglie ruotano con aggancio magnetico, S Pen aggancia il bordo per linee rette pulite, reiezione palmo/3° dito | **Chiuso in Lotto 4 (U05).** Da sentire sul Tab S9 a 120 Hz | — | — |
 | Laser | Sì | Punto o scia, svanisce al sollevamento | **In corso (D42)**, resta 5 s | — | — |
-| Guida sotto la grafia | Non esiste come tale | Implementata (D36). Alessio: corretta | Animazione di entrata **in corso (D44)** | — | — |
+| Guida sotto la grafia | — | Una linea appare dalla punta, rimane ferma sotto la scrittura e scende alla riga successiva. Sono regolabili intensità e permanenza. | [Prove del Lotto N](PROVE.md#guida-sotto-la-grafia-del-lotto-n) per D36 e D44 | Confronto sulla grafia quotidiana con S Pen | — |
 | Nastro di ripasso | Samsung | **Chiuso (D45 + D59 + D61, Lotto 3):** 3 spessori, adattamento al testo, 8 motivi geometrici classici + **11 motivi vettoriali originali** in 4 famiglie (`TapeLook.kt`, `TapeOptions.kt`) | **Chiuso (D45/D59/D61)** | — | — |
 
 ### 1.2 Testo digitato

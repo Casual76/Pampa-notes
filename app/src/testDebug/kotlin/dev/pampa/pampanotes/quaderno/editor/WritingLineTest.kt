@@ -208,22 +208,23 @@ class WritingLineTest {
     assertEquals(y + 10, requireNotNull(line()).first)
   }
 
+  private fun fingers(action: Int, right: Float, count: Int, y0: Float = 220f) {
+    val e = MotionEvent.obtain(200L, 220L, action, count,
+      Array(count) { i -> MotionEvent.PointerProperties().apply {
+        id = 4 + i
+        toolType = MotionEvent.TOOL_TYPE_FINGER
+      } }, Array(count) { i -> MotionEvent.PointerCoords().apply {
+        x = if (i == 0) 300f else right
+        this.y = y0
+      } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+    try { sheet.dispatchTouchEvent(e) } finally { e.recycle() }
+  }
+
   @Test fun pinchWithFingerDrawingEnabledRestoresTheCommittedLineAndOnlyZooms() {
     bind(settings = tools.copy(drawWithFinger = true, keepGuide = true))
     letter()
     val y = requireNotNull(line()).first
     val before = sheet.page
-    fun fingers(action: Int, right: Float, count: Int) {
-      val e = MotionEvent.obtain(200L, 220L, action, count,
-        Array(count) { i -> MotionEvent.PointerProperties().apply {
-          id = 4 + i
-          toolType = MotionEvent.TOOL_TYPE_FINGER
-        } }, Array(count) { i -> MotionEvent.PointerCoords().apply {
-          x = if (i == 0) 300f else right
-          this.y = 220f
-        } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-      try { sheet.dispatchTouchEvent(e) } finally { e.recycle() }
-    }
     fingers(MotionEvent.ACTION_DOWN, 600f, 1)
     val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
     fingers(MotionEvent.ACTION_POINTER_DOWN or second, 600f, 2)
@@ -317,5 +318,164 @@ class WritingLineTest {
     assertEquals(first, line(settle = false))
     assertEquals(first, line())
     assertEquals(2, changes.size)
+  }
+
+  @Test fun outOfBandTapStillSchedulesExpiryOfTheVisibleGuide() {
+    val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+    try {
+      activity.get().setContentView(sheet)
+      val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      looper.idle()
+      bind(settings = tools.copy(keepGuide = false))
+      letter()
+      val first = requireNotNull(line())
+      pen(MotionEvent.ACTION_DOWN, 300f, 300f)
+      pen(MotionEvent.ACTION_UP, 300f, 300f)
+      assertEquals(first, line(settle = false))
+      looper.idleFor(Duration.ofMillis(1200))
+      assertEquals(first, line(settle = false))
+      val shadow = org.robolectric.Shadows.shadowOf(sheet)
+      shadow.clearWasInvalidated()
+      // Evitare sheet.draw() prima dell'assert. Forzarlo nasconderebbe il problema.
+      looper.idleFor(Duration.ofMillis(2100))
+      assertTrue("The retained guide must request its own expiry frame", shadow.wasInvalidated())
+      looper.idleFor(Duration.ofMillis(1200))
+      assertNull(line(settle = false))
+      assertEquals(2, changes.size)
+    } finally { activity.pause().stop().destroy() }
+  }
+
+  @Test fun aSlowFirstLetterGetsTheSameEntranceAsAFastOne() {
+    pen(MotionEvent.ACTION_DOWN, 300f, 201f)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+    pen(MotionEvent.ACTION_MOVE, 303f, 223f)
+    pen(MotionEvent.ACTION_MOVE, 308f, 202f)
+    assertNull(line(settle = false, column = 844))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(120))
+    assertNotNull(line(settle = false, column = 330))
+    assertNull(line(settle = false, column = 844))
+    assertTrue(checkNotNull(line()).first in 223..228)
+    pen(MotionEvent.ACTION_UP, 325f, 221f)
+    assertEquals(1, changes.size)
+  }
+
+  @Test fun aConnectedLoopAfterAShortLineMovesOnceAndLeavesTheDescendingStrokeUntouched() {
+    bind(settings = tools.copy(keepGuide = true))
+    letter(120f, 220f)
+    val first = requireNotNull(line())
+    pen(MotionEvent.ACTION_DOWN, 120f, 251f)
+    pen(MotionEvent.ACTION_MOVE, 132f, 218f)
+    assertEquals(first, line(settle = false))
+    pen(MotionEvent.ACTION_MOVE, 129f, 251f)
+    pen(MotionEvent.ACTION_MOVE, 141f, 236f)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(90))
+    assertTrue(requireNotNull(line(settle = false)).first in first.first + 1 until first.first + 31)
+    val next = requireNotNull(line())
+    assertTrue(next.first in 252..256)
+    pen(MotionEvent.ACTION_MOVE, 153f, 268f)
+    pen(MotionEvent.ACTION_UP, 163f, 245f)
+    assertEquals(next, line())
+    assertEquals(2, changes.size)
+    val ink = sheet.page.strokes.last().points
+    assertEquals(6, ink.size)
+    assertEquals(268f, ink.y(4), .01f)
+  }
+
+  @Test fun anInteriorTurnNeverFlashesASecondHigherGuide() {
+    pen(MotionEvent.ACTION_DOWN, 120f, 188f)
+    pen(MotionEvent.ACTION_MOVE, 129f, 193f)
+    pen(MotionEvent.ACTION_MOVE, 132f, 187f)
+    assertNull(line())
+    pen(MotionEvent.ACTION_MOVE, 130f, 180f)
+    pen(MotionEvent.ACTION_MOVE, 130f, 200f)
+    pen(MotionEvent.ACTION_MOVE, 141f, 189f)
+    val baseline = requireNotNull(line())
+    assertTrue(baseline.first in 201..205)
+    pen(MotionEvent.ACTION_UP, 152f, 213f)
+    assertEquals(baseline, line())
+  }
+
+  @Test fun aDotBeforeAnyWritingCannotSetTheOriginOfTheEntrance() {
+    pen(MotionEvent.ACTION_DOWN, 930f, 350f)
+    pen(MotionEvent.ACTION_UP, 930f, 350f)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(15))
+    letter(120f, 220f)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(70))
+    assertNotNull(line(settle = false, column = 160))
+    assertNull(line(settle = false, column = 910))
+    assertNotNull(line())
+  }
+
+  @Test fun anOffscreenFadeCannotResumeAsASlideFromTheOldWritingPosition() {
+    letter()
+    assertNotNull(line())
+    sheet.restore(SheetPoint(420.0, 600.0), 3.0)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(2350))
+    assertNull(line(settle = false))
+    // No intervening frames while the old row is off screen.
+    ShadowSystemClock.advanceBy(Duration.ofMillis(1200))
+    letter(420f, 620f)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(90))
+    val shown = requireNotNull(line(settle = false, column = 500))
+    assertTrue("Unexpected entrance from above $shown", shown.first in 455..461)
+    assertEquals(shown, line())
+  }
+
+  @Test fun switchingMotionBackOnDoesNotReplayTheLastLineBreak() {
+    letter()
+    assertNotNull(line())
+    sheet.reducedMotion = true
+    letter(120f, 250f)
+    val next = requireNotNull(line(settle = false))
+    assertTrue(next.first in 250..255)
+    sheet.reducedMotion = false
+    assertEquals(next, line(settle = false))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(80))
+    assertEquals(next, line(settle = false))
+  }
+
+  @Test fun aDotBeforeAPinchCannotTurnThePinchIntoAPermanentLine() {
+    bind(settings = tools.copy(drawWithFinger = true, keepGuide = true))
+    pen(MotionEvent.ACTION_DOWN, 930f, 350f)
+    pen(MotionEvent.ACTION_UP, 930f, 350f)
+    val before = sheet.page
+    assertFalse(sheet.writing.active)
+    fingers(MotionEvent.ACTION_DOWN, 600f, 1, 200f)
+    fingers(MotionEvent.ACTION_MOVE, 600f, 1, 240f)
+    fingers(MotionEvent.ACTION_MOVE, 600f, 1, 220f)
+    assertTrue(sheet.writing.active)
+    val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    fingers(MotionEvent.ACTION_POINTER_DOWN or second, 600f, 2)
+    fingers(MotionEvent.ACTION_MOVE, 900f, 2)
+    fingers(MotionEvent.ACTION_POINTER_UP or second, 900f, 2)
+    fingers(MotionEvent.ACTION_UP, 0f, 1)
+    assertEquals(2.0, sheet.transform!!.zoom, .001)
+    assertSame(before, sheet.page)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+    assertFalse(sheet.writing.active)
+    assertNull(line())
+  }
+
+  @Test fun theLastPenSampleCanStartTheGuideEvenWhenInkIsOnTheFrontBuffer() {
+    val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+    try {
+      sheet.wet.surfaceFactory = { _, scene -> FakeWetSurface(activity.get(), scene) }
+      activity.get().setContentView(sheet)
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      bind(settings = tools.copy(keepGuide = true))
+      sheet.wet.attach()
+      pen(MotionEvent.ACTION_DOWN, 175f, 200f)
+      pen(MotionEvent.ACTION_MOVE, 177f, 220f)
+      assertTrue(sheet.wet.drawing)
+      assertFalse(sheet.writing.active)
+      val shadow = org.robolectric.Shadows.shadowOf(sheet)
+      shadow.clearWasInvalidated()
+      pen(MotionEvent.ACTION_UP, 187f, 202f)
+      assertTrue(sheet.wet.pending.isNotEmpty())
+      assertTrue(sheet.writing.active)
+      assertTrue(shadow.wasInvalidated())
+      assertTrue(requireNotNull(line()).first in 220..225)
+      assertEquals(3, sheet.page.strokes.single().points.size)
+    } finally { activity.pause().stop().destroy() }
   }
 }
