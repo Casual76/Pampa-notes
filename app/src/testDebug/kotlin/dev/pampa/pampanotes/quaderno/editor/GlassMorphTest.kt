@@ -301,6 +301,12 @@ class GlassMorphTest {
     tapWhereUndoWas()
     advance(16)
     assertEquals("strumenti $toolCalls, formato $formatCalls, foglio $sheetCalls", listOf(0, 0, 0), listOf(toolCalls, formatCalls, sheetCalls))
+    // Verso la fine del viaggio gli strumenti non sono ancora arrivati: il fermo dura quanto il viaggio, non un istante.
+    advance(336)
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals("a 400 ms: strumenti $toolCalls, formato $formatCalls, foglio $sheetCalls", listOf(0, 0, 0),
+      listOf(toolCalls, formatCalls, sheetCalls))
     settle()
     tapWhereUndoWas()
     advance(16)
@@ -310,6 +316,10 @@ class GlassMorphTest {
     tapWhereUndoWas()
     advance(16)
     assertEquals(listOf(0, 1), listOf(toolCalls, formatCalls))
+    advance(336)
+    tapWhereUndoWas()
+    advance(16)
+    assertEquals("a 400 ms", listOf(0, 1), listOf(toolCalls, formatCalls))
     settle()
     tapWhereUndoWas()
     advance(16)

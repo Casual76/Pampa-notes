@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,7 +103,9 @@ internal fun DockCapsule(
   var rested by remember { mutableIntStateOf(turn) }
   val travels = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !LocalFluidMotionPolicy.current.reducedMotion
   LaunchedEffect(turn) {
-    if (travels) delay(FluidMotion.PlaneReleaseMillis.toLong())
+    // L'orologio del piano: con le animazioni rallentate dalle opzioni sviluppatore anche il viaggio dura di più.
+    val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    if (travels) delay((FluidMotion.PlaneReleaseMillis * scale).toLong())
     rested = turn
   }
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {

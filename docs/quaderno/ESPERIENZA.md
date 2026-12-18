@@ -130,6 +130,7 @@ Come si scrive, con `FluidGlassContainer` dell'engine:
 - un vetro sopra il foglio sta fuori dalla sorgente che rifrange. La maniglia di un cursore resta fuori dal contenitore;
 - chi se ne va non risponde più al tocco né a TalkBack, anche se per un istante si vede ancora;
 - mentre un vetro nasce e sposta i vicini, il layout è già all'arrivo e il vetro no: per quel viaggio i comandi che si spostano non rispondono, o il tocco andrebbe a quello che sta lì nel layout;
+  il fermo segue la scala delle animazioni del sistema, e da Android 13 c'è anche col vetro spento, perché l'engine non dice se il piano sta disegnando un viaggio. Quando cambia solo la larghezza della capsula (contagocce → strumenti) il fermo non c'è: i comandi nuovi scivolano col vetro per circa 300 ms e un tocco va dove arrivano, cioè dove punta chi tocca a memoria;
 - con Riduci movimento o senza vetro ci pensa l'engine: nessuna animazione scritta da noi.
 
 `GlassMorphTest` controlla da quale vetro nasce ogni tasto e in quale rientra. Una barra nuova aggiunge lì il suo caso.
