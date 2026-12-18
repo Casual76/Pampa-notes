@@ -105,11 +105,12 @@ class Lotto6DiagnosticsAndSplitAppTest {
     rule.waitForIdle()
 
     rule.onNodeWithTag("qdiag:open").assertIsDisplayed()
+    rule.onNodeWithTag("qdiag:inkJournal").assertIsDisplayed()
     rule.onNodeWithTag("qdiag:save").assertIsDisplayed()
     rule.onNodeWithTag("qdiag:wet").assertIsDisplayed()
     rule.onNodeWithTag("qdiag:frames").assertIsDisplayed()
     rule.onNodeWithTag("qdiag:memory").assertIsDisplayed()
-    rule.onNodeWithTag("qdiag:storage").assertIsDisplayed()
+    rule.onNodeWithTag("qdiag:storage").performScrollTo().assertIsDisplayed()
 
     // Copia riepilogo anonimo negli appunti: zero titoli, zero ID nota.
     rule.onNodeWithTag("qdiag:copy").performClick()
@@ -117,6 +118,7 @@ class Lotto6DiagnosticsAndSplitAppTest {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     val copied = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
     assertTrue("Il riepilogo deve iniziare con l'intestazione N7: $copied", copied.startsWith("Quaderno N7 ·"))
+    assertTrue(copied.contains("Tratto → registro"))
     assertTrue("Il riepilogo deve includere le misure fotogrammi: $copied", copied.contains("100.0%"))
     assertFalse("Il riepilogo non deve mai contenere il titolo della nota", copied.contains(secretTitle))
     assertFalse("Il riepilogo non deve mai contenere l'ID della nota", copied.contains(note.info.id))

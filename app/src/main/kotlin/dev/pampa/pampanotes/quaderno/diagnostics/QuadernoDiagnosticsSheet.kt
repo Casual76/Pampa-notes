@@ -174,6 +174,13 @@ internal fun QuadernoDiagnosticsSheet(
         )
         FluidListDivider()
         MetricRow(
+          title = stringResource(R.string.qn_ink_journal_time),
+          subtitle = formatSeriesOrEmpty(snapshot.inkJournal, noData),
+          status = snapshot.inkJournalStatus,
+          tag = "qdiag:inkJournal",
+        )
+        FluidListDivider()
+        MetricRow(
           title = saveTitle,
           subtitle = saveDetail,
           status = snapshot.preparedStatus,

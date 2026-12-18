@@ -8,6 +8,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LongNoteMetricsTest {
+  @Test fun journalAndPreparedLatencyAreIndependentAndHaveASharedReset() {
+    QuadernoMetrics.reset()
+    try {
+      QuadernoMetrics.inkJournal.record(140_000_000L)
+      val snapshot = QuadernoMetrics.snapshot()
+      assertEquals(1L, snapshot.inkJournal.count)
+      assertEquals(0L, snapshot.commandPrepared.count)
+      assertEquals(N7Status.PASS, snapshot.inkJournalStatus)
+      val line = snapshot.formatAnonymousReport("test", "ACTIVE").lineSequence().single { it.startsWith("Tratto →") }
+      assertTrue(line.contains("p95=140.0 ms"))
+    } finally { QuadernoMetrics.reset() }
+    assertEquals(0L, QuadernoMetrics.snapshot().inkJournal.count)
+  }
+
   @Test fun diagnosticSeparatesQueuePreparationAndReturnInBoundedSeries() {
     QuadernoMetrics.reset()
     try {
@@ -23,8 +37,8 @@ class LongNoteMetricsTest {
       assertEquals(610.0, snapshot.commandSaved.p50Ms, 0.0)
       assertEquals(N7Status.WARN, snapshot.preparedStatus)
       val report = snapshot.formatAnonymousReport("test", "ACTIVE")
-      val threshold = report.lineSequence().single { it.contains("500 ms p95") }
-      assertTrue(threshold.startsWith("Comando → recuperabile (<= 500 ms p95) [SOPRA SOGLIA]"))
+      val threshold = report.lineSequence().single { it.startsWith("Comando → PN preparato") }
+      assertTrue(threshold.startsWith("Comando → PN preparato (<= 500 ms p95) [SOPRA SOGLIA]"))
       assertTrue(threshold.contains("p95=540.0 ms"))
       assertTrue(report.lineSequence().single { it.startsWith("Comando → salvato") }.contains("p95=610.0 ms"))
       assertTrue(report.lineSequence().single { it.startsWith("Durata dello store") }.contains("p95=300.0 ms"))

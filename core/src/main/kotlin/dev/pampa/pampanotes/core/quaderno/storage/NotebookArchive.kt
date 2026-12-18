@@ -17,20 +17,23 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import java.io.File
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlinx.serialization.Contextual
+import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.encodeToStream
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -43,6 +46,7 @@ object NotebookArchive {
   internal const val MAX_METADATA = 16 * 1024 * 1024
   private const val WRITTEN_PROBE_BYTES = 64L * 1024
   private val json = Json { encodeDefaults = true }
+  private val voiceSerializer = ListSerializer(Recording.serializer())
   private val textReader = Json { ignoreUnknownKeys = true }
   private val headerName = PampaNoteContainer.HEADER
 
@@ -111,15 +115,8 @@ object NotebookArchive {
    * speaker names. Leave room for an existing private receipt and the next
    * revision even though neither is part of the editable document. */
   internal fun checkCorrection(note: NotebookDocument, publication: String? = null) {
-    val budget = object : OutputStream() {
-      var left = MAX_METADATA
-      override fun write(b: Int) { require(--left >= 0) }
-      override fun write(b: ByteArray, off: Int, len: Int) {
-        require(len <= left)
-        left -= len
-      }
-    }
-    json.encodeToStream(note.recordings, budget)
+    MetadataJson(json, MAX_METADATA) { throw IllegalArgumentException("Notebook metadata limit") }
+      .size(voiceSerializer, note.recordings)
     val next = note.copy(revision = Math.addExact(note.revision, 1L), info = note.info.copy(updatedAt = Long.MAX_VALUE))
     Plan(listOf(next), Profile.PRIVATE, publication = publication, received = "0".repeat(64))
   }
@@ -165,7 +162,11 @@ object NotebookArchive {
       require(profile == Profile.CURRENT || notes.size == 1)
       require(publication == null || profile == Profile.PRIVATE && NotebookDocument.validId(publication))
       require(received == null || profile == Profile.PRIVATE && !replica && received.matches(PampaNoteContainer.hashPattern))
-      var metadata = 0L
+      fun metadataLimit(): Nothing {
+        if (replica || received != null) throw ReplicaCapacity()
+        throw MetadataCapacity()
+      }
+      var remaining = maxMetadata
       val budget = inkBudget()
       val previousEnds = if (replica) previousBlocks.values.mapTo(hashSetOf()) { it.strokes.last().id } else emptySet()
       for (note in notes) {
@@ -197,15 +198,16 @@ object NotebookArchive {
         }
         // Keep private voice history out of the sheet payload read by search and Aria.
         val voice = if (profile == Profile.PRIVATE && !replica && note.recordings.isNotEmpty()) {
-          val encoded = PampaNoteContainer.utf8(json.encodeToString(note.recordings))
-          metadata += encoded.size
-          if (received != null && metadata > MAX_METADATA) throw ReplicaCapacity()
-          require(metadata <= MAX_METADATA) { "Notebook metadata limit" }
+          val encoded = MetadataJson(json, remaining) {
+            if (received != null) throw ReplicaCapacity()
+            throw IllegalArgumentException("Notebook metadata limit")
+          }.bytes(voiceSerializer, note.recordings)
+          remaining -= encoded.size
           hash(encoded).also { key -> payloads[key] = encoded.size.toLong() to { encoded.inputStream() } }
         } else null
         val body = Body(note.paginated, pages, if (voice == null) note.recordings else emptyList(),
           note.originals, note.draft, note.missingMedia, voice)
-        val content = PampaNoteContainer.utf8(json.encodeToString(body))
+        val content = MetadataJson(json, remaining, ::metadataLimit).bytes(Body.serializer(), body)
         if (replica) replicaBody = content
         val digest = hash(content)
         payloads[digest] = content.size.toLong() to { content.inputStream() }
@@ -216,15 +218,19 @@ object NotebookArchive {
         val record = PampaNoteContainer.utf8(json.encodeToString(index) + "\n")
         require(record.size <= PampaNoteContainer.CHUNK_BYTES)
         records.add(record)
-        metadata += content.size + record.size
-        if (replica && metadata > maxMetadata) throw ReplicaCapacity()
-        if (received != null && metadata > MAX_METADATA) throw ReplicaCapacity()
-        if (metadata > MAX_METADATA) throw MetadataCapacity()
+        remaining -= content.size + record.size
+        if (remaining < 0) metadataLimit()
       }
       require(payloads.keys.none { it in media || it in absent })
       if ((replica || received != null) && records.size + payloads.size + media.size + 1 > PampaNoteContainer.MAX_ENTRIES)
         throw ReplicaCapacity()
       require(records.size + payloads.size + media.size + 1 <= PampaNoteContainer.MAX_ENTRIES)
+    }
+
+    /** Identità esatta del PN in preparazione, comprese le ricevute e il ritorno a capo finale. */
+    internal fun privateIndexIdentity(): String {
+      require(profile == Profile.PRIVATE && !replica)
+      return hash(records.single())
     }
 
     internal fun replicaIdentity(): ByteArray {
@@ -315,7 +321,7 @@ object NotebookArchive {
     require(index.revision > 0 && index.activePart == null && index.publication == null && index.received == null)
     val data = readRecord(MAX_METADATA - indexBytes.size, previous?.replicaContent())
     require(hash(data) == index.content)
-    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(data))
+    val body = decodeMetadata(Body.serializer(), data)
     require(body.draft == null && body.voiceBlock == null && body.pages.size in 1..NotebookDocument.MAX_PAGES)
     require(body.recordings.all { it.versions.size <= 1 && (!it.manuallySelected || it.currentVersion != null) })
     val budget = inkBudget()
@@ -375,6 +381,7 @@ object NotebookArchive {
     onDuration: (String, Long) -> Unit = { _, _ -> },
     onReceipt: (String?) -> Unit = {},
     onDraft: (String) -> Unit = {},
+    onIdentity: ((String) -> Unit)? = null,
     checkCancelled: () -> Unit = {},
   ): PrivateEntry {
     val (hdr, headerRaw) = readValidatedHeader(zip, Profile.PRIVATE, checkCancelled)
@@ -388,6 +395,8 @@ object NotebookArchive {
     // Ri-verifica rigorosa (su byte già letti, senza rileggere lo ZIP) per le note v2 supportate.
     decodeHeader(headerRaw, Profile.PRIVATE, zip.size(), allowForward = false)
     val strict = decodeIndex(indexRaw, allowForward = false, headerKind = hdr.kind)
+    // Il catalogo ordinario non paga il costo dell'impronta. Le versioni future escono prima.
+    onIdentity?.invoke(hash(indexRaw))
     onReceipt(strict.received)
     strict.activePart?.let { onDraft(strict.info.id) }
     if (strict.info.trashedAt == null && strict.durationMs > 0) onDuration(strict.info.id, strict.durationMs)
@@ -407,7 +416,7 @@ object NotebookArchive {
   @Serializable private class WrittenBody(val paginated: Boolean, val pages: List<WrittenPage>)
   @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
-  @Serializable private class WrittenText(val value: String, val tables: List<TextTable> = emptyList())
+  @Serializable private class WrittenText(@Contextual val value: String, val tables: List<TextTable> = emptyList())
   @Serializable private class VersionRef(val id: String)
   @Serializable private class VoiceRef(
     val id: String, val parts: List<RecordingPart>, val versions: List<VersionRef> = emptyList(),
@@ -433,8 +442,8 @@ object NotebookArchive {
     if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
     val record = requireNotNull(entry.indexRecord)
     val budget = ReadBudget()
-    val body = textReader.decodeFromString(NotebookPreview(checkCancelled),
-      sheetMetadata(zip, record, budget, checkCancelled))
+    val body = decodeMetadata(NotebookPreview(checkCancelled),
+      sheetMetadata(zip, record, budget, checkCancelled), textReader)
     checkCancelled()
     val page = body.pages.single().visualPage(zip, budget, checkCancelled)
     val document = NotebookDocument(record.info, record.revision, listOf(page), body.paginated)
@@ -449,13 +458,13 @@ object NotebookArchive {
     return SheetPreview(page, waiting)
   }
 
-  private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): String {
+  private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): ByteArray {
     budget.metadata += zip.getEntry(PampaNoteContainer.chunk(0)).size
     require(budget.metadata < MAX_METADATA)
     val payload = verified(zip, record.content, MAX_METADATA - budget.metadata, checkCancelled)
     budget.metadata += payload.size
     checkCancelled()
-    return PampaNoteContainer.utf8(payload)
+    return payload
   }
 
   private fun verified(zip: ZipFile, digest: String, limit: Long, checkCancelled: () -> Unit): ByteArray {
@@ -491,7 +500,7 @@ object NotebookArchive {
     if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
     val record = requireNotNull(entry.indexRecord)
     if (record.activePart != null) throw SecurityException()
-    val body = textReader.decodeFromString<VisibleBody>(sheetMetadata(zip, record, budget) {})
+    val body = decodeMetadata(VisibleBody.serializer(), sheetMetadata(zip, record, budget) {}, textReader)
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val missing = mutableSetOf<String>()
     val pages = body.pages.map { page ->
@@ -525,7 +534,7 @@ object NotebookArchive {
   }
 
   private fun writtenBody(zip: ZipFile, index: Index): WrittenBody {
-    return textReader.decodeFromString<WrittenBody>(metadataBody(zip, index))
+    return decodeMetadata(WrittenBody.serializer(), metadataBody(zip, index), textReader)
   }
 
   /** One note at a time. Never load ink blocks, audio bytes, or the text of earlier
@@ -542,11 +551,11 @@ object NotebookArchive {
     val record = requireNotNull(entry.indexRecord)
     if (record.activePart != null && !includeWhileRecording) throw ChangedTranscriptionReview()
     val payload = verified(zip, record.content, MAX_METADATA.toLong()) {}
-    val refs = textReader.decodeFromString<VoiceRefs>(PampaNoteContainer.utf8(payload))
+    val refs = decodeMetadata(VoiceRefs.serializer(), payload, textReader)
     val entries = refs.voiceBlock?.let { digest ->
       require(refs.recordings.isEmpty())
       val bytes = verified(zip, digest, MAX_METADATA.toLong() - payload.size) {}
-      textReader.decodeFromString<List<VoiceRef>>(PampaNoteContainer.utf8(bytes))
+      decodeMetadata(ListSerializer(VoiceRef.serializer()), bytes, textReader)
     } ?: refs.recordings
     val waiting = hashSetOf<String>()
     val voices = entries.map { voice ->
@@ -567,7 +576,7 @@ object NotebookArchive {
     if (!entry.supported) return null
     val index = requireNotNull(entry.indexRecord)
     if (index.info.id != id || index.info.conversion == null) return null
-    val body = textReader.decodeFromString<OriginalSources>(metadataBody(zip, index, checkCancelled))
+    val body = decodeMetadata(OriginalSources.serializer(), metadataBody(zip, index, checkCancelled), textReader)
     val sources = body.originals.filter { it.mime == "application/sdocx" }
     if (sources.isEmpty()) return null
     val source = sources.single()
@@ -576,11 +585,11 @@ object NotebookArchive {
     return source
   }
 
-  private fun metadataBody(zip: ZipFile, index: Index, checkCancelled: () -> Unit = {}): String {
+  private fun metadataBody(zip: ZipFile, index: Index, checkCancelled: () -> Unit = {}): ByteArray {
     require(index.content.matches(PampaNoteContainer.hashPattern))
     val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
     require(hash(raw) == index.content)
-    return PampaNoteContainer.utf8(raw)
+    return raw
   }
 
   internal fun writtenContext(
@@ -726,7 +735,7 @@ object NotebookArchive {
     require(index.content.matches(PampaNoteContainer.hashPattern))
     val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), {})
     require(hash(raw) == index.content)
-    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(raw))
+    val body = decodeMetadata(Body.serializer(), raw)
     if (body.pages.any { page ->
       match(page.text.value) || page.text.tables.any { tbl -> tbl.rows.any { row -> row.any(match) } }
     }) return true
@@ -759,7 +768,7 @@ object NotebookArchive {
     require(index.content.matches(PampaNoteContainer.hashPattern))
     val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
     require(hash(raw) == index.content)
-    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(raw))
+    val body = decodeMetadata(Body.serializer(), raw)
     val recordings = recordings(body) { key ->
       val data = PampaNoteContainer.readEntry(zip, blob(key), MAX_METADATA.toLong() - raw.size, checkCancelled)
       require(hash(data) == key)
@@ -791,10 +800,23 @@ object NotebookArchive {
     var metadata = 0L
   }
 
+  private fun <T> decodeMetadata(
+    serializer: DeserializationStrategy<T>, bytes: ByteArray, codec: Json = json,
+  ): T {
+    if (bytes.size <= PampaNoteContainer.CHUNK_BYTES) return codec.decodeFromString(serializer, PampaNoteContainer.utf8(bytes))
+    // With escapes the lexer builds another copy of the value. Avoid retaining the whole
+    // JSON string too. The stream decoder replaces malformed UTF-8, so validate it first.
+    InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder()).use { reader ->
+      val buffer = CharArray(8192)
+      while (reader.read(buffer) != -1) Unit
+    }
+    return MetadataText.read(codec, serializer, bytes)
+  }
+
   private fun recordings(body: Body, read: (String) -> ByteArray): List<Recording> {
     val key = body.voiceBlock ?: return body.recordings
     require(body.recordings.isEmpty() && key.matches(PampaNoteContainer.hashPattern))
-    return json.decodeFromString<List<Recording>>(PampaNoteContainer.utf8(read(key))).also { require(it.isNotEmpty()) }
+    return decodeMetadata(voiceSerializer, read(key)).also { require(it.isNotEmpty()) }
   }
 
   private fun decodeDocument(
@@ -805,7 +827,7 @@ object NotebookArchive {
   ): NotebookDocument {
     val payload = bytes(record.content, MAX_METADATA - budget.metadata.toInt())
     budget.metadata += payload.size
-    val body = json.decodeFromString<Body>(PampaNoteContainer.utf8(payload))
+    val body = decodeMetadata(Body.serializer(), payload)
     require(profile == Profile.PRIVATE || body.voiceBlock == null)
     val voices = recordings(body) { key ->
       bytes(key, MAX_METADATA - budget.metadata.toInt()).also { budget.metadata += it.size }
@@ -905,6 +927,7 @@ object NotebookArchive {
       budget.metadata += zip.getEntry(name).size
       require(budget.metadata <= MAX_METADATA)
       val document = decodeDocument(record, profile, budget, ::bytes)
+      if (profile == Profile.PRIVATE && record.revision > 0) document.privateIndexSha256 = hash(rawIndices[position])
       for (asset in document.assets()) {
         checkCancelled()
         if (asset.sha256 in document.missingMedia) continue

@@ -852,6 +852,15 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
           stringResource(R.string.qn_ok) else cancel, model::dismissMessage))
       },
     )
+    model.separateInk != null && !model.busy && !model.relocked && !model.activeLocked -> FluidAlert(
+      onDismissRequest = model::postponeInk,
+      title = stringResource(R.string.qn_ink_copy_prompt),
+      message = stringResource(R.string.qn_ink_copy_detail),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.qn_ink_copy_later), model::postponeInk),
+        FluidAlertAction(stringResource(R.string.qn_ink_copy_save), model::keepInk, FluidAlertAction.Emphasis.Preferred),
+      ),
+    )
     orders != null -> TranscriptionReviewPanel(orders, model.busy, model::dismissTranscription,
       { model.reviewTranscription(orders.noteIds) }, { model.confirmTranscription(orders, it) })
     progress != null -> FluidAlert(

@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.diagnostics.PerfSeries
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.OutputStream
 import java.util.Random
@@ -11,7 +13,11 @@ import org.junit.rules.TemporaryFolder
 class LargeStoreTest {
   @get:Rule val folder = TemporaryFolder()
 
-  @Test fun largeUnchangedMediaAndIncrementalInk() {
+  @Test fun largeUnchangedMediaAndIncrementalInk() = measure(journaled = false)
+
+  @Test fun journaledInkBesideLargeUnchangedMedia() = measure(journaled = true)
+
+  private fun measure(journaled: Boolean) = runBlocking {
     val directory = folder.newFolder()
     val store = NotebookStore(directory)
     val raw = folder.newFile()
@@ -41,12 +47,29 @@ class LargeStoreTest {
     val path = File(directory, current.info.id + ".pn")
     val initial = path.length()
     val durations = mutableListOf<Long>()
+    val journal = folder.newFolder()
+    val committed = PerfSeries(additions)
+    val prepared = PerfSeries(additions)
+    val editor = if (journaled) {
+      val opened = NotebookStore(directory)
+      check(opened.recoverInk(journal) { true } == InkRecoveryReport())
+      opened.editSession(opened.load(current.info.id), { p, _ -> p }, { timing ->
+        prepared.record(checkNotNull(timing.preparedNs) - timing.firstCommandNs)
+      }, committed)
+    } else null
     val counters = if (full) counters() else emptyMap()
     val start = System.nanoTime()
     repeat(additions) {
       val before = System.nanoTime()
-      val old = current.pages.single()
-      current = store.save(current.copy(pages = listOf(old.copy(strokes = old.strokes + stroke(initialStrokes + it)))))
+      val old = editor?.state?.value?.page ?: current.pages.single()
+      val addition = stroke(initialStrokes + it)
+      if (editor == null) {
+        current = store.save(current.copy(pages = listOf(old.copy(strokes = old.strokes + addition))))
+      } else {
+        checkNotNull(editor.editFrom(old, old.copy(strokes = StrokeAppend(old.strokes, addition))))
+        check(editor.flush())
+        current = editor.state.value.document
+      }
       durations.add(System.nanoTime() - before)
     }
     val duration = System.nanoTime() - start
@@ -55,6 +78,14 @@ class LargeStoreTest {
     }
     val growth = path.length() - initial
     val independent = NotebookStore(directory)
+    if (editor != null) {
+      check(editor.finishIfSaved(current.revision))
+      check(committed.summary().count == additions.toLong() && prepared.summary().count == additions.toLong()) {
+        "Expected $additions commands, journal=${committed.summary().count} prepared=${prepared.summary().count}"
+      }
+      check(journal.walk().none { it.isFile })
+      check(independent.recoverInk(journal) { true } == InkRecoveryReport())
+    }
     val readStart = System.nanoTime()
     val restored = independent.load(current.info.id)
     val readTime = System.nanoTime() - readStart
@@ -65,6 +96,7 @@ class LargeStoreTest {
       durations.sort()
       val stats = "MAX_HEAP=${Runtime.getRuntime().maxMemory()} FIRST=$initial WRITTEN=$growth"
       val times = "TIME_MS=${duration / 1e6} P50_MS=${durations[49] / 1e6} P95_MS=${durations[94] / 1e6}"
+      if (journaled) println("JOURNAL=${committed.summary()} PREPARED=${prepared.summary()}")
       println("$stats $times REOPEN_MS=${readTime / 1e6} IO=$readsAndWrites")
     }
   }

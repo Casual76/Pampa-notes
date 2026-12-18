@@ -128,6 +128,8 @@ Questi arresti interrompono il processo che scrive. Il sistema operativo dell'em
 
 ## Comandi conclusi e generazione recuperabile
 
+La prova del Lotto G qui sotto isola il protocollo PN originario. Il registro delle aggiunte di grafia del Lotto L ha una prova separata.
+
 [LongNoteSaveTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LongNoteSaveTest.kt) parte da una nota vuota già pubblicata, revisione 1. Lo scrittore preleva il tratto A e si ferma prima di scrivere. La sessione accetta anche B e C. Il primo tentativo contiene solo A, il secondo contiene A, B e C. La prova copia i file a ogni fase e riapre ciascuna copia due volte con uno store nuovo.
 
 | Punto di interruzione simulato | Revisione attesa | Tratti recuperabili | Comandi conclusi persi su 3 |
@@ -141,4 +143,47 @@ Questi arresti interrompono il processo che scrive. Il sistema operativo dell'em
 
 La tabella indica gli esiti che le asserzioni richiedono. Il caso sintetico comprende tre comandi. Il numero di comandi in attesa può crescere finché lo scrittore resta occupato. Il registro PN protegge la **generazione preparata**. I comandi che aspettano in memoria restano esposti. La prova tiene fermo lo scrittore anche al secondo `PREPARED` e richiede che `flush()` sia ancora in attesa fino alla pubblicazione. Non simula una perdita fisica di alimentazione.
 
-La diagnostica usa un orologio monotono. Per tentativo rileva sequenza finale, primo e ultimo comando accettati, inizio scrittura, eventuale `PREPARED` e ritorno riuscito. «Dal comando al salvataggio» parte dal comando più vecchio di ogni gruppo pubblicato. «Recuperabile» arriva alla sincronizzazione del registro e della directory, «Salvato» al ritorno dello store. Le due serie conservano fino a 128 durate ciascuna in memoria. Un errore non produce un campione di successo. Una riconciliazione che trova il PN già installato non inventa un nuovo `PREPARED`.
+La diagnostica usa un orologio monotono. Per tentativo rileva sequenza finale, primo e ultimo comando accettati, inizio scrittura, eventuale `PREPARED` e ritorno riuscito. «Dal comando al salvataggio» parte dal comando più vecchio di ogni gruppo pubblicato. «PN preparato» arriva alla sincronizzazione del registro di pubblicazione e della directory, «Salvato» al ritorno dello store. Le due serie conservano fino a 128 durate ciascuna in memoria. Un errore non produce un campione di successo. Una riconciliazione che trova il PN già installato non inventa un nuovo `PREPARED`.
+
+## Recupero dei tratti prima del consolidamento
+
+Il [test di arresto JVM](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkWriterExitTest.kt) blocca la pubblicazione del solo primo tratto, attende il centesimo comando sincronizzato nel registro e interrompe la JVM figlia. Il [test Android](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkWriterDeviceTest.kt) usa il pacchetto di test dedicato. Il 18 dicembre le tre interruzioni hanno superato le verifiche sia su AOSP API 26 sia su AOSP API 30. Ogni copia contiene un allegato sintetico. La seconda riapertura controlla il documento e l'allegato senza generare una nuova revisione.
+
+| Punto raggiunto dal primo tratto | Tratti dal PN dopo il recupero ZIP | Tratti aggiunti dal registro | Revisione finale |
+|---|---:|---:|---:|
+| `STAGED` | 0 | 100 | 2 |
+| `PREPARED` | 1 | 99 | 3 |
+| `INSTALLED` | 1 | 99 | 3 |
+
+La prova JVM interrompe anche la riparazione dopo l'installazione. Il registro è stato sincronizzato prima degli arresti. Le prove lasciano in esecuzione il sistema operativo e le sue cache.
+
+### Ripetizione sugli emulatori dedicati
+
+1. Installare il solo APK strumentale del core `dev.pampa.pampanotes.core.test` su un emulatore di prova isolato. Eseguire `dev.pampa.pampanotes.core.quaderno.storage.InkWriterDeviceTest#journalSurvivesExit` con `inkStep=write`, `inkRun` uguale a un UUID canonico minuscolo inedito e `inkCut` uguale al punto scelto.
+2. Attendere il file `no_backup/qn-ink-<UUID>/ready` nell'area del pacchetto. Verificare che contenga la singola riga `T10-L <UUID> <punto>` e che la prova sia ancora in esecuzione. Interrompere esclusivamente quel processo di test e verificarne l'uscita.
+3. Sullo stesso APK e con lo stesso UUID e punto, eseguire il metodo con `inkStep=recover`, poi con `inkStep=clean`. Verificare per entrambe le fasi l'esito JUnit, la conferma `inkVerified=<fase> <UUID> <punto>` e infine l'assenza della cartella della prova. Una chiamata priva degli extra viene saltata.
+
+### Misura per comando
+
+La riga **Dal tratto al registro** misura ogni aggiunta effettivamente sincronizzata. Comprende l'attesa nella coda e termina dopo la sincronizzazione della directory. La riga **Dal comando al salvataggio** continua a usare il comando più vecchio per ciascuna pubblicazione. Le due popolazioni possono avere dimensioni diverse. L02 pesa ogni singolo comando anche nelle serie per `PREPARED` e ritorno dallo store. La soglia di 500 ms va verificata su hardware.
+
+### Risultati L01 e L02 sugli emulatori
+
+Il 18 dicembre l'APK di Quaderno con SHA-256 `5b4f361c6d085be8c3933706c3a6dc9eb315070274654f404b4c9efbcd39760b` ha superato L01 e L02 sul banco AOSP. L01 ha recuperato 100 aggiunte nonostante il fallimento del salvataggio PN e ha verificato la seconda riapertura. Per L02 ogni emulatore ha registrato tutte e 103 le aggiunte e ha riletto i 5.533 tratti, 680.481 campioni e 55 immagini della pagina sintetica. La tabella riporta il 95° percentile in millisecondi.
+
+| Android | Comandi | Registro | PN preparato | Pubblicazione conclusa |
+|---|---|---:|---:|---:|
+| 8 | 3 isolati | 954 | 18.561 | 19.569 |
+| 8 | 100 in raffica | 2.977 | 16.178 | 16.522 |
+| 11 | 3 isolati | 1.406 | 19.233 | 19.917 |
+| 11 | 100 in raffica | 1.212 | 24.689 | 25.782 |
+
+Il banco esegue le istruzioni della CPU in emulazione software, con 400 × 600 pixel. Questi tempi superano i 500 ms e documentano le condizioni della prova. Le soglie sono disattivate sugli emulatori. La misura sul tablet resta aperta.
+
+### Prove con memoria limitata
+
+- Il 18 dicembre la [prova con allegato immutato](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LargeStoreTest.kt) ha completato 100 aggiunte sulla JVM con 192 MiB di heap, 5.500 tratti iniziali e 1 GiB di audio sintetico. Una misura locale durante lo sviluppo ha dato 31,8 ms al 95° percentile per il registro, 164,2 ms per la preparazione del PN e 184,4 ms fino al ritorno di `flush`. L'archivio è cresciuto di 2.930.009 byte. Un lettore indipendente ha riletto e verificato l'allegato fuori dall'intervallo di misura.
+- [LargeMetadataTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LargeMetadataTest.kt) con `PAMPA_QUADERNO_STRESS=1` su JVM con heap di 96 MiB verifica pagine e versioni vocali di 15.200.000 caratteri. Include ideogrammi, escape sui confini dei buffer, ricerca, anteprima, «Fissa», chiusura e riapertura. Le prove su testo troncato o UTF-8 invalido mantengono le stesse verifiche anche con un digest corretto.
+- [LongMetadataDeviceTest](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LongMetadataDeviceTest.kt) ripete il caso con ritorni a capo periodici e quello con due versioni di una registrazione. Richiede il pacchetto di test del core e `pnLongText=1`. Controllare l'uscita JUnit e la riga `pnTextVerified` con il numero di caratteri e l'heap effettivo del processo Android. Il 18 dicembre la prova è riuscita con l'APK del core `7db565465d2a1d58b4e11b2544dd4bb813999050b4a1bd5d0e6a5a4c3eca1aba` sugli emulatori Android 8 (576 MiB) e Android 11 (192 MiB).
+
+Sono prove del formato e della lettura. La composizione grafica di milioni di caratteri in un unico campo di testo ha costi ulteriori.

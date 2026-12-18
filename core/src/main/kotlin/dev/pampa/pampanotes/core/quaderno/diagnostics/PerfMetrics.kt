@@ -231,6 +231,7 @@ data class PerfSnapshot(
   val displayHz: Float,
   val commandPrepared: PerfSummary = PerfSummary.EMPTY,
   val commandSaved: PerfSummary = PerfSummary.EMPTY,
+  val inkJournal: PerfSummary = PerfSummary.EMPTY,
 ) {
   val openStatus: N7Status
     get() = when {
@@ -247,6 +248,7 @@ data class PerfSnapshot(
 
   val saveStatus: N7Status get() = saveStatusFor(save)
   val preparedStatus: N7Status get() = saveStatusFor(commandPrepared)
+  val inkJournalStatus: N7Status get() = saveStatusFor(inkJournal)
 
   val wetInkTargetMs: Double
     get() = N7Thresholds.wetInkTargetMs(effectiveHz)
@@ -286,7 +288,8 @@ data class PerfSnapshot(
     val cleanMode = wetInkMode.filter { !it.isISOControl() }.take(32)
     appendLine("Quaderno N7 · $cleanVersion · ${String.format(Locale.US, "%.0f", effectiveHz)} Hz")
     appendLine("Apertura (<= 2000 ms p95) [${statusTag(openStatus)}]: ${formatSeries(open)}")
-    appendLine("Comando → recuperabile (<= 500 ms p95) [${statusTag(preparedStatus)}]: ${formatSeries(commandPrepared)}")
+    appendLine("Tratto → registro (<= 500 ms p95) [${statusTag(inkJournalStatus)}] · ${formatSeries(inkJournal)}")
+    appendLine("Comando → PN preparato (<= 500 ms p95) [${statusTag(preparedStatus)}]: ${formatSeries(commandPrepared)}")
     appendLine("Comando → salvato: ${formatSeries(commandSaved)}")
     appendLine("Durata dello store: ${formatSeries(save)}")
     appendLine(
