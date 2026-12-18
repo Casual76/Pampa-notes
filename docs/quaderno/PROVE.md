@@ -144,6 +144,16 @@ Con [NotebookWritingDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampa
 
 N02 e N03 leggono la posizione finale senza attendere l'animazione. Le [prove della vista](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/editor/WritingLineTest.kt) osservano anche ingresso, pausa fuori schermo, riduzione del movimento e zoom dopo un punto isolato. Con lo strato a bassa latenza simulato, la guida deve aggiornarsi anche se la prima curva si completa al distacco. I [tracciati sintetici](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/input/GuidePenTest.kt) includono direzioni speculari e frequenze di campionamento diverse. Su tablet restano da confrontare scorrevolezza e leggibilità con scrittura spontanea.
 
+## Digitazione nelle lezioni lunghe del Lotto O
+
+Usare [LottoOInputDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoOInputDeviceTest.kt) in due esecuzioni separate e leggere le righe `QUADERNO_H`.
+
+- **O01** · `o01ImeBatchAndLinkPositions` esegue più conferme con un solo aggiornamento. Controlla stili diversi, cursore, accento ed emoji. Togliendo e reinserendo i due punti di un indirizzo, il collegamento deve scomparire e tornare nella posizione esatta.
+- **O02** · `o02TypingInALongLesson` inserisce un carattere alla volta al centro e alla fine di una pagina da 200.000 caratteri. Si controllano il testo risultante, il cursore, 1.000 intervalli di stile, 500 paragrafi formattati e 250 collegamenti confrontati con la scansione integrale. Per ciascuna posizione il dispositivo esegue 35 inserimenti di preparazione e 101 misurati. L'emulatore ne esegue 2 e 7.
+- I tempi di O02 cominciano subito prima di `commitText` e terminano quando il comando ritorna. Servono a misurare il lavoro sincrono dell'editor. Il disegno della finestra, il salvataggio e il tempo di risposta della tastiera dell'utente richiedono prove separate.
+
+Le [prove della connessione alla tastiera](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/text/KeyboardEditUiTest.kt) ripetono le correzioni nei due ordini, con spazi inseriti o cancellati, parole con l'audio, citazioni, accenti e modificatori delle emoji. Le [prove della sessione](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/text/TypingSessionTest.kt) attraversano Annulla, Ripeti, salvataggio e riapertura. La [prova dei collegamenti](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/text/KeyboardLinksTest.kt) verifica quando si può evitare una nuova ricerca in tutta la pagina.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

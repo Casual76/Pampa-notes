@@ -59,6 +59,7 @@ class PageTextEditor(initial: PageText = PageText()) {
   var selectionEnd = 0
     private set
   private var typingStyle: TextStyle? = null
+  internal val pendingTypingStyle get() = typingStyle
 
   private val left get() = minOf(selectionStart, selectionEnd)
   private val right get() = maxOf(selectionStart, selectionEnd)
@@ -296,12 +297,19 @@ class PageTextEditor(initial: PageText = PageText()) {
     return true
   }
 
+  internal fun replaceComposed(
+    start: Int, end: Int, inserted: String, recordedAt: AudioAnchor?, format: ImeFormat,
+  ) {
+    replaceInternal(start, end, inserted, recordedAt, preserveAnchors = false, ime = format)
+  }
+
   private fun replaceInternal(
     start: Int,
     end: Int,
     inserted: String,
     recordedAt: AudioAnchor?,
     preserveAnchors: Boolean,
+    ime: ImeFormat? = null,
   ) {
     val old = page.value
     require(start in 0..end && end <= old.length && old.isBoundary(start) && old.isBoundary(end))
@@ -309,6 +317,10 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (start == end && inserted.isEmpty()) return
     val removed = old.substring(start, end)
     val cursor = start + inserted.length
+    // The IME supplies the actual caret after the batch. An echo has no text effect and
+    // must not move this cursor provisionally or discard a style chosen for the next key.
+    if (ime != null && removed == inserted) return
+    var continueTyping: TextStyle? = null
     if (removed != inserted) {
       var prefix = removed.commonPrefixWith(inserted).length
       if (prefix > 0 && removed[prefix - 1].isHighSurrogate()) prefix--
@@ -317,12 +329,33 @@ class PageTextEditor(initial: PageText = PageText()) {
       val from = start + prefix
       val to = end - suffix
       val count = inserted.length - prefix - suffix
-      val style = typingStyle?.takeIf { start == selectionStart }
-        ?: if (from < to) styleAt(from) else insertionStyle(from)
-      val nextText = old.replaceRange(start, end, inserted)
-      rewrite(from, to, count) { addRun(from, from + count, style) }
-      val timed = if (preserveAnchors) remapAnchorsPreserving(from, to, count, nextText)
-      else timedReplacement(from, to, count, recordedAt)
+      val nextText = buildString(old.length - (end - start) + inserted.length) {
+        append(old, 0, start)
+        append(inserted)
+        append(old, end, old.length)
+      }
+      val timing = if (ime != null && ime.boundaries.isNotEmpty() &&
+        (recordedAt != null || page.anchors.isNotEmpty())) ImeTiming() else null
+      if (ime == null || ime.boundaries.isEmpty()) {
+        // An IME may replace a wider composing word, including its unchanged prefix.
+        // Apply the chosen style to new typing at the caret, never to a corrected letter.
+        val chosen = if (ime == null) typingStyle?.takeIf { start == selectionStart }
+          else ime.style?.takeIf { from == to && from == ime.caret || ime.refilled && start == ime.caret }
+        val style = chosen ?: if (from < to) styleAt(from) else insertionStyle(from)
+        rewrite(from, to, count) {
+          if (ime == null) addRun(from, from + count, style)
+          else if (addTyped(nextText, from, from + count, style) && cursor == from + count) continueTyping = chosen
+        }
+      } else {
+        rewrite(start, end, inserted.length) {
+          continueTyping = addCorrections(old, nextText, start, end, cursor, ime, timing)
+        }
+      }
+      val timed = when {
+        preserveAnchors -> remapAnchorsPreserving(from, to, count, nextText)
+        timing != null && timing.useParts(inserted.length) -> timing.remap(page.anchors, start, end, cursor, recordedAt)
+        else -> timedReplacement(from, to, count, recordedAt)
+      }
       val paragraphs = page.remapParagraphs(from, to, inserted.substring(prefix, prefix + count))
       val figures = page.remapFigures(from, to, count)
       val tables = page.remapTables(from, to, count)
@@ -330,7 +363,97 @@ class PageTextEditor(initial: PageText = PageText()) {
     }
     selectionStart = cursor
     selectionEnd = cursor
-    typingStyle = null
+    typingStyle = continueTyping
+  }
+
+  /** Apply each correction's own inherited style, retaining its unchanged prefix and suffix.
+   * Walk the old runs in order. The text, anchors, paragraphs and figures are updated once above. */
+  private fun MutableList<TextSpan>.addCorrections(
+    old: String, next: String, start: Int, end: Int, cursor: Int, format: ImeFormat, timing: ImeTiming?,
+  ): TextStyle? {
+    var continueTyping: TextStyle? = null
+    val boundaries = format.boundaries
+    var run = 0
+    fun keep(left: Int, right: Int, at: Int) {
+      timing?.keep(old, left, right, at)
+      while (run < runs.size && runs[run].start < right) {
+        val span = runs[run]
+        if (span.end > left) {
+          addRun(at + maxOf(left, span.start) - left, at + minOf(right, span.end) - left, span.style)
+        }
+        if (span.end > right) break
+        run++
+      }
+    }
+
+    var source = start
+    var dest = start
+    for (i in 0..boundaries.size) {
+      val oldEnd = boundaries.getOrNull(i)?.old ?: end
+      val newEnd = boundaries.getOrNull(i)?.next ?: cursor
+      val width = minOf(oldEnd - source, newEnd - dest)
+      var prefix = 0
+      while (prefix < width && old[source + prefix] == next[dest + prefix]) prefix++
+      if (prefix > 0 && old[source + prefix - 1].isHighSurrogate()) prefix--
+      var suffix = 0
+      while (suffix < width - prefix && old[oldEnd - suffix - 1] == next[newEnd - suffix - 1]) suffix++
+      if (suffix > 0 && old[oldEnd - suffix].isLowSurrogate()) suffix--
+
+      keep(source, source + prefix, dest)
+      val change = source + prefix
+      val join = boundaries.getOrNull(i - 1)
+      val retyped = join?.refilled ?: format.refilled
+      val chosen = format.style?.takeIf {
+        change == oldEnd - suffix && change == format.caret || retyped && source == format.caret
+      }
+      val style = when {
+        chosen != null -> chosen
+        change < oldEnd - suffix -> styleAt(change)
+        join?.keepOriginalLeft == true -> insertionStyle(change)
+        dest + prefix == 0 -> styleAt(change)
+        // The character on the left may itself have been edited in the preceding part.
+        else -> lastOrNull()?.takeIf { it.end == dest + prefix }?.style ?: plain
+      }
+      if (addTyped(next, dest + prefix, newEnd - suffix, style) && newEnd - suffix == cursor) {
+        continueTyping = chosen
+      }
+      keep(oldEnd - suffix, oldEnd, newEnd - suffix)
+      source = oldEnd
+      dest = newEnd
+    }
+    return continueTyping
+  }
+
+  /** The leading accent, modifier or joined emoji still belongs to the preceding character. */
+  private fun MutableList<TextSpan>.addTyped(text: String, start: Int, end: Int, style: TextStyle): Boolean {
+    if (start >= end) return false
+    var first = start
+    if (start > 0) {
+      val left = lastOrNull()?.takeIf { it.end == start }?.style ?: plain
+      if (left != style) {
+        while (first < end) {
+          val c = text.codePointAt(first)
+          if (text[first - 1] != '\u200d' && c != 0x200d && c !in 0x1f3fb..0x1f3ff &&
+            Character.getType(c) !in Character.NON_SPACING_MARK.toInt()..Character.COMBINING_SPACING_MARK.toInt() &&
+            !(c in 0x1f1e6..0x1f1ff && text.hasUnpairedRegionalIndicator(first))
+          ) break
+          first += Character.charCount(c)
+        }
+        addRun(start, first, left)
+      }
+    }
+    addRun(first, end, style)
+    return first == end
+  }
+
+  private fun String.hasUnpairedRegionalIndicator(at: Int): Boolean {
+    var odd = false
+    var offset = at
+    while (offset >= 2 && codePointBefore(offset) in 0x1f1e6..0x1f1ff) {
+      odd = !odd
+      offset -= 2
+    }
+    return odd
   }
 
   private fun insertionStyle(offset: Int) = styleAt((offset - 1).coerceAtLeast(0))
