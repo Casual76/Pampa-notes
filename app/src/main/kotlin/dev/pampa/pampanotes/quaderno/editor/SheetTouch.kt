@@ -27,6 +27,8 @@ import kotlin.math.*
 internal class SheetTouch(private val sheet: NotebookSheet) {
   private val button = StylusButton()
   private var pointer = -1
+  private var awaitingContact = false
+  private var movingView = false
   private var stylus = false
   private var last: ScreenPoint? = null
   private var focus: ScreenPoint? = null
@@ -301,6 +303,33 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return page.text.figures.any { it.imageId == image.id }
   }
 
+  // Check before routing the event to text, listening, the eyedropper or the canvas.
+  fun acceptsContact(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+      (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.isStylus(event.actionIndex))) {
+      awaitingContact = false
+    }
+    return !awaitingContact
+  }
+
+  private fun stillTapping(event: MotionEvent): Boolean {
+    if (event.flags and MotionEvent.FLAG_CANCELED != 0 || event.eventTime - multiTapStartTime > MULTI_TAP_MS) return false
+    val maxDrift = slop * 1.25
+    for (p in 0 until event.pointerCount) {
+      // The new pointer gets its own origin below. Every other pointer already has one.
+      if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && p == event.actionIndex) continue
+      val pid = event.getPointerId(p)
+      val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid } ?: return false
+      val x = multiTapDownX[slot]
+      val y = multiTapDownY[slot]
+      if (event.isStylus(p) || isPalm(event, p) || hypot(event.getX(p) - x, event.getY(p) - y) > maxDrift) return false
+      for (sample in 0 until event.historySize) {
+        if (hypot(event.getHistoricalX(p, sample) - x, event.getHistoricalY(p, sample) - y) > maxDrift) return false
+      }
+    }
+    return true
+  }
+
   fun consume(event: MotionEvent, stoppedFling: Boolean = false): Boolean {
     if (sheet.transform == null) return false
     val index = event.actionIndex
@@ -314,8 +343,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) pinched = true
     tracker.addMovement(event)
+    // Android also reports the pen's position in the transition events of other
+    // pointers. Connect the real bends instead of cutting straight across them.
+    if (stylus && event.getPointerId(index) != pointer &&
+      (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_UP)
+    ) {
+      val pen = event.findPointerIndex(pointer)
+      if (pen >= 0 && !panning && rulerMode == RulerMode.NONE) move(event, pen)
+      return true
+    }
+    if (multiTapActive && event.actionMasked != MotionEvent.ACTION_DOWN && !stillTapping(event)) clearMultiTap()
     when (event.actionMasked) {
-      MotionEvent.ACTION_CANCEL -> cancel()
       MotionEvent.ACTION_DOWN -> {
         clearHover()
         val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
@@ -374,7 +412,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         if (multiTapActive) {
           val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
-          if (!isFinger || event.pointerCount > 3 || event.eventTime - multiTapStartTime > MULTI_TAP_MS || multiTapTracked >= 3) {
+          if (!isFinger || event.pointerCount > 3 || multiTapTracked >= 3) {
             clearMultiTap()
           } else {
             val slot = multiTapTracked++
@@ -396,25 +434,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) {
           event.findPointerIndex(pointer).takeIf { it >= 0 }?.let { moveRulerSingle(event, it) }
           return true
-        }
-        if (multiTapActive) {
-          if (event.eventTime - multiTapStartTime > MULTI_TAP_MS) {
-            clearMultiTap()
-          } else {
-            val maxDrift = slop * 1.25
-            for (p in 0 until event.pointerCount) {
-              if (event.isStylus(p) || isPalm(event, p)) {
-                clearMultiTap()
-                break
-              }
-              val pid = event.getPointerId(p)
-              val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid }
-              if (slot == null || hypot(event.getX(p) - multiTapDownX[slot], event.getY(p) - multiTapDownY[slot]) > maxDrift) {
-                clearMultiTap()
-                break
-              }
-            }
-          }
         }
         if (!stylus && event.pointerCount >= 2) {
           if (!multiTapActive) pinch(event)
@@ -482,15 +501,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           }
           return true
         }
-        if (multiTapActive) {
-          val pid = event.getPointerId(index)
-          val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid }
-          val stayed = slot != null &&
-            (event.flags and MotionEvent.FLAG_CANCELED) == 0 &&
-            event.eventTime - multiTapStartTime <= MULTI_TAP_MS &&
-            hypot(event.getX(index) - multiTapDownX[slot], event.getY(index) - multiTapDownY[slot]) <= slop * 1.25
-          if (!stayed) clearMultiTap()
-        }
         if (event.actionMasked == MotionEvent.ACTION_UP) {
           val multiCount = if (multiTapActive && multiTapMaxCount in 2..3) multiTapMaxCount else 0
           clearMultiTap()
@@ -530,8 +540,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun isPalm(event: MotionEvent, index: Int): Boolean {
     if (event.isStylus(index) || event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE) return false
+    val threshold = resourcesPx(PALM_DP)
     val major = event.getTouchMajor(index)
-    return major.isFinite() && major >= resourcesPx(PALM_DP)
+    if (major.isFinite() && major >= threshold) return true
+    for (sample in 0 until event.historySize) {
+      val past = event.getHistoricalTouchMajor(index, sample)
+      if (past.isFinite() && past >= threshold) return true
+    }
+    return false
   }
 
   private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean) {
@@ -642,7 +658,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (hitSlot != null && hitSlot.index != sheet.activeIndex) {
         val hitPage = sheet.pages[hitSlot.index]
         val needsText = hitPage.text.value.isNotEmpty() || hitPage.text.paragraphs.isNotEmpty()
-        sheet.activatePage(hitSlot.index, notifySession = true, layoutTextNow = needsText)
+        fromContact { sheet.activatePage(hitSlot.index, notifySession = true, layoutTextNow = needsText) }
       }
     }
     first = sheet.screenToPage(projectedDown)
@@ -786,7 +802,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val span = hypot(first.x - second.x, first.y - second.y)
     val prior = focus
     if (prior != null && span > 0.1 && distance > 0.1) {
-      sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center), fromScroll = true) }
+      fromContact { sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center), fromScroll = true) } }
     }
     focus = center
     distance = span
@@ -798,13 +814,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val view = sheet.transform ?: return
     val target = event.screen(index)
     if (isPalm(event, index)) {
-      palm = true
-      tapBox = null
-      if (pendingGrip != null) {
-        pendingGrip = null
-        suppressed = true
-        return
-      }
+      // The first small contact may not have been classified as a palm yet.
+      rejectPalm()
+      return
     }
     sheet.study.update(event, index)
     val previous = last ?: return
@@ -839,8 +851,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val next = sheet.extendAt(view.sheetHeight)
           if (next != sheet.page) sheet.change(next)
         }
-        sheet.display(moved, fromScroll = true)
-        if (moved !== view) sheet.scroll.shown()
+        fromContact {
+          sheet.display(moved, fromScroll = true)
+          if (moved !== view) sheet.scroll.shown()
+        }
       }
       return
     }
@@ -1012,7 +1026,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun end(event: MotionEvent, index: Int) {
     val previous = sheet.page
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
-    if (isPalm(event, index)) palm = true
+    if (isPalm(event, index)) {
+      rejectPalm()
+      return
+    }
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
     if (!suppressed && sheet.study.finish(event, index)) {
       lastTapTime = 0L
@@ -1103,7 +1120,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         lastTapTime = 0L
         sheet.transform?.let { view ->
           val targetZoom = if (abs(view.zoom - 1.0) > 0.08) 1.0 else DOUBLE_TAP_ZOOM
-          sheet.display(view.zoomBy(targetZoom / view.zoom, down), fromScroll = true)
+          fromContact { sheet.display(view.zoomBy(targetZoom / view.zoom, down), fromScroll = true) }
         }
       } else {
         lastTapTime = event.eventTime
@@ -1560,14 +1577,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         sheet.invalidate()
         if (picked != null) sheet.onColorPicked(picked)
       }
-      MotionEvent.ACTION_CANCEL -> {
-        button.cancel()
-        cancelEyedropper()
-        pointer = -1
-        stylus = false
-        sheet.updateInteracting()
-        sheet.invalidate()
-      }
     }
     return true
   }
@@ -1666,7 +1675,58 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (notify) sheet.updateInteracting()
   }
 
+  // Pinch, pan and the initial DOWN on a visible neighbour move the page themselves.
+  // Any other change of page or local mapping retires the previous contact.
+  private inline fun fromContact(move: () -> Unit) {
+    val previous = movingView
+    movingView = true
+    try { move() } finally { movingView = previous }
+  }
+
+  fun coordinatesChanging() {
+    if (!stylus) button.cancel()
+    if (movingView) return
+    lastTapTime = 0L
+    lastRulerBadgeTapMs = 0L
+    sheet.listening.cancelTap()
+    if (pointer >= 0 || focus != null || multiTapActive || isManipulatingRuler()) cancel()
+  }
+
+  fun cancelFingerDrawing() {
+    if (!stylus && pointer >= 0 && !panning) cancel()
+  }
+
+  /** Check every finger, including a palm that grows while a different finger lifts. */
+  fun interceptPalm(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_CANCEL) return false
+    for (i in 0 until event.pointerCount) if (event.isStylus(i)) return false
+    for (i in 0 until event.pointerCount) if (isPalm(event, i)) {
+      // A single handle belongs to one finger. An unrelated palm cannot move it
+      // or turn it into a pinch, but the original finger must keep its grip.
+      if ((rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) &&
+        event.actionMasked != MotionEvent.ACTION_DOWN) {
+        val owner = event.findPointerIndex(pointer)
+        if (owner >= 0 && !isPalm(event, owner)) return false
+      }
+      rejectPalm()
+      return true
+    }
+    return false
+  }
+
+  // Reject only this finger. An independent stylus hover can still have a valid press.
+  private fun rejectPalm() {
+    awaitingContact = true
+    sheet.listening.cancelTap()
+    stopGesture()
+    clearMultiTap()
+    lastTapTime = 0L
+    sheet.invalidate()
+  }
+
   fun cancel() {
+    awaitingContact = true
+    sheet.listening.cancelTap()
     sheet.writing.cancel()
     // A cancelled touch or a lost focus (a palm, the notification shade) keeps the laser's trail.
     pointerLight?.takeIf { it.drawing }?.finish()
@@ -1674,6 +1734,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     clearMultiTap()
     clearHover()
     lastTapTime = 0L
+    lastRulerBadgeTapMs = 0L
     button.cancel()
     sheet.invalidate()
   }

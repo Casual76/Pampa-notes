@@ -178,4 +178,45 @@ class StylusButtonTest {
       }
     }
   }
+
+  @Test fun staleHighHoverAfterADedicatedReleaseDoesNotOpenTwice() {
+    send(Action.HOVER)
+    send(Action.HOVER, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE, true))
+    assertEquals(none, send(Action.HOVER, true))
+    assertEquals(none, send(Action.HOVER))
+    assertEquals(none, send(Action.HOVER, true))
+    assertEquals(wheel, send(Action.HOVER))
+    send(Action.BUTTON_PRESS, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE, true))
+    send(Action.BUTTON_PRESS, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE))
+  }
+
+  @Test fun anExplicitSecondPressIsNotLostBetweenStaleHighSamples() {
+    send(Action.HOVER)
+    send(Action.HOVER, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE, true))
+    assertEquals(none, send(Action.HOVER, true))
+    assertEquals(none, send(Action.BUTTON_PRESS, true))
+    assertEquals(wheel, send(Action.BUTTON_RELEASE, true))
+    assertEquals(none, send(Action.HOVER, true))
+    assertEquals(none, send(Action.DOWN, true))
+    assertEquals(none, send(Action.UP))
+  }
+
+  @Test fun releaseDuringContactCannotEraseTheNextWordOrBlockAnExplicitPress() {
+    send(Action.BUTTON_PRESS, true)
+    assertEquals(erase, send(Action.DOWN, true))
+    send(Action.BUTTON_RELEASE, true)
+    assertEquals(erase, send(Action.UP, true))
+    repeat(2) {
+      assertEquals(none, send(Action.HOVER, true))
+      assertEquals(none, send(Action.DOWN, true))
+      assertEquals(none, send(Action.UP, true))
+    }
+    send(Action.HOVER, true)
+    send(Action.BUTTON_PRESS, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE))
+  }
 }

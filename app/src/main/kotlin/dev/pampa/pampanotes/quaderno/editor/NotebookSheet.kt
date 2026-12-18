@@ -38,6 +38,7 @@ import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -53,9 +54,7 @@ internal open class NotebookSheet(
       wet.handoff()
       readingMark.clear()
       dragTarget = null
-      textTouch = false
-      originalTouch?.recycle()
-      originalTouch = null
+      cancelTextContact()
       if (value) {
         eyedropperActive = false
         touch.cancelRuler()
@@ -223,14 +222,13 @@ internal open class NotebookSheet(
     set(value) {
       if (field == value) return
       field = value
+      cancelTextContact()
+      touch.cancel()
       if (value) {
+        scroll.reset()
         wet.handoff()
-        touch.cancelRuler()
         editor.finishEditing()
         editor.clearFocus()
-      } else {
-        touch.cancelEyedropper()
-        releaseEyedropperSnapshot()
       }
       invalidate()
       if (currentHoverPoint != null) invalidateHover()
@@ -756,12 +754,14 @@ internal open class NotebookSheet(
     val cursor = savedSelection?.takeIf {
       replaced && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)
     }?.copyOf()
+    if (this.tools.drawWithFinger && !tools.drawWithFinger) touch.cancelFingerDrawing()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != oldPage.pdf) pdfNavigation.clear()
     if (replaced || switched || page.text != oldPage.text) readingMark.clear()
     if (replaced || switched || dark != this.dark || oldPage !== page || tools != this.tools) wet.handoff()
     if (replaced || switched) {
+      cancelTextContact()
       touch.reset()
       study.cancel()
       if (replaced) scroll.reset()
@@ -898,6 +898,8 @@ internal open class NotebookSheet(
    */
   internal fun activatePage(targetIndex: Int, notifySession: Boolean = true, layoutTextNow: Boolean = false): Boolean {
     if (targetIndex !in pages.indices || targetIndex == activeIndex) return false
+    cancelTextContact()
+    touch.coordinatesChanging()
     val oldPage = page
     val target = pages[targetIndex]
     wet.handoff()
@@ -1070,6 +1072,13 @@ internal open class NotebookSheet(
     val scale = (view.scale * slot.scale).toFloat()
     val originX = view.origin.x.toFloat()
     val originY = (view.origin.y + slot.top * view.scale).toFloat()
+    // The slot and the scroll offset can move in opposite directions during reflow.
+    // Compare the actual page-to-screen mapping last applied to the editor.
+    if (editor.scaleX != scale || abs(editor.translationX - originX) > .001f ||
+      abs(editor.translationY - originY) > .001f) {
+      cancelTextContact()
+      touch.coordinatesChanging()
+    }
     toScreen.setScale(scale, scale)
     toScreen.postTranslate(originX, originY)
     editor.scaleX = scale
@@ -1492,7 +1501,30 @@ internal open class NotebookSheet(
   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
     scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
 
+  /** A Text touch can later be replayed as a pan. Retire both the child and its
+   * saved DOWN before the gesture could be delivered to a different tool or page. */
+  private fun cancelTextContact() {
+    val down = originalTouch ?: return
+    originalTouch = null
+    textTouch = false
+    down.action = MotionEvent.ACTION_CANCEL
+    try { super.dispatchTouchEvent(down) } finally { down.recycle() }
+  }
+
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
+    if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+      cancelTextContact()
+      if (scroll.dragging) scroll.reset()
+      touch.cancel()
+      return true
+    }
+    if (touch.interceptPalm(event)) {
+      cancelTextContact()
+      if (scroll.dragging) scroll.reset()
+      return true
+    }
+    if (!touch.acceptsContact(event) && !scroll.dragging) return true
     var stoppedFling = false
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       // MEDIUM #7 · Spegne subito il cursore hover anche su tocchi diretti verso l'editor testo.
@@ -1551,29 +1583,30 @@ internal open class NotebookSheet(
     val start = originalTouch
     if (textTouch && start != null) {
       listening.input(event)
+      if (originalTouch !== start) return true
       val scroll = event.actionMasked == MotionEvent.ACTION_MOVE &&
         event.eventTime - start.downTime < ViewConfiguration.getLongPressTimeout() &&
         kotlin.math.hypot(event.x - start.x, event.y - start.y) > slop
       if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || scroll) {
         val cancel = MotionEvent.obtain(event)
         cancel.action = MotionEvent.ACTION_CANCEL
-        super.dispatchTouchEvent(cancel)
-        cancel.recycle()
+        try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+        if (originalTouch !== start) return true
         if (selectionStart >= 0 && selectionEnd >= 0) {
           editor.setSelection(selectionStart.coerceAtMost(editor.length()), selectionEnd.coerceAtMost(editor.length()))
         }
         revealCursor = false
         textTouch = false
-        touch.consume(start)
-        start.recycle()
         originalTouch = null
+        try { touch.consume(start) } finally { start.recycle() }
       } else {
         val handled = super.dispatchTouchEvent(event)
+        if (originalTouch !== start) return true
         if (event.actionMasked == MotionEvent.ACTION_UP && !handled) {
           editor.setSelection(editor.length())
           editor.focusForTyping()
         }
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
           start.recycle()
           originalTouch = null
           textTouch = false
@@ -1641,6 +1674,7 @@ internal open class NotebookSheet(
     super.onWindowFocusChanged(hasWindowFocus)
     commands.windowFocusChanged(hasWindowFocus)
     if (!hasWindowFocus) {
+      cancelTextContact()
       study.cancel()
       touch.cancel()
       wet.handoff()
@@ -1652,7 +1686,8 @@ internal open class NotebookSheet(
     super.onVisibilityAggregated(isVisible)
     if (!isVisible) {
       commands.invalidateAccess()
-      touch.clearHover()
+      cancelTextContact()
+      touch.cancel()
       wet.handoff(immediate = true)
       setInteracting(false)
     }
@@ -1680,8 +1715,7 @@ internal open class NotebookSheet(
     study.cancel()
     study.coverAll()
     dragTarget = null
-    originalTouch?.recycle()
-    originalTouch = null
+    cancelTextContact()
     removeCallbacks(grow)
     removeCallbacks(scrolled)
     scrollAnnounced = false

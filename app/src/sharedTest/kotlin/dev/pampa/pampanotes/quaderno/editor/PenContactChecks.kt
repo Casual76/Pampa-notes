@@ -1,0 +1,501 @@
+package dev.pampa.pampanotes.quaderno.editor
+
+import android.content.Context
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.MotionEvent.*
+import android.view.View.MeasureSpec
+import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import org.junit.Assert.*
+
+/** Synthetic samples, without a real window, personal library or system input. Call on Main. */
+internal class PenContactChecks(context: Context) {
+  private val sheet = NotebookSheet(context)
+  private var now = SystemClock.uptimeMillis()
+  private var down = now
+  private var wheels = 0
+  private var changes = 0
+  private val density = context.resources.displayMetrics.density
+  private data class Tip(val x: Float, val y: Float, val id: Int = 4, val size: Float = 4f)
+  private val pen = Tip(320f, 320f)
+  private val finger = Tip(720f, 600f, id = 2)
+  private val palm = finger.copy(size = 220f * density)
+
+  private fun open(pages: Int = 1, useFinger: Boolean = false) {
+    sheet.wet.surfaceFactory = { _, _ -> null }
+    sheet.onWheel = { if (it != null) wheels++ }
+    sheet.onChange = { changes++ }
+    val tools = NotebookTools(shapes = false, writingGuide = false, drawWithFinger = useFinger, wholeStroke = true)
+    sheet.bind(List(pages) { NotePage() }, 0, tools, dark = false, paginated = pages > 1)
+    size()
+    wheels = 0
+    changes = 0
+    now += 1_000
+  }
+
+  private fun send(action: Int, vararg points: Tip, pressed: Boolean = false) {
+    now += 10
+    if (action == ACTION_DOWN) down = now
+    val props = Array(points.size) { i -> MotionEvent.PointerProperties().apply {
+      id = points[i].id
+      toolType = if (id == pen.id) TOOL_TYPE_STYLUS else TOOL_TYPE_FINGER
+    } }
+    val coords = Array(points.size) { i -> MotionEvent.PointerCoords().apply {
+      x = points[i].x
+      y = points[i].y
+      pressure = .6f
+      touchMajor = points[i].size
+    } }
+    val source = if (points.any { it.id == pen.id }) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
+    val event = MotionEvent.obtain(down, now, action, points.size, props, coords, 0,
+      if (pressed) BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, source, 0)
+    try {
+      if (action == ACTION_HOVER_MOVE || action == ACTION_HOVER_ENTER) sheet.dispatchGenericMotionEvent(event)
+      else sheet.dispatchTouchEvent(event)
+    } finally { event.recycle() }
+  }
+
+  private fun arm() {
+    send(ACTION_HOVER_ENTER, pen)
+    send(ACTION_HOVER_MOVE, pen, pressed = true)
+  }
+
+  private fun dot(at: Tip = pen) {
+    send(ACTION_DOWN, at)
+    send(ACTION_UP, at)
+  }
+
+  private fun freshDot(expected: Int) {
+    dot(Tip(700f, 320f))
+    assertEquals(expected, sheet.page.strokes.size)
+    assertEquals(1, sheet.page.strokes.last().points.size)
+    assertEquals(0, wheels)
+  }
+
+  fun hideDuringTheButtonCycle() {
+    for (contact in listOf(false, true)) {
+      open()
+      dot()
+      val first = sheet.page
+      arm()
+      if (contact) {
+        send(ACTION_DOWN, pen, pressed = true)
+        assertTrue(sheet.displayedStrokes().isEmpty())
+      }
+      sheet.onVisibilityAggregated(false)
+      sheet.onVisibilityAggregated(true)
+      if (contact) send(ACTION_UP, pen)
+      assertSame(first, sheet.page)
+      dot()
+      assertEquals(2, sheet.page.strokes.size)
+      assertEquals(2, changes)
+      assertEquals(0, wheels)
+    }
+    open()
+    arm()
+    sheet.onVisibilityAggregated(false)
+    sheet.onVisibilityAggregated(true)
+    send(ACTION_HOVER_MOVE, pen)
+    freshDot(1)
+  }
+
+  fun navigateWithTipDown() {
+    open(pages = 2)
+    sheet.scrollToPage(1)
+    dot()
+    val second = sheet.page
+    sheet.scrollToPage(0)
+    arm()
+    send(ACTION_DOWN, pen, pressed = true)
+    sheet.scrollToPage(1)
+    send(ACTION_UP, pen)
+    assertSame(second, sheet.page)
+    freshDot(2)
+    open(pages = 2)
+    send(ACTION_DOWN, pen)
+    send(ACTION_MOVE, pen.copy(x = 340f))
+    assertTrue(sheet.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MOVE_END)))
+    assertEquals(1, sheet.activeIndex)
+    send(ACTION_UP, pen.copy(x = 360f))
+    assertTrue(sheet.pages.all { it.strokes.isEmpty() })
+    freshDot(1)
+    open()
+    dot(pen.copy(x = 216f))
+    val original = sheet.page
+    arm()
+    send(ACTION_DOWN, pen.copy(x = 180f), pressed = true)
+    sheet.zoomStep(1.25)
+    send(ACTION_UP, pen.copy(x = 180f))
+    assertSame(original, sheet.page)
+    freshDot(2)
+  }
+
+  fun aSecondPointerReportsRealSamples() {
+    fun path(startY: Float, bendY: Float, pressed: Boolean, other: Tip) {
+      if (pressed) arm()
+      send(ACTION_DOWN, pen.copy(y = startY), pressed = pressed)
+      // The pen changes index between events. Always follow its pointer id.
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), Tip(420f, bendY), other, pressed = pressed)
+      send(ACTION_POINTER_UP, other, Tip(520f, bendY), pressed = pressed)
+      send(ACTION_UP, Tip(620f, startY), pressed = pressed)
+      if (pressed) send(ACTION_HOVER_MOVE, pen)
+    }
+    open()
+    path(320f, 200f, false, finger)
+    val points = sheet.page.strokes.single().points
+    assertEquals(4, points.size)
+    assertEquals(10, points.timeMs(1))
+    assertEquals(20, points.timeMs(2))
+    assertEquals(.6f, points.pressure(2)!!, .001f)
+    open()
+    dot(Tip(470f, 320f))
+    val original = sheet.page
+    path(320f, 200f, true, finger)
+    assertSame(original, sheet.page)
+    path(200f, 320f, true, palm)
+    assertTrue(sheet.page.strokes.isEmpty())
+    freshDot(1)
+  }
+
+  fun expandingContactCannotCommitInk() {
+    for (late in listOf(false, true)) {
+      open(useFinger = true)
+      send(ACTION_DOWN, finger)
+      if (!late) send(ACTION_MOVE, palm.copy(x = 710f))
+      send(ACTION_UP, palm.copy(x = 710f))
+      assertEquals(0, changes)
+      freshDot(1)
+    }
+  }
+
+  fun reflowRespectsTheLocalPositionOnTheSecondPage() {
+    fun resizeFirst(height: Float) {
+      val pages = listOf(sheet.pages[0].copy(height = height), sheet.pages[1])
+      sheet.bind(pages, sheet.activeIndex, sheet.tools, false, true)
+      size()
+    }
+    open(pages = 2)
+    resizeFirst(440f)
+    dot(Tip(300f, 680f))
+    assertEquals(1, sheet.activeIndex)
+    val existing = sheet.page
+    val down = Tip(300f, 620f)
+    val origin = sheet.pageOrigin()
+    arm()
+    send(ACTION_DOWN, down, pressed = true)
+    assertEquals(1, sheet.displayedStrokes().size)
+    resizeFirst(320f)
+    assertNotEquals(origin, sheet.pageOrigin())
+    send(ACTION_UP, down)
+    assertSame(existing, sheet.page)
+
+    open(pages = 2)
+    sheet.scrollToPage(1)
+    val fixed = sheet.pageOrigin()
+    val strip = sheet.transform!!.origin
+    send(ACTION_DOWN, pen)
+    send(ACTION_MOVE, pen.copy(x = 390f))
+    resizeFirst(sheet.pages[0].height + 120f)
+    assertNotEquals(strip, sheet.transform!!.origin)
+    assertEquals(fixed, sheet.pageOrigin())
+    send(ACTION_UP, pen.copy(x = 440f))
+    assertEquals(3, sheet.page.strokes.single().points.size)
+  }
+
+  fun ignoreMovesUntilAnotherContact() {
+    open()
+    send(ACTION_DOWN, pen)
+    send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), pen, palm)
+    sheet.zoomStep(1.25)
+    val zoom = sheet.transform!!.zoom
+    send(ACTION_MOVE, pen.copy(x = 305f), palm)
+    send(ACTION_MOVE, palm, pen.copy(x = 265f))
+    send(ACTION_POINTER_UP, palm, pen)
+    send(ACTION_UP, pen)
+    assertEquals(zoom, sheet.transform!!.zoom, .00001)
+    freshDot(1)
+    open(pages = 2)
+    sheet.scrollToPage(1)
+    dot()
+    sheet.scrollToPage(0)
+    send(ACTION_DOWN, finger)
+    arm()
+    sheet.scrollToPage(1)
+    send(ACTION_UP, finger)
+    dot()
+    assertEquals(2, sheet.page.strokes.size)
+  }
+
+  fun aPalmDoesNotInvokeUndoOrCancelAnIndependentHover() {
+    open()
+    var undos = 0
+    sheet.onUndoGesture = { undos++ }
+    val other = finger.copy(x = 400f, id = 9)
+    send(ACTION_DOWN, finger)
+    send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), finger, other)
+    send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), finger, other.copy(size = palm.size))
+    send(ACTION_UP, finger)
+    assertEquals(0, undos)
+    send(ACTION_DOWN, palm)
+    arm()
+    send(ACTION_UP, palm)
+    send(ACTION_HOVER_MOVE, pen)
+    assertEquals(1, wheels)
+  }
+
+  fun aLostContactDoesNotSeekAudioOnTheDestinationPage() {
+    val part = RecordingPart("part", Asset("a".repeat(64), 100, "audio/mp4"), 20_000)
+    try {
+      open(pages = 2)
+      sheet.scrollToPage(1)
+      sheet.recordingTime = { AudioAnchor("part", 400) }
+      dot()
+      val note = NotebookDocument(recordings = listOf(Recording(parts = listOf(part))),
+        pages = sheet.pages, paginated = true)
+      sheet.listening.index = ListeningIndex(note)
+      var jumps = 0
+      var pans = 0
+      sheet.listening.onPan = { pans++ }
+      sheet.listening.onJump = { jumps++ }
+      val at = finger.copy(x = 320f, y = 320f)
+      sheet.scrollToPage(0)
+      send(ACTION_DOWN, at)
+      sheet.scrollToPage(1)
+      val other = at.copy(id = 9, x = 520f)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), at, other)
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), at, other)
+      assertEquals(0, pans)
+      assertTrue(sheet.listening.hitsAnchorAt(ScreenPoint(320.0, 320.0)))
+      send(ACTION_UP, at)
+      assertEquals(0, jumps)
+      send(ACTION_DOWN, at)
+      send(ACTION_UP, at.copy(size = palm.size))
+      assertEquals(0, jumps)
+      send(ACTION_DOWN, at.copy(size = palm.size))
+      send(ACTION_UP, at)
+      assertEquals(0, jumps)
+      send(ACTION_DOWN, at)
+      send(ACTION_MOVE, at.copy(y = 319f))
+      send(ACTION_UP, at.copy(y = 319f))
+      assertEquals(1, jumps)
+    } finally {
+      sheet.listening.index = null
+      sheet.recordingTime = { null }
+    }
+  }
+
+  fun textCannotBeReplayedOnTheNextPage() {
+    open(pages = 2)
+    sheet.scrollToPage(1)
+    dot()
+    val destination = sheet.page
+    val keyboard = sheet.tools.copy(selected = EditorTool.TEXT, drawWithFinger = true)
+    sheet.bind(sheet.pages, 0, keyboard, false, true)
+    size()
+    send(ACTION_DOWN, finger.copy(x = 220f, y = 320f))
+    sheet.bind(sheet.pages, 1, keyboard.copy(selected = EditorTool.ERASER), false, true)
+    size()
+    send(ACTION_MOVE, finger.copy(x = 440f, y = 320f))
+    send(ACTION_UP, finger.copy(x = 440f, y = 320f))
+    assertSame(destination, sheet.page)
+  }
+
+  fun cancelStillClearsTheButtonWhileWaitingForAFreshContact() {
+    open(pages = 2)
+    sheet.scrollToPage(1)
+    dot()
+    sheet.scrollToPage(0)
+    send(ACTION_DOWN, pen.copy(x = 440f))
+    sheet.scrollToPage(1)
+    arm()
+    send(ACTION_CANCEL, pen)
+    dot()
+    assertEquals(2, sheet.page.strokes.size)
+  }
+
+  fun everyPointerParticipatesInPalmRejection() {
+    open()
+    val other = finger.copy(x = 400f, id = 9)
+    var undos = 0
+    sheet.onUndoGesture = { undos++ }
+    val start = sheet.transform!!.zoom
+    send(ACTION_DOWN, palm)
+    send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), palm, other)
+    send(ACTION_MOVE, palm, other.copy(x = 250f))
+    send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), palm, other)
+    send(ACTION_UP, finger)
+    assertEquals(start, sheet.transform!!.zoom, .00001)
+    for (first in listOf(false, true)) {
+      send(ACTION_DOWN, finger)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), if (first) palm else finger, other)
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), if (first) finger else palm, other)
+      send(ACTION_UP, finger)
+      assertEquals(0, undos)
+    }
+    open(pages = 2)
+    send(ACTION_DOWN, finger)
+    send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), finger, other)
+    sheet.scrollToPage(1)
+    send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), finger, other)
+    send(ACTION_UP, finger)
+    assertEquals(0, undos)
+  }
+
+  fun stationaryReflowAtFractionalScale() {
+    for (width in intArrayOf(917, 990, 1_000, 1_051, 1_080, 1_100, 1_180, 1_200, 1_230, 1_270, 1_300, 1_317, 1_332, 1_366)) {
+      open(pages = 2)
+      size(width)
+      sheet.scrollToPage(1)
+      send(ACTION_DOWN, pen)
+      send(ACTION_MOVE, pen.copy(x = 390f))
+      val first = sheet.pages[0]
+      sheet.bind(listOf(first.copy(height = first.height + 120f), sheet.page), 1, sheet.tools, false, true)
+      size(width)
+      send(ACTION_UP, pen.copy(x = 440f))
+      assertEquals("width=$width", 1, sheet.page.strokes.size)
+      assertEquals(3, sheet.page.strokes.single().points.size)
+    }
+  }
+
+  fun cancelledChildDoesNotLeaveAnArmedButton() {
+    for (bar in listOf(false, true)) {
+      open(pages = 2)
+      dot()
+      val at = if (bar) {
+        sheet.scroll.shown()
+        val handle = checkNotNull(sheet.scroll.thumb())
+        finger.copy(x = handle.centerX(), y = handle.centerY())
+      } else {
+        val page = sheet.page.copy(text = PageText("Scrivo qui"))
+        sheet.bind(page, sheet.tools.copy(selected = EditorTool.TEXT), false, false)
+        size()
+        finger.copy(x = 84f, y = 84f)
+      }
+      send(ACTION_DOWN, at)
+      assertEquals(bar, sheet.scroll.dragging)
+      arm()
+      send(ACTION_CANCEL, at)
+      assertFalse(sheet.scroll.dragging)
+      dot()
+      assertEquals("scroll bar=$bar", 2, sheet.page.strokes.size)
+      send(ACTION_HOVER_MOVE, pen)
+      assertEquals(0, wheels)
+    }
+  }
+
+  fun interruptingTheEraserWithTheEyedropperLeavesTheOriginal() {
+    for (inContact in listOf(true, false)) {
+      open()
+      dot()
+      val before = sheet.page
+      arm()
+      if (inContact) send(ACTION_DOWN, pen, pressed = true)
+      sheet.eyedropperActive = true
+      sheet.eyedropperActive = false
+      if (inContact) send(ACTION_UP, pen)
+      assertSame(before, sheet.page)
+      dot()
+      assertEquals(2, sheet.page.strokes.size)
+    }
+  }
+
+  fun turningOffFingerDrawingCancelsOnlyTheFingerEraser() {
+    for (usePen in listOf(false, true)) {
+      open(useFinger = true)
+      dot()
+      val tool = sheet.tools.copy(selected = EditorTool.ERASER)
+      sheet.bind(sheet.page, tool, false, false)
+      val point = if (usePen) pen else finger.copy(x = pen.x, y = pen.y)
+      send(ACTION_DOWN, point)
+      sheet.bind(sheet.page, tool.copy(drawWithFinger = false), false, false)
+      send(ACTION_UP, point)
+      assertEquals(if (usePen) 0 else 1, sheet.page.strokes.size)
+    }
+  }
+
+  fun movementBetweenPointerTransitionsIsNotATap() {
+    val first = finger.copy(x = 320f)
+    val second = finger.copy(id = 9)
+    val moved = first.copy(x = 520f)
+    var undos = 0
+    sheet.onUndoGesture = { undos++ }
+    for (shift in 0..2) {
+      open()
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), if (shift == 1) moved else first, second)
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), if (shift == 2) moved else first, second)
+      send(ACTION_UP, first)
+      assertEquals(1, undos)
+    }
+  }
+
+  fun draggingTheRulerIgnoresASeparatePalm() {
+    open()
+    sheet.rulerVisible = true
+    try {
+      val ruler = requireNotNull(sheet.ruler).copy(cx = 540.0, cy = 390.0)
+      val first = finger.copy(x = 540f, y = 390f)
+      val moved = first.copy(x = 620f, y = 450f)
+      val other = palm.copy(id = 9)
+      val start = sheet.transform
+      for (swapped in listOf(false, true)) {
+        // Independent drags, never a pair of taps on the central angle badge.
+        now += 1_000
+        sheet.ruler = ruler
+        send(ACTION_DOWN, first)
+        if (swapped) send(ACTION_POINTER_DOWN, other, first)
+        else send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), first, other)
+        send(ACTION_MOVE, moved, other.copy(x = 910f))
+        send(ACTION_POINTER_UP, other, moved)
+        send(ACTION_UP, moved)
+        val current = requireNotNull(sheet.ruler)
+        assertEquals(620.0, current.cx, 1.0)
+        assertEquals(450.0, current.cy, 1.0)
+        assertEquals(ruler.displayDegrees, current.displayDegrees)
+        assertEquals(start, sheet.transform)
+        // If the ruler's own finger turns out to be a palm it must stop moving.
+        send(ACTION_DOWN, moved)
+        send(ACTION_MOVE, moved.copy(x = 750f, size = palm.size))
+        send(ACTION_UP, moved.copy(x = 750f))
+        assertEquals(current, sheet.ruler)
+      }
+    } finally { sheet.rulerVisible = false }
+  }
+
+  fun navigationSeparatesTapsAndReleasesBothRulerHandles() {
+    open(pages = 2)
+    dot(finger)
+    sheet.scrollToPage(1)
+    dot(finger)
+    assertEquals(1.0, sheet.transform!!.zoom, .0001)
+    sheet.zoomStep(1.1)
+    dot(finger)
+    assertEquals(1.1, sheet.transform!!.zoom, .0001)
+
+    sheet.rulerVisible = true
+    try {
+      val first = finger.copy(x = 400f, y = 390f)
+      val second = finger.copy(x = 700f, y = 390f, id = 9)
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
+      val ruler = requireNotNull(sheet.ruler)
+      sheet.scrollToPage(0)
+      send(ACTION_MOVE, first.copy(y = 490f), second.copy(y = 490f))
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
+      send(ACTION_UP, first)
+      assertEquals(ruler, sheet.ruler)
+    } finally { sheet.rulerVisible = false }
+  }
+
+  private fun size(width: Int = 1080) {
+    sheet.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    sheet.layout(0, 0, width, 780)
+  }
+}
