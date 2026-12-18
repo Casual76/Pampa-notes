@@ -100,6 +100,14 @@ class QuadernoActivity : ComponentActivity() {
     if (savedInstanceState == null) handleIncomingIntent(intent)
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      NoteTextClipboard.retry(this)
+      InkClipboard.retry(this)
+    }
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
@@ -531,7 +539,8 @@ private fun NotebookPages(
         val session = sessionForKey
         val editorState by session.state.collectAsStateWithLifecycle()
         // H2 · Copre la nota bloccata sia da ribloccata sia durante tutta l'animazione di chiusura (`session !== active`).
-        val lockedNow = editorState.document.info.locked && (model.relocked || session !== active)
+        val lockedNow = if (session === active) model.relocked
+        else editorState.document.info.locked || model.closingLocked
         val lockedTitle = editorState.document.info.title.ifBlank { stringResource(R.string.note_untitled) }
         // BLOCKER-1 · Usa `visibleReferenceDoc` (verifica `unlockedNoteIds`) + `referenceVisible` reale per inset/chiusura.
         val refDoc = model.visibleReferenceDoc?.takeIf {
@@ -570,94 +579,99 @@ private fun NotebookPages(
         ) {
           Row(Modifier.fillMaxSize().onSizeChanged { splitWidthPx = it.width }) {
             Box(Modifier.weight(if (refDoc != null) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
-              NotebookEditor(
-                session = session,
-                reading = model.reading,
-                media = model.media,
-                player = model.player,
-                voiceEdits = model.voiceEdits,
-                onRecord = {
-                  model.requestRecordingPermission()
-                  launchMicPermission()
-                },
-                onAppendRecording = { recordingId ->
-                  model.requestRecordingPermission(appendToRecordingId = recordingId)
-                  launchMicPermission()
-                },
-                onMoveRecording = { recordingId, targetNoteId ->
-                  model.moveRecording(recordingId, targetNoteId, authenticator)
-                },
-                moveRecordingCandidates = moveCandidates,
-                onRetrySamsungConversion = model::retrySamsungConversion,
-                onRecover = model::recoverRecording,
-                onKeepLocal = model::keepLocalCopy,
-                onResolveConflict = model::openConflictResolution,
-                onBack = model::close,
-                onEditorInput = model::editorInput,
-                onAddPdf = { scope.launch {
-                  if (model.expectPdf()) {
-                    try {
-                      pdf.launch(arrayOf("application/pdf"))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                      model.addPdf(null)
-                      model.message = resources.getString(R.string.qn_import_failed)
+              NoteClipboardScope(
+                session.noteId, protected = { !model.acceptsClipboard(session, false) },
+                allowed = { model.acceptsClipboard(session, editorState.document.info.locked) },
+              ) {
+                NotebookEditor(
+                  session = session,
+                  reading = model.reading,
+                  media = model.media,
+                  player = model.player,
+                  voiceEdits = model.voiceEdits,
+                  onRecord = {
+                    model.requestRecordingPermission()
+                    launchMicPermission()
+                  },
+                  onAppendRecording = { recordingId ->
+                    model.requestRecordingPermission(appendToRecordingId = recordingId)
+                    launchMicPermission()
+                  },
+                  onMoveRecording = { recordingId, targetNoteId ->
+                    model.moveRecording(recordingId, targetNoteId, authenticator)
+                  },
+                  moveRecordingCandidates = moveCandidates,
+                  onRetrySamsungConversion = model::retrySamsungConversion,
+                  onRecover = model::recoverRecording,
+                  onKeepLocal = model::keepLocalCopy,
+                  onResolveConflict = model::openConflictResolution,
+                  onBack = model::close,
+                  onEditorInput = model::editorInput,
+                  onAddPdf = { scope.launch {
+                    if (model.expectPdf()) {
+                      try {
+                        pdf.launch(arrayOf("application/pdf"))
+                      } catch (_: android.content.ActivityNotFoundException) {
+                        model.addPdf(null)
+                        model.message = resources.getString(R.string.qn_import_failed)
+                      }
                     }
-                  }
-                } },
-                onPaper = model::paper,
-                onSpacing = model::spacing,
-                onPaperTint = model::paperTint,
-                onPaperTemplate = model::paperTemplate,
-                pageScrollMode = model.device.pageScrollMode,
-                onPageScrollMode = model.device::choosePageScrollMode,
-                fingerTapUndo = model.device.fingerTapUndo,
-                leftHanded = model.device.leftHanded,
-                onImage = { center ->
-                  model.expectImage(center)
-                  try {
-                    image.launch(arrayOf("image/*"))
-                  } catch (_: ActivityNotFoundException) {
-                    model.insertImage(null)
-                    model.message = resources.getString(R.string.qn_photo_failed)
-                  }
-                },
-                onIncomingPhoto = model::receivePhoto,
-                onNotice = { model.message = resources.getString(it) },
-                onNoticeText = { model.message = it },
-                onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
-                onPrint = model::preparePrint,
-                onAria = model::ariaFromPage,
-                ariaVisible = ariaVisible,
-                onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
-                onSwitch = { switching = true },
-                initialDark = initialDark,
-                defaultDrawWithFinger = model.device.defaultDrawWithFinger,
-                searchJump = model.pendingSearchJump,
-                onConsumeSearchJump = { model.consumeSearchJump() },
-                onSearchAllNotes = model::searchAllNotesFromEditor,
-                onToggleLock = { model.toggleActiveNoteLock(authenticator) },
-                onCopiedInk = { model.noteCopiedInk(session.noteId) },
-                onScan = model::startScanInEditor,
-                onSharePdf = model::shareActivePdf,
-                onSharePage = { model.shareActivePage() },
-                onSharePageRegion = { top, height -> model.shareActivePage(top, height) },
-                onShareSelection = model::shareSelection,
-                onOpenLink = onOpenLink,
-                referenceOpen = model.referenceDoc != null,
-                referenceVisible = refDoc != null,
-                splitAvailable = splitAllowed,
-                onOpenReference = { pickingReference = true },
-                onCloseReference = model::closeReference,
-                editorDrafts = model.editorDrafts,
-                wheelQuickAction = model.device.wheelQuickAction,
-                allLibraryTags = allLibraryTags,
-                onShowDetails = { model.openNoteDetails(session.noteId) },
-                onShareAudio = model::shareRecordingAudio,
-                onShareTranscript = model::shareRecordingTranscript,
-                loadWaveform = model::loadRecordingWaveform,
-                loadQueueStatuses = model::recordingQueueStatuses,
-                queueVersion = model.transcriptionQueueVersion,
-              )
+                  } },
+                  onPaper = model::paper,
+                  onSpacing = model::spacing,
+                  onPaperTint = model::paperTint,
+                  onPaperTemplate = model::paperTemplate,
+                  pageScrollMode = model.device.pageScrollMode,
+                  onPageScrollMode = model.device::choosePageScrollMode,
+                  fingerTapUndo = model.device.fingerTapUndo,
+                  leftHanded = model.device.leftHanded,
+                  onImage = { center ->
+                    model.expectImage(center)
+                    try {
+                      image.launch(arrayOf("image/*"))
+                    } catch (_: ActivityNotFoundException) {
+                      model.insertImage(null)
+                      model.message = resources.getString(R.string.qn_photo_failed)
+                    }
+                  },
+                  onIncomingPhoto = model::receivePhoto,
+                  onNotice = { model.message = resources.getString(it) },
+                  onNoticeText = { model.message = it },
+                  onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
+                  onPrint = model::preparePrint,
+                  onAria = model::ariaFromPage,
+                  ariaVisible = ariaVisible,
+                  onTranscribe = if (model.canTranscribe) model::transcribeAll else null,
+                  onSwitch = { switching = true },
+                  initialDark = initialDark,
+                  defaultDrawWithFinger = model.device.defaultDrawWithFinger,
+                  searchJump = model.pendingSearchJump,
+                  onConsumeSearchJump = { model.consumeSearchJump() },
+                  onSearchAllNotes = model::searchAllNotesFromEditor,
+                  onToggleLock = { model.toggleActiveNoteLock(authenticator) },
+                  acceptsClipboard = { model.acceptsClipboard(session, it) },
+                  onScan = model::startScanInEditor,
+                  onSharePdf = model::shareActivePdf,
+                  onSharePage = { model.shareActivePage() },
+                  onSharePageRegion = { top, height -> model.shareActivePage(top, height) },
+                  onShareSelection = model::shareSelection,
+                  onOpenLink = onOpenLink,
+                  referenceOpen = model.referenceDoc != null,
+                  referenceVisible = refDoc != null,
+                  splitAvailable = splitAllowed,
+                  onOpenReference = { pickingReference = true },
+                  onCloseReference = model::closeReference,
+                  editorDrafts = model.editorDrafts,
+                  wheelQuickAction = model.device.wheelQuickAction,
+                  allLibraryTags = allLibraryTags,
+                  onShowDetails = { model.openNoteDetails(session.noteId) },
+                  onShareAudio = model::shareRecordingAudio,
+                  onShareTranscript = model::shareRecordingTranscript,
+                  loadWaveform = model::loadRecordingWaveform,
+                  loadQueueStatuses = model::recordingQueueStatuses,
+                  queueVersion = model.transcriptionQueueVersion,
+                )
+              }
             }
             if (refDoc != null) {
               Box(
@@ -710,6 +724,7 @@ private fun NotebookPages(
               Box(Modifier.weight((1f - dragRatio).coerceIn(0.35f, 0.65f)).fillMaxHeight()) {
                 ReferenceNotePane(
                   document = refDoc,
+                  clipboardAllowed = { model.visibleReferenceDoc === refDoc && !model.relocked },
                   media = model.media,
                   initialDark = initialDark,
                   pageScrollMode = model.device.pageScrollMode,

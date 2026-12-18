@@ -2,8 +2,10 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
@@ -16,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.ink.InkClip
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
@@ -25,11 +28,13 @@ import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import dev.pampa.pampanotes.quaderno.tools.PenPreset
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -41,6 +46,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowClipboardManager
 
 /** N1 · I punti della revisione indipendente, sul foglio vero attaccato a una finestra. */
 @RunWith(RobolectricTestRunner::class)
@@ -197,6 +206,368 @@ class SheetReviewTest {
     assertEquals(1, outcome.missingPhotos)
     assertEquals(1, second.state.value.page.strokes.size)
     assertTrue(second.state.value.page.images.isEmpty())
+  }
+
+  // Lotto J · Un taglio con foto finisce quando le foto sono copiate. Se nel frattempo gli appunti hanno altro, il taglio
+  // non deve togliere i tratti: non sono più da nessuna parte.
+  private fun cutWithSlowPhoto(meanwhile: (NotebookSession) -> Unit): NotebookSession {
+    val note = NotebookDocument(pages = listOf(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f),
+      line("b", 200f, 600f, 300f, 620f)), images = listOf(photo))))
+    val session = NotebookSession(note) { saved, _ -> saved }
+    sheet.commitPage = { before, edited -> session.editFrom(before, edited) }
+    open(session.state.value.page)
+    sheet.noteId = note.info.id
+    val release = CountDownLatch(1)
+    sheet.onCopied = { entry ->
+      InkClipboard.fill(context, entry) { _, file ->
+        release.await(5, TimeUnit.SECONDS)
+        file.writeBytes(ByteArray(1000))
+      }
+    }
+    select(150f, 120f, 760f, 260f)
+    assertEquals(setOf("a", "photo"), sheet.selectedObjects()?.first)
+    assertTrue(sheet.copySelection(cut = true))
+    val cut = requireNotNull(InkClipboard.entry)
+    meanwhile(session)
+    release.countDown()
+    waitFor("taglio chiuso") { cut.settled }
+    idle(50)
+    return session
+  }
+
+  @Test fun aCutSupersededByANewCopyKeepsItsStrokes() {
+    val session = cutWithSlowPhoto { s ->
+      val other = requireNotNull(InkClip.capture(s.state.value.page, setOf("b")))
+      InkClipboard.copy(context, s.noteId, other, null)
+    }
+    assertEquals(setOf("a", "b"), session.state.value.page.strokes.map { it.id }.toSet())
+  }
+
+  @Test fun aCutRevokedByTheLockKeepsItsStrokes() {
+    val session = cutWithSlowPhoto { InkClipboard.clearAsync(context) }
+    assertNull(InkClipboard.entry)
+    assertEquals(setOf("a", "b"), session.state.value.page.strokes.map { it.id }.toSet())
+  }
+
+  // Lotto J · La PNG per le altre app non deve uscire senza una foto che il foglio non ha ancora decodificato.
+  @Test fun theSystemImageNeverDropsAPhoto() {
+    open(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f)), images = listOf(photo)))
+    sheet.bitmap = { _, _ -> null } // foto non ancora in memoria (fuori vista, LRU, nota lunga)
+    select(150f, 120f, 760f, 260f)
+    assertEquals(setOf("a", "photo"), sheet.selectedObjects()?.first)
+    clipboard.setPrimaryClip(ClipData.newPlainText("altro", "prima"))
+    assertTrue(sheet.copySelection(cut = false))
+    waitFor("appunti sistemati") { InkClipboard.idle }
+    assertNotEquals("PNG senza la foto", "image/png", clipboard.primaryClip?.description?.getMimeType(0))
+  }
+
+  @Test fun changingTheTextClipboardPreventsBothTheCutAndALatePng() {
+    val session = cutWithSlowPhoto {
+      clipboard.setPrimaryClip(ClipData.newPlainText("prova", "nuovo"))
+    }
+    waitFor("completamento del PNG") { InkClipboard.idle }
+    assertEquals("nuovo", clipboard.primaryClip?.getItemAt(0)?.text)
+    assertFalse(InkClipboard.preferred(context))
+    assertEquals(listOf("a", "b"), session.state.value.page.strokes.map { it.id })
+    assertEquals(listOf(photo), session.state.value.page.images)
+  }
+
+  @Test fun aNewSelectionWithTheSameIdsDoesNotAuthorizeTheOldCut() {
+    cutWithSlowPhoto {
+      val old = sheet.selection.ids
+      sheet.clearSelection()
+      sheet.selection.select(old)
+    }
+    assertTrue(edits.isEmpty())
+    assertEquals(setOf("a", photo.id), sheet.selection.ids)
+  }
+
+  @Test fun aPageWithTheSameIdButDifferentPhotosInvalidatesTheCut() {
+    val moved = photo.copy(left = 450f)
+    cutWithSlowPhoto { sheet.bind(sheet.page.copy(images = listOf(moved)), lasso, false, false) }
+    assertEquals(listOf(moved), sheet.page.images)
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun aDifferentDocumentCannotCompleteACutOfTheSamePage() {
+    cutWithSlowPhoto { sheet.noteId = "altra" }
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun aPhotoRevokedDuringTheCopyInvalidatesTheCut() {
+    cutWithSlowPhoto { sheet.missingMedia = setOf(photo.asset.sha256) }
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun anExternalCopyDuringPngEncodingIsNeverOverwrittenOrCleared() {
+    val content = requireNotNull(InkClip.capture(NotePage(images = listOf(photo)), setOf(photo.id)))
+    val started = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    InkClipboard.copy(context, "n", content, {
+      started.countDown()
+      check(resume.await(5, TimeUnit.SECONDS))
+      Bitmap.createBitmap(12, 8, Bitmap.Config.ARGB_8888)
+    })
+    try {
+      assertTrue(started.await(5, TimeUnit.SECONDS))
+      clipboard.setPrimaryClip(ClipData.newPlainText("prova", "ultima"))
+    } finally { resume.countDown() }
+    waitFor("PNG superato") { InkClipboard.idle }
+    assertEquals("ultima", clipboard.primaryClip?.getItemAt(0)?.text)
+    assertTrue(InkClipboard.directory(context).listFiles().isNullOrEmpty())
+  }
+
+  @Test fun shareNeverSilentlyOmitsThePhotoOrUsesAPlaceholder() {
+    open(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f)), images = listOf(photo)))
+    sheet.selection.select(setOf("a", photo.id))
+    val render = sheet.captureSelectionBitmap()
+    assertNull(runBlocking(Dispatchers.IO) { render?.invoke() })
+    sheet.missingMedia = setOf(photo.asset.sha256)
+    assertNull(sheet.captureSelectionBitmap())
+    sheet.offersPicture = false
+    assertNull(sheet.captureSelectionBitmap())
+  }
+
+  @Implements(ClipboardManager::class)
+  class HiddenClipboard : ShadowClipboardManager() {
+    var hidden = false
+    var ignorePng = false
+    var hideAfterPng = false
+    var attempts = 0
+
+    @Implementation override fun setPrimaryClip(clip: ClipData?) {
+      if (clip?.description?.hasMimeType("image/png") == true) {
+        attempts++
+        if (ignorePng) return
+        if (hideAfterPng) hidden = true
+      }
+      super.setPrimaryClip(clip)
+    }
+
+    @Implementation override fun getPrimaryClipDescription(): ClipDescription? =
+      if (hidden) null else super.getPrimaryClipDescription()
+  }
+
+  @Test @Config(sdk = [34], shadows = [HiddenClipboard::class])
+  fun silentlyIgnoredPngKeepsTheReservationAndWarnsThatTheCopyIsInternal() {
+    val manager = Shadow.extract<HiddenClipboard>(clipboard)
+    manager.ignorePng = true
+    val notices = mutableListOf<Int>()
+    sheet.onPictureNotice = { notices += it }
+    open(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f))))
+    sheet.selection.select(setOf("a"))
+    assertTrue(sheet.copySelection(cut = false))
+    waitFor("tentativo di pubblicazione") { InkClipboard.idle }
+    assertEquals(1, manager.attempts)
+    assertEquals("text/plain", clipboard.primaryClipDescription?.getMimeType(0))
+    assertTrue(InkClipboard.preferred(context))
+    assertEquals(listOf(R.string.qn_selection_internal_only), notices)
+    assertTrue(InkClipboard.directory(context).listFiles().isNullOrEmpty())
+    InkClipboard.clear(context)
+    assertFalse(clipboard.hasPrimaryClip())
+  }
+
+  @Test @Config(sdk = [34], shadows = [HiddenClipboard::class])
+  fun unconfirmedPngIsDeletedAndRevokedEvenIfTheDescriptionWasHiddenAfterWriting() {
+    val manager = Shadow.extract<HiddenClipboard>(clipboard)
+    manager.hideAfterPng = true
+    val notices = mutableListOf<Int>()
+    sheet.onPictureNotice = { notices += it }
+    open(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f))))
+    sheet.selection.select(setOf("a"))
+    assertTrue(sheet.copySelection(cut = false))
+    waitFor("esito non confermato") { InkClipboard.idle }
+    assertEquals(1, manager.attempts)
+    assertEquals(listOf(R.string.qn_selection_internal_only), notices)
+    assertTrue(InkClipboard.directory(context).listFiles().isNullOrEmpty())
+    InkClipboard.clearAsync(context)
+    manager.hidden = false
+    InkClipboard.retry(context)
+    assertFalse(clipboard.hasPrimaryClip())
+  }
+
+  @Test @Config(sdk = [34], shadows = [HiddenClipboard::class])
+  fun anUnreadableClipboardNeverAuthorizesACutAndRetryOnlyClearsOurOwnMarker() {
+    val manager = Shadow.extract<HiddenClipboard>(clipboard)
+    cutWithSlowPhoto { manager.hidden = true }
+    waitFor("fine del taglio") { InkClipboard.idle }
+    assertTrue(edits.isEmpty())
+    assertFalse(InkClipboard.preferred(context))
+    val original = requireNotNull(InkClipboard.entry).files.values.single()
+    InkClipboard.clearAsync(context)
+    waitFor("revoca senza focus") { InkClipboard.idle }
+    assertFalse(original.exists())
+    assertTrue(clipboard.hasPrimaryClip())
+    manager.hidden = false
+    InkClipboard.retry(context)
+    assertFalse(clipboard.hasPrimaryClip())
+
+    assertTrue(sheet.copySelection(cut = false))
+    manager.hidden = true
+    InkClipboard.clearAsync(context)
+    clipboard.setPrimaryClip(ClipData.newPlainText("Quaderno", "altro"))
+    manager.hidden = false
+    InkClipboard.retry(context)
+    assertEquals("altro", clipboard.primaryClip!!.getItemAt(0).text)
+  }
+
+  @Test fun revocationInOnCopiedPreventsEvenAnImmediateStrokeCut() {
+    open(NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f))))
+    sheet.selection.select(setOf("a"))
+    sheet.onCopied = { InkClipboard.clearAsync(context) }
+    assertTrue(sheet.copySelection(cut = true))
+    assertTrue(edits.isEmpty())
+    assertNull(InkClipboard.entry)
+    assertEquals(setOf("a"), sheet.selection.ids)
+  }
+
+  @Test fun detachingDuringCutWarnsAndLeavesACopyButNeverDeletes() {
+    val notices = mutableListOf<Int>()
+    sheet.onPictureNotice = { notices += it }
+    val session = cutWithSlowPhoto {
+      activity.get().setContentView(View(context))
+    }
+    waitFor("fine della copia interna") { InkClipboard.idle }
+    assertEquals(listOf(R.string.qn_cut_copy_only), notices)
+    assertTrue(requireNotNull(InkClipboard.entry).ready)
+    assertEquals(listOf("a", "b"), session.state.value.page.strokes.map { it.id })
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun losingAndRegainingFocusDoesNotRestoreAPendingCut() {
+    cutWithSlowPhoto {
+      sheet.onWindowFocusChanged(false)
+      sheet.onWindowFocusChanged(true)
+    }
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun aTextCommandRevokesTheEntryEvenIfItsSystemCopyIsCleared() {
+    lateinit var stale: InkClipboard.Entry
+    cutWithSlowPhoto {
+      stale = requireNotNull(InkClipboard.entry)
+      clipboard.setPrimaryClip(ClipData.newPlainText("", "testo"))
+      InkClipboard.copiedText()
+      clipboard.clearPrimaryClip()
+    }
+    assertFalse(stale.isCurrent)
+    assertTrue(stale.files.isEmpty())
+    assertNull(InkClipboard.entry)
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun sessionRefusalDoesNotFallBackToARegularEdit() {
+    val notices = mutableListOf<Int>()
+    sheet.onPictureNotice = { notices += it }
+    sheet.commitCut = { _, _ -> null }
+    cutWithSlowPhoto {}
+    assertTrue(edits.isEmpty())
+    assertTrue(R.string.qn_cut_copy_only in notices)
+  }
+
+  @Test fun protectedEntriesCannotRenderOrShareAndAreUnusableAfterRevocation() {
+    val page = NotePage(strokes = listOf(line("a", 200f, 200f, 300f, 220f)))
+    open(page)
+    sheet.selection.select(setOf("a"))
+    sheet.offersPicture = false
+    assertTrue(sheet.copySelection(cut = false))
+    val entry = requireNotNull(InkClipboard.entry)
+    assertTrue(entry.protectedNote)
+    assertNull(sheet.captureSelectionBitmap())
+    InkClipboard.publish(entry, { true }, { fail() }) { error("Non deve disegnare la selezione") }
+    waitFor("copia protetta") { InkClipboard.idle }
+    assertNotEquals("image/png", clipboard.primaryClipDescription?.getMimeType(0))
+    InkClipboard.clearAsync(context)
+    assertFalse(entry.isCurrent)
+    assertFalse(InkClipboard.cutIfCurrent(entry) { fail() })
+    assertTrue(InkClipboard.directory(context).listFiles().isNullOrEmpty())
+  }
+
+  private fun stripedPng(): ByteArray {
+    val bitmap = Bitmap.createBitmap(12, 8, Bitmap.Config.ARGB_8888)
+    try {
+      bitmap.eraseColor(Color.RED)
+      for (y in 0 until 8) for (x in 3 until 9) bitmap.setPixel(x, y, if (x < 6) Color.CYAN else Color.BLUE)
+      return ByteArrayOutputStream().use {
+        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        it.toByteArray()
+      }
+    } finally { bitmap.recycle() }
+  }
+
+  @Config(sdk = [34]) // Robolectric rende disponibile il collegamento ImageDecoder per i file su API 34.
+  @Test fun privatePhotosRenderEachCropWithoutCacheOrExcludedPixelsForBothCommands() {
+    val bytes = stripedPng()
+    val asset = photo.asset.copy(bytes = bytes.size.toLong())
+    val first = photo.copy(asset = asset, left = 20f, crop = Crop(left = .25f, right = .5f))
+    val second = first.copy(id = "altro", left = 160f, crop = Crop(left = .5f, right = .75f), rotation = 180f)
+    open(NotePage(images = listOf(first, second)))
+    sheet.selection.select(setOf(first.id, second.id))
+    sheet.bitmap = { _, _ -> error("La LRU non serve alla resa") }
+    val sources = mutableListOf<File>()
+    sheet.copySelectionAsset = { _, _, file ->
+      assertNotSame(Looper.getMainLooper(), Looper.myLooper())
+      sources += file
+      file.writeBytes(bytes)
+    }
+    fun verify(bitmap: Bitmap) {
+      try {
+        assertTrue(maxOf(bitmap.width, bitmap.height) <= 2048)
+        assertEquals(Color.CYAN, bitmap.getPixel(bitmap.width / 4, bitmap.height / 2))
+        assertEquals(Color.BLUE, bitmap.getPixel(bitmap.width * 3 / 4, bitmap.height / 2))
+        val row = IntArray(bitmap.width)
+        for (y in 0 until bitmap.height) {
+          bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+          assertFalse("Pixel esclusi nel PNG", row.any { Color.red(it) > Color.blue(it) })
+        }
+      } finally { bitmap.recycle() }
+    }
+    val render = requireNotNull(sheet.captureSelectionBitmap())
+    verify(requireNotNull(runBlocking(Dispatchers.IO) { render() }))
+    assertTrue(sources.none { it.exists() })
+    assertTrue(sheet.copySelection(cut = false))
+    waitFor("PNG pronto") { InkClipboard.idle }
+    assertEquals("image/png", clipboard.primaryClipDescription?.getMimeType(0))
+    val file = requireNotNull(InkClipboard.directory(context).listFiles()).single()
+    val original = requireNotNull(InkClipboard.entry).files.values.single()
+    assertFalse(original.startsWith(InkClipboard.directory(context)))
+    verify(requireNotNull(BitmapFactory.decodeFile(file.path)))
+    InkClipboard.clearAsync(context)
+    waitFor("eliminazione dei file revocati") { InkClipboard.idle }
+    assertFalse(original.exists())
+    assertFalse(file.exists())
+    assertNull(runBlocking(Dispatchers.IO) { render() })
+  }
+
+  @Test @Config(sdk = [34]) fun thePortionBeyondThePageNeverReappearsInTheSelection() {
+    val bytes = stripedPng()
+    val image = photo.copy(asset = photo.asset.copy(bytes = bytes.size.toLong()), left = -60f)
+    open(NotePage(images = listOf(image)))
+    sheet.selection.select(setOf(image.id))
+    sheet.copySelectionAsset = { _, _, file -> file.writeBytes(bytes) }
+    val render = requireNotNull(sheet.captureSelectionBitmap())
+    val result = requireNotNull(runBlocking(Dispatchers.IO) { render() })
+    try {
+      assertEquals(Color.WHITE, result.getPixel(result.width / 3, result.height / 2))
+      assertEquals(Color.BLUE, result.getPixel(result.width * 2 / 3, result.height / 2))
+    } finally { result.recycle() }
+  }
+
+  @Config(sdk = [34])
+  @Test fun oneEmptyCropRejectsTheEntirePngButKeepsTheOriginalAndCutsOnce() {
+    val bytes = stripedPng()
+    val full = photo.copy(asset = photo.asset.copy(bytes = bytes.size.toLong()))
+    val empty = full.copy(id = "seconda", left = 100f, crop = Crop(left = .499f, right = .501f))
+    open(NotePage(images = listOf(full, empty)))
+    sheet.selection.select(setOf(full.id, empty.id))
+    sheet.copySelectionAsset = { _, _, file -> file.writeBytes(bytes) }
+    val render = requireNotNull(sheet.captureSelectionBitmap())
+    assertNull(runBlocking(Dispatchers.IO) { render() })
+    assertTrue(sheet.copySelection(cut = true))
+    waitFor("taglio senza PNG") { InkClipboard.idle && edits.size == 1 }
+    assertTrue(sheet.page.images.isEmpty())
+    assertTrue(requireNotNull(InkClipboard.entry).ready)
+    assertNotEquals("image/png", clipboard.primaryClipDescription?.getMimeType(0))
   }
 
   // L5 · Nella stessa nota le foto ci sono già: niente copie; un file degli appunti sparito è una foto mancante, detta.

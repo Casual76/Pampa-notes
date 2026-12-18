@@ -254,14 +254,14 @@ class NotebookSearchIndexTest {
     assertTrue(merged.note.info.locked)
     assertEquals("Titolo aggiornato", merged.note.info.title)
 
-    // D54 · `NotebookSession.lock` non è annullabile da `undo()`.
+    // D54 · `NotebookSession.changeLock` non è annullabile da `undo()`.
     val session = NotebookSession(lockedDoc) { d, f -> store.save(d, f) }
     session.rename("Nuovo titolo")
-    session.lock(false)
+    runBlocking { assertTrue(session.changeLock(false) { store.inspect(session.noteId).info.locked }.commandSaved) }
     assertFalse(session.state.value.document.info.locked)
     session.undo()
     assertFalse("Undo non deve mai ri-bloccare o sbloccare la nota", session.state.value.document.info.locked)
-    session.lock(true)
+    runBlocking { assertTrue(session.changeLock(true) { store.inspect(session.noteId).info.locked }.commandSaved) }
     session.rename("Dopo blocco")
     session.undo()
     assertTrue("Undo non deve mai sbloccare una nota bloccata", session.state.value.document.info.locked)

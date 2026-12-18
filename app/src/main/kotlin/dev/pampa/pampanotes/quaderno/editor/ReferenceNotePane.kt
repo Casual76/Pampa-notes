@@ -66,6 +66,7 @@ internal fun ReferenceNotePane(
   initialPageIndex: Int = 0,
   onPageChanged: ((Int) -> Unit)? = null,
   modifier: Modifier = Modifier,
+  clipboardAllowed: () -> Boolean = { true },
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -270,6 +271,9 @@ internal fun ReferenceNotePane(
             sheet.eyedropperActive = false
             sheet.offersPicture = !info.locked
             sheet.editor.sensitiveClipboard = info.locked
+            sheet.editor.clipboardNoteId = info.id
+            sheet.editor.clipboardProtected = { info.locked }
+            sheet.editor.clipboardAllowed = clipboardAllowed
             sheet.missingMedia = document.missingMedia
             sheet.bind(
               document.pages,

@@ -1,8 +1,5 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -11,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -29,6 +25,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.TranscriptLinks
+import dev.pampa.pampanotes.quaderno.noteTextCopy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -154,7 +151,7 @@ internal fun TranscriptText(
         if (choices.size > 1) hits = choices
         else choices.singleOrNull()?.takeIf(::available)?.let { onPlay(it) }
       }
-      SpokenSection(version.text, page, sections, ::stillCurrent) {
+      SpokenSection(note.info.id, version.text, page, sections, ::stillCurrent) {
         if (requested == null && hits.isEmpty()) requested = it
       }
       JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
@@ -166,7 +163,7 @@ internal fun TranscriptText(
 
 @Composable
 private fun SpokenSection(
-  text: String, section: Int, index: SpokenPassages, current: () -> Boolean, choose: (Int) -> Unit,
+  noteId: String, text: String, section: Int, index: SpokenPassages, current: () -> Boolean, choose: (Int) -> Unit,
 ) {
   val page = index.pages[section]
   val ranges = remember(index, page) { index.ranges(page) }
@@ -174,7 +171,7 @@ private fun SpokenSection(
   var list by remember { mutableStateOf(false) }
   var plain by remember { mutableStateOf(false) }
   if (plain) {
-    SelectTranscript(text.substring(index.plain(section)), current) { plain = false }
+    SelectTranscript(noteId, text.substring(index.plain(section)), current) { plain = false }
     return
   }
   if (ranges.isNotEmpty()) {
@@ -206,29 +203,21 @@ private fun SpokenSection(
     }
     if (ranges.isNotEmpty()) FluidButton(stringResource(R.string.qn_transcript_select), { plain = true },
       style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-    SensitiveSelectionContainer(sensitive = true) { Text(highlighted, style = MaterialTheme.typography.bodyLarge) }
+    SensitiveSelectionContainer(sensitive = true, noteId = noteId) { Text(highlighted, style = MaterialTheme.typography.bodyLarge) }
   }
 }
 
 /** Display everything that will be copied, including consecutive groups of
  * links. The user's ordinary selection never competes with playback here. */
 @Composable
-private fun SelectTranscript(text: String, current: () -> Boolean, back: () -> Unit) {
-  val context = LocalContext.current
+private fun SelectTranscript(noteId: String, text: String, current: () -> Boolean, back: () -> Unit) {
+  val copy = noteTextCopy(noteId, sensitive = true)
   var result by remember(text) { mutableIntStateOf(0) }
   FluidButton(stringResource(R.string.qn_transcript_return), back, style = FluidButtonStyle.Plain,
     fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-  SensitiveSelectionContainer(sensitive = true) { Text(text, style = MaterialTheme.typography.bodyLarge) }
+  SensitiveSelectionContainer(sensitive = true, noteId = noteId) { Text(text, style = MaterialTheme.typography.bodyLarge) }
   FluidButton(stringResource(R.string.qn_transcript_copy), {
-    val copied = try {
-      val clipboard = context.getSystemService(ClipboardManager::class.java)
-      if (clipboard == null || !current()) false else {
-        val clip = ClipData.newPlainText("", text)
-        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        clipboard.setPrimaryClip(clip)
-        true
-      }
-    } catch (_: RuntimeException) { false }
+    val copied = current() && copy(text)
     result = if (copied) R.string.qn_transcript_copied else R.string.qn_clipboard_failed
   }, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
   if (result != 0) Text(stringResource(result), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

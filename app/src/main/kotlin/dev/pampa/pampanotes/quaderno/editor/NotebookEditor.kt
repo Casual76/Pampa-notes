@@ -133,8 +133,8 @@ internal fun NotebookEditor(
   onSearchAllNotes: ((String) -> Unit)? = null,
   /** D54 · Blocca o sblocca la nota aperta con impronta o PIN. */
   onToggleLock: (() -> Unit)? = null,
-  /** H11 · Segnala una copia di tratti/foto negli appunti interni così da svuotarli allo sfondo/chiusura se bloccata. */
-  onCopiedInk: () -> Unit = {},
+  /** Ricontrollo sincrono anche se la composizione sta ancora mostrando la pagina precedente. */
+  acceptsClipboard: (Boolean) -> Boolean = { it == session.state.value.document.info.locked },
   /** N6 · Fotocamera e scanner documenti (`engine-scan`) al punto visibile della pagina. */
   onScan: ((SheetPoint) -> Unit)? = null,
   /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
@@ -501,9 +501,13 @@ internal fun NotebookEditor(
     val sheet = canvas ?: return false
     if (readingOnly) return false
     val targetId = session.state.value.page.id
+    val protection = session.state.value.document.info.locked
     val point = at ?: sheet.visibleCenter()
     scope.launch {
-      when (val outcome = paster.paste(entry, session, targetId, point)) {
+      val outcome = paster.paste(entry, session, targetId, point) {
+        canvas === sheet && !readingOnly && !sheet.readingOnly && acceptsClipboard(protection)
+      }
+      when (outcome) {
         InkPaster.Outcome.Empty -> onNotice(R.string.qn_paste_ink_empty)
         InkPaster.Outcome.Waiting -> onNotice(R.string.qn_paste_ink_waiting)
         InkPaster.Outcome.TooLarge -> onNotice(R.string.qn_paste_ink_failed)
@@ -1055,7 +1059,10 @@ internal fun NotebookEditor(
                   selectionWork.cancel()
                   selection = it
                 }
-                sheet.onIncomingPhoto = onIncomingPhoto
+                sheet.onIncomingPhoto = { id, point, incoming ->
+                  incoming.destinationAvailable = { !readingOnly && !sheet.readingOnly && canvas === sheet }
+                  onIncomingPhoto(id, point, incoming)
+                }
                 sheet.editor.endTypingGroup = session::endTypingGroup
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo
@@ -1091,6 +1098,17 @@ internal fun NotebookEditor(
                 sheet.onOverflow = { overflow = it }
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.state.value.save == SaveState.SAVED) }
                 val latest = session.state.value
+                sheet.offersPicture = acceptsClipboard(false)
+                sheet.selectionAllowed = acceptsClipboard
+                sheet.commitCut = { before, edited ->
+                  session.cutFrom(before, edited, sheet.missingMedia)
+                }
+                sheet.copySelectionAsset = { id, asset, file -> media.copyAsset(id, asset, file) }
+                sheet.onPictureNotice = onNotice
+                sheet.editor.sensitiveClipboard = !sheet.offersPicture
+                sheet.editor.clipboardNoteId = session.noteId
+                sheet.editor.clipboardProtected = { !acceptsClipboard(false) }
+                sheet.editor.clipboardAllowed = { acceptsClipboard(latest.document.info.locked) }
                 if (latest.page.id != page.id) return@AndroidView
                 sheet.onImage = { selected ->
                   finish()
@@ -1120,7 +1138,6 @@ internal fun NotebookEditor(
                   onNoticeText(resources.getQuantityString(R.plurals.qn_cut_photos_kept, kept, kept))
                 }
                 sheet.onCopied = { entry ->
-                  onCopiedInk()
                   InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
                 }
                 sheet.savedSelectionPageId = page.id
@@ -1137,9 +1154,6 @@ internal fun NotebookEditor(
                   val darkPaper = dark && session.state.value.page.paperFollowsTheme
                   setTools(latestTools.pickInk(opaque, darkPaper))
                 }
-                // D54 / H11 · Una nota bloccata non mette PNG negli appunti e segna il testo copiato come sensibile.
-                sheet.offersPicture = !info.locked
-                sheet.editor.sensitiveClipboard = info.locked
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
                 sheet.bind(
                   latest.document.pages,

@@ -211,9 +211,11 @@ class NotebookStore internal constructor(
     }.also { stored -> notifyChanged(stored) }
 
   private fun saveLocalCopyLocked(document: NotebookDocument, files: Map<String, File>, title: String): NotebookDocument {
-    val copy = document.duplicateContent(title)
     val original = source(document.info.id)
     return original.takeIf { it.isFile }?.let(::ZipFile).use { zip ->
+      // Il conflitto può dipendere proprio dal blocco della nota da parte di un altro scrittore.
+      val locked = document.info.locked || (zip != null && NotebookArchive.privateIndexEntry(zip).info.locked)
+      val copy = document.copy(info = document.info.copy(locked = locked)).duplicateContent(title)
       val missing = copy.assets().filter {
         it.sha256 !in files && zip?.getEntry(NotebookArchive.blob(it.sha256)) == null
       }.mapTo(mutableSetOf()) { it.sha256 }

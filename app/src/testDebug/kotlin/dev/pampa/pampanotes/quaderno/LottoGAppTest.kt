@@ -9,6 +9,16 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
+import dev.pampa.pampanotes.core.quaderno.ink.InkClip
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.core.quaderno.model.InkPoints
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.quaderno.editor.InkPaster
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -16,6 +26,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Recording
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
@@ -23,6 +34,7 @@ import dev.pampa.pampanotes.quaderno.voiceexport.WaveformPeaks
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -407,9 +419,9 @@ class LottoGWaveformLockAppTest {
     rule.runOnUiThread { models.clear() }
   }
 
-  private fun launch() {
+  private fun launch(save: ((NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument)? = null) {
     rule.runOnUiThread {
-      val factory = viewModelFactory { initializer { QuadernoViewModel(app, SavedStateHandle()) } }
+      val factory = viewModelFactory { initializer { QuadernoViewModel(app, SavedStateHandle(), saveNote = save) } }
       model = ViewModelProvider(models, factory)[QuadernoViewModel::class.java]
     }
     awaitIdle()
@@ -430,6 +442,322 @@ class LottoGWaveformLockAppTest {
   }
 
   private fun cached(part: RecordingPart) = WaveformCache.read(key(part)) { true }
+
+  /** Uno store separato installa il file senza notificare il ViewModel, come quando manca la conferma. */
+  private fun lockInFlight(
+    initiallyLocked: Boolean = false,
+    failConfirmation: Boolean = false,
+    failSecondWrite: Boolean = false,
+    during: (NotebookSession) -> Unit = {},
+  ): NotebookSession {
+    val disk = NotebookStore(File(app.filesDir, "quaderno"))
+    val installed = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    var writes = 0
+    launch { doc, files, _ ->
+      writes++
+      if (failSecondWrite && writes == 2) throw IOException("seconda scrittura")
+      val stored = disk.save(doc, files)
+      if (writes == 1) {
+        installed.countDown()
+        check(resume.await(15, TimeUnit.SECONDS))
+        if (failConfirmation) throw UnconfirmedPublication(IOException("conferma"))
+      }
+      stored
+    }
+    val note = model.store.save(NotebookDocument(info = NoteInfo(locked = initiallyLocked)))
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val active = requireNotNull(model.session)
+    try {
+      rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
+      rule.waitUntil(5_000L) {
+        ShadowLooper.idleMainLooper()
+        installed.count == 0L
+      }
+      rule.runOnUiThread {
+        assertTrue(model.activeLocked)
+        assertTrue(active.state.value.document.info.locked)
+        model.onAppBackground()
+        model.onAppResume()
+        assertTrue(model.relocked)
+      }
+      during(active)
+    } finally {
+      resume.countDown()
+    }
+    awaitIdle()
+    return active
+  }
+
+  @Test fun unconfirmedLockKeepsInstalledProtectionAcrossStopAndRetry() {
+    val active = lockInFlight(failConfirmation = true)
+    assertTrue(model.store.inspect(active.noteId).info.locked)
+    assertTrue(active.state.value.document.info.locked)
+    assertTrue(model.relocked && model.secureScreen)
+    assertEquals(SaveState.FAILED, active.state.value.save)
+    active.retry()
+    assertTrue(runBlocking { withTimeout(5_000L) { active.flush() } })
+    assertTrue(model.store.inspect(active.noteId).info.locked)
+    assertTrue(model.relocked && model.secureScreen)
+  }
+
+  @Test fun confirmedLockSurvivesFailureOfQueuedEdit() {
+    val active = lockInFlight(failSecondWrite = true) { session ->
+      rule.runOnUiThread { session.rename("Titolo in attesa") }
+    }
+    assertEquals(SaveState.FAILED, active.state.value.save)
+    assertEquals("Titolo in attesa", active.state.value.document.info.title)
+    assertTrue(model.store.inspect(active.noteId).info.locked)
+    assertTrue(active.state.value.document.info.locked)
+    assertTrue(model.relocked && model.secureScreen)
+    assertEquals(app.getString(R.string.qlock_locked_done), model.message)
+    active.retry()
+    assertTrue(runBlocking { withTimeout(5_000L) { active.flush() } })
+    val saved = model.store.inspect(active.noteId)
+    assertTrue(saved.info.locked)
+    assertEquals("Titolo in attesa", saved.info.title)
+  }
+
+  @Test fun unconfirmedRemovalReadsInstalledFlagBeforeDroppingProtection() {
+    val active = lockInFlight(initiallyLocked = true, failConfirmation = true)
+    assertEquals(SaveState.FAILED, active.state.value.save)
+    assertFalse(model.store.inspect(active.noteId).info.locked)
+    assertFalse(active.state.value.document.info.locked)
+    assertFalse(model.activeLocked || model.relocked || model.secureScreen)
+    active.retry()
+    assertTrue(runBlocking { withTimeout(5_000L) { active.flush() } })
+    assertFalse(model.store.inspect(active.noteId).info.locked)
+  }
+
+  @Test fun freshAuthenticationDuringLockSaveSurvivesEarlierConfirmation() {
+    val active = lockInFlight {
+      rule.runOnUiThread { model.unlockActiveNote(auth) }
+      rule.waitUntil(5_000L) {
+        ShadowLooper.idleMainLooper()
+        !model.relocked
+      }
+      assertTrue(model.busy)
+    }
+    assertTrue(model.store.inspect(active.noteId).info.locked)
+    assertTrue(model.secureScreen)
+    assertFalse(model.relocked)
+    rule.runOnUiThread { model.onAppBackground() }
+    assertTrue(model.relocked)
+  }
+
+  @Test fun backgroundWhileLockSaveAwaitsConfirmationKeepsNoteAndWaveformCovered() {
+    val file = temp.newFile().also(::writeQuietWav)
+    val asset = Asset(NotebookArchive.sha256(file), file.length(), "audio/wav")
+    val part = RecordingPart(asset = asset, durationMs = 1000)
+    launch()
+    val note = model.store.save(NotebookDocument(recordings = listOf(Recording(parts = listOf(part)))),
+      mapOf(asset.sha256 to file))
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val changed = model.store.onNoteChanged
+    val published = CountDownLatch(1)
+    val confirm = CountDownLatch(1)
+    model.store.onNoteChanged = { doc ->
+      changed?.invoke(doc)
+      if (doc.info.id == note.info.id && doc.info.locked) {
+        published.countDown()
+        confirm.await(15, TimeUnit.SECONDS)
+      }
+    }
+    try {
+      rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
+      rule.waitUntil(5_000L) {
+        ShadowLooper.idleMainLooper()
+        published.count == 0L
+      }
+      rule.runOnUiThread {
+        assertTrue(model.busy)
+        assertFalse(model.authenticating)
+        model.onAppBackground()
+        model.onAppResume()
+        assertTrue(model.relocked)
+      }
+    } finally {
+      confirm.countDown()
+      model.store.onNoteChanged = changed
+    }
+    awaitIdle()
+    assertTrue(model.store.inspect(note.info.id).info.locked)
+    assertTrue(model.relocked)
+    assertTrue(model.secureScreen)
+    val result = runBlocking {
+      withTimeout(5_000) { model.waveformInForeground(part) { _, _ -> error("Nota coperta") } }
+    }
+    assertTrue(result.isEmpty())
+    rule.runOnUiThread { model.unlockActiveNote(auth) }
+    ShadowLooper.idleMainLooper()
+    assertFalse(model.relocked)
+    assertEquals(values, runBlocking { model.waveformInForeground(part) { _, _ -> values } })
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+  }
+
+  @Test fun failedLockRemovalAfterBackgroundRollsBackToCoveredNote() {
+    launch()
+    val note = model.store.save(NotebookDocument(info = NoteInfo(locked = true)))
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val active = requireNotNull(model.session)
+    val changed = model.store.save(note.copy(info = note.info.copy(title = "Revisione concorrente")))
+    // Il lock del documento ferma lo scrittore prima del conflitto con la revisione concorrente.
+    model.store.deliver(mapOf(changed.info.id to changed.revision)) {
+      rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
+      rule.waitUntil(5_000L) {
+        ShadowLooper.idleMainLooper()
+        active.state.value.save == SaveState.SAVING
+      }
+      rule.runOnUiThread {
+        assertTrue(model.secureScreen)
+        model.onAppBackground()
+        model.onAppResume()
+        assertTrue(model.relocked)
+      }
+    }
+    awaitIdle()
+    assertTrue(active.state.value.document.info.locked)
+    assertTrue(model.relocked)
+    assertTrue(model.secureScreen)
+    rule.runOnUiThread { model.resolveConflictUseDisk(auth) }
+    awaitIdle()
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+  }
+
+  @Test fun stalePromptDoesNotUnlockAfterStopAndResume() {
+    launch()
+    val note = model.store.save(NotebookDocument(info = NoteInfo(locked = true)))
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val delayed = CompletableDeferred<NoteAuthOutcome>()
+    rule.runOnUiThread {
+      model.onAppBackground()
+      model.onAppResume()
+      model.unlockActiveNote(NoteAuthenticator { _, _ -> delayed.await() })
+      model.onAppBackground()
+      assertTrue(model.relocked)
+      model.onAppResume()
+      delayed.complete(NoteAuthOutcome.SUCCESS)
+    }
+    awaitIdle()
+    assertTrue(model.relocked)
+    assertTrue(model.secureScreen)
+  }
+
+  @Test fun concurrentEditDuringPromptDoesNotCoverAFreeNote() {
+    launch()
+    val note = model.store.save(NotebookDocument())
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val active = requireNotNull(model.session)
+    val gate = CompletableDeferred<NoteAuthOutcome>()
+    rule.runOnUiThread { model.toggleActiveNoteLock(NoteAuthenticator { _, _ -> gate.await() }) }
+    rule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); model.authenticating }
+    model.store.save(note.copy(info = note.info.copy(title = "Titolo concorrente")))
+    active.rename("Titolo locale")
+    assertFalse(runBlocking { withTimeout(5_000) { active.flush() } })
+    gate.complete(NoteAuthOutcome.SUCCESS)
+    awaitIdle()
+    assertEquals(SaveState.CONFLICT, active.state.value.save)
+    assertFalse(model.activeLocked || model.relocked)
+    assertFalse(model.store.inspect(note.info.id).info.locked)
+    assertEquals(app.getString(R.string.qn_failed), model.message)
+  }
+
+  @Test fun keepLocalPreservesAConcurrentLock() {
+    launch()
+    val note = model.store.save(NotebookDocument())
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val active = requireNotNull(model.session)
+    val disk = NotebookStore(File(app.filesDir, "quaderno"))
+    disk.save(note.copy(info = note.info.copy(locked = true)))
+    active.rename("Modifica locale")
+    assertFalse(runBlocking { withTimeout(5_000) { active.flush() } })
+    assertEquals(SaveState.CONFLICT, active.state.value.save)
+    val other = disk.load(note.info.id)
+    rule.runOnUiThread { model.resolveConflictKeepLocal(NoteAuthenticator { _, _ -> NoteAuthOutcome.CANCELLED }) }
+    awaitIdle()
+    assertEquals(other, disk.load(note.info.id))
+    assertSame(active, model.session)
+    rule.runOnUiThread { model.resolveConflictKeepLocal(auth) }
+    awaitIdle()
+    assertTrue(disk.inspect(note.info.id).info.locked)
+    assertEquals("Modifica locale", disk.inspect(note.info.id).info.title)
+  }
+
+  @Test fun lockStopAndCloseOnlyRevokeCopiesFromTheProtectedNote() {
+    launch()
+    val note = model.store.save(NotebookDocument())
+    val id = note.info.id
+    rule.runOnUiThread { model.open(id, auth) }
+    awaitIdle()
+    val clipboard = checkNotNull(app.getSystemService(android.content.ClipboardManager::class.java))
+    fun copy() {
+      assertTrue(NoteTextClipboard.copy(app, id, "Testo del foglio", model.activeLocked))
+      assertTrue(clipboard.hasPrimaryClip())
+    }
+    rule.runOnUiThread {
+      copy()
+      model.onAppBackground()
+      model.onAppResume()
+      assertTrue(clipboard.hasPrimaryClip())
+      model.toggleActiveNoteLock(auth)
+    }
+    awaitIdle()
+    rule.runOnUiThread {
+      assertFalse(clipboard.hasPrimaryClip())
+      copy()
+      model.onAppBackground()
+      model.onAppResume()
+      assertFalse(clipboard.hasPrimaryClip())
+      model.unlockActiveNote(auth)
+    }
+    rule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); !model.relocked }
+    rule.runOnUiThread {
+      copy()
+      model.close()
+    }
+    awaitIdle()
+    assertFalse(clipboard.hasPrimaryClip())
+  }
+
+  @Test fun protectedPasteIsBoundToOneSessionAndRevocationWinsAtCommit() {
+    launch()
+    val note = model.store.save(NotebookDocument(info = NoteInfo(locked = true)))
+    rule.runOnUiThread { model.open(note.info.id, auth) }
+    awaitIdle()
+    val active = requireNotNull(model.session)
+    val other = NotebookSession(NotebookDocument()) { doc, _ -> doc }
+    val stroke = PenStroke("line", Brush.MONOLINE, -1, 3f, InkPoints.Builder().apply {
+      add(10f, 10f, 0, .5f)
+      add(50f, 10f, 10, .5f)
+    }.build())
+    val content = requireNotNull(InkClip.capture(NotePage(strokes = listOf(stroke)), setOf(stroke.id)))
+    val paster = InkPaster(app.cacheDir)
+    val at = SheetPoint(100.0, 100.0)
+    rule.runOnUiThread {
+      val entry = InkClipboard.copy(app, active.noteId, content, null, protectedNote = true)
+      runBlocking {
+        assertEquals(InkPaster.Outcome.Refused, paster.paste(entry, other, other.state.value.page.id, at))
+        var firstCheck = true
+        val result = paster.paste(entry, active, active.state.value.page.id, at) {
+          if (!firstCheck) model.onAppBackground()
+          firstCheck = false
+          model.acceptsClipboard(active, true)
+        }
+        assertEquals(InkPaster.Outcome.Refused, result)
+        assertFalse(active.state.value.canUndo)
+        assertFalse(other.state.value.canUndo)
+        assertNull(InkClipboard.entry)
+      }
+    }
+  }
 
   @Test fun invalidatedWaveformWaitsForResumeAndRechecksProtectionBeforeRetry() {
     val file = temp.newFile().also(::writeQuietWav)

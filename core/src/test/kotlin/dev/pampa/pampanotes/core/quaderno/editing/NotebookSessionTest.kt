@@ -228,6 +228,15 @@ class NotebookSessionTest {
     }
   }
 
+  @Test fun aLocalConflictCopyCannotLoseTheLockSetByAnotherWriter() {
+    val store = NotebookStore(folder.newFolder())
+    val original = store.save(NotebookDocument())
+    store.save(original.copy(info = original.info.copy(locked = true)))
+    val copy = store.saveLocalCopy(original, emptyMap(), "Copia")
+    assertTrue(copy.info.locked)
+    assertTrue(store.inspect(copy.info.id).info.locked)
+  }
+
   @Test fun conflictingSessionsCanKeepBothDocumentsIncludingUnpublishedMedia() = runBlocking {
     val store = NotebookStore(folder.newFolder())
     val old = folder.newFile().apply { writeText("saved image bytes") }

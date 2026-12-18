@@ -1,9 +1,5 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -53,6 +49,7 @@ import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffKind
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffResult
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptFormatter
+import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
@@ -305,7 +302,7 @@ internal fun VoicePanel(
       onDismiss()
     } else if (!correction.saving) correction.closeRequest++
   },
-    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
+    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title, content = editorSheetContent {
     val picked = note.recordings.firstOrNull { it.id == editing }
     if (!readingOnly && picked != null) {
       VoiceDetails(
@@ -415,7 +412,7 @@ internal fun VoicePanel(
         }
       }
     }
-  }
+  })
 }
 
 @Composable
@@ -517,7 +514,6 @@ private fun VoiceDetails(
   onShareTranscript: ((versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
   loadWaveform: (suspend (RecordingPart) -> List<Float>)? = null,
 ) {
-  val context = LocalContext.current
   var name by remember(recording.id) { mutableStateOf(correction.nameDrafts[recording.id] ?: recording.title) }
   LaunchedEffect(recording.id, name) { correction.nameDrafts[recording.id] = name }
   var remove by remember(recording.id) { mutableStateOf(false) }
@@ -853,7 +849,7 @@ private fun VoiceDetails(
             verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
           ) {
             val fallbackTitle = stringResource(R.string.qlottof_transcript_fallback_title)
-            val clipLabel = stringResource(R.string.qlottof_transcript_clip_label)
+            val copy = noteTextCopy(note.info.id, sensitive = true)
             FluidButton(
               text = stringResource(R.string.qlottof_copy_transcript),
               onClick = {
@@ -863,16 +859,7 @@ private fun VoiceDetails(
                   TranscriptExportFormat.PLAIN_TEXT,
                   fallbackTitle = fallbackTitle,
                 )
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                val clip = ClipData.newPlainText(recording.title.ifBlank { clipLabel }, formatted)
-                if (Build.VERSION.SDK_INT >= 33) {
-                  clip.description.extras = PersistableBundle().apply {
-                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                  }
-                }
-                if (clipboard != null && runCatching { clipboard.setPrimaryClip(clip) }.isSuccess) {
-                  copiedNotice = true
-                }
+                copiedNotice = copy(formatted)
               },
               style = FluidButtonStyle.Plain,
               grip = FluidPressGrip.YieldsToScroll,

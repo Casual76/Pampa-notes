@@ -36,20 +36,26 @@ internal fun Context.findActivity(): Activity? {
   return cursor as? Activity
 }
 
+/** Il PIN di sistema può avviare una Activity propria, soprattutto su Android 8–10. */
+internal class SystemNoteAuthenticator(private val activity: Activity?) : NoteAuthenticator {
+  fun returningFromCredential(): Boolean = activity is QuadernoActivity && !activity.isFinishing &&
+    !activity.isDestroyed && activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
+  override suspend fun authenticate(title: String, subtitle: String?): NoteAuthOutcome {
+    val host = activity ?: return NoteAuthOutcome.UNAVAILABLE
+    return when (FluidSystemAuthenticator(host).authenticateUser(title, subtitle)) {
+      VaultAuthResult.Success -> NoteAuthOutcome.SUCCESS
+      VaultAuthResult.Cancelled, VaultAuthResult.Fallback -> NoteAuthOutcome.CANCELLED
+      is VaultAuthResult.Unavailable -> NoteAuthOutcome.UNAVAILABLE
+      is VaultAuthResult.Failed -> NoteAuthOutcome.FAILED
+    }
+  }
+}
+
 @Composable
 internal fun rememberNoteAuthenticator(): NoteAuthenticator {
   val context = LocalContext.current
-  return remember(context) {
-    NoteAuthenticator { title, subtitle ->
-      val activity = context.findActivity() ?: return@NoteAuthenticator NoteAuthOutcome.UNAVAILABLE
-      when (FluidSystemAuthenticator(activity).authenticateUser(title, subtitle)) {
-        VaultAuthResult.Success -> NoteAuthOutcome.SUCCESS
-        VaultAuthResult.Cancelled, VaultAuthResult.Fallback -> NoteAuthOutcome.CANCELLED
-        is VaultAuthResult.Unavailable -> NoteAuthOutcome.UNAVAILABLE
-        is VaultAuthResult.Failed -> NoteAuthOutcome.FAILED
-      }
-    }
-  }
+  return remember(context) { SystemNoteAuthenticator(context.findActivity()) }
 }
 
 /** N5 · Salto diretto a una nota, pagina e punto trovati dalla ricerca, con «Trova» precompilato. */

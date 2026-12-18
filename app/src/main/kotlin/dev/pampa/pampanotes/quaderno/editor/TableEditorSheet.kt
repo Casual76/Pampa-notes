@@ -141,16 +141,7 @@ internal fun TableEditSheet(
   drafts: EditorDrafts? = null,
 ) {
   val title = stringResource(R.string.qn6_table_edit_title)
-  // M6 · FluidGlassModalPortal(item = ...) mantiene il contenuto durante l'animazione di uscita senza lampi vuoti.
-  FluidGlassModalPortal(
-    item = table,
-    onDismissRequest = {
-      drafts?.clearTable()
-      onDismiss()
-    },
-    presentation = FluidGlassModalPresentation.Sheet,
-    paneTitle = title,
-  ) { active ->
+  val content = editorItemContent<TextTable> { active ->
     // H2 · Bozze in memoria sul ViewModel (`drafts`) anziché `rememberSaveable`: sopravvive alla rotazione senza
     // scrivere mai fino a 100k caratteri o testi D54 nel Bundle di SavedInstanceState (`TransactionTooLargeException`).
     val hasMatchingDraft = drafts != null && drafts.tableKey == active && drafts.tableRows != null
@@ -271,6 +262,17 @@ internal fun TableEditSheet(
       )
     }
   }
+  // M6 · FluidGlassModalPortal(item = ...) mantiene il contenuto durante l'animazione di uscita senza lampi vuoti.
+  FluidGlassModalPortal(
+    item = table,
+    onDismissRequest = {
+      drafts?.clearTable()
+      onDismiss()
+    },
+    presentation = FluidGlassModalPresentation.Sheet,
+    paneTitle = title,
+    content = content,
+  )
 }
 
 private fun sanitizeTableRows(rows: List<List<String>>): List<List<String>> {

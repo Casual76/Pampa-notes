@@ -37,7 +37,7 @@ internal fun NotebookFindPanel(
 ) {
   val title = stringResource(R.string.qn_find)
   FluidGlassModalPortal(visible = visible, onDismissRequest = close,
-    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
+    presentation = FluidGlassModalPresentation.Sheet, paneTitle = title, content = editorSheetContent {
     // H2 · Query e testo di sostituzione vivono solo in memoria (`drafts` su ViewModel), mai nel Bundle SavedInstanceState.
     val matchingDraft = drafts != null && drafts.findNoteId == note.info.id
     var query by remember(note.info.id) {
@@ -167,5 +167,5 @@ internal fun NotebookFindPanel(
       }
       FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
     }
-  }
+  })
 }

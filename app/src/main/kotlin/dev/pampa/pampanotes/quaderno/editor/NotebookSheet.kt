@@ -24,7 +24,6 @@ import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
-import dev.pampa.pampanotes.core.quaderno.ink.InkClip
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
@@ -38,6 +37,7 @@ import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,6 +48,7 @@ internal open class NotebookSheet(
   var readingOnly = false
     set(value) {
       if (field == value) return
+      commands.invalidateAccess()
       touch.reset()
       wet.handoff()
       readingMark.clear()
@@ -76,6 +77,11 @@ internal open class NotebookSheet(
   var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
   var commitPage: ((NotePage, NotePage) -> NotePage?)? = null
+  var commitCut: ((NotePage, NotePage) -> NotePage?)? = null
+  var selectionAllowed: (protectedNote: Boolean) -> Boolean = { true }
+  var copySelectionAsset: (suspend (String, Asset, File) -> Unit)? = null
+  var onPictureNotice: (Int) -> Unit = {}
+  internal val commands = SelectionCommands(this)
   var onWheel: (WheelPlacement?) -> Unit = {}
   var onSelection: (Set<String>) -> Unit = {}
   var onImage: (PageImage) -> Unit = {}
@@ -91,6 +97,7 @@ internal open class NotebookSheet(
   var noteId: String = ""
     set(value) {
       if (field != value) {
+        commands.invalidateAccess()
         field = value
         acknowledgedMissingPdfPages.clear()
       }
@@ -107,11 +114,13 @@ internal open class NotebookSheet(
     val pdf = target.pdf ?: return false
     return pdf.asset.sha256 in missingMedia && target.id !in acknowledgedMissingPdfPages
   }
-  /**
-   * N1 · Mettere negli appunti di sistema l'immagine dei tratti copiati. Una nota bloccata (D54, quando ci sarà) la
-   * spegne: i tratti si copiano solo dentro l'app, e gli appunti di sistema si svuotano.
-   */
+  /** D54 · In una nota protetta gli appunti rimangono interni anche durante lo sblocco. */
   var offersPicture = true
+    set(value) {
+      if (field == value) return
+      commands.invalidateAccess()
+      field = value
+    }
   /** N1 · Un taglio ha lasciato al loro posto tante foto quante dice il numero: non si sono potute copiare. */
   var onCutKept: (Int) -> Unit = {}
   /** N2b · Lo scorrimento continuo o un tocco ha portato in primo piano un'altra pagina della nota. */
@@ -266,7 +275,6 @@ internal open class NotebookSheet(
   var horizontalPaging: Boolean = false
     private set
   internal val currentHoverPoint: ScreenPoint? get() = touch.currentHoverPoint
-  private val main = android.os.Handler(android.os.Looper.getMainLooper())
   val writing = WritingLine(this)
   val study = TapeStudy(this)
   val placer = TapePlacer(this)
@@ -278,6 +286,7 @@ internal open class NotebookSheet(
   var missingMedia: Set<String> = emptySet()
     set(value) {
       if (field == value) return
+      commands.invalidateAccess()
       field = value
       invalidate()
       if (currentHoverPoint != null) invalidateHover()
@@ -731,6 +740,7 @@ internal open class NotebookSheet(
     val safeIndex = index.coerceIn(pages.indices)
     val page = pages[safeIndex]
     val oldPage = this.page
+    if (oldPage !== page) commands.cancelCut()
     val oldStrip = this.strip
     val oldView = this.transform
     val sameNote = pages.any { oldStrip.slotById(it.id) != null }
@@ -958,10 +968,17 @@ internal open class NotebookSheet(
     return true
   }
 
-  internal fun change(next: NotePage, invalidateNow: Boolean = true, forcePhotoUpdate: Boolean = false) {
+  internal fun change(next: NotePage, invalidateNow: Boolean = true, forcePhotoUpdate: Boolean = false) =
+    applyChange(next, commitPage, invalidateNow, forcePhotoUpdate)
+
+  internal fun cut(next: NotePage) = applyChange(next, commitCut ?: commitPage, true, false)
+
+  private fun applyChange(
+    next: NotePage, commit: ((NotePage, NotePage) -> NotePage?)?, invalidateNow: Boolean, forcePhotoUpdate: Boolean,
+  ) {
     if (readingOnly || next === page || next == page) return
-    val commit = commitPage
     val accepted = if (commit == null) next else commit(page, next) ?: return
+    commands.cancelCut()
     val before = page
     editor.onSettled = null
     study.bind(before, accepted, sameNote = strip.continuous)
@@ -1618,6 +1635,7 @@ internal open class NotebookSheet(
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
+    commands.windowFocusChanged(hasWindowFocus)
     if (!hasWindowFocus) {
       study.cancel()
       touch.cancel()
@@ -1629,6 +1647,7 @@ internal open class NotebookSheet(
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
     if (!isVisible) {
+      commands.invalidateAccess()
       touch.clearHover()
       wet.handoff(immediate = true)
       setInteracting(false)
@@ -1648,6 +1667,7 @@ internal open class NotebookSheet(
   }
 
   override fun onDetachedFromWindow() {
+    commands.invalidateAccess()
     wet.detach()
     scroll.reset()
     touch.reset()
@@ -1702,76 +1722,9 @@ internal open class NotebookSheet(
 
   internal fun gripAt(point: ScreenPoint): Grip? = transform?.let { selection.gripAt(point, it) }
 
-  /** N6 · Cattura un renderer fuori dal thread principale della selezione corrente in chiaro (per «Condividi selezione»). */
-  internal fun captureSelectionBitmap(): (() -> Bitmap?)? {
-    val ids = selection.ids
-    if (ids.isEmpty()) return null
-    val content = InkClip.capture(page, ids) ?: return null
-    return picture(content)
-  }
+  internal fun captureSelectionBitmap(): (() -> Bitmap?)? = commands.captureForShare()
 
-  /**
-   * N1 · Copia (o taglia, in un passo di storia) la selezione negli appunti dell'app, con un'immagine PNG in quelli di
-   * sistema per le altre app.
-   */
-  internal fun copySelection(cut: Boolean): Boolean {
-    val ids = selection.ids
-    if (ids.isEmpty()) return false
-    val content = InkClip.capture(page, ids) ?: return false
-    val entry = InkClipboard.copy(context, noteId, content, if (offersPicture) picture(content) else null)
-    onCopied(entry)
-    if (cut && !readingOnly) {
-      if (content.images.isEmpty()) removeCut(ids, null)
-      else {
-        // Le foto si tolgono solo quando sono negli appunti: una foto che non si copia resta qui, e lo si dice.
-        val pageId = page.id
-        entry.whenSettled(main) { if (isAttachedToWindow && page.id == pageId) removeCut(ids, entry) }
-      }
-    }
-    return true
-  }
-
-  private fun removeCut(ids: Set<String>, entry: InkClipboard.Entry?) {
-    val kept = page.images.filter { image ->
-      image.id in ids && !image.locked && entry != null && entry.files[image.asset.sha256]?.isFile != true
-    }.mapTo(HashSet()) { it.id }
-    val before = page
-    change(page.copy(strokes = page.strokes.filterNot { it.id in ids },
-      images = page.images.filterNot { it.id in ids && !it.locked && it.id !in kept }))
-    if (page !== before) {
-      if (kept.isEmpty()) clearSelection() else selection.select(kept)
-    }
-    if (kept.isNotEmpty()) onCutKept(kept.size)
-  }
-
-  /**
-   * La selezione disegnata su carta bianca, al più [CLIP_PIXELS] di lato: quello che un'altra app riceve. Le foto si
-   * prendono adesso dalla cache del foglio; il disegno e la PNG si fanno fuori dal thread principale.
-   */
-  private fun picture(content: InkClip.Content): (() -> Bitmap?)? {
-    if (content.width <= 0f || content.height <= 0f) return null
-    val photos = HashMap<String, Bitmap?>()
-    for (image in content.images) photos.getOrPut(image.asset.sha256) { bitmap(image.asset, null) }
-    val missing = missingMedia
-    val paper = NotePage(width = page.width, height = page.height)
-    return {
-      val margin = 8f
-      val scale = minOf(2f, CLIP_PIXELS / (maxOf(content.width, content.height) + 2 * margin))
-      val width = ((content.width + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
-      val height = ((content.height + 2 * margin) * scale).roundToInt().coerceAtLeast(1)
-      val bitmap = createBitmap(width, height)
-      val canvas = Canvas(bitmap)
-      canvas.drawColor(Color.WHITE)
-      val matrix = Matrix().apply {
-        setTranslate(margin - content.left, margin - content.top)
-        postScale(scale, scale)
-      }
-      PaperRenderer().drawImages(canvas, paper, content.images, matrix, null, false,
-        bitmap = { asset, _ -> photos[asset.sha256]?.takeUnless { it.isRecycled } }, missingMedia = missing)
-      NotebookInkRenderer().draw(canvas, content.strokes, matrix, dark = false)
-      bitmap
-    }
-  }
+  internal fun copySelection(cut: Boolean): Boolean = commands.copy(cut)
 
   /** N1 · TalkBack, Switch Access e tastiere: ingrandisci, riduci, ruota la selezione; avanti e indietro di uno schermo. */
   private fun transformSelection(scale: Float, degrees: Float): Boolean {
@@ -1907,7 +1860,6 @@ internal open class NotebookSheet(
   }
 }
 
-private const val CLIP_PIXELS = 2048f
 private const val EYEDROPPER_MAX_EDGE = 720f
 private const val SCROLL_ANNOUNCE_MS = 100L
 private const val MAX_CACHED_PAGE_INKS = 8
