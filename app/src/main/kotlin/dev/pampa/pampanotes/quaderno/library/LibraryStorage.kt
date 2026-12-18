@@ -10,15 +10,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.datastore.core.DataStore
 import androidx.datastore.dataStore
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.LibrarySerializer
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.IOException
 import kotlinx.coroutines.launch
 
-internal val Context.libraryPreferences by dataStore("quaderno_library.json", LibrarySerializer)
+private val Context.libraryFile by dataStore("quaderno_library.json", LibrarySerializer)
+
+// A collector can miss an entire revoke-and-restore cycle while the UI is busy. Invalidate
+// before each folder change in the serialized transaction, even if the new value is short-lived.
+private data class FolderStore(private val file: DataStore<LibraryPreferences>) : DataStore<LibraryPreferences> by file {
+  override suspend fun updateData(transform: suspend (LibraryPreferences) -> LibraryPreferences) =
+    file.updateData { old ->
+      val next = transform(old)
+      if (next.folders != old.folders) NotebookStore.revokeInkMemory()
+      next
+    }
+}
+
+internal val Context.libraryPreferences: DataStore<LibraryPreferences>
+  get() = FolderStore(libraryFile)
 
 internal typealias LibraryChange = (LibraryPreferences) -> LibraryPreferences
 

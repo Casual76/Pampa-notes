@@ -1,7 +1,9 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ContentResolver
+import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -369,7 +371,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var authenticating by mutableStateOf(false)
     private set
   // null durante lo sfondo. Il numero distingue anche uno stop/resume avvenuto interamente su IO.
-  private val waveformForeground = MutableStateFlow<Long?>(0L)
+  private val foregroundGeneration = MutableStateFlow<Long?>(0L)
+
+  // Revoke synchronous access to decoded page objects without waiting for a ZIP operation.
+  @Volatile private var inkWindow = Any()
+  private fun dropInkWindow() {
+    inkWindow = Any()
+    store.clearInkMemory()
+  }
+
+  @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+  private val memoryCallbacks = object : ComponentCallbacks2 {
+    override fun onConfigurationChanged(config: Configuration) = Unit
+    override fun onTrimMemory(level: Int) = dropInkWindow()
+    override fun onLowMemory() = dropInkWindow()
+  }
+
   var closingLocked by mutableStateOf(false)
     private set
   val secureScreen: Boolean
@@ -567,6 +584,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   init {
+    context.registerComponentCallbacks(memoryCallbacks)
     store.onInkUnavailable = { viewModelScope.launch { warnInkUnavailable() } }
     operation(R.string.qn_open_failed) {
       ClosingNotebooks.await(libraryDirectory)
@@ -629,7 +647,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val resume = recovery.active ?: previous
     if (resume != null) {
       // Dopo la morte del processo la pila delle note di prima resta: Indietro torna dove si era.
-      activate(loadVisible(resume), previousPage.takeIf { previous == resume },
+      activate(prepareEditor(resume), previousPage.takeIf { previous == resume },
         returnTo = if (resume == previous) previousNotes else emptyList())
     } else if (previousUnsupported != null) {
       val inspection = runCatching { withContext(Dispatchers.IO) { store.inspect(previousUnsupported) } }.getOrNull()
@@ -814,7 +832,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         refresh()
         // H4 · Mantiene `closingLocked` attivo durante tutto il reload su disco (zero cadute di `FLAG_SECURE`
         // e zero `BiometricPrompt` in background); ripristina lo sblocco solo in modo sincrono prima di `activate`.
-        val reloaded = runCatching { loadVisible(sourceId) }.getOrNull()
+        val reloaded = runCatching { prepareEditor(sourceId) }.getOrNull()
         if (reloaded != null) {
           if (stillUnlocked && backgroundGeneration == bgBefore) {
             access = access.grant(sourceId)
@@ -917,6 +935,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   override fun onCleared() {
+    context.unregisterComponentCallbacks(memoryCallbacks)
+    foregroundGeneration.value = null
+    dropInkWindow()
     access.protectedId?.let(::revokeClipboard)
     clearReference()
     indexSyncJob?.cancel()
@@ -1114,6 +1135,28 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return note
   }
 
+  /** Keep a tentative destination out of the editor's reusable window until activate succeeds. */
+  private suspend fun prepareEditor(id: String): NotebookStore.EditorOpening {
+    val ticket = inkWindow
+    val generation = foregroundGeneration.value
+    recoverBeforeChanges(listOf(id))
+    val opening = withContext(Dispatchers.IO) {
+      val current = context.notebookFolders()
+      store.prepareForEditing(id, allowed = { info ->
+        current.requireFolder(info.folderId)
+        if (current.inTrash(info.folderId) || info.trashedAt != null) throw UnclassifiedFolder()
+        true
+      }, retain = {
+        generation != null && generation == foregroundGeneration.value && inkWindow === ticket
+      }) { ensureActive() }
+    }
+    val folders = context.notebookFolders()
+    val info = opening.document.info
+    folders.requireFolder(info.folderId)
+    if (folders.inTrash(info.folderId) || info.trashedAt != null) throw UnclassifiedFolder()
+    return opening
+  }
+
   private suspend fun ariaAccess(): (NoteInfo) -> Boolean {
     val library = context.libraryPreferences.data.first()
     val unsupportedIds = catalog.unsupported
@@ -1152,9 +1195,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     whenReady {
       if (session != null) return@whenReady
       operation(R.string.qn_open_failed) {
-        val note = loadVisible(id)
-        check(ariaAccess()(note.info) && note.draft == null)
-        activate(note)
+        val opening = prepareEditor(id)
+        check(ariaAccess()(opening.document.info) && opening.document.draft == null)
+        activate(opening)
       }
     }
   }
@@ -1163,7 +1206,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
    * Apre una nota. [returnTo] è il percorso di Indietro (D55, L1): vuoto per ogni apertura che non passa da ⇄, così
    * una pila rimasta da prima non riporta a note che non c'entrano.
    */
-  private fun activate(document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList()) {
+  private fun activate(
+    opening: NotebookStore.EditorOpening, restorePage: String? = null, returnTo: List<String> = emptyList(),
+  ) = activate(opening.document, restorePage, returnTo, opening)
+
+  private fun activate(
+    document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList(),
+    opening: NotebookStore.EditorOpening? = null,
+  ) {
     check(document.info.trashedAt == null && session == null)
     unsupportedOpen?.let { current ->
       closingUnsupported = current
@@ -1188,7 +1238,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       titleExplicitlyEdited = document.info.title.isNotBlank()
     }
     val layout: (NotePage, Boolean) -> NotePage = { page, paginated -> page.layoutFigures(context, paginated) }
-    val active = if (saveNote == null) store.editSession(document, layout, QuadernoMetrics::recordAttempt, QuadernoMetrics.inkJournal)
+    val active = if (saveNote == null) store.editSession(
+      document, layout, QuadernoMetrics::recordAttempt, QuadernoMetrics.inkJournal,
+      opening = opening, retainInk = foregroundGeneration.value != null,
+    )
       else NotebookSession(document, layout, saveNote, QuadernoMetrics::recordAttempt)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
@@ -1842,13 +1895,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     val bgBeforeLoad = backgroundGeneration
     QuadernoMetrics.beginOpen(id)
-    val doc = try {
-      loadVisible(id)
+    val opening = try {
+      prepareEditor(id)
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
       throw error
     }
+    val doc = opening.document
     if (doc.info.locked && backgroundGeneration != bgBeforeLoad) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -1864,7 +1918,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     pendingSearchJump = jump
     try {
-      activate(doc, restorePage = restorePage)
+      activate(opening, restorePage = restorePage)
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -2059,6 +2113,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         return@operation
       }
       separateInk = null
+      NotebookStore.revokeInkMemory(id)
+      dropInkWindow()
       access = access.beginChange(id)
       if (target) {
         revokeClipboard(id)
@@ -2121,7 +2177,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun onAppBackground() {
     separateInk = null
-    waveformForeground.value = null
+    foregroundGeneration.value = null
     access = access.stopped()
     QuadernoMetrics.cancelOpen()
     flushSearchIndexNowAsync()
@@ -2130,10 +2186,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onAppResume() {
-    waveformForeground.value = backgroundGeneration
+    foregroundGeneration.value = backgroundGeneration
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
+    dropInkWindow()
     // Anche la nota di riferimento può essere già stata sganciata. La LRU ha al massimo 256 voci.
     WaveformCache.clear()
     conflictPromptOpen = false
@@ -2572,7 +2629,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         refresh()
       } else {
         // H3 / D54 · Convalida la nota di destinazione PRIMA di chiudere la nota aperta o svuotare `incomingShare`.
-        val doc = loadVisible(noteId)
+        val opening = prepareEditor(noteId)
+        val doc = opening.document
         check(doc.draft == null)
         if (doc.info.locked) {
           message = context.getString(R.string.qlock_action_blocked)
@@ -2584,7 +2642,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           dismissCompetingModals(keepIncomingShare = true)
           closeSettings()
           if (session != null && !flushAndCloseActive()) return@operation
-          activate(doc)
+          activate(opening)
           val active = requireNotNull(session)
           val placed = withContext(Dispatchers.IO) { stagePlacements(active.state.value.page, share.files) }
           handedOff = true
@@ -2748,10 +2806,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Una nota che nel frattempo è andata nel cestino lascia in biblioteca, senza un errore e senza percorso.
       try {
         QuadernoMetrics.beginOpen(target)
-        val document = loadVisible(target)
-        check(accept(document))
+        val opening = prepareEditor(target)
+        check(accept(opening.document))
         // Se la destinazione è diventata bloccata nel frattempo e non è stata sbloccata, partirà coperta da `activate`.
-        activate(document, returnTo = returnTo)
+        activate(opening, returnTo = returnTo)
         unlockedNext = false
       } catch (cancelled: CancellationException) {
         QuadernoMetrics.cancelOpen(target)
@@ -4298,12 +4356,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     part: RecordingPart, showDraft: ((WaveformDraft) -> Unit)? = null,
   ): List<Float> = waveformInForeground(part) { id, allowed ->
     val owner = session ?: return@waveformInForeground emptyList()
-    val generation = waveformForeground.value
+    val generation = foregroundGeneration.value
     coroutineScope {
       val progress: ((WaveformDraft) -> Unit)? = showDraft?.let { show ->
         { draft ->
           launch(Dispatchers.Main.immediate) {
-            if (generation != null && waveformForeground.value == generation && canHear(owner, part)) show(draft)
+            if (generation != null && foregroundGeneration.value == generation && canHear(owner, part)) show(draft)
           }
           Unit
         }
@@ -4326,13 +4384,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   ): List<Float> {
     val active = session ?: return emptyList()
     while (true) {
-      val generation = waveformForeground.filterNotNull().first()
+      val generation = foregroundGeneration.filterNotNull().first()
       if (!canHear(active, part)) return emptyList()
       val peaks = extract(active.noteId) {
-        waveformForeground.value == generation && canHear(active, part) && !activeLocked && !active.state.value.document.info.locked
+        foregroundGeneration.value == generation && canHear(active, part) && !activeLocked && !active.state.value.document.info.locked
       }
       // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
-      if (waveformForeground.value != generation) continue
+      if (foregroundGeneration.value != generation) continue
       return if (canHear(active, part)) peaks else emptyList()
     }
   }

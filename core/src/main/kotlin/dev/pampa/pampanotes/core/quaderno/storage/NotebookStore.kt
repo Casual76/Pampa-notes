@@ -29,6 +29,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
 import java.text.Normalizer
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
@@ -103,7 +104,17 @@ class NotebookStore internal constructor(
   constructor(directory: File, transcriptions: NotebookTranscriptions, scoped: Boolean) :
     this(if (scoped) transcriptions.library(directory) else directory, {}, transcriptions)
 
-  private var lastBlocks: Map<String, NotebookArchive.Block> = emptyMap()
+  // Legacy direct store users can publish repeatedly without constructing an editing session.
+  // The direct-write path is permanently retired on the first attempt to start a journaled editor,
+  // even when recording is unavailable. A write in flight cannot restore it after clear().
+  private val lastBlocks = AtomicReference<Map<String, NotebookArchive.Block>?>(emptyMap())
+  internal val inkMemory = InkMemory()
+
+  /** Safe on the UI thread, including while a storage operation is in progress. */
+  fun clearInkMemory() {
+    lastBlocks.set(null)
+    inkMemory.clear()
+  }
   /** N5 · Callback facoltativi invocati FUORI da `monitor` dopo il commit su disco. */
   @Volatile var onNoteChanged: ((NotebookDocument) -> Unit)? = null
   @Volatile var onNotePurged: ((String) -> Unit)? = null
@@ -135,8 +146,18 @@ class NotebookStore internal constructor(
   /** Use only with a snapshot opened or published by this library. A copied document has no base. */
   fun editSession(
     initial: NotebookDocument, layout: (NotePage, Boolean) -> NotePage, observeSave: (SaveTiming) -> Unit,
-    inkDurations: PerfSeries? = null,
-  ) = NotebookSession(initial, layout, this, observeSave, inkRecovery?.let { InkRecorder(this, it, initial, inkDurations) })
+    inkDurations: PerfSeries? = null, opening: EditorOpening? = null, retainInk: Boolean = true,
+  ): NotebookSession {
+    val recorder = inkRecovery?.let {
+      when {
+        !retainInk -> inkMemory.clear()
+        opening != null -> opening.activate(this, initial)
+        else -> inkMemory.bind(initial)
+      }
+      InkRecorder(this, it, initial, inkDurations)
+    }
+    return NotebookSession(initial, layout, this, observeSave, recorder)
+  }
 
   internal fun verifyInkIndex(id: String, expected: InkJournal.Index) = synchronized(monitor) {
     resumeImport()
@@ -176,6 +197,7 @@ class NotebookStore internal constructor(
    * Permissions come from the current library and PN. No side file can grant access to either.
    */
   fun recoverInk(privateDir: File, allowed: (NoteInfo) -> Boolean): InkRecoveryReport {
+    clearInkMemory()
     val (recovery, ids) = try {
       val opened = InkRecovery.open(directory, privateDir)
       opened to opened.candidates()
@@ -588,6 +610,61 @@ class NotebookStore internal constructor(
 
   fun load(id: String): NotebookDocument = loadSelection(listOf(id)).single()
 
+  /** A verified load that might still be abandoned if switching or closing the previous editor fails. */
+  class EditorOpening internal constructor(
+    private val owner: NotebookStore, val document: NotebookDocument, private val read: InkMemory.Read?,
+  ) {
+    internal fun activate(store: NotebookStore, initial: NotebookDocument) {
+      require(owner === store && initial === document)
+      read?.finish(initial)
+    }
+  }
+
+  /** Used when the caller can commit to the new editor as soon as the read completes. */
+  fun loadForEditing(
+    id: String, allowed: (NoteInfo) -> Boolean,
+    retain: () -> Boolean = { true }, checkCancelled: () -> Unit = {},
+  ): NotebookDocument {
+    val opening = prepareForEditing(id, allowed, retain, checkCancelled)
+    return opening.document.also { opening.activate(this, it) }
+  }
+
+  /** Read the entire authorized editor snapshot. Every hit is reverified in the current ZIP. */
+  fun prepareForEditing(
+    id: String, allowed: (NoteInfo) -> Boolean,
+    retain: () -> Boolean = { true }, checkCancelled: () -> Unit = {},
+  ): EditorOpening {
+    val request = if (retain()) inkMemory.Read(id) else null
+    try {
+      checkCancelled()
+      val owner = inkRecovery
+      val note = synchronized(monitor) {
+        resumeImport()
+        owner?.checkGeneration()
+        ZipFile(source(id)).use { zip ->
+          val entry = NotebookArchive.privateIndexEntry(zip, checkCancelled = checkCancelled)
+          require(entry.info.id == id)
+          if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+          if (!allowed(entry.info)) throw SecurityException("Notebook unavailable")
+          val budget = NotebookArchive.ReadBudget()
+          if (owner != null && entry.info.allowsInkRecovery() && entry.indexRecord?.activePart == null) {
+            budget.editor = request
+          }
+          NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, false, budget, checkCancelled).single()
+        }
+      }
+      checkCancelled()
+      require(note.info.id == id)
+      if (!allowed(note.info)) throw SecurityException("Notebook unavailable")
+      owner?.checkGeneration()
+      val reader = if (owner != null && owner === inkRecovery && retain()) request else null
+      return EditorOpening(this, note, reader)
+    } catch (failure: Throwable) {
+      request?.cancel()
+      throw failure
+    }
+  }
+
   /** Read the confirmation and the document from one generation, even during crash recovery. */
   internal fun replicaState(id: String, allowed: (NoteInfo) -> Boolean): ReplicaState? = synchronized(monitor) {
     resumeImport()
@@ -944,6 +1021,8 @@ class NotebookStore internal constructor(
   }
 
   private fun notifyPurged(id: String) {
+    InkMemory.revoke(id)
+    lastBlocks.get()?.let { lastBlocks.compareAndSet(it, emptyMap()) }
     deferredInk.remove(id)
     // At this point the tombstone and deletion are durable. A side file cannot undo that fact.
     runCatching { inkRecovery?.purge(id) }.onFailure { runCatching { onInkUnavailable?.invoke() } }
@@ -1264,6 +1343,7 @@ class NotebookStore internal constructor(
       }
       checkAccess()
       val next = document.copy(revision = Math.addExact(document.revision, 1L))
+      if (next.info.locked || current?.first?.locked == true) InkMemory.revoke(next.info.id)
       if (document.revision != (current?.second ?: 0L)) {
         if (next.revision == current?.second && (arrival == null || lastReceipt == arrival)) {
           if (candidate != null && (retry?.revision != next.revision || retry.sha256 != identity)) throw StaleRevision()
@@ -1282,12 +1362,17 @@ class NotebookStore internal constructor(
       fun planWith(boundaries: Map<String, NotebookArchive.Block>) =
         NotebookArchive.Plan(listOf(next), NotebookArchive.Profile.PRIVATE, boundaries, marker,
           received = arrival ?: lastReceipt)
+      val reuse = if (!recoveringInk && expected != null && next.canJournalInk()) {
+        inkMemory.Write(next.info.id, expected)
+      } else null
+      val direct = lastBlocks.get()
+      val prior = reuse?.blocks ?: direct.orEmpty()
       val plan = try {
-        planWith(lastBlocks)
+        planWith(prior)
       } catch (limit: NotebookArchive.MetadataCapacity) {
         // Old ink boundaries can require more digests than a fresh plan, for
         // instance after retaining only one stroke per block. Repack once.
-        if (lastBlocks.isEmpty()) throw limit
+        if (prior.isEmpty()) throw limit
         planWith(emptyMap())
       }
       val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
@@ -1298,7 +1383,11 @@ class NotebookStore internal constructor(
       publish(target, next, plan, keep, ::checkAccess, observe) { asset ->
         requireNotNull(assets[asset.sha256]).inputStream()
       }
-      lastBlocks = plan.blocks
+      if (direct != null) {
+        val hints = if (next.canJournalInk()) inkMemory.writeHints(plan.blocks.values) else emptyMap()
+        lastBlocks.compareAndSet(direct, hints)
+      } else if (reuse != null) reuse.finish(next, plan.blocks)
+      else InkMemory.revoke(next.info.id)
       if (marker != null && result == null) transcriptions!!.confirm(marker, listOf(next))
       return next
     }
@@ -1990,8 +2079,11 @@ class NotebookStore internal constructor(
     }
   }
 
-  private companion object {
-    val monitor = Any()
-    val activeScratch = mutableSetOf<File>()
+  companion object {
+    private val monitor = Any()
+    private val activeScratch = mutableSetOf<File>()
+
+    /** Discard every pending reader and the matching editor window, across Activities. */
+    fun revokeInkMemory(id: String? = null) = InkMemory.revoke(id)
   }
 }

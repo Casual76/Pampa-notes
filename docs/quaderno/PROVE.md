@@ -118,6 +118,16 @@ La [prova di interruzione](PROVA-PN.md#recupero-dei-tratti-prima-del-consolidame
 
 Per la prova con un allegato da 1 GiB eseguire [LargeStoreTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LargeStoreTest.kt) con `PAMPA_QUADERNO_STRESS=1`. I byte sono sintetici. Eseguire il caso `journaledInkBesideLargeUnchangedMedia` in un processo JUnit dedicato con heap da 192 MiB, separando la verifica finale dall'intervallo di misura.
 
+## Apertura e primo salvataggio del Lotto M
+
+Eseguire [M01](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoMInkDeviceTest.kt) in un processo di strumentazione nuovo, con il filtro `-e class dev.pampa.pampanotes.quaderno.LottoMInkDeviceTest#m01S07OpenAndFirstSave`. Leggere le righe `QUADERNO_H test=M01`. S07 comprende 5.533 tratti, 680.481 punti e 55 PNG.
+
+1. Isolare la prima apertura (`load.first`). Alternare poi l'ordine di `load.empty` e `load.cached` per 20 coppie su hardware e due su emulatore. Si svuota soltanto la memoria dei tratti dell'app. Il contenuto deve coincidere e soltanto la lettura con riuso può condividere tratti.
+2. Separare il primo salvataggio (`save.first`) e alternare `save.cleared` e `save.kept`. Aggiungere lo stesso tratto di 122 punti, misurare registro, preparazione e conferma, rileggere da un altro store e ripristinare S07 fuori dai tempi.
+3. Controllare le revisioni, il foglio conclusivo, le 55 impronte degli allegati e l'assenza di file residui nel registro. Ripetere L02 per la continuità del salvataggio.
+
+M01 misura la lettura e il primo comando nell'editor. Per il tempo fino alla prima zona utilizzabile resta valida H03, che comprende anche la sessione, l'indicizzazione, il disegno e le immagini. Vedi le [misure JVM e i limiti](PROVA-PN.md#lettura-e-primo-salvataggio-di-s07).
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

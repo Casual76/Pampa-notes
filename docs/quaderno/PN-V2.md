@@ -20,6 +20,18 @@ Questo documento descrive la prima implementazione sul ramo `t3/notes-quaderno`.
 - I [blocchi di grafia](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkBlocks.kt) usano un'intestazione binaria versione 1 e un conteggio. Le primitive sono quelle di `DataOutputStream`. Ogni tratto registra identità, punta, ARGB, spessore, eventuale legame audio e campioni. Ogni campione misura sei valori a 32 bit, nell'ordine x, y, tempo relativo, pressione, inclinazione e orientamento. Per i tre canali facoltativi l'assenza ha un valore distinto da zero. Lo zoom appartiene alla vista.
 - Le preferenze di navigazione e le definizioni delle cartelle stanno nel DataStore della biblioteca. Il PN mantiene il riferimento alla cartella. Perdere quelle preferenze consente di ricostruire le note e identificare le cartelle mancanti, ma i nomi e la gerarchia di queste ultime richiedono un backup anche della biblioteca.
 
+### Riapertura della grafia
+
+Ogni apertura ricostruisce la nota completa. L'ordine di scrittura può alternare tratti lontani sul foglio, quindi la parte visibile può richiedere anche l'ultimo blocco. [InkPoints](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/model/InkPoints.kt) legge i campioni direttamente dai byte in ordine big-endian. Prima di allocare il vettore controlla che il tratto ci stia. Il PN e le unità dei campioni restano gli stessi.
+
+[VerifiedInk](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/VerifiedInk.kt) legge ogni voce richiesta fino alla fine, verifica lunghezza, CRC e SHA-256, e scala sempre i tratti e i punti dal limite cumulativo. Se il gruppo è già decodificato usa un buffer di controllo di al massimo 64 KiB. Altrimenti legge direttamente in un vettore della dimensione dichiarata e ammessa. Quest'ultimo percorso serve anche per i metadati voluminosi.
+
+[InkMemory](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/InkMemory.kt) conserva i gruppi di un solo editor per processo. Il tetto contabile è il minore fra 24 MiB e un ottavo dell'heap massimo. Conta i byte codificati più 1.024 byte per tratto e 512 per gruppo. Si tratta di una stima del costo dei riferimenti mantenuti dopo la lettura. Il documento, il disegno e le letture in corso richiedono memoria aggiuntiva. I tratti con attributi opachi restano fuori dal riuso.
+
+L'editor adotta i gruppi alla fine dell'apertura, se è ancora autorizzato e attivo. Un cambio di nota, il passaggio in secondo piano, la pressione di memoria, il blocco della nota o una modifica alle cartelle possono invalidare i riferimenti. Una lettura già avviata non può ripristinarli dopo la revoca. Le letture ausiliarie e le esportazioni restano indipendenti.
+
+Al primo salvataggio, lo scrittore può conservare un gruppo se riconosce le stesse istanze dei tratti nello stesso ordine. Solo i gruppi verificati in lettura possono essere riutilizzati alla riapertura. Per gli attributi di dimensione variabile, il raggruppamento controlla anche la lunghezza effettiva codificata e divide i gruppi prima di superare 5 MiB. Si applicano ancora le verifiche di revisione e le regole del [registro privato](#aggiunte-di-grafia-in-attesa).
+
 ### Memoria per pagine e trascrizioni lunghe
 
 Il limite cumulativo dei metadati resta di 16 MiB. [MetadataJson](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/MetadataJson.kt) conta i byte UTF-8 prima di riservare il buffer di uscita. I serializzatori del modello scelgono i campi e il loro ordine. I caratteri che richiedono un escape passano dal codec JSON in porzioni di 8.192 unità UTF-16. Se il documento supera il limite, il salvataggio si interrompe prima di sostituire la generazione precedente.

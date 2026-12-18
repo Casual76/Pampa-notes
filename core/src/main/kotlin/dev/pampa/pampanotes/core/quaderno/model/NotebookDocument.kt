@@ -4,10 +4,12 @@ package dev.pampa.pampanotes.core.quaderno.model
 
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import java.util.UUID
-import kotlinx.serialization.Contextual
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.Decoder
 
 fun newId(): String = UUID.randomUUID().toString()
 
@@ -234,9 +236,20 @@ private fun validTableUtf16(text: String): Boolean {
   return true
 }
 
+/** Only a private PN reader may resolve a slice. External formats still see a normal string. */
+internal object NotebookString : KSerializer<String> by String.serializer() {
+  internal interface Values { fun resolve(value: String): String }
+
+  override fun deserialize(decoder: Decoder): String {
+    val value = decoder.decodeString()
+    val values = decoder.serializersModule.getContextual(String::class) as? Values
+    return values?.resolve(value) ?: value
+  }
+}
+
 @Serializable
 data class PageText(
-  @Contextual val value: String = "",
+  @Serializable(with = NotebookString::class) val value: String = "",
   val spans: List<TextSpan> = emptyList(),
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val paragraphs: List<ParagraphSpan> = emptyList(),
@@ -367,7 +380,7 @@ data class VoiceSpan(val start: Int, val end: Int, val partId: String, val label
 @Serializable
 data class RecordingVersion(
   val id: String = newId(),
-  @Contextual val text: String,
+  @Serializable(with = NotebookString::class) val text: String,
   val model: String,
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val voices: List<VoiceSpan> = emptyList(),

@@ -23,7 +23,6 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import kotlinx.serialization.Contextual
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
@@ -416,7 +415,9 @@ object NotebookArchive {
   @Serializable private class WrittenBody(val paginated: Boolean, val pages: List<WrittenPage>)
   @Serializable private class OriginalSources(val originals: List<Asset>, val missingMedia: Set<String> = emptySet())
   @Serializable private class WrittenPage(val id: String, val text: WrittenText)
-  @Serializable private class WrittenText(@Contextual val value: String, val tables: List<TextTable> = emptyList())
+  @Serializable private class WrittenText(
+    @Serializable(with = NotebookString::class) val value: String, val tables: List<TextTable> = emptyList(),
+  )
   @Serializable private class VersionRef(val id: String)
   @Serializable private class VoiceRef(
     val id: String, val parts: List<RecordingPart>, val versions: List<VersionRef> = emptyList(),
@@ -467,18 +468,12 @@ object NotebookArchive {
     return payload
   }
 
-  private fun verified(zip: ZipFile, digest: String, limit: Long, checkCancelled: () -> Unit): ByteArray {
-    require(digest.matches(PampaNoteContainer.hashPattern))
-    val raw = PampaNoteContainer.readEntry(zip, blob(digest), limit, checkCancelled)
-    require(hash(raw) == digest) { "Notebook block integrity mismatch" }
-    return raw
-  }
+  private fun verified(zip: ZipFile, digest: String, limit: Long, checkCancelled: () -> Unit): ByteArray =
+    checkNotNull(verifiedPayload(zip, digest, limit, checkpoint = checkCancelled))
 
   private fun PageRecord.visualPage(zip: ZipFile, budget: ReadBudget, checkCancelled: () -> Unit): NotePage {
     val strokes = ink.flatMap { digest ->
-      val data = verified(zip, digest, InkBlocks.MAX_BYTES.toLong(), checkCancelled)
-      checkCancelled()
-      InkBlocks.decode(data, budget.ink).map { if (it.audio == null) it else it.copy(audio = null) }
+      VerifiedInk.read(zip, digest, budget.ink, checkpoint = checkCancelled).strokes.map { if (it.audio == null) it else it.copy(audio = null) }
     }
     return NotePage(id, width, height, paper, text.copy(anchors = emptyList()), strokes, images, pdf, attributes)
   }
@@ -586,10 +581,7 @@ object NotebookArchive {
   }
 
   private fun metadataBody(zip: ZipFile, index: Index, checkCancelled: () -> Unit = {}): ByteArray {
-    require(index.content.matches(PampaNoteContainer.hashPattern))
-    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
-    require(hash(raw) == index.content)
-    return raw
+    return verified(zip, index.content, MAX_METADATA.toLong(), checkCancelled)
   }
 
   internal fun writtenContext(
@@ -732,17 +724,13 @@ object NotebookArchive {
     if (writtenOnly) return writtenBody(zip, index).pages.any { page ->
       match(page.text.value) || page.text.tables.any { tbl -> tbl.rows.any { row -> row.any(match) } }
     }
-    require(index.content.matches(PampaNoteContainer.hashPattern))
-    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), {})
-    require(hash(raw) == index.content)
+    val raw = verified(zip, index.content, MAX_METADATA.toLong(), {})
     val body = decodeMetadata(Body.serializer(), raw)
     if (body.pages.any { page ->
       match(page.text.value) || page.text.tables.any { tbl -> tbl.rows.any { row -> row.any(match) } }
     }) return true
     val recordings = recordings(body) { key ->
-      val data = PampaNoteContainer.readEntry(zip, blob(key), MAX_METADATA.toLong() - raw.size, {})
-      require(hash(data) == key)
-      data
+      verified(zip, key, MAX_METADATA.toLong() - raw.size, {})
     }
     return recordings.any { recording ->
       match(recording.title) || recording.bookmarks.any { match(it.label) } ||
@@ -765,14 +753,10 @@ object NotebookArchive {
     val index = requireNotNull(entry.indexRecord)
     require(index.info.id == id)
     if (index.info.trashedAt != null || index.info.locked || !allowed(index.info)) return null
-    require(index.content.matches(PampaNoteContainer.hashPattern))
-    val raw = PampaNoteContainer.readEntry(zip, blob(index.content), MAX_METADATA.toLong(), checkCancelled)
-    require(hash(raw) == index.content)
+    val raw = verified(zip, index.content, MAX_METADATA.toLong(), checkCancelled)
     val body = decodeMetadata(Body.serializer(), raw)
     val recordings = recordings(body) { key ->
-      val data = PampaNoteContainer.readEntry(zip, blob(key), MAX_METADATA.toLong() - raw.size, checkCancelled)
-      require(hash(data) == key)
-      data
+      verified(zip, key, MAX_METADATA.toLong() - raw.size, checkCancelled)
     }
     val pages = body.pages.map { page ->
       NotePage(
@@ -796,6 +780,7 @@ object NotebookArchive {
   }
 
   internal class ReadBudget {
+    var editor: InkMemory.Read? = null
     val ink = inkBudget()
     var metadata = 0L
   }
@@ -823,6 +808,7 @@ object NotebookArchive {
     record: Index,
     profile: Profile,
     budget: ReadBudget,
+    ink: ((String) -> List<PenStroke>)? = null,
     bytes: (String, Int) -> ByteArray,
   ): NotebookDocument {
     val payload = bytes(record.content, MAX_METADATA - budget.metadata.toInt())
@@ -834,7 +820,9 @@ object NotebookArchive {
     }
     require(body.pages.size in 1..NotebookDocument.MAX_PAGES)
     val pages = body.pages.map { page ->
-      val strokes = page.ink.flatMap { digest -> InkBlocks.decode(bytes(digest, InkBlocks.MAX_BYTES), budget.ink) }
+      val strokes = page.ink.flatMap { digest ->
+        ink?.invoke(digest) ?: InkBlocks.decode(bytes(digest, InkBlocks.MAX_BYTES), budget.ink)
+      }
       NotePage(page.id, page.width, page.height, page.paper, page.text, strokes, page.images, page.pdf, page.attributes)
     }
     require(record.activePart == body.draft?.partId)
@@ -926,7 +914,11 @@ object NotebookArchive {
       require(ids.add(record.info.id))
       budget.metadata += zip.getEntry(name).size
       require(budget.metadata <= MAX_METADATA)
-      val document = decodeDocument(record, profile, budget, ::bytes)
+      val document = decodeDocument(record, profile, budget, ink = { digest ->
+        expected += blob(digest)
+        (budget.editor?.block(zip, digest, budget.ink, checkCancelled)
+          ?: VerifiedInk.read(zip, digest, budget.ink, checkpoint = checkCancelled)).strokes
+      }, bytes = ::bytes)
       if (profile == Profile.PRIVATE && record.revision > 0) document.privateIndexSha256 = hash(rawIndices[position])
       for (asset in document.assets()) {
         checkCancelled()

@@ -2,6 +2,7 @@
 
 package dev.pampa.pampanotes.core.quaderno.storage
 
+import dev.pampa.pampanotes.core.quaderno.model.NotebookString
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.SequenceInputStream
@@ -10,7 +11,6 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.modules.SerializersModule
@@ -103,9 +103,9 @@ internal object MetadataText {
 
   private class Values(
     private val bytes: ByteArray, private val ranges: List<IntRange>, private val json: Json,
-  ) : KSerializer<String> by String.serializer() {
-    override fun deserialize(decoder: Decoder): String {
-      val ref = decoder.decodeString()
+  ) : KSerializer<String> by String.serializer(), NotebookString.Values {
+    override fun resolve(value: String): String {
+      val ref = value
       if (ref.length <= INLINE) return ref
       if (!ref.startsWith(prefix)) throw SerializationException("Invalid PN text reference")
       val index = ref.substring(prefix.length).toIntOrNull() ?: throw SerializationException("Invalid PN text index")

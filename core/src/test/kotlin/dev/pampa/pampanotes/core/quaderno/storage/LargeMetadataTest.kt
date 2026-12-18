@@ -9,6 +9,12 @@ import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.Json
@@ -29,6 +35,21 @@ class LargeMetadataTest {
     versions = listOf(RecordingVersion(id = "v", text = value, model = "漢")))
 
   private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+
+  @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+  @Test fun externalContextualSerializersCannotChangePagesOrTranscripts() {
+    val other = object : KSerializer<String> by String.serializer() {
+      override fun serialize(encoder: Encoder, value: String) = error("Unexpected external encoder")
+      override fun deserialize(decoder: Decoder) = error("Unexpected external decoder")
+    }
+    val json = Json { serializersModule = SerializersModule { contextual(String::class, other) } }
+    val page = PageText("Prova")
+    val version = voice("Voce").versions.single()
+    assertEquals(PrimitiveKind.STRING, PageText.serializer().descriptor.getElementDescriptor(0).kind)
+    assertEquals(PrimitiveKind.STRING, RecordingVersion.serializer().descriptor.getElementDescriptor(1).kind)
+    assertEquals(page, json.decodeFromString(PageText.serializer(), json.encodeToString(page)))
+    assertEquals(version, json.decodeFromString(RecordingVersion.serializer(), json.encodeToString(version)))
+  }
 
   @Test fun bytesMatchTheOriginalJsonForExportReplicaAndPrivateBackup() {
     val json = Json { encodeDefaults = true }

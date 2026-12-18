@@ -1,7 +1,12 @@
 package dev.pampa.pampanotes.core.quaderno.model
 
-import java.io.DataInput
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.DataOutput
+import java.io.EOFException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 class InkPoints private constructor(private val data: FloatArray) {
   val size: Int get() = data.size / STRIDE
@@ -54,9 +59,9 @@ class InkPoints private constructor(private val data: FloatArray) {
     ) {
       require(size < MAX_POINTS && validPosition(x) && validPosition(y))
       require(timeMs in 0..MAX_TIME && (size == 0 || data[(size - 1) * STRIDE + 2] <= timeMs))
-      require(pressure == null || pressure in 0f..1f)
-      require(tilt == null || tilt in 0f..1.571f)
-      require(orientation == null || orientation in -6.284f..6.284f)
+      require(pressure == null || validPressure(pressure))
+      require(tilt == null || validTilt(tilt))
+      require(orientation == null || validOrientation(orientation))
       val offset = size * STRIDE
       if (offset >= data.size) data = data.copyOf(maxOf(32 * STRIDE, minOf(data.size * 2, MAX_POINTS * STRIDE)))
       data[offset] = x
@@ -90,25 +95,68 @@ class InkPoints private constructor(private val data: FloatArray) {
     }
   }
 
+  /** Metadati e campioni condividono il cursore del blocco, senza letture anticipate. */
+  internal class BlockInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
+    val fields = DataInputStream(this)
+
+    fun readPoints(remaining: Int): InkPoints {
+      val size = fields.readInt()
+      require(size in 1..minOf(MAX_POINTS, remaining))
+      val length = size * STRIDE * Float.SIZE_BYTES
+      val available = count - pos
+      val source = ByteBuffer.wrap(buf, pos, minOf(length, available)).order(ByteOrder.BIG_ENDIAN).asFloatBuffer()
+      if (length > available) rejectTruncated(source)
+      val values = FloatArray(size * STRIDE)
+      source.get(values)
+      pos += length
+
+      var previous = 0
+      for (i in values.indices step STRIDE) previous = validate(values, i, previous)
+      return InkPoints(values)
+    }
+
+    // Il lettore scalare segnalava un campione invalido prima dell'eventuale EOF.
+    // Per riprodurre il primo errore basta un solo campione, anche se ne dichiara 200.000.
+    private fun rejectTruncated(source: FloatBuffer): Nothing {
+      val sample = FloatArray(STRIDE)
+      var previous = 0
+      while (source.remaining() >= STRIDE) {
+        source.get(sample)
+        previous = validate(sample, 0, previous)
+      }
+      // L'integralità del tempo era verificata prima di leggere i tre canali facoltativi.
+      if (source.remaining() >= 3) integralTime(source.get(source.position() + 2))
+      throw EOFException()
+    }
+
+    private fun integralTime(value: Float): Int {
+      val time = value.toInt()
+      require(value == time.toFloat())
+      return time
+    }
+
+    private fun validate(values: FloatArray, i: Int, previous: Int): Int {
+      val time = integralTime(values[i + 2])
+      require(validPosition(values[i]) && validPosition(values[i + 1]))
+      require(time in previous..MAX_TIME)
+      values[i + 2] = time.toFloat() // Come Builder.add, converte anche -0f in +0f.
+      val pressure = values[i + 3]
+      val tilt = values[i + 4]
+      val orientation = values[i + 5]
+      if (pressure.isNaN()) values[i + 3] = Float.NaN else require(validPressure(pressure))
+      if (tilt.isNaN()) values[i + 4] = Float.NaN else require(validTilt(tilt))
+      if (orientation.isNaN()) values[i + 5] = Float.NaN else require(validOrientation(orientation))
+      return time
+    }
+  }
+
   companion object {
     const val MAX_POINTS = 200_000
     private const val STRIDE = 6
     private const val MAX_TIME = 16_777_215
     private fun validPosition(value: Float) = value in -10_000_000f..10_000_000f
-
-    internal fun read(input: DataInput, remaining: Int): InkPoints {
-      val count = input.readInt()
-      require(count in 1..minOf(MAX_POINTS, remaining))
-      val builder = Builder(minOf(count, 128))
-      repeat(count) {
-        val x = input.readFloat()
-        val y = input.readFloat()
-        val time = input.readFloat()
-        require(time == time.toInt().toFloat())
-        builder.add(x, y, time.toInt(), input.readFloat().takeUnless(Float::isNaN),
-          input.readFloat().takeUnless(Float::isNaN), input.readFloat().takeUnless(Float::isNaN))
-      }
-      return builder.build()
-    }
+    private fun validPressure(value: Float) = value in 0f..1f
+    private fun validTilt(value: Float) = value in 0f..1.571f
+    private fun validOrientation(value: Float) = value in -6.284f..6.284f
   }
 }
