@@ -187,3 +187,19 @@ Il banco esegue le istruzioni della CPU in emulazione software, con 400 × 600 p
 - [LongMetadataDeviceTest](../../core/src/androidTest/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LongMetadataDeviceTest.kt) ripete il caso con ritorni a capo periodici e quello con due versioni di una registrazione. Richiede il pacchetto di test del core e `pnLongText=1`. Controllare l'uscita JUnit e la riga `pnTextVerified` con il numero di caratteri e l'heap effettivo del processo Android. Il 18 dicembre la prova è riuscita con l'APK del core `7db565465d2a1d58b4e11b2544dd4bb813999050b4a1bd5d0e6a5a4c3eca1aba` sugli emulatori Android 8 (576 MiB) e Android 11 (192 MiB).
 
 Sono prove del formato e della lettura. La composizione grafica di milioni di caratteri in un unico campo di testo ha costi ulteriori.
+
+## Lettura e primo salvataggio di S07
+
+Il 18 dicembre 2026 abbiamo confrontato il Lotto L e il Lotto M sullo stesso host con heap JVM da 256 MiB e due processori logici disponibili per JVM. La pagina sintetica comprendeva 5.533 tratti e 680.481 punti, senza allegati. Quattro processi nell'ordine L, M, M, L, ciascuno con quattro giri di riscaldamento e venti misurati. A ogni giro si alternava l'ordine di apertura indipendente e riapertura. Dopo il primo salvataggio un lettore indipendente verificava la nota e la pagina veniva ripristinata.
+
+| Operazione | L, intervallo delle due mediane | M, intervallo delle due mediane |
+|---|---:|---:|
+| Lettura indipendente, CPU del thread | 142,1–143,4 ms | 62,0–62,4 ms |
+| Riapertura, CPU del thread | 144,3–144,4 ms | 51,0–51,3 ms |
+| Allocazioni del thread alla prima lettura | 125,4 MiB | 34,6 MiB |
+| Allocazioni del thread alla riapertura | 125,4 MiB | 5,0 MiB |
+| Primo salvataggio, tempo trascorso | 171,4–184,5 ms | 105,8–115,4 ms |
+
+Con M sono rimasti invariati 43 gruppi su 44 al primo salvataggio. La lettura seguente ha riutilizzato 5.504 tratti. Le allocazioni sono cumulative durante l'operazione. I tempi dipendono anche dal carico dell'host. La [prova Android M01](PROVE.md#apertura-e-primo-salvataggio-del-lotto-m) include le foto e misura separatamente le operazioni. Il tempo fino alla prima zona utilizzabile richiede H03.
+
+La lettura in un unico vettore ha risolto anche un esaurimento intermittente dell'heap a 96 MiB su Java 17 durante la ricerca nel testo da 15,2 milioni di caratteri. Sei processi con JDK 17 e sei con JDK 21 hanno completato ciascuno le quindici prove di metadati estesi, comprese quelle di volume. L'esito riguarda le distribuzioni di testo e i lettori esercitati.

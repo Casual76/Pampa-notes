@@ -7,8 +7,8 @@ import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
 import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.OutputStream
 
 internal object InkBlocks {
   private const val VERSION = 1
@@ -35,14 +35,42 @@ internal object InkBlocks {
       if (index > start && (index - start >= MAX_STROKES || samples + stroke.points.size > TARGET_POINTS ||
         stroke.id in boundaries || strokes[index - 1].id in previousEnds ||
         isolateLong && (stroke.points.size >= STANDALONE_POINTS || strokes[index - 1].points.size >= STANDALONE_POINTS))) {
-        result.add(strokes.subList(start, index).toList())
+        addGroup(result, strokes.subList(start, index))
         start = index
         samples = 0
       }
       samples += stroke.points.size
     }
-    if (start < strokes.size) result.add(strokes.subList(start, strokes.size).toList())
+    if (start < strokes.size) addGroup(result, strokes.subList(start, strokes.size))
     return result
+  }
+
+  // The count and point limits suffice for the built-in brushes. Forward-compatible attributes
+  // can be much larger. An old group boundary can put two previously separate payloads together
+  // after a move. Size these uncommon records using the actual wire format before allocating.
+  private fun addGroup(result: MutableList<List<PenStroke>>, strokes: List<PenStroke>) {
+    if (strokes.size < 2 || strokes.none { it.storedAttributes.isNotEmpty() }) {
+      result.add(strokes.toList())
+      return
+    }
+    val counter = DataOutputStream(object : OutputStream() {
+      override fun write(b: Int) = Unit
+      override fun write(bytes: ByteArray, off: Int, len: Int) = Unit
+    })
+    var start = 0
+    var bytes = 8 // version and stroke count
+    for ((index, stroke) in strokes.withIndex()) {
+      val previous = counter.size()
+      counter.writeStroke(stroke, stroke.attributes())
+      val size = counter.size() - previous
+      if (index > start && size > MAX_BYTES - bytes) {
+        result.add(strokes.subList(start, index).toList())
+        start = index
+        bytes = 8
+      }
+      bytes += size
+    }
+    result.add(strokes.subList(start, strokes.size).toList())
   }
 
   fun encode(strokes: List<PenStroke>): ByteArray {
@@ -53,30 +81,36 @@ internal object InkBlocks {
       output.writeInt(if (described) VERSION_ATTRIBUTES else VERSION)
       output.writeInt(strokes.size)
       for ((index, stroke) in strokes.withIndex()) {
-        output.writeUTF(stroke.id)
-        output.writeUTF(stroke.brush.name)
-        output.writeInt(stroke.color)
-        output.writeFloat(stroke.width)
-        output.writeBoolean(stroke.audio != null)
-        stroke.audio?.let { anchor ->
-          output.writeUTF(anchor.partId)
-          output.writeLong(anchor.startMs)
-          output.writeLong(anchor.endMs)
-        }
-        stroke.points.write(output)
-        if (described) {
-          output.writeShort(attributes[index].size)
-          for ((key, value) in attributes[index]) {
-            output.writeUTF(key)
-            output.writeUTF(value)
-          }
-        }
+        output.writeStroke(stroke, if (described) attributes[index] else null)
       }
     }
     return buffer.toByteArray().also { require(it.size <= MAX_BYTES) }
   }
 
-  fun decode(data: ByteArray, budget: Budget): List<PenStroke> = DataInputStream(data.inputStream()).use { input ->
+  private fun DataOutputStream.writeStroke(stroke: PenStroke, attributes: List<Pair<String, String>>?) {
+    writeUTF(stroke.id)
+    writeUTF(stroke.brush.name)
+    writeInt(stroke.color)
+    writeFloat(stroke.width)
+    writeBoolean(stroke.audio != null)
+    stroke.audio?.let { anchor ->
+      writeUTF(anchor.partId)
+      writeLong(anchor.startMs)
+      writeLong(anchor.endMs)
+    }
+    stroke.points.write(this)
+    if (attributes != null) {
+      writeShort(attributes.size)
+      for ((key, value) in attributes) {
+        writeUTF(key)
+        writeUTF(value)
+      }
+    }
+  }
+
+  fun decode(data: ByteArray, budget: Budget): List<PenStroke> {
+    val block = InkPoints.BlockInput(data)
+    val input = block.fields
     val version = input.readInt()
     require(version == VERSION || version == VERSION_ATTRIBUTES)
     val count = input.readInt()
@@ -88,7 +122,7 @@ internal object InkBlocks {
       val color = input.readInt()
       val width = input.readFloat()
       val audio = if (input.readBoolean()) AudioAnchor(input.readUTF(), input.readLong(), input.readLong()) else null
-      val points = InkPoints.read(input, budget.points)
+      val points = block.readPoints(budget.points)
       budget.points -= points.size
       val attributes = if (version == VERSION_ATTRIBUTES) {
         val size = input.readUnsignedShort()
@@ -97,11 +131,11 @@ internal object InkBlocks {
       } else emptyList()
       val style = tapeStyle(brush, attributes)
       // Keep what this version would not have written itself, so an untouched stroke goes back as it came.
-      val stored = if (attributes == canonical(brush, style)) emptyList() else attributes
+      val stored = if (attributes == canonical(brush, style)) emptyList() else java.util.Collections.unmodifiableList(attributes)
       PenStroke(id, brush, color, width, points, audio, style, stored)
     }
     require(input.read() == -1)
-    strokes
+    return strokes
   }
 
   class Budget(var strokes: Int, var points: Int)
