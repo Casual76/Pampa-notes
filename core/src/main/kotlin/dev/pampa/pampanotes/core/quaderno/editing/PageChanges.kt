@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
 import dev.pampa.pampanotes.core.quaderno.model.newId
@@ -50,10 +51,15 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
   }
   val strokes = if (before.strokes == edited.strokes) current.strokes else {
     val items = current.strokes.applyChanges(before.strokes, edited.strokes, PenStroke::id, fragments)
-    items.map { stroke ->
+    val rebased = items.map { stroke ->
       val audio = stroke.audio?.active()
       if (audio === stroke.audio) stroke else stroke.copy(audio = audio)
     }
+    // A view can be one or more accepted strokes behind. Preserve the append hint only if
+    // reconciliation retained the entire current prefix, including all of its audio anchors.
+    if (edited.strokes is StrokeAppend && rebased.size == current.strokes.size + 1 &&
+      current.strokes.indices.all { rebased[it] === current.strokes[it] }) StrokeAppend(current.strokes, rebased.last())
+    else rebased
   }
   return avoidFragmentCollisions(current.copy(
     text = body, strokes = strokes,

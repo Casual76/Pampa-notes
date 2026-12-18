@@ -76,7 +76,7 @@ abstract class LongNoteDeviceBench {
       val lab = Lab(name, context, root)
       lab.metric("emulated", if (emulated) 1 else 0)
       lab.metric("api", Build.VERSION.SDK_INT)
-      lab.metric("thresholds", if (enforceThresholds && name in listOf("G01", "G03", "G06", "H03", "H04")) 1 else 0)
+      lab.metric("thresholds", if (enforceThresholds && name in listOf("G01", "G03", "G06", "H03", "H04", "L02")) 1 else 0)
       lab.metric("viewportWidthPx", viewportWidth)
       lab.metric("viewportHeightPx", viewportHeight)
       if (generate) lab.generate()
@@ -130,7 +130,7 @@ abstract class LongNoteDeviceBench {
 
     fun metric(key: String, value: Number) {
       Log.i("QuadernoLongNote", "$name.$key=$value")
-      if (name.startsWith("H") || name == "G01" || name == "G03") report("phase=summary $key=$value")
+      if (name.startsWith("H") || name.startsWith("L") || name == "G01" || name == "G03") report("phase=summary $key=$value")
     }
 
     fun summary(key: String, times: List<Long>): Double {

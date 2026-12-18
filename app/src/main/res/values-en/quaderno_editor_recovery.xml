@@ -3,4 +3,14 @@
   <string name="qn_photo_overflow">A photo extends beyond the page. Resize it or continue the text on the next page before exporting.</string>
   <string name="qn_media_waiting">Waiting for audio</string>
   <string name="qn_figure_too_tall">The first line extends beyond the page. Reduce the image or text size.</string>
+  <string name="qn_ink_recovered">The latest strokes were recovered after an unexpected shutdown.</string>
+  <string name="qn_ink_interrupted">Some strokes could not be recovered. The last saved changes are still in your notes.</string>
+  <string name="qn_ink_unavailable">Stroke recovery is unavailable. Wait for the save confirmation before closing the note.</string>
+  <string name="qn_ink_pending">The latest strokes could not be recovered. Try opening the note again in a moment.</string>
+  <string name="qn_ink_copy_prompt">Save the strokes separately?</string>
+  <string name="qn_ink_copy_detail">These pen strokes could not be merged into this note. You can keep them on blank pages in the same folder. The open note will stay unchanged. If you choose “Not now”, you can decide when you reopen it.</string>
+  <string name="qn_ink_copy_later">Not now</string>
+  <string name="qn_ink_copy_save">Create note</string>
+  <string name="qn_ink_copy_title">Recovered strokes</string>
+  <string name="qn_ink_copy_done">Pen strokes saved in a separate note.</string>
 </resources>

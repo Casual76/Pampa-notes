@@ -4,6 +4,7 @@ package dev.pampa.pampanotes.core.quaderno.model
 
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import java.util.UUID
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -235,7 +236,7 @@ private fun validTableUtf16(text: String): Boolean {
 
 @Serializable
 data class PageText(
-  val value: String = "",
+  @Contextual val value: String = "",
   val spans: List<TextSpan> = emptyList(),
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val paragraphs: List<ParagraphSpan> = emptyList(),
@@ -366,7 +367,7 @@ data class VoiceSpan(val start: Int, val end: Int, val partId: String, val label
 @Serializable
 data class RecordingVersion(
   val id: String = newId(),
-  val text: String,
+  @Contextual val text: String,
   val model: String,
   val anchors: List<TextAnchor> = emptyList(),
   @EncodeDefault(EncodeDefault.Mode.NEVER) val voices: List<VoiceSpan> = emptyList(),
@@ -403,6 +404,9 @@ data class NotebookDocument(
   val draft: CaptureDraft? = null,
   val missingMedia: Set<String> = emptySet(),
 ) {
+  // Provenance of this exact private snapshot. A data-class copy deliberately drops it.
+  internal var privateIndexSha256: String? = null
+
   fun assets(): List<Asset> {
     val result = linkedMapOf<String, Asset>()
     fun include(asset: Asset) {

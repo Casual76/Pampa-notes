@@ -3,4 +3,14 @@
   <string name="qn_photo_overflow">Una foto supera il bordo della pagina. Riducila o continua il testo sulla pagina successiva prima di esportare.</string>
   <string name="qn_media_waiting">In attesa dell’audio</string>
   <string name="qn_figure_too_tall">La prima riga supera il foglio. Riduci la foto o il testo.</string>
+  <string name="qn_ink_recovered">Ultimi tratti recuperati dopo la chiusura imprevista.</string>
+  <string name="qn_ink_interrupted">Non è stato possibile recuperare tutti i tratti. Le note conservano le ultime modifiche salvate.</string>
+  <string name="qn_ink_unavailable">Recupero dei tratti non disponibile. Prima di chiudere la nota attendi la conferma di salvataggio.</string>
+  <string name="qn_ink_pending">Non riesco a recuperare gli ultimi tratti. Riprova ad aprire la nota fra poco.</string>
+  <string name="qn_ink_copy_prompt">Vuoi salvare i tratti separatamente?</string>
+  <string name="qn_ink_copy_detail">Non è stato possibile riunire questi tratti alla nota. Puoi conservarli su fogli bianchi nella stessa cartella. La nota aperta rimarrà invariata. Se rimandi, potrai scegliere alla riapertura.</string>
+  <string name="qn_ink_copy_later">Non ora</string>
+  <string name="qn_ink_copy_save">Crea nota</string>
+  <string name="qn_ink_copy_title">Tratti recuperati</string>
+  <string name="qn_ink_copy_done">Tratti salvati in una nota separata.</string>
 </resources>

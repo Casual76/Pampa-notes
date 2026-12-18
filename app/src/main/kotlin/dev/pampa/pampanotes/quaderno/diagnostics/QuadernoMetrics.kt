@@ -39,6 +39,7 @@ internal object QuadernoMetrics {
   private val saveSeries = PerfSeries()
   private val commandPrepared = PerfSeries()
   private val commandSaved = PerfSeries()
+  val inkJournal = PerfSeries()
   private val wetInkSeries = PerfSeries()
   private val frameStats = FrameStats()
 
@@ -121,6 +122,7 @@ internal object QuadernoMetrics {
     save = saveSeries.summary(),
     commandPrepared = commandPrepared.summary(),
     commandSaved = commandSaved.summary(),
+    inkJournal = inkJournal.summary(),
     wetInk = wetInkSeries.summary(),
     frames = frameStats.summary(),
     displayHz = observedDisplayHz,
@@ -135,6 +137,7 @@ internal object QuadernoMetrics {
     saveSeries.reset()
     commandPrepared.reset()
     commandSaved.reset()
+    inkJournal.reset()
     wetInkSeries.reset()
     frameStats.reset()
   }
@@ -150,7 +153,8 @@ internal object QuadernoMetrics {
   suspend fun measureStorage(context: Context): StorageSnapshot = withContext(Dispatchers.IO) {
     val app = context.applicationContext ?: context
     StorageSnapshot(
-      storeBytes = directoryBytesSafe(File(app.filesDir, "quaderno")),
+      storeBytes = directoryBytesSafe(File(app.filesDir, "quaderno")) +
+        directoryBytesSafe(File(app.noBackupFilesDir, "quaderno-ink")),
       searchIndexBytes = directoryBytesSafe(File(app.noBackupFilesDir, "quaderno-search")),
       cacheBytes = directoryBytesSafe(app.cacheDir),
     )

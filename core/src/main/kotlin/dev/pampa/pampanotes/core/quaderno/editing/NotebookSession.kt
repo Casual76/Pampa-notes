@@ -2,8 +2,12 @@ package dev.pampa.pampanotes.core.quaderno.editing
 
 import dev.pampa.pampanotes.core.quaderno.aria.GrammarEdit
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.InkRecorder
+import dev.pampa.pampanotes.core.quaderno.storage.inkAddition
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
@@ -55,7 +59,13 @@ class NotebookSession private constructor(
   private val save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument,
   private val observeSave: ((SaveTiming) -> Unit)? = null,
   private val nanoTime: () -> Long = System::nanoTime,
+  private val inkRecorder: InkRecorder? = null,
 ) {
+  internal constructor(
+    initial: NotebookDocument, layout: (NotePage, Boolean) -> NotePage, store: NotebookStore,
+    observeSave: (SaveTiming) -> Unit, inkRecorder: InkRecorder?,
+  ) : this(initial, defaultHistoryBudget, layout, store::saveObserved, observeSave, inkRecorder = inkRecorder)
+
   constructor(initial: NotebookDocument, save: (NotebookDocument, Map<String, File>) -> NotebookDocument) :
     this(initial, defaultHistoryBudget, { page, _ -> page }, { doc, files, _ -> save(doc, files) })
 
@@ -226,7 +236,8 @@ class NotebookSession private constructor(
     val textOnly = page.text.value != previous.text.value && page.strokes === previous.strokes &&
       page.images.size == previous.images.size && page.paper == previous.paper &&
       page.text.tables.size == previous.text.tables.size
-    replace(updated, if (textOnly) page.id else null, now)
+    val addition = if (inkRecorder != null && old.document.inkAddition(previous, page) != null) page else null
+    replace(updated, if (textOnly) page.id else null, now, append = addition)
     return page
   }
 
@@ -1011,6 +1022,7 @@ class NotebookSession private constructor(
     index: Int = current.value.index,
     voice: String? = null,
     sameAssets: Boolean = false,
+    append: NotePage? = null,
   ) {
     if (finished) return
     redo.clear()
@@ -1019,10 +1031,10 @@ class NotebookSession private constructor(
     }
     lastGroup = group
     editTime = now
-    apply(Snapshot(next, index), sameAssets)
+    apply(Snapshot(next, index), sameAssets, append)
   }
 
-  private fun apply(snapshot: Snapshot, sameAssets: Boolean = false) {
+  private fun apply(snapshot: Snapshot, sameAssets: Boolean = false, append: NotePage? = null) {
     val old = current.value
     val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
     // Local availability is not part of undo. A paste can supply a blob the replica was waiting for.
@@ -1041,6 +1053,7 @@ class NotebookSession private constructor(
       if (firstPendingNs == null) firstPendingNs = lastPendingNs
     }
     val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
+    if (status == SaveState.SAVING) inkRecorder?.accepted(writer, changes, document, append, lastPendingNs)
     current.value = EditingState(document.copy(originals = originals), snapshot.index,
       status, undo.isNotEmpty(), redo.isNotEmpty())
     if (status == SaveState.SAVING) schedule()
@@ -1066,7 +1079,8 @@ class NotebookSession private constructor(
       return false
     }
     finished = true
-    writer.cancel()
+    if (inkRecorder != null) writer.launch { inkRecorder.release(retire = true); writer.cancel() }
+    else writer.cancel()
     pendingCleanup.values.forEach { runCatching { it() } }
     pendingCleanup.clear()
     return true
@@ -1081,12 +1095,25 @@ class NotebookSession private constructor(
     return true
   }
 
+  /** Called by the owner after detaching the editor. It can outlive the UI during the last write. */
+  suspend fun releaseInk() {
+    val ink = inkRecorder ?: return
+    withContext(Dispatchers.IO) {
+      flush()
+      ink.release()
+    }
+  }
+
   private fun write(attempt: Attempt): NotebookDocument {
     val observer = observeSave ?: return save(attempt.document, attempt.files) {}
     val started = nanoTime()
     var saved: Long? = null
     try {
-      return save(attempt.document, attempt.files) { attempt.preparedNs = it }.also { saved = nanoTime() }
+      val prepared: (Long) -> Unit = { attempt.preparedNs = it }
+      val result = inkRecorder?.save(attempt.number, attempt.document, attempt.files, prepared)
+        ?: save(attempt.document, attempt.files, prepared)
+      saved = nanoTime()
+      return result
     } finally {
       // La diagnostica gira sullo scrittore, fuori dal monitor della sessione. Non può far fallire il salvataggio.
       runCatching {
@@ -1118,9 +1145,10 @@ class NotebookSession private constructor(
   private fun reconcileBeforeWrite(attempt: Attempt): Attempt {
     val check = unverified ?: return attempt
     val matches = check.matches(check.candidate)
+    val revision = check.candidate.revision
+    if (matches) inkRecorder?.reconcile(revision)
     unverified = null
     if (!matches) return attempt
-    val revision = check.candidate.revision
     synchronized(this) {
       val latest = current.value
       current.value = latest.copy(document = latest.document.copy(revision = revision))
@@ -1164,6 +1192,12 @@ class NotebookSession private constructor(
           completed?.result?.complete(LockPublication(stored.info.locked, true))
           if (caughtUp) return@launch
         } catch (error: Exception) {
+          if (error is SupersededInkSnapshot && synchronized(this@NotebookSession) {
+              // No intent was published. Include the already durable tail in a fresh snapshot.
+              (number < changes && unconfirmed == null).also { newer ->
+                if (newer) firstPendingNs = attempt.firstCommandNs
+              }
+            }) continue
           val command = synchronized(this@NotebookSession) {
             pendingLock ?: run {
               failWrite(attempt, error)

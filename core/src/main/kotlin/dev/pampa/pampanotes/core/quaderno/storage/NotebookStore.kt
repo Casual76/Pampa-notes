@@ -12,6 +12,9 @@ import dev.pampa.pampanotes.core.quaderno.aria.ChatContext
 import dev.pampa.pampanotes.core.quaderno.aria.ContextBudget
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
 import dev.pampa.pampanotes.core.quaderno.aria.onlyObjects
+import dev.pampa.pampanotes.core.quaderno.diagnostics.PerfSeries
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.SaveTiming
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.transcription.*
@@ -108,13 +111,253 @@ class NotebookStore internal constructor(
 
   init {
     require(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
-    synchronized(monitor) {
-      directory.listFiles()?.filter { it.isDirectory &&
-        (it.name.startsWith(".import-") || it.name.startsWith(".export-") || it.name.startsWith(".move-rec-")) &&
-        it.canonicalFile !in activeScratch
-      }?.forEach { it.deleteRecursively() }
+  }
+
+  // The UI can create the next view model while an outgoing editor is publishing under monitor.
+  // Sweep private scratch folders only on the first I/O operation, under that same monitor.
+  private var swept = false
+  private fun sweepScratch() {
+    if (swept) return
+    directory.listFiles()?.filter { it.isDirectory &&
+      (it.name.startsWith(".import-") || it.name.startsWith(".export-") || it.name.startsWith(".move-rec-")) &&
+      it.canonicalFile !in activeScratch
+    }?.forEach { it.deleteRecursively() }
+    swept = true
+  }
+
+  @Volatile private var inkRecovery: InkRecovery? = null
+  internal var inkRewriteBudget = Runtime.getRuntime().maxMemory() / 12
+  private val deferredInk = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+  internal var observeInkPublication: ((PublicationStep) -> Unit)? = null
+  internal var observeInkCommit: ((Long) -> Unit)? = null
+  @Volatile var onInkUnavailable: (() -> Unit)? = null
+
+  /** Use only with a snapshot opened or published by this library. A copied document has no base. */
+  fun editSession(
+    initial: NotebookDocument, layout: (NotePage, Boolean) -> NotePage, observeSave: (SaveTiming) -> Unit,
+    inkDurations: PerfSeries? = null,
+  ) = NotebookSession(initial, layout, this, observeSave, inkRecovery?.let { InkRecorder(this, it, initial, inkDurations) })
+
+  internal fun verifyInkIndex(id: String, expected: InkJournal.Index) = synchronized(monitor) {
+    resumeImport()
+    ZipFile(source(id)).use { zip ->
+      var hash: String? = null
+      val entry = NotebookArchive.privateIndexEntry(zip, onIdentity = { hash = it })
+      if (!entry.supported || entry.info.id != id || entry.revision != expected.revision || hash != expected.sha256) {
+        throw StaleRevision()
+      }
     }
   }
+
+  internal fun saveInk(
+    document: NotebookDocument, assets: Map<String, File>, onPrepared: (Long) -> Unit,
+    recovery: InkRecovery, expected: InkJournal.Index?, retry: InkJournal.Index?,
+    candidate: (InkJournal.Index) -> Unit,
+  ): NotebookDocument {
+    var preparedNs: Long? = null
+    try {
+      return DocumentLocks.hold(directory, listOf(document.info.id)) {
+        synchronized(monitor) {
+          recovery.checkGeneration()
+          saveLocked(document, assets, expected = expected, retry = retry,
+            allowed = { recovery.checkGeneration(); true }, candidate = candidate, observe = { step ->
+            if (step == PublicationStep.PREPARED) preparedNs = System.nanoTime()
+            observeInkPublication?.invoke(step)
+          })
+        }
+      }.also(::notifyChanged)
+    } finally {
+      preparedNs?.let { runCatching { onPrepared(it) } }
+    }
+  }
+
+  /**
+   * Opt in once on I/O before exposing the library. Already running sessions keep their leases.
+   * Permissions come from the current library and PN. No side file can grant access to either.
+   */
+  fun recoverInk(privateDir: File, allowed: (NoteInfo) -> Boolean): InkRecoveryReport {
+    val (recovery, ids) = try {
+      val opened = InkRecovery.open(directory, privateDir)
+      opened to opened.candidates()
+    } catch (cancelled: java.util.concurrent.CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return InkRecoveryReport(unavailable = true)
+    }
+    inkRecovery = recovery
+    deferredInk.clear()
+    deferredInk.addAll(ids)
+    return reconcileInk(recovery, ids, allowed)
+  }
+
+  fun waitingForInk(id: String): Boolean = id in deferredInk
+
+  fun retryInk(id: String, allowed: (NoteInfo) -> Boolean): InkRecoveryReport {
+    val recovery = inkRecovery ?: return InkRecoveryReport(unavailable = true)
+    if (!waitingForInk(id)) return InkRecoveryReport()
+    return reconcileInk(recovery, listOf(id), allowed)
+  }
+
+  fun separateInk(document: NotebookDocument): SeparateInk? = inkRecovery?.offer(document)
+
+  /** The existing note is read only. The new note contains just the ordered strokes on plain paper. */
+  fun keepInk(offer: SeparateInk, title: String, allowed: (NoteInfo) -> Boolean): NotebookDocument {
+    val library = inkRecovery?.takeIf { it === offer.library } ?: throw StaleRevision()
+    val lease = library.claim(offer.sourceId) ?: throw InkRecoveryPending()
+    return lease.use {
+      val saved = DocumentLocks.hold(directory, listOf(offer.sourceId, offer.destination)) {
+        synchronized(monitor) {
+          resumeImport()
+          lease.checkOwner()
+          val entry = ZipFile(source(offer.sourceId)).use { zip ->
+            var hash: String? = null
+            val row = NotebookArchive.privateIndexEntry(zip, onIdentity = { hash = it })
+            if (!row.supported || row.info.id != offer.sourceId || row.revision != offer.index.revision ||
+              hash != offer.index.sha256) throw StaleRevision()
+            if (!row.info.allowsInkRecovery() || row.indexRecord?.activePart != null || !allowed(row.info)) {
+              throw SecurityException("Ink copy unavailable")
+            }
+            row
+          }
+          val snapshot = lease.readSeparate(offer.run) { allowed(entry.info) }
+          val copy = offer.copy(snapshot, entry.info.folderId, title)
+          if (PurgedNotes.read(directory).any { it.id == copy.info.id }) throw StaleRevision()
+          val target = source(offer.destination)
+          fun checkCopy(info: NoteInfo): Boolean {
+            lease.checkOwner()
+            return info.allowsInkRecovery() && allowed(entry.info) && allowed(info)
+          }
+          if (Files.notExists(target.toPath())) {
+            saveLocked(copy, emptyMap(), allowed = ::checkCopy, observe = { step -> observeInkPublication?.invoke(step) })
+          } else {
+            // The first publication may have succeeded before we could retire the private run.
+            // A later pin, move or change of title must not be undone by this acknowledgement.
+            val installed = ZipFile(target).use { zip ->
+              val prior = NotebookArchive.privateIndexEntry(zip)
+              if (!prior.supported || prior.info.id != offer.destination || prior.indexRecord?.received != null ||
+                prior.indexRecord?.activePart != null || prior.info.createdAt != copy.info.createdAt) throw StaleRevision()
+              if (!checkCopy(prior.info)) throw SecurityException("Ink copy unavailable")
+              NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+            }
+            if (installed.copy(info = copy.info, revision = copy.revision) != copy) throw StaleRevision()
+            if (!checkCopy(installed.info)) throw SecurityException("Ink copy unavailable")
+            syncDirectory()
+            installed
+          }
+        }
+      }
+      notifyChanged(saved)
+      // The independent copy is durable. A failed cleanup cannot turn it into a failed save.
+      runCatching { lease.finishSeparate(offer.run) }.onFailure { runCatching { onInkUnavailable?.invoke() } }
+      saved
+    }
+  }
+
+  private fun reconcileInk(
+    recovery: InkRecovery, ids: Collection<String>, allowed: (NoteInfo) -> Boolean,
+  ): InkRecoveryReport {
+    var restored = 0
+    var interrupted = 0
+    for (id in ids) {
+      val lease = recovery.claim(id)
+      if (lease == null) {
+        interrupted++
+        continue
+      }
+      try {
+        lease.use {
+          val result = DocumentLocks.hold(directory, listOf(id)) {
+            synchronized(monitor) { recoverStrokes(lease, allowed) }
+          } ?: return@use
+          result.saved?.let(::notifyChanged)
+          restored += result.count
+          if (result.interrupted) interrupted++
+          lease.retire()
+          deferredInk.remove(id)
+        }
+      } catch (cancelled: java.util.concurrent.CancellationException) {
+        throw cancelled
+      } catch (_: OutOfMemoryError) {
+        // Drop the per-note work before moving to the next item. Never retry a large save in this loop.
+        interrupted++
+      } catch (_: Exception) {
+        // An unavailable file stays private for a retry. Other notes are independent.
+        interrupted++
+      }
+    }
+    return InkRecoveryReport(restored, interrupted)
+  }
+
+  private class ReconciledInk(
+    val saved: NotebookDocument? = null, val count: Int = 0, val interrupted: Boolean = false,
+  )
+
+  private fun recoverStrokes(
+    lease: InkRecovery.Lease, allowed: (NoteInfo) -> Boolean,
+  ): ReconciledInk? {
+    resumeImport()
+    val id = lease.scope.noteId
+    lease.checkOwner()
+    val target = source(id)
+    if (Files.notExists(target.toPath())) {
+      if (PurgedNotes.read(directory).none { it.id == id }) return null
+      lease.purgeAll()
+      return ReconciledInk()
+    }
+    if (!lease.present()) return ReconciledInk()
+    val edit = ZipFile(target).use { zip ->
+      var hash: String? = null
+      val entry = NotebookArchive.privateIndexEntry(zip, onIdentity = { hash = it })
+      require(entry.info.id == id)
+      if (!entry.supported || !entry.info.allowsInkRecovery() || entry.indexRecord?.activePart != null ||
+        !allowed(entry.info)) return null
+      val journal = lease.existing { allowed(entry.info) }
+      val snapshot = try {
+        journal.read() ?: return ReconciledInk()
+      } catch (problem: Exception) {
+        if (problem !is IllegalArgumentException && problem !is java.io.EOFException &&
+          problem !is java.io.UTFDataFormatException && problem !is IndexOutOfBoundsException) throw problem
+        if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
+        lease.damaged()
+        return ReconciledInk(interrupted = true)
+      }
+      lease.checkOwner()
+      if (snapshot.barrier != null) return ReconciledInk(interrupted = true)
+      if (snapshot.additions.isEmpty()) return ReconciledInk()
+      val installed = InkJournal.Index(entry.revision, checkNotNull(hash))
+      val divergent = installed != snapshot.base.index && snapshot.receipts.none { it.candidate == installed }
+      val prefix = if (divergent) 0 else snapshot.installedPrefix(installed)
+      val count = snapshot.additions.size - prefix
+      if (count == 0) return ReconciledInk()
+      // Decoding and then serializing a very large text body can require several UTF-8/UTF-16 buffers.
+      // Keep the drawings separate on small heaps and leave the installed PN untouched.
+      val body = NotebookArchive.blob(checkNotNull(entry.indexRecord).content)
+      val bytes = checkNotNull(zip.getEntry(body)).size
+      if (divergent || bytes > inkRewriteBudget) {
+        if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
+        lease.setAside(InkRun(snapshot.base.session, prefix))
+        return ReconciledInk(interrupted = true)
+      }
+      val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false) {
+        if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
+      }.single()
+      val replay = snapshot.replay(note, installed) ?: return ReconciledInk()
+      val writer = journal.start(snapshot.base)
+      val through = snapshot.additions.last().command
+      PendingInk(replay, installed, count) { writer.receipt(through, it, recovery = true) }
+    }
+    lease.checkOwner()
+    val stored = saveLocked(edit.document, emptyMap(), allowed = { info ->
+      allowed(info).also { lease.checkOwner() }
+    }, expected = edit.index, recoveringInk = true,
+      candidate = edit.receipt, observe = { observeInkPublication?.invoke(it) })
+    return ReconciledInk(stored, edit.count)
+  }
+
+  private class PendingInk(
+    val document: NotebookDocument, val index: InkJournal.Index, val count: Int,
+    val receipt: (InkJournal.Index) -> Unit,
+  )
 
   fun list(): List<NoteInfo> = catalog().notes
 
@@ -656,7 +899,7 @@ class NotebookStore internal constructor(
         Files.delete(target.toPath())
         syncDirectory()
       }
-      runCatching { onNotePurged?.invoke(id) }
+      notifyPurged(id)
     }
 
   /** L5 · Le note tolte per sempre da questo dispositivo, nell'ordine in cui se ne sono andate. */
@@ -697,6 +940,13 @@ class NotebookStore internal constructor(
         syncDirectory()
       }
     }
+    notifyPurged(id)
+  }
+
+  private fun notifyPurged(id: String) {
+    deferredInk.remove(id)
+    // At this point the tombstone and deletion are durable. A side file cannot undo that fact.
+    runCatching { inkRecovery?.purge(id) }.onFailure { runCatching { onInkUnavailable?.invoke() } }
     runCatching { onNotePurged?.invoke(id) }
   }
 
@@ -984,21 +1234,28 @@ class NotebookStore internal constructor(
     document: NotebookDocument, assets: Map<String, File>, arrival: String? = null,
     allowed: (NoteInfo) -> Boolean = { true }, result: String? = null,
     observe: (PublicationStep) -> Unit = {},
+    expected: InkJournal.Index? = null, retry: InkJournal.Index? = null,
+    candidate: ((InkJournal.Index) -> Unit)? = null, recoveringInk: Boolean = false,
   ): NotebookDocument {
       val transcriptionReady = resumePublications()
       val target = source(document.info.id)
       var hadDraft = false
       var lastReceipt: String? = null
+      var identity: String? = null
       val current = if (target.exists()) ZipFile(target).use { zip ->
         if (!transcriptionReady && NotebookArchive.publicationMarker(zip) != null) {
           throw IOException("Unconfirmed transcription order")
         }
-        val entry = NotebookArchive.privateIndexEntry(zip, onReceipt = { lastReceipt = it }, onDraft = { hadDraft = true })
+        val entry = NotebookArchive.privateIndexEntry(zip, onReceipt = { lastReceipt = it },
+          onDraft = { hadDraft = true }, onIdentity = if (candidate == null) null else { hash -> identity = hash })
         // NUCLEO §5.1 · Non sovrascrivere MAI un documento di tipo o versione più nuovi di questa app.
         if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+        if (expected != null && entry.revision == expected.revision && identity != expected.sha256) throw StaleRevision()
         entry.info to entry.revision
       } else null
       if (current != null && current.first.id != document.info.id) throw StaleRevision()
+      if (!recoveringInk && current != null && current.first.allowsInkRecovery() && !hadDraft &&
+        waitingForInk(document.info.id)) throw InkRecoveryPending()
       if (arrival != null && hadDraft) throw StaleRevision()
       if (result != null) require(transcriptionReady && !hadDraft && document.draft == null && current != null)
       fun checkAccess() {
@@ -1008,9 +1265,13 @@ class NotebookStore internal constructor(
       checkAccess()
       val next = document.copy(revision = Math.addExact(document.revision, 1L))
       if (document.revision != (current?.second ?: 0L)) {
-        if (next.revision == current?.second && (arrival == null || lastReceipt == arrival) && load(next.info.id) == next) {
-          syncDirectory()
-          return next
+        if (next.revision == current?.second && (arrival == null || lastReceipt == arrival)) {
+          if (candidate != null && (retry?.revision != next.revision || retry.sha256 != identity)) throw StaleRevision()
+          val installed = load(next.info.id)
+          if (installed == next) {
+            syncDirectory()
+            return installed
+          }
         }
         throw StaleRevision()
       }
@@ -1030,6 +1291,8 @@ class NotebookStore internal constructor(
         planWith(emptyMap())
       }
       val keep = if (current == null) emptySet() else ZipFile(target).use(plan::retained)
+      checkAccess()
+      if (candidate != null) candidate(InkJournal.Index(next.revision, plan.privateIndexIdentity()))
       checkAccess()
       DocumentLocks.changing(directory, next.info.id)
       publish(target, next, plan, keep, ::checkAccess, observe) { asset ->
@@ -1351,7 +1614,10 @@ class NotebookStore internal constructor(
     observe: (PublicationStep) -> Unit = {},
     open: (Asset) -> InputStream,
   ) {
-    PrivateZip(file, observe).publish(keep, verify = { published ->
+    PrivateZip(file) { step ->
+      observe(step)
+      if (step == PublicationStep.STAGED) checkAccess()
+    }.publish(keep, verify = { published ->
       ZipFile(published).use { zip ->
         val (info, revision) = NotebookArchive.privateIndex(zip, onReceipt = { require(it == plan.received) })
         require(info == note.info && revision == note.revision)
@@ -1359,6 +1625,7 @@ class NotebookStore internal constructor(
         checkAccess()
       }
     }) { zip -> plan.write(zip, keep, open) }
+    note.privateIndexSha256 = plan.privateIndexIdentity()
   }
 
   private val pendingImport get() = File(directory, ".ready")
@@ -1673,6 +1940,7 @@ class NotebookStore internal constructor(
   }
 
   private fun resumeImport() {
+    sweepScratch()
     val ready = pendingImport
     if (!ready.exists()) return
     for (staged in requireNotNull(ready.listFiles())) {

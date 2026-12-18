@@ -35,6 +35,9 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.search.PendingPdfPage
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
+import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryReport
+import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryPending
+import dev.pampa.pampanotes.core.quaderno.storage.SeparateInk
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
@@ -125,7 +128,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     preferences = { device.transcriptionPreferences(paired = false) },
     authorized = { info -> !info.locked && info.trashedAt == null },
   )
-  val store = File(application.filesDir, "quaderno").let { location ->
+  private val libraryDirectory = File(application.filesDir, "quaderno")
+  val store = libraryDirectory.let { location ->
     if (transcriptions == null) NotebookStore(location, activeTranscriptions, scoped = false)
     else NotebookStore(location, transcriptions)
   }
@@ -495,8 +499,77 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private val context get() = getApplication<Application>()
 
+  private var inkWarningShown = false
+  var separateInk by mutableStateOf<SeparateInk?>(null)
+    private set
+
+  fun postponeInk() {
+    separateInk?.postpone()
+    separateInk = null
+  }
+
+  fun keepInk() = operation(R.string.qn_write_failed) {
+    val offer = separateInk ?: return@operation
+    val current = session ?: return@operation
+    if (relocked || activeLocked) return@operation
+    val generation = backgroundGeneration
+    val name = context.getString(R.string.qn_ink_copy_title)
+    withContext(Dispatchers.IO) {
+      context.libraryPreferences.updateData { folders ->
+        store.keepInk(offer, name) { info ->
+          ensureActive()
+          session === current && backgroundGeneration == generation && !activeLocked && !relocked &&
+            folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+        }
+        folders
+      }
+    }
+    separateInk = null
+    refresh()
+    if (session === current && backgroundGeneration == generation) {
+      message = context.getString(R.string.qn_ink_copy_done)
+    }
+  }
+
+  private fun warnInkUnavailable() {
+    if (!inkWarningShown && message == null) {
+      inkWarningShown = true
+      message = context.getString(R.string.qn_ink_unavailable)
+    }
+  }
+
+  private suspend fun restoreInk(id: String? = null): InkRecoveryReport = withContext(Dispatchers.IO) {
+    var report = InkRecoveryReport(unavailable = true)
+    try {
+      // Exclude folder moves and changes of classification for the entire check and publication.
+      context.libraryPreferences.updateData { folders ->
+        val allowed: (NoteInfo) -> Boolean = { info ->
+          ensureActive()
+          folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+        }
+        report = if (id == null) store.recoverInk(File(context.noBackupFilesDir, "quaderno-ink"), allowed)
+          else store.retryInk(id, allowed)
+        folders
+      }
+    } catch (_: java.io.IOException) {
+      // The main PN save and recording recovery still work without this extra safeguard.
+    }
+    report
+  }
+
+  private fun showInkReport(ink: InkRecoveryReport) {
+    if (message != null || separateInk != null) return
+    when {
+      ink.unavailable -> warnInkUnavailable()
+      ink.interrupted > 0 -> message = context.getString(R.string.qn_ink_interrupted)
+      ink.restoredStrokes > 0 -> message = context.getString(R.string.qn_ink_recovered)
+    }
+  }
+
   init {
+    store.onInkUnavailable = { viewModelScope.launch { warnInkUnavailable() } }
     operation(R.string.qn_open_failed) {
+      ClosingNotebooks.await(libraryDirectory)
       media.cleanAbandonedCopies()
       InkClipboard.sweepOnce(context)
       NoteTextClipboard.onCopied = InkClipboard::copiedText
@@ -511,6 +584,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           android.util.Log.w("QuadernoWaveform", "Pulizia incompleta, nuovo tentativo al prossimo avvio")
         }
       }
+      val ink = restoreInk()
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
       // ferma mai.
@@ -524,6 +598,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       upkeepTrash()
       failure?.let { throw it }
+      showInkReport(ink)
     }
     viewModelScope.launch {
       NotebookCapture.state.collect { state ->
@@ -846,6 +921,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     clearReference()
     indexSyncJob?.cancel()
     pdfIndexJob?.cancel()
+    store.onInkUnavailable = null
+    session?.let { ClosingNotebooks.release(libraryDirectory, it) }
     store.onNoteChanged = null
     store.onNotePurged = null
     store.onBatchPublished = null
@@ -909,6 +986,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
         }
         val label = when {
+          error is InkRecoveryPending -> R.string.qn_ink_pending
           error is LockedNoteActionBlocked -> R.string.qlock_action_blocked
           error is UnsupportedDocument -> if (failure == R.string.qn_import_failed)
             R.string.qmulti_unsupported_import else R.string.qmulti_unsupported_action
@@ -1011,7 +1089,23 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  private suspend fun recoverBeforeChanges(ids: Collection<String>) {
+    var restored = 0
+    var interrupted = 0
+    for (id in ids) {
+      if (!store.waitingForInk(id)) continue
+      val report = restoreInk(id)
+      if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
+      restored += report.restoredStrokes
+      interrupted += report.interrupted
+    }
+    if (restored > 0) refresh()
+    // A damaged run has already been isolated. This may be the only chance to report it.
+    if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted))
+  }
+
   private suspend fun loadVisible(id: String): NotebookDocument {
+    recoverBeforeChanges(listOf(id))
     context.noteRevisions(store, listOf(id))
     val note = withContext(Dispatchers.IO) { store.load(id) }
     val folders = context.notebookFolders()
@@ -1058,7 +1152,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     whenReady {
       if (session != null) return@whenReady
       operation(R.string.qn_open_failed) {
-        val note = withContext(Dispatchers.IO) { store.load(id) }
+        val note = loadVisible(id)
         check(ariaAccess()(note.info) && note.draft == null)
         activate(note)
       }
@@ -1093,12 +1187,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       openedFirstLine = AutoTitle.derive(document)
       titleExplicitlyEdited = document.info.title.isNotBlank()
     }
-    val active = NotebookSession(document, { page, paginated -> page.layoutFigures(context, paginated) },
-      saveNote ?: store::saveObserved, QuadernoMetrics::recordAttempt)
+    val layout: (NotePage, Boolean) -> NotePage = { page, paginated -> page.layoutFigures(context, paginated) }
+    val active = if (saveNote == null) store.editSession(document, layout, QuadernoMetrics::recordAttempt, QuadernoMetrics.inkJournal)
+      else NotebookSession(document, layout, saveNote, QuadernoMetrics::recordAttempt)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
     session = active
     access = access.open(document.info.id, document.info.locked)
+    separateInk = if (activeLocked || relocked) null else store.separateInk(document)
     // D54 · Se una nota bloccata viene riaperta da recupero/morte processo senza autenticazione in memoria, parte coperta.
     if (relocked) QuadernoMetrics.cancelOpen(document.info.id)
     saved["note"] = document.info.id
@@ -1286,6 +1382,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** Lotto E · Aggiorna i tag in lotto su più note non bloccate e classificate (D54-safe) e aggiorna il catalogo. */
   fun batchUpdateTags(ids: List<String>, add: List<String>, remove: List<String>) = operation(R.string.qn_write_failed) {
+    recoverBeforeChanges(ids)
     val folders = context.notebookFolders()
     val unsupportedIds = catalog.unsupported
     val allowed: (NoteInfo) -> Boolean = { info ->
@@ -1299,8 +1396,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  private suspend fun recoverBeforeTagChange(tag: String) {
+    fun key(text: String) = java.text.Normalizer.normalize(text.trim(), java.text.Normalizer.Form.NFC)
+    val from = key(tag)
+    val affected = catalog.notes.filter { note ->
+      store.waitingForInk(note.id) && !note.locked && note.trashedAt == null &&
+        note.tags.any { key(it).equals(from, ignoreCase = true) }
+    }
+    recoverBeforeChanges(affected.map { it.id })
+  }
+
   /** Lotto E · Rinomina un tag globalmente su tutte le note non bloccate e classificate (D54-safe). */
   fun renameTagGlobally(from: String, to: String, onCompleted: (Int) -> Unit = {}) = operation(R.string.qn_write_failed) {
+    recoverBeforeTagChange(from)
     val folders = context.notebookFolders()
     val unsupportedIds = catalog.unsupported
     val allowed: (NoteInfo) -> Boolean = { info ->
@@ -1317,6 +1425,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** Lotto E · Elimina un tag globalmente da tutte le note non bloccate e classificate (D54-safe). */
   fun deleteTagGlobally(tag: String, onCompleted: (Int) -> Unit = {}) = operation(R.string.qn_write_failed) {
+    recoverBeforeTagChange(tag)
     val folders = context.notebookFolders()
     val unsupportedIds = catalog.unsupported
     val allowed: (NoteInfo) -> Boolean = { info ->
@@ -1408,6 +1517,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // L4 · Ripristinare non tocca la nota aperta (una nota nel cestino non si apre): «Annulla» vale anche con una nota su.
     check(session == null || action == LibraryAction.Restore)
     val selected = ids.distinct()
+    recoverBeforeChanges(selected)
     val folders = context.notebookFolders()
     if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
     val (failed, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
@@ -1524,8 +1634,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qnav_unreadable_folder)
         return@operation
       }
+      val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == null }
+      recoverBeforeChanges(targets.map { it.id })
       val (failed, total) = withContext(Dispatchers.IO) {
-        val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == null }
         // D54 · Non si sposta nel cestino una cartella che contiene una nota bloccata.
         if (targets.any { it.locked }) return@withContext -1 to targets.size
         // NUCLEO §5.1 · Non si sposta nel cestino una cartella che contiene documenti di versioni più nuove.
@@ -1947,6 +2058,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qn_failed)
         return@operation
       }
+      separateInk = null
       access = access.beginChange(id)
       if (target) {
         revokeClipboard(id)
@@ -1984,6 +2096,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           searchIndex.remove(id, persist = true, minRevision = doc.revision)
         }
       }
+      if (!target && result.commandSaved && result.published == false && store.waitingForInk(id)) {
+        // The previously locked generation may have left a completed barrier at process exit.
+        restoreInk(id)
+      }
       refresh()
       message = context.getString(when {
         result.published != target -> R.string.qn_failed
@@ -2004,6 +2120,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       active.state.value.document.info.locked == protectedNote
 
   fun onAppBackground() {
+    separateInk = null
     waveformForeground.value = null
     access = access.stopped()
     QuadernoMetrics.cancelOpen()
@@ -3027,6 +3144,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun leaveEditor(active: NotebookSession) {
+    separateInk = null
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()

@@ -24,6 +24,12 @@ Con la tastiera attiva, nella prima fila restano gli strumenti di scrittura. Sot
 - **Schermo intero** nasconde il titolo e le barre di sistema. In alto restano l’ascolto e l’uscita, con i controlli di una registrazione o riproduzione già in corso. Su uno schermo piccolo o sopra un PDF i comandi hanno uno spazio proprio. Puoi anche usare F11 ed Esc.
 - Sul telefono **Schermo intero** e **Lettura** sono in **Opzioni della nota**. Nello stesso menu puoi aggiungere la nota ai preferiti e attivare il disegno col dito.
 
+## Ultimi tratti dopo una chiusura imprevista
+
+Con una nota di prova già salvata, traccia alcune righe. In **Diagnostica prestazioni** controlla **Dal tratto al registro** e **Dal comando al salvataggio**. La prima misura riguarda la sola grafia idonea. Attendi **Salvato** per sapere che il file PN è completo. Per una prova controllata di arresto usa il [banco dedicato](PROVA-PN.md#ripetizione-sugli-emulatori-dedicati).
+
+Dopo un'interruzione Quaderno avvisa se ha recuperato gli ultimi tratti. Se la nota è cambiata, **Crea nota** conserva la grafia su fogli bianchi nella stessa cartella, lasciando intatta la nota aperta. **Non ora** rimanda la scelta alla prossima apertura. La protezione aggiuntiva delle singole pennate resta sospesa durante la registrazione, sulle note bloccate e per le modifiche miste in attesa di salvataggio.
+
 ## Blocco della nota e appunti
 
 Usa una nota di prova con testo, una foto e qualche tratto. Per provare l'impronta o il PIN serve un dispositivo su cui il blocco schermo sia già configurato.
