@@ -699,17 +699,17 @@ internal fun NotebookEditor(
   val undo: () -> Unit = {
     if (!selectionWork.cancel()) {
       finish()
-      val before = session.state.value
-      session.undo()
-      if (session.state.value !== before) announceSheet(resources.getString(R.string.qlotto5_a11y_undone))
+      if (canvas.stepHistory(session, redo = false, reading = reading)) {
+        announceSheet(resources.getString(R.string.qlotto5_a11y_undone))
+      }
     }
   }
   val redo: () -> Unit = {
     if (!selectionWork.cancel()) {
       finish()
-      val before = session.state.value
-      session.redo()
-      if (session.state.value !== before) announceSheet(resources.getString(R.string.qlotto5_a11y_redone))
+      if (canvas.stepHistory(session, redo = true, reading = reading)) {
+        announceSheet(resources.getString(R.string.qlotto5_a11y_redone))
+      }
     }
   }
   val back = {
@@ -1067,7 +1067,7 @@ internal fun NotebookEditor(
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
-                sheet.commitPage = { before, edited -> session.editFrom(before, edited) }
+                sheet.commitPage = { before, edited -> session.editFrom(before, edited, sheet.editor.inputBatch) }
                 sheet.recordingTime = { session.recordingTime() }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> session.showPage(target) }

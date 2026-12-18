@@ -82,6 +82,27 @@ class PendingTextEdits {
     edits.add(index, Edit(from, written - delta, written, origin, refilled))
   }
 
+  /**
+   * Ranges of one IME transaction, passed synchronously to the session. A single
+   * replacement of "abc" by "AbC" and two edits around "b" have the same final
+   * string but affect different formatting and audio. Never store this in the PN.
+   */
+  class Batch internal constructor(internal val replay: (PageText, String) -> PageText?)
+
+  fun batch(original: String): Batch? {
+    if (edits.isEmpty()) return null
+    val commands = edits.map { Edit(it.start, it.before, it.count, it.order, it.refilled) }
+    val length = original.length + commands.sumOf { it.delta }
+    return Batch { page, text ->
+      if (page.value != original || text.length != length) null else {
+        val copy = PendingTextEdits()
+        copy.edits.addAll(commands)
+        val editor = PageTextEditor(page)
+        if (copy.commit(editor, text) && editor.page.value == text) editor.page else null
+      }
+    }
+  }
+
   /** Call before commit while the actual IME range is available, independent of the caret. */
   fun needsLinkScan(old: String, next: CharSequence): Boolean {
     val edit = edits.singleOrNull() ?: return true
