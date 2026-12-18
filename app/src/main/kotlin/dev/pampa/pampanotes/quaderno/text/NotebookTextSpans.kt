@@ -346,15 +346,25 @@ private inline fun <reified T : Any> Spannable.indexSpans(): MutableMap<Int, T> 
   return existing
 }
 
+// A fresh layout for display or print always needs the entire link set.
 internal fun Spannable.applyPageSpans(
   editor: PageTextEditor,
   width: Int,
   bold: Typeface,
   dark: Boolean,
   regular: Typeface? = null,
+) = applyEditedPageSpans(editor, width, bold, dark, regular, refreshLinks = true)
+
+internal fun Spannable.applyEditedPageSpans(
+  editor: PageTextEditor,
+  width: Int,
+  bold: Typeface,
+  dark: Boolean,
+  regular: Typeface?,
+  refreshLinks: Boolean,
 ) {
   applyRuns(editor.runs, bold, dark)
-  applyLinks(editor.page.value, dark)
+  if (refreshLinks) applyLinks(editor.page.value, dark)
   applyParagraphs(editor.page, width)
   applyFigures(editor.page.figures, editor.page.tables)
   if (regular != null) applyTables(editor.page.tables, width, regular, bold)

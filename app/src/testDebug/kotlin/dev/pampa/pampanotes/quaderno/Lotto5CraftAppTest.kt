@@ -56,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -255,6 +256,11 @@ class Lotto5CraftAppTest {
       }
       val session = NotebookSession(saved) { doc, files -> store.save(doc, files) }
       rule.setContent {
+        // Keep frames coming for longer than the message is meant to stay visible.
+        androidx.compose.runtime.LaunchedEffect(session) {
+          session.state.first { it.canRedo }
+          repeat(160) { androidx.compose.runtime.withFrameNanos { } }
+        }
         PampaTheme(EngineSettings()) {
           val host = rememberFluidGlassModalHostState()
           val backdrop = rememberGlassBackdrop()
@@ -324,16 +330,27 @@ class Lotto5CraftAppTest {
       }
       rule.waitForIdle()
       val undoDesc = context.getString(R.string.qlotto5_a11y_undone)
-      rule.onNodeWithContentDescription(context.getString(R.string.qtools_undo)).performClick()
-      rule.waitForIdle()
-      rule.onNodeWithContentDescription(undoDesc).assertExists()
-      rule.mainClock.advanceTimeBy(2_500L)
-      rule.waitForIdle()
-      rule.onNodeWithContentDescription(undoDesc).assertDoesNotExist()
-      // Secondo Annulla identico riappare come nuovo nodo live-region.
-      rule.onNodeWithContentDescription(context.getString(R.string.qtools_undo)).performClick()
-      rule.waitForIdle()
-      rule.onNodeWithContentDescription(undoDesc).assertExists()
+      val undo = rule.onNodeWithContentDescription(context.getString(R.string.qtools_undo))
+      undo.assertIsEnabled()
+      // Observe the two-second live region inside its lifetime. Other animations and
+      // save notifications must not advance the test clock past the first announcement.
+      rule.mainClock.autoAdvance = false
+      try {
+        undo.performClick()
+        rule.mainClock.advanceTimeBy(800L)
+        rule.onNodeWithContentDescription(undoDesc).assertExists()
+        assertEquals(Paper.PLAIN, session.state.value.page.paper)
+        assertEquals("uno", session.state.value.page.text.value)
+        rule.mainClock.advanceTimeBy(1_700L)
+        rule.onNodeWithContentDescription(undoDesc).assertDoesNotExist()
+        // The second Undo must announce the same text again and remove the typed word.
+        undo.assertIsEnabled().performClick()
+        rule.mainClock.advanceTimeBy(800L)
+        rule.onNodeWithContentDescription(undoDesc).assertExists()
+        assertEquals("", session.state.value.page.text.value)
+      } finally {
+        rule.mainClock.autoAdvance = true
+      }
     } finally {
       player.close()
       scope.cancel()

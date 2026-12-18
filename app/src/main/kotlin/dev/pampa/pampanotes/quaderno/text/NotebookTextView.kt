@@ -506,8 +506,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
     if (edits.pending) {
       val before = editor.page
+      val links = edits.needsLinkScan(before.value, text)
       val valid = edits.commit(editor, text, recordingTime())
-      render(!valid)
+      render(!valid, refreshLinks = !valid || links)
       if (editor.page != before) onChange(editor.page)
     }
     notifySelection()
@@ -545,7 +546,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
   }
 
-  private fun render(replaceText: Boolean, caret: Int? = null, insertedAt: Int? = null) {
+  private fun render(
+    replaceText: Boolean, caret: Int? = null, insertedAt: Int? = null, refreshLinks: Boolean = true,
+  ) {
     updating = true
     try {
       if (replaceText) {
@@ -568,7 +571,7 @@ class NotebookTextView(context: Context) : EditText(context) {
         setSelection(editor.selectionStart, editor.selectionEnd)
       }
       val spanWidth = paragraphWidth.takeIf { it < Int.MAX_VALUE } ?: 952
-      text.applyPageSpans(editor, spanWidth, boldFace, dark, regularFace)
+      text.applyEditedPageSpans(editor, spanWidth, boldFace, dark, regularFace, refreshLinks)
     } finally {
       updating = false
     }

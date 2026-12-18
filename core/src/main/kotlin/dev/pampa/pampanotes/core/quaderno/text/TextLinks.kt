@@ -25,9 +25,42 @@ object TextLinks {
 
   private val ALLOWED_SCHEMES = setOf("http", "https", "mailto")
 
+  private const val LOCAL_LIMIT = 256
+
+  /**
+   * Links always include a colon and cannot cross ASCII whitespace. Include both neighbours
+   * when removing a separator. If a candidate is possible, rescan even when there were already
+   * 500 links: the first link outside the limit may have become visible.
+   */
+  internal fun mayChange(old: String, next: CharSequence, start: Int, removed: Int, inserted: Int): Boolean {
+    if (removed !in 0..LOCAL_LIMIT || inserted !in 0..LOCAL_LIMIT ||
+      next.length - old.length != inserted - removed || start !in 0..old.length - removed
+    ) return true
+    var first = start
+    var last = start + removed
+    while (first > 0 && !separator(old[first - 1])) {
+      if (last - first >= LOCAL_LIMIT) return true
+      first--
+    }
+    while (last < old.length && !separator(old[last])) {
+      if (last - first >= LOCAL_LIMIT) return true
+      last++
+    }
+    if (last - first - removed + inserted > LOCAL_LIMIT) return true
+    for (i in first until last) if (old[i] == ':') return true
+    for (i in start until start + inserted) if (next[i] == ':') return true
+    return false
+  }
+
+  private fun separator(c: Char) = c == ' ' || c == '\n' || c == '\r' || c == '\t'
+
   fun find(text: String, limit: Int = MAX_LINKS_PER_PAGE): List<TextLink> {
     if (text.length < 7 || limit <= 0) return emptyList()
-    if (!text.contains("://") && !text.contains("mailto:", ignoreCase = true)) return emptyList()
+    var colon = text.indexOf(':')
+    while (colon >= 0 && !text.startsWith("://", colon) &&
+      !text.regionMatches(colon - 6, "mailto", 0, 6, ignoreCase = true)
+    ) colon = text.indexOf(':', colon + 1)
+    if (colon < 0) return emptyList()
     val out = ArrayList<TextLink>()
     for (match in CANDIDATE.findAll(text)) {
       if (out.size >= limit) break
@@ -103,19 +136,23 @@ object TextLinks {
 
   private fun trimTrailingPunctuation(text: String, start: Int, initialEnd: Int): Int {
     var end = initialEnd
+    var extraRound: Int? = null
+    var extraSquare: Int? = null
     while (end > start) {
       val ch = text[end - 1]
       when (ch) {
         '.', ',', ';', ':', '!', '?', '\'', '"', '»', '”', '’' -> end--
         ')' -> {
-          val open = count(text, start, end - 1, '(')
-          val close = count(text, start, end - 1, ')')
-          if (close >= open) end-- else break
+          val extra = extraRound ?: (count(text, start, end, ')') - count(text, start, end, '('))
+          if (extra <= 0) break
+          extraRound = extra - 1
+          end--
         }
         ']' -> {
-          val open = count(text, start, end - 1, '[')
-          val close = count(text, start, end - 1, ']')
-          if (close >= open) end-- else break
+          val extra = extraSquare ?: (count(text, start, end, ']') - count(text, start, end, '['))
+          if (extra <= 0) break
+          extraSquare = extra - 1
+          end--
         }
         else -> break
       }
