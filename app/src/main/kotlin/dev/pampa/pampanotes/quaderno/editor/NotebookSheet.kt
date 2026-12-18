@@ -751,7 +751,11 @@ internal open class NotebookSheet(
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
     val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null
-    val cursor = if (replaced) savedSelection?.copyOf() else null
+    // A history command may bind a different page before Compose has replaced its
+    // saveable state. Never apply the previous page's highlighted range to this text.
+    val cursor = savedSelection?.takeIf {
+      replaced && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)
+    }?.copyOf()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
     if (replaced || switched || page.pdf != oldPage.pdf) pdfNavigation.clear()
@@ -1154,7 +1158,7 @@ internal open class NotebookSheet(
   }
 
   private fun initialView(extent: Double): SheetTransform {
-    lastView?.takeIf { it[0] > 0 }?.let {
+    lastView?.takeIf { it[0] > 0 && (lastViewPageId.isEmpty() || lastViewPageId == page.id) }?.let {
       return SheetTransform(strip.width, extent, viewport(), zoom = it[0],
         readingPoint = activeSlot().toStrip(SheetPoint(it[1], it[2])))
     }

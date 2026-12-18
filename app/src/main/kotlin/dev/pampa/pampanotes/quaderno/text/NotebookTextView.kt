@@ -42,6 +42,8 @@ import kotlin.math.roundToInt
 class NotebookTextView(context: Context) : EditText(context) {
   var recordingTime: () -> dev.pampa.pampanotes.core.quaderno.model.AudioAnchor? = { null }
   var onChange: (PageText) -> Unit = {}
+  internal var inputBatch: PendingTextEdits.Batch? = null
+    private set
   internal var onInput: () -> Unit = {}
   internal var onSettled: (() -> Unit)? = null
   var onFormattingChange: (TextFormatting) -> Unit = {}
@@ -507,9 +509,13 @@ class NotebookTextView(context: Context) : EditText(context) {
     if (edits.pending) {
       val before = editor.page
       val links = edits.needsLinkScan(before.value, text)
+      val batch = edits.batch(before.value)
       val valid = edits.commit(editor, text, recordingTime())
       render(!valid, refreshLinks = !valid || links)
-      if (editor.page != before) onChange(editor.page)
+      if (editor.page != before) {
+        inputBatch = batch
+        try { onChange(editor.page) } finally { inputBatch = null }
+      }
     }
     notifySelection()
     onSettled?.let { complete ->

@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -7,12 +8,15 @@ import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
-import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
-import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
 import dev.pampa.pampanotes.core.quaderno.model.newId
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
 
 /** A view can still deliver its last gesture before the next Compose frame. */
-internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePage, edited: NotePage): NotePage {
+internal fun NotebookDocument.applyPageChange(
+  current: NotePage, before: NotePage, edited: NotePage, batch: PendingTextEdits.Batch? = null,
+): NotePage {
   val split = edited.strokes as? ErasedStrokes
   val fragments = if (split != null && split !== before.strokes) split.parents else emptyMap()
   if (current === before) return avoidFragmentCollisions(edited, fragments)
@@ -24,28 +28,60 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
     if (duration == 0L || startMs > duration && startMs - duration > 250L) return null
     return copy(startMs = startMs.coerceAtMost(duration), endMs = duration)
   }
+  fun List<TextAnchor>.activeRanges() = mapNotNull { range ->
+    val audio = range.audio.active() ?: return@mapNotNull null
+    if (audio === range.audio) range else range.copy(audio = audio)
+  }
+  val images = current.images.applyChanges(before.images, edited.images, PageImage::id)
   val body = when {
     edited.text == before.text -> current.text
     before.text.value == current.text.value -> {
-      val links = edited.text.anchors.mapNotNull { range ->
-        val audio = range.audio.active() ?: return@mapNotNull null
-        if (audio === range.audio) range else range.copy(audio = audio)
+      // Equal strings can still be different revisions. Only replay the channels changed
+      // by history. The others already carry the IME's exact ranges, even for a batch.
+      val base = before.text
+      val live = current.text
+      val next = edited.text
+      // Finalizing a recording can shorten every time while the IME is holding
+      // several corrections. In that case the IME still knows the exact ranges.
+      val audioChanged = live.anchors != base.anchors && live.anchors != base.anchors.activeRanges()
+      val styleChanged = live.spans != base.spans
+      val paragraphsChanged = live.paragraphs != base.paragraphs
+      val tablesChanged = live.tables != base.tables
+      // Match the original times before clipping them to a finished recording.
+      // Clipping first could make a discarded draft anchor look like a new one.
+      val replay by lazy {
+        val restored = batch?.replay?.invoke(live, next.value)
+        val inherited = if (styleChanged) batch?.replay?.invoke(base, next.value) else null
+        when {
+          restored == null -> live.afterHistory(base, next) { it }
+          inherited == null -> restored
+          else -> restored.copy(spans = mergeStyles(inherited, restored, next))
+        }
       }
-      val result = edited.text.copy(anchors = links)
-      val rebaseFigures = current.text.figures != before.text.figures && before.images == edited.images
-      val rebaseTables = current.text.tables != before.text.tables
-      if (!rebaseFigures && !rebaseTables) result
-      else {
-        // H4 · Riusa un unico rebase `afterHistory` per figure e tabelle così modifiche/eliminazioni/Undo in `current`
-        // sopravvivono e traslano i propri offset rispetto a eventuali callback IME ritardate.
-        val rebased = current.text.afterHistory(before.text, edited.text) { it.active() }
-        val nextFigures = if (rebaseFigures) rebased.figures else result.figures
-        val figureOffsets = if (nextFigures.isEmpty()) null else nextFigures.mapTo(hashSetOf()) { it.offset }
-        val rawTables = if (rebaseTables) rebased.tables else result.tables
-        val nextTables = if (figureOffsets == null) rawTables else rawTables.filterNot { it.offset in figureOffsets }
-        if (result.figures == nextFigures && result.tables == nextTables) result
-        else result.copy(figures = nextFigures, tables = nextTables)
+      val links = if (audioChanged) live.mergeAnchors(base, next.anchors, replay) else next.anchors
+      val anchors = links.activeRanges()
+      val figures = when {
+        // A lasso pins only the photos it actually moved. A changed (e.g. locked)
+        // photo skipped by applyChanges must retain its live text attachment.
+        before.images != edited.images && base.value == next.value && base.figures != next.figures -> {
+          val prior = current.images.associateBy { it.id }
+          val moved = images.mapNotNullTo(hashSetOf()) { image ->
+            image.id.takeIf { it in prior && prior[it] != image }
+          }
+          live.pinPhotos(moved).figures
+        }
+        live.figures != base.figures && before.images == edited.images -> replay.figures
+        else -> next.figures
       }
+      val tables = if (tablesChanged) replay.tables else next.tables
+      val offsets = if (figures.isEmpty() || tables.isEmpty()) null else figures.mapTo(hashSetOf()) { it.offset }
+      next.copy(
+        anchors = anchors,
+        spans = if (styleChanged) replay.spans else next.spans,
+        paragraphs = if (paragraphsChanged) replay.paragraphs else next.paragraphs,
+        figures = figures,
+        tables = if (offsets == null) tables else tables.filterNot { it.offset in offsets },
+      )
     }
     else -> current.text.afterHistory(before.text, edited.text) { it.active() }
   }
@@ -63,7 +99,7 @@ internal fun NotebookDocument.applyPageChange(current: NotePage, before: NotePag
   }
   return avoidFragmentCollisions(current.copy(
     text = body, strokes = strokes,
-    images = current.images.applyChanges(before.images, edited.images, PageImage::id),
+    images = images,
     height = maxOf(edited.height, current.height),
     paper = if (edited.paper != before.paper) edited.paper else current.paper,
     attributes = if (edited.attributes != before.attributes) edited.attributes else current.attributes,
@@ -74,12 +110,17 @@ private fun NotebookDocument.avoidFragmentCollisions(page: NotePage, fragments: 
   if (fragments.isEmpty()) return page
   var replacements: MutableList<PenStroke>? = null
   val conflicts = hashSetOf<String>()
+  // A deterministic child id may now belong to a different object, even on this page.
+  // Rename the incoming fragment, never the existing stroke.
+  val occupied = mutableMapOf<String, PenStroke>()
   fun check(id: String) { if (id in fragments) conflicts.add(id) }
   check(info.id)
   for (other in pages) {
     check(other.id)
-    if (other.id == page.id) continue
-    other.strokes.forEach { check(it.id) }
+    for (stroke in other.strokes) if (stroke.id in fragments) {
+      conflicts.add(stroke.id)
+      if (other.id == page.id) occupied[stroke.id] = stroke
+    }
     other.images.forEach { check(it.id) }
     other.text.tables.forEach { check(it.id) }
   }
@@ -96,7 +137,7 @@ private fun NotebookDocument.avoidFragmentCollisions(page: NotePage, fragments: 
     recording.bookmarks.forEach { check(it.id) }
   }
   if (conflicts.isEmpty()) return page
-  for ((index, stroke) in page.strokes.withIndex()) if (stroke.id in conflicts) {
+  for ((index, stroke) in page.strokes.withIndex()) if (stroke.id in conflicts && stroke !== occupied[stroke.id]) {
     if (replacements == null) replacements = page.strokes.toMutableList()
     replacements[index] = stroke.copy(id = newId())
   }
@@ -111,24 +152,73 @@ private fun <T> List<T>.applyChanges(
   val old = before.associateBy(id)
   val updates = after.associateBy(id)
   val known = mapTo(mutableSetOf(), id)
+  // Like EraseGesture.rebase, accept all pieces of a cut or none, in the root's
+  // drawing position. The first piece shares its id with the root. A whole erase,
+  // a trim and a lasso move have no child ids but require the same content check.
+  val children = if (parents.isEmpty()) emptyMap() else
+    after.filter { id(it) in parents }.groupBy { parents.getValue(id(it)) }
   return buildList {
     for (item in this@applyChanges) {
       val key = id(item)
-      if (key !in old || old[key] == updates[key]) add(item) else updates[key]?.let(::add)
+      val update = updates[key]
+      if (item != old[key] || item == update) add(item)
+      else if (update != null) {
+        add(update)
+        children[key]?.let(::addAll)
+      }
     }
     after.filterTo(this) {
       val key = id(it)
-      val parent = parents[key]
-      key !in old && key !in known && (parent == null || parent in known)
+      key !in old && key !in known && key !in parents
     }
   }
+}
+
+/** Replay only the timings that history changed. Preserve the IME's exact ranges for
+ * all other timings, including separate corrections and overlapping imported anchors. */
+private fun PageText.mergeAnchors(before: PageText, incoming: List<TextAnchor>, replay: PageText): List<TextAnchor> {
+  if (incoming.isEmpty()) return replay.anchors
+  val old = before.anchors.groupBy { it.audio }
+  val live = anchors.groupBy { it.audio }
+  val changed = (old.keys + live.keys).filterTo(hashSetOf()) { old[it] != live[it] }
+  return (incoming.filterNot { it.audio in changed } + replay.anchors.filter { it.audio in changed })
+    .sortedBy { it.start }
+}
+
+/** Among equivalent positions in a run of repeated letters, prefer a new timing
+ * or the displacement of an existing one. For a deletion we compare in reverse. */
+private fun PageText.insertionOffset(before: PageText, prefix: Int): Int? {
+  val length = value.length - before.value.length
+  if (length <= 0 || prefix == 0 || anchors.isEmpty()) return null
+  val left = before.value.length - before.value.commonSuffixWith(value).length
+  if (left >= prefix) return null
+  val existing = before.anchors.mapTo(hashSetOf()) { it.audio }
+  val fresh = anchors.singleOrNull { it.end - it.start == length && it.start in left..prefix && it.audio !in existing }
+  if (fresh != null) return fresh.start
+  for ((index, old) in before.anchors.withIndex()) {
+    val moved = anchors.getOrNull(index) ?: break
+    if (moved == old) continue
+    if (moved.audio != old.audio) break
+    // A shifted anchor may itself occupy the apparent insertion range.
+    if (moved.start == old.start + length && moved.end == old.end + length) {
+      return old.start.takeIf { it in left..prefix }
+    }
+    val tail = anchors.getOrNull(index + 1) ?: break
+    if (moved.start == old.start && moved.end < old.end && tail.audio == old.audio &&
+      tail.start == moved.end + length && tail.end == old.end + length) return moved.end.takeIf { it in left..prefix }
+    break
+  }
+  return null
 }
 
 private fun PageText.afterHistory(before: PageText, edited: PageText, normalize: (AudioAnchor) -> AudioAnchor?): PageText {
   val original = before.value
   if (original == edited.value) {
-    // H4 · Modifica o eliminazione di sola tabella mentre il testo è cambiato in `this`: applica per id sugli offset attuali.
-    if (before.tables == edited.tables) return this
+    val formatted = if (original == value && before.spans != spans) {
+      copy(spans = mergeStyles(before, this, edited))
+    } else this
+    if (before.tables == edited.tables) return formatted
+    // Apply edits to existing tables by id at their current offsets.
     val beforeById = before.tables.associateBy { it.id }
     val editedById = edited.tables.associateBy { it.id }
     val updated = tables.mapNotNull { tbl ->
@@ -136,13 +226,19 @@ private fun PageText.afterHistory(before: PageText, edited: PageText, normalize:
       if (old == null || old == editedById[tbl.id]) tbl
       else editedById[tbl.id]?.copy(offset = tbl.offset)
     }
-    return if (updated == tables) this else copy(tables = updated)
+    return if (updated == tables) formatted else formatted.copy(tables = updated)
   }
-  val start = original.commonPrefixWith(edited.value).length
+  val prefix = original.commonPrefixWith(edited.value).length
+  val start = when {
+    edited.value.length > original.length -> edited.insertedBlockOffset(before) ?: edited.insertionOffset(before, prefix)
+    edited.value.length < original.length -> before.insertedBlockOffset(edited) ?: before.insertionOffset(edited, prefix)
+    else -> null
+  } ?: prefix
   val suffix = original.substring(start).commonSuffixWith(edited.value.substring(start)).length
   val end = original.length - suffix
   val inserted = edited.value.substring(start, edited.value.length - suffix)
-  val left = insertedBlockOffset(before) ?: original.commonPrefixWith(value).length
+  val left = if (original == value) original.length
+    else insertedBlockOffset(before) ?: original.commonPrefixWith(value).length
   val right = original.length - original.substring(left).commonSuffixWith(value.substring(left)).length
   val delta = value.length - original.length
   // At the same insertion point keep the restored text first. An overlapping deletion
@@ -160,15 +256,13 @@ private fun PageText.afterHistory(before: PageText, edited: PageText, normalize:
   val timing = edited.anchors.firstOrNull { it.start == start && it.end == start + inserted.length }
   val editor = PageTextEditor(this)
   editor.replace(from, to, inserted, timing?.audio?.let(normalize))
-  for (span in edited.spans) {
-    val spanStart = maxOf(start, span.start)
-    val spanEnd = minOf(start + inserted.length, span.end)
-    if (spanStart < spanEnd) {
-      editor.select(from + spanStart - start, from + spanEnd - start)
-      editor.format { span.style }
-    }
-  }
-  return editor.page
+  if (original == value && before.spans == spans) return editor.page
+  if (before.spans.isEmpty() && edited.spans.isEmpty()) return editor.page
+  val inherited = PageTextEditor(PageText(original, before.spans))
+  inherited.replace(start, end, inserted)
+  val styles = if (original == value) mergeStyles(inherited.page, editor.page, edited)
+    else mergeStyles(inherited.page, editor.page, edited, start, from, inserted.length)
+  return editor.page.copy(spans = styles)
 }
 
 /** When the inserted LF is next to other LFs the text alone cannot tell which was new. */

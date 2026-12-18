@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
 import dev.pampa.pampanotes.core.quaderno.aria.GrammarEdit
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecorder
@@ -218,12 +219,17 @@ class NotebookSession private constructor(
       editFrom(before, edited)
     } else null
 
-  @Synchronized fun editFrom(before: NotePage, edited: NotePage, now: Long = System.nanoTime() / 1_000_000): NotePage? {
+  fun editFrom(before: NotePage, edited: NotePage, now: Long = System.nanoTime() / 1_000_000): NotePage? =
+    editFrom(before, edited, null, now)
+
+  @Synchronized fun editFrom(
+    before: NotePage, edited: NotePage, batch: PendingTextEdits.Batch?, now: Long = System.nanoTime() / 1_000_000,
+  ): NotePage? {
     if (finished || before.id != edited.id) return null
     val old = current.value
     val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
     val previous = old.document.pages.getOrNull(index) ?: return null
-    val updatedPage = old.document.applyPageChange(previous, before, edited).reconcilePhotos(previous, before)
+    val updatedPage = old.document.applyPageChange(previous, before, edited, batch).reconcilePhotos(previous, before)
     val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
       else position(updatedPage, old.document.paginated)
     if (page == previous) return previous
