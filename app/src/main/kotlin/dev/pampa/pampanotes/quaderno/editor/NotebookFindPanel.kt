@@ -15,7 +15,10 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -36,7 +39,21 @@ internal fun NotebookFindPanel(
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
-  FluidGlassModalPortal(visible = visible, onDismissRequest = close,
+  // The host can keep the sheet composed during its exit animation. Withdraw
+  // the command at the input event itself, before asking the host to close.
+  var pending by remember(session) { mutableStateOf<Job?>(null) }
+  fun withdraw() {
+    pending?.cancel()
+    pending = null
+  }
+  val dismiss = {
+    withdraw()
+    close()
+  }
+  DisposableEffect(session, visible, readingOnly, initialQuery, initialPdf) {
+    onDispose { withdraw() }
+  }
+  FluidGlassModalPortal(visible = visible, onDismissRequest = dismiss,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title, content = editorSheetContent {
     // H2 · Query e testo di sostituzione vivono solo in memoria (`drafts` su ViewModel), mai nel Bundle SavedInstanceState.
     val matchingDraft = drafts != null && drafts.findNoteId == note.info.id
@@ -45,7 +62,7 @@ internal fun NotebookFindPanel(
         if (matchingDraft && (drafts!!.findQuery.isNotEmpty() || drafts.lastAppliedInitialQuery == initialQuery)) {
           drafts.findQuery
         } else {
-          initialQuery
+          initialQuery.takeIf { it.length <= 512 }.orEmpty()
         },
       )
     }
@@ -58,7 +75,7 @@ internal fun NotebookFindPanel(
       )
     }
     LaunchedEffect(initialQuery, initialPdf, hasPdf) {
-      if (initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
+      if (initialQuery.length <= 512 && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
         query = initialQuery
         drafts?.lastAppliedInitialQuery = initialQuery
       }
@@ -77,7 +94,18 @@ internal fun NotebookFindPanel(
       }
     }
     var selected by remember(query) { mutableIntStateOf(0) }
-    var changed by remember(query) { mutableStateOf(false) }
+    var outcome by remember(query, replacement) { mutableStateOf(NotebookSession.Replacement.APPLIED) }
+    val scope = rememberCoroutineScope()
+    fun replace(targets: List<TextMatch>) {
+      if (pending != null || !visible || readingOnly || pdf) return
+      val job = scope.launch(start = CoroutineStart.LAZY) {
+        outcome = session.replaceTypedResult(targets, replacement)
+        pending = null
+        if (outcome == NotebookSession.Replacement.APPLIED && targets.size > 1) close()
+      }
+      pending = job
+      job.start()
+    }
     var result by remember(query, note.pages) { mutableStateOf<MatchSet?>(null) }
     LaunchedEffect(query, note.pages, pdf, visible) {
       if (!pdf && query.isNotEmpty() && visible) {
@@ -88,20 +116,21 @@ internal fun NotebookFindPanel(
       }
     }
     val found = result?.matches.orEmpty()
+    val includesBlock = remember(found) { found.any { it.crossesBlock } }
     val index = selected.coerceAtMost(found.lastIndex)
     val hit = found.getOrNull(index)
     val focus = remember { FocusRequester() }
     LaunchedEffect(visible) { if (visible) focus.requestFocus() }
-    FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(close)) {
+    FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(dismiss)) {
       if (hasPdf) {
         val notesLabel = stringResource(R.string.qn_pdf_typed)
         val pdfLabel = stringResource(R.string.qn_pdf_label)
-        FluidSegmentedControl(listOf(false, true), pdf, { pdf = it }, Modifier.fillMaxWidth()) {
+        FluidSegmentedControl(listOf(false, true), pdf, { withdraw(); pdf = it }, Modifier.fillMaxWidth()) {
           if (it) pdfLabel else notesLabel
         }
       }
       FluidTextField(
-        value = query, onValueChange = { if (it.length <= 512) query = it },
+        value = query, onValueChange = { if (it.length <= 512 && it != query) { withdraw(); query = it } },
         label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
       if (pdf) {
@@ -111,45 +140,55 @@ internal fun NotebookFindPanel(
             text = stringResource(R.string.qsearch_all_notes),
             onClick = {
               val term = query
-              close()
+              dismiss()
               onSearchAllNotes(term)
             },
             style = FluidButtonStyle.Tinted,
             fillWidth = true,
           )
         }
-        FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
+        FluidButton(stringResource(R.string.qn_close), dismiss, style = FluidButtonStyle.Plain, fillWidth = true)
         return@FluidSheetScaffold
       }
-      if (changed) Text(stringResource(R.string.qn_find_changed), color = MaterialTheme.colorScheme.error)
-      if (query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
+      when (outcome) {
+        NotebookSession.Replacement.STALE -> Text(stringResource(R.string.qn_find_changed), color = MaterialTheme.colorScheme.error)
+        NotebookSession.Replacement.TOO_LARGE -> Text(stringResource(R.string.qn_find_too_large), color = MaterialTheme.colorScheme.error)
+        NotebookSession.Replacement.APPLIED -> Unit
+      }
+      if (pending != null || query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
       if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty))
       if (hit != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Text(stringResource(R.string.qn_find_count, index + 1, found.size, hit.index + 1),
             style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
           FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_find_prev),
-            { selected = (index + found.size - 1) % found.size }, enabled = found.size > 1)
+            { selected = (index + found.size - 1) % found.size }, enabled = pending == null && found.size > 1)
           FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
-            { selected = (index + 1) % found.size }, enabled = found.size > 1)
+            { selected = (index + 1) % found.size }, enabled = pending == null && found.size > 1)
         }
         Text(hit.snippet, style = MaterialTheme.typography.bodyMedium)
-        FluidButton(stringResource(R.string.qn_find_show), { jump(hit) }, fillWidth = true)
+        FluidButton(stringResource(R.string.qn_find_show), { withdraw(); jump(hit) }, fillWidth = true)
         if (!readingOnly) {
+          // Keep the same controls when moving between two results. A block
+          // changes the actions available, not the position of the next tap.
+          val blocked = hit.crossesBlock
           FluidTextField(
-            value = replacement, onValueChange = { if (it.length <= 512) replacement = it },
+            value = replacement, onValueChange = { if (it.length <= 512 && it != replacement) { withdraw(); replacement = it } },
             label = stringResource(R.string.qn_find_replacement), modifier = Modifier.fillMaxWidth(),
+            enabled = !blocked,
           )
-          FluidButton(stringResource(R.string.qn_find_replace), {
-            changed = !session.replaceTyped(listOf(hit), replacement)
-          }, style = FluidButtonStyle.Tinted, fillWidth = true)
+          FluidButton(stringResource(R.string.qn_find_replace), { replace(listOf(hit)) },
+            style = FluidButtonStyle.Tinted, enabled = !blocked && pending == null, fillWidth = true)
+          if (found.size > 1 && result?.truncated != true) {
+            FluidButton(stringResource(R.string.qn_find_replace_all, found.size), { replace(found) },
+              style = FluidButtonStyle.Tinted, enabled = !includesBlock && pending == null, fillWidth = true)
+          }
+          if (includesBlock) {
+            val reason = if (blocked) stringResource(R.string.qn_find_block) else stringResource(R.string.qn_find_block_all)
+            Text(reason, style = MaterialTheme.typography.bodySmall)
+          }
           if (result?.truncated == true) {
             Text(stringResource(R.string.qn_find_more), style = MaterialTheme.typography.bodySmall)
-          } else if (found.size > 1) {
-            FluidButton(stringResource(R.string.qn_find_replace_all, found.size), {
-              changed = !session.replaceTyped(found, replacement)
-              if (!changed) close()
-            }, style = FluidButtonStyle.Tinted, fillWidth = true)
           }
         }
       }
@@ -158,14 +197,14 @@ internal fun NotebookFindPanel(
           text = stringResource(R.string.qsearch_all_notes),
           onClick = {
             val term = query
-            close()
+            dismiss()
             onSearchAllNotes(term)
           },
           style = FluidButtonStyle.Tinted,
           fillWidth = true,
         )
       }
-      FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
+      FluidButton(stringResource(R.string.qn_close), dismiss, style = FluidButtonStyle.Plain, fillWidth = true)
     }
   })
 }

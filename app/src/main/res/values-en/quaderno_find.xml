@@ -11,4 +11,7 @@
   <string name="qn_find_replace">Replace</string>
   <string name="qn_find_replace_all">Replace all (%1$d)</string>
   <string name="qn_find_changed">The text has changed. Check the results again.</string>
+  <string name="qn_find_block">This result crosses a table or a space reserved for a photo. Search for words on either side to replace them.</string>
+  <string name="qn_find_block_all">Another result crosses a table or a space reserved for a photo. You can replace individual results.</string>
+  <string name="qn_find_too_large">This would make the note too large to save. Try replacing fewer words.</string>
 </resources>

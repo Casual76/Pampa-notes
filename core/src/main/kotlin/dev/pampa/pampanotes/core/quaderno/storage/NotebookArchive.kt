@@ -26,6 +26,7 @@ import java.util.zip.ZipOutputStream
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -120,6 +121,39 @@ object NotebookArchive {
     Plan(listOf(next), Profile.PRIVATE, publication = publication, received = "0".repeat(64))
   }
 
+  /**
+   * Match the private archive's metadata budget for a text change without encoding
+   * the ink, allocating the payload or touching the store. A fresh packing is enough:
+   * save repacks existing blocks when their extra boundaries exceed this budget.
+   * Each digest in the body and index is exactly 64 ASCII characters.
+   */
+  internal fun checkTextReplacement(note: NotebookDocument) {
+    val digest = "0".repeat(64)
+    val pages = note.pages.map { page ->
+      val ink = InkBlocks.split(page.strokes, emptySet()).map { digest }
+      PageRecord(page.id, page.width, page.height, page.paper, page.text, ink, page.images, page.pdf, page.attributes)
+    }
+    var remaining = MAX_METADATA
+    fun <T> count(serializer: SerializationStrategy<T>, value: T) {
+      remaining -= MetadataJson(json, remaining) { throw MetadataCapacity() }.size(serializer, value)
+    }
+    val voice = if (note.recordings.isEmpty()) null else {
+      count(voiceSerializer, note.recordings)
+      digest
+    }
+    count(Body.serializer(), Body(note.paginated, pages, emptyList(), note.originals, note.draft, note.missingMedia, voice))
+    // As in checkCorrection, reserve the next revision, timestamp and private receipt.
+    if (note.revision == Long.MAX_VALUE) throw MetadataCapacity()
+    val index = Index(note.info.copy(updatedAt = Long.MAX_VALUE), note.revision + 1, digest,
+      note.draft?.partId, note.audioDuration(), received = digest)
+    count(Index.serializer(), index)
+    if (remaining < 1) throw MetadataCapacity() // final LF in the index
+  }
+
+  private fun NotebookDocument.audioDuration(): Long = recordings.fold(0L) { total, session ->
+    session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.durationMs) }
+  }
+
   internal class Plan(
     notes: List<NotebookDocument>,
     private val profile: Profile,
@@ -210,9 +244,7 @@ object NotebookArchive {
         if (replica) replicaBody = content
         val digest = hash(content)
         payloads[digest] = content.size.toLong() to { content.inputStream() }
-        val duration = if (profile == Profile.CURRENT) 0L else note.recordings.fold(0L) { total, session ->
-          session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.durationMs) }
-        }
+        val duration = if (profile == Profile.CURRENT) 0L else note.audioDuration()
         val index = Index(note.info, note.revision, digest, note.draft?.partId, duration, publication, received)
         val record = PampaNoteContainer.utf8(json.encodeToString(index) + "\n")
         require(record.size <= PampaNoteContainer.CHUNK_BYTES)
