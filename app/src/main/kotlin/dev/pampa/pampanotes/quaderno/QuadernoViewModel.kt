@@ -65,6 +65,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.library.LibraryNavigation
 import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
@@ -201,6 +202,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
   val editorDrafts = EditorDrafts()
+  val libraryNavigation = LibraryNavigation()
   val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
 
@@ -1361,6 +1363,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     query: String,
     folderScope: Set<String>? = null,
     fields: Set<dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind>? = null,
+    matchingIds: Set<String>? = null,
   ): SearchResponse =
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
@@ -1388,7 +1391,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       searchIndex.search(
         query = query,
-        allowedNote = { it != access.protectedId && it in eligibleIds },
+        allowedNote = { it != access.protectedId && it in eligibleIds && (matchingIds == null || it in matchingIds) },
         folderScope = folderScope,
         incomplete = unreadable > 0,
         checkCancelled = { task.ensureActive() },
@@ -1435,6 +1438,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** Lotto E · Aggiorna i tag in lotto su più note non bloccate e classificate (D54-safe) e aggiorna il catalogo. */
   fun batchUpdateTags(ids: List<String>, add: List<String>, remove: List<String>) = operation(R.string.qn_write_failed) {
+    if (incompatibleSelection(ids)) return@operation
     recoverBeforeChanges(ids)
     val folders = context.notebookFolders()
     val unsupportedIds = catalog.unsupported
@@ -1564,11 +1568,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun consumeLibrarySearch(): String? = pendingLibrarySearch.also { pendingLibrarySearch = null }
 
+  private fun incompatibleSelection(ids: Collection<String>): Boolean {
+    val snapshot = catalog
+    val selected = ids.toHashSet()
+    if (selected.none { it in snapshot.unsupported } &&
+      snapshot.notes.none { it.id in selected && !DocumentKind.isSupported(it.kind) }
+    ) return false
+    message = context.getString(R.string.qmulti_unsupported_action)
+    return true
+  }
+
   fun manage(ids: List<String>, action: LibraryAction): Unit = whenReady { applyManagement(ids, action) }
 
   private fun applyManagement(ids: List<String>, action: LibraryAction): Unit = operation(R.string.qn_write_failed) {
     // L4 · Ripristinare non tocca la nota aperta (una nota nel cestino non si apre): «Annulla» vale anche con una nota su.
     check(session == null || action == LibraryAction.Restore)
+    if (incompatibleSelection(ids)) return@operation
     val selected = ids.distinct()
     recoverBeforeChanges(selected)
     val folders = context.notebookFolders()
@@ -2299,7 +2314,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         it.id != active.noteId && it.id !in unsupportedIds && DocumentKind.isSupported(it.kind) &&
           it.trashedAt == null && it.folderId == folderId
       },
-    ).take(MAX_RECENT)
+    )
   }
 
   /** NUCLEO §1.7 · Note recenti candidabili al pannello affiancato (esclude attiva e già affiancata). */

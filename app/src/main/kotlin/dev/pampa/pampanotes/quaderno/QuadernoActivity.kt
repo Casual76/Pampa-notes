@@ -496,6 +496,7 @@ private fun NotebookPages(
           }
         },
         extras = LibraryExtras(
+          navigation = model.libraryNavigation,
           opened = model.device.opened.at,
           recordings = model.recordingsOnly,
           types = DocumentTypes.available(model.device.previewTypes),

@@ -48,6 +48,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.TrashPolicy
 import dev.pampa.pampanotes.core.quaderno.model.Cover
@@ -61,6 +62,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.quaderno.LibraryLayout
 import dev.pampa.pampanotes.quaderno.SearchJump
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import dev.pampa.pampanotes.ui.common.rememberSelection
 import dev.pampa.pampanotes.ui.common.rememberSelectionLabels
 
@@ -142,7 +144,9 @@ internal class LibraryExtras(
   /** NUCLEO §5.1 · ID dei documenti di tipo o versione futuri (sola visualizzazione in biblioteca). */
   val unsupported: Set<String> = emptySet(),
   /** Lotto E · Ricerca locale con filtro opzionale sui campi indicizzati. */
-  val searchDetailedFiltered: (suspend (query: String, folderScope: Set<String>?, fields: Set<SearchFieldKind>?) -> SearchResponse)? = null,
+  val searchDetailedFiltered: (suspend (
+    query: String, folderScope: Set<String>?, fields: Set<SearchFieldKind>?, matchingIds: Set<String>,
+  ) -> SearchResponse)? = null,
   /** Lotto E · Scheda «Dettagli nota» (`ESPERIENZA.md:26`). */
   val onDetails: ((String) -> Unit)? = null,
   /** Lotto E · Aggiunta/rimozione tag in lotto su più note selezionate (D54-safe). */
@@ -151,10 +155,11 @@ internal class LibraryExtras(
   val onRenameTag: ((from: String, to: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
   /** Lotto E · Eliminazione globale di un tag da sidebar (D54-safe), con esito count per uscire dalla vista tag. */
   val onDeleteTag: ((tag: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
+  val navigation: LibraryNavigation? = null,
 )
 
 @Composable
-private fun LibrarySurface(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun LibrarySurface(modifier: Modifier, content: @Composable () -> Unit) {
   Box(modifier.fillMaxSize()) {
     if (LocalFluidGlassModalHostState.current != null) {
       content()
@@ -170,7 +175,7 @@ private fun LibrarySurface(modifier: Modifier, content: @Composable () -> Unit) 
 }
 
 @Composable
-private fun LibraryBrowser(
+internal fun LibraryBrowser(
   storage: LibraryStorage,
   catalog: NotebookCatalog,
   collection: LibraryNotes,
@@ -203,7 +208,8 @@ private fun LibraryBrowser(
   val host = LocalFluidGlassModalHostState.current
   var savedView by rememberSaveable { mutableStateOf(LibraryView.Folder) }
   // L5 · I nomi dei tag non finiscono in savedInstanceState (come NotebookTags.kt:94).
-  var activeTag by remember { mutableStateOf<String?>(null) }
+  val navigation = extras.navigation ?: remember { LibraryNavigation() }
+  var activeTag by navigation.activeTag
   // Preferiti e cestino cambiano le note: chi non passa le azioni ha solo le viste di lettura.
   val view = when {
     onManage == null && (savedView == LibraryView.Favorites || savedView == LibraryView.Trash) -> LibraryView.Folder
@@ -223,7 +229,7 @@ private fun LibraryBrowser(
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
-  var searchFilters by remember { mutableStateOf(LibrarySearchFilters()) }
+  var searchFilters by rememberSaveable(stateSaver = navigation.filters) { mutableStateOf(LibrarySearchFilters()) }
   LaunchedEffect(query.isBlank(), view) {
     if (query.isBlank() || view != LibraryView.Folder) searchScope = LibrarySearchScope.ALL
     if (query.isBlank()) searchFilters = LibrarySearchFilters()
@@ -234,6 +240,7 @@ private fun LibraryBrowser(
   var deleting by rememberSaveable { mutableStateOf<String?>(null) }
   var restoring by rememberSaveable { mutableStateOf<String?>(null) }
   var emptying by rememberSaveable { mutableStateOf(false) }
+  var folderTarget by rememberSaveable { mutableStateOf<String?>(null) }
   var folderMenuId by rememberSaveable { mutableStateOf<String?>(null) }
   var batchTagIds by remember { mutableStateOf<List<String>>(emptyList()) }
   var renamingTag by remember { mutableStateOf<String?>(null) }
@@ -246,63 +253,58 @@ private fun LibraryBrowser(
     } else null
   }
   // H13 · Conserva i risultati precedenti durante la digitazione e applica un breve debounce evitando sfarfallii e scansioni per tasto.
-  var detailedState by remember(detailedEnabled) {
-    mutableStateOf(Triple(SearchResponse(), false, false))
-  }
-  var lastSearchedTerm by remember(detailedEnabled) { mutableStateOf("") }
+  var answer by remember(detailedEnabled) { mutableStateOf(LibraryAnswer()) }
   val activeSearchFields = searchFilters.searchFields()
-  LaunchedEffect(query.trim(), folderScopeIds, activeSearchFields, extras.searchRevision, available, detailedEnabled) {
+  val searchNow = if (searchFilters.date == SearchDateFilter.ANY) 0L else (extras.now() / 60_000L) * 60_000L
+  // Restrict candidates before ranking and the 200-result limit in each section.
+  val matchingIds = remember(available, type, searchFilters, catalog.durations, searchNow, query.isNotBlank(),
+    folderScopeIds, extras.unsupported) {
+    if (query.isBlank()) emptySet() else available.asSequence().filter { note ->
+      !note.locked && type.accepts(note) && note.id !in extras.unsupported && DocumentKind.isSupported(note.kind) &&
+        (folderScopeIds == null || note.folderId in folderScopeIds) &&
+        searchFilters.matchesNote(note, catalog.durations[note.id] != null, searchNow)
+    }.mapTo(hashSetOf()) { it.id }
+  }
+  // Invalidate batch actions immediately, even before the next coroutine starts.
+  val request = remember(query.trim(), folderScopeIds, activeSearchFields, extras.searchRevision, available,
+    matchingIds, detailedEnabled) { Any() }
+  LaunchedEffect(request) {
     val runnerFiltered = extras.searchDetailedFiltered
     val runner = extras.searchDetailed
     if (runnerFiltered == null && runner == null) return@LaunchedEffect
     val term = query.trim()
     if (term.isEmpty()) {
-      lastSearchedTerm = ""
-      detailedState = Triple(SearchResponse(), false, false)
+      answer = LibraryAnswer()
       return@LaunchedEffect
     }
-    val typingDelta = lastSearchedTerm.isNotEmpty() && lastSearchedTerm != term
-    detailedState = Triple(detailedState.first, true, false)
-    if (typingDelta) kotlinx.coroutines.delay(90L)
-    lastSearchedTerm = term
-    detailedState = try {
-      val response = if (runnerFiltered != null) runnerFiltered(term, folderScopeIds, activeSearchFields)
+    if (answer.term.isNotEmpty() && answer.term != term) kotlinx.coroutines.delay(90L)
+    val outcome = try {
+      val response = if (runnerFiltered != null) runnerFiltered(term, folderScopeIds, activeSearchFields, matchingIds)
       else runner!!(term, folderScopeIds)
-      Triple(response, false, response.incomplete)
+      LibraryAnswer(request, term, response, failed = response.incomplete)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
-      Triple(SearchResponse(incomplete = true), false, true)
+      LibraryAnswer(request, term, SearchResponse(incomplete = true), failed = true)
     }
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    answer = outcome
   }
   val results = if (detailedEnabled) {
-    val (resp, pending, failed) = detailedState
-    LibrarySearch(matches = resp.allNoteIds(), pending = pending, failed = failed)
+    LibrarySearch(pending = query.isNotBlank() && answer.request !== request, failed = answer.failed)
   } else {
     rememberLibrarySearch(query, available, search)
   }
   val noteById = remember(available) { available.associateBy { it.id } }
   val filtered = query.isNotBlank()
-  val detailedResponse = detailedState.first
-  val searchNow = if (searchFilters.date == SearchDateFilter.ANY) 0L else (extras.now() / 60_000L) * 60_000L
-  val detailedNoteHits = remember(detailedResponse.noteHits, noteById, type, searchFilters, catalog.durations, searchNow) {
-    val allowedFields = searchFilters.searchFields()
-    detailedResponse.noteHits.filter { hit ->
-      val note = noteById[hit.noteId] ?: return@filter false
-      !note.locked && type.accepts(note) &&
-        (allowedFields == null || hit.field in allowedFields) &&
-        searchFilters.matchesNote(note, catalog.durations[note.id] != null, searchNow)
-    }
+  val detailedResponse = answer.response
+  val detailedNoteHits = remember(detailedResponse.noteHits, matchingIds, activeSearchFields) {
+    detailedResponse.noteHits.filter { it.noteId in matchingIds && (activeSearchFields == null || it.field in activeSearchFields) }
   }
-  val detailedTranscriptHits = remember(detailedResponse.transcriptHits, noteById, type, searchFilters, catalog.durations, searchNow) {
-    val allowedFields = searchFilters.searchFields()
-    detailedResponse.transcriptHits.filter { hit ->
-      val note = noteById[hit.noteId] ?: return@filter false
-      !note.locked && type.accepts(note) &&
-        (allowedFields == null || hit.field in allowedFields) &&
-        searchFilters.matchesNote(note, catalog.durations[note.id] != null, searchNow)
-    }
+  val detailedTranscriptHits = remember(detailedResponse.transcriptHits, matchingIds, activeSearchFields) {
+    detailedResponse.transcriptHits.filter { it.noteId in matchingIds && (activeSearchFields == null || it.field in activeSearchFields) }
   }
+  val displayedTerm = answer.term
   val inFolder = !filtered && view == LibraryView.Folder
   val inTrash = !filtered && view == LibraryView.Trash
   val folderSort = library.sort(current)
@@ -317,7 +319,20 @@ private fun LibraryBrowser(
     library.folders.any { (id, folder) -> id != current && folder.parentId == NoteInfo.ROOT })
   val counts = remember(collection, library.folders) { collection.counts(library) }
   val drawerTags = remember(raw, collection, type) { collection.tags(raw, type) }
-  val notes = remember(raw, collection, view, query, results.matches, folderScopeIds, extras.recordings, type, activeTag, extras.unsupported) {
+  val shownTag = activeTag?.let { tag ->
+    drawerTags.firstOrNull { canonicalTagKey(it.first) == canonicalTagKey(tag) }?.first
+  }
+  // Selection uses exactly the two lists on screen. The simple title fallback belongs only to the plain grid.
+  val hitIds = remember(detailedNoteHits, detailedTranscriptHits) {
+    detailedNoteHits.mapTo(hashSetOf()) { it.noteId }.apply {
+      detailedTranscriptHits.mapTo(this) { it.noteId }
+    }
+  }
+  val notes = if (filtered && detailedEnabled) {
+    remember(available, hitIds, folderScopeIds, extras.unsupported, results.pending) {
+      if (results.pending) emptyList() else selectedSearchScope(available, hitIds, folderScopeIds, extras.unsupported)
+    }
+  } else remember(raw, collection, view, query, results.matches, folderScopeIds, extras.recordings, type, activeTag, extras.unsupported) {
     val base = collection.visible(raw, view, query, results.matches, extras.recordings, type, activeTag, extras.unsupported)
     if (query.isNotBlank() && folderScopeIds != null) base.filter { it.folderId in folderScopeIds } else base
   }
@@ -346,15 +361,33 @@ private fun LibraryBrowser(
   val selecting = choice.active
   val richSearch = filtered && detailedEnabled && !selecting
   val chosen = if (selecting) notes.filter { it.id in choice } else emptyList()
-  val currentSelection by rememberUpdatedState(chosen)
+  // Open menus can outlive a catalogue refresh. Reject the whole command, including
+  // when the incompatible note has already disappeared from the new search results.
+  val unsupported = remember(catalog.notes, catalog.unsupported, extras.unsupported) {
+    buildSet {
+      addAll(catalog.unsupported)
+      addAll(extras.unsupported)
+      catalog.notes.forEach { if (!DocumentKind.isSupported(it.kind)) add(it.id) }
+    }
+  }
+  val atSelectionStart = remember(selecting) { unsupported }
+  val incompatible = selecting && unsupported.any { it in choice }
+  val changedFormat = incompatible && unsupported.any { it in choice && it !in atSelectionStart }
+  val currentSelection by rememberUpdatedState(if (incompatible) emptyList() else chosen)
   // Il menu può restare aperto durante un aggiornamento. Il pannello verificherà l'audio, anche senza durata.
   val transcribe by rememberUpdatedState(onTranscribe.takeIf {
     !inTrash && !storage.readFailed && catalog.unreadable == 0 && !catalog.transcriptionUnavailable
   })
   val folderNotes by rememberUpdatedState(if (inFolder && !searching && !selecting) notes else emptyList())
   val currentCover by rememberUpdatedState(coverNote)
-  LaunchedEffect(selecting, ids, results.pending, available) {
-    if (chosen.isEmpty() && !results.pending && sheet == LibrarySheet.MoveNotes) sheet = null
+  LaunchedEffect(selecting, ids, results.pending, available, incompatible, changedFormat) {
+    if ((incompatible || chosen.isEmpty() && !results.pending) && sheet == LibrarySheet.MoveNotes) sheet = null
+    if (incompatible) {
+      batchTagIds = emptyList()
+      coverId = null
+      if (changedFormat) choice.exit()
+      return@LaunchedEffect
+    }
     if (!selecting) return@LaunchedEffect
     val valid = if (results.pending) available.map { it.id } else ids
     val retained = choice.idsIn(valid)
@@ -460,15 +493,18 @@ private fun LibraryBrowser(
     storage.update { it.visit(id) }
   }
 
+  fun changePaper(id: String) {
+    if (id != NoteInfo.ROOT && id !in library.folders) return
+    folderTarget = id
+    sheet = LibrarySheet.Paper
+  }
+
   fun command(id: String, command: FolderCommand) {
+    if (id !in library.folders) return
     when (command) {
-      FolderCommand.Rename -> {
-        visit(id)
-        sheet = LibrarySheet.Edit
-      }
-      FolderCommand.Move -> {
-        visit(id)
-        sheet = LibrarySheet.Move
+      FolderCommand.Rename, FolderCommand.Move -> {
+        folderTarget = id
+        sheet = if (command == FolderCommand.Move) LibrarySheet.Move else LibrarySheet.Edit
       }
       FolderCommand.Delete -> deleting = id
     }
@@ -500,7 +536,7 @@ private fun LibraryBrowser(
     choice, ids, chosen, inTrash,
     canMove = !storage.readFailed && library.folders.isNotEmpty(),
     onMove = { sheet = LibrarySheet.MoveNotes },
-    onCover = { coverId = it },
+    onCover = { id -> if (currentSelection.singleOrNull()?.id == id) coverId = id },
     onExport = { withSelection(false, onExport) },
     onTranscribe = if (transcribe == null || chosen.isEmpty()) null else ({
       transcribe?.let { withSelection(false, it) }
@@ -509,18 +545,23 @@ private fun LibraryBrowser(
     onManage = if (onManage == null) null else ::manage,
     onShare = extras.onShare?.let { share ->
       { id ->
-        choice.exit()
-        share(id)
+        val selected = currentSelection.singleOrNull()
+        if (selected?.id == id && !selected.locked) {
+          choice.exit()
+          share(id)
+        }
       }
     },
-    unsupportedIds = extras.unsupported,
+    unsupportedIds = unsupported,
     onBatchTags = if (extras.onBatchUpdateTags != null && chosen.any { !it.locked }) ({
-      batchTagIds = chosen.filter { !it.locked }.map { it.id }
+      batchTagIds = currentSelection.filter { !it.locked }.map { it.id }
     }) else null,
     onDetails = extras.onDetails?.let { openDetails ->
       { id ->
-        choice.exit()
-        openDetails(id)
+        if (currentSelection.singleOrNull()?.id == id) {
+          choice.exit()
+          openDetails(id)
+        }
       }
     },
   )
@@ -542,6 +583,11 @@ private fun LibraryBrowser(
   val drawer = rememberFluidDrawerState()
   LaunchedEffect(extras.initialSearchQuery) {
     val incoming = extras.initialSearchQuery ?: return@LaunchedEffect
+    folderMenuId = null
+    folderTarget = null
+    batchTagIds = emptyList()
+    renamingTag = null
+    deletingTag = null
     drawer.snapTo(false)
     if (savedView == LibraryView.Trash) savedView = LibraryView.Folder
     choice.exit()
@@ -554,6 +600,7 @@ private fun LibraryBrowser(
     query = incoming
     searching = true
     searchScope = LibrarySearchScope.ALL
+    searchFilters = LibrarySearchFilters()
     extras.onConsumeInitialSearch?.invoke()
   }
   val pageBackdrop = rememberGlassBackdrop()
@@ -572,7 +619,7 @@ private fun LibraryBrowser(
     trash = if (onManage == null) null else totals.getValue(LibraryView.Trash),
     canEditFolders = !storage.readFailed,
     tags = drawerTags,
-    activeTag = activeTag,
+    activeTag = shownTag,
     collapsed = effectiveCollapsed,
   )
   BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -632,7 +679,7 @@ private fun LibraryBrowser(
         inTrash -> trashLabel
         view == LibraryView.All -> allLabel
         view == LibraryView.Recordings -> recordingsLabel
-        view == LibraryView.Tag -> activeTag.orEmpty().ifBlank { stringResource(R.string.qnav_tags) }
+        view == LibraryView.Tag -> shownTag.orEmpty().ifBlank { stringResource(R.string.qnav_tags) }
         else -> favoritesLabel
       },
       listState = when {
@@ -740,11 +787,11 @@ private fun LibraryBrowser(
                 button("transcribe", FluidIcons.GraphicEq, transcribeLabel, onClick = ::transcribeFolder)
               }
               if (!storage.readFailed) {
-                button("paper", FluidIcons.Description, paperLabel, onClick = { sheet = LibrarySheet.Paper })
+                button("paper", FluidIcons.Description, paperLabel, onClick = { changePaper(current) })
                 if (parent != null) {
-                  button("rename", FluidIcons.Edit, renameLabel, onClick = { sheet = LibrarySheet.Edit })
+                  button("rename", FluidIcons.Edit, renameLabel, onClick = { command(current, FolderCommand.Rename) })
                   if (canMove) {
-                    button("move", FluidIcons.DriveFileMove, moveLabel, onClick = { sheet = LibrarySheet.Move })
+                    button("move", FluidIcons.DriveFileMove, moveLabel, onClick = { command(current, FolderCommand.Move) })
                   }
                   if (extras.onDeleteFolder != null) {
                     button("delete-folder", FluidIcons.Delete, deleteFolderLabel, role = FluidButtonRole.Destructive,
@@ -842,7 +889,7 @@ private fun LibraryBrowser(
               note = note,
               location = names[note.folderId] ?: rootTitle,
               onClick = {
-                val jump = SearchJump.fromHit(hit, query)
+                val jump = SearchJump.fromHit(hit, displayedTerm)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
               },
             )
@@ -860,7 +907,7 @@ private fun LibraryBrowser(
               note = note,
               location = names[note.folderId] ?: rootTitle,
               onClick = {
-                val jump = SearchJump.fromHit(hit, query)
+                val jump = SearchJump.fromHit(hit, displayedTerm)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
               },
             )
@@ -1031,20 +1078,43 @@ private fun LibraryBrowser(
     }
   }
 
+  val editingFolder = sheet == LibrarySheet.Edit || sheet == LibrarySheet.Move || sheet == LibrarySheet.Paper
+  val target = folderTarget?.takeIf { editingFolder && (it in library.folders || it == NoteInfo.ROOT && sheet == LibrarySheet.Paper) }
+  fun paperChange(change: (LibraryPreferences, String) -> LibraryPreferences) {
+    val id = target ?: return
+    if (sheet != LibrarySheet.Paper) return
+    storage.update { tree -> if (tree.classified(id) && !tree.inTrash(id)) change(tree, id) else tree }
+  }
+  LaunchedEffect(editingFolder, target) {
+    if (editingFolder && target == null) sheet = null
+  }
   LibraryFolderSheet(
-    sheet = sheet.takeUnless { it == LibrarySheet.MoveNotes && (chosen.isEmpty() || inTrash) },
+    // A refresh disables confirmation without closing the picker or losing its destination.
+    sheet = sheet.takeUnless {
+      editingFolder && target == null || it == LibrarySheet.MoveNotes && (inTrash || incompatible || chosen.isEmpty() && !results.pending)
+    },
     library = library,
     names = names,
+    folderId = target,
     onDismiss = { sheet = null },
     // D65 · Il foglio della carta resta aperto: carta e passo delle righe si scelgono insieme, e lo chiude chi sceglie.
-    onPaper = { paper -> storage.update { it.withPaper(current, paper, extras.defaultPaper) } },
+    onPaper = { paper -> paperChange { tree, id -> tree.withPaper(id, paper, extras.defaultPaper) } },
     onFolder = { folder ->
       val id = when (sheet) {
         LibrarySheet.Create -> newId()
-        LibrarySheet.Edit, LibrarySheet.Move -> current
+        LibrarySheet.Edit, LibrarySheet.Move -> target ?: return@LibraryFolderSheet
         else -> return@LibraryFolderSheet
       }
       sheet = null
+      if (editingFolder) {
+        // Updating an ancestor rebuilds the path to the open child. Editing a sibling never visits it.
+        val expected = library.folders[id]
+        storage.update { tree ->
+          if (tree.folders[id] != expected || !tree.classified(folder.parentId) || tree.inTrash(folder.parentId) ||
+            id in tree.pathTo(folder.parentId)) tree else tree.put(id, folder)
+        }
+        return@LibraryFolderSheet
+      }
       // Una cartella nuova si apre anche se la si è creata dal cassetto, fuori da una cartella.
       browse(LibraryView.Folder)
       val ancestors = runCatching { library.pathTo(folder.parentId) }.getOrDefault(emptyList())
@@ -1055,13 +1125,13 @@ private fun LibraryBrowser(
       storage.update { it.put(id, folder).visit(id) }
     },
     selectedFolders = chosen.mapTo(mutableSetOf()) { it.folderId },
-    onSpacing = { spacing -> storage.update { it.withSpacing(current, spacing, extras.defaultSpacing) } },
+    onSpacing = { spacing -> paperChange { tree, id -> tree.withSpacing(id, spacing, extras.defaultSpacing) } },
     defaultPaper = extras.defaultPaper,
     defaultSpacing = extras.defaultSpacing,
-    onTint = { tint -> storage.update { it.withTint(current, tint) } },
-    onTemplate = { tpl -> storage.update { it.withTemplate(current, tpl) } },
+    onTint = { tint -> paperChange { tree, id -> tree.withTint(id, tint) } },
+    onTemplate = { tpl -> paperChange { tree, id -> tree.withTemplate(id, tpl) } },
     onMoveNotes = { destination ->
-      if (sheet == LibrarySheet.MoveNotes) {
+      if (sheet == LibrarySheet.MoveNotes && currentSelection.isNotEmpty()) {
         sheet = null
         manage(LibraryAction.Move(destination))
       }
@@ -1178,8 +1248,7 @@ private fun LibraryBrowser(
           disclosure = false,
           onClick = {
             folderMenuId = null
-            visit(fid)
-            sheet = LibrarySheet.Paper
+            changePaper(fid)
           },
         )
         FluidListDivider()
@@ -1209,8 +1278,14 @@ private fun LibraryBrowser(
       }
     }
   }
+  // A sheet may outlive a catalogue update. Recheck the selection before changing any tags.
+  val validTagIds by rememberUpdatedState(currentSelection.filter { !it.locked }.mapTo(hashSetOf()) { it.id })
+  val sameBatch = batchTagIds.isNotEmpty() && batchTagIds.toSet() == validTagIds
+  LaunchedEffect(sameBatch, batchTagIds, results.pending) {
+    if (!sameBatch && batchTagIds.isNotEmpty() && !results.pending) batchTagIds = emptyList()
+  }
   FluidGlassSheet(
-    visible = batchTagIds.isNotEmpty() && extras.onBatchUpdateTags != null,
+    visible = (sameBatch || batchTagIds.isNotEmpty() && results.pending) && extras.onBatchUpdateTags != null,
     onDismissRequest = { batchTagIds = emptyList() },
     paneTitle = stringResource(R.string.qlottoe_batch_tags_title),
   ) {
@@ -1226,22 +1301,24 @@ private fun LibraryBrowser(
             text = stringResource(R.string.qlottoe_batch_tags_add_button),
             onClick = {
               val targetIds = batchTagIds
+              if (targetIds.isEmpty() || targetIds.toSet() != validTagIds) return@FluidButton
               batchTagIds = emptyList()
               choice.exit()
               extras.onBatchUpdateTags?.invoke(targetIds, listOf(trimmed), emptyList())
             },
-            enabled = validTag,
+            enabled = sameBatch && validTag,
             fillWidth = true,
           )
           FluidButton(
             text = stringResource(R.string.qlottoe_batch_tags_remove_button),
             onClick = {
               val targetIds = batchTagIds
+              if (targetIds.isEmpty() || targetIds.toSet() != validTagIds) return@FluidButton
               batchTagIds = emptyList()
               choice.exit()
               extras.onBatchUpdateTags?.invoke(targetIds, emptyList(), listOf(trimmed))
             },
-            enabled = trimmed.isNotEmpty(),
+            enabled = sameBatch && trimmed.isNotEmpty(),
             style = FluidButtonStyle.Tinted,
             fillWidth = true,
           )
