@@ -25,6 +25,9 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.migration.LegacyInkImport
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.*
@@ -502,22 +505,41 @@ class Lotto6DiagnosticsAndSplitAppTest {
     assertFalse(model.activeLocked)
     assertFalse(model.relocked)
 
-    // NEW-BLOCKER-1 · Accoda `onAppBackground()` sulla coda FIFO Main solo al primo tentativo di auth:
-    // parte mentre `openReference` è sospesa su `loadVisible(lockedC)` (con `busy && !authenticating`).
+    // Hold the store while the IO dispatcher reads the reference. On a fast machine
+    // withContext(IO) can finish before the posted Main callback gets a turn.
+    val reading = CountDownLatch(1)
+    val resume = CountDownLatch(1)
     var authCalls = 0
     var backgroundedDuringLoad = false
+    var held: CompletableFuture<Void>? = null
     val raceAuth = NoteAuthenticator { _, _ ->
       if (++authCalls == 1) {
+        held = CompletableFuture.runAsync {
+          model.store.revisions(listOf(lockedC.info.id)) {
+            reading.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+            true
+          }
+        }
+        check(reading.await(10, TimeUnit.SECONDS))
         Handler(Looper.getMainLooper()).post {
-          backgroundedDuringLoad = model.busy && !model.authenticating
-          model.onAppBackground()
+          try {
+            backgroundedDuringLoad = model.busy && !model.authenticating
+            model.onAppBackground()
+          } finally {
+            resume.countDown()
+          }
         }
       }
       NoteAuthOutcome.SUCCESS
     }
-    rule.runOnUiThread { model.openReference(lockedC.info.id, raceAuth) }
-    waitReady(model)
-
+    try {
+      rule.runOnUiThread { model.openReference(lockedC.info.id, raceAuth) }
+      waitReady(model)
+    } finally {
+      resume.countDown()
+      held?.get(10, TimeUnit.SECONDS)
+    }
     assertEquals("NEW-BLOCKER-1: non deve ri-invocare l'autenticatore dopo background durante loadVisible", 1, authCalls)
     assertTrue("NEW-BLOCKER-1: onAppBackground deve scattare mentre loadVisible è sospesa", backgroundedDuringLoad)
     assertNull("NEW-BLOCKER-1: onAppBackground durante loadVisible deve impedire l'apertura di referenceDoc bloccata", model.referenceDoc)
