@@ -14,6 +14,8 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.core.quaderno.timeline.WritingMoment
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
@@ -22,9 +24,11 @@ import kotlin.math.hypot
 
 internal class SheetListening(private val sheet: NotebookSheet) {
   var index: ListeningIndex? = null
+  var currentDocument: (() -> NotebookDocument)? = null
   var onJump: (List<AudioAnchor>) -> Unit = {}
   var onPan: () -> Unit = {}
-  private var tap: ScreenPoint? = null
+  private class Tap(val point: ScreenPoint, val noteId: String, val page: NotePage?)
+  private var tap: Tap? = null
   private val slop = ViewConfiguration.get(sheet.context).scaledTouchSlop
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val highlight = RectF()
@@ -34,32 +38,53 @@ internal class SheetListening(private val sheet: NotebookSheet) {
   fun cancelTap() { tap = null }
 
   /** L16 · Verifica senza effetti collaterali se un tocco su [point] colpisce un'ancora audio durante la riproduzione. */
-  fun hitsAnchorAt(point: ScreenPoint): Boolean {
-    val lookup = index ?: return false
-    if (sheet.transform == null) return false
-    val slot = sheet.slotAtScreen(point) ?: return false
-    val targetPage = sheet.pages[slot.index]
+  fun hitsAnchorAt(point: ScreenPoint): Boolean = choicesAt(point).isNotEmpty()
+
+  private fun choicesAt(point: ScreenPoint, down: Tap? = null): List<AudioAnchor> {
+    if (index == null && currentDocument == null) return emptyList()
+    if (sheet.transform == null) return emptyList()
+    val slot = sheet.slotAtScreen(point) ?: return emptyList()
+    val page = sheet.pages[slot.index]
+    // Rebuilding an index under a stationary finger is fine. Replacing the
+    // word or page under it must not redirect a tap already in progress.
+    if (down != null && (down.noteId != sheet.noteId || down.page !== page)) return emptyList()
+    val current = currentDocument?.invoke()
+    if (current != null) {
+      val live = current.pages.getOrNull(slot.index) ?: return emptyList()
+      if (current.draft != null || live.id != page.id || live.strokes !== page.strokes ||
+          live.text != page.text) return emptyList()
+    }
     val at = sheet.screenToPage(point, slot)
     val x = at.x.toFloat()
     val y = at.y.toFloat()
-    val radius = (14f * sheet.resources.displayMetrics.density / sheet.pageScale(slot)).toFloat()
-    val textAt = if (targetPage.id == sheet.page.id) textPosition(x, y)
-    else if (targetPage.text.anchors.isNotEmpty()) {
-      sheet.staticLayoutFor(targetPage)?.let {
+    val radius = 14.0 * sheet.resources.displayMetrics.density / sheet.pageScale(slot)
+    val textAt = if (page.text.anchors.isEmpty()) null
+    else if (page.id == sheet.page.id) textPosition(x, y)
+    else {
+      sheet.staticLayoutFor(page)?.let {
         textPosition(it, NotebookTextView.MARGIN, NotebookTextView.MARGIN, x, y)
       }
-    } else null
-    return lookup.hit(targetPage.id, x, y, radius, textAt).isNotEmpty()
+    }
+    return ListeningIndex.tapOnSheet(index, page, current?.recordings, x, y, radius.toFloat(), textAt) {
+      sheet.strokesNear(page, at.x - radius, at.y - radius, at.x + radius, at.y + radius)
+    }
   }
 
   fun input(event: MotionEvent) {
-    val lookup = index ?: return
+    if (index == null && currentDocument == null) {
+      tap = null
+      return
+    }
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         if (!sheet.readingOnly && (event.isStylus(0) || sheet.tools.selected == EditorTool.TEXT || sheet.tools.drawWithFinger)) {
           tap = null
           onPan()
-        } else tap = ScreenPoint(event.x.toDouble(), event.y.toDouble())
+        } else {
+          val start = ScreenPoint(event.x.toDouble(), event.y.toDouble())
+          val page = sheet.slotAtScreen(start)?.let { sheet.pages[it.index] }
+          tap = Tap(start, sheet.noteId, page)
+        }
       }
       MotionEvent.ACTION_CANCEL -> tap = null
       MotionEvent.ACTION_POINTER_DOWN -> {
@@ -67,27 +92,15 @@ internal class SheetListening(private val sheet: NotebookSheet) {
         onPan()
       }
       MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
-        val point = tap ?: return
+        val down = tap ?: return
+        val point = down.point
         if (hypot(event.x - point.x, event.y - point.y) > slop) {
           tap = null
           onPan()
         } else if (event.actionMasked == MotionEvent.ACTION_UP) {
           tap = null
           if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) return
-          val view = sheet.transform ?: return
-          val slot = sheet.slotAtScreen(point) ?: return
-          val targetPage = sheet.pages[slot.index]
-          val at = sheet.screenToPage(point, slot)
-          val x = at.x.toFloat()
-          val y = at.y.toFloat()
-          val radius = (14f * sheet.resources.displayMetrics.density / sheet.pageScale(slot)).toFloat()
-          val textAt = if (targetPage.id == sheet.page.id) textPosition(x, y)
-            else if (targetPage.text.anchors.isNotEmpty()) {
-              sheet.staticLayoutFor(targetPage)?.let {
-                textPosition(it, NotebookTextView.MARGIN, NotebookTextView.MARGIN, x, y)
-              }
-            } else null
-          val anchors = lookup.hit(targetPage.id, x, y, radius, textAt)
+          val anchors = choicesAt(point, down)
           if (anchors.isNotEmpty()) onJump(anchors)
         }
       }
