@@ -67,24 +67,32 @@ internal fun PageText.remapParagraphs(start: Int, end: Int, inserted: String): L
       if (span.start >= first) break
       add(span)
     }
-    when {
-      keepTail && start == first && inserted.isEmpty() -> after?.let { add(it.copy(start = first)) }
-      keepTail && start == first && first == last && before != null ->
-        add(ParagraphSpan(first, before.style.copy(checked = false)))
-      before != null -> add(before)
-    }
-    if (finalBreak >= 0) {
-      val next = before?.style?.copy(checked = false)
-      for (i in 0..finalBreak) {
-        if (inserted[i] != '\n') continue
-        val offset = start + i + 1
-        if (i == finalBreak && keepTail) {
-          after?.let { add(it.copy(start = offset)) }
-        } else if (next != null) add(ParagraphSpan(offset, next))
-      }
-    }
+    addChangedParagraphs(first, last, before, after, start, inserted, finalBreak, keepTail)
     for (span in paragraphs) {
       if (span.start > last) add(if (delta == 0) span else span.copy(start = span.start + delta))
+    }
+  }
+}
+
+/** The paragraph at the beginning of a replacement and those introduced by its line breaks. */
+internal fun MutableList<ParagraphSpan>.addChangedParagraphs(
+  first: Int, last: Int, before: ParagraphSpan?, after: ParagraphSpan?,
+  start: Int, inserted: String, finalBreak: Int, keepTail: Boolean,
+) {
+  when {
+    keepTail && start == first && inserted.isEmpty() -> after?.let { add(it.copy(start = first)) }
+    keepTail && start == first && first == last && before != null ->
+      add(ParagraphSpan(first, before.style.copy(checked = false)))
+    before != null -> add(before)
+  }
+  if (finalBreak >= 0) {
+    val next = before?.style?.copy(checked = false)
+    for (i in 0..finalBreak) {
+      if (inserted[i] != '\n') continue
+      val offset = start + i + 1
+      if (i == finalBreak && keepTail) {
+        after?.let { add(it.copy(start = offset)) }
+      } else if (next != null) add(ParagraphSpan(offset, next))
     }
   }
 }

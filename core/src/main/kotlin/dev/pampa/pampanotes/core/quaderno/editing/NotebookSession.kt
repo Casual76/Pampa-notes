@@ -12,6 +12,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.replaceWords
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
@@ -593,25 +595,84 @@ class NotebookSession private constructor(
     replace(document.copy(recordings = recordings, pages = pages), voice = id)
   }
 
+  enum class Replacement { APPLIED, STALE, TOO_LARGE }
+
+  private class PreparedText(
+    val result: Replacement, val updates: Map<Int, NotePage> = emptyMap(), val show: Int = 0,
+  )
+
   @Synchronized fun replaceTyped(matches: List<TextMatch>, text: String): Boolean {
-    if (finished || matches.size !in 1..500 || text.length > 512 || !text.isValidUtf16()) return false
-    val previous = current.value
-    val pages = previous.document.pages.toMutableList()
-    for ((index, occurrences) in matches.groupBy { it.index }) {
-      val page = pages.getOrNull(index) ?: return false
-      if (occurrences.any { it.pageId != page.id || it.source != page.text }) return false
-      val editor = PageTextEditor(page.text)
-      var right = page.text.value.length
-      for (found in occurrences.sortedByDescending { it.start }) {
-        if (found.start !in 0 until found.end || found.end > right) return false
-        editor.replace(found.start, found.end, text)
-        right = found.start
-      }
-      pages[index] = position(page.copy(text = editor.page), previous.document.paginated)
+    if (finished) return false
+    return applyText(prepareText(current.value.document, matches, text)) == Replacement.APPLIED
+  }
+
+  /** Keep large text transformations and PN capacity checks outside the UI thread
+   * and the session lock. A later command invalidates the whole prepared change. */
+  suspend fun replaceTypedResult(matches: List<TextMatch>, text: String): Replacement {
+    if (matches.size !in 1..500) return Replacement.STALE
+    val (source, number) = synchronized(this) {
+      if (finished) return Replacement.STALE
+      current.value.document to changes
     }
-    if (previous.document.pages == pages) return true
-    replace(previous.document.copy(pages = pages), index = matches.first().index)
-    return true
+    val ranges = matches.toList()
+    val plan = withContext(Dispatchers.Default) { prepareText(source, ranges, text) { ensureActive() } }
+    val context = currentCoroutineContext()
+    return synchronized(this) {
+      context.ensureActive()
+      if (finished || number != changes) Replacement.STALE else applyText(plan)
+    }
+  }
+
+  private fun applyText(plan: PreparedText): Replacement {
+    if (plan.updates.isEmpty()) return plan.result
+    val previous = current.value.document
+    val pages = previous.pages.toMutableList()
+    for ((index, page) in plan.updates) pages[index] = page
+    replace(previous.copy(pages = pages), index = plan.show)
+    return Replacement.APPLIED
+  }
+
+  private fun prepareText(
+    document: NotebookDocument, matches: List<TextMatch>, text: String, checkCancelled: () -> Unit = {},
+  ): PreparedText {
+    if (matches.size !in 1..500 || text.length > 512 || !text.isValidUtf16()) return PreparedText(Replacement.STALE)
+    val ordered = matches.groupBy { it.index }.mapValues { (index, occurrences) ->
+      val page = document.pages.getOrNull(index) ?: return PreparedText(Replacement.STALE)
+      // findTyped has already checked its own ranges against this immutable
+      // source. Avoid rescanning the entire prefix on the UI thread.
+      val boundaries by lazy { SearchText.Graphemes(page.text.value) }
+      var cursor = 0
+      occurrences.sortedBy { it.start }.map { hit ->
+        if (hit.pageId != page.id || hit.source != page.text || hit.crossesBlock ||
+          hit.start < cursor || hit.start >= hit.end || hit.end > page.text.value.length ||
+          !hit.checkedByFind && (!boundaries.isBoundary(hit.start) || !boundaries.isBoundary(hit.end))) return PreparedText(Replacement.STALE)
+        cursor = hit.end
+        hit.start until hit.end
+      }
+    }
+    val pages = document.pages.toMutableList()
+    var anchorCount = 0L
+    for ((index, ranges) in ordered) {
+      checkCancelled()
+      val page = pages[index]
+      // Even the mandatory field names of a PN text anchor take more than
+      // 48 bytes. Stop before a heavily overlapping input allocates millions
+      // of fragments that could never fit. Check the real archive below.
+      val remaining = NotebookArchive.MAX_METADATA / 48 - anchorCount
+      val updated = page.text.replaceWords(ranges, text, remaining.toInt()) ?: return PreparedText(Replacement.TOO_LARGE)
+      anchorCount += updated.anchors.size
+      if (updated != page.text) pages[index] = position(page.copy(text = updated), document.paginated)
+    }
+    if (document.pages == pages) return PreparedText(Replacement.APPLIED)
+    checkCancelled()
+    // Paragraphs and even a few long recording identifiers can exhaust the
+    // budget long before the maximum possible number of fragments is reached.
+    try {
+      NotebookArchive.checkTextReplacement(document.copy(pages = pages))
+    } catch (_: NotebookArchive.MetadataCapacity) {
+      return PreparedText(Replacement.TOO_LARGE)
+    }
+    return PreparedText(Replacement.APPLIED, ordered.keys.associateWith { pages[it] }, matches.first().index)
   }
 
   /**

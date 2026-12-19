@@ -11,4 +11,7 @@
   <string name="qn_find_replace">Sostituisci</string>
   <string name="qn_find_replace_all">Sostituisci tutti (%1$d)</string>
   <string name="qn_find_changed">Il testo è cambiato. Controlla di nuovo i risultati.</string>
+  <string name="qn_find_block">Il risultato attraversa una tabella o lo spazio di una foto. Cerca le parole prima o dopo per sostituirle.</string>
+  <string name="qn_find_block_all">Un altro risultato attraversa una tabella o lo spazio di una foto. Puoi sostituire i risultati singolarmente.</string>
+  <string name="qn_find_too_large">La nota supererebbe il limite di salvataggio. Prova a sostituire meno parole.</string>
 </resources>

@@ -2,6 +2,8 @@ package dev.pampa.pampanotes.core.quaderno.search
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.regex.Matcher
+import java.util.regex.Pattern
 
 /**
  * N5 · Normalizzazione senza accenti/maiuscole che conserva la corrispondenza esatta con gli indici UTF-16 del testo
@@ -217,5 +219,50 @@ object SearchText {
     val clampedStart = hiStart.coerceIn(0, finalText.length)
     val clampedEnd = hiEnd.coerceIn(clampedStart, finalText.length)
     return SearchSnippet(finalText, clampedStart, clampedEnd)
+  }
+
+  // Il BreakIterator di Java 17 separa fra loro anche le parti di un'emoji ZWJ.
+  // Il Pattern è immutabile. Il Matcher rimane locale alla singola scansione.
+  private val grapheme = Pattern.compile("\\X")
+
+  /** Riceve posizioni non decrescenti. Tra due caratteri Latin-1 solo CR/LF può unire i lati. */
+  internal class Graphemes(private val text: String) {
+    private var matcher: Matcher? = null
+    var left = 0
+      private set
+    var right = 0
+      private set
+
+    private fun simple(offset: Int): Boolean =
+      text[offset - 1].code <= 255 && text[offset].code <= 255 &&
+        (text[offset - 1] != '\r' || text[offset] != '\n')
+
+    fun isBoundary(offset: Int): Boolean {
+      if (offset == 0 || offset == text.length || simple(offset)) return true
+      if (right < offset) {
+        var scan = matcher
+        if (scan == null) {
+          // Per gli estratti vicini alla coda, parti dal confine certo più vicino a sinistra.
+          var seed = offset - 1
+          while (seed > 0 && !simple(seed)) seed--
+          right = seed
+          scan = grapheme.matcher(text).region(seed, text.length)
+          matcher = scan
+        } else if (offset - right > 8 && simple(offset - 1)) {
+          // A run of ordinary characters has already been checked by the fast path.
+          // Do not feed the entire run to ICU a second time for the next symbol.
+          right = offset - 1
+          scan.region(right, text.length)
+        }
+        while (right < offset) {
+          left = right
+          do {
+            check(scan.find())
+            right = scan.end()
+          } while (IndicConjunct.continues(text, right) || EmojiSequence.continues(text, left, right))
+        }
+      }
+      return right == offset
+    }
   }
 }

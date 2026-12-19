@@ -4,8 +4,6 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
-import java.text.BreakIterator
-import java.util.Locale
 
 class TextMatch internal constructor(
   val pageId: String,
@@ -13,7 +11,20 @@ class TextMatch internal constructor(
   val start: Int,
   val end: Int,
   val source: PageText,
+  internal val checkedByFind: Boolean = false,
 ) {
+  // An LF can carry a whole table or the link between a photograph and its line.
+  // Search can normalize it to a space. Keep the hit available for navigation.
+  val crossesBlock: Boolean get() =
+    source.figures.binarySearch { it.offset.compareToRange(start, end) } >= 0 ||
+      source.tables.binarySearch { it.offset.compareToRange(start, end) } >= 0
+
+  private fun Int.compareToRange(start: Int, end: Int): Int = when {
+    this < start -> -1
+    this >= end -> 1
+    else -> 0
+  }
+
   val snippet: String get() {
     val body = source.value
     val left = (start - 18).coerceAtLeast(0)
@@ -38,16 +49,17 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
   for ((index, page) in pages.withIndex()) {
     checkCancelled()
     val body = page.text.value
-    val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(body) } }
+    val left = SearchText.Graphemes(body)
+    val right = SearchText.Graphemes(body)
     var cursor = 0
     while (cursor < body.length) {
       checkCancelled()
       val start = body.indexOf(query, cursor, ignoreCase = true)
       if (start < 0) break
       val end = start + query.length
-      if (boundaries.isBoundary(start) && boundaries.isBoundary(end)) {
+      if (left.isBoundary(start) && right.isBoundary(end)) {
         if (results.size == limit) return MatchSet(results, true)
-        results.add(TextMatch(page.id, index, start, end, page.text))
+        results.add(TextMatch(page.id, index, start, end, page.text, checkedByFind = true))
         cursor = end
       } else cursor = start + 1
     }
@@ -63,8 +75,10 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
     if (body.isEmpty()) continue
     val normalized = SearchText.normalizeWithMap(body)
     val normVal = normalized.value
-    val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(body) } }
+    val left = SearchText.Graphemes(body)
+    val right = SearchText.Graphemes(body)
     var cursor = 0
+    var nextOffset = 0
     while (cursor < normVal.length) {
       checkCancelled()
       val hit = normVal.indexOf(normQuery, cursor)
@@ -72,13 +86,14 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
       val endIdx = hit + normQuery.length - 1
       val origStart = normalized.starts[hit]
       val origEnd = normalized.ends[endIdx]
-      if (origStart < origEnd && origEnd <= body.length &&
-        boundaries.isBoundary(origStart) && boundaries.isBoundary(origEnd)
+      if (origStart >= nextOffset && origStart < origEnd && origEnd <= body.length &&
+        left.isBoundary(origStart) && right.isBoundary(origEnd)
       ) {
         if (results.size == limit) return MatchSet(results, true)
-        results.add(TextMatch(page.id, index, origStart, origEnd, page.text))
-      }
-      cursor = hit + normQuery.length
+        results.add(TextMatch(page.id, index, origStart, origEnd, page.text, checkedByFind = true))
+        nextOffset = origEnd
+        cursor = hit + normQuery.length
+      } else cursor = hit + 1
     }
   }
   return MatchSet(results, false)

@@ -458,7 +458,7 @@ class PageTextEditor(initial: PageText = PageText()) {
 
   private fun insertionStyle(offset: Int) = styleAt((offset - 1).coerceAtLeast(0))
 
-  private fun styleAt(offset: Int): TextStyle {
+  internal fun styleAt(offset: Int): TextStyle {
     val index = runs.binarySearch {
       when {
         it.end <= offset -> -1
@@ -593,7 +593,7 @@ internal fun CharSequence.isValidUtf16(start: Int = 0, end: Int = length): Boole
   return true
 }
 
-private fun MutableList<TextSpan>.addRun(start: Int, end: Int, style: TextStyle) {
+internal fun MutableList<TextSpan>.addRun(start: Int, end: Int, style: TextStyle) {
   if (start >= end || style == plain) return
   val previous = lastOrNull()
   if (previous != null && previous.end == start && previous.style == style) {
