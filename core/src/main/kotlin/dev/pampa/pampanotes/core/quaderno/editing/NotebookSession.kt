@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
+import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
 import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
 import dev.pampa.pampanotes.core.quaderno.aria.GrammarEdit
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -230,6 +232,44 @@ class NotebookSession private constructor(
   @Synchronized fun edit(page: NotePage, now: Long = System.nanoTime() / 1_000_000) {
     val before = current.value.page
     if (page.id == before.id) editFrom(before, page, now)
+  }
+
+  /** D41 · Tutte le pagine raggiunte dalla gomma cambiano nello stesso passo di storia e di salvataggio. */
+  fun erasePages(pass: PageEraser): List<NotePage>? =
+    erasePages(pass, NotebookDocument.editableStrokes, NotebookDocument.editablePoints)
+
+  @Synchronized internal fun erasePages(pass: PageEraser, maxStrokes: Int, maxPoints: Int): List<NotePage>? {
+    val old = current.value
+    val note = old.document
+    if (finished || old.index != pass.origin ||
+      !pass.strip.matchesGeometry(note.pages, note.paginated, pass.strip.continuousScroll, old.index)) return null
+    val edits = pass.gestures.filterValues { it.changed }
+    if (edits.isEmpty()) return note.pages
+    val results = edits.mapValues { it.value.result() }
+    val incoming = hashSetOf<String>()
+    for (result in results.values) (result.strokes as? ErasedStrokes)?.let { incoming.addAll(it.parents.keys) }
+    val ids = if (incoming.isEmpty()) null else FragmentIds(note, incoming)
+    val pages = note.pages.toMutableList()
+    var changed = false
+    for ((index, gesture) in edits) {
+      val before = gesture.base
+      val current = pages[index]
+      if (current.id != before.id || current.width != before.width || current.height != before.height) return null
+      val updated = note.applyPageChange(current, before, results.getValue(index), batch = null, fragmentIds = ids)
+      if (updated != current) {
+        pages[index] = updated
+        changed = true
+      }
+    }
+    if (!changed) return note.pages
+    if (edits.values.any { it.canSplit } &&
+      (pages.sumOf { it.strokes.size.toLong() } > minOf(maxStrokes, NotebookDocument.editableStrokes) ||
+        pages.sumOf { p -> p.strokes.sumOf { it.points.size.toLong() } } > minOf(maxPoints, NotebookDocument.editablePoints))) {
+      pass.limitReached = true
+      return null
+    }
+    replace(note.copy(pages = pages), sameAssets = true)
+    return pages
   }
 
   /** Un taglio differito non può eliminare una selezione modificata durante la copia delle foto. */

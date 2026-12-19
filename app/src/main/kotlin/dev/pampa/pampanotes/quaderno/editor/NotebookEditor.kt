@@ -1024,6 +1024,9 @@ internal fun NotebookEditor(
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
+                sheet.commitErase = { pass ->
+                  session.erasePages(pass).also { if (pass.limitReached) onNotice(R.string.qn_erase_ink_limit) }
+                }
                 sheet.commitPage = { before, edited -> session.editFrom(before, edited, sheet.editor.inputBatch) }
                 sheet.recordingTime = { session.recordingTime() }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }

@@ -38,4 +38,5 @@
   </plurals>
   <string name="qn_check_item">Spunta «%1$s»</string>
   <string name="qn_uncheck_item">Togli la spunta da «%1$s»</string>
+  <string name="qn_erase_ink_limit">La nota ha troppi frammenti. Ho annullato la passata. Prova la gomma a tratto intero.</string>
 </resources>

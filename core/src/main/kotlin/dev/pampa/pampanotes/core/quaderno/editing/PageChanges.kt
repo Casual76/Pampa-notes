@@ -16,10 +16,14 @@ import dev.pampa.pampanotes.core.quaderno.text.PendingTextEdits
 /** A view can still deliver its last gesture before the next Compose frame. */
 internal fun NotebookDocument.applyPageChange(
   current: NotePage, before: NotePage, edited: NotePage, batch: PendingTextEdits.Batch? = null,
+): NotePage = applyPageChange(current, before, edited, batch, null)
+
+internal fun NotebookDocument.applyPageChange(
+  current: NotePage, before: NotePage, edited: NotePage, batch: PendingTextEdits.Batch?, fragmentIds: FragmentIds?,
 ): NotePage {
   val split = edited.strokes as? ErasedStrokes
   val fragments = if (split != null && split !== before.strokes) split.parents else emptyMap()
-  if (current === before) return avoidFragmentCollisions(edited, fragments)
+  if (current === before) return avoidFragmentCollisions(edited, fragments, fragmentIds)
   val durations by lazy { recordings.flatMap { it.parts }.associate { it.id to it.durationMs } }
   fun AudioAnchor.active(): AudioAnchor? {
     if (partId == draft?.partId) return this
@@ -110,45 +114,58 @@ internal fun NotebookDocument.applyPageChange(
     height = maxOf(edited.height, current.height),
     paper = if (edited.paper != before.paper) edited.paper else current.paper,
     attributes = if (edited.attributes != before.attributes) edited.attributes else current.attributes,
-  ), fragments)
+  ), fragments, fragmentIds)
 }
 
-private fun NotebookDocument.avoidFragmentCollisions(page: NotePage, fragments: Map<String, String>): NotePage {
+private fun NotebookDocument.avoidFragmentCollisions(
+  page: NotePage, fragments: Map<String, String>, ids: FragmentIds?,
+): NotePage {
   if (fragments.isEmpty()) return page
-  var replacements: MutableList<PenStroke>? = null
-  val conflicts = hashSetOf<String>()
-  // A deterministic child id may now belong to a different object, even on this page.
-  // Rename the incoming fragment, never the existing stroke.
-  val occupied = mutableMapOf<String, PenStroke>()
-  fun check(id: String) { if (id in fragments) conflicts.add(id) }
-  check(info.id)
-  for (other in pages) {
-    check(other.id)
-    for (stroke in other.strokes) if (stroke.id in fragments) {
-      conflicts.add(stroke.id)
-      if (other.id == page.id) occupied[stroke.id] = stroke
+  return (ids ?: FragmentIds(this, fragments.keys)).reserve(page, fragments)
+}
+
+/** A deterministic child id may now belong to another object. Check the note only once per pass. */
+internal class FragmentIds(note: NotebookDocument, fragments: Set<String>) {
+  private val conflicts = hashSetOf<String>()
+  private val occupied = mutableMapOf<String, PenStroke>()
+
+  init {
+    with(note) {
+      fun check(id: String) { if (id in fragments) conflicts.add(id) }
+      check(info.id)
+      for (other in pages) {
+        check(other.id)
+        for (stroke in other.strokes) if (stroke.id in fragments) {
+          conflicts.add(stroke.id)
+          occupied[stroke.id] = stroke
+        }
+        other.images.forEach { check(it.id) }
+        other.text.tables.forEach { check(it.id) }
+      }
+      draft?.let { active ->
+        check(active.recordingId)
+        check(active.partId)
+        active.bookmarks.forEach { check(it.id) }
+      }
+      for (recording in recordings) {
+        check(recording.id)
+        recording.parts.forEach { check(it.id) }
+        recording.versions.forEach { check(it.id) }
+        recording.deferred.forEach { check(it.id) }
+        recording.bookmarks.forEach { check(it.id) }
+      }
     }
-    other.images.forEach { check(it.id) }
-    other.text.tables.forEach { check(it.id) }
   }
-  draft?.let { active ->
-    check(active.recordingId)
-    check(active.partId)
-    active.bookmarks.forEach { check(it.id) }
+
+  fun reserve(page: NotePage, fragments: Map<String, String>): NotePage {
+    var replacements: MutableList<PenStroke>? = null
+    for ((index, stroke) in page.strokes.withIndex()) {
+      if (stroke.id !in fragments || occupied[stroke.id] === stroke || conflicts.add(stroke.id)) continue
+      if (replacements == null) replacements = page.strokes.toMutableList()
+      replacements[index] = stroke.copy(id = newId())
+    }
+    return replacements?.let { page.copy(strokes = it) } ?: page
   }
-  for (recording in recordings) {
-    check(recording.id)
-    recording.parts.forEach { check(it.id) }
-    recording.versions.forEach { check(it.id) }
-    recording.deferred.forEach { check(it.id) }
-    recording.bookmarks.forEach { check(it.id) }
-  }
-  if (conflicts.isEmpty()) return page
-  for ((index, stroke) in page.strokes.withIndex()) if (stroke.id in conflicts && stroke !== occupied[stroke.id]) {
-    if (replacements == null) replacements = page.strokes.toMutableList()
-    replacements[index] = stroke.copy(id = newId())
-  }
-  return replacements?.let { page.copy(strokes = it) } ?: page
 }
 
 private fun <T> List<T>.applyChanges(

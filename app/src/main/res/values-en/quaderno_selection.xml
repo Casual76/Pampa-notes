@@ -35,4 +35,5 @@
   </plurals>
   <string name="qn_check_item">Tick “%1$s”</string>
   <string name="qn_uncheck_item">Untick “%1$s”</string>
+  <string name="qn_erase_ink_limit">This note has too many fragments. The last eraser pass was undone. Try erasing whole strokes.</string>
 </resources>

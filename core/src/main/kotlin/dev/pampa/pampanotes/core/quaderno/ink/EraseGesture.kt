@@ -28,6 +28,12 @@ class EraseGesture(
   private var last: SheetPoint? = null
   private val valid = radius.isFinite() && radius >= 0f
 
+  /** Riprende da un altro punto dopo un passaggio fuori dalla pagina. Conserva i frammenti. */
+  internal fun breakPath() { last = null }
+
+  internal var window: EraserWindow? = null
+  internal val canSplit: Boolean get() = !wholeStroke
+
   /** Qualcosa è già stato cancellato. */
   val changed: Boolean get() = pieces.isNotEmpty()
 
@@ -54,7 +60,7 @@ class EraseGesture(
       right = maxOf(right, point.x)
       bottom = maxOf(bottom, point.y)
     }
-    val eraser = Eraser(path, radius, wholeStroke)
+    val eraser = Eraser(path, radius, wholeStroke, window)
     var changed = false
     val scratch = ArrayList<PenStroke>()
     for (root in near(left - radius, top - radius, right + radius, bottom + radius)) {
@@ -91,20 +97,29 @@ class EraseGesture(
   fun rebase(page: NotePage): EraseGesture {
     val next = EraseGesture(page, radius, highlighterOnly, wholeStroke, tapeOnly)
     next.last = last
+    next.window = window
     if (pieces.isEmpty()) return next
     val byId = HashMap<String, PenStroke>(pieces.size * 2)
     for (root in pieces.keys) byId[root.id] = root
+    // A concurrent addition may now own the id of a live fragment. Reserve the incoming
+    // stroke's id before it can itself be erased and mistaken for that fragment.
+    val conflicts = if (parents.isEmpty()) emptySet() else
+      page.strokes.mapNotNullTo(hashSetOf()) { it.id.takeIf(parents::containsKey) }
+    next.inherited.addAll(takenIds ?: emptySet())
+    next.inherited.addAll(parents.keys)
     var count = page.strokes.size
     for (stroke in page.strokes) {
       val old = if (pieces.containsKey(stroke)) stroke else byId[stroke.id]?.takeIf { it == stroke } ?: continue
-      val carried = pieces.getValue(old)
+      val previous = pieces.getValue(old)
+      val carried = if (conflicts.isEmpty()) previous else previous.map { item ->
+        if (item.id !in conflicts || item.id == stroke.id) item
+        else item.copy(id = newId().also { next.used().add(it) })
+      }
       next.pieces[stroke] = carried
       count += carried.size - 1
-      for (piece in carried) parents[piece.id]?.let { next.parents[piece.id] = it }
+      for (piece in carried) if (piece.id != stroke.id) next.parents[piece.id] = stroke.id
     }
     next.strokeCount = count
-    next.inherited.addAll(takenIds ?: emptySet())
-    next.inherited.addAll(parents.keys)
     return next
   }
 
