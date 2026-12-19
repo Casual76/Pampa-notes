@@ -327,7 +327,10 @@ data class PenStroke(
    * riscrive identici. Vuoto in tutti gli altri casi.
    */
   val storedAttributes: List<Pair<String, String>> = emptyList(),
-)
+) {
+  // Parse only once per stroke. Drawing and hit testing can visit every sample.
+  internal val cutRadii = if (storedAttributes.isEmpty()) null else CutRadii.read(this)
+}
 
 /** Il motivo stampato sul nastro di ripasso. [PLAIN] e' la tinta piena dei nastri di prima. */
 enum class TapePattern {

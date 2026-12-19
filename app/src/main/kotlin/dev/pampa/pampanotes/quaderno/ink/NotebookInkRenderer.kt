@@ -108,7 +108,6 @@ class NotebookInkRenderer internal constructor(
   internal var geometryBuilds = 0
     private set
   private val marker by lazy { StockBrushes.marker() }
-  private val pressurePen by lazy { StockBrushes.pressurePen() }
 
   fun draw(canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean) {
     drawLayer(canvas, strokes, toScreen, dark, InkLayer.ALL)
@@ -325,7 +324,7 @@ class NotebookInkRenderer internal constructor(
   }
 
   /**
-   * H4 · Disegno incrementale sul front buffer per tratti nativi (`MONOLINE`/`BRUSH` fino a `NATIVE_POINTS`):
+   * H4 · Disegno incrementale sul front buffer per tratti nativi (`MONOLINE` fino a `NATIVE_POINTS`):
    * accoda ad `InProgressStroke` solo i nuovi campioni reali e la coda predetta, evitando ri-tassellazione O(N).
    */
   internal fun drawLiveWet(
@@ -340,7 +339,7 @@ class NotebookInkRenderer internal constructor(
       val color = displayColor(stroke, dark)
       if (color ushr 24 == 0) return@onSheet
       if (canvas.isHardwareAccelerated && !nativeUnavailable &&
-        stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+        stroke.points.size in 2..NATIVE_POINTS && stroke.brush == Brush.MONOLINE &&
         drawNativeInProgress(canvas, stroke, realCount, generation, toScreen, color)) return@onSheet
       geometryBuilds++
       paths.build(stroke, listOf(0 until stroke.points.size), scratch)
@@ -493,7 +492,7 @@ class NotebookInkRenderer internal constructor(
     }
     if (color ushr 24 == 0) return
     if (canvas.isHardwareAccelerated && !nativeUnavailable && geometry?.rejected != true &&
-      stroke.points.size in 2..NATIVE_POINTS && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+      stroke.points.size in 2..NATIVE_POINTS && stroke.brush == Brush.MONOLINE &&
       drawNative(canvas, stroke, toScreen, color, geometry, observer)) return
     val path = geometry?.path ?: (if (geometry == null) scratch else Path()).also {
       geometryBuilds++
@@ -610,9 +609,8 @@ class NotebookInkRenderer internal constructor(
         p.y(0) == liveNativeFirstY
       if (!same) {
         val inProgress = liveNativeStroke ?: InProgressStroke().also { liveNativeStroke = it }
-        val family = if (stroke.brush == Brush.MONOLINE) marker else pressurePen
         val epsilon = minOf(stroke.width * 0.1f, 0.05f)
-        inProgress.start(InkBrush.createWithColorIntArgb(family, color, stroke.width, epsilon))
+        inProgress.start(InkBrush.createWithColorIntArgb(marker, color, stroke.width, epsilon))
         liveNativeId = stroke.id
         liveNativeGeneration = generation
         liveNativeColor = color
@@ -734,9 +732,8 @@ class NotebookInkRenderer internal constructor(
       )
     }
     if (!moved) return null
-    val family = if (stroke.brush == Brush.MONOLINE) marker else pressurePen
     val epsilon = minOf(stroke.width * 0.1f, 0.05f)
-    return Stroke(InkBrush.createWithColorIntArgb(family, color, stroke.width, epsilon), batch)
+    return Stroke(InkBrush.createWithColorIntArgb(marker, color, stroke.width, epsilon), batch)
   }
 
   private companion object {
