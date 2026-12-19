@@ -232,7 +232,11 @@ class WheelAccessTest {
     mount()
     rule.mainClock.autoAdvance = false
     rule.runOnIdle { sheet.showWheel() }
-    repeat(2) {
+    // Il tasto entra in composizione dopo uno o più fotogrammi. Si tocca al primo in cui c'è, col vetro ancora in arrivo:
+    // se il tocco arrivasse a ruota ferma, Annulla agirebbe e la prova fallirebbe qui sotto.
+    var frames = 0
+    while (rule.onAllNodes(hasContentDescription(s(R.string.qtools_undo))).fetchSemanticsNodes().isEmpty()) {
+      assertTrue("la ruota non compare", frames++ < 12)
       rule.mainClock.advanceTimeBy(16)
       shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
     }
