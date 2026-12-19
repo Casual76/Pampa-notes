@@ -31,6 +31,7 @@ import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.DockFace
 import dev.pampa.pampanotes.quaderno.tools.DockKind
+import dev.pampa.pampanotes.quaderno.tools.guardDockEdit
 import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
 /** Il formato del testo: sotto gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
@@ -113,8 +114,10 @@ internal fun formattingDock(
         { editor?.changeIndent(1) }, enabled = indent != ParagraphStyle.MAX_INDENT, grip = grip)
       FluidCapsuleAction(FluidIcons.TextFormat, stringResource(R.string.qn_reset_style), { editor?.clearFormatting() }, grip = grip)
       if (!stacked) {
-        FluidCapsuleAction(FluidIcons.Undo, stringResource(R.string.qtools_undo), undo, enabled = canUndo, grip = grip)
-        FluidCapsuleAction(FluidIcons.Redo, stringResource(R.string.qtools_redo), redo, enabled = canRedo, grip = grip)
+        FluidCapsuleAction(FluidIcons.Undo, stringResource(R.string.qtools_undo), undo,
+          modifier = Modifier.guardDockEdit(), enabled = canUndo, grip = grip)
+        FluidCapsuleAction(FluidIcons.Redo, stringResource(R.string.qtools_redo), redo,
+          modifier = Modifier.guardDockEdit(), enabled = canRedo, grip = grip)
       }
     }
   }

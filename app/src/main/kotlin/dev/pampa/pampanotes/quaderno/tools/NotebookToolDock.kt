@@ -213,11 +213,11 @@ internal fun toolDock(
       )
       FluidCapsuleAction(
         FluidIcons.Undo, stringResource(R.string.qtools_undo), onUndo,
-        enabled = canUndo, grip = FluidPressGrip.YieldsToScroll,
+        modifier = Modifier.guardDockEdit(), enabled = canUndo, grip = FluidPressGrip.YieldsToScroll,
       )
       FluidCapsuleAction(
         FluidIcons.Redo, stringResource(R.string.qtools_redo), onRedo,
-        enabled = canRedo, grip = FluidPressGrip.YieldsToScroll,
+        modifier = Modifier.guardDockEdit(), enabled = canRedo, grip = FluidPressGrip.YieldsToScroll,
       )
     }
   }

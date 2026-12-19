@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno.tools
 
 import android.os.Build
+import android.view.ViewConfiguration
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,16 +22,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -71,6 +91,42 @@ internal class DockFace(
   val content: @Composable RowScope.() -> Unit,
 )
 
+private val LocalDockChanging = compositionLocalOf { false }
+
+/** A second tap in the same place after the controls change belongs to the old button.
+ * This also applies when reduced motion removes the transition. */
+private class DockTouches {
+  var origin = Offset.Zero
+  var previous: DockKind? = null
+  var point = Offset.Zero
+  var released = 0L
+  var pressing = false
+}
+
+/** Kept outside the icon layers which the engine retires after a content transition. */
+private class DockFocus {
+  val target = FocusRequester()
+  var active = false
+  var redirected = false
+
+  fun enterFromOldRow() {
+    redirected = true
+    target.requestFocus()
+  }
+}
+
+/** Guard only direct edits. Keyboard and accessibility actions remain available. */
+@Composable
+internal fun Modifier.guardDockEdit(): Modifier {
+  val changing by rememberUpdatedState(LocalDockChanging.current)
+  return pointerInput(Unit) {
+    awaitEachGesture {
+      val press = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      if (changing) press.consume()
+    }
+  }
+}
+
 /** Lo spazio di due capsule, una sopra l'altra. */
 private val DockRoom = FluidFloatingCapsuleDefaults.Height * 2 + FluidMetrics.GlassSpacing
 
@@ -104,12 +160,67 @@ internal fun DockCapsule(
   }
   val turn = turns[0]
   var rested by remember { mutableIntStateOf(turn) }
-  val travels = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !LocalFluidMotionPolicy.current.reducedMotion
+  val reduced = LocalFluidMotionPolicy.current.reducedMotion
+  val travels = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !reduced
   LaunchedEffect(turn) {
     // L'orologio del piano: con le animazioni rallentate dalle opzioni sviluppatore anche il viaggio dura di più.
     val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
     if (travels) delay((FluidMotion.PlaneReleaseMillis * scale).toLong())
     rested = turn
+  }
+  // The R38 content transition also runs on systems without the moving plane.
+  val kind = above?.kind
+  val visit = remember(kind) { Any() }
+  val first = remember { visit }
+  var shown by remember { mutableStateOf(kind) }
+  // Even a quick return can be a new selection with a different target.
+  var changing by remember(visit) {
+    mutableStateOf(visit !== first && (kind != shown || kind == DockKind.Selection))
+  }
+  LaunchedEffect(kind, travels, reduced) {
+    val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    if (changing && !reduced && scale > 0f) {
+      val swap = FluidMotion.PlaneContextMillis / 2
+      val duration = if (travels) FluidMotion.PlaneResizeMillis else FluidMotion.PlaneContextMillis
+      repeat(2) { withFrameNanos { } }
+      delay((swap * scale).toLong())
+      shown = kind
+      delay(((duration - swap) * scale).toLong())
+      withFrameNanos { }
+    }
+    shown = kind
+    changing = false
+  }
+  val context = LocalContext.current
+  val slop = remember(context) { ViewConfiguration.get(context).scaledDoubleTapSlop }
+  val touches = remember { DockTouches() }
+  val activeKind by rememberUpdatedState(kind)
+  // Keep the modifier mounted when the transition ends. Removing an ancestor pointer handler
+  // would also cancel a valid press already in progress on a tool or a scrollable row.
+  val watch = Modifier.onGloballyPositioned { touches.origin = it.positionInRoot() }.pointerInput(touches, slop) {
+    awaitEachGesture {
+      val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      val source = activeKind
+      val location = touches.origin + down.position
+      val repeated = touches.previous != null && source != touches.previous &&
+        down.uptimeMillis - touches.released in 0..viewConfiguration.doubleTapTimeoutMillis &&
+        (location - touches.point).getDistance() < slop
+      if (repeated) down.consume()
+      shown = source
+      touches.pressing = true
+      try {
+        do {
+          val event = awaitPointerEvent(PointerEventPass.Initial)
+        } while (event.changes.any { it.pressed })
+      } finally {
+        touches.pressing = false
+      }
+      if (!repeated) {
+        touches.previous = source
+        touches.point = location
+        touches.released = currentEvent.changes.maxOf { it.uptimeMillis }
+      }
+    }
   }
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     val room = modifier
@@ -128,7 +239,11 @@ internal fun DockCapsule(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
           ) {
-            if (above != null) DockGlass(above, Modifier.fluidGlassId("dock", names))
+            if (above != null) CompositionLocalProvider(
+              LocalDockChanging provides (!reduced && changing),
+            ) {
+              DockGlass(above, watch.fluidGlassId("dock", names), touches)
+            }
             if (under != null) DockGlass(under, Modifier.fluidGlassId("below", names))
           }
           if (turn != rested) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
@@ -154,7 +269,7 @@ internal fun DockCapsule(
 
 /** Una capsula del piano, fatta come `FluidFloatingCapsule`, che però ha un piano suo e non può nascere da un'altra. */
 @Composable
-private fun DockGlass(face: DockFace, id: Modifier) {
+private fun DockGlass(face: DockFace, id: Modifier, touches: DockTouches? = null) {
   Row(
     modifier = Modifier
       .heightIn(min = FluidFloatingCapsuleDefaults.Height)
@@ -172,47 +287,76 @@ private fun DockGlass(face: DockFace, id: Modifier) {
     verticalAlignment = Alignment.CenterVertically,
   ) {
     FluidGlassNested {
-      CompositionLocalProvider(LocalFluidIconSize provides FluidMetrics.CapsuleIconSize) { DockContent(face) }
+      CompositionLocalProvider(LocalFluidIconSize provides FluidMetrics.CapsuleIconSize) { DockContent(face, touches) }
     }
   }
 }
 
 /** Chi esce si sfoca mentre chi entra si fa nitido, e la capsula prende subito la misura di chi entra. */
 @Composable
-private fun DockContent(shown: DockFace) {
+private fun DockContent(shown: DockFace, touches: DockTouches?) {
   var width by remember { mutableIntStateOf(0) }
   // Tornando a un volto che sta ancora uscendo, l'engine ne apre uno strato nuovo: di due uguali vale l'ultimo.
   val changes = remember { intArrayOf(0) }
   val latest = remember(shown.kind) { ++changes[0] }
-  FluidGlassContentTransition(
-    targetState = shown,
-    key = { it.kind },
-    contentAlignment = Alignment.CenterStart,
-    // Il cambio tiene insieme i due contenuti: senza, il più largo terrebbe aperta la capsula finché non è sparito.
-    modifier = Modifier.layout { measurable, constraints ->
-      val both = measurable.measure(constraints)
-      layout(minOf(width, both.width), both.height) { both.placeRelative(0, 0) }
-    },
-  ) { face ->
-    val arriving = remember(face.kind) { latest } == latest
-    Box(contentAlignment = Alignment.CenterStart) {
-      Row(
-        modifier = if (arriving) Modifier.layout { measurable, constraints ->
-          val row = measurable.measure(constraints)
-          width = row.width
-          layout(row.width, row.height) { row.place(0, 0) }
-        } else Modifier.clearAndSetSemantics { hideFromAccessibility() },
-        horizontalArrangement = Arrangement.spacedBy(FluidFloatingCapsuleDefaults.Spacing),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        face.leading?.invoke(this)
-        face.content(this)
-        face.trailing?.invoke(this)
+  val focus = remember(shown.kind) { DockFocus() }
+  // The transient content layers detach the focused control as they settle. With
+  // keyboard navigation keep the engine's glass motion and switch just the icons at once.
+  val policy = LocalFluidMotionPolicy.current
+  val input = LocalInputModeManager.current
+  // Changing input mode during a transition must not replace the target of an active press or Tab.
+  val keyboard = remember(shown.kind, input.inputMode) {
+    input.inputMode == InputMode.Keyboard && touches?.pressing != true && (!focus.active || focus.redirected)
+  }
+  val restore = remember(shown.kind, keyboard) { keyboard && focus.active && focus.redirected }
+  LaunchedEffect(shown.kind, keyboard) { if (restore) focus.target.requestFocus() }
+  val icons = if (keyboard) policy.copy(durationScale = 0f) else policy
+  CompositionLocalProvider(LocalFluidMotionPolicy provides icons) {
+    FluidGlassContentTransition(
+      targetState = shown,
+      key = { it.kind },
+      contentAlignment = Alignment.CenterStart,
+      // Il cambio tiene insieme i due contenuti: senza, il più largo terrebbe aperta la capsula finché non è sparito.
+      modifier = Modifier.layout { measurable, constraints ->
+        val both = measurable.measure(constraints)
+        layout(minOf(width, both.width), both.height) { both.placeRelative(0, 0) }
+      },
+    ) { face ->
+      val arriving = remember(face.kind) { latest } == latest
+      val current by rememberUpdatedState(arriving)
+      // An overlay can shield a new press, but an existing press still owns its original hit path.
+      // Keep this handler on that path so a release during the outgoing transition cancels the click.
+      Box(Modifier.onPreviewKeyEvent {
+        !current && (it.key == Key.Enter || it.key == Key.NumPadEnter ||
+          it.key == Key.DirectionCenter || it.key == Key.Spacebar)
+      }.pointerInput(Unit) {
+        awaitPointerEventScope {
+          while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!current) event.changes.forEach { it.consume() }
+          }
+        }
+      }, contentAlignment = Alignment.CenterStart) {
+        Row(
+          modifier = if (arriving) Modifier.focusRequester(focus.target).onFocusChanged { focus.active = it.hasFocus }.focusGroup().layout { measurable, constraints ->
+            val row = measurable.measure(constraints)
+            width = row.width
+            layout(row.width, row.height) { row.place(0, 0) }
+          } else Modifier.focusProperties {
+            onEnter = { focus.enterFromOldRow() }
+          }.focusGroup().clearAndSetSemantics { hideFromAccessibility() },
+          horizontalArrangement = Arrangement.spacedBy(FluidFloatingCapsuleDefaults.Spacing),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          face.leading?.invoke(this)
+          face.content(this)
+          face.trailing?.invoke(this)
+        }
+        // I comandi che se ne vanno sono ancora a schermo per un istante, ma parlano di uno stato che non c'è più.
+        if (!arriving) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
+          awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+        })
       }
-      // I comandi che se ne vanno sono ancora a schermo per un istante, ma parlano di uno stato che non c'è più.
-      if (!arriving) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
-        awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
-      })
     }
   }
 }
