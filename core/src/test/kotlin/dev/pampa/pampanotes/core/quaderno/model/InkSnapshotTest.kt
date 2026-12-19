@@ -47,6 +47,21 @@ class InkSnapshotTest {
     assertEquals(expected, view.copyForTail(0).buildOwned())
   }
 
+  @Test fun anEarlierMovingPrefixStaysExactWhileThePenIsStillDown() {
+    val builder = InkPoints.Builder(16)
+    repeat(8) { sample(builder, it) }
+    val expected = builder.build()
+    repeat(4) { sample(builder, it + 8) }
+    val moving = builder.snapshot(8)
+    assertThrows(IllegalArgumentException::class.java) { builder.snapshot(0) }
+    assertThrows(IllegalArgumentException::class.java) { builder.snapshot(13) }
+    assertThrows(IndexOutOfBoundsException::class.java) { moving.x(8) }
+    same(expected, moving)
+    repeat(64) { sample(builder, it + 12) }
+    same(expected, moving)
+    assertEquals(76, builder.snapshot().size)
+  }
+
   @Test fun appendingGrowingAndReusingTheBuilderNeverChangeAPublishedFrame() {
     val builder = InkPoints.Builder(8)
     assertThrows(IllegalArgumentException::class.java) { builder.snapshot() }
@@ -127,5 +142,24 @@ class InkSnapshotTest {
     for (i in 20..20_000) sample(b, i)
     assertTrue(check.get(10, TimeUnit.SECONDS))
     assertArrayEquals(stable, bytes(frame))
+  }
+
+  @Test fun recognitionCanSkipSeveralRestsWithoutChangingAnyPublishedSamples() {
+    val b = InkPoints.Builder()
+    repeat(200) { sample(b, it) }
+    val complete = b.snapshot()
+    val fixed = bytes(complete)
+    val pauses = mutableListOf(4..8, 11..15, 16..18, 42..61, 93..100)
+    val partial = b.snapshot(120, pauses)
+    val reference = InkPoints.Builder()
+    for (i in 0 until 120) if (pauses.none { i in it }) sample(reference, i)
+    pauses.clear()
+    for (i in 200 until 1000) sample(b, i)
+    same(reference.build(), partial)
+    assertArrayEquals(fixed, bytes(complete))
+    same(b.snapshot(3).compacted(), b.snapshot(18, listOf(3..17)))
+    for (bad in listOf(listOf(0..8), listOf(8..20), listOf(7..6), listOf(4..8, 8..9), listOf(8..9, 2..4))) {
+      assertThrows(IllegalArgumentException::class.java) { b.snapshot(20, bad) }
+    }
   }
 }

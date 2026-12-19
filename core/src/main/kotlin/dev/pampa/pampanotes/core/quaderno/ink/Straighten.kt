@@ -23,7 +23,7 @@ private inline fun InkPoints.remap(position: (Int) -> SheetPoint): InkPoints? {
     if (x !in -10_000_000f..10_000_000f || y !in -10_000_000f..10_000_000f) return null
     result.add(x, y, timeMs(i), pressure(i), tilt(i), orientation(i))
   }
-  return result.build()
+  return result.buildOwned()
 }
 
 private fun InkPoints.point(i: Int) = SheetPoint(x(i).toDouble(), y(i).toDouble())
@@ -40,19 +40,21 @@ private fun InkPoints.straightLine(): InkPoints? {
   val length = direction.length()
   if (length < MIN_SPAN) return null
   var travelled = 0.0
-  var previous = start
+  var previousX = start.x
+  var previousY = start.y
   for (i in 1 until size) {
-    val current = point(i)
-    if (abs(direction.cross(current - start)) > 0.055 * length * length) return null
-    travelled += (current - previous).length()
+    val x = x(i).toDouble()
+    val y = y(i).toDouble()
+    val cross = direction.x * (y - start.y) - direction.y * (x - start.x)
+    if (abs(cross) > 0.055 * length * length) return null
+    val dx = x - previousX
+    val dy = y - previousY
+    travelled += sqrt(dx * dx + dy * dy)
     if (travelled > length * 1.12) return null
-    previous = current
+    previousX = x
+    previousY = y
   }
-  var fraction = 0.0
-  return remap { i ->
-    fraction = (direction.dot(point(i) - start) / direction.dot(direction)).coerceIn(fraction, 1.0)
-    start + direction * fraction
-  }
+  return projectedOntoSegment()
 }
 
 private fun InkPoints.closedShape(): InkPoints? {
