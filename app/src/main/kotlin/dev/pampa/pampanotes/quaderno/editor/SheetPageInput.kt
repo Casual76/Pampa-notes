@@ -13,6 +13,8 @@ internal class PageCursor(
   private var restoreFocus: Boolean = false,
 ) {
   var focused = false
+  val page: String get() = id
+  fun ends() = offsets[0] to offsets[1]
   // The destination is newly allocated for each split. Its address remains unique
   // even when several consecutive splits of the same lesson are undone together.
   private val splits = linkedMapOf<String, IntArray>()
@@ -20,6 +22,12 @@ internal class PageCursor(
   fun rememberSplit(pageId: String, start: Int, end: Int) {
     splits[pageId] = intArrayOf(start, end)
     if (splits.size > MAX_SPLITS) splits.remove(splits.keys.first())
+  }
+
+  /** The page is drawn again by another view, after a rotation: [typing], whoever was typing goes on. */
+  fun comeBack(typing: Boolean) {
+    if (focused || typing) restoreFocus = true
+    focused = false
   }
 
   fun redoSplit(sheet: NotebookSheet) {

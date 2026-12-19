@@ -718,6 +718,7 @@ private fun NotebookPages(
                     onOpenReference = { pickingReference = true },
                     onCloseReference = model::closeReference,
                     editorDrafts = model.editorDrafts,
+                    place = model.editorPlace.takeIf { session === active },
                     wheelQuickAction = model.device.wheelQuickAction,
                     allLibraryTags = allLibraryTags,
                     onShowDetails = { model.openNoteDetails(session.noteId) },

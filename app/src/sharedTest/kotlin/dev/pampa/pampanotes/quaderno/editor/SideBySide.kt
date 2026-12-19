@@ -192,6 +192,8 @@ internal class SideBySide(
     rule.runOnUiThread { mounted = false }
     settle()
     meanwhile()
+    // As Android does when it stops the page: whoever decides only now what to leave writes it into the handle.
+    rule.runOnUiThread { handle.savedStateProvider().saveState() }
     val kept = SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) })
     rule.runOnUiThread { handle = kept; model = QuadernoViewModel(app, kept); mounted = true }
     rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)

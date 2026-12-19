@@ -66,6 +66,10 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     (inputs[session]?.get()?.parent as? NotebookSheet)?.closeMark(leaving = true)
   }
 
+  /** A mark still under the pen: whoever is not asked to leave waits for it instead of cutting it. */
+  fun marking(session: NotebookSession): Boolean =
+    (inputs[session]?.get()?.parent as? NotebookSheet)?.marking == true
+
   fun finishInput(session: NotebookSession) {
     inputs[session]?.get()?.publishBeforeLeaving()
   }
