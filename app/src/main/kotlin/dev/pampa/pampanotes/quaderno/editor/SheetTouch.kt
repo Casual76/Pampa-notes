@@ -174,6 +174,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   /** N6b · Anteprima live in hover S Pen (coordinate schermo, zero allocazioni in disegno). */
   private var hoverPoint: ScreenPoint? = null
   private var hoverButtonDown = false
+  private var hoverPointer = -1
+  private var hoverDevice = 0
+  private var hoverSource = 0
+  // The actual hover sample can be closer than the minimum step for redrawing the cursor.
+  private var lastHover: ScreenPoint? = null
+  private var stationaryEdge = false
+  private var wheelAllowed = false
+  private var wheelTip = -1
+  private var eraserReachedWheel = false
+  var wheelEraser = false
+    private set
   private var hoverTailEraser = false
   internal val currentHoverPoint: ScreenPoint? get() = hoverPoint
   /** N6b · Stato doppio tocco dito per alternare zoom 100% ↔ 175%. */
@@ -235,7 +246,30 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.onPasteHere(first, at)
   }
 
-  fun generic(event: MotionEvent): Boolean {
+  /** Compose may include a hovering pen in the changes of a fresh finger
+   * DOWN on the same command. End only an idle hover on this wheel, never
+   * a pressed button or an unfinished pen contact. */
+  fun idleWheelExit(time: Long): MotionEvent? {
+    val at = lastHover ?: return null
+    if (!button.idleInAir || hoverTailEraser || wheelTip != -1) return null
+    val origin = IntArray(2)
+    sheet.getLocationInWindow(origin)
+    val tip = MotionEvent.PointerProperties().apply {
+      id = hoverPointer
+      toolType = MotionEvent.TOOL_TYPE_STYLUS
+    }
+    val point = MotionEvent.PointerCoords().apply {
+      x = at.x.toFloat() + origin[0]
+      y = at.y.toFloat() + origin[1]
+    }
+    return MotionEvent.obtain(time, time, MotionEvent.ACTION_HOVER_EXIT, 1, arrayOf(tip), arrayOf(point),
+      0, 0, 1f, 1f, hoverDevice, 0, hoverSource, 0)
+  }
+
+  fun changedButtonAtRest(event: MotionEvent): ScreenPoint? =
+    if (hoverPointer == event.getPointerId(0) && hoverButtonDown != event.pressed()) lastHover else null
+
+  fun generic(event: MotionEvent, fromWindow: Boolean = false): Boolean {
     if (sheet.eyedropperActive) return false
     val index = event.actionIndex
     if (index >= event.pointerCount || !event.isStylus(index)) return false
@@ -245,7 +279,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         val nextButton = event.pressed()
         val nextTail = event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
         val prev = hoverPoint
+        // Layout can replay the previous MOVE after a dedicated button event
+        // or a stationary edge only the window received. Neither one was a MOVE.
+        if (stationaryEdge && !fromWindow && hoverPointer == event.getPointerId(index) && lastHover == nextPoint) return true
+        stationaryEdge = fromWindow
+        lastHover = nextPoint
         val minStep = resourcesPx(HOVER_MIN_STEP_DP).toDouble()
+        hoverPointer = event.getPointerId(index)
+        hoverDevice = event.deviceId
+        hoverSource = event.source
         val moved = prev == null || hypot(nextPoint.x - prev.x, nextPoint.y - prev.y) >= minStep ||
           hoverButtonDown != nextButton || hoverTailEraser != nextTail
         if (moved) {
@@ -257,17 +299,16 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         StylusButton.Action.HOVER
       }
       MotionEvent.ACTION_HOVER_EXIT -> {
-        if (hoverPoint != null) {
-          hoverPoint = null
-          hoverButtonDown = false
-          hoverTailEraser = false
-          sheet.invalidateHover()
-        }
+        clearHover()
         StylusButton.Action.HOVER_EXIT
       }
       MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
         if (event.actionButton != MotionEvent.BUTTON_STYLUS_PRIMARY) return false
-        val nextButton = event.pressed()
+        stationaryEdge = hoverPointer == event.getPointerId(index) && lastHover != null
+        if (wheelTip == event.getPointerId(index)) wheelAllowed = false
+        // PRESS can precede the high bit. A stationary low HOVER right
+        // afterwards must still reach the button through the window.
+        val nextButton = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || event.pressed()
         if (hoverButtonDown != nextButton) {
           hoverButtonDown = nextButton
           if (hoverPoint != null) sheet.invalidateHover()
@@ -289,6 +330,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   internal fun clearHover() {
+    stationaryEdge = false
+    lastHover = null
     val had = hoverPoint != null
     hoverPoint = null
     hoverButtonDown = false
@@ -307,8 +350,87 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return page.text.figures.any { it.imageId == image.id }
   }
 
+  fun startsErasing(event: MotionEvent): Boolean =
+    event.isStylus(0) && (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER ||
+      button.erasesOnDown(event.getPointerId(0), event.pressed()))
+
+  fun interruptWheel() {
+    if (wheelEraser) eraserReachedWheel = true
+    wheelAllowed = false
+  }
+
+  fun pressedOnWheel(id: Int): Boolean {
+    if (wheelTip != id) return false
+    interruptWheel()
+    return true
+  }
+
+  /** A command owns a single uninterrupted contact. Keep sending the pen events
+   * to the side-button state machine until the actual lift, including a pen
+   * that lands while another pointer is already touching the glass. */
+  fun blockWheelCommand(event: MotionEvent): Boolean {
+    if (wheelEraser) return true
+    val index = event.actionIndex
+    val id = event.getPointerId(index)
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+        wheelAllowed = event.actionMasked == MotionEvent.ACTION_DOWN
+        if (wheelAllowed) wheelTip = -1
+        if (event.isStylus(index)) {
+          wheelTip = id
+          clearHover()
+          val effect = button.onEvent(id, StylusButton.Action.DOWN, event.pressed())
+          if (effect == StylusButton.Effect.TEMPORARY_ERASER ||
+            event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) wheelAllowed = false
+        }
+      }
+      MotionEvent.ACTION_MOVE -> if (wheelTip != -1) {
+        button.onEvent(wheelTip, StylusButton.Action.MOVE, event.pressed())
+        if (event.pressed()) wheelAllowed = false
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> if (id == wheelTip) {
+        button.onEvent(id, StylusButton.Action.UP, event.pressed())
+        wheelTip = -1
+        if (event.pressed()) wheelAllowed = false
+      }
+    }
+    return !wheelAllowed
+  }
+
+  fun canTakeWheelEraser(event: MotionEvent): Boolean =
+    event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && pointer == -1 &&
+      event.isStylus(event.actionIndex) && event.getPointerId(event.actionIndex) == wheelTip &&
+      (button.isErasing || event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_ERASER) &&
+      (0 until event.pointerCount).none { it != event.actionIndex && event.isStylus(it) }
+
+  fun takeWheelEraser(event: MotionEvent) {
+    wheelTip = -1
+    awaitingContact = false
+    clearMultiTap()
+    begin(event, event.actionIndex, stoppedFling = false, fromWheel = true)
+  }
+
+  // A finger closing the wheel is independent of the pen. In particular it
+  // cannot undo a dedicated release whose high button bit is still pending.
+  fun dismissWheel(event: MotionEvent) {
+    blockWheelCommand(event)
+    interruptWheel()
+    awaitingContact = true
+    sheet.listening.cancelTap()
+    clearMultiTap()
+    lastTapTime = 0L
+    lastRulerBadgeTapMs = 0L
+  }
+
   // Check before routing the event to text, listening, the eyedropper or the canvas.
   fun acceptsContact(event: MotionEvent): Boolean {
+    // When the tip dismissed the wheel, carry its button cycle to the real
+    // UP even though the rest of the gesture no longer draws on this page.
+    if (awaitingContact && wheelTip >= 0 && event.actionMasked != MotionEvent.ACTION_DOWN) {
+      blockWheelCommand(event)
+      return false
+    }
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) wheelTip = -1
     if (event.actionMasked == MotionEvent.ACTION_DOWN ||
       (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.isStylus(event.actionIndex))) {
       awaitingContact = false
@@ -554,7 +676,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return false
   }
 
-  private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean) {
+  private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean, fromWheel: Boolean = false) {
     stopGesture(notify = false)
     val view = sheet.transform ?: run {
       sheet.updateInteracting()
@@ -584,7 +706,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       return
     }
     if (stylus && !sheet.readingOnly) {
-      val effect = button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
+      // The glass saw the shared pointer event first and already consumed
+      // the button DOWN, including a press whose bit rose with the contact.
+      wheelEraser = fromWheel
+      val effect = if (fromWheel) StylusButton.Effect.TEMPORARY_ERASER
+        else button.onEvent(pointer, StylusButton.Action.DOWN, event.pressed())
       if (effect == StylusButton.Effect.TEMPORARY_ERASER || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
         // In presentation mode even the eraser end is only a pointer.
         if (current.selected != EditorTool.LASER) current = current.copy(selected = EditorTool.ERASER)
@@ -775,7 +901,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (current.selected == EditorTool.ERASER) {
         erasing = PageEraser(sheet.strip, sheet.activeIndex, view, current.eraserRadius,
           current.eraseHighlighterOnly, current.wholeStroke, current.eraseTapeOnly)
-        fresh.add(first)
+        eraserReachedWheel = wheelEraser && sheet.underWheel(first, first, current.eraserRadius)
+        if (!eraserReachedWheel) fresh.add(first)
         erase()
       }
     } else if (current.selected == EditorTool.LASER) {
@@ -900,6 +1027,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         event.getHistoricalX(index, history).toDouble(), event.getHistoricalY(index, history).toDouble()))
       val point = if (lasso) sampled.onSheet() else sampled
       if (point == traced) continue
+      if (wheelEraser && !lasso &&
+        (eraserReachedWheel || sheet.underWheel(traced ?: first, point, current.eraserRadius))) {
+        eraserReachedWheel = true
+        return
+      }
       traced = point
       // La gomma lavora mentre passa e non ha bisogno del percorso intero (nemmeno per una pagina cambiata).
       if (erasing != null) {
@@ -1662,6 +1794,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun stopGesture(notify: Boolean = true) {
+    wheelEraser = false
     // An interrupted mark goes; what the presenter already showed stays (D42).
     if (pointerLight?.drawing == true) pointerLight?.abandon()
     cancelRuler(notify = false)
@@ -1767,6 +1900,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     clearHover()
     lastTapTime = 0L
     lastRulerBadgeTapMs = 0L
+    wheelAllowed = false
+    wheelTip = -1
     button.cancel()
     sheet.invalidate()
   }

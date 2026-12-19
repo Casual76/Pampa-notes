@@ -36,6 +36,37 @@ internal object InkSymbols {
     }
   }
 
+  val ballpoint by lazy {
+    outline("Quaderno.Ballpoint") {
+      moveTo(4.5f, 19.5f)
+      lineTo(6f, 15f)
+      lineTo(16.8f, 4.2f)
+      quadTo(18.5f, 2.5f, 20.2f, 4.2f)
+      quadTo(21.9f, 5.9f, 20.2f, 7.6f)
+      lineTo(9.4f, 18.4f)
+      close()
+      moveTo(5f, 19f)
+      lineTo(2.6f, 21.4f)
+      moveTo(7.8f, 13.2f)
+      lineTo(11.2f, 16.6f)
+      moveTo(13.5f, 7.5f)
+      lineTo(10.9f, 4.9f)
+      lineTo(5.5f, 10.3f)
+    }
+  }
+
+  val brush by lazy {
+    outline("Quaderno.Brush") {
+      moveTo(10f, 12.5f)
+      curveTo(14.5f, 6.4f, 18.7f, 3f, 20.7f, 2.8f)
+      curveTo(21f, 4.8f, 17.4f, 9.5f, 12f, 14.5f)
+      close()
+      moveTo(9.5f, 12.5f)
+      curveTo(3f, 11.6f, 6.8f, 18.5f, 2.5f, 20f)
+      curveTo(7.3f, 22.4f, 13.1f, 19.9f, 12f, 14.4f)
+    }
+  }
+
   val expand by lazy {
     outline("Quaderno.FullScreen") {
       moveTo(3f, 9f); verticalLineTo(4f); quadTo(3f, 3f, 4f, 3f); horizontalLineTo(9f)

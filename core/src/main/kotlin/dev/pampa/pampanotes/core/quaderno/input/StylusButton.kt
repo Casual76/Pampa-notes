@@ -29,6 +29,13 @@ class StylusButton {
   private var tip = Tip.HOVER
 
   val isErasing: Boolean get() = tip == Tip.ERASER
+  val idleInAir: Boolean get() = tip == Tip.HOVER && button == Button.UP
+
+  /** Whether a new contact will erase, without consuming the button cycle. */
+  fun erasesOnDown(id: Int, buttonDown: Boolean): Boolean {
+    val state = if (pointerId == id) button else Button.UNKNOWN
+    return state == Button.ARMED || (buttonDown && state != Button.RELEASED_HIGH)
+  }
 
   fun cancel() {
     pointerId = null
@@ -37,8 +44,12 @@ class StylusButton {
   }
 
   fun onEvent(pointerId: Int, action: Action, buttonDown: Boolean): Effect {
+    if (this.pointerId != null && this.pointerId != pointerId &&
+      (action == Action.BUTTON_RELEASE || action == Action.HOVER_EXIT)) return Effect.NONE
     if (action == Action.HOVER_EXIT) {
-      cancel()
+      // EXIT may be delivered in the frame preceding DOWN. The old high bit
+      // still belongs to the explicit release until the pen reports it low.
+      if (button == Button.RELEASED_HIGH && buttonDown) tip = Tip.HOVER else cancel()
       return Effect.NONE
     }
     if (this.pointerId != pointerId) {
@@ -51,7 +62,7 @@ class StylusButton {
       // Lo strumento scelto al primo punto resta lo stesso fino all'ultimo.
       if (action == Action.DOWN || tip == Tip.HOVER) {
         // Un MOVE o UP tardivo dopo cancel, da solo, non può iniziare una cancellazione.
-        val erase = button == Button.ARMED || (action == Action.DOWN && buttonDown && button != Button.RELEASED_HIGH)
+        val erase = erasesOnDown(pointerId, action == Action.DOWN && buttonDown)
         tip = if (erase) Tip.ERASER else Tip.TOOL
       }
       // Tra UP e il primo hover il bit può mancare. Non sintetizzare un nuovo fronte.

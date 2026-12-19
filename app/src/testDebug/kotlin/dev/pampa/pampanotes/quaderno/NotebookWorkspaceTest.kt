@@ -7,9 +7,10 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -21,6 +22,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.FluidColorPickerStrings
+import dev.antigravity.fluidengine.ui.fluid.FluidColorPickerTags
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -83,6 +87,42 @@ class NotebookWorkspaceTest {
   private fun button(label: Int) = rule.onNodeWithContentDescription(context.getString(label))
   private fun row(label: Int) = rule.onNodeWithText(context.getString(label))
   private fun action(label: Int) = button(label).performScrollTo().assertIsDisplayed().performClick()
+
+  @Test fun theWheelAndFullPickerStayAboveThePaperUntilDismissed() {
+    open()
+    val note = session.state.value.document
+    val before = rule.runOnIdle { sheet().transform!! }
+    button(R.string.qtools_wheel).assertIsDisplayed().performClick()
+    fun choose(label: String, page: Int = R.string.qtools_wheel) {
+      val wheel = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, context.getString(page))
+      val target = rule.onNode(hasContentDescription(label) and hasAnyAncestor(wheel))
+      if (!target.isDisplayed()) target.performScrollTo()
+      target.assertIsDisplayed().performTouchInput { click() }
+      rule.waitForIdle()
+    }
+    choose(context.getString(R.string.qtools_pen))
+    choose(context.getString(R.string.qtools_monoline), R.string.qtools_pen)
+    rule.runOnIdle { assertEquals(Brush.MONOLINE, sheet().tools.pen.brush) }
+    choose(context.getString(R.string.qtools_color))
+    choose(FluidColorPickerStrings.of(FluidLanguage.Italian).custom, R.string.qtools_color)
+    rule.mainClock.advanceTimeBy(600)
+    rule.onNodeWithTag(FluidColorPickerTags.Picker).assertExists()
+    val canvas = rule.runOnIdle { sheet() }
+    rule.runOnIdle {
+      val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+      (activity as androidx.activity.ComponentActivity).onBackPressedDispatcher.onBackPressed()
+    }
+    rule.mainClock.advanceTimeBy(700)
+    rule.onNodeWithTag(FluidColorPickerTags.Picker).assertDoesNotExist()
+    button(R.string.qtools_close).assertIsDisplayed().performClick()
+    rule.runOnIdle {
+      assertSame(canvas, sheet())
+      assertFalse(canvas.wheelOpen())
+      assertEquals(before.readingPoint, canvas.transform!!.readingPoint)
+      assertEquals(before.zoom, canvas.transform!!.zoom, 0.0)
+      assertEquals(note, session.state.value.document)
+    }
+  }
 
   @Test fun formattingSitsBelowTheSameToolsAndSupportsDirectListsAndIndentation() {
     open()

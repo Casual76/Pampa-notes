@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -100,6 +101,43 @@ class QuadernoActivity : ComponentActivity() {
       PrintFromActivity(model)
     }
     if (savedInstanceState == null) handleIncomingIntent(intent)
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_CANCEL) model.session?.let(model.editorDrafts::cancelWheelPen)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+      !model.relocked && !model.busy) {
+      val active = model.session
+      val exit = if (active == null) null else model.editorDrafts.idleWheelExit(active, event.eventTime)
+      if (exit != null) {
+        try { super.dispatchGenericMotionEvent(exit) } finally { exit.recycle() }
+      }
+    }
+    return super.dispatchTouchEvent(event)
+  }
+
+  override fun onTouchEvent(event: MotionEvent): Boolean {
+    // A stationary MOVE may bypass the Compose command under the tip. It
+    // can still report a side press while the user is touching that command.
+    if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount == 1 &&
+      event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0 &&
+      event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+      val active = model.session
+      if (active != null && model.editorDrafts.pressedOnWheel(active, event.getPointerId(0))) return true
+    }
+    return super.onTouchEvent(event)
+  }
+
+  override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+    // Compose can coalesce a HOVER_MOVE at the same coordinates even when
+    // the side button changes. Only the sheet that already saw this hover
+    // may take that edge. All ordinary movement keeps the normal hit test.
+    if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE && event.pointerCount == 1 &&
+      event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && !model.relocked && !model.busy) {
+      val active = model.session
+      if (active != null && model.editorDrafts.stationaryButton(active, event)) return true
+    }
+    return super.onGenericMotionEvent(event)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

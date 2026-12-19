@@ -219,4 +219,38 @@ class StylusButtonTest {
     send(Action.BUTTON_PRESS, true)
     assertEquals(wheel, send(Action.BUTTON_RELEASE))
   }
+
+  @Test fun dismissingAControlPreservesTheExplicitReleaseUntilTheLowBit() {
+    send(Action.BUTTON_PRESS, true)
+    assertEquals(wheel, send(Action.BUTTON_RELEASE, true))
+    assertEquals(none, send(Action.HOVER_EXIT, true))
+    assertEquals(none, send(Action.DOWN, true))
+    assertEquals(none, send(Action.UP, true))
+    assertFalse(stylus.erasesOnDown(7, true))
+    assertEquals(none, send(Action.DOWN, true))
+    assertEquals(none, send(Action.UP, true))
+    assertEquals(none, send(Action.HOVER))
+    assertEquals(erase, send(Action.DOWN, true))
+  }
+
+  @Test fun aButtonContactDoesNotTriggerASecondWheelOrBecomeAPenStroke() {
+    send(Action.BUTTON_PRESS, true)
+    assertTrue(stylus.erasesOnDown(7, true))
+    assertEquals(erase, send(Action.DOWN, true))
+    assertEquals(erase, send(Action.UP, true))
+    assertFalse(stylus.isErasing)
+    assertEquals(none, send(Action.HOVER, true))
+    assertEquals(none, send(Action.HOVER))
+    assertEquals(none, send(Action.BUTTON_RELEASE))
+    assertEquals(none, send(Action.DOWN))
+  }
+
+  @Test fun aLateReleaseFromAnotherPointerDoesNotConsumeThePen() {
+    send(Action.BUTTON_PRESS, true, pointer = 1)
+    assertEquals(none, send(Action.BUTTON_RELEASE, pointer = 2))
+    assertEquals(none, send(Action.HOVER_EXIT, pointer = 2))
+    assertEquals(erase, send(Action.DOWN, pointer = 1))
+    assertEquals(erase, send(Action.UP, pointer = 1))
+    assertEquals(none, send(Action.BUTTON_RELEASE, pointer = 1))
+  }
 }
