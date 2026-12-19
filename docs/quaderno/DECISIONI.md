@@ -77,6 +77,8 @@
 | D67 | Quando la gomma attraversa il margine fra due pagine già visibili, cancella su entrambe. **Un solo Annulla** ripristina tutta la passata. Un salto di pagina o un cambio di zoom interrompe il gesto. | Alessio, 19/12 · [AO01](PROVE.md#gomma-fra-le-pagine-del-lotto-ao) |
 | D68 | Nel PDF di un foglio continuo togliere le pagine completamente vuote in fondo aggiunte in automatico. **Conservare i salti scelti dall’utente**, anche quando lasciano una pagina vuota. | Alessio, 19/12 · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) |
 | D69 | Una linea a margine che affianca più pagine continua oltre i salti. **Il testo resta a grandezza normale** anche con «Adatta su una pagina A4». | Alessio, 19/12 · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) |
+| D70 | Toccando una parola scritta a mano, **avviare subito il riascolto**. La lista serve quando i momenti sono distanti o le registrazioni sono diverse. | Alessio, 19/12 · [AQ01](PROVE.md#riascolto-della-parola-del-lotto-aq) |
+| D71 | Se il passaggio collegato alla parola è stato tagliato, **partire dal punto rimasto più vicino**. L’anticipo di D35 si applica al punto raggiungibile. | Alessio, 19/12 · [AQ02](PROVE.md#riascolto-della-parola-del-lotto-aq) |
 
 ## Scelte affidate al progetto
 

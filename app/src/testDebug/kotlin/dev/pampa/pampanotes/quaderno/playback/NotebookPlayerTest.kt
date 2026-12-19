@@ -112,6 +112,229 @@ class NotebookPlayerTest {
     }
   }
 
+  private fun trimmed() = note.copy(recordings = listOf(Recording(parts = listOf(
+    note.recordings.first().parts.first().copy(durationMs = 3_600_000L, trimStartMs = 30_000L, trimEndMs = 3_000_000L),
+  ))))
+
+  @Test fun anAnchorAfterAnAudioCutUsesTheLastKeptSecondsEvenOnTheOpenTrack() {
+    val doc = trimmed()
+    val anchor = AudioAnchor("prima", 3_300_000L)
+    player.playLinked(doc, anchor, 2)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.sought()
+    assertEquals(listOf(2_998_000L), track.seeks)
+    assertTrue(state.playing)
+    assertEquals(2_998_000L, state.positionMs)
+    for ((lead, expected) in listOf(0 to 2_999_999L, 5 to 2_995_000L, 10 to 2_990_000L)) {
+      player.playLinked(doc, anchor, lead)
+      drain()
+      track.sought()
+      assertEquals(expected, track.positionMs)
+      assertTrue(state.playing)
+    }
+    assertEquals(1, tracks.size)
+    assertEquals(3_300_000L, anchor.startMs)
+  }
+
+  @Test fun theBeginningOfTheKeptAudioClampsTheLeadAndTheOriginalPoint() {
+    val doc = trimmed()
+    player.playLinked(doc, AudioAnchor("prima", 10_000L), 2)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.sought()
+    for (time in listOf(30_000L, 30_003L, 31_999L, 32_000L, 32_001L)) {
+      player.playLinked(doc, AudioAnchor("prima", time), 2)
+      drain()
+      track.sought()
+    }
+    assertEquals(List(5) { 30_000L } + 30_001L, track.seeks)
+    assertEquals(1, tracks.size)
+  }
+
+  @Test fun aDirectRequestPastTheCutCannotRestartAtTheOtherEnd() {
+    player.play(trimmed(), "prima", 3_300_000L)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.sought()
+    assertEquals(listOf(2_999_999L), track.seeks)
+    assertTrue(state.playing)
+  }
+
+  @Test fun theLastWordUsesTheMeasuredDurationEvenWhenTheRecordingIsShorter() {
+    val doc = trimmed()
+    player.playLinked(doc, AudioAnchor("prima", 3_300_000L), 2)
+    drain()
+    val track = tracks.single()
+    track.ready(2_820_000L)
+    track.sought()
+    assertEquals(listOf(2_818_000L), track.seeks)
+    assertTrue(state.playing)
+    player.playLinked(doc, AudioAnchor("prima", 3_400_000L), 5)
+    drain()
+    track.sought()
+    assertEquals(2_815_000L, state.positionMs)
+  }
+
+  @Test fun followDoesNotSendTheReaderBackToThePreviousPageDuringTheLead() {
+    val previous = AudioAnchor("prima", 99_500L, 100_700L)
+    val word = AudioAnchor("prima", 101_500L, 102_200L)
+    val doc = trimmed().copy(paginated = true, pages = listOf(
+      NotePage(id = "a", text = PageText("A", anchors = listOf(TextAnchor(0, 1, previous)))),
+      NotePage(id = "b", text = PageText("B", anchors = listOf(TextAnchor(0, 1, word)))),
+    ))
+    val index = ListeningIndex(doc)
+    player.playLinked(doc, word, 2)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.sought()
+    assertEquals(99_500L, state.positionMs)
+    assertEquals("a", index.at("prima", state.positionMs)?.pageId)
+    assertNull(state.moment(index))
+    player.setSpeed(.75f)
+    drain()
+    track.positionMs = 101_499L
+    clock.advanceTimeBy(300)
+    assertNull(state.moment(index))
+    track.positionMs = 101_500L
+    clock.advanceTimeBy(300)
+    assertEquals("b", state.moment(index)?.pageId)
+    // An explicit seek takes precedence even when it goes back into the lead.
+    player.seek(99_750L)
+    drain()
+    track.sought()
+    assertEquals("a", state.moment(index)?.pageId)
+  }
+
+  @Test fun theLastJumpControlsFollowIfTwoChoicesArriveDuringPreparation() {
+    val desired = AudioAnchor("prima", 90_000L)
+    val doc = trimmed().copy(pages = listOf(NotePage(id = "word", text = PageText("x",
+      anchors = listOf(TextAnchor(0, 1, desired))))))
+    val index = ListeningIndex(doc)
+    player.playLinked(doc, AudioAnchor("prima", 120_000L), 5)
+    drain()
+    val track = tracks.single()
+    player.playLinked(doc, desired, 0)
+    drain()
+    track.ready(3_600_000L)
+    track.sought()
+    assertEquals(listOf(90_000L), track.seeks)
+    assertEquals("word", state.moment(index)?.pageId)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun aDecoderWithDiscreteFramesStartsJustInsideBothEdges() {
+    for (frame in listOf(8L, 10L, 20L, 25L, 40L)) {
+      val start = 10_001L
+      val end = 50_000L
+      val part = trimmed().recordings.single().parts.single().copy(trimStartMs = start, trimEndMs = end)
+      val doc = note.copy(recordings = listOf(Recording(parts = listOf(part))))
+      for (preview in listOf(false, true)) {
+        for (tail in listOf(false, true)) {
+          player.stop()
+          val point = if (tail) 110_000L else 1_000L
+          if (preview) player.play(doc, "prima", point) else player.playLinked(doc, AudioAnchor("prima", point), 0)
+          drain()
+          val track = tracks.last()
+          track.ready(120_000L)
+          for (attempt in 1..8) {
+            if (track.starts != 0 || state.failed) break
+            track.positionMs = ((track.seeks.last() + frame / 2) / frame) * frame
+            track.listener.sought()
+          }
+          assertEquals("Frame $frame, preview=$preview, tail=$tail, requests=" + track.seeks, 1, track.starts)
+          assertEquals(if (tail) end - frame else start - 1 + frame, track.positionMs)
+        }
+      }
+    }
+  }
+
+  @Test fun theMeasuredEndCannotRevealAnEarlierPageWhenTheWordWasCutOff() {
+    val last = AudioAnchor("prima", 95_000)
+    val doc = trimmed().copy(paginated = true, pages = listOf(
+      NotePage(id = "a", text = PageText("A", anchors = listOf(TextAnchor(0, 1, AudioAnchor("prima", 39_500))))),
+      NotePage(id = "b", text = PageText("B", anchors = listOf(TextAnchor(0, 1, last)))),
+    ))
+    val index = ListeningIndex(doc)
+    player.playLinked(doc, last, 2)
+    drain()
+    val track = tracks.single()
+    track.ready(40_000L)
+    track.sought()
+    assertEquals(38_000L, track.positionMs)
+    track.listener.completed()
+    assertNull(state.moment(index))
+  }
+
+  @Test fun anImpreciseSeekCannotStartInTheTrimmedTail() {
+    player.playLinked(trimmed(), AudioAnchor("prima", 3_300_000), 0)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.positionMs = 3_000_001L
+    track.listener.sought()
+    assertEquals("Outside the cut", 0, track.starts)
+    assertTrue(track.seeks.last() in 2_999_750L until 2_999_999L)
+    track.sought()
+    assertEquals(1, track.starts)
+    assertTrue(track.positionMs in 2_999_750L until 3_000_000L)
+  }
+
+  @Test fun aNewChoiceReplacesAnOutstandingCorrectionAtTheEdge() {
+    val doc = trimmed()
+    player.playLinked(doc, AudioAnchor("prima", 0), 2)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.positionMs = 29_950L
+    track.listener.sought()
+    assertEquals(0, track.starts)
+    player.playLinked(doc, AudioAnchor("prima", 95_000L), 5)
+    drain()
+    track.sought()
+    assertEquals(0, track.starts)
+    track.sought()
+    assertEquals(90_000L, track.positionMs)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun anUnreachableCutFailsWithoutEverStartingOutsideIt() {
+    val doc = trimmed()
+    player.playLinked(doc, AudioAnchor("prima", 0), 2)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    repeat(5) {
+      track.positionMs = 28_000L
+      track.listener.sought()
+    }
+    assertTrue(state.failed)
+    assertEquals(0, track.starts)
+    assertEquals(1, track.releases)
+    assertTrue(track.seeks.size <= 3)
+  }
+
+  @Test fun aZeroLeadAtTheEndDoesNotPlayAnotherProgressIntervalPastTheCut() {
+    player.playLinked(trimmed(), AudioAnchor("prima", 3_300_000), 0)
+    player.setSpeed(2f)
+    drain()
+    val track = tracks.single()
+    track.ready(3_600_000L)
+    track.sought()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(2_999_999L, track.positionMs)
+    track.positionMs = 3_000_001L
+    clock.advanceTimeBy(2)
+    assertFalse(state.playing)
+    assertEquals(1, track.releases)
+    assertEquals(3_000_000L, state.positionMs)
+  }
+
   @Test fun changingSpeedKeepsSourceTimesForTextInkBookmarksAndFollowOverAnHour() {
     val text = AudioAnchor("prima", 100)
     val ink = AudioAnchor("prima", 1_800_000)

@@ -3,9 +3,12 @@ package dev.pampa.pampanotes.quaderno.playback
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import dev.pampa.pampanotes.core.quaderno.timeline.WritingMoment
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -35,7 +38,30 @@ internal data class Playback(
   val speedUnconfirmed: Boolean = false,
   val trimStartMs: Long = 0L,
   val trimEndMs: Long = durationMs,
-)
+  val followFromMs: Long = 0L,
+) {
+  /** During the lead, keep the page the reader chose in view. */
+  fun moment(timeline: ListeningIndex): WritingMoment? {
+    if (failed || loading || partId == null || positionMs < followFromMs) return null
+    if (trimEndMs > 0L && followFromMs >= trimEndMs) return null
+    return timeline.at(partId, positionMs)
+  }
+}
+
+/** Resolve the original source time again after preparation. A decoder can report
+ * a shorter part than the stored metadata. The end of a trim is exclusive. */
+private data class Cue(val pointMs: Long, val leadSeconds: Int?)
+
+private fun Playback.forCue(cue: Cue?): Playback {
+  if (cue == null) return copy(followFromMs = 0L)
+  val end = if (trimEndMs > 0) trimEndMs else Long.MAX_VALUE
+  val target = cue.pointMs.coerceIn(trimStartMs, end)
+  val first = ListeningLead.startMs(target, cue.leadSeconds ?: 0)
+  return copy(
+    positionMs = first.coerceIn(trimStartMs, (end - 1L).coerceAtLeast(trimStartMs)),
+    followFromMs = if (cue.leadSeconds == null) 0L else target,
+  )
+}
 
 internal class NotebookPlayer internal constructor(
   private val store: NotebookStore,
@@ -92,18 +118,25 @@ internal class NotebookPlayer internal constructor(
     }
   }
 
-  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L) {
+  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L) =
+    playFrom(note, partId, positionMs, null)
+
+  fun playLinked(note: NotebookDocument, anchor: AudioAnchor, leadSeconds: Int) =
+    playFrom(note, anchor.partId, anchor.startMs, leadSeconds)
+
+  private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?) {
     val queued = commands.trySend {
       for (recording in note.recordings) {
         val index = recording.parts.indexOfFirst { it.id == partId }
         if (index < 0) continue
         val source = Source(note.info.id, recording.parts, index, note.missingMedia)
         if (!source.available) return@trySend
+        val cue = if (leadSeconds != null || source.part.isTrimmed) Cue(positionMs, leadSeconds) else null
         val current = active
         if (current != null && selected == source) {
-          current.request(positionMs, true)
+          current.request(positionMs, true, cue)
         } else {
-          open(source, positionMs, true)
+          open(source, positionMs, true, cue)
         }
         return@trySend
       }
@@ -171,7 +204,7 @@ internal class NotebookPlayer internal constructor(
     status.value = Playback()
   }
 
-  private fun open(source: Source, positionMs: Long, play: Boolean) {
+  private fun open(source: Source, positionMs: Long, play: Boolean, cue: Cue? = null) {
     if (!source.available) {
       clear()
       status.value = Playback(source.part.id, failed = true, speed = preferredSpeed)
@@ -193,19 +226,24 @@ internal class NotebookPlayer internal constructor(
       speed = preferredSpeed,
       trimStartMs = minPos,
       trimEndMs = maxPos.coerceAtLeast(minPos),
-    )
-    val session = Session(source, play)
+    ).forCue(cue)
+    val session = Session(source, play, cue)
     active = session
     session.load()
   }
 
-  private inner class Session(private val source: Source, var playWhenReady: Boolean) : LocalTrack.Listener {
+  private inner class Session(
+    private val source: Source,
+    var playWhenReady: Boolean,
+    private var pendingCue: Cue?,
+  ) : LocalTrack.Listener {
     private var loading: Job? = null
     private var progress: Job? = null
     private lateinit var track: LocalTrack
     private var measuredDuration = 0L
     private var ready = false
     private var seeking: Long? = null
+    private var correctionMs = 0L
 
     private var lastKnownSpeed = 1f
     var speedUnconfirmed = false
@@ -271,27 +309,31 @@ internal class NotebookPlayer internal constructor(
       }
     }
 
-    fun request(positionMs: Long, play: Boolean = playWhenReady) = guarded {
+    fun request(positionMs: Long, play: Boolean = playWhenReady, cue: Cue? = null) = guarded {
       listen(play)
       playWhenReady = play
       if (state.value.playing) {
         progress?.cancel()
         track.pause()
       }
-      status.value = at(positionMs).copy(playing = false, loading = true)
+      correctionMs = 0L
+      pendingCue = if (ready) null else cue
+      status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true)
       if (ready && seeking == null) seekTo(state.value.positionMs)
     }
 
     override fun prepared() = guarded {
       if (ready) return@guarded
       ready = true
-      status.value = at(state.value.positionMs)
+      status.value = at(state.value.positionMs).forCue(pendingCue)
+      pendingCue = null
+      if (source.part.isTrimmed) check(state.value.trimEndMs > state.value.trimStartMs)
       val position = state.value.positionMs
       if (position == 0L) resumeIfRequested() else seekTo(position)
     }
 
-    private fun seekTo(positionMs: Long) {
-      seeking = positionMs
+    private fun seekTo(positionMs: Long, target: Long = positionMs) {
+      seeking = target
       track.seek(positionMs)
     }
 
@@ -299,7 +341,29 @@ internal class NotebookPlayer internal constructor(
       val target = seeking ?: return@guarded
       seeking = null
       val latest = state.value.positionMs
-      if (target != latest) seekTo(latest) else resumeIfRequested()
+      if (target != latest) {
+        seekTo(latest)
+        return@guarded
+      }
+      if (source.part.isTrimmed) {
+        // A compressed stream can land on the other side of a cut. Check the
+        // decoder before starting it. A newer request always has priority.
+        val (low, high) = bounds()
+        val actual = track.positionMs
+        if (target in low until high && actual !in low until high) {
+          // A decoder can round several consecutive requests to the same
+          // frame. Probe further inwards without crossing the other edge.
+          val direction = if (actual < low) 1L else -1L
+          val distance = maxOf(kotlin.math.abs(target - actual), 6L, correctionMs * 2 + 2)
+          val inner = (target + direction * distance.coerceAtMost(250L)).coerceIn(low, high - 1)
+          val change = kotlin.math.abs(inner - target)
+          check(change > correctionMs)
+          correctionMs = change
+          seekTo(inner, target)
+          return@guarded
+        }
+      }
+      resumeIfRequested()
     }
 
     private fun resumeIfRequested() {
@@ -325,7 +389,12 @@ internal class NotebookPlayer internal constructor(
           while (true) {
             val pos = track.positionMs
             val (_, maxPos) = bounds()
-            val delayMs = if (source.part.isTrimmed && maxPos - pos in 0L..1_000L) 60L else 150L
+            val remaining = maxPos - pos
+            val delayMs = if (source.part.isTrimmed && remaining <= 1_000L) {
+              // Close to a cut even one normal tick can outlast the remaining
+              // audio. Allow for a change to the fastest playback speed.
+              (remaining / SPEEDS.last()).toLong().coerceIn(1L, 60L)
+            } else 150L
             delay(delayMs)
             guarded {
               val latest = track.positionMs

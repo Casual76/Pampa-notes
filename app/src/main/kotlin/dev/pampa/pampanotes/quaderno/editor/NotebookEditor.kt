@@ -199,7 +199,8 @@ internal fun NotebookEditor(
   }.collectAsStateWithLifecycle(initialValue = false)
   var voices by voiceEdits::visible
   var follow by rememberSaveable { mutableStateOf(false) }
-  var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
+  val listeningSession by rememberUpdatedState(session)
+  var hits by remember(session, note.pages, note.recordings, note.draft) { mutableStateOf(emptyList<AudioAnchor>()) }
   // D12 / Lotto E · Indice riascolto attivo non solo durante la riproduzione, ma anche a player fermo appena la nota
   // contiene ancore audio (disattivato durante una registrazione in corso).
   val hasAudioAnchors = remember(note.pages, note.recordings, note.draft) {
@@ -207,14 +208,16 @@ internal fun NotebookEditor(
       note.pages.any { it.text.anchors.isNotEmpty() || it.strokes.any { s -> s.audio != null } }
   }
   val isListeningNow by rememberUpdatedState(listening)
-  val timeline by produceState<ListeningIndex?>(null, note.pages, note.recordings, hasAudioAnchors) {
+  val audioVersion = remember(session, note.pages, note.recordings, hasAudioAnchors) { Any() }
+  val built by produceState<Pair<Any, ListeningIndex>?>(null, audioVersion) {
     if (!hasAudioAnchors) {
       value = null
       return@produceState
     }
     if (!isListeningNow && value != null) kotlinx.coroutines.delay(150L)
-    value = withContext(Dispatchers.Default) { ListeningIndex(note) }
+    value = audioVersion to withContext(Dispatchers.Default) { ListeningIndex(note) }
   }
+  val timeline = built?.takeIf { it.first === audioVersion }?.second
   val accent = MaterialTheme.colorScheme.primary.toArgb()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   // D43: fuori dal foglio, anche sotto il 100%, un grigio chiaro del tema (scuro in tema scuro).
@@ -548,7 +551,7 @@ internal fun NotebookEditor(
     }
   }
 
-  fun playAt(anchor: AudioAnchor, startMs: Long) {
+  fun playAt(anchor: AudioAnchor, linked: Boolean = false) {
     val latest = session.state.value.document
     val part = latest.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == anchor.partId } }
     val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(latest)
@@ -557,11 +560,12 @@ internal fun NotebookEditor(
       return
     }
     if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
-    player.play(latest, anchor.partId, startMs)
+    if (linked) player.playLinked(latest, anchor, listeningLead.seconds)
+    else player.play(latest, anchor.partId, anchor.startMs)
   }
 
-  fun play(anchor: AudioAnchor) = playAt(anchor, anchor.startMs)
-  fun playLinked(anchor: AudioAnchor) = playAt(anchor, listeningLead.startMs(anchor))
+  fun play(anchor: AudioAnchor) = playAt(anchor)
+  fun playLinked(anchor: AudioAnchor) = playAt(anchor, linked = true)
 
   // M7 / HIGH-3 · Aggiornamento imperativo dell'evidenziazione «Segui sul foglio» senza ricomporre `NotebookEditor` ogni 150 ms,
   // sospeso automaticamente quando la UI va in background (`repeatOnLifecycle(STARTED)`).
@@ -574,8 +578,7 @@ internal fun NotebookEditor(
     }
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       player.state.collect { p ->
-        val active = p.partId != null && !p.failed
-        val currentMoment = if (active) p.partId?.let { activeTimeline.at(it, p.positionMs) } else null
+        val currentMoment = p.moment(activeTimeline)
         val target = currentMoment?.pageId
         if (target != null && target != session.state.value.page.id) {
           finish()
@@ -888,7 +891,7 @@ internal fun NotebookEditor(
         }
       }),
       bookmarks = allBookmarks,
-      onJumpBookmark = { anchor -> playAt(anchor, anchor.startMs) },
+      onJumpBookmark = { anchor -> playAt(anchor) },
     )
     if (note.paginated) {
       PageStepper(
@@ -1148,7 +1151,8 @@ internal fun NotebookEditor(
                   sheet.invalidate()
                 }
                 sheet.setWetHost(wetHostRef[0])
-                sheet.listening.index = timeline
+                sheet.listening.index = if (hasAudioAnchors) built?.second else null
+                sheet.listening.currentDocument = if (hasAudioAnchors) ({ session.state.value.document }) else null
                 sheet.listening.onJump = { choices ->
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
@@ -1156,6 +1160,8 @@ internal fun NotebookEditor(
               },
               onReset = null,
               onRelease = {
+                it.listening.index = null
+                it.listening.currentDocument = null
                 it.onWheel = {}
                 it.wheelOpen = { false }
                 it.onHoverInvalidate = null
@@ -1436,7 +1442,11 @@ internal fun NotebookEditor(
     loadWaveform = loadWaveform,
     queueStatuses = queueStatuses,
   )
-  JumpToAudio(note, hits, { hits = emptyList() }, ::playLinked)
+  JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
+    val current = session.state.value.document
+    if (listeningSession === session && current.pages == note.pages &&
+      current.recordings == note.recordings && current.draft == null) playLinked(anchor)
+  }
   WorkspaceMenu(menu, namespace, { menu = null }) {
     val add = buildList {
       if (!readingOnly) {
@@ -1656,7 +1666,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      playAt(anchor, anchor.startMs)
+      playAt(anchor)
     },
     onDismiss = { outlineOpen = false },
   )

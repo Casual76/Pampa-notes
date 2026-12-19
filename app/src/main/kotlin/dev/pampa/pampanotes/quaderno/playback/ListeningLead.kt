@@ -18,9 +18,12 @@ internal class ListeningLead(context: Context) {
       preferences.edit { putInt(KEY, value.coerceIn(0, MAX_SECONDS)) }
     }
 
-  fun startMs(anchor: AudioAnchor): Long = (anchor.startMs - seconds * 1_000L).coerceAtLeast(0L)
+  fun startMs(anchor: AudioAnchor): Long = startMs(anchor.startMs, seconds)
 
   companion object {
+    fun startMs(timeMs: Long, seconds: Int): Long =
+      (timeMs.coerceAtLeast(0L) - seconds.coerceIn(0, MAX_SECONDS) * 1_000L).coerceAtLeast(0L)
+
     const val MAX_SECONDS = 10
     private const val DEFAULT_SECONDS = 2
     private const val KEY = "leadSeconds"

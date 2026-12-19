@@ -1197,9 +1197,12 @@ internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close:
           val recording = note.recordings[index]
           val issue = recording.parts[part].playbackIssue(note)
           val label = recording.title.ifBlank { stringResource(R.string.qn_record_name, index + 1) }
+          val source = recording.parts[part]
+          val target = if (source.isTrimmed) anchor.startMs.coerceIn(source.effectiveStartMs, source.effectiveEndMs)
+            else anchor.startMs
           val time = if (coincident.getValue(anchor.partId to anchor.startMs / 1000) > 1)
-            elapsedLabel(anchor.startMs) + separator + (anchor.startMs % 1000).toString().padStart(3, '0')
-          else elapsedLabel(anchor.startMs)
+            elapsedLabel(target) + separator + (target % 1000).toString().padStart(3, '0')
+          else elapsedLabel(target)
           FluidListRow(
             title = label,
             subtitle = if (issue != null) stringResource(issue) else
