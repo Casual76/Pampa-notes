@@ -45,7 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [32])
+@Config(sdk = [32], application = android.app.Application::class)
 class LottoEAppTest {
   @get:Rule val rule = createComposeRule()
   private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
