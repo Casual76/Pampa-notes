@@ -198,6 +198,26 @@ class NotebookTextView(context: Context) : EditText(context) {
     return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.textBottom(line))
   }
 
+  internal var publishingComposition = false
+    private set
+
+  // Save the visible word without ending Android's composition. A late commit still
+  // replaces it. The editable, style at the caret and original edit ranges stay live.
+  internal fun publishBeforeLeaving() {
+    if (!isComposingText) {
+      finishEditing()
+      return
+    }
+    if (changing || updating || publishingComposition) return
+    val visible = edits.preview(editor, text, recordingTime()) ?: return
+    inputBatch = edits.batch(editor.page.value)
+    publishingComposition = true
+    try { onChange(visible) } finally {
+      inputBatch = null
+      publishingComposition = false
+    }
+  }
+
   fun finishEditing() {
     val composing = isComposingText
     val batch = batching
@@ -229,7 +249,11 @@ class NotebookTextView(context: Context) : EditText(context) {
 
   override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
     super.onFocusChanged(focused, direction, previouslyFocusedRect)
-    if (ready && !focused) finishEditing()
+    if (ready && !focused) {
+      val retiring = edits.published
+      finishEditing()
+      if (retiring) invalidatePageInput()
+    }
   }
 
   override fun onDetachedFromWindow() {
@@ -513,10 +537,12 @@ class NotebookTextView(context: Context) : EditText(context) {
       val batch = edits.batch(before.value)
       val valid = edits.commit(editor, text, recordingTime())
       render(!valid, refreshLinks = !valid || links)
-      if (editor.page != before || (batch?.shiftsOffsets == true && onUnchangedTextMoved != null)) {
+      if (editor.page != before || batch?.reconciling == true ||
+        (batch?.shiftsOffsets == true && onUnchangedTextMoved != null)) {
         inputBatch = batch
         try {
-          if (editor.page != before) onChange(editor.page) else onUnchangedTextMoved?.invoke()
+          if (editor.page != before || batch?.reconciling == true) onChange(editor.page)
+          else onUnchangedTextMoved?.invoke()
         } finally { inputBatch = null }
       }
     }

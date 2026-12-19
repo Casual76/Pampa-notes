@@ -60,7 +60,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [32])
+@Config(sdk = [32], application = android.app.Application::class)
 class LottoFAppTest {
   @get:Rule val rule = createComposeRule()
   @get:Rule val temp = TemporaryFolder()

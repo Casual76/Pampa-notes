@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class NotebookInkRendererTest {
   private val renderer = NotebookInkRenderer()
   private val bitmap = Bitmap.createBitmap(192, 144, Bitmap.Config.ARGB_8888)

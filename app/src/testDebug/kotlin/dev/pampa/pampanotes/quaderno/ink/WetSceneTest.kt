@@ -17,7 +17,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** D40 · Il disegno dello strato bagnato su una bitmap, come lo farebbe il thread di graphics-core. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WetSceneTest {
   private val scene = WetScene(WetLatency())

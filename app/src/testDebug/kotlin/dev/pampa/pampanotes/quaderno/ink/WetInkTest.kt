@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 
 /** D40 · Il tratto bagnato: coda prevista solo a schermo, area da ridisegnare piccola, passaggio al foglio senza vuoti. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class WetInkTest {
   private fun points(count: Int, x0: Float = 0f) = InkPoints.Builder().apply {
     for (i in 0 until count) add(x0 + i * 10f, 100f, i * 4, 0.5f)

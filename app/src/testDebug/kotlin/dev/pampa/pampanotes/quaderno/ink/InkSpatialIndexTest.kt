@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], manifest = Config.NONE)
+@Config(sdk = [35], application = android.app.Application::class, manifest = Config.NONE)
 class InkSpatialIndexTest {
   private fun stroke(
     id: Int,
