@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -25,10 +26,111 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.runtime.snapshots.Snapshot
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** When a command was drawn: what had happened outside, to the chosen pages and to the dialogs. */
+private data class PageStamp(val outside: Int, val choice: Int, val dialogs: Int)
+
+/** A toggle names a single page. Other commands depend on the complete selection and panel. */
+private enum class PageReach { Page, Sheet }
+
+/**
+ * Lifespan of one visible grid. The host can keep the outgoing controls composed while closing the sheet.
+ *
+ * D47 · Every command the grid composes carries the [stamp] of the moment it was drawn, and acts only if nothing it
+ * depends on has happened since: a write to the caller's state or a dismissal for all of them, a change of the chosen
+ * pages for the commands that act on them, a dialog opened or closed for the sheet's buttons and confirmations. A late
+ * tap, a TalkBack action or a drop aimed at what the grid showed one change ago is retired, not redirected to what it
+ * shows now.
+ */
+private class PageVisit {
+  val pending = SelectionWork()
+  /** The asynchronous copy or rotation in flight: a write to the caller's state cancels it before the commit. */
+  @Volatile var job: Job? = null
+  /** Read in composition so that our own changes redraw the commands with a new stamp. */
+  private var drawn by mutableIntStateOf(0)
+  /** Bumped from any thread, also by the write observer, which must not write snapshot state. */
+  private val outside = AtomicInteger()
+  private val choice = AtomicInteger()
+  private val dialogs = AtomicInteger()
+  /** The caller's state objects read by its gates. */
+  @Volatile var watched: Set<Any> = emptySet()
+  /** Closed and not redrawn yet: a second Escape or tap must not close a sheet the caller has already reopened. */
+  @Volatile var closing = false
+  var retired = false
+    private set
+
+  fun stamp(): PageStamp {
+    drawn
+    return PageStamp(outside.get(), choice.get(), dialogs.get())
+  }
+
+  private var seen = 0
+
+  /** True once after each change seen from outside: the next composition starts the visit over. */
+  fun movedOutside(): Boolean {
+    val now = outside.get()
+    if (now == seen) return false
+    seen = now
+    return true
+  }
+
+  fun fresh(stamp: PageStamp, reach: PageReach) = !retired && stamp.outside == outside.get() &&
+    (reach == PageReach.Page || stamp.choice == choice.get()) &&
+    (reach != PageReach.Sheet || stamp.dialogs == dialogs.get())
+
+  /** The chosen pages changed: what was drawn for the old ones is out of date. */
+  fun chose() {
+    choice.incrementAndGet()
+    job?.cancel()
+    drawn++
+  }
+
+  /** A dialog opened or closed: the buttons and confirmations drawn before are out of date. */
+  fun turned() {
+    dialogs.incrementAndGet()
+    drawn++
+  }
+
+  /** Something changed outside, possibly before any frame: retire without touching snapshot state. */
+  fun revoke() {
+    outside.incrementAndGet()
+    job?.cancel()
+  }
+
+  /** The sheet closed itself: also redraw, in case the caller reopens it before the next frame. */
+  fun dismissed() {
+    revoke()
+    drawn++
+  }
+
+  fun retire() {
+    retired = true
+    revoke()
+    pending.cancel()
+  }
+}
+
+/** Only a keyboard action which just replaced its own button can hand focus to its successor. */
+private class PageButtonFocus {
+  val target = FocusRequester()
+  var focused = false
+  var requested = false
+
+  fun bind(modifier: Modifier) = modifier.focusRequester(target).onFocusChanged { focused = it.isFocused }
+
+  fun resume() {
+    if (!requested) return
+    requested = false
+    target.requestFocus()
+  }
+}
 
 /**
  * N2a · La panoramica delle pagine: una griglia di miniature. Un tocco porta alla pagina; tenendo premuto e
@@ -36,6 +138,11 @@ import kotlinx.coroutines.withContext
  * duplicare (si apre la prima copia, D64) o spostare in un punto. Scegliendo, tenere premuto aggiunge una pagina e
  * trascinarne una scelta sposta tutto il gruppo. Con TalkBack ogni pagina ha «Sposta prima», «Sposta dopo» e «Vai alla
  * pagina»; da tastiera Tab arriva alle pagine, Invio o Spazio aprono, Ctrl+frecce spostano.
+ *
+ * D47 · [visible] e [readingOnly] sono quelli dell'ultima composizione. Chi li tiene in uno stato di Compose passi anche
+ * [isOpen] e [isReadingOnly], che li leggono adesso: ogni comando li rilegge prima di agire, e una scrittura su quello
+ * stato (anche chiudere e riaprire, o bloccare e sbloccare, prima del fotogramma) ritira conferme, trascinamenti e la
+ * copia o la rotazione in corso prima che la sessione la registri.
  */
 @Composable
 internal fun PageList(
@@ -47,6 +154,8 @@ internal fun PageList(
   onNotice: (Int) -> Unit = {},
   thumbnails: PageThumbnails? = null,
   onJump: (Int) -> Unit = {},
+  isOpen: (() -> Boolean)? = null,
+  isReadingOnly: (() -> Boolean)? = null,
   close: () -> Unit,
 ) {
   val pages = state.document.pages
@@ -68,147 +177,301 @@ internal fun PageList(
       withContext(NonCancellable + Dispatchers.IO) { sources.pause() }
     }
   }
-  var selecting by rememberSaveable { mutableStateOf(false) }
-  var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
-  var deleting by remember { mutableStateOf(false) }
-  var formats by remember { mutableStateOf(false) }
-  var moving by remember { mutableStateOf(false) }
-  var busy by remember { mutableStateOf(false) }
-  val scope = rememberCoroutineScope()
-  LaunchedEffect(pages) {
-    val present = pages.mapTo(hashSetOf()) { it.id }
-    if (chosen.any { it !in present }) chosen = chosen.filter { it in present }
+  val visit = remember(session, visible, readingOnly) { PageVisit() }
+  // Read here, so that a write to the caller's state redraws the commands even when our parameters stay the same.
+  val shownOpen = visible && isOpen?.invoke() != false
+  val shownReadingOnly = readingOnly || isReadingOnly?.invoke() == true
+  val gateOpen by rememberUpdatedState(isOpen)
+  val gateReading by rememberUpdatedState(isReadingOnly)
+  SideEffect {
+    // Only the caller's state, and only while the sheet is up: the gates are taken out of their holders first.
+    val open = gateOpen
+    val reading = gateReading
+    val read = HashSet<Any>()
+    if (visible && (open != null || reading != null)) Snapshot.observe(readObserver = { read += it }) {
+      open?.invoke()
+      reading?.invoke()
+    }
+    if (read != visit.watched) visit.watched = read
+    visit.closing = false
+    // A write observed outside cancelled the job; let the buttons show it at once instead of when the worker returns.
+    if (visit.job?.isCancelled == true) visit.pending.cancel()
   }
+  DisposableEffect(visit) {
+    // Only while the grid is visible. Retire a pending command at the write itself, even if
+    // a close and reopen come before the same frame and leave the final value unchanged.
+    val writes = if (visible && (gateOpen != null || gateReading != null)) {
+      Snapshot.registerGlobalWriteObserver { changed -> if (changed in visit.watched) visit.revoke() }
+    } else null
+    // Explicit mutable snapshots publish a set of changes instead of a global write.
+    val applied = if (writes != null) Snapshot.registerApplyObserver { changes, _ ->
+      if (visit.watched.any { it in changes }) visit.revoke()
+    } else null
+    onDispose {
+      applied?.dispose()
+      writes?.dispose()
+      visit.retire()
+    }
+  }
+  val editable = shownOpen && !shownReadingOnly
+  var selecting by rememberSaveable(session.noteId, editable) { mutableStateOf(false) }
+  var chosen by rememberSaveable(session.noteId, editable) { mutableStateOf(listOf<String>()) }
+  SideEffect {
+    // Closed and reopened, or locked and unlocked, before a frame: like the same change seen by a frame, the selection
+    // starts over.
+    if (visit.movedOutside() && (selecting || chosen.isNotEmpty())) {
+      selecting = false
+      chosen = emptyList()
+      visit.chose()
+    }
+  }
+  // These identities change even when adding and removing a page in the same frame
+  // gives the same final list of ids. An old dialog must never become current again.
+  val stamp = visit.stamp()
+  val request = remember(visit, state.pageVersion, stamp.outside, stamp.choice) { Any() }
+  val controls = remember(request, stamp.dialogs) { Any() }
+  var deleting by remember(request) { mutableStateOf(false) }
+  var formats by remember(request) { mutableStateOf(false) }
+  var moving by remember(request) { mutableStateOf(false) }
+  val work = visit.pending
+  val busy = work.busy
+  val scope = rememberCoroutineScope()
+  LaunchedEffect(visit, pages) {
+    val present = pages.mapTo(hashSetOf()) { it.id }
+    if (chosen.any { it !in present }) {
+      chosen = chosen.filter { it in present }
+      visit.chose()
+    }
+  }
+  fun open() = visible && gateOpen?.invoke() != false
+  fun writable() = !readingOnly && gateReading?.invoke() != true
+  /** The grid on screen is still the one [stamp] was drawn on, as far as [reach] goes: same pages, same open page. */
+  fun current(reach: PageReach): Boolean {
+    val now = session.state.value
+    return open() && visit.fresh(stamp, reach) && now.pageVersion == state.pageVersion &&
+      now.document.pages === pages && now.index == state.index
+  }
+  fun canEdit(reach: PageReach = PageReach.Sheet) = editable && writable() && current(reach)
+  fun onGrid() = !moving && !formats && !deleting
+  fun active() = onGrid() && canEdit()
   fun leaveSelection() {
+    work.cancel()
     selecting = false
     chosen = emptyList()
+    visit.chose()
+  }
+  fun dismiss() {
+    if (visit.retired || visit.closing) return
+    // Retires this visit's commands. If the caller reopens before redrawing, the next composition draws fresh ones.
+    visit.closing = true
+    work.cancel()
+    selecting = false
+    chosen = emptyList()
+    visit.dismissed()
+    close()
   }
   val glass = rememberFluidGlassNamespace()
   fun id(name: String) = Modifier.fluidGlassId(name, glass)
-  FluidGlassModalPortal(visible = visible && !moving && !formats, onDismissRequest = close,
+  val sheetOpen = shownOpen && !moving && !formats
+  FluidGlassModalPortal(visible = sheetOpen, onDismissRequest = ::dismiss,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
-    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(close), scrollable = false) {
+    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) {
       // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
       if (!readingOnly) FluidGlassContainer(Modifier.fillMaxWidth()) {
+        // What these buttons were drawn for. A late press acts on this, or not at all.
+        val many = selecting
+        val requested = if (many) chosen.toSet() else setOf(state.page.id)
+        val page = state.page
+        val index = state.index
         val count = if (selecting) 4 else 6
+        val bookmarkFocus = remember(visit, index) { PageButtonFocus() }
+        val selectFocus = remember(visit, index) { PageButtonFocus() }
         Row(
           Modifier.fillMaxWidth().wrapContentWidth()
             .widthIn(max = FluidMetrics.TouchTarget * count + FluidMetrics.GlassSpacing * (count - 1)).fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          if (!selecting) {
-            FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), { formats = true }, id("add"))
-            FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottoe_page_insert_before), {
-              if (session.insertPageBefore(state.index)) {
-                onJump(state.index)
-                close()
-              }
-            }, id("before"))
+          // Keep the glass ids for R38, but retire already pressed controls and the old
+          // semantics callbacks when their target or dialog changes.
+          key(controls) {
+            if (!selecting) {
+              FluidBarAction(FluidIcons.Add, stringResource(R.string.qn_add_page), {
+                if (active()) {
+                  work.cancel()
+                  visit.turned()
+                  formats = true
+                }
+              }, id("add"))
+              FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottoe_page_insert_before), {
+                if (!active()) return@FluidBarAction
+                work.cancel()
+                if (session.insertPageBefore(index)) {
+                  onJump(index)
+                  dismiss()
+                }
+              }, id("before"))
+            }
+            FluidBarAction(FluidIcons.ContentCopy,
+              stringResource(if (selecting) R.string.qpage_duplicate else R.string.qlottoe_page_duplicate_current), {
+                if (!active() || work.busy) return@FluidBarAction
+                visit.job = work.transfer(scope, requested, { targets ->
+                  if (!active()) false
+                  else if (many) session.duplicatePagesAsync(targets.toList())
+                  else session.duplicatePageAsync(page)
+                }) { done ->
+                  // D64 · The first copy becomes the active page.
+                  if (done) dismiss() else if (active()) onNotice(R.string.qn_page_duplicate_refused)
+                }
+              }, id("duplicate"), enabled = !busy && (!selecting || chosen.isNotEmpty()))
+            if (!selecting) {
+              FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
+                if (!active() || work.busy) return@FluidBarAction
+                visit.job = work.transfer(scope, setOf(page.id), {
+                  active() && session.rotatePageAsync(index, page)
+                }) { rotated ->
+                  if (rotated) onNotice(R.string.qlottoe_page_rotate_done)
+                  else if (active()) onNotice(R.string.qlottoz_page_rotate_blocked)
+                }
+              }, id("rotate"), enabled = !busy && page.pdf == null && page.width != page.height)
+              FluidBarAction(
+                if (page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
+                stringResource(if (page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
+                {
+                  if (!active()) return@FluidBarAction
+                  work.cancel()
+                  val willBookmark = !page.isBookmarked
+                  if (session.setPageBookmark(index, willBookmark)) {
+                    bookmarkFocus.requested = bookmarkFocus.focused
+                    onNotice(if (willBookmark) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
+                  }
+                },
+                bookmarkFocus.bind(id("bookmark")),
+              )
+              LaunchedEffect(controls) { bookmarkFocus.resume() }
+            } else {
+              FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), {
+                if (active()) {
+                  work.cancel()
+                  visit.turned()
+                  moving = true
+                }
+              }, id("move"), enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+              FluidBarAction(FluidIcons.Delete, stringResource(R.string.qpage_delete), {
+                if (active()) {
+                  work.cancel()
+                  visit.turned()
+                  deleting = true
+                }
+              }, id("delete"), enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+            }
+            FluidBarAction(if (selecting) FluidIcons.Check else FluidIcons.CheckCircle,
+              stringResource(if (selecting) R.string.qpage_done else R.string.qpage_select), {
+                if (!active()) return@FluidBarAction
+                selectFocus.requested = selectFocus.focused
+                if (many) leaveSelection() else {
+                  work.cancel()
+                  selecting = true
+                  chosen = listOf(page.id)
+                  visit.chose()
+                }
+              }, selectFocus.bind(id("select")))
+            LaunchedEffect(controls) { selectFocus.resume() }
           }
-          FluidBarAction(FluidIcons.ContentCopy,
-            stringResource(if (selecting) R.string.qpage_duplicate else R.string.qlottoe_page_duplicate_current), {
-              val many = chosen.takeIf { selecting }
-              busy = true
-              scope.launch {
-                val done = try {
-                  if (many != null) session.duplicatePagesAsync(many) else session.duplicatePageAsync(state.page)
-                } finally {
-                  busy = false
-                }
-                // D64 · Duplicare apre la copia (con più pagine, la prima): il foglio si chiude su di lei.
-                if (done) {
-                  if (many != null) leaveSelection()
-                  close()
-                } else onNotice(R.string.qn_page_duplicate_refused)
-              }
-            }, id("duplicate"), enabled = !busy && (!selecting || chosen.isNotEmpty()))
-          if (!selecting) {
-            FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
-              busy = true
-              scope.launch {
-                val rotated = try {
-                  session.rotatePageAsync(state.index, state.page)
-                } finally {
-                  busy = false
-                }
-                onNotice(if (rotated) R.string.qlottoe_page_rotate_done else R.string.qlottoz_page_rotate_blocked)
-              }
-            }, id("rotate"), enabled = !busy && state.page.pdf == null && state.page.width != state.page.height)
-            FluidBarAction(
-              if (state.page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
-              stringResource(if (state.page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
-              {
-                val willBookmark = !state.page.isBookmarked
-                if (session.setPageBookmark(state.index, willBookmark)) {
-                  onNotice(if (willBookmark) R.string.qlottoe_page_bookmarked_notice else R.string.qlottoe_page_bookmark_removed_notice)
-                }
-              },
-              id("bookmark"),
-            )
-          } else {
-            FluidBarAction(FluidIcons.DriveFileMove, stringResource(R.string.qpage_move), { moving = true }, id("move"),
-              enabled = chosen.isNotEmpty() && chosen.size < pages.size)
-            FluidBarAction(FluidIcons.Delete, stringResource(R.string.qpage_delete), { deleting = true }, id("delete"),
-              enabled = chosen.isNotEmpty() && chosen.size < pages.size)
-          }
-          FluidBarAction(if (selecting) FluidIcons.Check else FluidIcons.CheckCircle,
-            stringResource(if (selecting) R.string.qpage_done else R.string.qpage_select), {
-              if (selecting) leaveSelection() else {
-                selecting = true
-                chosen = listOf(state.page.id)
-              }
-            }, id("select"))
         }
       }
       PageGrid(
         pages = pages,
         current = state.index,
         thumbnails = pictures,
-        selecting = selecting,
-        chosen = chosen,
-        editable = !readingOnly,
-        onOpen = { index ->
-          session.showPage(index)
-          onJump(index)
-          close()
-        },
-        onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id },
-        // Tenere premuto: comincia a scegliere, o aggiunge una pagina alla scelta (mai la sostituisce).
-        onStartSelection = { id ->
-          if (!readingOnly) {
-            if (!selecting) chosen = listOf(id) else if (id !in chosen) chosen = chosen + id
-            selecting = true
+        selecting = editable && selecting,
+        chosen = if (editable) chosen else emptyList(),
+        editable = editable,
+        commandKey = controls,
+        onOpen = { at ->
+          if (onGrid() && current(PageReach.Sheet)) {
+            session.showPage(at)
+            onJump(at)
+            dismiss()
           }
         },
-        onMove = { ids, target -> session.movePages(ids, target) },
+        onToggle = { id ->
+          if (canEdit(PageReach.Page) && selecting) {
+            work.cancel()
+            chosen = if (id in chosen) chosen - id else chosen + id
+            visit.chose()
+          }
+        },
+        // Tenere premuto: comincia a scegliere, o aggiunge una pagina alla scelta (mai la sostituisce).
+        onStartSelection = { id ->
+          if (active()) {
+            work.cancel()
+            if (!selecting) chosen = listOf(id) else if (id !in chosen) chosen = chosen + id
+            selecting = true
+            visit.chose()
+          }
+        },
+        // A drop, a TalkBack action or Ctrl+arrow: for the pages chosen when it was drawn.
+        onMove = { ids, target ->
+          if (active()) {
+            work.cancel()
+            session.movePages(ids, target)
+          }
+        },
       )
     }
   }
-  FluidGlassModalPortal(visible = visible && moving, onDismissRequest = { moving = false },
-    presentation = FluidGlassModalPresentation.Sheet, paneTitle = stringResource(R.string.qpage_move_title)) {
+  FluidGlassModalPortal(visible = editable && moving, onDismissRequest = {
+    if (moving) {
+      moving = false
+      visit.turned()
+    }
+  }, presentation = FluidGlassModalPresentation.Sheet, paneTitle = stringResource(R.string.qpage_move_title)) {
     FluidSheetScaffold(title = stringResource(R.string.qpage_move_title), scrollable = false) {
-      PagePositions(pages, chosen.toSet()) { target ->
-        session.movePages(chosen.toSet(), target)
-        moving = false
-        leaveSelection()
+      val requested = chosen.toSet()
+      key(controls) {
+        PagePositions(pages, requested) { target ->
+          if (!moving || !canEdit() || requested != chosen.toSet()) return@PagePositions
+          session.movePages(requested, target)
+          moving = false
+          leaveSelection()
+        }
       }
     }
   }
-  PageFormatDialog(visible && formats, state.page, onPick = { size ->
+  PageFormatDialog(editable && formats, state.page, onPick = { size ->
+    if (!formats || !canEdit()) return@PageFormatDialog
     formats = false
-    if (session.insertPage(size)) close()
-  }, onDismiss = { formats = false }, notePages = state.document.pages)
-  if (deleting) {
+    if (session.insertPage(size)) dismiss()
+  }, onDismiss = {
+    if (formats) {
+      formats = false
+      visit.turned()
+    }
+  }, notePages = state.document.pages)
+  if (editable && deleting) {
+    val requested = chosen.toSet()
     FluidAlert(
-      onDismissRequest = { deleting = false },
+      onDismissRequest = {
+        if (deleting) {
+          deleting = false
+          visit.turned()
+        }
+      },
       title = pluralStringResource(R.plurals.qpage_delete_title, chosen.size, chosen.size),
       message = stringResource(R.string.qn_page_remove_detail),
       actions = listOf(
-        FluidAlertAction(stringResource(R.string.qn_cancel), { deleting = false }),
+        FluidAlertAction(stringResource(R.string.qn_cancel), {
+          if (deleting) {
+            deleting = false
+            visit.turned()
+          }
+        }),
         FluidAlertAction(stringResource(R.string.qpage_delete), {
-          deleting = false
-          if (session.removePages(chosen.toSet())) leaveSelection()
+          if (deleting && canEdit() && requested == chosen.toSet()) {
+            deleting = false
+            if (session.removePages(requested)) leaveSelection()
+          }
         }, FluidAlertAction.Emphasis.Destructive),
       ),
     )

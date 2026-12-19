@@ -143,6 +143,7 @@ internal fun PageGrid(
   chosen: List<String>,
   /** Spostare e scegliere: in sola lettura non si offre né l'uno né l'altro. */
   editable: Boolean,
+  commandKey: Any? = null,
   onOpen: (Int) -> Unit,
   onToggle: (String) -> Unit,
   onStartSelection: (String) -> Unit,
@@ -193,17 +194,22 @@ internal fun PageGrid(
 
   // Il tocco fuori, il trascinamento dentro: nel passaggio principale chi trascina vede per primo il sollevamento
   // e sa se la pagina si è mossa (senza, si comincia a scegliere).
-  val taps = Modifier.pointerInput(ids) {
+  val taps = Modifier.pointerInput(ids, selecting, chosen, editable, commandKey) {
     detectTapGestures(onLongPress = {}, onTap = { at ->
       val id = itemAt(at)?.key as? String ?: return@detectTapGestures
       val index = ids.indexOf(id)
       if (latestSelecting) latestToggle(id) else if (index >= 0) latestOpen(index)
     })
   }
-  val gestures = if (!editable) taps else taps.pointerInput(ids) {
+  // D47 · Un trascinamento vale per la scelta con cui è cominciato: se la scelta cambia (una pagina tolta, «Fine»)
+  // il gesto si ritira e la pagina torna al suo posto. Al rilascio si chiamano i comandi presi all'inizio, che il
+  // chiamante rifiuta se nel frattempo qualcosa è cambiato.
+  val gestures = if (!editable) taps else taps.pointerInput(ids, selecting, chosen, commandKey) {
     var moved = false
     var travel = Offset.Zero
     var scrolling: Job? = null
+    var move: ((Set<String>, Int) -> Unit)? = null
+    var choose: ((String) -> Unit)? = null
     detectDragGesturesAfterLongPress(
       onDragStart = { at ->
         val info = itemAt(at) ?: return@detectDragGesturesAfterLongPress
@@ -211,6 +217,8 @@ internal fun PageGrid(
         if (!drag.start(id)) return@detectDragGesturesAfterLongPress
         moved = false
         travel = Offset.Zero
+        move = latestMove
+        choose = latestStart
         dragged = id
         // Scegliendo, una pagina scelta porta con sé tutto il gruppo; una non scelta va da sola.
         group = if (latestSelecting && id in latestChosen) latestChosen.toSet() else setOf(id)
@@ -252,15 +260,21 @@ internal fun PageGrid(
         val result = drag.finish()
         val landed = drag.order
         settle()
+        val started = choose
+        val dropped = move
+        move = null
+        choose = null
         when {
           id == null -> Unit
-          !moved -> latestStart(id)
+          !moved -> started?.invoke(id)
           // Il gruppo si posa dove è caduta la pagina trascinata, fra quelle che non si spostano.
-          result != null -> latestMove(moving, landed.takeWhile { it != id }.count { it !in moving })
+          result != null -> dropped?.invoke(moving, landed.takeWhile { it != id }.count { it !in moving })
         }
       },
       onDragCancel = {
         scrolling?.cancel()
+        move = null
+        choose = null
         settle()
       },
     )
