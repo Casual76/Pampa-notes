@@ -646,7 +646,7 @@ internal fun NotebookEditor(
   }
 
   val undo: () -> Unit = {
-    if (!selectionWork.cancel()) {
+    if (!selectionWork.cancelForHistory(canvas)) {
       finish()
       if (canvas.stepHistory(session, redo = false, reading = reading)) {
         announceSheet(resources.getString(R.string.qlotto5_a11y_undone))
@@ -654,7 +654,7 @@ internal fun NotebookEditor(
     }
   }
   val redo: () -> Unit = {
-    if (!selectionWork.cancel()) {
+    if (!selectionWork.cancelForHistory(canvas)) {
       finish()
       if (canvas.stepHistory(session, redo = true, reading = reading)) {
         announceSheet(resources.getString(R.string.qlotto5_a11y_redone))
@@ -1013,7 +1013,12 @@ internal fun NotebookEditor(
                 sheet.setWetHost(wetHostRef[0])
                 sheet.onHoverInvalidate = { hoverTick++ }
                 sheet.onInteractingChange = { sheetInteracting = it }
-                sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null; shapeRevert = null }
+                sheet.onGestureStart = {
+                  onEditorInput()
+                  sheet.commands.startGesture(selectionWork)
+                  pasteOffer = null
+                  shapeRevert = null
+                }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
                 sheet.wheelOpen = { wheel != null }
@@ -1052,8 +1057,8 @@ internal fun NotebookEditor(
               } },
               update = { sheet ->
                 sheet.contentDescription = content
-                sheet.onUndoGesture = undo
-                sheet.onRedoGesture = redo
+                sheet.onUndoGesture = { sheet.commands.finishHistoryGesture(undo) }
+                sheet.onRedoGesture = { sheet.commands.finishHistoryGesture(redo) }
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
                 sheet.onRulerSnap = { deg ->

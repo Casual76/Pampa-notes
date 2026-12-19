@@ -28,10 +28,30 @@ internal class SelectionCommands(private val sheet: NotebookSheet) {
     cancelCut()
   }
 
+  // The first finger can stop a pending transform before SheetTouch
+  // knows whether this is an Undo or Redo tap. Each new DOWN replaces
+  // this flag. Toolbar and keyboard commands do not go through it.
+  private var interruptedWork = false
+
+  fun startGesture(work: SelectionWork) {
+    interruptedWork = work.cancelForHistory(sheet)
+  }
+
+  fun finishHistoryGesture(step: () -> Unit) {
+    val stopped = interruptedWork
+    interruptedWork = false
+    if (!stopped) step()
+  }
+
   fun cancelCut() {
-    val pending = pendingCut ?: return
+    cancelPendingCut()
+  }
+
+  fun cancelPendingCut(): Boolean {
+    val pending = pendingCut ?: return false
     pendingCut = null
     notifyKept(pending)
+    return true
   }
 
   private fun notifyKept(entry: InkClipboard.Entry) {
@@ -145,4 +165,12 @@ internal class SelectionCommands(private val sheet: NotebookSheet) {
       } finally { file?.delete() }
     }
   }
+}
+
+/** A photo cut and a transform can both be pending before the controls
+ * recompose. Withdraw both before deciding whether to step through history. */
+internal fun SelectionWork.cancelForHistory(sheet: NotebookSheet?): Boolean {
+  val work = cancel()
+  val cut = sheet?.commands?.cancelPendingCut() == true
+  return work || cut
 }

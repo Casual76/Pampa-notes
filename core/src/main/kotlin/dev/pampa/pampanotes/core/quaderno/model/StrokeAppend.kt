@@ -25,6 +25,8 @@ class StrokeAppend(previous: List<PenStroke>, val appended: PenStroke) : Abstrac
 
   fun follows(other: List<PenStroke>?) = other != null && other.size + 1 == size && base.get() === other
 
+  internal val predecessor: List<PenStroke>? get() = base.get()
+
   internal val changedListBytes get() = 128L + (blocks.size + BLOCK) * 8L
 
   override fun get(index: Int): PenStroke {

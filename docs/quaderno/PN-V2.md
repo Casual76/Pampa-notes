@@ -92,6 +92,14 @@ Se la nota è cambiata, i tratti verificati restano privati e separati. Alla ria
 
 **Limiti attuali.** La morte del processo può ancora perdere gesti in corso, comandi in memoria e modifiche miste non ancora preparate. Anche una cancellazione che non ha raggiunto né la barriera né il PN può andare persa. La cronologia di «Annulla» vive nella sessione. Restano da verificare la perdita di alimentazione e lo spazio realmente esaurito. L'append richiede ZIP32, meno di 65.535 membri, directory fino a 16 MiB e spazio non riutilizzato sotto 64 MiB. Oltre le soglie può scattare la riscrittura completa. Vanno misurate le note vicine a questi limiti prima di introdurre la biblioteca reale.
 
+### Annulla e Ripeti nella stessa sessione
+
+[NotebookSession](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/editing/NotebookSession.kt) mantiene fino a 64 passi. Alla conferma di un nuovo comando stima la memoria della grafia necessaria in entrambe le direzioni. I punti condivisi fra due stati consecutivi non richiedono un’altra copia. Il limite è un quinto della memoria massima della JVM, fino a 256 MiB.
+
+Un incolla grande pesa soprattutto quando si torna indietro e la sua grafia resta disponibile per **Ripeti**. La sessione conserva la sequenza più recente che rispetta il limite in ciascuna posizione della cronologia. Rimane disponibile almeno l’ultima modifica anche se da sola supera la stima. Le modifiche successive a un Annulla aprono un nuovo ramo.
+
+Riprendere una registrazione lascia disponibili i tratti annullati. Prima di aggiungere una parte si scarta l’eventuale eliminazione della registrazione rimasta fra i passi da ripetere. Le rinomine, i segnalibri e la grafia indipendente sulle altre pagine restano ripetibili. La sequenza si ferma se un passo successivo all’eliminazione riporterebbe una pagina priva dei suoi collegamenti. [Verifica AK01](PROVE.md#cronologia-di-una-lezione-nel-lotto-ak).
+
 ## Una lezione aperta
 
 La sessione riserva le identità della registrazione e della parte prima di aprire il microfono. La cattura di prova usa WAV mono PCM16 a 16 kHz, senza tagliare il silenzio. Solo i tratti e il testo confermati durante la cattura ricevono un riferimento. In pausa l'orologio non avanza. La [bozza privata](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/voice/WaveDrafts.kt) risiede nei dati dell'app fino alla pubblicazione del PN con la parte incorporata. Un riavvio può correggere le lunghezze del WAV sulla base dei campioni interi presenti. Il recupero conserva i file irriconoscibili. L'assenza di campioni non elimina gli appunti. Il pulsante di esportazione attende la fine della registrazione.

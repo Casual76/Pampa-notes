@@ -31,8 +31,20 @@ internal fun NotebookDocument.retainedInkBytes(successor: NotebookDocument): Lon
       continue
     }
     bytes += strokes.size * 72L
-    val distinct = retired ?: IdentityHashMap<InkPoints, Boolean>().also { retired = it }
-    for (stroke in strokes) distinct[stroke.points] = true
+    // A cut, paste or erasure usually changes just one range. Points that
+    // are still present at either aligned end need no identity-table entry.
+    var first = 0
+    var end = strokes.size
+    if (replacement != null) {
+      val common = minOf(end, replacement.size)
+      while (first < common && strokes[first].points === replacement[first].points) first++
+      val shift = replacement.size - end
+      while (end > first && end + shift > 0 && strokes[end - 1].points === replacement[end + shift - 1].points) end--
+    }
+    if (first < end) {
+      val distinct = retired ?: IdentityHashMap<InkPoints, Boolean>().also { retired = it }
+      for (i in first until end) distinct[strokes[i].points] = true
+    }
   }
   val distinct = retired ?: return bytes
   for (page in successor.pages) {
