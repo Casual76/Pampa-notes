@@ -99,6 +99,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   fun touch(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        // Un nuovo gesto può riusare l'id del dito precedente anche se non è arrivato CANCEL.
+        if (grabbed) release()
         val tool = event.getToolType(0)
         if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_MOUSE) return false
         if (!visible) return false
@@ -148,6 +150,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   }
 
   private fun release() {
+    if (!grabbed) return
     grabbed = false
     pointer = -1
     sheet.updateInteracting()
@@ -170,8 +173,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
 
   fun moveTo(view: SheetTransform, next: SheetTransform): Boolean {
     if (next === view || next.origin == view.origin && next.scale == view.scale) return false
-    sheet.display(next, fromScroll = true)
     shown(redraw = false)
+    sheet.display(next, fromScroll = true)
     return true
   }
 
@@ -226,6 +229,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         stop()
         return
       }
+      // I callback di display possono aver già interrotto il lancio.
+      if (!flinging) return
     }
     if (scroller.isFinished) {
       flinging = false
@@ -237,11 +242,15 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   /** Un dito che tocca, uno zoom o un'altra nota fermano il lancio dove si trova. */
   fun stop() {
     if (!flinging) return
+    cancelFling()
+    sheet.updateInteracting()
+    sheet.onScrollSettled()
+  }
+
+  private fun cancelFling() {
     flinging = false
     scroller.forceFinished(true)
     sheet.removeCallbacks(step)
-    sheet.updateInteracting()
-    sheet.onScrollSettled()
   }
 
   val moving: Boolean get() = flinging
@@ -253,14 +262,15 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     var vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
     var horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
     if (vertical == 0f && horizontal == 0f) return false
-    stop()
     if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
+      reset()
       if (vertical == 0f) return true
       val focus = ScreenPoint(event.x.toDouble(), event.y.toDouble())
       val next = view.zoomBy(ZOOM_STEP.pow(vertical.toDouble()), focus)
       if (next !== view) sheet.display(next, fromScroll = true)
       return true
     }
+    stop()
     if (event.metaState and KeyEvent.META_SHIFT_ON != 0 && horizontal == 0f) {
       horizontal = -vertical
       vertical = 0f
@@ -320,13 +330,18 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     canvas.drawRoundRect(drawn, radius, radius, paint)
   }
 
+  /** La vecchia vista non è più valida. Non chiamare onScrollSettled: avvierebbe il prefetch su quella vista. */
   fun reset() {
-    stop()
+    if (!flinging && !grabbed && shownUntil == 0L) return
+    val redraw = visible
+    if (flinging) cancelFling()
     grabbed = false
     pointer = -1
+    grabOffset = 0f
     shownUntil = 0L
     sheet.removeCallbacks(fade)
     sheet.updateInteracting()
+    if (redraw) sheet.invalidate()
   }
 
   private companion object {

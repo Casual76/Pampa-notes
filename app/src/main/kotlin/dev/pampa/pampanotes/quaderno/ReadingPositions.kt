@@ -39,7 +39,13 @@ internal class ReadingPositions(
     val key = note to page
     positions[key]?.let { return it }
     val result = DoubleArray(3)
-    if (positions.size >= capacity) positions.remove(positions.keys.first())
+    if (positions.size >= capacity) {
+      // Prefer a secondary page to the only remaining place in another recent note.
+      // The incoming page itself will be the most recent one for this note.
+      val latest = positions.keys.associate { it.first to it.second }
+      val evict = positions.keys.firstOrNull { (id, pageId) -> id == note || latest[id] != pageId }
+      positions.remove(evict ?: positions.keys.first())
+    }
     positions[key] = result
     return result
   }

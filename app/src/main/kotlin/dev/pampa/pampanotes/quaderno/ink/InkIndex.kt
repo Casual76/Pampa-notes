@@ -10,8 +10,18 @@ import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 
-internal class InkWindow(val runs: List<IntRange>, val tape: Boolean = false) {
+internal open class InkWindow(val runs: List<IntRange>, val tape: Boolean = false) {
   val pointCount = runs.sumOf { it.last - it.first + 1 }
+}
+
+// La finestra intera identifica l'Entry senza trattenere il tratto né i campioni.
+// La LRU può ancora avere la geometria anche dopo l'uscita dalle tre finestre recenti.
+private class PartialWindow(private val full: InkWindow, runs: List<IntRange>) : InkWindow(runs) {
+  private val hash = 31 * System.identityHashCode(full) + runs.hashCode()
+
+  override fun hashCode() = hash
+  override fun equals(other: Any?) = this === other ||
+    (other is PartialWindow && full === other.full && runs == other.runs)
 }
 
 internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
@@ -281,12 +291,12 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       // Solo chiavi, mai Path o geometrie. Non condividere fra Entry con gli stessi intervalli.
       private val recent = ArrayList<InkWindow>(3)
 
-      fun remember(runs: List<IntRange>, observer: ColdDrawStats?): InkWindow {
+      fun remember(full: InkWindow, runs: List<IntRange>, observer: ColdDrawStats?): InkWindow {
         val i = recent.indexOfFirst { it.runs == runs }
         val window = if (i >= 0) recent.removeAt(i) else {
           if (recent.size == 3) recent.removeAt(0)
           observer?.let { it.newWindows++ }
-          InkWindow(runs)
+          if (full.tape) InkWindow(runs) else PartialWindow(full, runs)
         }
         recent.add(window)
         return window
@@ -308,20 +318,21 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
       if (count == 0) return false
       if (count == blocks) window = full
       else if (changed) {
-        val runs = ArrayList<IntRange>()
-        var i = 0
-        while (i < blocks) {
-          if (!visible[i]) {
-            i++
-            continue
+        val runs = buildList {
+          var i = 0
+          while (i < blocks) {
+            if (!visible[i]) {
+              i++
+              continue
+            }
+            val start = i * STEP
+            do {
+              i++
+            } while (i < blocks && visible[i])
+            add(start..minOf(i * STEP, last))
           }
-          val start = i * STEP
-          do {
-            i++
-          } while (i < blocks && visible[i])
-          runs.add(start..minOf(i * STEP, last))
         }
-        window = visibility.remember(runs, observer)
+        window = visibility.remember(full, runs, observer)
       }
       return true
     }
