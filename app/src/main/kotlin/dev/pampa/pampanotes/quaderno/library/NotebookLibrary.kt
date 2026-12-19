@@ -134,6 +134,7 @@ internal class LibraryExtras(
   val onOpenSearchHit: ((SearchJump) -> Unit)? = null,
   /** N5 · Richiesta «Cerca in tutte le note» arrivata dall'editor. */
   val initialSearchQuery: String? = null,
+  val initialSearchReading: Boolean = false,
   val onConsumeInitialSearch: (() -> Unit)? = null,
   /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
   val onScan: ((String) -> Unit)? = null,
@@ -234,6 +235,10 @@ internal fun LibraryBrowser(
     if (!tooLong) query = text
   }
   var searching by rememberSaveable { mutableStateOf(false) }
+  var searchFromReading by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(searching, query.isBlank()) {
+    if (!searching && query.isBlank()) searchFromReading = false
+  }
   LaunchedEffect(searching) { if (!searching) tooLong = false }
   var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
   var searchFilters by rememberSaveable(stateSaver = navigation.filters) { mutableStateOf(LibrarySearchFilters()) }
@@ -605,6 +610,7 @@ internal fun LibraryBrowser(
     deleting = null
     restoring = null
     emptying = false
+    searchFromReading = extras.initialSearchReading
     changeQuery(incoming)
     searching = true
     searchScope = LibrarySearchScope.ALL
@@ -904,7 +910,7 @@ internal fun LibraryBrowser(
               note = note,
               location = names[note.folderId] ?: rootTitle,
               onClick = {
-                val jump = SearchJump.fromHit(hit, displayedTerm)
+                val jump = SearchJump.fromHit(hit, displayedTerm, searchFromReading)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
               },
             )
@@ -922,7 +928,7 @@ internal fun LibraryBrowser(
               note = note,
               location = names[note.folderId] ?: rootTitle,
               onClick = {
-                val jump = SearchJump.fromHit(hit, displayedTerm)
+                val jump = SearchJump.fromHit(hit, displayedTerm, searchFromReading)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
               },
             )

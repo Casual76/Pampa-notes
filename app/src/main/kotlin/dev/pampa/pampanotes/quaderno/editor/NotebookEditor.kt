@@ -50,8 +50,7 @@ import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
-import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
-import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
@@ -128,9 +127,10 @@ internal fun NotebookEditor(
   defaultDrawWithFinger: Boolean = false,
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
-  onConsumeSearchJump: () -> Unit = {},
+  canVisitSearchJump: (SearchJump) -> Boolean = { true },
+  onConsumeSearchJump: (SearchJump) -> Unit = {},
   /** N5 · «Cerca in tutte le note» dal menu dell'editor o da Trova. */
-  onSearchAllNotes: ((String) -> Unit)? = null,
+  onSearchAllNotes: ((String, Boolean) -> Unit)? = null,
   /** D54 · Blocca o sblocca la nota aperta con impronta o PIN. */
   onToggleLock: (() -> Unit)? = null,
   /** Ricontrollo sincrono anche se la composizione sta ancora mostrando la pagina precedente. */
@@ -289,7 +289,7 @@ internal fun NotebookEditor(
   val namespace = rememberFluidGlassNamespace()
   var menu by remember(page.id) { mutableStateOf<WorkspacePanel?>(null) }
   var fullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
-  var readingOnly by rememberSaveable(info.id) { mutableStateOf(false) }
+  var readingOnly by rememberSaveable(info.id) { mutableStateOf(searchJump?.readingOnly == true) }
   var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
   var eyedropperActive by remember(info.id) { mutableStateOf(false) }
   LaunchedEffect(page.id) { eyedropperActive = false }
@@ -377,7 +377,17 @@ internal fun NotebookEditor(
     editorDrafts?.prefillFindQuery = prefillFindQuery
     editorDrafts?.prefillFindPdf = prefillFindPdf
   }
-  var searchBannerQuery by remember(info.id) { mutableStateOf<String?>(null) }
+  var searchBannerQuery by remember(info.id, page.id) { mutableStateOf<String?>(null) }
+  var searchCell by remember(info.id, page.id) { mutableStateOf<SearchSource.Cell?>(null) }
+  var restoreVisit by remember(session) {
+    mutableStateOf(editorDrafts?.libraryVisit?.takeIf {
+      searchJump == null && it.noteId == info.id && it.pageId == page.id
+    })
+  }
+  val visit = searchJump ?: restoreVisit
+  LaunchedEffect(info.id, page.id) {
+    if (editorDrafts?.libraryVisit?.pageId != page.id) editorDrafts?.libraryVisit = null
+  }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
   var createTable by remember(info.id) { mutableStateOf(false) }
@@ -576,98 +586,31 @@ internal fun NotebookEditor(
     }
   }
   LaunchedEffect(listening) { if (!listening) follow = false }
-  // N5 · Applica il salto da ricerca globale: apre la pagina trovata, evidenzia la parola e precompila Trova.
-  LaunchedEffect(searchJump, info.id) {
-    val jump = searchJump ?: return@LaunchedEffect
-    if (jump.noteId != info.id) return@LaunchedEffect
-    onConsumeSearchJump()
-    val q = jump.query.trim()
-    if (q.isNotEmpty()) {
-      prefillFindQuery = q
-      prefillFindPdf = if (jump.field == SearchFieldKind.PDF) true else if (jump.field == SearchFieldKind.TEXT) false else null
-      searchBannerQuery = q
-    }
-    val currentDoc = session.state.value.document
-    val targetIdx = jump.pageId?.let { pid -> currentDoc.pages.indexOfFirst { it.id == pid }.takeIf { it >= 0 } }
-      ?: jump.pageIndex?.takeIf { it in currentDoc.pages.indices }
-    if (targetIdx != null) {
-      session.showPage(targetIdx)
-      canvas?.scrollToPage(targetIdx)
-    }
-    when (jump.field) {
-      SearchFieldKind.TEXT -> {
-        val idx = targetIdx ?: session.state.value.index
-        val targetPage = currentDoc.pages.getOrNull(idx)
-        // M3 · Gli offset da ricerca in una tabella puntano al testo appiattito della tabella, non a `page.text.value`.
-        val directHit = if (targetPage != null && jump.matchStart != null && jump.matchEnd != null) {
-          val rawText = targetPage.text.value
-          val s = jump.matchStart
-          val e = jump.matchEnd
-          val safeRange = s in 0 until e && e <= rawText.length &&
-            SearchText.isGraphemeBoundary(rawText, s) && SearchText.isGraphemeBoundary(rawText, e)
-          if (safeRange) {
-            val sliceNorm = SearchText.normalizeQuery(rawText.substring(s, e))
-            val queryWords = SearchText.queryWords(SearchText.normalizeQuery(q))
-            if (queryWords.isEmpty() || queryWords.any { it in sliceNorm }) {
-              targetPage.textMatchAt(idx, s, e)
-            } else null
-          } else null
-        } else null
-        val hit = directHit
-          ?: currentDoc.findTyped(q).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
-          ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
-            currentDoc.findTyped(word).matches.firstOrNull { targetIdx == null || it.index == targetIdx }
-          }
-          ?: targetPage?.let { p ->
-            val words = SearchText.queryWords(SearchText.normalizeQuery(q))
-            val matchingTable = p.text.tables.firstOrNull { tbl ->
-              val flat = SearchText.normalizeQuery(tbl.rows.flatten().joinToString(" "))
-              words.isNotEmpty() && words.all { it in flat }
-            }
-            matchingTable?.let { p.textMatchAt(idx, it.offset, it.offset + 1) }
-          }
-        if (hit != null) {
-          if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
-          destination = hit
-        }
-      }
-      SearchFieldKind.PDF -> {
-        if (q.isNotEmpty()) {
-          // M9 · Cerca prima sulla sola pagina di destinazione (senza scansionare l'intero PDF), con ripiego per parole.
-          val hit = if (targetIdx != null) {
-            runCatching { cache.pdf.findOnPage(currentDoc, targetIdx, q) }.getOrNull()?.matches?.firstOrNull()
-              ?: SearchText.queryWords(SearchText.normalizeQuery(q)).firstNotNullOfOrNull { word ->
-                runCatching { cache.pdf.findOnPage(currentDoc, targetIdx, word) }.getOrNull()?.matches?.firstOrNull()
-              }
-          } else {
-            runCatching { cache.pdf.find(currentDoc, q) }.getOrNull()?.matches?.firstOrNull()
-          }
-          if (hit != null) {
-            if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
-            session.showPage(hit.page.index)
-            pdfDestination = PdfJump(hit.page, hit.bounds)
-          }
-        }
-      }
-      SearchFieldKind.BOOKMARK -> {
-        // L5 · Riproduce il segnalibro trovato se l'audio è disponibile; altrimenti apre il pannello voce sulla registrazione.
-        val targetRec = jump.recordingId?.let { rid -> currentDoc.recordings.firstOrNull { it.id == rid } }
-        val mark = jump.timeMs?.let { ms -> targetRec?.bookmarks?.firstOrNull { it.audio.startMs == ms } }
-        val part = mark?.let { m -> targetRec?.parts?.firstOrNull { it.id == m.audio.partId } }
-        if (mark != null && part != null && part.playbackIssue(currentDoc) == null) {
-          play(mark.audio)
-        } else {
-          voiceEdits.expandedTranscriptId = jump.recordingId
-          voices = true
-        }
-      }
-      SearchFieldKind.TRANSCRIPT -> {
-        voiceEdits.expandedTranscriptId = jump.recordingId
-        voices = true
-      }
-      else -> Unit
-    }
-  }
+  LibraryHitVisit(
+    jump = visit, session = session, canvas = canvas, foreground = foreground, cache = cache, tint = accent,
+    current = { request ->
+      if (request === restoreVisit) editorDrafts?.libraryVisit === request && searchJump == null
+      else canVisitSearchJump(request)
+    },
+    banner = { term, pdf, cell ->
+      prefillFindQuery = term
+      prefillFindPdf = pdf
+      searchBannerQuery = term
+      searchCell = cell
+      editorDrafts?.libraryVisit = visit?.takeIf { it.position != null }
+    },
+    showVoice = { target ->
+      prefillFindQuery = visit?.query.orEmpty()
+      prefillFindPdf = false
+      voiceEdits.searchMark = target
+      voiceEdits.expandedTranscriptId = target.recordingId.takeIf { target.versionId != null }
+      voices = true
+    },
+    notice = onNotice,
+    consume = { request ->
+      if (restoreVisit === request) restoreVisit = null else onConsumeSearchJump(request)
+    },
+  )
   LaunchedEffect(destination, page.id, canvas) {
     val target = destination ?: return@LaunchedEffect
     val current = canvas ?: return@LaunchedEffect
@@ -899,6 +842,11 @@ internal fun NotebookEditor(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
+          val cell = searchCell
+          if (cell != null) {
+            Text(stringResource(R.string.qn6_table_cell_label, cell.row + 1, cell.column + 1),
+              style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+          }
           FluidButton(
             text = stringResource(R.string.qsearch_jump_open_find),
             onClick = ::openSearch,
@@ -909,6 +857,10 @@ internal fun NotebookEditor(
           icon = FluidIcons.Close,
           contentDescription = stringResource(R.string.qsearch_jump_clear),
           onClick = {
+            editorDrafts?.libraryVisit = null
+            canvas?.readingMark?.clear()
+            canvas?.pdfNavigation?.clear()
+            searchCell = null
             searchBannerQuery = null
             prefillFindQuery = ""
             prefillFindPdf = null
@@ -1166,6 +1118,7 @@ internal fun NotebookEditor(
                   dark,
                   latest.document.paginated,
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
+                  fromLibrary = visit != null,
                 )
                 val allowMediaLoad = latest.save == SaveState.SAVED
                 val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]
@@ -1409,7 +1362,7 @@ internal fun NotebookEditor(
     readingOnly = readingOnly,
     initialQuery = prefillFindQuery,
     initialPdf = prefillFindPdf,
-    onSearchAllNotes = onSearchAllNotes,
+    onSearchAllNotes = onSearchAllNotes?.let { visit -> { term -> visit(term, readingOnly) } },
     drafts = editorDrafts,
   ) { hit ->
     if (!find) return@NotebookFindPanel
@@ -1500,7 +1453,7 @@ internal fun NotebookEditor(
         if (onSearchAllNotes != null) {
           add(NoteCommand(R.string.qsearch_all_notes, FluidIcons.Search) {
             finish()
-            onSearchAllNotes(prefillFindQuery)
+            onSearchAllNotes(prefillFindQuery, readingOnly)
           })
         }
         if (referenceOpen && onCloseReference != null) {

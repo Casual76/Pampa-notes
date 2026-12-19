@@ -368,6 +368,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** N5 · Query inviata da «Cerca in tutte le note» dentro l'editor verso la barra di ricerca della biblioteca. */
   var pendingLibrarySearch by mutableStateOf<String?>(null)
     private set
+  var pendingSearchReading by mutableStateOf(false)
+    private set
   private var access by mutableStateOf(NoteAccess())
   private val unlockedNoteIds get() = access.grants
   private val backgroundGeneration get() = access.generation
@@ -437,7 +439,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var addedPdf by mutableStateOf<String?>(null)
     private set
 
-  fun editorInput() { inputSequence++ }
+  fun editorInput() {
+    inputSequence++
+    pendingSearchJump = null
+    editorDrafts.libraryVisit = null
+  }
   fun clearPdfNotice(id: String) { if (addedPdf == id) addedPdf = null }
 
   suspend fun expectPdf(): Boolean {
@@ -1508,24 +1514,36 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** N5 / L5 · Apre la nota sulla pagina/punto trovati, impostando `pendingSearchJump` solo se l'apertura riesce davvero. */
   fun openFromSearch(jump: SearchJump, authenticator: NoteAuthenticator? = null) {
+    // A row can still receive a second tap while the library is leaving the screen.
+    if (busy || session != null) return
     open(jump.noteId, authenticator = authenticator, restorePage = jump.pageId, jump = jump)
   }
 
-  fun consumeSearchJump(): SearchJump? = pendingSearchJump.also { pendingSearchJump = null }
+  fun canVisit(active: NotebookSession, jump: SearchJump): Boolean =
+    pendingSearchJump === jump && session === active && !activeLocked && active.noteId == jump.noteId
+
+  fun consumeSearchJump(jump: SearchJump) {
+    if (pendingSearchJump === jump) pendingSearchJump = null
+  }
 
   /** N5 · «Cerca in tutte le note» dall'editor: chiude in sicurezza la nota e apre la ricerca globale in biblioteca. */
-  fun searchAllNotesFromEditor(initialQuery: String = "") {
+  fun searchAllNotesFromEditor(initialQuery: String = "", readingOnly: Boolean = false) {
     if (session == null) {
+      pendingSearchReading = readingOnly
       pendingLibrarySearch = initialQuery
       return
     }
     operation(R.string.qn_write_failed) {
       if (!flushAndCloseActive()) return@operation
+      pendingSearchReading = readingOnly
       pendingLibrarySearch = initialQuery
     }
   }
 
-  fun consumeLibrarySearch(): String? = pendingLibrarySearch.also { pendingLibrarySearch = null }
+  fun consumeLibrarySearch(): String? = pendingLibrarySearch.also {
+    pendingLibrarySearch = null
+    pendingSearchReading = false
+  }
 
   private fun incompatibleSelection(ids: Collection<String>): Boolean {
     val snapshot = catalog
@@ -1890,9 +1908,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       access = access.grant(id)
       QuadernoMetrics.beginOpen(id)
     }
-    pendingSearchJump = jump
     try {
       activate(opening, restorePage = restorePage)
+      pendingSearchJump = jump
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -2365,6 +2383,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       closeUnsupported()
       if (session != null && !flushAndCloseActive()) return@operation
       previousNotes = emptyList()
+      pendingSearchReading = false
       pendingLibrarySearch = ""
     }
   }

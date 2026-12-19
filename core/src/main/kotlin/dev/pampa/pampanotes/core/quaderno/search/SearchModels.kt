@@ -30,6 +30,7 @@ data class IndexedSegment(
   val pageId: String? = null,
   val recordingId: String? = null,
   val timeMs: Long? = null,
+  val part: IndexedPart? = null,
 )
 
 /**
@@ -94,6 +95,7 @@ data class SearchHit(
   val timeMs: Long? = null,
   val score: Int = 0,
   val updatedAt: Long = 0L,
+  val position: SearchPosition? = null,
 )
 
 /** Risposta separata tra corrispondenze scritte (titolo/tag/testo/PDF) e corrispondenze vocali (trascrizioni/segnalibri). */

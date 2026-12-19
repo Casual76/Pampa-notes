@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.security.FluidSystemAuthenticator
 import dev.antigravity.fluidengine.vault.VaultAuthResult
 import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
 import dev.pampa.pampanotes.core.quaderno.search.SearchHit
+import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 
 /** Esito della verifica biometrica o PIN per una nota bloccata (D54). */
@@ -70,9 +71,11 @@ internal data class SearchJump(
   val matchEnd: Int? = null,
   val recordingId: String? = null,
   val timeMs: Long? = null,
+  val position: SearchPosition? = null,
+  val readingOnly: Boolean = false,
 ) {
   companion object {
-    fun fromHit(hit: SearchHit, query: String): SearchJump = SearchJump(
+    fun fromHit(hit: SearchHit, query: String, readingOnly: Boolean = false): SearchJump = SearchJump(
       noteId = hit.noteId,
       query = query.trim().takeIf { it.length <= SearchText.MAX_QUERY_LENGTH }.orEmpty(),
       field = hit.field,
@@ -82,6 +85,8 @@ internal data class SearchJump(
       matchEnd = hit.matchEnd,
       recordingId = hit.recordingId,
       timeMs = hit.timeMs,
+      position = hit.position,
+      readingOnly = readingOnly,
     )
   }
 }

@@ -6,6 +6,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.IncompleteSearch
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -46,7 +47,17 @@ class NotebookSearchIndex private constructor(
     val segment: IndexedSegment,
     val normalized: SearchText.Compiled,
     val clipped: Boolean = false,
-  )
+  ) {
+    fun find(term: String): IntRange? {
+      val table = segment.part as? IndexedPart.Table
+      // Only a literal middle dot inside a cell can start a hit. Try the next occurrence
+      // when the first one was inserted by the table flattener.
+      if (table == null || !term.startsWith('·')) return SearchText.findRange(normalized, term)
+      return SearchText.findRange(normalized, term) { at ->
+        table.cells.any { at >= it.start && at < it.end }
+      }
+    }
+  }
 
   private class Archived(val raw: SearchSpool.Record, val folded: SearchSpool.Record)
 
@@ -550,8 +561,8 @@ class NotebookSearchIndex private constructor(
         val seg = cs.segment
         if (writtenOnly && seg.kind.isVoice) continue
         if (fields != null && seg.kind !in fields) continue
-        val range = SearchText.findRange(cs.normalized, normQuery) ?: continue
-        val hit = buildHit(entry.doc, seg, range, exactPhrase = true)
+        val range = cs.find(normQuery) ?: continue
+        val hit = buildHit(entry.doc, seg, range, normQuery, exactPhrase = true)
         if (seg.kind.isVoice) {
           if (bestVoice == null || hit.score > bestVoice.score) bestVoice = hit
         } else {
@@ -719,19 +730,24 @@ class NotebookSearchIndex private constructor(
   ): SearchHit? {
     val relevant = compiled.filter { it.segment.kind.isVoice == voice && (fields == null || it.segment.kind in fields) }
     if (relevant.isEmpty()) return null
-    val foundWords = HashSet<String>(words.size)
+    val foundWords = LinkedHashMap<String, SearchCondition>(words.size)
     var bestSeg: CompiledSegment? = null
     var bestRange: IntRange? = null
+    var bestTerm = ""
     var bestWeight = -1
     for (cs in relevant) {
       var segMatches = 0
       var firstRange: IntRange? = null
+      var firstTerm = ""
       for (word in words) {
-        val r = SearchText.findRange(cs.normalized, word)
+        val r = cs.find(word)
         if (r != null) {
-          foundWords += word
+          foundWords.getOrPut(word) { cs.segment.condition(r, word) }
           segMatches++
-          if (firstRange == null || r.first < firstRange.first) firstRange = r
+          if (firstRange == null || r.first < firstRange.first) {
+            firstRange = r
+            firstTerm = word
+          }
         }
       }
       if (segMatches > 0 && firstRange != null) {
@@ -740,18 +756,22 @@ class NotebookSearchIndex private constructor(
           bestWeight = w
           bestSeg = cs
           bestRange = firstRange
+          bestTerm = firstTerm
         }
       }
     }
     if (foundWords.size < words.size || bestSeg == null || bestRange == null) return null
-    return buildHit(doc, bestSeg.segment, bestRange, exactPhrase = false)
+    return buildHit(doc, bestSeg.segment, bestRange, bestTerm, exactPhrase = false,
+      conditions = foundWords.values.toList())
   }
 
   private fun buildHit(
     doc: IndexedDocument,
     seg: IndexedSegment,
     range: IntRange,
+    term: String,
     exactPhrase: Boolean,
+    conditions: List<SearchCondition> = emptyList(),
   ): SearchHit {
     val start = range.first
     val end = range.last + 1
@@ -764,8 +784,9 @@ class NotebookSearchIndex private constructor(
       snippet = snippet,
       pageIndex = seg.pageIndex,
       pageId = seg.pageId,
-      matchStart = if (seg.kind == SearchFieldKind.TEXT || seg.kind == SearchFieldKind.PDF) start else null,
-      matchEnd = if (seg.kind == SearchFieldKind.TEXT || seg.kind == SearchFieldKind.PDF) end else null,
+      matchStart = if (seg.pageId != null || seg.kind.isVoice) start else null,
+      matchEnd = if (seg.pageId != null || seg.kind.isVoice) end else null,
+      position = seg.position(doc, range, term, conditions),
       recordingId = seg.recordingId,
       timeMs = seg.timeMs,
       score = baseScore,
@@ -949,6 +970,7 @@ class NotebookSearchIndex private constructor(
       writeNullableUtf8(out, seg.pageId)
       writeNullableUtf8(out, seg.recordingId)
       out.writeLong(seg.timeMs ?: -1L)
+      writePart(out, seg.part)
     }
   }
 
@@ -971,7 +993,8 @@ class NotebookSearchIndex private constructor(
       val pageId = readNullableUtf8(input, 256)
       val recId = readNullableUtf8(input, 256)
       val timeMs = input.readLong().takeIf { it >= 0L }
-      segments += IndexedSegment(kinds[ordinal], text, pageIndex, pageId, recId, timeMs)
+      val part = readPart(input, kind, text.length)
+      segments += IndexedSegment(kind, text, pageIndex, pageId, recId, timeMs, part)
     }
     return segments
   }
@@ -1158,6 +1181,71 @@ class NotebookSearchIndex private constructor(
     out.write(bytes)
   }
 
+  private fun writePart(out: DataOutputStream, part: IndexedPart?) {
+    when (part) {
+      null -> out.writeByte(0)
+      is IndexedPart.Table -> {
+        out.writeByte(1)
+        writeUtf8(out, part.id)
+        out.writeShort(part.cells.size)
+        for (cell in part.cells) {
+          out.writeByte(cell.row)
+          out.writeByte(cell.column)
+          out.writeInt(cell.start)
+          out.writeShort(cell.end - cell.start)
+        }
+      }
+      IndexedPart.RecordingTitle -> out.writeByte(2)
+      is IndexedPart.Transcript -> {
+        out.writeByte(3)
+        writeUtf8(out, part.versionId)
+      }
+      is IndexedPart.Bookmark -> {
+        out.writeByte(4)
+        writeUtf8(out, part.id)
+        writeUtf8(out, part.partId)
+      }
+    }
+  }
+
+  private fun readPart(input: DataInputStream, kind: SearchFieldKind, length: Int): IndexedPart? =
+    when (input.readUnsignedByte()) {
+      0 -> null
+      1 -> {
+        require(kind == SearchFieldKind.TEXT)
+        val tableId = readUtf8(input, 256)
+        val count = input.readUnsignedShort()
+        require(count <= minOf(length, TextTable.MAX_ROWS * TextTable.MAX_COLS))
+        var previous = -1
+        var position = 0
+        IndexedPart.Table(tableId, List(count) {
+          val row = input.readUnsignedByte()
+          val column = input.readUnsignedByte()
+          val start = input.readInt()
+          val size = input.readUnsignedShort()
+          require(row < TextTable.MAX_ROWS && column < TextTable.MAX_COLS)
+          val ordinal = row * TextTable.MAX_COLS + column
+          require(ordinal > previous && size in 1..TextTable.MAX_CELL_CHARS && start in position..length - size)
+          previous = ordinal
+          position = start + size
+          IndexedPart.Cell(row, column, start, position)
+        })
+      }
+      2 -> {
+        require(kind == SearchFieldKind.TRANSCRIPT)
+        IndexedPart.RecordingTitle
+      }
+      3 -> {
+        require(kind == SearchFieldKind.TRANSCRIPT)
+        IndexedPart.Transcript(readUtf8(input, 256))
+      }
+      4 -> {
+        require(kind == SearchFieldKind.BOOKMARK)
+        IndexedPart.Bookmark(readUtf8(input, 256), readUtf8(input, 256))
+      }
+      else -> throw IOException("Unknown search entry")
+    }
+
   private fun writeNullableUtf8(out: DataOutputStream, value: String?) {
     if (value == null) out.writeInt(-1) else writeUtf8(out, value)
   }
@@ -1187,7 +1275,7 @@ class NotebookSearchIndex private constructor(
     private const val PDF_MAGIC = 0x504E5054   // "PNPT"
     // Keep the paths: an earlier derived cache must be retired on the next load, even at the
     // same PN revision. The reverse transition also rebuilds from the original documents.
-    private const val SCHEMA_VERSION = 6
+    private const val SCHEMA_VERSION = 7
     private const val PDF_SCHEMA_VERSION = 4
     private const val MAX_PDF_PAGE_CHARS = 65_536
     private const val MAX_SEGMENT_BYTES = 262_144

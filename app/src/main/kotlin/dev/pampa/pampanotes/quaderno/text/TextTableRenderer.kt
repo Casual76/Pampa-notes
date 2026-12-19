@@ -155,6 +155,27 @@ internal object TextTableRenderer {
     return MeasuredTable(safeWidth, totalHeight, colWidths, rowHeights, layouts)
   }
 
+  private fun MeasuredTable.gridHeight() =
+    minOf(rowHeights.sum(), (totalHeight - 2 * OUTER_GAP).coerceAtLeast(MIN_ROW_HEIGHT)).toFloat()
+
+  /** Origine del testo e ritaglio effettivo della cella, nelle coordinate del layout del corpo. */
+  class Cell(val layout: StaticLayout, val x: Float, val y: Float, val clip: RectF)
+
+  fun cellOf(layout: Layout, table: TextTable, measured: MeasuredTable, row: Int, column: Int): Cell? {
+    val bounds = boundsOf(layout, table, measured.width) ?: return null
+    if (bounds.height() != measured.totalHeight.toFloat()) return null
+    val cell = measured.layouts.getOrNull(row)?.getOrNull(column) ?: return null
+    val gridTop = bounds.top + OUTER_GAP
+    var y = gridTop
+    var x = bounds.left
+    for (r in 0 until row) y += measured.rowHeights[r]
+    for (c in 0 until column) x += measured.colWidths[c]
+    val bottom = minOf(y + measured.rowHeights[row] - 1f, gridTop + measured.gridHeight())
+    val clip = RectF(x + 1f, y + 1f, x + measured.colWidths[column] - 1f, bottom)
+    if (clip.isEmpty) return null
+    return Cell(cell, x + CELL_PAD_H, y + CELL_PAD_V, clip)
+  }
+
   fun draw(
     canvas: Canvas,
     measured: MeasuredTable,
@@ -165,9 +186,7 @@ internal object TextTableRenderer {
   ) {
     val gridTop = top + OUTER_GAP
     val gridWidth = measured.width.toFloat()
-    val rawHeight = measured.rowHeights.sum().toFloat()
-    val maxGridHeight = (measured.totalHeight - 2 * OUTER_GAP).coerceAtLeast(MIN_ROW_HEIGHT).toFloat()
-    val gridHeight = minOf(rawHeight, maxGridHeight)
+    val gridHeight = measured.gridHeight()
     val borderPaint = if (dark) borderPaintDark else borderPaintLight
     val bgPaint = if (dark) bgPaintDark else bgPaintLight
     val headerBgPaint = if (dark) headerBgPaintDark else headerBgPaintLight

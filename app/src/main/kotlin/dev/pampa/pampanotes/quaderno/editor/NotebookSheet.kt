@@ -99,6 +99,7 @@ internal open class NotebookSheet(
       if (field != value) {
         commands.invalidateAccess()
         field = value
+        readingMark.clear()
         acknowledgedMissingPdfPages.clear()
       }
     }
@@ -418,6 +419,7 @@ internal open class NotebookSheet(
     editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
     editor.onFocusChangeListener = OnFocusChangeListener { _, focused -> pageCursor?.focused = focused }
     editor.onCursorChange = { start, end ->
+      readingMark.clear()
       if (!switchingPage && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)) {
         savedSelection?.let {
           it[0] = start
@@ -749,6 +751,7 @@ internal open class NotebookSheet(
    * Sulle note a più pagine (`paginated && pages.size > 1`), cambiare pagina verso un'altra pagina della stessa nota
    * conserva lo zoom e scorre la striscia alla pagina chiesta; se la lista cambia attorno alla pagina attiva
    * (riordino, inserimento, sync) la vista resta ancorata allo stesso punto locale della pagina attiva.
+   * Impostare [fromLibrary] già al primo bind del salto per evitare il focus automatico di Tastiera.
    */
   fun bind(
     pages: List<NotePage>,
@@ -757,6 +760,7 @@ internal open class NotebookSheet(
     dark: Boolean,
     paginated: Boolean,
     horizontalPaging: Boolean = false,
+    fromLibrary: Boolean = false,
   ) {
     require(pages.isNotEmpty())
     editor.onSettled = null
@@ -843,7 +847,7 @@ internal open class NotebookSheet(
         this.horizontalPaging = horizontalPaging
         this.dark = dark
         this.tools = tools
-        editor.onSettled = { bind(pages, safeIndex, tools, dark, paginated, horizontalPaging) }
+        editor.onSettled = { bind(pages, safeIndex, tools, dark, paginated, horizontalPaging, fromLibrary) }
         return
       } else {
         post { if (this.page.id != page.id) requestLayout() }
@@ -888,7 +892,8 @@ internal open class NotebookSheet(
     if (switched || replaced) {
       if (tools.selected == EditorTool.TEXT) {
         if (replaced && editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
-        editor.focusForTyping()
+        // La visita dalla biblioteca arriva dopo il bind. Non anticiparla aprendo la tastiera.
+        if (!fromLibrary) editor.focusForTyping()
       } else if (leavingText || editor.hasFocus()) {
         // Compose may have cleared focus already, while Android still serves the old connection.
         editor.finishEditing()
@@ -898,7 +903,7 @@ internal open class NotebookSheet(
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
       }
     }
-    if (replaced) pageCursor?.resumeTyping(this, cursor)
+    if (replaced && !fromLibrary) pageCursor?.resumeTyping(this, cursor)
     // Rebinding a saved selection can request a cursor reveal as if it were user input.
     // Once the page is bound, a new tap, key or change of selection can request it again.
     if (restoring) revealCursor = false
@@ -983,6 +988,7 @@ internal open class NotebookSheet(
 
   /** N2b / D49 · Porta esplicitamente la cima della pagina [index] in cima alla vista (griglia, frecce, salto). */
   fun scrollToPage(index: Int) {
+    readingMark.clear()
     val safe = index.coerceIn(pages.indices)
     scroll.reset()
     wet.handoff()
@@ -1040,7 +1046,9 @@ internal open class NotebookSheet(
     }
     selection.refresh(accepted)
     if (forcePhotoUpdate || before.images !== accepted.images) onPhotoTransformChanged(forcePhotoUpdate)
-    val layoutChanged = sizeChanged || accepted.text != before.text
+    val textChanged = accepted.text != before.text
+    if (textChanged || accepted.id != before.id || accepted.width != before.width) readingMark.clear()
+    val layoutChanged = sizeChanged || textChanged
     if (layoutChanged) requestLayout()
     if (invalidateNow || layoutChanged) invalidate()
     onChange(accepted)
@@ -1343,10 +1351,7 @@ internal open class NotebookSheet(
       val lifted = if (isActive) selection.live() else null
       paper.draw(canvas, current, slotMatrix, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
       if (lifted != null) paper.drawImages(canvas, current, lifted.images, slotMatrix, lifted.matrix, dark, bitmap, missingMedia)
-      if (isActive) {
-        pdfNavigation.draw(canvas, slotMatrix)
-        readingMark.draw(canvas, slotMatrix)
-      }
+      if (isActive) pdfNavigation.draw(canvas, slotMatrix)
       canvas.withClip(slotRect) {
         if (isActive) writing.draw(canvas, view)
         val live = if (isActive) touch.live() else null
@@ -1380,6 +1385,8 @@ internal open class NotebookSheet(
         }
       }
       super.dispatchDraw(canvas)
+      // Lo sfondo della tabella è opaco. Il nastro di ripasso deve ancora coprire la risposta.
+      if (view != null) readingMark.draw(canvas, toScreen)
     }
     if (view != null) {
       val visible = visiblePageRange()
@@ -1593,6 +1600,7 @@ internal open class NotebookSheet(
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       // MEDIUM #7 · Spegne subito il cursore hover anche su tocchi diretti verso l'editor testo.
       touch.clearHover()
+      readingMark.clear()
       onGestureStart()
       stoppedFling = scroll.moving
       scroll.stop()
@@ -1621,7 +1629,6 @@ internal open class NotebookSheet(
     if (event.actionMasked == MotionEvent.ACTION_DOWN) listening.cancelTap()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       pdfNavigation.clear()
-      readingMark.clear()
       onWheel(null)
       parent?.requestDisallowInterceptTouchEvent(true)
       val hitsRuler = effectiveRuler?.let { r ->
@@ -1774,6 +1781,7 @@ internal open class NotebookSheet(
   override fun onDetachedFromWindow() {
     commands.invalidateAccess()
     wet.detach()
+    readingMark.clear()
     scroll.reset()
     touch.reset()
     touch.release()

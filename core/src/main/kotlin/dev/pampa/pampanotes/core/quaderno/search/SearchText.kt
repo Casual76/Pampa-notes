@@ -263,7 +263,9 @@ object SearchText {
   }
 
   /** Scarta i tagli interni a un grafema e prova anche le occorrenze sovrapposte. */
-  internal fun findRange(normalized: Compiled, normalizedTerm: String): IntRange? {
+  internal fun findRange(
+    normalized: Compiled, normalizedTerm: String, allowedStart: (Int) -> Boolean = { true },
+  ): IntRange? {
     if (normalizedTerm.isEmpty()) return null
     var cursor = 0
     while (true) {
@@ -271,7 +273,7 @@ object SearchText {
       if (hit < 0) return null
       val start = normalized.offsets[2 * hit]
       val end = normalized.offsets[2 * (hit + normalizedTerm.length) - 1]
-      if (start >= 0 && end > start) return start until end
+      if (start >= 0 && end > start && allowedStart(start)) return start until end
       cursor = hit + 1
     }
   }

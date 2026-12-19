@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.quaderno.NoteClipboardScope
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
+import dev.pampa.pampanotes.quaderno.SearchJump
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -62,6 +63,8 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   var tableRows by mutableStateOf<List<List<String>>?>(null)
   var tableHeaderRow by mutableStateOf<Boolean?>(null)
 
+  // Only for reconstructing the active sheet on rotation. No note text enters saved state.
+  var libraryVisit: SearchJump? = null
   var findNoteId: String? = null
   var findQuery by mutableStateOf("")
   var findReplacement by mutableStateOf("")
@@ -78,6 +81,7 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   }
 
   fun clearFind() {
+    libraryVisit = null
     findNoteId = null
     findQuery = ""
     findReplacement = ""
