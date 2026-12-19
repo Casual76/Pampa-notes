@@ -45,7 +45,8 @@ internal data class Half(val note: String, val page: Int, val zoom: Double, val 
 /**
  * A lesson and its exercises next to each other, in a window whose size belongs to the test. Contacts are real
  * events sent from the window root, so they cross the same controls as a hand. Shared by JVM and device tests.
- * [pause] lets that many milliseconds pass: the clock of the test, or the real one.
+ * [pause] lets that many milliseconds pass: the clock of the test, or the real one. [patience] is how long a file or
+ * the first load may take, in real milliseconds: a software emulator needs more than the JVM.
  */
 internal class SideBySide(
   val rule: AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>,
@@ -53,6 +54,7 @@ internal class SideBySide(
   private val pause: (Long) -> Unit,
   width: Int = 1280,
   height: Int = 800,
+  private val patience: Long = 20_000L,
 ) {
   private inner class Window(width: Int, height: Int) : WindowInfo {
     var size by mutableStateOf(DpSize(width.dp, height.dp))
@@ -99,7 +101,7 @@ internal class SideBySide(
   }
 
   fun settle() {
-    rule.waitUntil(20_000L) { pause(1); !model.busy }
+    rule.waitUntil(patience) { pause(1); !model.busy }
     rule.waitForIdle()
     pause(1)
     rule.waitForIdle()
@@ -114,7 +116,7 @@ internal class SideBySide(
 
   /** Inside [hurry]: frame by frame, only as long as the files need. */
   fun until(what: String, done: () -> Boolean) {
-    val end = System.nanoTime() + 20_000_000_000L
+    val end = System.nanoTime() + patience * 1_000_000L
     while (!rule.runOnUiThread<Boolean> { done() && !model.busy }) {
       assertTrue("waiting for $what", System.nanoTime() < end)
       pause(1); rule.mainClock.advanceTimeByFrame(); Thread.sleep(1)
@@ -237,7 +239,7 @@ internal class SideBySide(
 
   fun strokes(): List<PenStroke> = rule.runOnIdle { model.session!!.state.value.document.pages.flatMap { it.strokes } }
   fun saved(note: NotebookDocument) = model.store.load(note.info.id).pages.flatMap { it.strokes }
-  fun waitForTheFile() = rule.waitUntil(20_000L) { pause(50); model.session!!.state.value.save == SaveState.SAVED }
+  fun waitForTheFile() = rule.waitUntil(patience) { pause(50); model.session!!.state.value.save == SaveState.SAVED }
 
   fun at(sheet: NotebookSheet, x: Float, y: Float): Offset = rule.runOnIdle {
     val origin = IntArray(2).also(sheet::getLocationInWindow)

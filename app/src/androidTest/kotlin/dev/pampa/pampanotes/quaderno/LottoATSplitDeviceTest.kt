@@ -40,7 +40,7 @@ class LottoATSplitDeviceTest : LongNoteDeviceBench() {
         (view.width / density).toInt() to (view.height / density).toInt()
       }
       assumeTrue("Two notes need 720 dp", screen.first >= 720)
-      val result = SideBySide(rule, private, SystemClock::sleep, screen.first, screen.second).lesson(screen.first)
+      val result = SideBySide(rule, private, SystemClock::sleep, screen.first, screen.second, patience = 120_000L).lesson(screen.first)
       report("phase=verified widthDp=${screen.first} $result")
     } finally {
       private.forget()
