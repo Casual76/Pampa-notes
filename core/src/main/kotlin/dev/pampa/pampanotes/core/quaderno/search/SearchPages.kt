@@ -9,7 +9,7 @@ internal class SearchPages(
   private val spool: SearchSpool,
   private val limit: Long,
 ) : AbstractMap<String, String>() {
-  private class Source(val text: String?, val record: SearchSpool.Record?) {
+  private class Source(val text: String?, val record: SearchSpool.Record?, val filter: PdfPageFilter?) {
     val cost get() = if (text == null) 0L else text.length * 2L + 48L
   }
 
@@ -42,9 +42,13 @@ internal class SearchPages(
     }
   }
 
+  fun candidate(key: String, query: PdfPageFilter.Query, found: Set<String> = emptySet()): Boolean =
+    pages[key]?.filter?.let { query.accepts(it, found) } == true
+
   fun put(key: String, text: String): Boolean {
     val old = pages[key]
-    val direct = Source(text, null)
+    val filter = if (text.isBlank()) null else SearchText.pdfFilter(text)
+    val direct = Source(text, null, filter)
     val next = if (residentBytes + direct.cost - (old?.cost ?: 0L) <= limit) direct
     else try {
       Source(null, spool.write { out ->
@@ -52,7 +56,7 @@ internal class SearchPages(
         require(bytes.size <= MAX_PAGE_BYTES)
         out.writeInt(bytes.size)
         out.write(bytes)
-      })
+      }, filter)
     } catch (_: IOException) {
       pages.remove(key)?.let(::retire)
       return false

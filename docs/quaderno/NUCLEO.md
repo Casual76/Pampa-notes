@@ -127,6 +127,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
 | Titoli, testo, tag | Sì, istantanea | L'indice cerca anche in fondo a pagine e trascrizioni lunghe. Gli estratti rispettano accenti ed emoji. Se la copertura è parziale compare un avviso. I filtri agiscono prima del limite di 200 risultati per gruppo. | [Limiti e prove del Lotto Q](PROVE.md#ricerca-nelle-lezioni-lunghe-del-lotto-q) | — | — |
+| Dispense PDF | Ricerca nel libro | La cache delle pagine PDF alimenta la ricerca senza sottrarre spazio al testo digitato o alla trascrizione. Il salto ricontrolla l'identità delle pagine e i termini della ricerca. | [Limiti e prove del Lotto W](PROVE.md#dispense-pdf-del-lotto-w) | — | — |
 | Risultato in contesto | Estratto evidenziato, apertura nel punto | La biblioteca conserva la pagina, la cella, la versione della trascrizione o il segnalibro di origine. Apre il punto in modo passivo e conserva Lettura nei passaggi dalla ricerca globale. | [Controlli del Lotto R](PROVE.md#apertura-dei-risultati-del-lotto-r) | — | — |
 | Testo del PDF | Sì | Indicizzazione progressiva in sottofondo (`pdf-text-v2.bin`) e fast path per singola pagina PDF con ripiego accent-folded (`NotebookPdfReader.findOnPage`) | **Chiuso in N5** | — | — |
 | Grafia | Samsung e OneNote cercano anche nello scritto a mano | Esclusa per scelta (D06, D53) | Fuori perimetro per scelta | — | — |

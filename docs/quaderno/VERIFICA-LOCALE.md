@@ -75,6 +75,8 @@ L'avviso «La ricerca copre solo parte dei contenuti» può comparire durante la
 
 Se la parola è in una tabella, tocca il risultato. Il foglio porta in vista la cella e indica riga e colonna. Se il testo risulta tagliato può apparire il solo contorno della cella. In una trascrizione si apre direttamente la sezione del passaggio trovato. Per ascoltarlo tocca un collegamento audio. Se eri in **Lettura** e hai usato **Cerca in tutte le note**, il risultato si apre in Lettura.
 
+Per una dispensa PDF puoi cercare anche nelle ultime pagine. Il risultato apre la pagina nella nota e indica il punto trovato. Se il libro è cambiato, ripeti la ricerca. Un PDF composto di sole scansioni richiede uno strato di testo per trovare le parole.
+
 ## Novità nelle pagine e nella biblioteca
 
 - Dopo una ricerca filtrata, **Seleziona tutto** comprende le note dei risultati mostrati. Una nota trovata in più sezioni conta una volta. Per ripartire da una ricerca senza filtri, usa **Cerca in tutte le note** dall’editor.

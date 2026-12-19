@@ -154,7 +154,7 @@ class NotebookSearchIndex private constructor(
           if (rememberPdf(key, value)) pdfChanged = true
         }
       }
-      val extracted = extractor.extract(document, pdfTextCache)
+      val extracted = extract(document)
       if (extracted == null) {
         val removed = removeLocked(id)
         if (removed) {
@@ -184,6 +184,10 @@ class NotebookSearchIndex private constructor(
       if (persist) persistIfDirtyLocked()
     }
   }
+
+  private fun extract(document: NotebookDocument) =
+    if (extractor === NotebookSearchExtractor) NotebookSearchExtractor.extract(document, pdfTextCache, keepPdfSeparate = true)
+    else extractor.extract(document, pdfTextCache)
 
   private fun Entry.sameContentAs(next: IndexedDocument): Boolean = try {
     sameSearchContent(original(this), next)
@@ -296,6 +300,23 @@ class NotebookSearchIndex private constructor(
     if (current.unavailable) {
       if (persist) persistIfDirtyLocked()
       return false
+    }
+    if (extractor === NotebookSearchExtractor) {
+      // The book owns the page address, not another copy of its text. A new
+      // header also invalidates a concurrent search over the previous page.
+      val doc = current.doc
+      val pending = pageId in doc.pendingPdfIds
+      if (pending || changed) {
+        entries[noteId] = current.withHeader(
+          if (pending) doc.copy(pendingPdfIds = doc.pendingPdfIds - pageId) else doc,
+        )
+        if (pending) {
+          dirty = true
+          contentDirty = true
+        }
+      }
+      if (persist) persistIfDirtyLocked()
+      return pending || changed
     }
     val doc = try { original(current) } catch (_: IOException) {
       current.unavailable = true
@@ -451,7 +472,7 @@ class NotebookSearchIndex private constructor(
           if ((lastMutationGen[id] ?: 0L) > startGen) return@synchronized
           val current = entries[id]
           if (current != null && current.doc.revision > doc.revision) return@synchronized
-          val extracted = extractor.extract(doc, pdfTextCache)
+          val extracted = extract(doc)
           if (extracted != null) {
             removedRevision.remove(id)
             highestRevision[id] = maxOf(highestRevision[id] ?: -1L, doc.revision)
@@ -520,6 +541,8 @@ class NotebookSearchIndex private constructor(
     val words = SearchText.queryWords(normQuery)
     fun included(kind: SearchFieldKind) = (!writtenOnly || !kind.isVoice) && (fields == null || kind in fields)
     val partial = ArrayList<Entry>()
+    val pdfQuery = if (included(SearchFieldKind.PDF) && extractor === NotebookSearchExtractor)
+      PdfPageFilter.Query(words) else null
     val rawCandidates = synchronized(lock) {
       if (closed) return SearchResponse(incomplete = incomplete)
       ensureLoadedLocked()
@@ -532,7 +555,16 @@ class NotebookSearchIndex private constructor(
           includePdf && (doc.pendingPdfIds.isNotEmpty() || doc.pdfPageKeys.any { it !in pdfTextCache || it in clippedPdf })
         ) partial += entry
       }
-      candidateEntriesLocked(words, folderScope)
+      val stored = candidateEntriesLocked(words, folderScope)
+      if (pdfQuery == null) stored else {
+        val union = LinkedHashSet(stored)
+        for (entry in entries.values) {
+          val doc = entry.doc
+          if (folderScope != null && doc.folderId !in folderScope) continue
+          if (entry !in union && doc.pdfPageKeys.any { pdfTextCache.candidate(it, pdfQuery) }) union.add(entry)
+        }
+        union
+      }
     }
     // M8 · Filtro `allowedNote` eseguito fuori dal monitor dell'indice.
     checkCancelled()
@@ -570,14 +602,26 @@ class NotebookSearchIndex private constructor(
         }
       }
 
-      // 2. Se la query ha più parole e non c'è corrispondenza esatta di frase, verifica AND tra le parole nella nota.
-      if (words.size > 1 && (bestWritten == null || (!writtenOnly && bestVoice == null))) {
-        if (bestWritten == null) {
-          bestWritten = matchAllWords(entry.doc, entry.compiled, words, voice = false, fields = fields)
+      // Any exact title, tag or typed match outranks a PDF. Otherwise, read at
+      // most one page at a time, checking its ownership again between pages.
+      if (bestWritten == null) {
+        fun pages(found: Set<String>) = if (pdfQuery == null || candidate.doc.pdfSources.isEmpty()) emptySequence()
+        else pdfSegments(candidate, pdfQuery, found, checkCancelled) { partial += candidate }
+        if (words.size > 1) {
+          bestWritten = matchAllWords(entry.doc, entry.compiled, words, voice = false, fields = fields,
+            pdf = ::pages, phrase = normQuery)
+        } else {
+          for (page in pages(emptySet())) {
+            SearchText.scanMatches(page.text, normQuery, checkCancelled) { start, end ->
+              bestWritten = buildHit(entry.doc, page, start until end, normQuery, exactPhrase = true)
+              false
+            }
+            if (bestWritten != null) break
+          }
         }
-        if (!writtenOnly && bestVoice == null) {
-          bestVoice = matchAllWords(entry.doc, entry.compiled, words, voice = true, fields = fields)
-        }
+      }
+      if (words.size > 1 && !writtenOnly && bestVoice == null) {
+        bestVoice = matchAllWords(entry.doc, entry.compiled, words, voice = true, fields = fields)
       }
 
       if (bestWritten != null || bestVoice != null) matched[entry.doc.noteId] = candidate
@@ -721,28 +765,59 @@ class NotebookSearchIndex private constructor(
     return result
   }
 
+  private fun pdfSegments(
+    candidate: Entry,
+    query: PdfPageFilter.Query,
+    found: Set<String>,
+    checkCancelled: () -> Unit,
+    onUnavailable: () -> Unit,
+  ): Sequence<IndexedSegment> = sequence {
+    val doc = candidate.doc
+    val visited = if (doc.pdfSources.size > doc.pdfPageKeys.size) hashSetOf<String>() else null
+    for (source in doc.pdfSources) {
+      checkCancelled()
+      if (source.pageId in doc.pendingPdfIds || visited?.add(source.key) == false) continue
+      val value = synchronized(lock) {
+        if (entries[doc.noteId] !== candidate) return@sequence
+        if (!pdfTextCache.candidate(source.key, query, found)) null
+        else pdfTextCache[source.key].also { if (it == null) onUnavailable() }
+      }
+      if (value != null) yield(IndexedSegment(SearchFieldKind.PDF, value, source.index, source.pageId))
+    }
+  }
+
   private fun matchAllWords(
     doc: IndexedDocument,
     compiled: List<CompiledSegment>,
     words: List<String>,
     voice: Boolean,
     fields: Set<SearchFieldKind>? = null,
+    pdf: ((Set<String>) -> Sequence<IndexedSegment>)? = null,
+    phrase: String? = null,
   ): SearchHit? {
-    val relevant = compiled.filter { it.segment.kind.isVoice == voice && (fields == null || it.segment.kind in fields) }
-    if (relevant.isEmpty()) return null
+    val relevant = compiled.asSequence().filter {
+      it.segment.kind.isVoice == voice && (fields == null || it.segment.kind in fields)
+    }
     val foundWords = LinkedHashMap<String, SearchCondition>(words.size)
-    var bestSeg: CompiledSegment? = null
+    // The map's key view stays live as the lazy sequence consumes the preceding fields and pages.
+    val segments = if (pdf == null) relevant else relevant +
+      pdf(foundWords.keys).map { CompiledSegment(it, SearchText.compile(it.text)) }
+    var bestSeg: IndexedSegment? = null
     var bestRange: IntRange? = null
     var bestTerm = ""
     var bestWeight = -1
-    for (cs in relevant) {
+    for (cs in segments) {
+      if (phrase != null && cs.segment.kind == SearchFieldKind.PDF) {
+        val match = cs.find(phrase)
+        if (match != null) return buildHit(doc, cs.segment, match, phrase, exactPhrase = true)
+      }
       var segMatches = 0
       var firstRange: IntRange? = null
       var firstTerm = ""
       for (word in words) {
         val r = cs.find(word)
         if (r != null) {
-          foundWords.getOrPut(word) { cs.segment.condition(r, word) }
+          foundWords.getOrPut(word) { cs.segment.condition(r, word, doc) }
           segMatches++
           if (firstRange == null || r.first < firstRange.first) {
             firstRange = r
@@ -753,15 +828,25 @@ class NotebookSearchIndex private constructor(
       if (segMatches > 0 && firstRange != null) {
         val w = segMatches * 100 + fieldPriority(cs.segment.kind)
         if (w > bestWeight) {
+          // A later PDF page may cover several words which were previously
+          // scattered across the book. Anchor them here to avoid opening unrelated pages.
+          if (cs.segment.kind == SearchFieldKind.PDF && segMatches > 1) {
+            for (word in words) {
+              val prior = foundWords[word] ?: continue
+              if (prior.kind != SearchFieldKind.PDF || prior.pageId == cs.segment.pageId) continue
+              val match = cs.find(word) ?: continue
+              foundWords[word] = cs.segment.condition(match, word, doc)
+            }
+          }
           bestWeight = w
-          bestSeg = cs
+          bestSeg = cs.segment
           bestRange = firstRange
           bestTerm = firstTerm
         }
       }
     }
     if (foundWords.size < words.size || bestSeg == null || bestRange == null) return null
-    return buildHit(doc, bestSeg.segment, bestRange, bestTerm, exactPhrase = false,
+    return buildHit(doc, bestSeg, bestRange, bestTerm, exactPhrase = false,
       conditions = foundWords.values.toList())
   }
 
@@ -1275,7 +1360,7 @@ class NotebookSearchIndex private constructor(
     private const val PDF_MAGIC = 0x504E5054   // "PNPT"
     // Keep the paths: an earlier derived cache must be retired on the next load, even at the
     // same PN revision. The reverse transition also rebuilds from the original documents.
-    private const val SCHEMA_VERSION = 7
+    private const val SCHEMA_VERSION = 8
     private const val PDF_SCHEMA_VERSION = 4
     private const val MAX_PDF_PAGE_CHARS = 65_536
     private const val MAX_SEGMENT_BYTES = 262_144

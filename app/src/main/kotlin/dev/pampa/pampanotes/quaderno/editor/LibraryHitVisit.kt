@@ -54,9 +54,9 @@ internal fun LibraryHitVisit(
       return@LaunchedEffect
     }
     val position = jump.position
-    if (position != null) {
+    if (position != null && position.source !is SearchSource.Pdf) {
       val valid = withContext(Dispatchers.Default) { position.appliesTo(doc) }
-      if (!valid || !stillHere()) {
+      if (!valid || !stillHere() || !cache.pdf.verifySupportingPages(doc, position) || !stillHere()) {
         changed()
         return@LaunchedEffect
       }
@@ -82,10 +82,15 @@ internal fun LibraryHitVisit(
       }
     } else when (jump.field) {
       SearchFieldKind.PDF -> {
-        val terms = listOf(jump.query) + SearchText.queryWords(SearchText.normalizeQuery(jump.query))
         val match = try {
-          terms.distinct().filter { it.length <= SearchText.MAX_QUERY_LENGTH }.firstNotNullOfOrNull { term ->
-            cache.pdf.findOnPage(doc, initial.index, term).matches.firstOrNull()
+          if (position != null) {
+            cache.pdf.findOnPage(doc, initial.index, jump.query, expected = position).matches.singleOrNull()
+          } else {
+            // Compatibility with explicit page jumps without an indexed address.
+            val terms = listOf(jump.query) + SearchText.queryWords(SearchText.normalizeQuery(jump.query))
+            terms.distinct().filter { it.length <= SearchText.MAX_QUERY_LENGTH }.firstNotNullOfOrNull { term ->
+              cache.pdf.findOnPage(doc, initial.index, term).matches.firstOrNull()
+            }
           }
         } catch (cancelled: CancellationException) {
           throw cancelled
