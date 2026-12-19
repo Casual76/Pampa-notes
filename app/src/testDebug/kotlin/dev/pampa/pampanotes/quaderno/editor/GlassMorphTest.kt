@@ -44,6 +44,8 @@ import dev.pampa.pampanotes.quaderno.tools.DockFace
 import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import dev.pampa.pampanotes.quaderno.tools.NotebookWheel
+import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.quaderno.tools.toolDock
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import io.mockk.mockk
@@ -440,6 +442,47 @@ class GlassMorphTest {
     action(R.string.qlotto4_eyedropper_cancel).assertIsDisplayed()
     action(R.string.qtools_undo).assertDoesNotExist()
     one(journey { eyedropper = false })
+  }
+
+  @Test fun thePaletteGrowsFromItsDockAndReturnsThroughTheSamePlane() {
+    var wheel by mutableStateOf<WheelPlacement?>(null)
+    var x = Float.NaN
+    val tools = NotebookTools(EditorTool.PEN)
+    scene {
+      DockCapsule(
+        Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height },
+        overSheet = {
+          wheel?.let { placement ->
+            Box(Modifier.fillMaxSize().padding(bottom = dockHeight.dp)) {
+              NotebookWheel(placement, tools, {}, false, true, true, {}, {}, { wheel = null })
+            }
+          }
+        },
+      ) {
+        toolDock(tools, {}, false, true, true, {}, {}, onWheel = {
+          val at = ScreenPoint(x - 8.0, 884.0 - dockHeight)
+          wheel = WheelPlacement(at, at.copy(y = at.y - 136), 136.0)
+        }, wheelPosition = { x = it })
+      }
+    }
+    assertTrue(x.isFinite())
+    val before = FluidGlassContainerDiagnostics.lastRest.single { it.id == "dock" }.bounds
+    val start = journey { action(R.string.qtools_wheel).performClick() }
+    assertEquals(start.toString(), "dock", start.born("wheel"))
+    settle()
+    assertEquals(before, FluidGlassContainerDiagnostics.lastRest.single { it.id == "dock" }.bounds)
+    val point = ScreenPoint(400.0, 360.0)
+    val move = journey { wheel = WheelPlacement(point, point, 136.0) }
+    assertTrue(move.toString(), "wheel" in move.kept())
+    settle()
+    val back = journey { action(R.string.qtools_wheel).performClick() }
+    assertTrue(back.toString(), "wheel" in back.kept())
+    settle()
+    val end = journey { wheel = null }
+    assertEquals(end.toString(), "dock", end.left("wheel"))
+    action(R.string.qtools_close).assertDoesNotExist()
+    settle()
+    assertEquals(before, FluidGlassContainerDiagnostics.lastRest.single { it.id == "dock" }.bounds)
   }
 
   @Test fun offersOverTheSheetComeAndGoThroughTheLens() {

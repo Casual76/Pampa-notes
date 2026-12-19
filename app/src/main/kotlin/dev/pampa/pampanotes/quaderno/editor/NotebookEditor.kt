@@ -1001,7 +1001,8 @@ internal fun NotebookEditor(
         Box(Modifier.fillMaxSize().background(surround).glassBackdropSource(backdrop, frozen = freezeBackdrop)) {
           Box(sheetInset) {
             AndroidView(
-              modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
+              modifier = Modifier.fillMaxSize().paperUnderWheel(if (wheel != null) canvas else null)
+                .semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
                 editorDrafts?.attach(session, sheet.editor)
@@ -1011,6 +1012,7 @@ internal fun NotebookEditor(
                 sheet.onGestureStart = { onEditorInput(); selectionWork.cancel(); pasteOffer = null; shapeRevert = null }
                 sheet.editor.onInput = onEditorInput
                 sheet.onWheel = { wheel = it }
+                sheet.wheelOpen = { wheel != null }
                 sheet.onShapeStraightened = { pid, raw, straight -> shapeRevert = Triple(pid, raw, straight) }
                 sheet.onSelection = {
                   selectionWork.cancel()
@@ -1143,6 +1145,8 @@ internal fun NotebookEditor(
               },
               onReset = null,
               onRelease = {
+                it.onWheel = {}
+                it.wheelOpen = { false }
                 it.onHoverInvalidate = null
                 it.onInteractingChange = {}
                 it.wet.detach()
@@ -1217,6 +1221,7 @@ internal fun NotebookEditor(
         val typing = !readingOnly && selection.isEmpty() && tools.selected == EditorTool.TEXT
         val stack = typing && with(density) { availableHeight.toDp() >= 224.dp }
         // Una capsula sola per strumenti, formato, selezione, contagocce e lettura: cambia forma, non si scambia.
+        val wheelOrigin = remember { floatArrayOf(Float.NaN) }
         DockCapsule(
           modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dock.now = it.height },
           below = {
@@ -1224,6 +1229,63 @@ internal fun NotebookEditor(
               canvas?.editor, formatting, dark && page.paperFollowsTheme,
               { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
             else null
+          },
+          overSheet = {
+            wheel?.let { placement ->
+              Box(sheetInset) {
+                NotebookWheel(
+                  placement = placement,
+                  // A second release can move the wheel before Compose has
+                  // replaced these commands at their old coordinates.
+                  onCover = { box, compact -> canvas?.wheelCover(box, compact) },
+                  onHover = { canvas?.wheelHover(it) != false || wheel != placement },
+                  tools = tools,
+                  onTools = ::setTools,
+                  dark = dark && page.paperFollowsTheme,
+                  canUndo = state.canUndo,
+                  canRedo = state.canRedo,
+                  onUndo = undo,
+                  onRedo = redo,
+                  onDismiss = { wheel = null },
+                  recents = recentColors,
+                  onEyedropper = ::startEyedropper,
+                  quickAction = wheelQuickAction,
+                  onQuickAction = { action ->
+                    when (action) {
+                      WheelQuickAction.RULER -> {
+                        eyedropperActive = false
+                        canvas?.settleInk()
+                        rulerVisible = !rulerVisible
+                      }
+                      WheelQuickAction.EYEDROPPER -> startEyedropper()
+                      WheelQuickAction.LASSO -> setTools(tools.copy(selected = EditorTool.LASSO))
+                      WheelQuickAction.TAPE -> setTools(tools.copy(selected = EditorTool.TAPE))
+                      WheelQuickAction.ERASER -> setTools(tools.copy(selected = EditorTool.ERASER))
+                      WheelQuickAction.KEYBOARD -> {
+                        setTools(tools.copy(selected = EditorTool.TEXT))
+                        canvas?.editor?.focusForTyping()
+                      }
+                      WheelQuickAction.INSERT_SPACE -> {
+                        finish()
+                        focus.clearFocus()
+                        if (page.pdf == null) insertSpaceOpen = true
+                        else onNotice(R.string.qlottoe_insert_space_unavailable)
+                      }
+                      WheelQuickAction.NEW_PAGE -> {
+                        finish()
+                        focus.clearFocus()
+                        if (note.paginated) {
+                          session.insertPage()
+                          canvas.displayPageChange(session, reading)
+                        } else {
+                          session.insertVerticalSpace(state.index, page.height, 480f)
+                        }
+                      }
+                    }
+                  },
+                )
+              }
+            }
           },
           face = {
             when {
@@ -1272,8 +1334,8 @@ internal fun NotebookEditor(
                   onWheel = {
                     eyedropperActive = false
                     canvas?.eyedropperActive = false
-                    canvas?.showWheel()
-                  }, study = canvas?.study,
+                    canvas?.showWheelFromDock(wheelOrigin[0])
+                  }, wheelPosition = { wheelOrigin[0] = it }, study = canvas?.study,
                   onKeyboard = { canvas?.editor?.focusForTyping() },
                   clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                     StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
@@ -1300,57 +1362,6 @@ internal fun NotebookEditor(
             }
           },
         )
-        wheel?.let { placement ->
-          Box(Modifier.matchParentSize().padding(horizontal = gutter)) {
-            NotebookWheel(
-              placement = placement,
-              tools = tools,
-              onTools = ::setTools,
-              dark = dark && page.paperFollowsTheme,
-              canUndo = state.canUndo,
-              canRedo = state.canRedo,
-              onUndo = undo,
-              onRedo = redo,
-              onDismiss = { wheel = null },
-              recents = recentColors,
-              onEyedropper = ::startEyedropper,
-              quickAction = wheelQuickAction,
-              onQuickAction = { action ->
-                when (action) {
-                  WheelQuickAction.RULER -> {
-                    eyedropperActive = false
-                    canvas?.settleInk()
-                    rulerVisible = !rulerVisible
-                  }
-                  WheelQuickAction.EYEDROPPER -> startEyedropper()
-                  WheelQuickAction.LASSO -> setTools(tools.copy(selected = EditorTool.LASSO))
-                  WheelQuickAction.TAPE -> setTools(tools.copy(selected = EditorTool.TAPE))
-                  WheelQuickAction.ERASER -> setTools(tools.copy(selected = EditorTool.ERASER))
-                  WheelQuickAction.KEYBOARD -> {
-                    setTools(tools.copy(selected = EditorTool.TEXT))
-                    canvas?.editor?.focusForTyping()
-                  }
-                  WheelQuickAction.INSERT_SPACE -> {
-                    finish()
-                    focus.clearFocus()
-                    if (page.pdf == null) insertSpaceOpen = true
-                    else onNotice(R.string.qlottoe_insert_space_unavailable)
-                  }
-                  WheelQuickAction.NEW_PAGE -> {
-                    finish()
-                    focus.clearFocus()
-                    if (note.paginated) {
-                      session.insertPage()
-                      canvas.displayPageChange(session, reading)
-                    } else {
-                      session.insertVerticalSpace(state.index, page.height, 480f)
-                    }
-                  }
-                }
-              },
-            )
-          }
-        }
       }
     }
   }

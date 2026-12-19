@@ -6,10 +6,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -35,7 +37,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
-import kotlinx.coroutines.delay
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
@@ -45,9 +46,9 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassContentTransition
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassNested
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
-import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidIconSize
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.currentGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.fluidCapsuleInsets
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassContentAnchor
@@ -56,6 +57,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidGlassPanel
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassTouchShield
 import dev.antigravity.fluidengine.ui.fluid.fluidNotificationAvoidance
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
+import kotlinx.coroutines.delay
 
 internal enum class DockKind { Tools, Formatting, Selection, Eyedropper, Reading }
 
@@ -84,6 +86,7 @@ private val DockRoom = FluidFloatingCapsuleDefaults.Height * 2 + FluidMetrics.Gl
 internal fun DockCapsule(
   modifier: Modifier = Modifier,
   below: @Composable () -> DockFace? = { null },
+  overSheet: (@Composable BoxScope.() -> Unit)? = null,
   face: @Composable () -> DockFace?,
 ) {
   // Fuori dal piano: i pannelli che un dock apre non sono pezzi del suo vetro.
@@ -109,19 +112,15 @@ internal fun DockCapsule(
     rested = turn
   }
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-    FluidGlassContainer(
-      modifier
-        .fluidCapsuleInsets(FluidFloatingCapsulePlacement.ReplacingTabBar, avoidKeyboard = true)
-        // Viaggia solo ciò che si sposta dentro il piano: il suo riquadro tiene sempre il posto di due capsule, e la
-        // tastiera lo porta con sé senza cambiarlo. Alla pagina si dice l'altezza di quelle che ci sono.
-        .layout { measurable, constraints ->
-          val plane = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-          val taken = constraints.constrainHeight(height)
-          layout(plane.width, taken) { plane.place(0, taken - plane.height) }
-        }
-        // Il vetro in viaggio non lascia passare i tocchi al foglio.
-        .fluidGlassTouchShield(),
-    ) {
+    val room = modifier
+      .fluidCapsuleInsets(FluidFloatingCapsulePlacement.ReplacingTabBar, avoidKeyboard = true)
+      // Keep space for two faces, but report only the occupied height to the page.
+      .layout { measurable, constraints ->
+        val plane = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        val taken = constraints.constrainHeight(height)
+        layout(plane.width, taken) { plane.place(0, taken - plane.height) }
+      }
+    val controls: @Composable () -> Unit = {
       Box(Modifier.fillMaxWidth().heightIn(min = DockRoom), contentAlignment = Alignment.BottomCenter) {
         Box {
           Column(
@@ -135,6 +134,18 @@ internal fun DockCapsule(
           if (turn != rested) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
             awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
           })
+        }
+      }
+    }
+    // The full-size plane stays mounted. A wheel opened from the dock
+    // starts on its rim and can return to it without moving the sheet.
+    if (overSheet == null) {
+      FluidGlassContainer(room.fluidGlassTouchShield()) { controls() }
+    } else {
+      FluidGlassContainer(Modifier.fillMaxSize().fluidGlassTouchShield()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+          Box(room) { controls() }
+          overSheet()
         }
       }
     }

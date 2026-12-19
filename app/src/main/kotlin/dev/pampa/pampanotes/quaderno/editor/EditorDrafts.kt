@@ -44,6 +44,23 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     if (inputs[session]?.get() === view) inputs.remove(session)
   }
 
+  fun cancelWheelPen(session: NotebookSession) {
+    (inputs[session]?.get()?.parent as? NotebookSheet)?.cancelWheelPen()
+  }
+
+  fun idleWheelExit(session: NotebookSession, time: Long) =
+    (inputs[session]?.get()?.parent as? NotebookSheet)?.idleWheelExit(time)
+
+  fun pressedOnWheel(session: NotebookSession, pointer: Int): Boolean {
+    val sheet = inputs[session]?.get()?.parent as? NotebookSheet ?: return false
+    return sheet.pressedOnWheel(pointer)
+  }
+
+  fun stationaryButton(session: NotebookSession, event: android.view.MotionEvent): Boolean {
+    val sheet = inputs[session]?.get()?.parent as? NotebookSheet ?: return false
+    return sheet.stationaryButton(event)
+  }
+
   fun finishInput(session: NotebookSession) {
     inputs[session]?.get()?.publishBeforeLeaving()
   }

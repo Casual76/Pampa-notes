@@ -85,6 +85,7 @@ internal open class NotebookSheet(
   var onPictureNotice: (Int) -> Unit = {}
   internal val commands = SelectionCommands(this)
   var onWheel: (WheelPlacement?) -> Unit = {}
+  var wheelOpen: () -> Boolean = { false }
   var onSelection: (Set<String>) -> Unit = {}
   var onImage: (PageImage) -> Unit = {}
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
@@ -1102,14 +1103,25 @@ internal open class NotebookSheet(
     // MEDIUM #12 · Rifiuta sempre rilasci fuori dalla viewport prima di applicare lo spostamento mancino.
     if (at != null && (at.x !in 0.0..width.toDouble() || at.y !in 0.0..height.toDouble())) return
     wet.handoff()
-    val radius = resources.displayMetrics.density * 116.0
+    val dp = resources.displayMetrics.density
+    val radius = dp * 136.0
+    // Keep the release itself in the neutral centre even in left-handed mode.
     val target = when {
       at == null -> ScreenPoint(if (leftHanded) width * 0.28 else width / 2.0, height / 2.0)
-      leftHanded -> ScreenPoint((at.x + radius * 0.65).coerceIn(0.0, width.toDouble()), at.y)
+      leftHanded -> ScreenPoint((at.x + dp * 14).coerceIn(0.0, width.toDouble()), at.y)
       else -> at
     }
-    val placement = transform?.placeWheel(target, radius)
-    if (placement != null) onWheel(placement)
+    val placement = transform?.placeWheel(target, radius) ?: return
+    touch.interruptWheel()
+    onWheel(if (at == null) placement else placement.copy(anchor = at))
+  }
+
+  /** The tool dock and the sheet can have different horizontal insets. */
+  fun showWheelFromDock(windowX: Float) {
+    if (!windowX.isFinite() || height == 0) return showWheel()
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    showWheel(ScreenPoint((windowX - location[0]).toDouble().coerceIn(0.0, width.toDouble()), height.toDouble()))
   }
 
   fun visibleCenter(): SheetPoint = transform?.let {
@@ -1589,6 +1601,94 @@ internal open class NotebookSheet(
     }
   }
 
+  private var cover: WheelCover? = null
+
+  internal fun wheelCover(bounds: androidx.compose.ui.geometry.Rect, compact: Boolean) {
+    getLocationInWindow(hoverOrigin)
+    cover = WheelCover(bounds.translate(-hoverOrigin[0].toFloat(), -hoverOrigin[1].toFloat()), compact)
+  }
+
+  internal fun underWheel(from: SheetPoint, to: SheetPoint, radius: Float): Boolean =
+    cover?.crosses(pageToScreen(from), pageToScreen(to), radius * pageScale()) ?: true
+
+  internal fun wheelPenOnPaper(event: MotionEvent) {
+    if (!touch.wheelEraser && !touch.canTakeWheelEraser(event)) return
+    if (!wheelOpen() || !isShown || !hasWindowFocus() || readingOnly || eyedropperActive) {
+      cancelWheelPen()
+      return
+    }
+    getLocationOnScreen(hoverOrigin)
+    val local = MotionEvent.obtain(event)
+    try {
+      local.setLocation(event.rawX - hoverOrigin[0], event.rawY - hoverOrigin[1])
+      if (touch.wheelEraser) {
+        touch.consume(local)
+        if (!touch.wheelEraser) onWheel(null)
+      } else {
+        scroll.stop()
+        readingMark.clear()
+        onGestureStart()
+        listening.cancelTap()
+        touch.takeWheelEraser(local)
+      }
+    } finally { local.recycle() }
+  }
+
+  internal fun cancelWheelPen() {
+    if (touch.wheelEraser) touch.cancel()
+  }
+
+  internal fun idleWheelExit(time: Long): MotionEvent? =
+    if (wheelOpen() && !readingOnly && isShown && hasWindowFocus()) touch.idleWheelExit(time) else null
+
+  internal fun pressedOnWheel(id: Int) = wheelOpen() && touch.pressedOnWheel(id)
+
+  internal fun stationaryButton(event: MotionEvent): Boolean {
+    if (readingOnly || !isShown || !hasWindowFocus()) return false
+    val previous = touch.changedButtonAtRest(event) ?: return false
+    getLocationOnScreen(hoverOrigin)
+    val x = event.rawX - hoverOrigin[0]
+    val y = event.rawY - hoverOrigin[1]
+    if (kotlin.math.abs(x - previous.x) > .01 || kotlin.math.abs(y - previous.y) > .01) return false
+    val local = MotionEvent.obtain(event)
+    try {
+      local.setLocation(x, y)
+      return touch.generic(local, fromWindow = true)
+    } finally { local.recycle() }
+  }
+
+  // A hover directly above a button belongs to Compose. Feed the same pen
+  // cycle as on the paper, in coordinates local to this Android view.
+  fun wheelHover(event: MotionEvent): Boolean {
+    if (readingOnly || !wheelOpen()) return true
+    // When the finger leaves first, Compose can send the next sample to
+    // the glass instead of the sheet. Finish the same eraser contact there.
+    if (touch.wheelEraser && event.pointerCount == 1 && event.isStylus(0) &&
+      (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP)) {
+      wheelPenOnPaper(event)
+      return true
+    }
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE,
+      MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> return touch.blockWheelCommand(event)
+      MotionEvent.ACTION_CANCEL -> touch.cancel()
+      MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT,
+      MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+        if (event.pointerCount != 1 || (event.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS &&
+          event.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER)) return false
+        getLocationOnScreen(hoverOrigin)
+        val local = MotionEvent.obtain(event)
+        try {
+          local.setLocation(event.rawX - hoverOrigin[0], event.rawY - hoverOrigin[1])
+          touch.generic(local)
+        } finally { local.recycle() }
+      }
+    }
+    return false
+  }
+
+  private val hoverOrigin = IntArray(2)
+
   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
     scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
 
@@ -1618,6 +1718,12 @@ internal open class NotebookSheet(
     if (!touch.acceptsContact(event) && !scroll.dragging) return true
     var stoppedFling = false
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      if (wheelOpen() && !touch.startsErasing(event)) {
+        onWheel(null)
+        scroll.stop()
+        touch.dismissWheel(event)
+        return true
+      }
       // MEDIUM #7 · Spegne subito il cursore hover anche su tocchi diretti verso l'editor testo.
       touch.clearHover()
       readingMark.clear()

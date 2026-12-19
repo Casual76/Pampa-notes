@@ -59,6 +59,16 @@ internal val EditorTool.icon: ImageVector
     EditorTool.TAPE -> InkSymbols.tape
   }
 
+internal val Brush.tipIcon: ImageVector
+  get() = when (this) {
+    Brush.FOUNTAIN -> InkSymbols.fountain
+    Brush.MONOLINE -> InkSymbols.ballpoint
+    Brush.PENCIL -> EditorTool.PEN.icon
+    Brush.BRUSH -> InkSymbols.brush
+    Brush.HIGHLIGHTER -> InkSymbols.marker
+    Brush.TAPE -> InkSymbols.tape
+  }
+
 internal val penStyles = mapOf(
   Brush.FOUNTAIN to R.string.qtools_pressure,
   Brush.MONOLINE to R.string.qtools_monoline,
@@ -169,7 +179,7 @@ internal fun ToolChoice(
     if (favorite == null && description != null) stateDescription = description
   }.then(if (chosen) Modifier.background(scheme.primaryContainer, FluidCapsuleShape) else Modifier)
   FluidCapsuleAction(
-    icon = if (tool == EditorTool.PEN && (favorite ?: tools.pen).brush == Brush.FOUNTAIN) InkSymbols.fountain else tool.icon,
+    icon = if (tool == EditorTool.PEN) (favorite ?: tools.pen).brush.tipIcon else tool.icon,
     contentDescription = when {
       favorite != null && description != null -> description
       tool == EditorTool.PEN && tools.selected == EditorTool.TEXT -> stringResource(R.string.qn_use_pen)

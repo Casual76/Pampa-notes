@@ -1,10 +1,10 @@
 package dev.pampa.pampanotes.quaderno.tools
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
@@ -15,38 +15,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.LayoutDirection
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassNamespace
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
-import dev.antigravity.fluidengine.ui.fluid.fluidTransitionSource
-import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidColorRow
 import dev.antigravity.fluidengine.ui.fluid.FluidColorWell
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRecentColors
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.FluidTransitionSource
+import dev.antigravity.fluidengine.ui.fluid.fluidTransitionSource
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.Redo
 import dev.antigravity.fluidengine.ui.fluid.icons.Tune
 import dev.antigravity.fluidengine.ui.fluid.icons.Undo
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidRecentColors
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListRow
-import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
+import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.quaderno.editor.TapeStudy
+import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
 
 /** Gli strumenti della capsula in fondo al foglio; il pannello di uno strumento nasce dal suo tasto. */
 @Composable
@@ -74,6 +76,7 @@ internal fun toolDock(
   onEyedropper: (() -> Unit)? = null,
   /** Dove sono scorsi gli strumenti su un telefono: chi tiene la capsula lo ritrova dopo selezione e contagocce. */
   scroll: ScrollState = rememberScrollState(),
+  wheelPosition: ((Float) -> Unit)? = null,
 ): DockFace {
   val namespace = rememberFluidGlassNamespace()
   var origin by remember { mutableStateOf<Any?>(null) }
@@ -83,7 +86,9 @@ internal fun toolDock(
     FluidCapsuleAction(
       icon = FluidIcons.Palette,
       contentDescription = stringResource(R.string.qtools_wheel),
-      modifier = Modifier.inkSample(tools.activePen, dark),
+      modifier = Modifier.inkSample(tools.activePen, dark).onGloballyPositioned {
+        wheelPosition?.invoke(it.positionInWindow().x + it.size.width / 2f)
+      },
       onClick = onWheel,
     )
     ToolAnchor(Options.Settings, namespace) {
@@ -94,7 +99,7 @@ internal fun toolDock(
   val guide = origin == Options.Guide
   val panelIcon = when {
     guide -> InkSymbols.guide
-    tools.selected == EditorTool.PEN && tools.pen.brush == Brush.FOUNTAIN -> InkSymbols.fountain
+    tools.selected == EditorTool.PEN -> tools.pen.brush.tipIcon
     else -> tools.selected.icon
   }
   NotebookToolPanel(
