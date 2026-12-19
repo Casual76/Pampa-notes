@@ -79,6 +79,7 @@
 | D69 | Una linea a margine che affianca più pagine continua oltre i salti. **Il testo resta a grandezza normale** anche con «Adatta su una pagina A4». | Alessio, 19/12 · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) |
 | D70 | Toccando una parola scritta a mano, **avviare subito il riascolto**. La lista serve quando i momenti sono distanti o le registrazioni sono diverse. | Alessio, 19/12 · [AQ01](PROVE.md#riascolto-della-parola-del-lotto-aq) |
 | D71 | Se il passaggio collegato alla parola è stato tagliato, **partire dal punto rimasto più vicino**. L’anticipo di D35 si applica al punto raggiungibile. | Alessio, 19/12 · [AQ02](PROVE.md#riascolto-della-parola-del-lotto-aq) |
+| D72 | **Annulla e Ripeti sono immediati** anche appena sollevata la penna. Ignorare gli appoggi larghi e i contatti ritirati da Android. | Alessio, 19/12 · [AS01](PROVE.md#palmo-e-gesti-del-lotto-as) |
 
 ## Scelte affidate al progetto
 
