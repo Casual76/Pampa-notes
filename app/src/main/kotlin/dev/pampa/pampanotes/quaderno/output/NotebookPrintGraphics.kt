@@ -48,20 +48,20 @@ internal class PrintGraphics(
     if (!layer.raster) {
       drawPaper(canvas, slice.bottom - slice.top, null)
     } else {
-      raster(slice.top, slice.bottom, images, includeInk = layer.rasterInk, kind = kind) { bitmap ->
+      raster(slice.top, slice.bottom, images, includeInk = layer.rasterInk, kind = kind, indexed = layer.indexed) { bitmap ->
         canvas.drawBitmap(bitmap, null, RectF(0f, slice.top, page.width, slice.bottom), paint)
       }
     }
-    if (!layer.rasterInk) ink.drawLayer(canvas, page.strokes, identity, false, kind)
+    if (!layer.rasterInk) ink.drawLayer(canvas, page.strokes, identity, false, kind, snapshot = layer.indexed)
   }
 
   suspend fun drawTape(canvas: Canvas, layer: PrintLayer) {
     if (layer.rasterInk) {
       val slice = layer.slice
-      graphic(slice.top, slice.bottom, InkLayer.TAPE) { bitmap ->
+      raster(slice.top, slice.bottom, emptyList(), includeInk = true, kind = InkLayer.TAPE, indexed = layer.indexed) { bitmap ->
         canvas.drawBitmap(bitmap, null, RectF(0f, slice.top, page.width, slice.bottom), paint)
       }
-    } else ink.drawLayer(canvas, page.strokes, identity, false, InkLayer.TAPE)
+    } else ink.drawLayer(canvas, page.strokes, identity, false, InkLayer.TAPE, snapshot = layer.indexed)
   }
 
   suspend fun graphic(top: Float, bottom: Float, kind: InkLayer, consume: (Bitmap) -> Unit) {
@@ -95,6 +95,7 @@ internal class PrintGraphics(
     maxScale: Float = 2f,
     selection: SheetArea? = null,
     kind: InkLayer = InkLayer.ALL,
+    indexed: Boolean = false,
     consume: (Bitmap) -> Unit,
   ) {
     val height = bottom - top
@@ -118,7 +119,7 @@ internal class PrintGraphics(
       canvas.scale(w / width, h / height)
       canvas.translate(-left, -top)
       if (kind == InkLayer.TAPE) {
-        ink.drawLayer(canvas, page.strokes, identity, false, kind)
+        ink.drawLayer(canvas, page.strokes, identity, false, kind, snapshot = indexed)
         consume(bitmap)
         return
       }
@@ -160,7 +161,7 @@ internal class PrintGraphics(
         }
       }
       currentCoroutineContext().ensureActive()
-      if (includeInk) ink.drawLayer(canvas, page.strokes, identity, false, kind)
+      if (includeInk) ink.drawLayer(canvas, page.strokes, identity, false, kind, snapshot = indexed)
       consume(bitmap)
     } finally {
       bitmap.recycle()

@@ -155,6 +155,16 @@ internal object TextTableRenderer {
     return MeasuredTable(safeWidth, totalHeight, colWidths, rowHeights, layouts)
   }
 
+  /** Interior horizontal rules, relative to the top of the measured table. */
+  fun rowBreaks(measured: MeasuredTable): List<Int> = buildList {
+    var y = OUTER_GAP
+    for (row in 0 until measured.rowHeights.lastIndex) {
+      y += measured.rowHeights[row]
+      if (y >= measured.totalHeight - OUTER_GAP) break
+      add(y)
+    }
+  }
+
   private fun MeasuredTable.gridHeight() =
     minOf(rowHeights.sum(), (totalHeight - 2 * OUTER_GAP).coerceAtLeast(MIN_ROW_HEIGHT)).toFloat()
 

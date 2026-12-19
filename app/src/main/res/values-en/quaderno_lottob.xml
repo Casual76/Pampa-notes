@@ -15,7 +15,11 @@
   <string name="qlottob_export_missing_visual">Required PDF backgrounds or images are missing (%1$d). Recover them before exporting.</string>
   <string name="qlottob_export_missing_audio_info">%1$d recordings have audio not yet available: export can still proceed without audio.</string>
   <string name="qlottob_export_figure_outside">At least one inline image extends outside the page bounds: Word (.docx) does not support it. Switch to PDF or resize the image.</string>
-  <string name="qlottob_export_oversized_notice">Found %1$d elements taller than one A4 page.</string>
+  <string name="qlottob_export_oversized_notice">Items taller than A4 to split or fit · %1$d</string>
+  <string name="qap_keep_cuts">That change would exceed the 512-page PDF limit. Your previous breaks are still in place.</string>
+  <string name="qap_review_after_restart">Android restarted the app. Review the page breaks again before exporting.</string>
+  <string name="qap_margin_line">Margin lines continue across page breaks even with Fit. Text alongside them keeps its normal size.</string>
+  <string name="qap_fit_slice">Fitted to %1$d%% of normal size</string>
   <string name="qlottob_export_oversized_split">Split across pages</string>
   <string name="qlottob_export_oversized_fit">Fit on one A4 page</string>
   <string name="qlottob_export_pagination_button">A4 page break preview</string>

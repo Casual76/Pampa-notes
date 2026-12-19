@@ -15,7 +15,11 @@
   <string name="qlottob_export_missing_visual">Mancano sfondi PDF o immagini necessari (%1$d). Recuperali prima di esportare.</string>
   <string name="qlottob_export_missing_audio_info">%1$d registrazioni hanno audio non ancora disponibile: l’esportazione può comunque procedere senza l’audio.</string>
   <string name="qlottob_export_figure_outside">Almeno una foto in linea esce dai bordi della pagina: Word (.docx) non la supporta. Scegli PDF oppure ridimensiona la foto.</string>
-  <string name="qlottob_export_oversized_notice">Sono presenti %1$d elementi più alti di una pagina A4.</string>
+  <string name="qlottob_export_oversized_notice">Elementi più alti di un A4 da dividere o adattare · %1$d</string>
+  <string name="qap_keep_cuts">La modifica supera il limite di 512 pagine del PDF. I salti precedenti sono rimasti invariati.</string>
+  <string name="qap_review_after_restart">Android ha riavviato l’app. Controlla di nuovo i salti di pagina prima di esportare.</string>
+  <string name="qap_margin_line">Le linee a margine seguono i salti di pagina anche con Adatta. Il testo accanto mantiene la sua grandezza.</string>
+  <string name="qap_fit_slice">Adattata al %1$d%% della grandezza normale</string>
   <string name="qlottob_export_oversized_split">Dividi su più pagine</string>
   <string name="qlottob_export_oversized_fit">Adatta su una pagina A4</string>
   <string name="qlottob_export_pagination_button">Anteprima e salti pagina A4</string>

@@ -75,6 +75,8 @@
 | D65 | Il foglio «Carta per le nuove note» **resta aperto** dopo la scelta della carta: carta e passo delle righe si scelgono insieme, e lo chiude l'utente. | N2 |
 | D66 | **Un tasto nasce da un vicino e ci rientra.** Quando un tasto si aggiunge, se ne va o va messo in risalto si usa il piano flottante dell'engine, con il layout pensato per questo. Mai un tasto che compare dal niente. Vale per tutte le app. | Alessio, 17/12 |
 | D67 | Quando la gomma attraversa il margine fra due pagine già visibili, cancella su entrambe. **Un solo Annulla** ripristina tutta la passata. Un salto di pagina o un cambio di zoom interrompe il gesto. | Alessio, 19/12 · [AO01](PROVE.md#gomma-fra-le-pagine-del-lotto-ao) |
+| D68 | Nel PDF di un foglio continuo togliere le pagine completamente vuote in fondo aggiunte in automatico. **Conservare i salti scelti dall’utente**, anche quando lasciano una pagina vuota. | Alessio, 19/12 · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) |
+| D69 | Una linea a margine che affianca più pagine continua oltre i salti. **Il testo resta a grandezza normale** anche con «Adatta su una pagina A4». | Alessio, 19/12 · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) |
 
 ## Scelte affidate al progetto
 
