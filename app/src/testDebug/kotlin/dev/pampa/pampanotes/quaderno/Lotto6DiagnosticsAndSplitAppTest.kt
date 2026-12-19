@@ -136,6 +136,45 @@ class Lotto6DiagnosticsAndSplitAppTest {
     assertEquals(0L, snapAfter.frames.totalFrames)
   }
 
+  @Test fun missingFrameBudgetOrInconsistentTimerCannotCertifyAFrame() {
+    QuadernoMetrics.recordWindowFrame(11_000_000L, 7_000_000L, 0f, 0, 0)
+    QuadernoMetrics.recordWindowFrame(11_000_000L, 7_000_000L, Float.NaN, 0, 0)
+    QuadernoMetrics.recordWindowFrame(1L, 7_000_000L, 120f, 0, 2)
+    val missing = QuadernoMetrics.snapshot().frames
+    assertEquals(0L, missing.totalFrames)
+    assertEquals(5L, missing.lostReports)
+    QuadernoMetrics.recordWindowFrame(11_000_000L, 7_000_000L, 120f, 0, 0)
+    val measured = QuadernoMetrics.snapshot().frames
+    assertEquals(1L, measured.totalFrames)
+    assertEquals(1L, measured.slowFrames)
+  }
+
+  @Test fun missingFrameReportsAreVisibleAndResetWithTheirSamples() {
+    lateinit var model: QuadernoViewModel
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
+    rule.setContent { QuadernoApp(model) }
+    waitReady(model)
+    repeat(18) { QuadernoMetrics.recordFrame(6_000_000L, 120f) }
+    QuadernoMetrics.recordFrame(6_000_000L, 120f, lostReports = 2)
+    rule.runOnUiThread { model.openSettings() }
+    rule.waitForIdle()
+    rule.onNodeWithTag("qsettings:section:Info").performClick()
+    rule.onNodeWithTag("qsettings:diagnostics").performClick()
+    rule.onNodeWithTag("qdiag:frames").performScrollTo()
+    rule.onNodeWithText("Misure mancanti 2", substring = true, useUnmergedTree = true).assertExists()
+    rule.onNodeWithTag("qdiag:copy").performClick()
+    rule.waitForIdle()
+    val copied = context.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text.toString()
+    val line = copied.lineSequence().single { it.startsWith("Fotogrammi") }
+    assertTrue(line.contains("[N/D]"))
+    assertTrue(line.contains("19/19"))
+    assertTrue(copied.contains("mancanti=2"))
+    rule.onNodeWithTag("qdiag:reset").performClick()
+    rule.waitForIdle()
+    assertEquals(0L, QuadernoMetrics.snapshot().frames.lostReports)
+    rule.onNodeWithText("Misure mancanti", substring = true, useUnmergedTree = true).assertDoesNotExist()
+  }
+
   @Test fun sideBySideReferenceNoteOpensSwapsAndWipesLockedReferenceOnBackground() {
     var authCalls = 0
     val allowAuth = NoteAuthenticator { _, _ -> authCalls++; NoteAuthOutcome.SUCCESS }

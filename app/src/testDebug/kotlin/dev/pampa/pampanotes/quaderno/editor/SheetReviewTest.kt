@@ -191,8 +191,8 @@ class SheetReviewTest {
     assertEquals(setOf("a", "photo"), sheet.selectedObjects()?.first)
     assertTrue(sheet.copySelection(cut = true))
     val entry = requireNotNull(InkClipboard.entry)
-    waitFor("foto copiate o perse") { entry.settled }
-    idle(10)
+    // The copy completes on a worker before the main thread applies the cut.
+    waitFor("taglio applicato dopo la copia") { entry.settled && first.state.value.page.strokes.isEmpty() }
     // Il taglio toglie i tratti; la foto che non è partita resta nella nota di partenza.
     assertTrue(first.state.value.page.strokes.isEmpty())
     assertEquals(listOf("photo"), first.state.value.page.images.map { it.id })
@@ -230,8 +230,10 @@ class SheetReviewTest {
     val cut = requireNotNull(InkClipboard.entry)
     meanwhile(session)
     release.countDown()
-    waitFor("taglio chiuso") { cut.settled }
-    idle(50)
+    // Completion becomes visible before its handlers have posted finishCut
+    // to the main looper. Finish the transfer, then drain those callbacks.
+    waitFor("taglio chiuso") { cut.settled && InkClipboard.idle }
+    idle(0)
     return session
   }
 

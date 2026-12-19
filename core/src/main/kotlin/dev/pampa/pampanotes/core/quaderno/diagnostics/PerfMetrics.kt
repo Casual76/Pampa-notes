@@ -126,7 +126,25 @@ data class FrameSummary(
   val worstFrameMs: Double,
   val refreshHz: Float,
   val budgetMs: Double,
+  val lostReports: Long = 0L,
+  val deadlineFrames: Long = 0L,
+  val variableBudget: Boolean = false,
 ) {
+  /** Truncate to the displayed tenth so a value below the target never rounds up to it. */
+  val displayPercent: Double get() = if (totalFrames == 0L) 0.0
+    else kotlin.math.floor(withinBudgetFrames * 1000.0 / totalFrames) / 10.0
+
+  // A missing report says nothing about whether the corresponding frame was slow.
+  internal val status: N7Status get() {
+    if (totalFrames == 0L) return N7Status.NO_DATA
+    val target = N7Thresholds.FRAMES_WITHIN_TARGET_PCT * (totalFrames + lostReports)
+    return when {
+      withinBudgetFrames * 100.0 >= target -> N7Status.PASS
+      (withinBudgetFrames + lostReports) * 100.0 < target -> N7Status.WARN
+      else -> N7Status.NO_DATA
+    }
+  }
+
   companion object {
     val EMPTY = FrameSummary(
       totalFrames = 0L,
@@ -153,11 +171,15 @@ class FrameStats {
   private var worstFrameNs = 0L
   private var lastRefreshHz = N7Thresholds.DEFAULT_REFRESH_HZ
   private var deadlineFrames = 0L
+  private var firstBudgetNs = 0L
+  private var variableBudget = false
   private var effectiveBudgetSumNs = 0L
+  private var missing = 0L
 
   @Synchronized
-  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L) {
-    if (durationNs < 0L || !refreshHz.isFinite() || refreshHz <= 0f) return
+  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L, lostReports: Int = 0) {
+    missing += lostReports.coerceAtLeast(0)
+    if (durationNs <= 0L || !refreshHz.isFinite() || refreshHz <= 0f) return
     val hz = refreshHz.coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
     val intervalNs = (1_000_000_000.0 / hz.toDouble()).toLong()
     val effectiveBudgetNs = if (budgetNs in 1L..MAX_DEADLINE_NS) {
@@ -166,6 +188,8 @@ class FrameStats {
     } else {
       intervalNs
     }
+    if (totalFrames == 0L) firstBudgetNs = effectiveBudgetNs
+    else if (firstBudgetNs != effectiveBudgetNs) variableBudget = true
     effectiveBudgetSumNs += effectiveBudgetNs
     lastRefreshHz = hz
     totalFrames++
@@ -175,13 +199,9 @@ class FrameStats {
 
   @Synchronized
   fun summary(): FrameSummary {
-    if (totalFrames == 0L) return FrameSummary.EMPTY
+    if (totalFrames == 0L) return FrameSummary.EMPTY.copy(lostReports = missing)
     val pct = (withinBudgetFrames.toDouble() * 100.0) / totalFrames.toDouble()
-    val reportedBudgetMs = if (deadlineFrames > 0L) {
-      (effectiveBudgetSumNs.toDouble() / totalFrames.toDouble()) / 1_000_000.0
-    } else {
-      N7Thresholds.frameBudgetMs(lastRefreshHz)
-    }
+    val reportedBudgetMs = (effectiveBudgetSumNs.toDouble() / totalFrames.toDouble()) / 1_000_000.0
     return FrameSummary(
       totalFrames = totalFrames,
       withinBudgetFrames = withinBudgetFrames,
@@ -190,6 +210,9 @@ class FrameStats {
       worstFrameMs = worstFrameNs / 1_000_000.0,
       refreshHz = lastRefreshHz,
       budgetMs = reportedBudgetMs,
+      lostReports = missing,
+      deadlineFrames = deadlineFrames,
+      variableBudget = variableBudget,
     )
   }
 
@@ -201,10 +224,13 @@ class FrameStats {
     worstFrameNs = 0L
     lastRefreshHz = N7Thresholds.DEFAULT_REFRESH_HZ
     deadlineFrames = 0L
+    firstBudgetNs = 0L
+    variableBudget = false
     effectiveBudgetSumNs = 0L
+    missing = 0L
   }
 
-  private companion object {
+  companion object {
     const val MAX_DEADLINE_NS = 500_000_000L
   }
 }
@@ -213,6 +239,8 @@ data class MemorySnapshot(
   val javaUsedBytes: Long,
   val javaMaxBytes: Long,
   val nativeHeapBytes: Long,
+  val processPssBytes: Long? = null,
+  val graphicsBytes: Long? = null,
 )
 
 data class StorageSnapshot(
@@ -260,12 +288,7 @@ data class PerfSnapshot(
       else -> N7Status.WARN
     }
 
-  val frameStatus: N7Status
-    get() = when {
-      frames.totalFrames == 0L -> N7Status.NO_DATA
-      frames.withinBudgetPercent >= N7Thresholds.FRAMES_WITHIN_TARGET_PCT -> N7Status.PASS
-      else -> N7Status.WARN
-    }
+  val frameStatus: N7Status get() = frames.status
 
   val effectiveHz: Float
     get() = when {
@@ -299,12 +322,18 @@ data class PerfSnapshot(
     if (frames.totalFrames == 0L) {
       appendLine("Fotogrammi (>= 95% entro budget) [N/D]: 0 campioni")
     } else {
+      val time = String.format(Locale.US, "%.1f", frames.budgetMs)
+      val limit = if (frames.variableBudget) "puntuali, budget medio $time ms" else "entro $time ms"
+      val frameTag = if (frameStatus == N7Status.WARN) "SOTTO SOGLIA" else statusTag(frameStatus)
       appendLine(
-        "Fotogrammi (>= 95% entro ${String.format(Locale.US, "%.1f", frames.budgetMs)} ms) " +
-          "[${statusTag(frameStatus)}]: ${String.format(Locale.US, "%.1f", frames.withinBudgetPercent)}% " +
+        "Fotogrammi (>= 95% $limit) [$frameTag]: " +
+          String.format(Locale.US, "%.1f", frames.displayPercent) + "% " +
           "(${frames.withinBudgetFrames}/${frames.totalFrames}, lenti=${frames.slowFrames}, " +
           "max=${String.format(Locale.US, "%.1f", frames.worstFrameMs)} ms)",
       )
+    }
+    if (frames.lostReports > 0) {
+      appendLine("Misure dei fotogrammi mancanti=" + frames.lostReports + " · percentuale sui dati ricevuti")
     }
     if (memory != null) {
       appendLine(
@@ -312,6 +341,8 @@ data class PerfSnapshot(
           "Nativa ${formatMiB(memory.nativeHeapBytes)} MiB",
       )
     }
+    memory?.processPssBytes?.let { appendLine("Processo · PSS " + formatMiB(it) + " MiB") }
+    memory?.graphicsBytes?.let { appendLine("Grafica " + formatMiB(it) + " MiB") }
     if (storage != null) {
       appendLine(
         "Spazio privato: Note ${formatMiB(storage.storeBytes)} MiB · " +

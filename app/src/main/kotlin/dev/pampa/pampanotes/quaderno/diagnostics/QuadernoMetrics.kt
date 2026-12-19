@@ -104,11 +104,19 @@ internal object QuadernoMetrics {
     if (durationNs >= 0L) wetInkSeries.record(durationNs)
   }
 
-  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L) {
+  fun recordFrame(durationNs: Long, refreshHz: Float, budgetNs: Long = 0L, lostReports: Int = 0) {
     if (refreshHz.isFinite() && refreshHz > 0f) {
       observedDisplayHz = refreshHz.coerceIn(N7Thresholds.MIN_REFRESH_HZ, N7Thresholds.MAX_REFRESH_HZ)
     }
-    frameStats.recordFrame(durationNs, refreshHz, budgetNs)
+    frameStats.recordFrame(durationNs, refreshHz, budgetNs, lostReports)
+  }
+
+  /** The default rate for an empty dashboard cannot certify an actual frame. */
+  internal fun recordWindowFrame(total: Long, draw: Long, hz: Float, deadline: Long, lost: Int) {
+    if (total <= 0 || draw !in 0L..total || !hz.isFinite() || hz <= 0f) {
+      val missing = lost.coerceIn(0, Int.MAX_VALUE - 1) + 1
+      frameStats.recordFrame(-1, hz, lostReports = missing)
+    } else recordFrame(total, hz, deadline, lost)
   }
 
   fun updateDisplayHz(refreshHz: Float) {
@@ -150,6 +158,19 @@ internal object QuadernoMetrics {
     return MemorySnapshot(javaUsedBytes = used, javaMaxBytes = max, nativeHeapBytes = nativeBytes)
   }
 
+  /** Reading the process map can be expensive. Sample it only on an explicit diagnostics request. */
+  suspend fun measureProcessMemory(heap: MemorySnapshot): MemorySnapshot = withContext(Dispatchers.IO) {
+    val info = try {
+      Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+    } catch (_: RuntimeException) {
+      return@withContext heap
+    }
+    heap.copy(
+      processPssBytes = info.totalPss.takeIf { it > 0 }?.times(1024L),
+      graphicsBytes = info.getMemoryStat("summary.graphics")?.toIntOrNull()?.takeIf { it >= 0 }?.times(1024L),
+    )
+  }
+
   suspend fun measureStorage(context: Context): StorageSnapshot = withContext(Dispatchers.IO) {
     val app = context.applicationContext ?: context
     StorageSnapshot(
@@ -179,7 +200,9 @@ internal object QuadernoMetrics {
     return total
   }
 
-  internal fun readRefreshHz(window: Window): Float {
+  internal fun readRefreshHz(window: Window): Float = sanitizeDisplayHz(measuredRefreshHz(window))
+
+  internal fun measuredRefreshHz(window: Window): Float {
     val hz = runCatching {
       if (Build.VERSION.SDK_INT >= 30) {
         window.context.display?.refreshRate
@@ -188,7 +211,7 @@ internal object QuadernoMetrics {
         window.windowManager?.defaultDisplay?.refreshRate
       }
     }.getOrNull()
-    return sanitizeDisplayHz(hz)
+    return hz?.takeIf { it.isFinite() && it > 0f } ?: Float.NaN
   }
 
   internal fun sanitizeDisplayHz(hz: Float?): Float =
@@ -204,32 +227,34 @@ internal object QuadernoMetrics {
 /**
  * Aggancia `Window.OnFrameMetricsAvailableListener` solo mentre l'editor attivo è in primo piano (`RESUMED`),
  * elaborando i tempi dei fotogrammi su un `HandlerThread` dedicato così da non aggiungere lavoro sul thread UI.
- * Legge la frequenza reale del display (`Display.refreshRate`, aggiornata al massimo una volta al secondo) per
- * intestazione e soglia penna bagnata, e su API 31+ passa `FrameMetrics.DEADLINE` come budget per-fotogramma
+ * Legge la frequenza reale per ogni fotogramma privo di scadenza esplicita, anche durante i cambi di frequenza.
+ * Con scadenza valida aggiorna quella della penna al massimo una volta al secondo. Su API 31+ passa `FrameMetrics.DEADLINE` come budget per-fotogramma
  * (come `JankStatsApi31Impl` e `PROVE.md`) evitando falsi positivi di triple-buffering su schermi 120 Hz.
  */
 @Composable
 internal fun ObserveEditorFrameMetrics(enabled: Boolean) {
   if (!enabled) return
   val window = LocalActivity.current?.window ?: return
-  val hzBox = remember(window) { floatArrayOf(QuadernoMetrics.readRefreshHz(window)) }
+  val hzBox = remember(window) { floatArrayOf(QuadernoMetrics.measuredRefreshHz(window)) }
   val listener = remember(window, hzBox) {
     var lastHzCheckNs = SystemClock.elapsedRealtimeNanos()
-    Window.OnFrameMetricsAvailableListener { w, metrics, _ ->
-      if (metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
+    Window.OnFrameMetricsAvailableListener { w, metrics, lost ->
       val totalNs = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-      if (totalNs <= 0L) return@OnFrameMetricsAvailableListener
-      val now = SystemClock.elapsedRealtimeNanos()
-      if (now - lastHzCheckNs >= 1_000_000_000L) {
-        lastHzCheckNs = now
-        hzBox[0] = QuadernoMetrics.readRefreshHz(w)
+      if (metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) {
+        if (lost > 0) QuadernoMetrics.recordFrame(-1L, hzBox[0], lostReports = lost)
+        return@OnFrameMetricsAvailableListener
       }
       val deadlineNs = if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.DEADLINE) else 0L
-      QuadernoMetrics.recordFrame(totalNs, hzBox[0], deadlineNs)
+      val now = SystemClock.elapsedRealtimeNanos()
+      if (deadlineNs !in 1L..FrameStats.MAX_DEADLINE_NS || now - lastHzCheckNs >= 1_000_000_000L) {
+        lastHzCheckNs = now
+        hzBox[0] = QuadernoMetrics.measuredRefreshHz(w)
+      }
+      QuadernoMetrics.recordWindowFrame(totalNs, metrics.getMetric(FrameMetrics.DRAW_DURATION), hzBox[0], deadlineNs, lost)
     }
   }
   LifecycleResumeEffect(window, listener, hzBox) {
-    val freshHz = QuadernoMetrics.readRefreshHz(window)
+    val freshHz = QuadernoMetrics.measuredRefreshHz(window)
     hzBox[0] = freshHz
     QuadernoMetrics.updateDisplayHz(freshHz)
     val added = runCatching {
