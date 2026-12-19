@@ -21,7 +21,6 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.quaderno.NotebookFormat
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -182,19 +181,25 @@ internal fun QuadernoExportSheet(
           )
         }
         if (format == NotebookFormat.PDF && preflight.oversizedElements.isNotEmpty()) {
-          val splitLabel = stringResource(R.string.qlottob_export_oversized_split)
-          val fitLabel = stringResource(R.string.qlottob_export_oversized_fit)
-          FluidInlineMessage(
-            message = stringResource(R.string.qlottob_export_oversized_notice, preflight.oversizedElements.size),
-            tone = FluidTone.Warning,
-          )
-          FluidSegmentedControl(
-            options = listOf(OversizedPolicy.SPLIT, OversizedPolicy.FIT_PAGE),
-            selected = oversizedPolicy,
-            onSelect = onSelectOversizedPolicy,
-            modifier = Modifier.fillMaxWidth(),
-          ) { policy ->
-            if (policy == OversizedPolicy.SPLIT) splitLabel else fitLabel
+          if (preflight.oversizedElements.any { it.marginLine }) {
+            FluidInlineMessage(message = stringResource(R.string.qap_margin_line), tone = FluidTone.Info)
+          }
+          val adjustable = preflight.oversizedElements.count { !it.marginLine }
+          if (adjustable > 0) {
+            val splitLabel = stringResource(R.string.qlottob_export_oversized_split)
+            val fitLabel = stringResource(R.string.qlottob_export_oversized_fit)
+            FluidInlineMessage(
+              message = stringResource(R.string.qlottob_export_oversized_notice, adjustable),
+              tone = FluidTone.Warning,
+            )
+            FluidSegmentedControl(
+              options = listOf(OversizedPolicy.SPLIT, OversizedPolicy.FIT_PAGE),
+              selected = oversizedPolicy,
+              onSelect = onSelectOversizedPolicy,
+              modifier = Modifier.fillMaxWidth(),
+            ) { policy ->
+              if (policy == OversizedPolicy.SPLIT) splitLabel else fitLabel
+            }
           }
         }
         if (format == NotebookFormat.PDF && preflight.hasContinuousSheets) {
@@ -213,8 +218,7 @@ internal fun QuadernoExportSheet(
 
 /**
  * Q8 (`LEZIONE.md` §3) · Anteprima e regolazione manuale accessibile dei salti pagina A4 per i fogli continui.
- * Calcola le pagine risultanti tenendo conto dei tagli automatici sui segmenti più lunghi di un A4,
- * impone il limite [MAX_PRINT_PAGES] e fornisce etichette TalkBack numerate per ciascun taglio.
+ * Mostra le pagine calcolate dalla stampa e fornisce etichette TalkBack numerate per ciascun taglio.
  */
 @Composable
 internal fun PdfPaginationPreviewSheet(
@@ -239,8 +243,10 @@ internal fun PdfPaginationPreviewSheet(
     ) {
       for (sheet in sheets) {
         val key = sheet.key
-        val current = manualBreaks[key] ?: manualBreaks[sheet.pageId] ?: sheet.autoBreaks
-        val step = (sheet.a4Capacity * 0.05f).coerceAtLeast(24f)
+        val requested = manualBreaks[key] ?: manualBreaks[sheet.pageId]
+        val current = requested ?: sheet.autoBreaks
+        val ready = requested == sheet.requested
+        val step = manualStep(sheet.a4Capacity)
         val noteLabel = sheet.noteTitle.ifBlank { stringResource(R.string.note_untitled) }
         Text(
           noteLabel,
@@ -248,12 +254,18 @@ internal fun PdfPaginationPreviewSheet(
           modifier = Modifier.semantics { heading() },
         )
 
-        // Elenco pagine risultanti effettive (inclusi i sub-tagli automatici se un segmento supera a4Capacity).
-        val effectiveSlices = previewEffectiveRanges(sheet.pageHeight, sheet.a4Capacity, current)
+        // Use the writer's actual page boundaries, including manual and fitted slices.
+        if (!ready) {
+          Text(stringResource(R.string.qlottob_export_checking))
+          continue
+        }
+        val effectiveSlices = sheet.slices
         FluidListGroup {
           for (i in effectiveSlices.indices) {
             if (i > 0) FluidListDivider()
-            val (fromY, toY) = effectiveSlices[i]
+            val slice = effectiveSlices[i]
+            val fromY = slice.top
+            val toY = slice.bottom
             FluidListRow(
               title = stringResource(
                 R.string.qlottob_pagination_page_row,
@@ -261,7 +273,10 @@ internal fun PdfPaginationPreviewSheet(
                 fromY.roundToInt(),
                 toY.roundToInt(),
               ),
-              subtitle = "",
+              subtitle = if (slice.fitToPage) stringResource(
+                R.string.qap_fit_slice,
+                ((sheet.a4Capacity / (toY - fromY)) * 100).roundToInt().coerceIn(1, 100),
+              ) else "",
               disclosure = false,
             )
           }
@@ -290,7 +305,7 @@ internal fun PdfPaginationPreviewSheet(
                 val moved = (cutY - step).coerceIn(minY, maxY)
                 onUpdateBreaks(key, current.toMutableList().apply { set(idx, moved) })
               },
-              enabled = cutY - step >= minY,
+              enabled = minY <= maxY && cutY - step >= minY,
             )
             FluidBarAction(
               icon = FluidIcons.ExpandMore,
@@ -299,7 +314,7 @@ internal fun PdfPaginationPreviewSheet(
                 val moved = (cutY + step).coerceIn(minY, maxY)
                 onUpdateBreaks(key, current.toMutableList().apply { set(idx, moved) })
               },
-              enabled = cutY + step <= maxY,
+              enabled = minY <= maxY && cutY + step <= maxY,
             )
             FluidBarAction(
               icon = FluidIcons.Close,
@@ -311,6 +326,12 @@ internal fun PdfPaginationPreviewSheet(
           }
         }
 
+        // A continuous sheet can be much taller than the last A4 in the PDF.
+        // Add within a previewed page, never in the unused space beyond it.
+        val longest = effectiveSlices.maxByOrNull { it.bottom - it.top }
+        val midpoint = longest?.let { it.top + (it.bottom - it.top) / 2f }
+        val canAdd = midpoint != null && midpoint > 1f && midpoint < sheet.pageHeight - 1f &&
+          midpoint !in current && current.size < MAX_PRINT_PAGES - 1 && effectiveSlices.size < MAX_PRINT_PAGES
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(
           modifier = Modifier.fillMaxWidth(),
@@ -320,22 +341,9 @@ internal fun PdfPaginationPreviewSheet(
           FluidButton(
             text = stringResource(R.string.qlottob_pagination_add),
             onClick = {
-              val bounds = listOf(0f) + current.sorted() + listOf(sheet.pageHeight)
-              var bestIdx = 0
-              var bestSpan = 0f
-              for (i in 0 until bounds.lastIndex) {
-                val span = bounds[i + 1] - bounds[i]
-                if (span > bestSpan) {
-                  bestSpan = span
-                  bestIdx = i
-                }
-              }
-              val mid = (bounds[bestIdx] + bounds[bestIdx + 1]) / 2f
-              if (mid > 1f && mid < sheet.pageHeight - 1f && effectiveSlices.size < MAX_PRINT_PAGES) {
-                onUpdateBreaks(key, (current + mid).sorted())
-              }
+              if (canAdd) onUpdateBreaks(key, (current + midpoint).sorted())
             },
-            enabled = current.size < MAX_PRINT_PAGES - 1 && effectiveSlices.size < MAX_PRINT_PAGES,
+            enabled = canAdd,
             style = FluidButtonStyle.Tinted,
             grip = FluidPressGrip.YieldsToScroll,
           )
@@ -349,34 +357,4 @@ internal fun PdfPaginationPreviewSheet(
       }
     }
   }
-}
-
-private fun previewEffectiveRanges(
-  pageHeight: Float,
-  capacity: Float,
-  manualBreaks: List<Float>,
-): List<Pair<Float, Float>> {
-  val clean = manualBreaks.filter { it.isFinite() && it > 1f && it < pageHeight - 1f }.sorted().distinct()
-  val checkpoints = clean + pageHeight
-  val out = mutableListOf<Pair<Float, Float>>()
-  var top = 0f
-  for (end in checkpoints) {
-    if (end <= top + 0.5f) continue
-    val span = end - top
-    if (span <= capacity + 0.5f) {
-      out += top to end
-      top = end
-    } else {
-      val subPages = ceil((span / capacity).toDouble()).toInt().coerceAtLeast(1)
-      val subStep = span / subPages
-      repeat(subPages) { idx ->
-        if (out.size >= MAX_PRINT_PAGES) return out
-        val subEnd = if (idx == subPages - 1) end else minOf(top + subStep, end)
-        out += top to subEnd
-        top = subEnd
-      }
-    }
-    if (out.size >= MAX_PRINT_PAGES) break
-  }
-  return out
 }

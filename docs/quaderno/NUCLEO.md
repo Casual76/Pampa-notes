@@ -182,7 +182,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 |---|---|---|---|---|---|
 | Blocco della nota | Samsung blocca con password o biometria | **D54 (13/12):** blocco per singola nota con impronta/PIN (`FluidSystemAuthenticator`, `FluidLockedContent`, `FLAG_SECURE`), nascosta da miniature, tag, ricerca, Aria, trascrizioni, export, stampa e `InkClipboard` | **Chiuso in D54 + N5.** Da provare con impronta reale sul Tab S9 | — | — |
 | Condividi | Come PDF o immagine, direttamente | **N6 (13/12):** `NotebookShare` (`ACTION_SEND` + `FileProvider` `quaderno-share/`): PDF della nota, PNG della pagina o PNG della selezione sempre in chiaro anche dalla vista scura; bloccato su note protette D54 | **Chiuso in N6.** Da provare verso app reali sul Tab S9 | — | — |
-| Stampa | Sì | Sì, sempre in chiaro (`A/output/NotebookPrint.kt`) | Nessuno | — | — |
+| Stampa | Sì | Sì, sempre in chiaro (`A/output/NotebookPrint.kt`) · [AP01](PROVE.md#stampa-del-foglio-continuo-del-lotto-ap) mostra i salti effettivi del PDF, rispetta quelli manuali e lascia le righe a margine alla scala del testo | Nessuno | — | — |
 | Modelli di nota | Samsung e OneNote | **Lotto 5:** galleria **6 modelli pronti** (`NoteTemplate.kt`, `NoteTemplateSheet.kt`: Appunti Cornell, Riunione con tabella+checklist, Lista attività, Scheda di studio, Spartito A4, Schizzo isometrico A4 orizzontale) su PN v2 standard, accessibile da biblioteca e widget | **Chiuso in Lotto 5** | — | — |
 | Grafia in testo su richiesta | Sì | Escluso (D06) | Fuori perimetro | — | — |
 

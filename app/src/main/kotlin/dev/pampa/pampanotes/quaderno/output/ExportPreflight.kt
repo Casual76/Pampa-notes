@@ -18,6 +18,8 @@ internal data class ContinuousSheetInfo(
   val pageHeight: Float,
   val a4Capacity: Float,
   val autoBreaks: List<Float>,
+  val slices: List<PrintSlice> = emptyList(),
+  val requested: List<Float>? = null,
 ) {
   val key: String get() = breakKey(noteId, pageId)
 }
@@ -132,24 +134,7 @@ internal object ExportPreflightAnalyzer {
       willRasterizePdf = dryRun.willRasterizePdf
       willRasterizeDenseInk = dryRun.willRasterizeDenseInk
       oversized = dryRun.oversizedElements
-      for (doc in docs) {
-        if (!doc.paginated) {
-          val page = doc.pages.single()
-          val cap = a4Capacity(page.width)
-          if (page.height > cap) {
-            val k = breakKey(doc.info.id, page.id)
-            continuousSheets += ContinuousSheetInfo(
-              noteId = doc.info.id,
-              noteTitle = doc.info.title,
-              pageId = page.id,
-              pageWidth = page.width,
-              pageHeight = page.height,
-              a4Capacity = cap,
-              autoBreaks = dryRun.continuousAutoBreaks[k].orEmpty(),
-            )
-          }
-        }
-      }
+      continuousSheets += dryRun.continuousSheets
     } else if (format == NotebookFormat.WORD) {
       val outsideSet = figureOutside.toHashSet()
       estimatedOutputPages = docs.sumOf { doc ->

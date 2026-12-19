@@ -87,7 +87,9 @@ import dev.pampa.pampanotes.quaderno.output.ExportPreflight
 import dev.pampa.pampanotes.quaderno.output.ExportPreflightAnalyzer
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
+import dev.pampa.pampanotes.quaderno.output.PendingPrint
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
+import dev.pampa.pampanotes.quaderno.output.PrintPageLimit
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
@@ -226,8 +228,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   private var exportPreflightJob: Job? = null
   private var exportPreflightGen = 0L
-  private var pendingExportPageBreaks: Map<String, List<Float>> = emptyMap()
-  private var pendingExportOversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT
+  private val pendingPrint = PendingPrint(saved)
+  private var verifiedBreaks: Map<String, List<Float>> = emptyMap()
 
   // Q9c + Lotto F · Backup locale cifrato SAF persistito + selettore generazioni + confronto conflitto.
   var pendingBackupFolderPicker by mutableStateOf(false)
@@ -3699,12 +3701,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       exportFormat = NotebookFormat.PDF
       exportSeparate = ids.size > 1
       exportPageBreaks = emptyMap()
+      verifiedBreaks = emptyMap()
       exportOversizedPolicy = OversizedPolicy.SPLIT
       refreshExportPreflight(ids, exportFormat)
     }
   }
 
   fun dismissExport() {
+    verifiedBreaks = emptyMap()
     exportPreflightGen++
     exportPreflightJob?.cancel()
     exportPreflightJob = null
@@ -3766,6 +3770,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (gen != exportPreflightGen) return@launch
         exportPreflightLoading = false
         exportPreflight = computed
+        if (format == NotebookFormat.PDF) verifiedBreaks = breaksSnapshot
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: LockedNoteActionBlocked) {
@@ -3776,6 +3781,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qlock_action_blocked)
       } catch (error: Exception) {
         if (gen != exportPreflightGen) return@launch
+        // An extra cut can exceed the limit of a joined PDF even if this sheet
+        // alone fits. Recheck the last accepted cuts against the current files.
+        if (error is PrintPageLimit && format == NotebookFormat.PDF && breaksSnapshot != verifiedBreaks) {
+          exportPageBreaks = verifiedBreaks
+          message = context.getString(R.string.qap_keep_cuts)
+          refreshExportPreflight(ids, format)
+          return@launch
+        }
         exportPreflightLoading = false
         exportPreflight = null
         exportPreflightError = error.message?.takeIf { it.isNotBlank() }
@@ -3796,8 +3809,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["export"] = ArrayList(ids)
     saved["separate"] = separate
     saved["format"] = format.name
-    pendingExportPageBreaks = exportPageBreaks
-    pendingExportOversizedPolicy = exportOversizedPolicy
+    if (format == NotebookFormat.PDF) pendingPrint.prepare(exportPageBreaks, exportOversizedPolicy)
+    else pendingPrint.clear()
+    verifiedBreaks = emptyMap()
     exportPreflightGen++
     exportPreflightJob?.cancel()
     exportPreflightJob = null
@@ -3814,12 +3828,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val ids = saved.remove<ArrayList<String>>("export") ?: return@whenReady
     val separate = saved.remove<Boolean>("separate") ?: false
     val name = saved.remove<String>("format")
-    val pageBreaks = pendingExportPageBreaks
-    val oversizedPolicy = pendingExportOversizedPolicy
-    pendingExportPageBreaks = emptyMap()
-    pendingExportOversizedPolicy = OversizedPolicy.SPLIT
+    val print = pendingPrint.take()
     val format = NotebookFormat.entries.firstOrNull { it.name == name } ?: return@whenReady
     uri ?: return@whenReady
+    if (print == null) {
+      retryDelivery = ids
+      message = context.getString(R.string.qap_review_after_restart)
+      return@whenReady
+    }
     operation(R.string.qn_export_failed) {
       check(session?.flush() != false)
       // H7 · Ricontrolla su disco anche al rientro da SAF o dopo morte processo: mai esportare note bloccate senza sblocco.
@@ -3831,7 +3847,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       val result = try {
         withContext(Dispatchers.IO) {
-          files.export(ExportRequest(ids, separate, format, pageBreaks, oversizedPolicy), uri)
+          files.export(ExportRequest(ids, separate, format, print.breaks, print.policy), uri)
         }
       } catch (error: Exception) {
         retryDelivery = ids

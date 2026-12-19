@@ -107,7 +107,9 @@ fun PageImage.intersects(area: SheetArea): Boolean {
   return visible
 }
 
-private fun PageImage.visibleHeight(area: SheetArea, mark: (Double, Double) -> Unit) {
+/** Vertical projection of the rotated picture after clipping its four edges to the
+ * left and right sides of [area]. Callers intersect that range with the page or strip. */
+fun PageImage.visibleHeight(area: SheetArea, mark: (Double, Double) -> Unit) {
   val angle = Math.toRadians(rotation.toDouble() % 360.0)
   val ux = cos(angle) * width * 0.5
   val uy = sin(angle) * width * 0.5

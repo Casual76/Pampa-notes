@@ -1,9 +1,11 @@
 package dev.pampa.pampanotes.quaderno.output
 
+import dev.pampa.pampanotes.core.quaderno.ink.tipRadius
 import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
+import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,7 +19,7 @@ class NotebookPaginationTest {
     assertEquals(listOf(PrintSlice(0f, 400f, 900, 400)), printSlices(page, paginated = true))
     assertEquals(listOf(PrintSlice(0f, 400f, 595, 842)), printSlices(page, paginated = false))
     assertEquals(1, printSlices(NotePage(), paginated = false).size)
-    val slices = printSlices(NotePage(width = 1190f, height = 3368f), paginated = false)
+    val slices = printSlices(NotePage(width = 1190f, height = 3368f, paper = Paper.GRID), paginated = false)
     assertEquals(listOf(1684f, 3368f), slices.map { it.bottom })
   }
 
@@ -28,9 +30,10 @@ class NotebookPaginationTest {
       add(30f, 810f, 2)
     }.build())
     val page = NotePage(width = 595f, height = 1777f, images = listOf(picture), strokes = listOf(stroke))
-    val slices = printSlices(page, false, listOf(PrintBand(800f, 830f)))
+    // Give the first and last pages content, so they are not empty margins.
+    val slices = printSlices(page, false, listOf(PrintBand(20f, 60f), PrintBand(800f, 830f), PrintBand(1740f, 1760f)))
     assertEquals(3, slices.size)
-    assertTrue(slices.first().bottom in 780f..788f)
+    assertEquals(790f - stroke.tipRadius(1), slices.first().bottom, .001f)
     assertEquals(0f, slices.first().top, 0f)
     assertEquals(page.height, slices.last().bottom, 0f)
     assertTrue(slices.all { it.bottom > it.top && it.bottom - it.top <= 842f })
@@ -40,7 +43,8 @@ class NotebookPaginationTest {
   @Test fun calcolaLingombroRuotatoIntornoAlCentro() {
     val rotated = picture.copy(top = 720f, width = 250f, height = 30f, rotation = 90f)
     val page = NotePage(width = 595f, height = 1300f, images = listOf(rotated))
-    assertEquals(610f, printSlices(page, false).first().bottom, 0.001f)
+    assertEquals(610f, printSlices(page, false, listOf(PrintBand(20f, 60f))).first().bottom, 0.001f)
+    assertEquals(610f, printSlices(page, false).single().top, 0.001f)
   }
 
   @Test fun seUnaFiguraSuperaA4TagliaComunqueFraDueRighe() {

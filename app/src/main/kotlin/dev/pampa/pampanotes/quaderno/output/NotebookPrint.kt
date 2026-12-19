@@ -48,7 +48,7 @@ class NotebookPrint internal constructor(
     val willRasterizePdf: Boolean,
     val willRasterizeDenseInk: Boolean,
     val oversizedElements: List<OversizedElement>,
-    val continuousAutoBreaks: Map<String, List<Float>>,
+    val continuousSheets: List<ContinuousSheetInfo>,
   )
 
   /** Q8 · Stima leggera in memoria del budget PDF (senza allocare bitmap) per il riepilogo pre-esportazione. */
@@ -59,7 +59,7 @@ class NotebookPrint internal constructor(
     separate: Boolean = false,
   ): PdfDryRun {
     val oversized = mutableListOf<OversizedElement>()
-    val autoBreaks = linkedMapOf<String, List<Float>>()
+    val continuous = mutableListOf<ContinuousSheetInfo>()
     var hasPdf = false
     var totalOutputPages = 0
     var anyDenseInk = false
@@ -79,13 +79,17 @@ class NotebookPrint internal constructor(
           else PrintText(app, original)
         val page = text?.forPrint(original, note.paginated) ?: original
         val lines = text?.lines.orEmpty()
-        oversized += findOversizedElements(note.info.id, page, note.paginated, lines)
-        val manual = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id].orEmpty()
-        val slices = printSlices(page, note.paginated, lines, manual, oversizedPolicy)
+        val manual = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id]
+        val plan = paginate(note.info.id, page, note.paginated, lines, manual.orEmpty(), oversizedPolicy)
+        val slices = plan.slices
+        oversized += plan.oversized
         groupPages += slices.size
-        require(groupPages <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
-        if (!note.paginated && slices.size > 1) {
-          autoBreaks[breakKey(note.info.id, page.id)] = slices.dropLast(1).map { it.bottom }
+        if (groupPages > MAX_PRINT_PAGES) throw PrintPageLimit()
+        if (!note.paginated && (page.height > a4Capacity(page.width) || slices.size > 1)) {
+          continuous += ContinuousSheetInfo(
+            note.info.id, note.info.title, page.id, page.width, page.height, a4Capacity(page.width),
+            slices.dropLast(1).map { it.bottom }, slices, manual,
+          )
         }
         groupLayers += budget.plan(page, slices, text)
       }
@@ -98,7 +102,7 @@ class NotebookPrint internal constructor(
       willRasterizePdf = hasPdf,
       willRasterizeDenseInk = anyDenseInk,
       oversizedElements = oversized,
-      continuousAutoBreaks = autoBreaks,
+      continuousSheets = continuous,
     )
   }
 
@@ -130,7 +134,7 @@ class NotebookPrint internal constructor(
         oversizedPolicy = oversizedPolicy,
       )
       count += slices.size
-      require(count <= MAX_PRINT_PAGES) { "Troppe pagine da stampare" }
+      if (count > MAX_PRINT_PAGES) throw PrintPageLimit()
       planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices, text)))
     }
     budget.allocate(planned.flatMap { it.layers })
