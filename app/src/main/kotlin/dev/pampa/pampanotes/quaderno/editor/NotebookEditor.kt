@@ -1407,7 +1407,7 @@ internal fun NotebookEditor(
     destination = hit
   }
   if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
-    onJump = { index -> canvas?.scrollToPage(index) }) {
+    onJump = { index -> canvas?.scrollToPage(index) }, isOpen = { pageList }, isReadingOnly = { readingOnly }) {
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)

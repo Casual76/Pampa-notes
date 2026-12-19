@@ -41,6 +41,8 @@ data class EditingState(
   val save: SaveState = SaveState.SAVED,
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
+  /** A page command may arrive after a round trip or Undo restored the very same page instances. */
+  val pageVersion: Long = 0,
 ) {
   val page: NotePage get() = document.pages[index]
 }
@@ -882,7 +884,8 @@ class NotebookSession private constructor(
   @Synchronized fun showPage(index: Int) {
     if (finished || index !in current.value.document.pages.indices) return
     lastGroup = null
-    current.value = current.value.copy(index = index)
+    val old = current.value
+    if (old.index != index) current.value = old.copy(index = index, pageVersion = old.pageVersion + 1)
   }
 
   @Synchronized fun insertPage() {
@@ -939,12 +942,15 @@ class NotebookSession private constructor(
 
   /** Scan the ink outside the UI thread and the session monitor. Only the exact page can accept the result. */
   suspend fun rotatePageAsync(index: Int, expected: NotePage): Boolean {
+    val before = current.value
     val turned = synchronized(this) {
-      if (current.value.document.pages.getOrNull(index) !== expected) return false
+      if (before.document.pages.getOrNull(index) !== expected) return false
       orientation(expected)
     } ?: return false
     if (!withContext(Dispatchers.Default) { expected.keepsGraphicsAfterTurn(turned) }) return false
-    return applyOrientation(index, expected, turned)
+    return synchronized(this) {
+      current.value.pageVersion == before.pageVersion && applyOrientation(index, expected, turned)
+    }
   }
 
   private fun orientation(page: NotePage): NotePage? {
@@ -1147,7 +1153,8 @@ class NotebookSession private constructor(
     }
     val transfer = withContext(Dispatchers.Default) { prepare(before) } ?: return false
     return synchronized(this) {
-      !finished && number == changes && current.value.page === before.page && commitTransfer(transfer)
+      !finished && number == changes && current.value.pageVersion == before.pageVersion &&
+        current.value.page === before.page && commitTransfer(transfer)
     }
   }
 
@@ -1299,8 +1306,9 @@ class NotebookSession private constructor(
     }
     val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
     if (status == SaveState.SAVING) inkRecorder?.accepted(writer, changes, document, append, lastPendingNs)
+    val moved = old.index != snapshot.index || old.document.pages !== document.pages
     current.value = EditingState(document.copy(originals = originals), snapshot.index,
-      status, undo.isNotEmpty(), redo.isNotEmpty())
+      status, undo.isNotEmpty(), redo.isNotEmpty(), if (moved) old.pageVersion + 1 else old.pageVersion)
     if (status == SaveState.SAVING) schedule()
   }
 
