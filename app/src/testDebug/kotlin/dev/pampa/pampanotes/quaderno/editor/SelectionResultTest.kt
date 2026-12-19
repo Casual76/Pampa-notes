@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.*
@@ -17,12 +18,17 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.QuadernoApp
 import dev.pampa.pampanotes.quaderno.QuadernoViewModel
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -75,13 +81,24 @@ class SelectionResultTest {
   private fun action(id: Int) = rule.onNodeWithContentDescription(app.getString(id))
   private fun button(id: Int, vararg args: Any) = rule.onNodeWithText(app.getString(id, *args))
 
-  private fun open() {
+  private fun open(withPhoto: Boolean = false) {
     val (part, wav) = lessonAudio(File(app.cacheDir, "copy-lesson"))
+    val files = mutableMapOf(part.asset.sha256 to wav)
+    val pictures = if (withPhoto) {
+      val file = File(wav.parentFile, "paper.png")
+      val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+      try {
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+      } finally { bitmap.recycle() }
+      val asset = Asset(NotebookArchive.sha256(file), file.length(), "image/png")
+      files[asset.sha256] = file
+      listOf(PageImage("photo", asset, 140f, 230f, 200f, 100f))
+    } else emptyList()
     val doc = NotebookDocument(info = NoteInfo(id = "lesson", title = "Lezione"), paginated = true,
-      pages = listOf(NotePage(id = "a", strokes = strokes),
+      pages = listOf(NotePage(id = "a", strokes = strokes, images = pictures),
         NotePage(id = "b", width = 720f, height = 900f, strokes = listOf(line("existing", 420f)))),
       recordings = listOf(Recording("voice", parts = listOf(part))))
-    store.save(doc, mapOf(part.asset.sha256 to wav))
+    store.save(doc, files)
     val factory = viewModelFactory { initializer { QuadernoViewModel(app, SavedStateHandle()) } }
     rule.runOnUiThread { model = ViewModelProvider(models, factory)[QuadernoViewModel::class.java] }
     rule.setContent { QuadernoApp(model) }
@@ -108,6 +125,81 @@ class SelectionResultTest {
   private fun reopened() {
     assertTrue(runBlocking { session.flush() })
     assertEquals(session.state.value.document, store.load("lesson"))
+  }
+
+  @Test fun aHistoryCommandWithdrawsBothKindsOfPendingSelectionWork() {
+    open(withPhoto = true)
+    try {
+      val drawn = page.copy(strokes = strokes + line("new-ink", 650f))
+      rule.runOnIdle { checkNotNull(session.editFrom(page, drawn)) }
+      rule.waitForIdle()
+      // Keep the worker suspended. A small real duplicate might finish
+      // before the cut starts, which is an ordinary committed command.
+      rule.runOnIdle {
+        val ids = setOf("first", "photo")
+        sheet.selectWhenShown(ids)
+        val work = SelectionWork()
+        val job = checkNotNull(work.transfer(CoroutineScope(Dispatchers.Unconfined), ids,
+          change = { awaitCancellation() }, done = { fail("Unexpected transfer") }))
+        assertTrue(sheet.copySelection(cut = true))
+        assertTrue(work.cancelForHistory(sheet))
+        assertTrue(job.isCancelled)
+        assertFalse(work.cancelForHistory(sheet))
+      }
+      rule.waitUntil(20_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle }
+      rule.waitForIdle()
+      assertEquals(drawn, session.state.value.page)
+      assertTrue(session.state.value.canUndo)
+      assertFalse(session.state.value.canRedo)
+      reopened()
+    } finally { rule.runOnIdle { InkClipboard.clear(app) } }
+  }
+
+  @Test fun aTapThatAlreadyCancelledWorkOnItsFirstFingerDoesNotAlsoUndoInk() {
+    open()
+    val work = SelectionWork()
+    val drawn = page.copy(strokes = strokes + line("new-ink", 650f))
+    rule.runOnIdle { checkNotNull(session.editFrom(page, drawn)) }
+    rule.waitForIdle()
+    rule.runOnIdle {
+      val job = checkNotNull(work.transfer(CoroutineScope(Dispatchers.Unconfined), selected,
+        change = { awaitCancellation() }, done = { fail("Unexpected transfer") }))
+      sheet.commands.startGesture(work)
+      assertTrue(job.isCancelled)
+      sheet.commands.finishHistoryGesture { session.undo() }
+      assertEquals(drawn, session.state.value.page)
+      // A fresh pair of fingers can undo as usual.
+      sheet.commands.startGesture(work)
+      sheet.commands.finishHistoryGesture { session.undo() }
+      assertEquals(strokes, session.state.value.page.strokes)
+    }
+    reopened()
+  }
+
+  @Test fun undoDuringAPhotoCutCancelsJustThatCut() {
+    open(withPhoto = true)
+    try {
+      val drawn = page.copy(strokes = strokes + line("new-ink", 650f))
+      rule.runOnIdle { checkNotNull(session.editFrom(page, drawn)) }
+      rule.waitForIdle()
+      rule.runOnIdle {
+        sheet.selectWhenShown(setOf("first", "photo"))
+        assertTrue(sheet.copySelection(cut = true))
+        // The I/O completion always posts to the main queue, after this command.
+        sheet.onUndoGesture()
+      }
+      rule.waitUntil(20_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle }
+      rule.waitForIdle()
+      assertEquals(drawn, session.state.value.page)
+      assertTrue(session.state.value.canUndo)
+      assertFalse(session.state.value.canRedo)
+      reopened()
+      rule.runOnIdle { sheet.onUndoGesture() }
+      rule.waitForIdle()
+      assertEquals(strokes, page.strokes)
+      assertEquals(drawn.images, page.images)
+      reopened()
+    } finally { rule.runOnIdle { InkClipboard.clear(app) } }
   }
 
   @Test fun theCopyCanBeDraggedWithoutPickingUpTheOriginal() {

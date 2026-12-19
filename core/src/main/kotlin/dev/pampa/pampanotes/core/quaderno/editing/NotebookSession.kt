@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureEnd
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
 import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import java.io.File
@@ -126,21 +127,32 @@ class NotebookSession private constructor(
   )
 
   private data class Snapshot(
-    val document: NotebookDocument, val index: Int, val changedVoice: String? = null, val inkBytes: Long = 0,
+    val document: NotebookDocument, val index: Int, val changedVoice: String? = null,
+    val inkBytes: Long = 0, val inverseInkBytes: Long = 0,
   )
 
-  private fun rememberStep(
-    toward: ArrayDeque<Snapshot>, away: ArrayDeque<Snapshot>, next: NotebookDocument, voice: String?,
-  ) {
+  private fun rememberStep(next: NotebookDocument, voice: String?) {
     val old = current.value
-    val bytes = old.document.retainedInkBytes(next)
-    if (toward.size >= MAX_HISTORY) toward.removeFirst()
-    toward.addLast(Snapshot(old.document, old.index, voice, bytes))
-    var total = toward.sumOf { it.inkBytes } + away.sumOf { it.inkBytes }
-    // Drop whole oldest steps, always preserving the inverse of the just completed command.
-    while (total > historyInkBytes && (toward.size > 1 || away.isNotEmpty())) {
-      val oldest = if (toward.size > 1 && toward.size >= away.size) toward else away
-      total -= oldest.removeFirst().inkBytes
+    if (undo.size >= MAX_HISTORY) undo.removeFirst()
+    undo.addLast(Snapshot(old.document, old.index, voice,
+      old.document.retainedInkBytes(next), next.retainedInkBytes(old.document)))
+
+    // A paste initially retains very little old ink. Going back over it can
+    // cost the entire group. Budget every possible cursor in the chain now,
+    // so Undo never has to throw away the latest version to make room.
+    var peak = 0L
+    var reversed = 0L
+    for (i in undo.lastIndex downTo 0) {
+      val step = undo[i]
+      reversed += step.inverseInkBytes
+      // Before this step all newer steps are in Redo. At any later cursor
+      // the older snapshot stays in Undo alongside the peak of that suffix.
+      peak = maxOf(reversed, step.inkBytes + peak)
+      if (peak > historyInkBytes) {
+        // Keep at least the immediate inverse, even for one oversized change.
+        repeat(minOf(i + 1, undo.size - 1)) { undo.removeFirst() }
+        break
+      }
     }
   }
 
@@ -480,10 +492,41 @@ class NotebookSession private constructor(
       current.save == SaveState.CONFLICT || current.save == SaveState.FAILED) return false
     val note = current.document.copy(draft = draft)
     note.validate()
-    if (draft.append) redo.clear()
+    if (draft.append) skipPendingRemoval(draft.recordingId)
     lastGroup = null
     apply(Snapshot(note, current.index))
     return true
+  }
+
+  /** Resuming a recording supersedes a pending removal of that same
+   * recording. A later edit to an unrelated page is still reversible.
+   * Stop at the first state that would replace a page with stripped links. */
+  private fun skipPendingRemoval(id: String) {
+    val index = redo.indexOfLast { step ->
+      step.changedVoice == id && step.document.recordings.none { it.id == id }
+    }
+    if (index < 0) return
+    val removed = redo.removeAt(index).document
+    if (index == 0) return
+    val prior = redo.getOrNull(index)?.document ?: current.value.document
+    val voice = prior.recordings.indexOfFirst { it.id == id }
+    val original = prior.pages.associateBy { it.id }
+    val stripped = removed.pages.filter { original[it.id] !== it }.associateBy { it.id }
+    val retired = removed.originals.toSet() - prior.originals.toSet()
+    for (i in index - 1 downTo 0) {
+      val next = redo[i].document
+      val byId = next.pages.associateBy { it.id }
+      if (voice < 0 || next.recordings.any { it.id == id } || stripped.values.any { byId[it.id] !== it }) {
+        repeat(i + 1) { redo.removeFirst() }
+        break
+      }
+      val pages = next.pages.map { page ->
+        if (stripped[page.id] === page) original.getValue(page.id) else page
+      }
+      val voices = next.recordings.toMutableList().apply { add(minOf(voice, size), prior.recordings[voice]) }
+      redo[i] = redo[i].copy(document = next.copy(pages = pages, recordings = voices,
+        originals = next.originals.filterNot { it in retired }))
+    }
   }
 
   @Synchronized fun mark(partId: String, timeMs: Long, label: String = ""): Boolean {
@@ -503,8 +546,18 @@ class NotebookSession private constructor(
     onSaved: () -> Unit = {},
   ): Boolean {
     val current = current.value
-    if (finished || current.document.draft?.partId != partId) return false
-    val completed = current.document.attachCapture(part)
+    val draft = current.document.draft ?: return false
+    if (finished || draft.partId != partId) return false
+    if (part != null) requireNotNull(file)
+    // Preserve the sharing between all retained pen lifts. Otherwise
+    // Redo retains a full list per page after an audio correction.
+    val end = CaptureEnd(draft, part)
+    end.prepare(undo.asSequence().map { it.document } + current.document + redo.asSequence().map { it.document })
+    fun Snapshot.settle() = if (document.draft?.partId == partId)
+      copy(document = end.finish(document)) else this
+    for (i in undo.indices) undo[i] = undo[i].settle()
+    val completed = end.finish(current.document)
+    for (i in redo.indices.reversed()) redo[i] = redo[i].settle()
     if (part != null) {
       pendingFiles[part.asset.sha256] = requireNotNull(file)
       retained[part.asset.sha256] = part.asset
@@ -692,9 +745,12 @@ class NotebookSession private constructor(
     val pages = if (replacement != null) document.pages else {
       val removed = current.parts.mapTo(hashSetOf()) { it.id }
       document.pages.map { page ->
-        val text = page.text.copy(anchors = page.text.anchors.filterNot { it.audio.partId in removed })
-        val strokes = page.strokes.map { if (it.audio?.partId in removed) it.copy(audio = null) else it }
-        page.copy(text = text, strokes = strokes)
+        val anchors = page.text.anchors
+        val text = if (anchors.none { it.audio.partId in removed }) page.text else
+          page.text.copy(anchors = anchors.filterNot { it.audio.partId in removed })
+        val strokes = if (page.strokes.none { it.audio?.partId in removed }) page.strokes else
+          page.strokes.map { if (it.audio?.partId in removed) it.copy(audio = null) else it }
+        if (text === page.text && strokes === page.strokes) page else page.copy(text = text, strokes = strokes)
       }
     }
     replace(document.copy(recordings = recordings, pages = pages), voice = id)
@@ -1158,7 +1214,8 @@ class NotebookSession private constructor(
   private fun restore(from: ArrayDeque<Snapshot>, to: ArrayDeque<Snapshot>) {
     if (finished) return
     val previous = from.removeLastOrNull() ?: return
-    rememberStep(to, from, previous.document, previous.changedVoice)
+    val now = current.value
+    to.addLast(Snapshot(now.document, now.index, previous.changedVoice, previous.inverseInkBytes, previous.inkBytes))
     lastGroup = null
     val latest = current.value.document
     val historical = previous.document
@@ -1168,8 +1225,10 @@ class NotebookSession private constructor(
       historical.attachCapture(completed)
     } else historical
     val id = previous.changedVoice
-    val voices = if (id == null) latest.recordings else if (latest.draft?.recordingId == id) {
-      // B2 · Non rimuove né sovrascrive la registrazione bersaglio mentre una bozza `append` è attiva su di essa.
+    val voices = if (id == null) latest.recordings else if (
+      latest.draft?.recordingId == id && restored.recordings.none { it.id == id }
+    ) {
+      // B2 · Do not remove the recording while a new part is being captured.
       latest.recordings
     } else {
       val liveRec = latest.recordings.firstOrNull { it.id == id }
@@ -1213,7 +1272,7 @@ class NotebookSession private constructor(
     if (finished) return
     redo.clear()
     if (group == null || group != lastGroup || now - editTime !in 0L..600L) {
-      rememberStep(undo, redo, next, voice)
+      rememberStep(next, voice)
     }
     lastGroup = group
     editTime = now
