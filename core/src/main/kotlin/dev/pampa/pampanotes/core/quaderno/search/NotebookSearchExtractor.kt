@@ -35,6 +35,7 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
       pageId: String? = null,
       recordingId: String? = null,
       timeMs: Long? = null,
+      part: IndexedPart? = null,
     ) {
       if (raw.isBlank()) return
       if (segments.size == MAX_SEGMENTS_PER_DOC) {
@@ -48,7 +49,7 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
         if (keep == 0) return
       }
       val text = if (kind == SearchFieldKind.PDF && keep < raw.length) raw.substring(0, keep) else raw
-      segments += IndexedSegment(kind, text, pageIndex, pageId, recordingId, timeMs)
+      segments += IndexedSegment(kind, text, pageIndex, pageId, recordingId, timeMs, part)
     }
 
     addSegment(SearchFieldKind.TITLE, info.title)
@@ -63,8 +64,8 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
       addSegment(SearchFieldKind.TEXT, page.text.value, pageIndex = index, pageId = page.id)
       // N6 · Indicizza anche il testo delle tabelle semplici nel corpo della pagina.
       for (table in page.text.tables) {
-        val flat = table.rows.joinToString("\n") { row -> row.filter { it.isNotBlank() }.joinToString(" · ") }
-        if (flat.isNotBlank()) addSegment(SearchFieldKind.TEXT, flat, pageIndex = index, pageId = page.id)
+        val (flat, source) = table.indexedText()
+        addSegment(SearchFieldKind.TEXT, flat, pageIndex = index, pageId = page.id, part = source)
       }
       val pdf = page.pdf
       if (pdf != null && pdf.asset.sha256 in document.missingMedia) partial += SearchFieldKind.PDF
@@ -89,7 +90,8 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     }
     for (recording in document.recordings) {
       if (recording.title.isNotBlank()) {
-        addSegment(SearchFieldKind.TRANSCRIPT, recording.title, recordingId = recording.id)
+        addSegment(SearchFieldKind.TRANSCRIPT, recording.title, recordingId = recording.id,
+          part = IndexedPart.RecordingTitle)
       }
       for (bookmark in recording.bookmarks) {
         addSegment(
@@ -97,13 +99,15 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
           bookmark.label,
           recordingId = recording.id,
           timeMs = bookmark.audio.startMs,
+          part = IndexedPart.Bookmark(bookmark.id, bookmark.audio.partId),
         )
       }
       val currentId = recording.currentVersion
       if (currentId != null) {
         val current = recording.versions.firstOrNull { it.id == currentId }
         if (current != null && current.text.isNotBlank()) {
-          addSegment(SearchFieldKind.TRANSCRIPT, current.text, recordingId = recording.id)
+          addSegment(SearchFieldKind.TRANSCRIPT, current.text, recordingId = recording.id,
+            part = IndexedPart.Transcript(current.id))
         }
       }
     }
@@ -160,7 +164,7 @@ internal fun IndexedDocument.boundedForSearch(): IndexedDocument {
     if (count < raw.length) partial += segment.kind
     if (count == 0) continue
     if (count == raw.length) bounded += segment
-    else bounded += segment.copy(text = raw.substring(0, count))
+    else bounded += segment.prefix(count)
   }
   return copy(segments = bounded, partialFields = partial.toSet())
 }

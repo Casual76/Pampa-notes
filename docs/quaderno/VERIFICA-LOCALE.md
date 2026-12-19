@@ -73,6 +73,8 @@ Cerca in biblioteca una frase che compare solo verso la fine della lezione. Ripr
 
 L'avviso «La ricerca copre solo parte dei contenuti» può comparire durante la lettura dei PDF o quando il testo della nota supera lo spazio previsto dall'indice. I risultati già trovati restano disponibili. Per controllare il testo digitato della nota intera usa **Trova** nell'editor.
 
+Se la parola è in una tabella, tocca il risultato. Il foglio porta in vista la cella e indica riga e colonna. Se il testo risulta tagliato può apparire il solo contorno della cella. In una trascrizione si apre direttamente la sezione del passaggio trovato. Per ascoltarlo tocca un collegamento audio. Se eri in **Lettura** e hai usato **Cerca in tutte le note**, il risultato si apre in Lettura.
+
 ## Novità nelle pagine e nella biblioteca
 
 - Dopo una ricerca filtrata, **Seleziona tutto** comprende le note dei risultati mostrati. Una nota trovata in più sezioni conta una volta. Per ripartire da una ricerca senza filtri, usa **Cerca in tutte le note** dall’editor.

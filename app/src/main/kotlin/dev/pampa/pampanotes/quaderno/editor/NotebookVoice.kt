@@ -300,6 +300,7 @@ internal fun VoicePanel(
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
   var editing by correction::recordingId
+  val target = correction.searchTarget?.validated(note, session, visible)
   FluidGlassModalPortal(visible = visible, onDismissRequest = {
     if (correction.source == null) {
       correction.close()
@@ -326,7 +327,7 @@ internal fun VoicePanel(
       )
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
-    } else FluidSheetScaffold(title = title, message = stringResource(
+    } else FluidSheetScaffold(title = title, modifier = target?.observeInput() ?: Modifier, message = stringResource(
       if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint)) {
       if (!readingOnly) FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
       if (!readingOnly && onTranscribe != null && note.recordings.any { it.canTranscribe }) {
@@ -348,12 +349,15 @@ internal fun VoicePanel(
         key(recording.id) {
           val name = recording.title.ifBlank { stringResource(R.string.qn_record_name, order + 1) }
           val version = recording.versions.firstOrNull { it.id == recording.currentVersion }
+          val result = target?.takeIf { it.mark.recordingId == recording.id }
+          val transcript = result?.takeIf { it.mark.versionId != null }
+          val titleResult = result?.takeIf { it.mark.versionId == null && it.mark.bookmarkId == null }
           val queueBadge = queueStatuses[recording.id]
-          var showTranscript by rememberSaveable(recording.id) {
-            mutableStateOf(correction.expandedTranscriptId == recording.id)
-          }
-          LaunchedEffect(correction.expandedTranscriptId, recording.id) {
-            if (correction.expandedTranscriptId == recording.id) showTranscript = true
+          val expand = correction.expandedTranscriptId == recording.id &&
+            (correction.searchMark == null || transcript != null)
+          var showTranscript by rememberSaveable(recording.id) { mutableStateOf(expand) }
+          LaunchedEffect(expand, transcript) {
+            if (expand && transcript?.pending != false) showTranscript = true
           }
           FluidListGroup {
             var rowCount = 0
@@ -362,7 +366,8 @@ internal fun VoicePanel(
               val duration = elapsedLabel(part.effectiveDurationMs)
               val issue = part.playbackIssue(note)
               val trimSuffix = if (part.isTrimmed) " · ${stringResource(R.string.qlottof_trim_badge)}" else ""
-              FluidListRow(
+              VoiceResultRow(
+                target = titleResult.takeIf { index == 0 },
                 title = name,
                 subtitle = if (issue != null) stringResource(issue) else if (recording.parts.size == 1) "$duration$trimSuffix" else
                   stringResource(R.string.qn_part_name, index + 1, recording.parts.size) + " · $duration$trimSuffix",
@@ -377,34 +382,33 @@ internal fun VoicePanel(
                   }
                   FluidStatusBadge(label = stringResource(res), tone = tone)
                 }) else null,
-                disclosure = false,
                 onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, part.effectiveStartMs)) }),
               )
             }
             recording.bookmarks.forEachIndexed { index, mark ->
               if (rowCount++ > 0) FluidListDivider()
               val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
-              FluidListRow(
+              VoiceResultRow(
+                target = result?.takeIf { it.mark.bookmarkId == mark.id },
                 title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, index + 1) },
                 subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
                 leading = { Icon(FluidIcons.Star, null) },
-                disclosure = false,
                 onClick = if (issue != null) null else ({ onDismiss(); play(mark.audio) }),
               )
             }
             if (version != null) {
               if (rowCount++ > 0) FluidListDivider()
-              FluidListRow(
+              VoiceResultRow(
+                target = titleResult.takeIf { recording.parts.isEmpty() },
                 title = if (recording.parts.isEmpty()) name else stringResource(R.string.qn_transcript),
                 subtitle = if (recording.parts.isEmpty()) stringResource(R.string.qn_listen_no_audio) else version.model,
                 leading = { Icon(FluidIcons.Description, null) },
-                disclosure = false,
                 onClick = { showTranscript = !showTranscript },
               )
             }
           }
           if (showTranscript && version != null) {
-            TranscriptText(note, recording, version, session) { onDismiss(); playLinked(it) }
+            TranscriptText(note, recording, version, session, transcript) { onDismiss(); playLinked(it) }
           }
           if (!readingOnly) FluidButton(
             stringResource(R.string.qn_voice_options),
@@ -456,6 +460,11 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   var recordingId by mutableStateOf<String?>(null)
   /** L5 · Trascrizione da aprire subito nel pannello voce dopo un salto dalla ricerca globale N5. */
   var expandedTranscriptId by mutableStateOf<String?>(null)
+  internal var searchTarget by mutableStateOf<VoiceSearchTarget?>(null)
+    private set
+  var searchMark: VoiceSearchMark?
+    get() = searchTarget?.mark
+    set(value) { searchTarget = value?.let { VoiceSearchTarget(it, this) } }
   var source by mutableStateOf<RecordingVersion?>(null)
   var closeRequest by mutableIntStateOf(0)
   var saving by mutableStateOf(false)
@@ -481,6 +490,8 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   }
 
   fun clearSensitiveDrafts() {
+    searchMark = null
+    expandedTranscriptId = null
     nameDrafts.clear()
     bookmarkDrafts.clear()
     source = null
@@ -496,6 +507,7 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
     visible = false
     recordingId = null
     expandedTranscriptId = null
+    searchMark = null
     nameDrafts.clear()
     bookmarkDrafts.clear()
     saved = null

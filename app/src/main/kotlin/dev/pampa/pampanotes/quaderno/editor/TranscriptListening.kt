@@ -103,6 +103,12 @@ internal class SpokenPassages(
 internal fun TranscriptText(
   note: NotebookDocument, recording: Recording, version: RecordingVersion,
   session: NotebookSession, play: (AudioAnchor) -> Unit,
+) = TranscriptText(note, recording, version, session, null, play)
+
+@Composable
+internal fun TranscriptText(
+  note: NotebookDocument, recording: Recording, version: RecordingVersion,
+  session: NotebookSession, target: VoiceSearchTarget?, play: (AudioAnchor) -> Unit,
 ) = key(recording.id, version.id) {
   val contents by produceState<SpokenPassages?>(null, recording, version, note.missingMedia, note.draft != null) {
     value = null
@@ -118,14 +124,22 @@ internal fun TranscriptText(
     if (sections.needsReview) Text(stringResource(R.string.qn_part_check), style = MaterialTheme.typography.bodySmall)
     if (sections.waiting) Text(stringResource(R.string.qn_media_waiting), style = MaterialTheme.typography.bodySmall)
     var section by rememberSaveable { mutableIntStateOf(0) }
-    val page = section.coerceIn(sections.pages.indices)
+    // A dense group of links can create several pages inside a single plain selection.
+    val mark = target?.mark
+    val destination = remember(mark, sections) {
+      if (mark == null) -1 else sections.pages.indexOfFirst { mark.start in it }
+    }
+    val page = if (destination >= 0 && target?.pending == true && target.current()) {
+      SideEffect { section = destination }
+      destination
+    } else section.coerceIn(sections.pages.indices)
     if (sections.pages.size > 1) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.qn_transcript_section, page + 1, sections.pages.size), Modifier.weight(1f))
         FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_transcript_previous),
-          { section = page - 1 }, enabled = page > 0)
+          { target?.pending = false; section = page - 1 }, enabled = page > 0)
         FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_transcript_next),
-          { section = page + 1 }, enabled = page < sections.pages.lastIndex)
+          { target?.pending = false; section = page + 1 }, enabled = page < sections.pages.lastIndex)
       }
     }
     key(page, sections) {
@@ -151,7 +165,7 @@ internal fun TranscriptText(
         if (choices.size > 1) hits = choices
         else choices.singleOrNull()?.takeIf(::available)?.let { onPlay(it) }
       }
-      SpokenSection(note.info.id, version.text, page, sections, ::stillCurrent) {
+      SpokenSection(note.info.id, version.text, page, sections, target, ::stillCurrent) {
         if (requested == null && hits.isEmpty()) requested = it
       }
       JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
@@ -163,13 +177,14 @@ internal fun TranscriptText(
 
 @Composable
 private fun SpokenSection(
-  noteId: String, text: String, section: Int, index: SpokenPassages, current: () -> Boolean, choose: (Int) -> Unit,
+  noteId: String, text: String, section: Int, index: SpokenPassages,
+  target: VoiceSearchTarget?, current: () -> Boolean, choose: (Int) -> Unit,
 ) {
   val page = index.pages[section]
   val ranges = remember(index, page) { index.ranges(page) }
   val tap by rememberUpdatedState(choose)
-  var list by remember { mutableStateOf(false) }
-  var plain by remember { mutableStateOf(false) }
+  var list by remember(target) { mutableStateOf(false) }
+  var plain by remember(target) { mutableStateOf(false) }
   if (plain) {
     SelectTranscript(noteId, text.substring(index.plain(section)), current) { plain = false }
     return
@@ -203,7 +218,9 @@ private fun SpokenSection(
     }
     if (ranges.isNotEmpty()) FluidButton(stringResource(R.string.qn_transcript_select), { plain = true },
       style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-    SensitiveSelectionContainer(sensitive = true, noteId = noteId) { Text(highlighted, style = MaterialTheme.typography.bodyLarge) }
+    SensitiveSelectionContainer(sensitive = true, noteId = noteId) {
+      VoiceResultText(highlighted, MaterialTheme.typography.bodyLarge, target, page.first)
+    }
   }
 }
 
