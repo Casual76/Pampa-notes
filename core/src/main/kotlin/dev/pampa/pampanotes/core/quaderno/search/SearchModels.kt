@@ -19,6 +19,9 @@ enum class SearchFieldKind {
   val isVoice: Boolean get() = this == TRANSCRIPT || this == BOOKMARK
 }
 
+/** Physical source of an indexed PDF page, including empty pages and repeated attachments. */
+data class IndexedPdfPage(val pageId: String, val index: Int, val key: String)
+
 /** Un segmento indicizzabile estratto da un documento (pagina, PDF, titolo, tag, trascrizione corrente o segnalibro). */
 data class IndexedSegment(
   val kind: SearchFieldKind,
@@ -43,7 +46,15 @@ data class IndexedDocument(
   val pdfAssets: Set<String> = emptySet(),
   /** M6 · Chiavi esatte `"$sha256:$pdfPageIndex"` presenti nel documento per rilevare pagine PDF mancanti in O(1). */
   val pdfPageKeys: Set<String> = emptySet(),
+  /** Fields with omitted text. This includes a field that could not get a single segment. */
+  val partialFields: Set<SearchFieldKind> = emptySet(),
+  /** Two notes or pages can share the same source, while only one has received the text. */
+  val pendingPdfIds: Set<String> = emptySet(),
+  val pdfSources: List<IndexedPdfPage> = emptyList(),
 ) {
+  internal fun hasSource(id: String, index: Int, key: String) = pdfSources.isEmpty() ||
+    pdfSources.any { it.pageId == id && it.index == index && it.key == key }
+
   companion object {
     const val KIND_NOTE = DocumentKind.NOTE
   }

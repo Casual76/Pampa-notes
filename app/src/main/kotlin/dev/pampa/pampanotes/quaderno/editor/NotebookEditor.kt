@@ -604,8 +604,7 @@ internal fun NotebookEditor(
           val s = jump.matchStart
           val e = jump.matchEnd
           val safeRange = s in 0 until e && e <= rawText.length &&
-            rawText.getOrNull(s)?.isLowSurrogate() != true &&
-            rawText.getOrNull(e)?.isLowSurrogate() != true
+            SearchText.isGraphemeBoundary(rawText, s) && SearchText.isGraphemeBoundary(rawText, e)
           if (safeRange) {
             val sliceNorm = SearchText.normalizeQuery(rawText.substring(s, e))
             val queryWords = SearchText.queryWords(SearchText.normalizeQuery(q))

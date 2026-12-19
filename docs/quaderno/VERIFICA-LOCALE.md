@@ -67,6 +67,12 @@ In **Opzioni della nota → Tag** inserisci un nome e premi **Aggiungi** o Invio
 
 La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto intero. Il lazo libero include anche gli elementi che attraversano il bordo. Queste opzioni si possono cambiare.
 
+## Cercare nelle lezioni lunghe
+
+Cerca in biblioteca una frase che compare solo verso la fine della lezione. Riprova senza accento. Verifica sia i risultati scritti sia quelli nelle trascrizioni. Per cercare in una nota fissata, applica il filtro **Preferiti**. La ricerca della grafia resta esclusa.
+
+L'avviso «La ricerca copre solo parte dei contenuti» può comparire durante la lettura dei PDF o quando il testo della nota supera lo spazio previsto dall'indice. I risultati già trovati restano disponibili. Per controllare il testo digitato della nota intera usa **Trova** nell'editor.
+
 ## Novità nelle pagine e nella biblioteca
 
 - Dopo una ricerca filtrata, **Seleziona tutto** comprende le note dei risultati mostrati. Una nota trovata in più sezioni conta una volta. Per ripartire da una ricerca senza filtri, usa **Cerca in tutte le note** dall’editor.

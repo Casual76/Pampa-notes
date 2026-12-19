@@ -27,10 +27,7 @@ class TextMatch internal constructor(
 
   val snippet: String get() {
     val body = source.value
-    val left = (start - 18).coerceAtLeast(0)
-    val right = (end + 28).coerceAtMost(body.length)
-    return body.substring(left, right).trimStart { it.isLowSurrogate() }.trimEnd { it.isHighSurrogate() }
-      .replace('\n', ' ')
+    return SearchText.buildSnippet(body, start, end, radiusBefore = 18, radiusAfter = 28).text
   }
 }
 
@@ -43,7 +40,8 @@ fun NotePage.textMatchAt(pageIndex: Int, start: Int, end: Int): TextMatch? {
 class MatchSet(val matches: List<TextMatch>, val truncated: Boolean)
 
 fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: () -> Unit = {}): MatchSet {
-  require(limit in 1..500 && query.length <= 512)
+  require(limit in 1..500)
+  if (query.length > SearchText.MAX_QUERY_LENGTH) return MatchSet(emptyList(), truncated = true)
   if (query.isEmpty()) return MatchSet(emptyList(), false)
   val results = ArrayList<TextMatch>()
   for ((index, page) in pages.withIndex()) {
@@ -73,28 +71,12 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
     checkCancelled()
     val body = page.text.value
     if (body.isEmpty()) continue
-    val normalized = SearchText.normalizeWithMap(body)
-    val normVal = normalized.value
-    val left = SearchText.Graphemes(body)
-    val right = SearchText.Graphemes(body)
-    var cursor = 0
-    var nextOffset = 0
-    while (cursor < normVal.length) {
-      checkCancelled()
-      val hit = normVal.indexOf(normQuery, cursor)
-      if (hit < 0) break
-      val endIdx = hit + normQuery.length - 1
-      val origStart = normalized.starts[hit]
-      val origEnd = normalized.ends[endIdx]
-      if (origStart >= nextOffset && origStart < origEnd && origEnd <= body.length &&
-        left.isBoundary(origStart) && right.isBoundary(origEnd)
-      ) {
-        if (results.size == limit) return MatchSet(results, true)
-        results.add(TextMatch(page.id, index, origStart, origEnd, page.text, checkedByFind = true))
-        nextOffset = origEnd
-        cursor = hit + normQuery.length
-      } else cursor = hit + 1
+    val finished = SearchText.scanMatches(body, normQuery, checkCancelled) { start, end ->
+      if (results.size == limit) return@scanMatches false
+      results.add(TextMatch(page.id, index, start, end, page.text, checkedByFind = true))
+      true
     }
+    if (!finished) return MatchSet(results, true)
   }
   return MatchSet(results, false)
 }

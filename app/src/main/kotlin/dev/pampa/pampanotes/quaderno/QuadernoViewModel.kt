@@ -17,7 +17,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.antigravity.fluidengine.scan.FluidScanResult
-import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
@@ -35,7 +34,6 @@ import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
 import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
-import dev.pampa.pampanotes.core.quaderno.search.PendingPdfPage
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryReport
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryPending
@@ -158,7 +156,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** N5 · Indice di ricerca locale veloce, persistito fuori dal backup e aggiornato al salvataggio. */
-  val searchIndex = NotebookSearchIndex(File(application.noBackupFilesDir, "quaderno-search")).also { idx ->
+  val searchIndex: NotebookSearchIndex = NotebookSearchIndex(File(application.noBackupFilesDir, "quaderno-search")).also { idx ->
     store.onNoteChanged = { doc ->
       // D54 · Sul thread IO del salvataggio, fuori dal monitor e prima che flush() ritorni.
       // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
@@ -173,15 +171,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           doc.info.id != access.protectedId && folders.classified(doc.info.folderId) && !folders.inTrash(doc.info.folderId)
         if (allowed) {
           idx.upsert(doc, persist = false)
+          pdfSearch.offer(idx.pendingPdfPages(doc))
           scheduleSearchFlush()
         } else {
           searchFlushJob?.cancel()
           idx.remove(doc.info.id, persist = true, minRevision = doc.revision)
+          withContext(Dispatchers.Main.immediate) { pdfSearch.revoke(doc.info.id) }
         }
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
       }
     }
     store.onNotePurged = { id ->
+      viewModelScope.launch(Dispatchers.Main.immediate) { pdfSearch.revoke(id) }
       viewModelScope.launch(searchIndexDispatcher) {
         searchFlushJob?.cancel()
         idx.remove(id, persist = true, minRevision = Long.MAX_VALUE)
@@ -403,9 +404,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   @Volatile private var syncedCatalogVersion = -1L
   @Volatile private var lastSyncUnreadable = 0
   private var indexSyncJob: Job? = null
-  private var pdfIndexJob: Job? = null
-  @Volatile private var pdfIndexGeneration = 0L
-  private val failedPdfKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+  internal val pdfSearch: PdfSearchQueue = PdfSearchQueue(viewModelScope, context, store, searchIndex, media,
+    permitted = { it != access.protectedId && it !in catalog.unsupported },
+    changed = { searchRevision++ },
+  )
   var importFolder: String
     get() = saved["folder"] ?: NoteInfo.ROOT
     set(value) { saved["folder"] = value }
@@ -946,7 +948,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     access.protectedId?.let(::revokeClipboard)
     clearReference()
     indexSyncJob?.cancel()
-    pdfIndexJob?.cancel()
+    pdfSearch.cancel()
     store.onInkUnavailable = null
     session?.let {
       editorDrafts.finishInput(it)
@@ -1068,7 +1070,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val report = searchIndex.sync(store, allowedInfo) { ensureActive() }
         lastSyncUnreadable = report.unreadable
         syncedCatalogVersion = targetVersion
-        if (report.pendingPdfPages.isNotEmpty()) schedulePdfIndexing(report.pendingPdfPages)
+        pdfSearch.offer(report.pendingPdfPages)
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -1389,7 +1391,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val report = searchIndex.sync(store, allowedInfo) { task.ensureActive() }
         lastSyncUnreadable = report.unreadable
         syncedCatalogVersion = targetVersion
-        if (report.pendingPdfPages.isNotEmpty()) schedulePdfIndexing(report.pendingPdfPages)
+        pdfSearch.offer(report.pendingPdfPages)
         eligibleIds = report.eligibleIds
         unreadable = report.unreadable
       } else {
@@ -1502,56 +1504,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.resources.getQuantityString(R.plurals.qlottoe_tag_global_updated, count, count)
     }
     onCompleted(count)
-  }
-
-  private fun schedulePdfIndexing(pending: List<PendingPdfPage>) {
-    val expectedGen = pdfIndexGeneration
-    viewModelScope.launch(Dispatchers.Main.immediate) {
-      if (expectedGen != pdfIndexGeneration) return@launch
-      val actionable = pending.filter { it.cacheKey !in failedPdfKeys }
-      if (actionable.isEmpty() || pdfIndexJob?.isActive == true) return@launch
-      pdfIndexJob = viewModelScope.launch(Dispatchers.IO) {
-        val pages = media.pdfPages()
-        try {
-          // M6 · Elabora tutti i lotti > 120 pagine nella stessa coroutine, persistendo e notificando dopo ogni blocco.
-          for (batch in actionable.chunked(MAX_PDF_INDEX_PAGES_PER_PASS)) {
-            var updated = false
-            for (item in batch) {
-              ensureActive()
-              try {
-                val text = pages.read(item.noteId, item.asset, item.pdfPageIndex) { pdf ->
-                  (pdf as? FluidPageText)?.pageText(item.pdfPageIndex)?.text.orEmpty()
-                }
-                if (searchIndex.populatePdfText(
-                    noteId = item.noteId,
-                    expectedRevision = item.revision,
-                    pageIndex = item.pageIndex,
-                    pageId = item.pageId,
-                    asset = item.asset,
-                    pdfPageIndex = item.pdfPageIndex,
-                    text = text,
-                    persist = false,
-                  )
-                ) {
-                  updated = true
-                }
-              } catch (cancelled: CancellationException) {
-                throw cancelled
-              } catch (_: Exception) {
-                // M6 · Evita loop infiniti su PDF danneggiati o protetti da password per il resto della sessione.
-                failedPdfKeys += item.cacheKey
-              }
-            }
-            if (updated) {
-              searchIndex.flush()
-              withContext(Dispatchers.Main.immediate) { searchRevision++ }
-            }
-          }
-        } finally {
-          pages.close()
-        }
-      }
-    }
   }
 
   /** N5 / L5 · Apre la nota sulla pagina/punto trovati, impostando `pendingSearchJump` solo se l'apertura riesce davvero. */
@@ -2129,6 +2081,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       NotebookStore.revokeInkMemory(id)
       dropInkWindow()
       access = access.beginChange(id)
+      pdfSearch.revoke(id)
       if (target) {
         revokeClipboard(id)
         saved.remove<String>("autoTitleNote")
@@ -4456,15 +4409,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** Lotto F (Pilastro 5) · Ricostruisce da zero l'indice ricerca locale (escludendo sempre D54 e cestino). */
   suspend fun rebuildSearchIndex(): SearchIndexRebuildResult {
     val (unsupportedIds, targetVersion) = withContext(Dispatchers.Main.immediate) {
-      // MEDIUM-1 · Invalida le `schedulePdfIndexing` in coda su Main prima di fermare sync e PDF job in ordine stretto.
-      pdfIndexGeneration++
+      // Cancellation while awaiting the old reader must still make the next search rescan pending pages.
+      syncedCatalogVersion = -1L
+      val prevPdf = pdfSearch.cancel()
       val prevSync = indexSyncJob
       indexSyncJob = null
-      prevSync?.cancelAndJoin()
-      val prevPdf = pdfIndexJob
-      pdfIndexJob = null
-      prevPdf?.cancelAndJoin()
-      failedPdfKeys.clear()
+      try {
+        prevSync?.cancelAndJoin()
+        prevPdf?.join()
+      } finally {
+        syncedCatalogVersion = -1L
+      }
       catalog.unsupported to catalogVersion
     }
     val started = System.nanoTime()
@@ -4485,7 +4440,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       searchIndex.flush()
       lastSyncUnreadable = report.unreadable
       syncedCatalogVersion = targetVersion
-      if (report.pendingPdfPages.isNotEmpty()) schedulePdfIndexing(report.pendingPdfPages)
+      pdfSearch.offer(report.pendingPdfPages)
       withContext(Dispatchers.Main.immediate) { searchRevision++ }
       val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
       SearchIndexRebuildResult(
@@ -4505,7 +4460,6 @@ internal class UndoOffer(val title: String, val action: () -> Unit)
 
 private const val MAX_PREVIOUS = 16
 private const val MAX_RECENT = 12
-private const val MAX_PDF_INDEX_PAGES_PER_PASS = 120
 private const val SEARCH_FLUSH_DEBOUNCE_MS = 2_500L
 internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20

@@ -23,8 +23,11 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     val info = document.info
     if (info.kind != DocumentKind.NOTE || info.trashedAt != null || info.locked) return null
     val segments = ArrayList<IndexedSegment>()
-    var budget = MAX_DOC_CHARS
+    val partial = mutableSetOf<SearchFieldKind>()
 
+    // Bound the live PDF strings while reading the extractor's lazy map. Other fields
+    // are already present in the source PN. Do not retain hundreds of decoded pages.
+    var firstPass = MAX_DOC_CHARS
     fun addSegment(
       kind: SearchFieldKind,
       raw: String,
@@ -33,12 +36,19 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
       recordingId: String? = null,
       timeMs: Long? = null,
     ) {
-      if (budget <= 0 || segments.size >= MAX_SEGMENTS_PER_DOC || raw.isBlank()) return
-      val cap = minOf(MAX_SEGMENT_CHARS, budget)
-      val clipped = if (raw.length <= cap) raw else raw.substring(0, cap).trimEnd { it.isHighSurrogate() }
-      if (clipped.isBlank()) return
-      segments += IndexedSegment(kind, clipped, pageIndex, pageId, recordingId, timeMs)
-      budget -= clipped.length
+      if (raw.isBlank()) return
+      if (segments.size == MAX_SEGMENTS_PER_DOC) {
+        partial += kind
+        return
+      }
+      val keep = raw.usefulPrefix(minOf(firstPass, MAX_SEGMENT_CHARS))
+      firstPass -= keep
+      if (kind == SearchFieldKind.PDF && keep < raw.length) {
+        partial += kind
+        if (keep == 0) return
+      }
+      val text = if (kind == SearchFieldKind.PDF && keep < raw.length) raw.substring(0, keep) else raw
+      segments += IndexedSegment(kind, text, pageIndex, pageId, recordingId, timeMs)
     }
 
     addSegment(SearchFieldKind.TITLE, info.title)
@@ -47,6 +57,8 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     }
     val pdfAssets = linkedSetOf<String>()
     val pdfPageKeys = linkedSetOf<String>()
+    val pendingPdfIds = mutableSetOf<String>()
+    val sources = mutableListOf<IndexedPdfPage>()
     document.pages.forEachIndexed { index, page ->
       addSegment(SearchFieldKind.TEXT, page.text.value, pageIndex = index, pageId = page.id)
       // N6 · Indicizza anche il testo delle tabelle semplici nel corpo della pagina.
@@ -55,12 +67,22 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
         if (flat.isNotBlank()) addSegment(SearchFieldKind.TEXT, flat, pageIndex = index, pageId = page.id)
       }
       val pdf = page.pdf
+      if (pdf != null && pdf.asset.sha256 in document.missingMedia) partial += SearchFieldKind.PDF
       if (pdf != null && pdf.asset.sha256 !in document.missingMedia) {
         if (pdfAssets.size < MAX_ASSETS_PER_DOC) pdfAssets += pdf.asset.sha256
         val key = pdfCacheKey(pdf.asset.sha256, pdf.index)
         if (pdfPageKeys.size < MAX_PDF_PAGES_PER_DOC) pdfPageKeys += key
+        else if (key !in pdfPageKeys) partial += SearchFieldKind.PDF
+        if (sources.size == MAX_PDF_PAGES_PER_DOC) {
+          partial += SearchFieldKind.PDF
+          return@forEachIndexed
+        }
+        sources += IndexedPdfPage(page.id, index, key)
         val pdfText = pdfPages[key]
-        if (!pdfText.isNullOrBlank()) {
+        if (pdfText == null) {
+          if (pendingPdfIds.size < MAX_PDF_PAGES_PER_DOC) pendingPdfIds += page.id
+          else partial += SearchFieldKind.PDF
+        } else if (pdfText.isNotBlank()) {
           addSegment(SearchFieldKind.PDF, pdfText, pageIndex = index, pageId = page.id)
         }
       }
@@ -94,6 +116,70 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
       segments = segments,
       pdfAssets = pdfAssets,
       pdfPageKeys = pdfPageKeys,
-    )
+      partialFields = partial,
+      pendingPdfIds = pendingPdfIds,
+      pdfSources = sources,
+    ).boundedForSearch()
   }
+}
+
+/**
+ * Reserve the former allowance of every field before extending any long text. Thus a single
+ * long first page cannot displace subsequent pages, PDF matches, bookmarks or the current voice.
+ * Each segment keeps its original coordinate system, including the former 65,536-unit boundary.
+ */
+internal fun IndexedDocument.boundedForSearch(): IndexedDocument {
+  var available = NotebookSearchExtractor.MAX_DOC_CHARS
+  val partial = partialFields.toMutableSet()
+  val reserved = IntArray(segments.size)
+  for ((index, segment) in segments.withIndex()) {
+    if (index >= NotebookSearchExtractor.MAX_SEGMENTS_PER_DOC) {
+      partial += segment.kind
+      continue
+    }
+    val cap = minOf(available, NotebookSearchExtractor.MAX_SEGMENT_CHARS)
+    reserved[index] = segment.text.usefulPrefix(cap)
+    available -= reserved[index]
+  }
+  // Prefer existing searchable prefixes before spending the surplus on leading blanks.
+  // This keeps their tails available when the budget is recalculated as PDF text arrives.
+  for (hasPrefix in listOf(true, false)) {
+    for ((i, segment) in segments.withIndex()) {
+      if (available == 0 || i >= NotebookSearchExtractor.MAX_SEGMENTS_PER_DOC) break
+      if ((reserved[i] > 0) != hasPrefix || segment.text.length <= reserved[i]) continue
+      if (segment.kind != SearchFieldKind.TEXT && segment.kind != SearchFieldKind.TRANSCRIPT) continue
+      val extended = segment.text.usefulPrefix(reserved[i] + available)
+      available -= extended - reserved[i]
+      reserved[i] = extended
+    }
+  }
+  val bounded = ArrayList<IndexedSegment>(segments.size)
+  for ((i, segment) in segments.withIndex()) {
+    val raw = segment.text
+    val count = reserved[i]
+    if (count < raw.length) partial += segment.kind
+    if (count == 0) continue
+    if (count == raw.length) bounded += segment
+    else bounded += segment.copy(text = raw.substring(0, count))
+  }
+  return copy(segments = bounded, partialFields = partial.toSet())
+}
+
+// Reserve only prefixes that can produce a search term.
+private fun String.usefulPrefix(limit: Int): Int {
+  val end = indexEnd(limit)
+  var i = 0
+  while (i < end) {
+    val point = codePointAt(i)
+    if (!SearchText.isSearchSpace(point) && Character.getType(point) != Character.NON_SPACING_MARK.toInt()) return end
+    i += Character.charCount(point)
+  }
+  return 0
+}
+
+internal fun String.indexEnd(limit: Int): Int {
+  val end = minOf(length, limit)
+  if (end == length || end == 0) return end
+  val boundaries = SearchText.Graphemes(this)
+  return if (boundaries.isBoundary(end)) end else boundaries.left
 }
