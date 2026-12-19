@@ -12,7 +12,9 @@ import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
+import dev.pampa.pampanotes.quaderno.ink.WetGuard
 import dev.pampa.pampanotes.quaderno.ink.WetInkStatus
+import dev.pampa.pampanotes.quaderno.ink.WetToken
 import dev.pampa.pampanotes.quaderno.ink.WetStroke
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
@@ -701,16 +703,25 @@ class SheetWetInkTest {
     dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.reset()
     send(MotionEvent.ACTION_DOWN, 100f, 200f)
     send(MotionEvent.ACTION_MOVE, 180f, 200f)
-    // Simula una breve pausa di 45 ms della penna dopo che l'ultimo punto è già stato disegnato sul front buffer.
+    val completed = fake.lastDrawnAt - fake.lastDrawnReceived
+    assertEquals(fake.retained.last().receivedNanos, fake.lastDrawnReceived)
     Thread.sleep(45)
-    // Al sollevamento arriva un micro-movimento che non ha ancora finito di renderizzare sul RenderThread, seguito subito da UP.
+    // The test runner can stall even after this last MOVE. Compare the exact
+    // interval on the surface, excluding the previous pause on an empty queue.
     fake.drawNow = false
+    val index = fake.retained.size
     send(MotionEvent.ACTION_MOVE, 181f, 200f)
     send(MotionEvent.ACTION_UP, 181f, 200f)
+    val first = fake.retained[index]
+    val last = fake.retained.last()
+    assertEquals(WetToken.DRAW, first.kind)
+    assertEquals(WetToken.FINISH, last.kind)
+    assertTrue(first.receivedNanos > fake.lastDrawnAt)
+    val expected = maxOf(completed, last.receivedNanos - first.receivedNanos)
     val wetSummary = dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics.snapshot().wetInk
     assertEquals(1L, wetSummary.count)
-    assertTrue("La pausa ferma di 45 ms non deve gonfiare la latenza wet ink: ${wetSummary.lastMs} ms", wetSummary.lastMs < 20.0)
-    assertEquals(0, sheet.wet.guardStrikes)
+    assertEquals(expected / 1_000_000.0, wetSummary.lastMs, 0.0)
+    assertEquals(if (expected > WetGuard.LIMIT_NANOS) 1 else 0, sheet.wet.guardStrikes)
   }
 
   @Test fun slowMultiFrameGpuStallStillReportsFullBacklogAndTriggersWetGuard() {

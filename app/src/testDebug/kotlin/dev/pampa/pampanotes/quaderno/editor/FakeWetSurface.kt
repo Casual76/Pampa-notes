@@ -51,6 +51,7 @@ internal class FakeWetSurface(
 
   /** Consegna l'ultimo campione disegnato in `WetScene` (per verifiche di test). */
   val lastDrawnReceived: Long get() = scene.lastDrawn.received
+  val lastDrawnAt: Long get() = scene.lastDrawn.at
 
   override fun hideForHandoff(hostView: View, handoffEpoch: Int, onCommitted: () -> Unit): Boolean {
     if (!supportsAtomicHandoff) return false

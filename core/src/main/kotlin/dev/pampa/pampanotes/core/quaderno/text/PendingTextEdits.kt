@@ -87,13 +87,22 @@ class PendingTextEdits {
    * replacement of "abc" by "AbC" and two edits around "b" have the same final
    * string but affect different formatting and audio. Never store this in the PN.
    */
-  class Batch internal constructor(internal val replay: (PageText, String) -> PageText?)
+  class Batch internal constructor(
+    val shiftsOffsets: Boolean,
+    internal val replayAcrossLines: ((PageText, String, List<Int>, AudioAnchor?) -> PageText?)?,
+    internal val replay: (PageText, String) -> PageText?,
+  ) {
+    internal constructor(replay: (PageText, String) -> PageText?) : this(false, null, replay)
+  }
 
   fun batch(original: String): Batch? {
     if (edits.isEmpty()) return null
     val commands = edits.map { Edit(it.start, it.before, it.count, it.order, it.refilled) }
     val length = original.length + commands.sumOf { it.delta }
-    return Batch { page, text ->
+    return Batch(commands.any { it.delta != 0 }, { page, text, lines, time ->
+      if (text.length != length) null
+      else PendingTextEdits().replayAcrossLines(original, commands, page, text, lines, time)
+    }) { page, text ->
       if (page.value != original || text.length != length) null else {
         val copy = PendingTextEdits()
         copy.edits.addAll(commands)
@@ -101,6 +110,80 @@ class PendingTextEdits {
         if (copy.commit(editor, text) && editor.page.value == text) editor.page else null
       }
     }
+  }
+
+  /**
+   * [lines] are sorted insertion points in the original UTF-16 string, before any IME change.
+   * Keep the new LFs out of both the removed and the recorded ranges. At a tie, the LF is
+   * already on the page. A replacement straddling a line writes once, on its starting side.
+   */
+  private fun replayAcrossLines(
+    original: String, commands: List<Edit>, page: PageText, text: String, lines: List<Int>, time: AudioAnchor?,
+  ): PageText? {
+    val result = StringBuilder(text.length + lines.size)
+    var copied = 0
+    var line = 0
+    fun keepLine(at: Int) {
+      result.append(text, copied, at).append('\n')
+      copied = at
+      line++
+    }
+    var delta = 0
+    var index = 0
+    while (index < commands.size) {
+      var edit = commands[index++]
+      val start = edit.start - delta
+      // As in commit, an interim boundary inside a UTF-16 pair is not an edit boundary.
+      while (index < commands.size && edit.end == commands[index].start &&
+        (original.getOrNull(start + edit.before)?.isLowSurrogate() == true ||
+          text.getOrNull(edit.end)?.isLowSurrogate() == true)) {
+        val part = commands[index++]
+        edit = Edit(edit.start, edit.before + part.before, edit.count + part.count, edit.order, edit.refilled)
+      }
+      val end = start + edit.before
+      delta += edit.delta
+      while (line < lines.size && lines[line] <= start) keepLine(lines[line] + edit.start - start)
+      if (line == lines.size || lines[line] > end) {
+        edits.add(Edit(edit.start + line, edit.before, edit.count, edit.order, edit.refilled))
+        continue
+      }
+      // A composition can resend both unchanged edges. A photo within either edge
+      // follows the retained text, even when the middle grows or disappears.
+      val removed = original.substring(start, end)
+      val inserted = text.substring(edit.start, edit.end)
+      val prefix = removed.commonPrefixWith(inserted).length
+      val suffix = removed.substring(prefix).commonSuffixWith(inserted.substring(prefix)).length
+      while (line < lines.size && lines[line] <= start + prefix) keepLine(lines[line] + edit.start - start)
+      var from = start + prefix
+      var at = edit.start + prefix
+      val until = edit.end - suffix
+      fun replaceTo(cut: Int) {
+        // The LF can expose a false common suffix ("al|pha" -> "Xl|"). In that case
+        // seed the replacement with the first differing code points. Adjacent insertion
+        // and deletion stay in the same timing group without reconfirming the old 'l'.
+        if (cut < end - suffix && cut > from && until > at && original[cut - 1] == text[until - 1]) {
+          val read = Character.charCount(original.codePointAt(from))
+          val written = Character.charCount(text.codePointAt(at))
+          edits.add(Edit(at + line, read, written, edit.order, edit.refilled))
+          from += read
+          at += written
+          if (at < until) edits.add(Edit(at + line, 0, until - at, edit.order))
+          at = until
+        }
+        if (cut > from || until > at) edits.add(Edit(at + line, cut - from, until - at, edit.order, edit.refilled))
+        from = cut
+        at = until
+      }
+      while (line < lines.size && lines[line] < end - suffix) {
+        replaceTo(lines[line])
+        keepLine(until)
+      }
+      replaceTo(end - suffix)
+    }
+    while (line < lines.size) keepLine(lines[line] + delta)
+    result.append(text, copied, text.length)
+    val editor = PageTextEditor(page)
+    return if (commit(editor, result, time) && result.contentEquals(editor.page.value)) editor.page else null
   }
 
   /** Call before commit while the actual IME range is available, independent of the caret. */

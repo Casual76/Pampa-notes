@@ -264,7 +264,7 @@ internal fun NotebookEditor(
     onDispose { if (latestTools != latestSavedTools) settings.save(latestTools) }
   }
   val lastView = remember(info.id, page.id) { reading.view(info.id, page.id) }
-  val savedSelection = key(info.id, page.id) { rememberSaveable { intArrayOf(-1, -1) } }
+  val cursor = key(info.id) { rememberSaveable(saver = PageCursor.saver) { PageCursor() } }
   var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
@@ -566,7 +566,10 @@ internal fun NotebookEditor(
         if (target != null && target != session.state.value.page.id) {
           finish()
           val idx = session.state.value.document.pages.indexOfFirst { it.id == target }
-          if (idx >= 0) session.showPage(idx)
+          if (idx >= 0) {
+            session.showPage(idx)
+            canvas.displayPageChange(session, reading)
+          }
         }
         canvas?.listening?.follow(currentMoment, accent)
       }
@@ -951,7 +954,9 @@ internal fun NotebookEditor(
           color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
       } else FluidButton(stringResource(R.string.qn_continue_page), {
         finish()
-        session.continueText(at)
+        canvas?.measuredOverflow()?.let { split ->
+          canvas.continueWriting(session, reading, page.id, split)
+        }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
     WaitingMedia(
@@ -1070,7 +1075,7 @@ internal fun NotebookEditor(
                 sheet.commitPage = { before, edited -> session.editFrom(before, edited, sheet.editor.inputBatch) }
                 sheet.recordingTime = { session.recordingTime() }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
-                sheet.onActivePage = { target -> session.showPage(target) }
+                sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
                     it[0] = zoom
@@ -1140,8 +1145,7 @@ internal fun NotebookEditor(
                 sheet.onCopied = { entry ->
                   InkClipboard.fill(sheet.context, entry) { asset, file -> media.copyAsset(entry.noteId, asset, file) }
                 }
-                sheet.savedSelectionPageId = page.id
-                sheet.savedSelection = savedSelection
+                sheet.pageCursor = cursor
                 sheet.readingOnly = readingOnly
                 sheet.fingerTapUndo = fingerTapUndo
                 sheet.leftHanded = leftHanded
@@ -1380,6 +1384,7 @@ internal fun NotebookEditor(
                     focus.clearFocus()
                     if (note.paginated) {
                       session.insertPage()
+                      canvas.displayPageChange(session, reading)
                     } else {
                       session.insertVerticalSpace(state.index, page.height, 480f)
                     }
@@ -1475,7 +1480,10 @@ internal fun NotebookEditor(
           focus.clearFocus()
           insertSpaceOpen = true
         })
-        if (note.paginated) add(NoteCommand(R.string.qn_add_page, FluidIcons.Add) { session.insertPage() })
+        if (note.paginated) add(NoteCommand(R.string.qn_add_page, FluidIcons.Add) {
+          session.insertPage()
+          canvas.displayPageChange(session, reading)
+        })
       }
     }
     if (menu == WorkspacePanel.Insert) listOf(add)
