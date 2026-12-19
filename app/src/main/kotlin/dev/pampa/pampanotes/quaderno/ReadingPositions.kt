@@ -12,6 +12,8 @@ internal class ReadingPositions(
   private val capacity: Int = 48,
 ) {
   private val positions = linkedMapOf<Pair<String, String>, DoubleArray>()
+  /** D54 · The places of these notes live in memory only. */
+  private val hidden = hashSetOf<String>()
 
   init {
     require(capacity in 1..128)
@@ -50,15 +52,34 @@ internal class ReadingPositions(
     return result
   }
 
-  fun save(note: String, page: String) {
+  /** Makes [page] the last one read of this note, in memory: cheap enough for every page which scrolls by. */
+  fun visit(note: String, page: String) {
     val current = view(note, page)
     positions.remove(note to page)
     positions[note to page] = current
     // A view which hasn't been measured yet still remembers the active page.
     if (!current.isValid()) current.fill(0.0)
+  }
+
+  /** Writes every place. A [locked] note is remembered only until the process ends. */
+  fun save(note: String, page: String, locked: Boolean = false) {
+    visit(note, page)
+    if (locked) hidden += note else hidden -= note
+    write()
+  }
+
+  /** The notes which are protected now. What was written before they were leaves the preferences. */
+  fun protect(notes: Set<String>) {
+    val written = positions.keys.any { (note, _) -> note in notes && note !in hidden }
+    hidden.clear()
+    hidden += notes
+    if (written) write()
+  }
+
+  private fun write() {
     val entries = JSONArray()
     for ((key, position) in positions) {
-      if (!position.isValid()) continue
+      if (key.first in hidden || !position.isValid()) continue
       entries.put(JSONArray().put(key.first).put(key.second)
         .put(position[0]).put(position[1]).put(position[2]))
     }

@@ -43,6 +43,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
   private var pair: MarkPair? = null
   private var fingerInterrupted = false
+  /** A finger's mark whose samples ended with a resize. Android can still withdraw the contact before it lifts. */
+  private class ClosedMark(val page: String, val finish: AudioAnchor?)
+  private var closed: ClosedMark? = null
 
   private fun beyondDrift() = travelled > minOf(slop.toDouble(), resourcesPx(FINGER_STROKE_DP).toDouble())
 
@@ -690,18 +693,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun isPalm(
     event: MotionEvent, index: Int, limit: Float = PALM_DP,
-  ): Boolean {
-    if (event.isStylus(index) || event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE) return false
-    val tool = event.getToolType(index)
-    if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_UNKNOWN) return true
-    val threshold = resourcesPx(limit)
-    fun wide(axis: Float) = axis.isFinite() && axis >= threshold
-    if (wide(event.getTouchMajor(index)) || wide(event.getTouchMinor(index))) return true
-    for (sample in 0 until event.historySize) {
-      if (wide(event.getHistoricalTouchMajor(index, sample)) || wide(event.getHistoricalTouchMinor(index, sample))) return true
-    }
-    return false
-  }
+  ): Boolean = event.isPalm(index, resourcesPx(limit))
 
   private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean, fromWheel: Boolean = false) {
     stopGesture(notify = false)
@@ -1839,6 +1831,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun stopGesture(notify: Boolean = true) {
     pair = null
+    closed = null
     fingerInterrupted = false
     fromContact { fingers.abandonPull() }
     wheelEraser = false
@@ -1895,13 +1888,46 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     try { move() } finally { movingView = previous }
   }
 
-  fun coordinatesChanging() {
+  fun coordinatesChanging(leavingPage: Boolean = false) {
     if (!stylus) button.cancel()
     if (movingView) return
     lastTapTime = 0L
     lastRulerBadgeTapMs = 0L
     sheet.listening.cancelTap()
+    if (closed != null && !leavingPage) return
     if (pointer >= 0 || focus != null || multiTapActive || isManipulatingRuler()) cancel()
+  }
+
+  /**
+   * The paper is about to move under this contact, or [leaving] with its note. Keep what is already written as a
+   * single mark and ignore the rest of the contact: its next samples belong to another mapping or another note.
+   * A pen's mark is final here. A finger's one waits for the lift, as always, unless the note is leaving.
+   * Returns true when the page received the mark.
+   */
+  fun closeMark(leaving: Boolean): Boolean {
+    val waiting = closed
+    if (drawing == null || suppressed || sheet.study.pending) return false
+    // A second finger at rest does not end the stroke, as in keepMark. Once the two fingers zoom, there is none.
+    if (pair?.let { it.zooming || it.lifted } == true) return false
+    if ((tapBox != null || tapLink != null || tapTable != null) && travelled <= slop) return false
+    if (fingerInterrupted && !beyondDrift()) return false
+    if (!stylus && !leaving) {
+      if (waiting != null) return false
+      sheet.removeCallbacks(align)
+      sheet.removeCallbacks(inspect)
+      sheet.removeCallbacks(pasteHere)
+      if (wet) sheet.wet.drop()
+      wet = false
+      pair = null
+      clearMultiTap()
+      closed = ClosedMark(sheet.page.id, sheet.recordingTime())
+      sheet.invalidate()
+      return false
+    }
+    val before = sheet.page
+    if (waiting == null || waiting.page == before.id) finishInk(before, false, if (waiting != null) waiting.finish else sheet.recordingTime())
+    cancel()
+    return sheet.page !== before
   }
 
   fun cancelFingerDrawing() {
@@ -2043,9 +2069,28 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return true
   }
 
+  // The samples are final, only the fate of the contact is still open. A pen landing meanwhile takes over, as usual.
+  private fun afterClosedMark(event: MotionEvent): Boolean {
+    val mark = closed ?: return false
+    val action = event.actionMasked
+    val owner = event.findPointerIndex(pointer)
+    if (owner < 0 || action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_CANCEL ||
+      (action == MotionEvent.ACTION_POINTER_DOWN && event.isStylus(event.actionIndex))) {
+      stopGesture(notify = false)
+      return false
+    }
+    val lifted = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && event.actionIndex == owner
+    if (isPalm(event, owner) || (lifted && event.flags and MotionEvent.FLAG_CANCELED != 0)) rejectPalm()
+    else if (lifted) {
+      if (sheet.page.id == mark.page && !sheet.readingOnly) finishInk(sheet.page, false, mark.finish)
+      rejectPalm()
+    }
+    return true
+  }
+
   /** Check every finger, including a palm that grows while a different finger lifts. */
   fun interceptPalm(event: MotionEvent): Boolean {
-    if (afterWriterLifted(event)) return true
+    if (afterWriterLifted(event) || afterClosedMark(event)) return true
     val action = event.actionMasked
     val at = event.actionIndex
     if (action == MotionEvent.ACTION_DOWN) {
@@ -2148,10 +2193,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val MULTI_TAP_MS = 320L
     /** N6b · Zoom alternato dal doppio tocco col dito (100% ↔ 175%). */
     const val DOUBLE_TAP_ZOOM = 1.75
-    // Give a single thumb more room. History commands need two or three
-    // separate fingertips and are available immediately after writing.
-    const val PALM_DP = 80f
-    const val MULTI_CONTACT_DP = 60f
     // A wide hand resting next to a moving fingertip must not erase a short mark.
     const val FINGER_STROKE_DP = 8f
     /** M3 · Un tocco fermo della penna su una maniglia (col suo tremolio) sta sotto questa soglia. */

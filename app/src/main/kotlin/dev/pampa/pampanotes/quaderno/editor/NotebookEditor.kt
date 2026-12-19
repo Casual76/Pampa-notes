@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -182,6 +183,9 @@ internal fun NotebookEditor(
   loadWaveform: WaveformLoader? = null,
   loadQueueStatuses: (suspend (NotebookDocument) -> Map<String, LocalQueueBadge>)? = null,
   queueVersion: Long = 0L,
+  /** When given, the window owns the choice (and the system bars), so a swap of the two notes keeps it. */
+  windowFullScreen: Boolean? = null,
+  onFullScreen: (Boolean) -> Unit = {},
 ) {
   val state by session.state.collectAsStateWithLifecycle()
   var slowSave by remember(session) { mutableStateOf(false) }
@@ -288,10 +292,21 @@ internal fun NotebookEditor(
     if (offer.first != page.id || page.strokes.none { it.id == offer.third.id }) shapeRevert = null
   }
   val selectionWork = remember(session) { SelectionWork() }
+  // A closed note takes no more changes. Say so: ink or text which disappears in silence looks saved. The keyboard
+  // repeats its last word while the page leaves: that one is already in the note.
+  fun refused(edited: NotePage?) {
+    if (!session.closed) return
+    val kept = edited?.let { page -> session.state.value.document.pages.firstOrNull { it.id == page.id } }
+    if (kept != null && kept.text.value == edited.text.value && kept.strokes == edited.strokes && kept.images == edited.images) return
+    Log.w("QuadernoEditor", "Modifica rifiutata: la nota era già chiusa")
+    onNotice(R.string.qn_closed_edit)
+  }
   var formatting by remember { mutableStateOf(TextFormatting(TextStyle())) }
   val namespace = rememberFluidGlassNamespace()
   var menu by remember(page.id) { mutableStateOf<WorkspacePanel?>(null) }
-  var fullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
+  var ownFullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
+  val givenFullScreen by rememberUpdatedState(windowFullScreen)
+  val fullScreen by remember(info.id) { derivedStateOf { givenFullScreen ?: ownFullScreen } }
   var readingOnly by rememberSaveable(info.id) { mutableStateOf(searchJump?.readingOnly == true) }
   var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
   var eyedropperActive by remember(info.id) { mutableStateOf(false) }
@@ -305,7 +320,7 @@ internal fun NotebookEditor(
     eyedropperActive = false
   }
   var availableHeight by remember { mutableIntStateOf(0) }
-  FullScreenBars(fullScreen)
+  if (windowFullScreen == null) FullScreenBars(fullScreen)
   var papers by remember { mutableStateOf(false) }
   var paperTemplates by remember { mutableStateOf(false) }
   var paperTints by remember { mutableStateOf(false) }
@@ -468,7 +483,9 @@ internal fun NotebookEditor(
     onEditorInput()
     canvas?.settleInk()
     wheel = null
-    fullScreen = !fullScreen
+    val on = !fullScreen
+    ownFullScreen = on
+    onFullScreen(on)
   }
 
   fun openSearch() {
@@ -696,7 +713,7 @@ internal fun NotebookEditor(
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     eyedropperActive = false
     canvas?.editor?.finishEditing()
-    reading.save(info.id, session.state.value.page.id)
+    reading.save(info.id, session.state.value.page.id, session.state.value.document.info.locked)
     player.pause()
     if (latestTools != latestSavedTools) {
       settings.save(latestTools)
@@ -1039,9 +1056,13 @@ internal fun NotebookEditor(
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
                 sheet.commitErase = { pass ->
-                  session.erasePages(pass).also { if (pass.limitReached) onNotice(R.string.qn_erase_ink_limit) }
+                  session.erasePages(pass).also {
+                    if (it == null) refused(null) else if (pass.limitReached) onNotice(R.string.qn_erase_ink_limit)
+                  }
                 }
-                sheet.commitPage = { before, edited -> session.editFrom(before, edited, sheet.editor.inputBatch) }
+                sheet.commitPage = { before, edited ->
+                  session.editFrom(before, edited, sheet.editor.inputBatch).also { if (it == null) refused(edited) }
+                }
                 sheet.recordingTime = { session.recordingTime() }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
@@ -1077,7 +1098,7 @@ internal fun NotebookEditor(
                 sheet.offersPicture = acceptsClipboard(false)
                 sheet.selectionAllowed = acceptsClipboard
                 sheet.commitCut = { before, edited ->
-                  session.cutFrom(before, edited, sheet.missingMedia)
+                  session.cutFrom(before, edited, sheet.missingMedia).also { if (it == null) refused(edited) }
                 }
                 sheet.copySelectionAsset = { id, asset, file -> media.copyAsset(id, asset, file) }
                 sheet.onPictureNotice = onNotice

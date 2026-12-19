@@ -1,12 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -24,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
@@ -41,6 +41,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.PageScrollMode
+import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.text.openExternalLink
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -54,8 +55,11 @@ import kotlinx.coroutines.awaitCancellation
 @Composable
 internal fun ReferenceNotePane(
   document: NotebookDocument,
+  /** The editor's own memory: a note has one place, whichever half shows it. */
+  reading: ReadingPositions,
   media: NotebookMedia,
-  initialDark: Boolean?,
+  dark: Boolean,
+  onDark: (Boolean) -> Unit,
   pageScrollMode: PageScrollMode,
   leftHanded: Boolean,
   onSwap: () -> Unit,
@@ -63,8 +67,6 @@ internal fun ReferenceNotePane(
   onNotice: (Int) -> Unit,
   onOpenLink: ((String) -> Unit)? = null,
   onPickAnother: (() -> Unit)? = null,
-  initialPageIndex: Int = 0,
-  onPageChanged: ((Int) -> Unit)? = null,
   modifier: Modifier = Modifier,
   clipboardAllowed: () -> Boolean = { true },
 ) {
@@ -80,12 +82,21 @@ internal fun ReferenceNotePane(
   }
   DisposableEffect(cache) { onDispose { cache.dispose() } }
 
-  val systemDark = isSystemInDarkTheme()
-  var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
-  var pageIndex by rememberSaveable(info.id) { mutableIntStateOf(initialPageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))) }
+  var pageIndex by remember(info.id) {
+    mutableIntStateOf(reading.lastPage(document)?.let { id -> document.pages.indexOfFirst { it.id == id } } ?: 0)
+  }
   val safeIndex = pageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
-  LaunchedEffect(info.id, safeIndex) { onPageChanged?.invoke(safeIndex) }
   val page = document.pages[safeIndex]
+  // Remembered before the next event: a swap right after a page change opens the editor there.
+  fun showPage(index: Int) {
+    pageIndex = index.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+    reading.visit(info.id, document.pages[pageIndex].id)
+  }
+  // One holder per note: choosing another one must not write its page under the note which leaves.
+  val place = remember(info.id) { mutableStateOf(page.id to info.locked) }
+  SideEffect { place.value = page.id to info.locked }
+  DisposableEffect(reading, place) { onDispose { place.value.let { (page, locked) -> reading.save(info.id, page, locked) } } }
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) { reading.save(info.id, page.id, info.locked) }
   var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
 
@@ -114,6 +125,7 @@ internal fun ReferenceNotePane(
     Row(
       modifier = Modifier
         .fillMaxWidth()
+        .refusePalm()
         .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -142,7 +154,7 @@ internal fun ReferenceNotePane(
       FluidBarAction(
         icon = FluidIcons.Nightlight,
         contentDescription = stringResource(if (dark) R.string.qn_light else R.string.qn_dark),
-        onClick = { dark = !dark },
+        onClick = { onDark(!dark) },
       )
       if (onPickAnother != null) {
         FluidBarAction(
@@ -175,7 +187,7 @@ internal fun ReferenceNotePane(
           contentDescription = stringResource(R.string.qn_prev),
           onClick = {
             val prev = (safeIndex - 1).coerceAtLeast(0)
-            pageIndex = prev
+            showPage(prev)
             canvas?.scrollToPage(prev)
           },
           enabled = safeIndex > 0,
@@ -190,7 +202,7 @@ internal fun ReferenceNotePane(
           contentDescription = stringResource(R.string.qn_next),
           onClick = {
             val next = (safeIndex + 1).coerceAtMost(document.pages.lastIndex)
-            pageIndex = next
+            showPage(next)
             canvas?.scrollToPage(next)
           },
           enabled = safeIndex + 1 < document.pages.size,
@@ -242,6 +254,7 @@ internal fun ReferenceNotePane(
           factory = { ctx ->
             NotebookSheet(ctx).also { sheet ->
               canvas = sheet
+              sheet.focusForReading = false
               sheet.readingOnly = true
               sheet.wet.enabled = false
             }
@@ -250,9 +263,16 @@ internal fun ReferenceNotePane(
             sheet.contentDescription = paneDesc
             cache.onFailure = { loadError = true }
             sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
-            sheet.onActivePage = { target ->
-              pageIndex = target.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+            sheet.onActivePage = ::showPage
+            sheet.onReadingView = { pageId, zoom, x, y ->
+              reading.view(info.id, pageId).also {
+                it[0] = zoom
+                it[1] = x
+                it[2] = y
+              }
             }
+            sheet.lastViewPageId = page.id
+            sheet.lastView = reading.view(info.id, page.id)
             sheet.onVisiblePages = { visible, prefetch ->
               cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = true)
             }

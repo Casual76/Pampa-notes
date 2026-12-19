@@ -25,6 +25,10 @@ Le regole marcate **decise** vengono da Alessio. Le altre sono proposte da prova
 - **Deciso:** pressione prolungata sulla scheda → selezione di una o più note → **Altro → Salva come** → **File Pampa Notes (.pn)**, **PDF**, **Word (.docx)**. Stessa azione nella nota aperta. «Salva come» crea una copia; «Condividi» apre la destinazione di condivisione. Non sono sinonimi di sincronizzazione.
 - Dal riferimento telefono: conteggio e annulla in alto, percorso della cartella e selezione per gruppo, azioni frequenti in basso. Usare singolare e plurale corretti. Proposta: Sposta, Condividi, Cestino e Altro; in Altro anche Duplica, Preferiti e Dettagli. «Blocca» richiede una decisione sulla protezione per singola nota: lo screenshot non la autorizza da solo.
 - Tornando indietro: prima la ruota o il pannello aperto, poi la selezione, poi la nota. Uscire non interrompe la registrazione. Nessuna copia del foglio intero nello stato Android: restaurare ID, pagina, punto di lettura, zoom e selezione ancora valida.
+- Con due note affiancate ogni nota ha un solo punto di lettura, uguale nell'editor e nel pannello. Pagina, zoom e spostamento restano dopo ⇄, una correzione, una finestra stretta, l'uscita dall'app e la sua chiusura da parte di Android. Anche consultare una nota nel pannello aggiorna il punto in cui si riaprirà. ⇄ mantiene lo schermo intero e la «Vista scura» del pannello. Una nota protetta, nel cestino o non più disponibile non ricompare nel pannello alla riapertura.
+- Un tratto in corso si conserva quando cambia la larghezza del foglio o si tocca ⇄ o ×. Resta nella nota in cui è iniziato, fino al punto raggiunto in quel momento. Una mano appoggiata su quei tasti non li aziona, e una mano ferma sul foglio non li disattiva.
+- Una nota si può riaprire o scambiare di nuovo mentre la sua pagina sta ancora uscendo: quello che si scrive dopo entra nella nota. Se una modifica arriva a una nota già chiusa, l'app lo dice invece di scartarla in silenzio.
+- Il punto di lettura di una nota protetta non si scrive sul dispositivo. Dura finché l'app resta aperta.
 
 ## 2. Carta e coordinate
 
