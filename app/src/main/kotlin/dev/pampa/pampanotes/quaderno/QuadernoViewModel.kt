@@ -201,7 +201,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var voiceEdits by mutableStateOf(VoiceEditing(::editorInput))
     private set
   /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
-  val editorDrafts = EditorDrafts()
+  val editorDrafts = EditorDrafts { active ->
+    if (session === active && !relocked) suggestTitle(active)
+  }
   val libraryNavigation = LibraryNavigation()
   val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
   private val recording = NotebookRecording(application, store)
@@ -440,6 +442,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val active = session ?: return false
     if (busy || saved.get<String>("pdfNote") != null) return false
     // The external picker can outlive our process. Do not leave unsaved edits behind.
+    editorDrafts.finishInput(active)
     val before = inputSequence
     if (!active.flush()) {
       if (session === active && active.state.value.save == SaveState.FAILED) message = context.getString(R.string.qn_failed)
@@ -499,7 +502,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // or further changes on the original always take precedence over switching the screen.
       refresh()
       if (session !== active || input != inputSequence || voiceEdits.source != null || saved.get<String>("micNote") == noteId ||
-        !active.finishIfSaved(sourceRevision)) {
+        !active.finishEditorIfSaved(sourceRevision)) {
         // Do not steal focus or interrupt a stroke with a modal dialog.
         addedPdf = imported.info.id
         return@operation
@@ -814,7 +817,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val prevPath = previousNotes
     try {
       if (relocked || backgroundGeneration != bgBefore || session !== active) return@operation
-      if (!active.finishIfSaved(sourceRev)) {
+      if (!active.finishEditorIfSaved(sourceRev)) {
         message = context.getString(R.string.qn_wait)
         return@operation
       }
@@ -945,7 +948,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     indexSyncJob?.cancel()
     pdfIndexJob?.cancel()
     store.onInkUnavailable = null
-    session?.let { ClosingNotebooks.release(libraryDirectory, it) }
+    session?.let {
+      editorDrafts.finishInput(it)
+      editorDrafts.retireInput(it)
+      ClosingNotebooks.release(libraryDirectory, it)
+    }
     store.onNoteChanged = null
     store.onNotePurged = null
     store.onBatchPublished = null
@@ -1258,7 +1265,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pageObserver = viewModelScope.launch {
       active.state.collect { state ->
         if (saved.get<String>("page") != state.page.id) saved["page"] = state.page.id
-        if (state.document.info.title.isNotBlank() && !titleExplicitlyEdited) titleExplicitlyEdited = true
+        if (active.titleEdited && !titleExplicitlyEdited) titleExplicitlyEdited = true
       }
     }
   }
@@ -2061,16 +2068,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       unlockedRef = true
     }
     try {
-      applyAutoTitleIfNeeded(active)
-      player.stop()
-      do {
-        if (!active.flush()) {
-          message = context.getString(R.string.qn_failed)
-          return@operation
-        }
-        val revision = active.state.value.document.revision
-        refresh()
-      } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+      if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
       val leftId = active.noteId
       val path = previousNotes.filter { it != freshRef.info.id }
       val freshLeft = runCatching { loadVisible(leftId) }.getOrNull()
@@ -2730,8 +2728,34 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return false
     }
     val draft = active.state.value.document.draft
-    applyAutoTitleIfNeeded(active)
+    if (!saveAndFinish(active, leaveDraft = draft != null)) return false
+    clearReference()
+    leaveEditor(active)
+    return true
+  }
+
+  private fun suggestTitle(active: NotebookSession) {
+    val state = active.state.value
+    val doc = state.document
+    if (!openedWithoutTitle || titleExplicitlyEdited || doc.info.locked ||
+      state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return
+    val title = AutoTitle.derive(doc)
+    active.suggestTitle(if (title == openedFirstLine) "" else title)
+  }
+
+  // Shortcuts and the split view can arrive before Android ends an IME batch. Settle
+  // the source before deriving its title, then check for late input after the final suspension.
+  private suspend fun saveAndFinish(active: NotebookSession, leaveDraft: Boolean): Boolean {
     player.stop()
+    var titled: List<NotePage>? = null
+    fun publish() {
+      editorDrafts.finishInput(active)
+      val pages = active.state.value.document.pages
+      if (titled === pages) return
+      titled = pages
+      suggestTitle(active)
+    }
+    publish()
     do {
       if (!active.flush()) {
         message = context.getString(R.string.qn_failed)
@@ -2739,22 +2763,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       val revision = active.state.value.document.revision
       refresh()
-    } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
-    clearReference()
-    leaveEditor(active)
+      publish()
+    } while (!active.finishIfSaved(revision, leaveDraft))
     return true
   }
 
-  private fun applyAutoTitleIfNeeded(active: NotebookSession) {
-    val state = active.state.value
-    if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return
-    val doc = state.document
-    // H9 · Mai estrarre la prima riga come titolo visibile su una nota bloccata (D54).
-    if (doc.info.locked) return
-    if (openedWithoutTitle && !titleExplicitlyEdited && doc.info.title.isBlank()) {
-      val derived = AutoTitle.derive(doc)
-      if (derived.isNotEmpty() && derived != openedFirstLine) active.rename(derived)
-    }
+  private fun NotebookSession.finishEditorIfSaved(revision: Long, leaveDraft: Boolean = false): Boolean {
+    editorDrafts.finishInput(this)
+    return finishIfSaved(revision, leaveDraft)
   }
 
   /** ⇄ / H10 · Passa a un'altra nota con verifica D54 su disco dentro `operation` (mai autorizzazioni appese su abort). */
@@ -2795,16 +2811,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     }
     try {
-      applyAutoTitleIfNeeded(active)
-      player.stop()
-      do {
-        if (!active.flush()) {
-          message = context.getString(R.string.qn_failed)
-          return@operation
-        }
-        val revision = active.state.value.document.revision
-        refresh()
-      } while (!active.finishIfSaved(revision, leaveDraft = draft != null))
+      if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
       val left = active.noteId
       val path = previousNotes
       leaveEditor(active)
@@ -2842,6 +2849,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun keepLocalCopy() = operation(R.string.qn_write_failed) {
     val active = session ?: return@operation
+    editorDrafts.finishInput(active)
     val local = active.localChanges() ?: return@operation
     val label = local.document.info.title.ifBlank { context.getString(R.string.note_untitled) }
       .take(2000).trimEnd { it.isHighSurrogate() }
@@ -2849,6 +2857,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       store.saveLocalCopy(local.document, local.files, context.getString(R.string.qn_keep_both, label))
     }
     refresh()
+    editorDrafts.finishInput(active)
     if (!active.finishAfterCopy(local)) {
       message = context.getString(R.string.qn_copy_new_edits)
       return@operation
@@ -2926,6 +2935,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_write_failed) {
       val active = session ?: return@operation
       val noteId = active.noteId
+      editorDrafts.finishInput(active)
       val local = active.localChanges() ?: return@operation
       val disk = withContext(Dispatchers.IO) { store.inspect(noteId) }
       if (session !== active || relocked) return@operation
@@ -2942,6 +2952,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         store.save(local.document.copy(revision = disk.revision,
           info = info.copy(locked = info.locked || disk.info.locked)), local.files)
       }
+      editorDrafts.finishInput(active)
       if (!active.finishAfterCopy(local)) {
         message = context.getString(R.string.qn_wait)
         return@operation
@@ -2967,6 +2978,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val active = session ?: return@operation
       val id = active.noteId
       val bgBefore = backgroundGeneration
+      editorDrafts.finishInput(active)
       val local = active.localChanges()
       if (local != null) {
         if (!active.finishAfterCopy(local)) {
@@ -2974,7 +2986,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           return@operation
         }
       } else {
-        if (!active.finishIfSaved(active.state.value.document.revision)) {
+        if (!active.finishEditorIfSaved(active.state.value.document.revision)) {
           message = context.getString(R.string.qn_wait)
           return@operation
         }
@@ -3217,6 +3229,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun leaveEditor(active: NotebookSession) {
+    editorDrafts.retireInput(active)
     separateInk = null
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
@@ -4015,7 +4028,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 withContext(NonCancellable + Dispatchers.IO) { pdfCopy.delete() }
               }
               refresh()
-              if (session === active && active.finishIfSaved(beforeRevision)) {
+              if (session === active && active.finishEditorIfSaved(beforeRevision)) {
                 player.stop()
                 val path = previousNotes
                 leaveEditor(active)

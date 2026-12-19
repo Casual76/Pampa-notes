@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.View.MeasureSpec
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
@@ -14,7 +15,11 @@ import java.io.File
 import org.junit.Assert.*
 
 /** Deliver an image while the input connection is changing both ends of a word. */
-internal suspend fun photoTypingLesson(context: Context, directory: File, main: suspend (() -> Unit) -> Unit) {
+internal enum class PhotoTiming { BATCH, BEFORE_SAVE, AFTER_SAVE, GROW_BEFORE_SAVE, GROW_AFTER_SECOND_SAVE }
+
+internal suspend fun photoTypingLesson(
+  context: Context, directory: File, timing: PhotoTiming = PhotoTiming.BATCH, main: suspend (() -> Unit) -> Unit,
+) {
   val (part, wav) = lessonAudio(directory)
   val png = File(directory, "photo.png")
   val bitmap = Bitmap.createBitmap(40, 10, Bitmap.Config.ARGB_8888)
@@ -43,6 +48,7 @@ internal suspend fun photoTypingLesson(context: Context, directory: File, main: 
     return document.pages.single()
   }
   try {
+    lateinit var input: InputConnection
     main {
       sheet = NotebookSheet(context).apply {
         wet.surfaceFactory = { _, _ -> null }
@@ -53,7 +59,69 @@ internal suspend fun photoTypingLesson(context: Context, directory: File, main: 
           MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
         layout(0, 0, 1080, 780)
       }
-      val input = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      input = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+    }
+    if (timing == PhotoTiming.GROW_BEFORE_SAVE || timing == PhotoTiming.GROW_AFTER_SECOND_SAVE) {
+      // The IME restores the initial word, but the photo arrives at an offset inside it.
+      // Grow the page through the same callback that a line wrapping at the bottom uses.
+      val twice = timing == PhotoTiming.GROW_AFTER_SECOND_SAVE
+      val height = page.height + 540f
+      main {
+        assertTrue(input.setSelection(0, 5))
+        assertTrue(input.setComposingText("fiore", 1))
+        if (twice) sheet.editor.publishBeforeLeaving()
+      }
+      if (twice) assertTrue(session.flush())
+      main {
+        assertTrue(session.addTextPhoto("a", image, png, PhotoCursor("alpha", 2)))
+        sheet.displayState(session.state.value, null)
+        if (twice) assertTrue(input.setComposingText("fiorellino", 1))
+        else sheet.change(sheet.page.copy(height = height))
+        sheet.editor.publishBeforeLeaving()
+      }
+      val projected = reopen()
+      assertEquals(if (twice) "fiorellino\n" else "fiore\n", projected.text.value)
+      assertEquals("photo", projected.text.figures.single().imageId)
+      main {
+        if (twice) sheet.change(sheet.page.copy(height = height))
+        sheet.displayState(session.state.value, null)
+        assertTrue(input.commitText("alpha", 1))
+        sheet.editor.finishEditing()
+      }
+      val restored = reopen()
+      assertEquals("al\npha", restored.text.value)
+      main { assertEquals(restored.text.value, sheet.editor.text.toString()) }
+      assertEquals(2, restored.text.figures.single().offset)
+      assertEquals(listOf(TextSpan(1, 4, TextStyle(italic = true))), restored.text.spans)
+      assertEquals(listOf(TextAnchor(1, 2, heard), TextAnchor(3, 4, heard)), restored.text.anchors)
+      assertEquals(height, restored.height, .001f)
+      return
+    }
+    if (timing != PhotoTiming.BATCH) {
+      main {
+        assertTrue(input.setSelection(3, 5))
+        assertTrue(input.setComposingText("fiore", 1))
+        if (timing == PhotoTiming.AFTER_SAVE) sheet.editor.publishBeforeLeaving()
+      }
+      if (timing == PhotoTiming.AFTER_SAVE) assertTrue(session.flush())
+      main {
+        assertTrue(session.addTextPhoto("a", image, png, PhotoCursor("alpha", 2)))
+        sheet.displayState(session.state.value, null)
+        if (timing == PhotoTiming.BEFORE_SAVE) sheet.editor.publishBeforeLeaving()
+      }
+      assertEquals("al\npfiore", reopen().text.value)
+      main {
+        assertTrue(input.commitText("fiori", 1))
+        sheet.editor.finishEditing()
+      }
+      val revised = reopen()
+      assertEquals("al\npfiori", revised.text.value)
+      assertEquals(2, revised.text.figures.single().offset)
+      assertEquals(listOf(TextSpan(1, 4, TextStyle(italic = true))), revised.text.spans)
+      assertEquals(listOf(TextAnchor(1, 2, heard), TextAnchor(3, 4, heard)), revised.text.anchors)
+      return
+    }
+    main {
       assertTrue(input.beginBatchEdit())
       input.setSelection(0, 1)
       assertTrue(input.commitText("A", 1))

@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
 import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import java.io.File
+import java.lang.ref.WeakReference
 import java.text.Normalizer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,6 +102,7 @@ class NotebookSession private constructor(
   private val retained = initial.assets().associateByTo(linkedMapOf()) { it.sha256 }
   private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var lastGroup: String? = null
+  private var provisional: WeakReference<PendingTextEdits.Publication>? = null
   private var editTime = 0L
   private var writing = false
   private var finished = false
@@ -139,9 +141,24 @@ class NotebookSession private constructor(
     }
   }
 
+  // User intent survives a failed write and retry for the lifetime of the session.
+  @Volatile var titleEdited = false
+    private set
+
   @Synchronized fun rename(title: String) {
+    if (finished || title.length > 2048 || title == current.value.document.info.title) return
+    titleEdited = true
+    setTitle(title)
+  }
+
+  @Synchronized fun suggestTitle(title: String) {
+    if (finished || titleEdited || title.length > 2048) return
     val note = current.value.document
-    if (title == note.info.title || title.length > 2048) return
+    if (!note.info.locked && title != note.info.title) setTitle(title)
+  }
+
+  private fun setTitle(title: String) {
+    val note = current.value.document
     replace(note.copy(info = note.info.copy(title = title)), "title")
   }
 
@@ -221,6 +238,16 @@ class NotebookSession private constructor(
       editFrom(before, edited)
     } else null
 
+  // Adjust only the text projection. Geometry, pen strokes and paper can
+  // change independently while Android still owns the original word.
+  private fun PendingTextEdits.Publication.sourceFor(page: NotePage): NotePage? {
+    val last = accepted ?: return null
+    val original = source ?: return null
+    if (last === page) return original
+    if (last.id != page.id || last.text != page.text || last.images != page.images) return null
+    return page.copy(text = original.text, images = original.images)
+  }
+
   fun editFrom(before: NotePage, edited: NotePage, now: Long = System.nanoTime() / 1_000_000): NotePage? =
     editFrom(before, edited, null, now)
 
@@ -231,10 +258,29 @@ class NotebookSession private constructor(
     val old = current.value
     val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
     val previous = old.document.pages.getOrNull(index) ?: return null
-    val updatedPage = old.document.applyPageChange(previous, before, edited, batch).reconcilePhotos(previous, before)
+    val publication = batch?.publication
+    val original = publication?.sourceFor(previous)
+    // A photo or another edit can arrive after the provisional word was saved.
+    // In that case the new page contains the provisional word already. Only
+    // replay commands that came later, using the IME's coordinates on that word.
+    val resume = if (original == null) publication?.visible else null
+    val commands = if (resume != null && publication != null) publication.later.batch(resume.text.value) else batch
+    val source = original ?: previous
+    val input = if (original == null) resume ?: before else publication.input ?: before
+    val result = if (input === before) edited else input.copy(text = edited.text)
+    val updatedPage = old.document.applyPageChange(source, input, result, commands).reconcilePhotos(source, input)
     val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
       else position(updatedPage, old.document.paginated)
-    if (page == previous) return previous
+    val unchanged = page == previous
+    if (publication != null) {
+      publication.source = source.takeIf { resume == null }
+      publication.input = input.takeIf { resume == null }
+      publication.visible = result
+      publication.accepted = if (unchanged) previous else page
+      publication.later = PendingTextEdits()
+      provisional = if (publication.commands == null) null else WeakReference(publication)
+    }
+    if (unchanged) return previous
     val updated = old.document.copy(pages = old.document.pages.toMutableList().apply { set(index, page) })
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
@@ -338,7 +384,18 @@ class NotebookSession private constructor(
     if (finished) return false
     val state = current.value
     val page = state.document.pages.firstOrNull { it.id == pageId } ?: return false
-    val next = page.insertPhoto(cursor, image) ?: return false
+    // If the photo was pasted before a provisional save, its cursor still belongs to
+    // the original word. Apply it there before replaying the IME's current projection.
+    val input = provisional?.get()?.takeIf { it.commands != null }
+    val start = input?.input
+    val visible = input?.visible
+    val sourceWithPhoto = if (start != null && cursor.startedIn(start.text.value)) {
+      input.sourceFor(page)?.insertPhoto(cursor, image)
+    } else null
+    val next = if (sourceWithPhoto != null && visible != null && start != null) {
+      state.document.applyPageChange(sourceWithPhoto, start, visible, input.commands)
+        .reconcilePhotos(sourceWithPhoto, start)
+    } else page.insertPhoto(cursor, image) ?: return false
     val positioned = position(next, state.document.paginated)
     val pages = state.document.pages.toMutableList()
     pages[pages.indexOfFirst { it.id == pageId }] = positioned
@@ -347,6 +404,10 @@ class NotebookSession private constructor(
     pendingFiles[image.asset.sha256] = source
     pendingCleanup[image.id] = onSaved
     retained[image.asset.sha256] = image.asset
+    if (sourceWithPhoto != null && input != null) {
+      input.source = sourceWithPhoto
+      input.accepted = positioned
+    }
     replace(updated)
     return true
   }

@@ -851,7 +851,7 @@ internal fun NotebookEditor(
           verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
         ) {
           if (state.save == SaveState.FAILED) {
-            FluidButton(stringResource(R.string.qn_retry), session::retry)
+            FluidButton(stringResource(R.string.qn_retry), { editorDrafts?.retrySave(session) ?: session.retry() })
           } else if (note.draft == null) {
             FluidButton(
               stringResource(R.string.qn_keep_local),
@@ -1053,6 +1053,7 @@ internal fun NotebookEditor(
               modifier = Modifier.fillMaxSize().semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
+                editorDrafts?.attach(session, sheet.editor)
                 sheet.setWetHost(wetHostRef[0])
                 sheet.onHoverInvalidate = { hoverTick++ }
                 sheet.onInteractingChange = { sheetInteracting = it }
@@ -1193,6 +1194,7 @@ internal fun NotebookEditor(
                 it.setWetHost(null)
                 sheetInteracting = false
                 it.editor.finishEditing()
+                editorDrafts?.detach(session, it.editor)
                 canvas = null
               },
             )

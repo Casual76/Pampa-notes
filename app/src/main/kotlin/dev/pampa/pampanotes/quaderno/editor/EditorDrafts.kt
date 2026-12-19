@@ -13,15 +13,51 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.quaderno.NoteClipboardScope
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
+import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * H2 · Bozze in memoria della nota aperta (tabelle, ricerca nel testo), di proprietà del `ViewModel`:
  * sopravvivono alle rotazioni e allo split-screen senza scrivere mai testo in `SavedInstanceState` (`Bundle` IPC),
  * azzerandosi subito alla chiusura o al riblocco D54 in background ed evitando `TransactionTooLargeException`.
  */
-internal class EditorDrafts {
+internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> Unit = {}) {
+  // On the main thread. During navigation the outgoing view may outlive the session and
+  // a replacement view may attach before its predecessor leaves. Never retain an Activity.
+  private val inputs = WeakHashMap<NotebookSession, WeakReference<NotebookTextView>>()
+
+  fun attach(session: NotebookSession, view: NotebookTextView) {
+    val previous = inputs[session]?.get()
+    if (previous != null && previous !== view) {
+      previous.finishEditing()
+      previous.invalidatePageInput()
+    }
+    inputs[session] = WeakReference(view)
+  }
+
+  fun detach(session: NotebookSession, view: NotebookTextView) {
+    if (inputs[session]?.get() === view) inputs.remove(session)
+  }
+
+  fun finishInput(session: NotebookSession) {
+    inputs[session]?.get()?.publishBeforeLeaving()
+  }
+
+  fun retrySave(session: NotebookSession) {
+    finishInput(session)
+    session.retry()
+    // A previous attempt to leave may already have supplied an automatic title.
+    if (session.state.value.document.info.title.isNotBlank()) refreshSuggestion(session)
+  }
+
+  fun retireInput(session: NotebookSession) {
+    inputs.remove(session)?.get()?.invalidatePageInput()
+  }
+
   var tableKey: Any? = null
   var tableRows by mutableStateOf<List<List<String>>?>(null)
   var tableHeaderRow by mutableStateOf<Boolean?>(null)

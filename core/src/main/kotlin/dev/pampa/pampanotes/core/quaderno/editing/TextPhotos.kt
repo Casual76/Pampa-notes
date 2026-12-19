@@ -13,6 +13,8 @@ class PhotoCursor(private val original: String, private val offset: Int) {
     require(offset in 0..original.length && original.getOrNull(offset)?.isLowSurrogate() != true)
   }
 
+  internal fun startedIn(value: String) = value == original
+
   fun resolve(current: String): Int? {
     if (original == current) return offset
     val left = original.commonPrefixWith(current).length

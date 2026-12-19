@@ -404,7 +404,11 @@ internal open class NotebookSheet(
       if (text.value != page.text.value && editor.hasFocus() && !switchingPage && !readingOnly) {
         revealCursor = true
       }
-      if (text != page.text) change(page.copy(text = text))
+      if (editor.publishingComposition) {
+        // The provisional text is for the writer. Keep this view on the IME's
+        // original page until Android confirms or changes the word.
+        if (!readingOnly) commitPage?.invoke(page, page.copy(text = text))
+      } else if (text != page.text || editor.inputBatch?.reconciling == true) change(page.copy(text = text))
     }
     // Equal text can still move a photo that arrived during a delete + reinsert batch.
     editor.onUnchangedTextMoved = {
@@ -1013,14 +1017,22 @@ internal open class NotebookSheet(
   private fun applyChange(
     next: NotePage, commit: ((NotePage, NotePage) -> NotePage?)?, invalidateNow: Boolean, forcePhotoUpdate: Boolean,
   ) {
-    if (readingOnly || (next == page && editor.inputBatch?.shiftsOffsets != true)) return
+    if (readingOnly || (next == page && editor.inputBatch?.shiftsOffsets != true && editor.inputBatch?.reconciling != true)) return
     val accepted = if (commit == null) next else commit(page, next) ?: return
     if (accepted === page) return
     commands.cancelCut()
     val before = page
     editor.onSettled = null
+    val updated = pages.toMutableList().apply { set(activeIndex, accepted) }
+    if (accepted.text != next.text && !editor.bind(accepted.text, dark && accepted.paperFollowsTheme)) {
+      // A height or ink change can return a newly arrived photo. Never advance
+      // the sheet's text past the editable while it still owns an IME batch.
+      editor.onSettled = { bind(updated, activeIndex, tools, dark, paginated, horizontalPaging) }
+      onChange(accepted)
+      return
+    }
     study.bind(before, accepted, sameNote = strip.continuous)
-    pages = pages.toMutableList().apply { set(activeIndex, accepted) }
+    pages = updated
     val sizeChanged = accepted.width != before.width || accepted.height != before.height
     if (sizeChanged) {
       scroll.reset()
@@ -1028,7 +1040,6 @@ internal open class NotebookSheet(
     }
     selection.refresh(accepted)
     if (forcePhotoUpdate || before.images !== accepted.images) onPhotoTransformChanged(forcePhotoUpdate)
-    if (accepted.text != next.text) editor.bind(accepted.text, dark && accepted.paperFollowsTheme)
     val layoutChanged = sizeChanged || accepted.text != before.text
     if (layoutChanged) requestLayout()
     if (invalidateNow || layoutChanged) invalidate()

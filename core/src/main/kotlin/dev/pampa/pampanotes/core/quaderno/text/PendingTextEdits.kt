@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextFigure
@@ -27,10 +28,40 @@ class PendingTextEdits {
 
   private val edits = mutableListOf<Edit>()
   private var sequence = 0
+  private var publication: Publication? = null
+  val published get() = publication != null
+
+  // A save can start while Android is still composing. Replay the final IME command
+  // with the same original ranges, including any photo inserted in the meantime.
+  internal class Publication {
+    var sequence = -1
+    var source: NotePage? = null
+    var accepted: NotePage? = null
+    var input: NotePage? = null
+    var visible: NotePage? = null
+    var later = PendingTextEdits()
+    var commands: Batch? = null
+  }
+
+  fun preview(editor: PageTextEditor, text: CharSequence, time: AudioAnchor?): PageText? {
+    if (!pending || publication?.sequence == sequence) return null
+    val copy = PageTextEditor(editor.page).apply {
+      select(editor.selectionStart, editor.selectionEnd)
+      editor.pendingTypingStyle?.let { chosen -> format { chosen } }
+    }
+    val commands = PendingTextEdits()
+    commands.edits.addAll(edits)
+    if (!commands.commit(copy, text, time)) return null
+    val state = publication ?: Publication().also { publication = it }
+    state.sequence = sequence
+    return copy.page
+  }
+
   val pending get() = edits.isNotEmpty()
 
   fun record(start: Int, before: Int, count: Int) {
     if (before == 0 && count == 0) return
+    publication?.later?.record(start, before, count)
     if (edits.isEmpty()) sequence = 0
     val order = sequence++
     // An IME may rewrite its entire composing region at unchanged length, including
@@ -93,6 +124,8 @@ class PendingTextEdits {
     internal val replay: (PageText, String) -> PageText?,
   ) {
     internal constructor(replay: (PageText, String) -> PageText?) : this(false, null, replay)
+    internal var publication: Publication? = null
+    val reconciling get() = publication != null
   }
 
   fun batch(original: String): Batch? {
@@ -109,6 +142,9 @@ class PendingTextEdits {
         val editor = PageTextEditor(page)
         if (copy.commit(editor, text) && editor.page.value == text) editor.page else null
       }
+    }.also {
+      it.publication = publication
+      publication?.commands = it
     }
   }
 
@@ -193,6 +229,8 @@ class PendingTextEdits {
   }
 
   fun commit(editor: PageTextEditor, text: CharSequence, recordedAt: AudioAnchor? = null): Boolean {
+    publication?.commands = null
+    publication = null
     // Keep a batch as one edit for audio and Unicode. Remember the internal
     // paragraph boundaries it would otherwise replace with the first style.
     val original = editor.page
