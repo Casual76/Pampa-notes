@@ -54,7 +54,14 @@ internal class WetScene(private val latency: WetLatency) {
 
   private val ink = NotebookInkRenderer()
   private val held = ArrayList<Held>()
-  private var drawn: WetStroke? = null
+  // Only the render thread accesses the stroke. Handoff swaps the entire epoch, so an
+  // in-flight callback can finish but cannot republish its old sample buffer into the new one.
+  private class Preview(val epoch: Int) {
+    var drawn: WetStroke? = null
+    var pendingReceived = 0L
+    var pendingEvent = 0L
+  }
+  @Volatile private var preview = Preview(0)
   private var drawnEpoch = -1
   private val area = RectF()
   private val screen = RectF()
@@ -62,8 +69,6 @@ internal class WetScene(private val latency: WetLatency) {
   private val inverse = Matrix()
   private val box = Rect()
   private val clip = Rect()
-  private var pendingReceived = 0L
-  private var pendingEvent = 0L
   /** Compositing atomico `SRC`: compone l'area sporca fuori schermo (già trasparente) e la copia sul front buffer in un solo passaggio. */
   private val srcLayerPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
 
@@ -73,7 +78,11 @@ internal class WetScene(private val latency: WetLatency) {
   /** Il tratto in corso, pubblicato atomicamente con seq/epoch/generation dal thread principale. */
   @Volatile var latest: Latest? = null
   /** Epoca corrente valida: incrementata sul thread principale a ogni handoff/reset così gettoni vecchi non si mostrano. */
-  @Volatile var activeEpoch: Int = 0
+  var activeEpoch: Int
+    get() = preview.epoch
+    set(value) {
+      if (value != preview.epoch) preview = Preview(value)
+    }
   /** Ultima epoca il cui handoff HWUI è stato confermato da SurfaceFlinger (monotonica, aggiornabile dal thread Binder). */
   private val handoffCommittedEpoch = AtomicInteger(-1)
   /** Ultima epoca effettivamente disegnata sul front buffer; se diversa da [activeEpoch] lo strato resta nascosto. */
@@ -104,7 +113,8 @@ internal class WetScene(private val latency: WetLatency) {
   fun draw(canvas: Canvas, token: WetToken) {
     if (token.kind == WetToken.CLEAR_ACK) return
     // Un gettone di un'epoca già consegnata al foglio non deve mai ridisegnare né rendere visibile lo strato.
-    if (token.epoch != activeEpoch) return
+    val current = preview
+    if (token.epoch != current.epoch) return
     val next: WetStroke? = when (token.kind) {
       WetToken.DRAW -> {
         val snap = latest ?: return
@@ -117,15 +127,14 @@ internal class WetScene(private val latency: WetLatency) {
     if (token.epoch != drawnEpoch) {
       drawnEpoch = token.epoch
       held.clear()
-      drawn = null
       ink.forgetKept()
       ink.resetLiveNative()
       canvas.drawColor(0, PorterDuff.Mode.CLEAR)
     }
     val frame = token.frame
     area.setEmpty()
-    if (next != null) WetStroke.damage(drawn, next, area)
-    else drawn?.let { WetStroke.bounds(it.stroke, 0, area) }
+    if (next != null) WetStroke.damage(current.drawn, next, area)
+    else current.drawn?.let { WetStroke.bounds(it.stroke, 0, area) }
     if (!area.isEmpty) {
       frame.matrix.mapRect(screen, area)
       box.set(floor(screen.left).toInt() - EDGE, floor(screen.top).toInt() - EDGE,
@@ -141,21 +150,23 @@ internal class WetScene(private val latency: WetLatency) {
     }
     when (token.kind) {
       WetToken.DRAW -> {
-        drawn = next
-        pendingReceived = token.receivedNanos
-        pendingEvent = token.eventNanos
+        current.drawn = next
+        current.pendingReceived = token.receivedNanos
+        current.pendingEvent = token.eventNanos
       }
       WetToken.FINISH -> {
-        drawn = null
+        current.drawn = null
         ink.resetLiveNative()
         if (next != null) held += Held(next.stroke, RectF().also { WetStroke.bounds(next.stroke, 0, it) })
       }
       else -> {
-        drawn = null
+        current.drawn = null
+        current.pendingReceived = 0L
+        current.pendingEvent = 0L
         ink.resetLiveNative()
       }
     }
-    if (token.epoch == activeEpoch) {
+    if (current === preview) {
       visibleEpoch = token.epoch
     }
   }
@@ -203,12 +214,13 @@ internal class WetScene(private val latency: WetLatency) {
 
   /** Il buffer con gli ultimi disegni è stato consegnato al compositore: qui finisce la misura della latenza. */
   fun presented() {
-    val received = pendingReceived
+    val current = preview
+    val received = current.pendingReceived
     if (received == 0L) return
-    pendingReceived = 0L
+    current.pendingReceived = 0L
     val done = System.nanoTime()
     lastDrawn = Drawn(received, done)
-    if (pendingEvent > 0L) latency.drawn(pendingEvent, received, done)
+    if (current.pendingEvent > 0L) latency.drawn(current.pendingEvent, received, done)
   }
 
   private companion object {

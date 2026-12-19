@@ -44,7 +44,12 @@ class SheetLiveTest {
   private val sheet = NotebookSheet(context)
   private val edits = mutableListOf<NotePage>()
   private val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup()
-  private var time = 1000L
+  // Robolectric 4.17 can retain the sampled coordinates of a recycled VelocityTracker
+  // after clear(). Keep each synthetic gesture sequence outside the preceding time window.
+  private companion object {
+    val nextStart = java.util.concurrent.atomic.AtomicLong(60_000L)
+  }
+  private var time = nextStart.getAndAdd(60_000L)
   private var down = 0L
   private val lasso = NotebookTools(selected = EditorTool.LASSO, lassoPartial = false, writingGuide = false)
 
@@ -129,6 +134,72 @@ class SheetLiveTest {
   private fun dark(pixels: Bitmap, x: Int, y: Int) = Color.red(pixels.getPixel(x, y)) < 100
 
   // 1 · Il contenuto segue il dito a ogni fotogramma, senza ricostruire geometrie e senza salti al sollevamento.
+  @Test fun aStationaryPenMoveCanLeaveTheSheetAloneUntilTheNextSampleOrTheFinalLift() {
+    open(NotePage(), NotebookTools(shapes = false, writingGuide = false))
+    val shadow = shadowOf(sheet)
+    send(MotionEvent.ACTION_DOWN, 120f, 160f)
+    send(MotionEvent.ACTION_MOVE, 155f, 180f)
+    shadow.clearWasInvalidated()
+    repeat(8) { send(MotionEvent.ACTION_MOVE, 155f, 180f) }
+    assertFalse(shadow.wasInvalidated())
+    send(MotionEvent.ACTION_MOVE, 155f, 181f)
+    assertTrue(shadow.wasInvalidated())
+    shadow.clearWasInvalidated()
+    send(MotionEvent.ACTION_UP, 155f, 181f)
+    assertTrue(shadow.wasInvalidated())
+    assertEquals(3, edits.single().strokes.single().points.size)
+  }
+
+  @Test fun panningAgainstTheTopDoesNotRedrawButAnActualPanStillMovesTheSheet() {
+    open(NotePage(height = 3000f), NotebookTools(drawWithFinger = false))
+    val top = sheet.transform!!
+    val shadow = shadowOf(sheet)
+    send(MotionEvent.ACTION_DOWN, 120f, 260f, finger = true)
+    shadow.clearWasInvalidated()
+    send(MotionEvent.ACTION_MOVE, 120f, 320f, finger = true)
+    assertSame(top, sheet.transform)
+    assertFalse(shadow.wasInvalidated())
+    send(MotionEvent.ACTION_MOVE, 120f, 160f, finger = true)
+    assertTrue(shadow.wasInvalidated())
+    assertTrue(sheet.transform!!.origin.y < top.origin.y)
+    send(MotionEvent.ACTION_UP, 120f, 160f, finger = true)
+    assertTrue(edits.isEmpty())
+  }
+
+  @Test fun aBlockedPanCanStillReactivateThePageUnderTheViewportCentre() {
+    val tools = NotebookTools(shapes = false, drawWithFinger = false)
+    open(NotePage(), tools)
+    sheet.bind(listOf(NotePage(height = 500f), NotePage(height = 1100f)), 0, tools, false, true)
+    sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+    sheet.layout(0, 0, 1080, 780)
+    send(MotionEvent.ACTION_DOWN, 240f, 640f)
+    send(MotionEvent.ACTION_UP, 240f, 640f)
+    assertEquals(1, sheet.activeIndex)
+    val switched = mutableListOf<Int>()
+    sheet.onActivePage = { switched.add(it) }
+    send(MotionEvent.ACTION_DOWN, 200f, 200f, finger = true)
+    send(MotionEvent.ACTION_MOVE, 200f, 260f, finger = true)
+    send(MotionEvent.ACTION_UP, 200f, 260f, finger = true)
+    idle(400)
+    assertEquals(0, sheet.activeIndex)
+    assertEquals(listOf(0), switched)
+  }
+
+  @Test fun noStationaryRedrawAfterLeavingAStraightenedShapeOnTheSheet() {
+    open(NotePage(), NotebookTools(shapes = true, writingGuide = false))
+    send(MotionEvent.ACTION_DOWN, 100f, 300f)
+    for (i in 1..30) send(MotionEvent.ACTION_MOVE, 100f + 20 * i, if (i == 30) 300f else 306f)
+    idle(560)
+    assertEquals(300f, sheet.liveStroke!!.points.y(5), .01f)
+    send(MotionEvent.ACTION_MOVE, 710f, 340f)
+    val shadow = shadowOf(sheet)
+    shadow.clearWasInvalidated()
+    repeat(8) { send(MotionEvent.ACTION_MOVE, 710f, 340f) }
+    assertFalse(shadow.wasInvalidated())
+    send(MotionEvent.ACTION_UP, 710f, 340f)
+    assertEquals(306f, edits.single().strokes.single().points.y(5), .01f)
+  }
+
   @Test fun twoHundredSelectedStrokesFollowTheRectangleEveryFrameAndDoNotJumpOnLift() {
     val strokes = List(200) { stroke("s$it", 100f + (it % 20) * 20f, 100f + (it / 20) * 20f) }
     open(NotePage(strokes = strokes))

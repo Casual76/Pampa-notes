@@ -81,13 +81,15 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   private val visible: Boolean get() = grabbed || SystemClock.uptimeMillis() < shownUntil
 
   /** La nota si è mossa: la barra si fa vedere, e sparisce dopo un po' di quiete. */
-  fun shown() {
+  fun shown() = shown(redraw = true)
+
+  private fun shown(redraw: Boolean) {
     val view = sheet.transform ?: return
     if (!long(view)) return
     shownUntil = SystemClock.uptimeMillis() + SHOWN_MS
     sheet.removeCallbacks(fade)
     sheet.postDelayed(fade, SHOWN_MS + 16)
-    sheet.invalidate()
+    if (redraw) sheet.invalidate()
   }
 
   /**
@@ -166,10 +168,10 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     moveTo(view, view.panBy(0.0, target - view.origin.y))
   }
 
-  private fun moveTo(view: SheetTransform, next: SheetTransform): Boolean {
+  fun moveTo(view: SheetTransform, next: SheetTransform): Boolean {
     if (next === view || next.origin == view.origin && next.scale == view.scale) return false
     sheet.display(next, fromScroll = true)
-    shown()
+    shown(redraw = false)
     return true
   }
 

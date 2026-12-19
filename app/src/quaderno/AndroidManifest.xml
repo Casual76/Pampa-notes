@@ -27,6 +27,11 @@
     android:roundIcon="@mipmap/ic_launcher_round"
     android:supportsRtl="true"
     android:theme="@style/AppTheme">
+    <!-- Non-exported host for synthetic drawing tests. No editor or library is initialized. -->
+    <activity
+      android:name="androidx.activity.ComponentActivity"
+      android:excludeFromRecents="true"
+      android:exported="false" />
     <activity
       android:name=".quaderno.QuadernoActivity"
       android:exported="true"

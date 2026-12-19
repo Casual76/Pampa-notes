@@ -88,6 +88,23 @@ class SheetWetInkTest {
     send(MotionEvent.ACTION_UP, to, y)
   }
 
+  @Test fun publishedSamplesRemainImmutableAcrossGrowthAndTheFinalStrokeIsCompact() {
+    open(tools = pen.copy(shapes = false))
+    send(MotionEvent.ACTION_DOWN, 40f, 150f)
+    send(MotionEvent.ACTION_MOVE, 45f, 154f)
+    val early = requireNotNull(sheet.wet.currentWet).committed().points
+    assertNotSame(early, early.compacted())
+    val frozen = early.compacted()
+    for (i in 1..70) send(MotionEvent.ACTION_MOVE, 45f + i, 154f + i % 5)
+    send(MotionEvent.ACTION_UP, 119f, 153f)
+    val stroke = edits.single().strokes.single()
+    assertEquals(73, stroke.points.size)
+    assertSame(stroke.points, stroke.points.compacted())
+    assertEquals(frozen, early)
+    assertThrows(IndexOutOfBoundsException::class.java) { early.x(2) }
+    assertEquals(119f, stroke.points.x(72), .01f)
+  }
+
   // Revisione 1: ogni gettone resta in graphics-core finché lo strato non si svuota.
   @Test fun aLongStrokeKeepsOnlyLinearMemoryInTheRetainedParameters() {
     open()
@@ -106,6 +123,89 @@ class SheetWetInkTest {
     assertNull("il primo tratto bagnato è ancora trattenuto", first.get())
     send(MotionEvent.ACTION_UP, 60f, 300f)
     assertTrue(fake.retained.sumOf { it.stroke?.stroke?.points?.size ?: 0 } < 3 * n)
+  }
+
+  @Test fun aShapeAbandonedOnlyInTheLastSampleRedrawsTheEntireOriginal() {
+    val layer = Bitmap.createBitmap(1080, 780, Bitmap.Config.ARGB_8888)
+    val reference = Bitmap.createBitmap(1080, 780, Bitmap.Config.ARGB_8888)
+    try {
+      open(tools = pen.copy(shapes = true), pixels = layer)
+      // First point, midpoint and the beginning of the usual damage rectangle agree by chance.
+      for (i in 0..30) {
+        val y = if (i == 0 || i == 11 || i == 22 || i == 30) 300f else 306f
+        send(if (i == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, 100f + 20 * i, y)
+      }
+      idle(560)
+      val aligned = requireNotNull(sheet.wet.currentWet)
+      assertEquals(300f, aligned.committed().points.y(5), .01f)
+      send(MotionEvent.ACTION_UP, 710f, 340f)
+      val raw = sheet.page.strokes.single()
+      assertEquals(306f, raw.points.y(5), .01f)
+      assertTrue(requireNotNull(fake.retained.last().stroke).generation > aligned.generation)
+      NotebookInkRenderer().drawLive(Canvas(reference), raw, sheet.screenMatrix(), false)
+      var mismatched = 0
+      for (x in 140..475) for (y in 290..315) {
+        if (kotlin.math.abs(Color.alpha(reference.getPixel(x, y)) - Color.alpha(layer.getPixel(x, y))) > 96) mismatched++
+      }
+      assertTrue("Unexpected straight pixels: $mismatched", mismatched < 10)
+    } finally { layer.recycle(); reference.recycle() }
+  }
+
+  @Test fun theLastUncompactedFrameIsReleasedWhenHandingOffBeforeTheLift() {
+    open(tools = pen.copy(shapes = false))
+    for (i in 0..32) {
+      send(if (i == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, 100f + i * 16, 200f + i % 2 * 18)
+    }
+    val last = WeakReference(requireNotNull(sheet.wet.currentWet).committed().points)
+    sheet.wet.handoff()
+    send(MotionEvent.ACTION_UP, 612f, 200f)
+    idle(630)
+    val saved = sheet.page.strokes.single().points
+    assertEquals(33, saved.size)
+    assertSame(saved, saved.compacted())
+    awaitRelease(last)
+  }
+
+  @Test fun theTapePreviewIsReleasedAfterDrawingEvenWhenTheLastPositionRepeats() {
+    open(tools = pen.copy(selected = EditorTool.TAPE, tapeStraight = false, tapeFitText = false))
+    for (i in 0..32) {
+      send(if (i == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, 100f + i * 16, 200f + i % 2 * 18)
+    }
+    val last = WeakReference(requireNotNull(sheet.liveStroke).points)
+    val frame = Bitmap.createBitmap(1080, 780, Bitmap.Config.ARGB_8888)
+    try { sheet.draw(Canvas(frame)) } finally { frame.recycle() }
+    send(MotionEvent.ACTION_UP, 612f, 200f)
+    val saved = sheet.page.strokes.single().points
+    assertEquals(33, saved.size)
+    assertSame(saved, saved.compacted())
+    awaitRelease(last)
+  }
+
+  private fun awaitRelease(reference: WeakReference<InkPoints>) {
+    repeat(5) {
+      System.gc()
+      if (reference.get() == null) return
+      Thread.sleep(25)
+    }
+    assertNull("The renderer retained the untrimmed preview", reference.get())
+  }
+
+  @Test fun cancellationsWithoutACompletedStrokeDoNotLeaveTheQueueAllocatedForever() {
+    open(tools = pen.copy(shapes = false))
+    repeat(8) {
+      send(MotionEvent.ACTION_DOWN, 100f, 200f)
+      repeat(4) { i -> send(MotionEvent.ACTION_MOVE, 120f + 12 * i, 205f) }
+      send(MotionEvent.ACTION_CANCEL, 160f, 205f)
+    }
+    assertTrue(sheet.page.strokes.isEmpty())
+    assertTrue(sheet.wet.pending.isEmpty())
+    assertTrue(fake.retained.isNotEmpty())
+    idle(660)
+    assertTrue("Retained tokens: ${fake.retained.size}", fake.retained.isEmpty())
+    assertTrue(fake.clears > 0)
+    stroke(280f)
+    assertEquals(1, sheet.page.strokes.size)
+    assertEquals(1, sheet.wet.pending.size)
   }
 
   // Revisione 2: una forma riconosciuta e poi lasciata (la penna si muove ancora) non lascia una riga dritta fantasma.

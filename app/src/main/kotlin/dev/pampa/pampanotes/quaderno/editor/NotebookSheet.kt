@@ -31,6 +31,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.ink.InkViewport
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
@@ -307,6 +308,7 @@ internal open class NotebookSheet(
   private val toScreen = Matrix()
   private val slotMatrix = Matrix()
   private val slotRect = RectF()
+  private val inkViewport = InkViewport()
   private class PageInk {
     val index = InkIndex()
     val renderer = NotebookInkRenderer(index, cachePaths = true)
@@ -422,6 +424,10 @@ internal open class NotebookSheet(
   }
 
   private fun activeInk(): PageInk = inkFor(page.id)
+
+  internal fun forgetTapePreview() {
+    for (ink in pageInks.values) ink.renderer.forgetTapePreview()
+  }
 
   private fun clearInkCaches() {
     for (entry in pageInks.values) {
@@ -1103,7 +1109,8 @@ internal open class NotebookSheet(
     }
   }
 
-  private fun syncActivePageFromScroll(view: SheetTransform) {
+  internal fun syncActivePageFromScroll(view: SheetTransform) {
+    if (!strip.continuous || pages.size <= 1) return
     val topY = (view.viewport.topPx - view.origin.y) / view.scale
     val bottomY = (view.viewport.topPx + view.viewport.heightPx - view.origin.y) / view.scale
     if (editor.hasFocus() && tools.selected == EditorTool.TEXT) {
@@ -1125,7 +1132,7 @@ internal open class NotebookSheet(
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
     if (viewMoved) wet.handoff()
     transform = view
-    if (fromScroll && strip.continuous && pages.size > 1) syncActivePageFromScroll(view)
+    if (fromScroll) syncActivePageFromScroll(view)
     placeActive(view)
     writeLastView(view)
     notifyVisiblePages()
@@ -1292,10 +1299,12 @@ internal open class NotebookSheet(
         // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
         if (live?.brush == Brush.HIGHLIGHTER) pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
         val hasTape = if (isActive) study.count > 0 else study.hasRevealedAny || study.animating
+        inkViewport.set(slotRect.left, slotRect.top, width, height, pageScale(slot).toFloat(),
+          if (hasTape) resources.displayMetrics.density else 0f)
         pageInk.renderer.drawSnapshot(canvas, current.strokes, slotMatrix, darkInk, deferTape = true,
           uncovered = if (hasTape) study::reveal else null,
           skip = if (isActive && onScreen) wet.pending else emptySet(),
-          pieces = if (isActive) erasedPieces() else null, lifted = lifted?.lifted)
+          pieces = if (isActive) erasedPieces() else null, lifted = lifted?.lifted, viewport = inkViewport)
         if (isActive) study.frame = pageInk.index
         if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
           pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)

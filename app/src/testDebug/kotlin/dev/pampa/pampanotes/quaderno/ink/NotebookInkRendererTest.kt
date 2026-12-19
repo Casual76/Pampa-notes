@@ -37,6 +37,23 @@ class NotebookInkRendererTest {
 
   private fun alpha(x: Int, y: Int) = Color.alpha(bitmap.getPixel(x, y))
 
+  @Test fun onlyVisibleTapesNeedAnUncoveringFraction() {
+    val pen = stroke { add(5f, 16f, 1) }
+    val marker = stroke(Brush.HIGHLIGHTER) { add(5f, 40f, 1) }
+    val tape = stroke(Brush.TAPE) { add(55f, 60f, 1); add(130f, 60f, 2) }
+    val hidden = stroke(Brush.TAPE) { add(325f, 110f, 1) }
+    val queried = mutableListOf<String>()
+    renderer.drawSnapshot(canvas, listOf(marker, tape, pen, hidden), identity, false, uncovered = { id ->
+      queried.add(id)
+      0f
+    })
+    assertTrue(queried.isNotEmpty())
+    assertEquals(setOf(tape.id), queried.toSet())
+    assertTrue(alpha(5, 16) > 0)
+    assertTrue(alpha(5, 40) > 0)
+    assertEquals(255, alpha(90, 60))
+  }
+
   @Test fun theSheetTransformAppliesOnceAndTheCallerKeepsItsOwnClipAndOrigin() {
     val ink = stroke(width = 4f) {
       add(10f, 20f, 0)

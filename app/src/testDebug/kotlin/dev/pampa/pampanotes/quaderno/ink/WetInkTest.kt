@@ -20,6 +20,25 @@ class WetInkTest {
 
   private val stroke = PenStroke("wet", Brush.FOUNTAIN, width = 4f, points = points(40))
 
+  @Test fun thePredictionCannotBecomeTheNextRealSampleOrSwitchTheRenderingThreshold() {
+    for (size in listOf(1, 511, 512, 513)) {
+      val real = InkPoints.Builder(1024)
+      repeat(size) { i -> real.add(i.toFloat(), 24f, i * 4, .44f, .51f, -.3f) }
+      val base = stroke.copy(brush = Brush.MONOLINE, points = real.snapshot())
+      val tail = listOf(WetStroke.Tip(800f, 88f, 4, .6f), WetStroke.Tip(801f, 87f, 8, .7f))
+      val preview = WetStroke.of(base, 2, tail)
+      real.add(-10f, 22f, size * 4, .3f)
+      val n = if (size <= NATIVE_POINTS) minOf(size + 2, NATIVE_POINTS) else size + 2
+      assertSame(base, preview.committed())
+      assertEquals(size, base.points.size)
+      assertEquals(n, preview.stroke.points.size)
+      assertEquals(size <= NATIVE_POINTS, preview.isNativeShape)
+      if (n > size) assertEquals(800f, preview.stroke.points.x(size), 0f)
+      assertEquals(-10f, real.snapshot().x(size), 0f)
+      assertThrows(IndexOutOfBoundsException::class.java) { base.points.x(size) }
+    }
+  }
+
   @Test fun thePredictedTailIsDrawnAfterTheRealPointsAndNeverStored() {
     val wet = WetStroke.of(stroke, generation = 1, tail = listOf(WetStroke.Tip(410f, 104f, 6, null)))
     assertEquals(40, wet.real)
