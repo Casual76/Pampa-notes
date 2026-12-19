@@ -1361,7 +1361,9 @@ class NotebookSearchIndex private constructor(
     // Keep the paths: an earlier derived cache must be retired on the next load, even at the
     // same PN revision. The reverse transition also rebuilds from the original documents.
     private const val SCHEMA_VERSION = 8
-    private const val PDF_SCHEMA_VERSION = 4
+    // Joined words change the offsets in PDF text. The main index contains
+    // page addresses, so other notes can remain searchable during the rebuild.
+    private const val PDF_SCHEMA_VERSION = 5
     private const val MAX_PDF_PAGE_CHARS = 65_536
     private const val MAX_SEGMENT_BYTES = 262_144
     private const val MAX_INDEXED_DOCS = 20_000

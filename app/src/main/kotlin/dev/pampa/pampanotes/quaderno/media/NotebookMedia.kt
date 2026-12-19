@@ -430,9 +430,10 @@ internal interface NotebookPdf : FluidPageSource, Closeable {
 private suspend fun openIsolatedPdf(context: Context, source: File): NotebookPdf {
   check(FluidPdfIsolation.enabled) { "Lettore PDF isolato non disponibile" }
   val document = FluidPdfDocument.open(context, source)
-  return object : NotebookPdf, FluidPageSource by document, FluidPageText by document,
+  return object : NotebookPdf, FluidPageSource by document, FluidPageText,
     FluidPageLinks by document, FluidPageOutline by document, Closeable by document {
     override val locked get() = document.locked
     override val ownsDescriptor = true
+    override suspend fun pageText(index: Int) = document.pageText(index).printedWords { document.size(index) }
   }
 }
