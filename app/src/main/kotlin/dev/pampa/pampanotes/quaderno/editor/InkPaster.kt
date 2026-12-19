@@ -46,15 +46,14 @@ internal class InkPaster(private val cacheDir: File) {
       (!entry.protectedNote || (session.noteId == entry.noteId && session.state.value.document.info.locked))
     if (!available()) return Outcome.Refused
     val page = session.state.value.page.takeIf { it.id == pageId } ?: return Outcome.Refused
-    val placed = InkClip.place(entry.content, page, at) ?: return Outcome.TooLarge
     // Prima si guarda, senza toccare niente: una foto ancora in viaggio fa aspettare tutto l'incolla.
     val needed = ArrayList<PageImage>()
-    val kept = ArrayList<PageImage>()
+    val kept = hashSetOf<String>()
     var missing = 0
-    for (image in placed.images) {
+    for (image in entry.content.images) {
       val sha = image.asset.sha256
       when {
-        session.retains(sha) -> kept += image
+        session.retains(sha) -> kept += image.id
         entry.hasFile(image.asset) -> needed += image
         entry.lost(sha) || entry.settled -> missing++
         else -> return Outcome.Waiting
@@ -89,25 +88,27 @@ internal class InkPaster(private val cacheDir: File) {
           }
         }
         for (image in needed) {
-          if (image.asset.sha256 in files) kept += image else missing++
+          if (image.asset.sha256 in files) kept += image.id else missing++
         }
       }
-      val chosen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<PageImage, Boolean>()).apply { addAll(kept) }
-      val images = placed.images.filter { it in chosen }
-      if (!available()) return Outcome.Refused
-      if (placed.strokes.isEmpty() && images.isEmpty()) return Outcome.Pasted(emptySet(), missing)
+      val group = if (missing == 0) entry.content else withContext(Dispatchers.Default) {
+        InkClip.withAvailableImages(entry.content, kept)
+      }
+      if (!available() || session.state.value.page !== page) return Outcome.Refused
+      if (group == null) return Outcome.Pasted(emptySet(), missing)
+      val placed = InkClip.place(group, page, at) ?: return Outcome.TooLarge
       val cleanup = folder
       val onSaved: () -> Unit = if (files.isNotEmpty()) ({ cleanup?.deleteRecursively() }) else ({})
       val result = synchronized(session) {
         if (session.state.value.page !== page) return Outcome.Refused
-        session.paste(pageId, placed.strokes, images, files, onSaved = onSaved)
+        session.paste(pageId, placed.strokes, placed.images, files, onSaved = onSaved)
       }
       return when (result) {
         PasteResult.PASTED -> {
           handedOver = files.isNotEmpty()
           Outcome.Pasted(buildSet {
             placed.strokes.forEach { add(it.id) }
-            images.forEach { add(it.id) }
+            placed.images.forEach { add(it.id) }
           }, missing)
         }
         PasteResult.LIMIT -> Outcome.Limit

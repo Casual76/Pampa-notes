@@ -33,7 +33,77 @@ class InkPoints private constructor(
   fun tilt(index: Int): Float? = channel(index, 4).takeUnless(Float::isNaN)
   fun orientation(index: Int): Float? = channel(index, 5).takeUnless(Float::isNaN)
 
+  // Hot path for the renderer and for gesture previews. Read a primitive
+  // with the brush's default instead of boxing three optional values.
+  internal fun pressureOrHalf(index: Int) = channel(index, 3).let { if (it.isNaN()) .5f else it }
+  internal fun tiltOrZero(index: Int) = channel(index, 4).let { if (it.isNaN()) 0f else it }
+  internal fun orientationOr(index: Int, fallback: Float) = channel(index, 5).let { if (it.isNaN()) fallback else it }
+
   private val compact get() = tail == null && prefixSize * STRIDE == data.size
+
+  /** Extrema of just this immutable range. The builder may have appended
+   * more samples to the same array since the range was published. */
+  internal fun positionBounds(out: FloatArray, offset: Int = 0, from: Int = 0, end: Int = size) {
+    var left = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for (i in from until end) {
+      val array = if (i < prefixSize) data else tail!!
+      val start = if (i < prefixSize) i * STRIDE else (i - prefixSize) * STRIDE
+      val x = array[start]
+      val y = array[start + 1]
+      if (x < left) left = x
+      if (x > right) right = x
+      if (y < top) top = y
+      if (y > bottom) bottom = y
+    }
+    out[offset] = left
+    out[offset + 1] = top
+    out[offset + 2] = right
+    out[offset + 3] = bottom
+  }
+
+  /** Smallest displacement between the two neighbours used to measure a
+   * nib. A positive result certifies a straight run, the same pen readings
+   * and the same direction throughout, including the neighbours outside
+   * this block. A pause, a reversal or a new pressure needs the full path. */
+  internal fun uniformStep(from: Int, end: Int, horizontal: Boolean): Float {
+    if (size == 1) return Float.POSITIVE_INFINITY
+    val axis = if (horizontal) 0 else 1
+    val fixed = channel(from, 1 - axis)
+    val pressure = channel(from, 3).toBits()
+    val tilt = channel(from, 4).toBits()
+    val nib = channel(from, 5).toBits()
+    var step = Float.POSITIVE_INFINITY
+    var reversed = false
+    for (i in from until end) {
+      val before = maxOf(0, i - 1)
+      val after = minOf(size - 1, i + 1)
+      if (channel(before, 1 - axis) != fixed || channel(after, 1 - axis) != fixed ||
+        channel(i, 3).toBits() != pressure || channel(i, 4).toBits() != tilt ||
+        channel(i, 5).toBits() != nib) return 0f
+      val distance = channel(after, axis) - channel(before, axis)
+      if (i == from) reversed = distance < 0f
+      if (distance == 0f || (distance < 0f) != reversed) return 0f
+      step = minOf(step, kotlin.math.abs(distance))
+    }
+    return step
+  }
+
+  /** A long level stroke may have identical sensor readings throughout.
+   * Check raw channels without boxing the optional values for each point.
+   * For drafts with a separate prediction or at the ends, just remeasure. */
+  internal fun sameTip(a: Int, b: Int, directional: Boolean): Boolean {
+    if (tail != null || a !in 1 until size - 1 || b !in 1 until size - 1) return false
+    val p = a * STRIDE
+    val q = b * STRIDE
+    if (data[p + 3].toBits() != data[q + 3].toBits() || data[p + 4].toBits() != data[q + 4].toBits()) return false
+    if (!directional) return true
+    return data[p + 5].toBits() == data[q + 5].toBits() &&
+      data[p + STRIDE] - data[p - STRIDE] == data[q + STRIDE] - data[q - STRIDE] &&
+      data[p + STRIDE + 1] - data[p - STRIDE + 1] == data[q + STRIDE + 1] - data[q - STRIDE + 1]
+  }
 
   override fun equals(other: Any?): Boolean {
     if (this === other) return true
@@ -68,11 +138,14 @@ class InkPoints private constructor(
     return InkPoints(prefix, size, extra.compacted().data)
   }
 
-  fun translated(dx: Float, dy: Float): InkPoints {
+  fun translated(dx: Float, dy: Float) = translated(dx.toDouble(), dy.toDouble())
+
+  /** Round after the shift. A clipboard centre can lie between two samples. */
+  internal fun translated(dx: Double, dy: Double): InkPoints {
     val result = FloatArray(size * STRIDE).also(::copyInto)
     for (offset in result.indices step STRIDE) {
-      result[offset] += dx
-      result[offset + 1] += dy
+      result[offset] = (result[offset] + dx).toFloat()
+      result[offset + 1] = (result[offset + 1] + dy).toFloat()
       require(validPosition(result[offset]) && validPosition(result[offset + 1]))
     }
     return InkPoints(result)

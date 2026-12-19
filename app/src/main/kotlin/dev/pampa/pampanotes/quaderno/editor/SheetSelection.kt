@@ -9,11 +9,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
-import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
-import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
@@ -101,6 +99,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
 
   /** Sceglie gli oggetti [ids] della pagina attuale e ne misura l'ingombro. */
   fun select(ids: Set<String>, page: NotePage = sheet.page) {
+    if (active) return
     sheet.commands.cancelCut()
     this.ids = ids
     measure(page)
@@ -143,26 +142,9 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   }
 
   private fun measure(page: NotePage) {
-    area.setEmpty()
-    canStretchAxes = true
-    for (image in page.images) if (image.id in ids) {
-      if (!image.locked && !SelectionEdits.canStretchAxes(image)) canStretchAxes = false
-      val angle = Math.toRadians(image.rotation.toDouble() % 360.0)
-      val halfX = ((abs(cos(angle)) * image.width + abs(sin(angle)) * image.height) / 2).toFloat()
-      val halfY = ((abs(sin(angle)) * image.width + abs(cos(angle)) * image.height) / 2).toFloat()
-      val cx = image.left + image.width * .5f
-      val cy = image.top + image.height * .5f
-      area.union(cx - halfX, cy - halfY, cx + halfX, cy + halfY)
-    }
-    for (stroke in page.strokes) if (stroke.id in ids) {
-      val points = stroke.points
-      val flat = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
-      for (index in 0 until points.size) {
-        val half = if (flat && (index == 0 || index == points.size - 1)) stroke.transferRadius(index).toFloat()
-          else stroke.width / 2
-        area.union(points.x(index) - half, points.y(index) - half, points.x(index) + half, points.y(index) + half)
-      }
-    }
+    canStretchAxes = page.images.none { !it.locked && it.id in ids && !SelectionEdits.canStretchAxes(it) }
+    val frame = SelectionEdits.frame(page, ids)
+    if (frame == null) area.setEmpty() else area.set(frame.left, frame.top, frame.right, frame.bottom)
   }
 
   private fun dp(value: Float) = sheet.resources.displayMetrics.density * value
@@ -195,17 +177,23 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       Grip.BOTTOM -> if (room) ScreenPoint(midX, bottomRight.y) else null
       Grip.ROTATE -> {
         val gap = dp(ROTATE_GAP_DP)
-        if (topLeft.y - gap >= dp(TOUCH_DP) / 2) ScreenPoint(midX, topLeft.y - gap) else ScreenPoint(midX, bottomRight.y + gap)
+        val above = ScreenPoint(midX, topLeft.y - gap)
+        if (above.y >= dp(TOUCH_DP) / 2 && !onAnotherPage(above)) above
+        else ScreenPoint(midX, bottomRight.y + gap).takeUnless(::onAnotherPage)
       }
     }
   }
+
+  // The extra reach of a handle ends where the next sheet of paper begins.
+  private fun onAnotherPage(point: ScreenPoint): Boolean =
+    sheet.strip.continuous && sheet.slotAtScreen(point)?.let { it.index != sheet.activeIndex } == true
 
   /**
    * La maniglia più vicina entro 24 dp, poi l'interno della selezione. Dentro una selezione piccola o sottile il raggio
    * delle maniglie si riduce a un quarto del lato corto, così dal centro si sposta sempre e gli angoli si prendono da fuori.
    */
   fun gripAt(point: ScreenPoint, view: SheetTransform): Grip? {
-    if (ids.isEmpty()) return null
+    if (ids.isEmpty() || onAnotherPage(point)) return null
     val inside = sheet.screenToPage(point)
     val inArea = area.contains(inside.x.toFloat(), inside.y.toFloat())
     val reach = dp(TOUCH_DP) / 2.0
@@ -241,7 +229,10 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     angle = 0f
     sx = 1f
     sy = 1f
-    rotationFrame = null
+    rotationFrame = when (grip) {
+      Grip.LEFT, Grip.RIGHT, Grip.TOP, Grip.BOTTOM, Grip.ROTATE -> SelectionEdits.rotationFrame(page, ids)
+      else -> null
+    }
     picked = page.strokes.filter { it.id in ids } to page.images.filter { it.id in ids && !it.locked }
     when (grip) {
       Grip.TOP_LEFT -> anchor(origin.right, origin.bottom, origin.left, origin.top)
@@ -256,7 +247,6 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
         pivotX = origin.centerX().toDouble()
         pivotY = origin.centerY().toDouble()
         startAngle = atan2(at.y - pivotY, at.x - pivotX)
-        rotationFrame = SelectionEdits.rotationFrame(page, ids)
       }
       Grip.MOVE -> Unit
     }
@@ -291,13 +281,13 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
       }
       Grip.LEFT, Grip.RIGHT -> {
         val span = handleX - pivotX
-        sx = if (span == 0.0) 1f else ((at.x - pivotX) / span).coerceIn(minScale(), axisLimit(page.width, pivotX, span)).toFloat()
-        matrix.setScale(sx, 1f, pivotX.toFloat(), pivotY.toFloat())
+        val next = if (span == 0.0) 1f else ((at.x - pivotX) / span).coerceIn(minScale(), axisLimit(page.width, pivotX, span)).toFloat()
+        stretch(page, next, 1f)
       }
       Grip.TOP, Grip.BOTTOM -> {
         val span = handleY - pivotY
-        sy = if (span == 0.0) 1f else ((at.y - pivotY) / span).coerceIn(minScale(), axisLimit(page.height, pivotY, span)).toFloat()
-        matrix.setScale(1f, sy, pivotX.toFloat(), pivotY.toFloat())
+        val next = if (span == 0.0) 1f else ((at.y - pivotY) / span).coerceIn(minScale(), axisLimit(page.height, pivotY, span)).toFloat()
+        stretch(page, 1f, next)
       }
       Grip.ROTATE -> {
         var degrees = Math.toDegrees(atan2(at.y - pivotY, at.x - pivotX) - startAngle)
@@ -330,6 +320,18 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     val y = if (vy >= 0) (page.height - pivotY) / h else pivotY / h
     val widest = picked.first.maxOfOrNull { it.width } ?: 1f
     return minOf(x, y, MAX_SCALE, 1024.0 / widest).coerceAtLeast(minScale())
+  }
+
+  private fun stretch(page: NotePage, x: Float, y: Float) {
+    val shift = rotationFrame?.stretchOffset(x, y, pivotX, pivotY, page.width, page.height)
+    if (shift != null) {
+      sx = x
+      sy = y
+      dx = shift[0]
+      dy = shift[1]
+    }
+    matrix.setScale(sx, sy, pivotX.toFloat(), pivotY.toFloat())
+    matrix.postTranslate(dx, dy)
   }
 
   private fun axisLimit(extent: Float, pivot: Double, span: Double): Double {
