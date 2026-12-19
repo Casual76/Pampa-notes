@@ -14,6 +14,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -103,6 +105,22 @@ class ThumbnailGenerationTest {
     resume.complete(Unit)
     assertTrue(pending.await() is SecurityException)
     assertFalse(published)
+  }
+
+  @Test fun aCardWhoseScreenHasGoneDoesNotKeepTheOthersWaiting() = runBlocking {
+    val note = save()
+    // The screen starts the card and then never runs anything again.
+    val running = AtomicBoolean(true)
+    val screen = object : CoroutineDispatcher() {
+      override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (running.getAndSet(false)) Dispatchers.Default.dispatch(context, block)
+      }
+    }
+    CoroutineScope(Job() + screen).launch { render(note) }
+    withTimeout(5_000) { entered.await() }
+    resume.complete(Unit)
+    withTimeout(5_000) { render(note) }
+    assertEquals("the other card is drawn as well", 2, draws)
   }
 
   @Test fun aMissingPdfStillShowsTheWrittenSheetWithoutReadingAnyMediaBytes() = runBlocking {

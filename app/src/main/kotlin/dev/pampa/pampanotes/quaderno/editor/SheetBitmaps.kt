@@ -409,8 +409,10 @@ internal suspend fun renderThumbnail(
   allowed: suspend () -> Boolean,
   maxReadBytes: Long = 64L shl 20,
   publish: (Bitmap) -> Unit,
-) = previewSlots.withPermit {
-  withContext(Dispatchers.IO) {
+) = withContext(Dispatchers.IO) {
+  // Taken and given back off the screen's thread: a card which leaves halfway must not keep the only slot until
+  // its screen runs again, or the other cards would wait for it.
+  previewSlots.withPermit {
     val task = currentCoroutineContext()
     if (info.trashedAt != null || info.locked || !allowed()) throw SecurityException()
     if (!DocumentKind.isSupported(info.kind)) throw UnsupportedDocument(info)
