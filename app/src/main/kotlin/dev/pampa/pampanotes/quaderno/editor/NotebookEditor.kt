@@ -1056,8 +1056,10 @@ internal fun NotebookEditor(
                 sheet.editor.onUndo = undo
                 sheet.editor.onRedo = redo
                 sheet.commitErase = { pass ->
-                  session.erasePages(pass).also {
-                    if (it == null) refused(null) else if (pass.limitReached) onNotice(R.string.qn_erase_ink_limit)
+                  session.erasePages(pass).also { erased ->
+                    if (erased != null) {
+                      if (pass.limitReached) onNotice(R.string.qn_erase_ink_limit)
+                    } else if (sheet.pages.any { page -> pass.preview(page)?.changed == true }) refused(null)
                   }
                 }
                 sheet.commitPage = { before, edited ->

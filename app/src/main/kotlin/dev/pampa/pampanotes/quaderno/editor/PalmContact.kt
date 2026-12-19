@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -71,6 +73,9 @@ private class PalmGuard {
   }
 }
 
+/** Either end of the pen: the hand which holds it usually rests nearby. */
+private fun PointerInputChange.isPen() = type == PointerType.Stylus || type == PointerType.Eraser
+
 /** The controls next to the paper ignore a resting hand, including one that grows or is withdrawn after landing. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -82,10 +87,10 @@ internal fun Modifier.refusePalm(): Modifier {
     .pointerInput(guard) {
       awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (guard.refused) down.consume()
+        if (guard.refused && !down.isPen()) down.consume()
         do {
           val event = awaitPointerEvent(PointerEventPass.Initial)
-          if (guard.refused) event.changes.forEach { it.consume() }
+          if (guard.refused) event.changes.forEach { if (!it.isPen()) it.consume() }
         } while (event.changes.any { it.pressed })
       }
     }

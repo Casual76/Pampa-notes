@@ -204,6 +204,29 @@ class QuickReturnTest {
     assertEquals("the file does not change", before.map { it.id }, saved(lesson).map { it.id })
   }
 
+  /** ⇄ closes a full lesson: until its page leaves, the eraser can still pass where there is nothing to erase. */
+  @Test fun theEraserOnEmptyPaperOfAClosedNoteSaysNothing() = desk.run {
+    start()
+    lesson = model.store.save(NotebookDocument(info = NoteInfo(title = "Lezione piena", folderId = NoteInfo.ROOT),
+      pages = List(4) { NotePage(strokes = List(700) { s -> PenStroke(points = InkPoints.Builder().apply {
+        for (i in 0..119) add(60f + (s * 7 + i * 1.7f) % 900f, 60f + (s * 13 + i) % 300f, i * 4, .3f + (i % 7) * .1f)
+      }.build()) }) }, paginated = true))
+    exercises = model.store.save(NotebookDocument(info = NoteInfo(title = "Esercizi", folderId = NoteInfo.ROOT)))
+    open(lesson); beside(exercises)
+    select(EditorTool.ERASER)
+    val blank = at(editor(), .25f, .93f)
+    hurry {
+      val active = model.session!!
+      rule.runOnUiThread { model.swapWithReference(auth) }
+      val end = System.nanoTime() + 20_000_000_000L
+      while (!active.closed) { assertTrue(System.nanoTime() < end); ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS) }
+      assertSame("the page is still there", active, rule.runOnUiThread<Any?> { model.session })
+      Contacts().run { val nib = down(blank, pen); write(nib, 1..6); up(nib) }
+      opened(exercises)
+    }
+    assertNull(model.message)
+  }
+
   @Test fun anOrdinaryCloseSaysNothing() = desk.run {
     openBoth()
     tap(R.string.qtools_keyboard)

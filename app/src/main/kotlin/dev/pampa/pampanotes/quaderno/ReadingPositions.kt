@@ -64,15 +64,19 @@ internal class ReadingPositions(
   /** Writes every place. A [locked] note is remembered only until the process ends. */
   fun save(note: String, page: String, locked: Boolean = false) {
     visit(note, page)
-    if (locked) hidden += note else hidden -= note
+    // The caller may hold an older copy of a note protected meanwhile: only the catalogue can say it is open again.
+    if (locked) hidden += note
     write()
   }
 
-  /** The notes which are protected now. What was written before they were leaves the preferences. */
-  fun protect(notes: Set<String>) {
-    val written = positions.keys.any { (note, _) -> note in notes && note !in hidden }
-    hidden.clear()
-    hidden += notes
+  /**
+   * What the catalogue says now. The places written before a note was [locked] leave the preferences. A note in neither
+   * set is gone or unreadable: if it was protected, it stays so until the process ends.
+   */
+  fun protect(locked: Set<String>, open: Set<String>) {
+    val written = positions.keys.any { (note, _) -> note in locked && note !in hidden }
+    hidden -= open
+    hidden += locked
     if (written) write()
   }
 

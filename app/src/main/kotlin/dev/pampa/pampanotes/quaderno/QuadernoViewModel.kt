@@ -1098,7 +1098,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun refresh() {
     catalog = withContext(Dispatchers.IO) { store.catalog() }
-    reading.protect(catalog.notes.filter { it.locked }.mapTo(hashSetOf()) { it.id })
+    val (locked, open) = catalog.notes.partition { it.locked }
+    reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
+    // D54 · The pane still holds the copy read before the note was protected.
+    referenceDoc?.info?.let { shown -> if (!shown.locked && locked.any { it.id == shown.id }) clearReference() }
     catalogVersion++
     scanRecordings()
     trackTrash()

@@ -387,6 +387,21 @@ class SideBySideTest {
     assertEquals(count + 2, saved(lesson).size)
   }
 
+  /** The hand rests on the bar of the pane and the same hand's pen reaches for ⇄. */
+  private fun theHandRestsWhile(tool: Int) = desk.run {
+    openBoth()
+    Contacts().run {
+      val palm = down(onPane(R.string.qn_dark), size = 120f); val nib = down(onPane(swap), tool)
+      ShadowLooper.idleMainLooper(40, TimeUnit.MILLISECONDS); up(nib); settle(); up(palm)
+    }
+    settle()
+    assertEquals(exercises.info.id, model.session!!.noteId)
+  }
+
+  @Test fun thePenPressesTheButtonsWhileTheHandRestsOnThem() = theHandRestsWhile(pen)
+
+  @Test fun theEraserEndPressesThemAsWell() = theHandRestsWhile(MotionEvent.TOOL_TYPE_ERASER)
+
   @Test fun aPalmOnTheButtonsStillRefusesAfterAnEarlierTap() = desk.run {
     openBoth()
     Contacts().tap(onPane(R.string.qn_dark)); settle()
@@ -517,14 +532,62 @@ class SideBySideTest {
     assertFalse("protected by another device", exercises.info.id in places())
   }
 
-  @Test fun aNoteProtectedWhileThePaneShowsItForgetsItsPlace() = desk.run {
+  /** The note is protected in its file, then any operation reads the catalogue again while the note is on screen. */
+  private fun SideBySide.protectElsewhere(note: NotebookDocument) {
+    val now = model.store.load(note.info.id)
+    model.store.save(now.copy(info = now.info.copy(locked = true)))
+    readTheCatalogue()
+    assertTrue(rule.runOnIdle { model.catalog.notes.first { it.id == note.info.id }.locked })
+  }
+
+  private fun SideBySide.readTheCatalogue() {
+    val other = model.store.save(NotebookDocument(info = NoteInfo(title = "Altra", folderId = NoteInfo.ROOT)))
+    rule.runOnUiThread { model.cover(other.info.id, null) }; settle()
+  }
+
+  @Test fun aNoteProtectedElsewhereLeavesThePaneAndItsPlaceIsForgotten() = desk.run {
     openBoth(); readBoth(); home()
     assertTrue(exercises.info.id in places())
-    val note = model.store.load(exercises.info.id)
-    model.store.save(note.copy(info = note.info.copy(locked = true)))
-    beside(exercises); assertTrue(rule.runOnIdle { model.referenceDoc!!.info.locked })
-    tapPane(R.string.qn_prev); tapPane(close)
-    assertFalse(exercises.info.id in places())
+    protectElsewhere(exercises)
+    assertNull("the pane does not go on showing it", rule.runOnIdle { model.referenceDoc })
+    val state = handle.keys().joinToString { "$it=${handle.get<Any?>(it)}" }
+    assertFalse("nothing in the saved state", exercises.info.id in state)
+    assertFalse("the catalogue forgets its place", exercises.info.id in places())
+    home(); assertFalse("and nothing writes it again", exercises.info.id in places())
+    assertTrue("an ordinary note is still remembered", lesson.info.id in places())
+    dieAndReturn(); assertFalse("after the process", exercises.info.id in places())
+  }
+
+  @Test fun theOpenNoteProtectedElsewhereForgetsItsPlace() = desk.run {
+    openBoth(); readBoth(); home()
+    assertTrue(lesson.info.id in places())
+    protectElsewhere(lesson)
+    assertFalse("the catalogue forgets its place", lesson.info.id in places())
+    home(); assertFalse("the editor still holds the older note", lesson.info.id in places())
+    assertTrue(exercises.info.id in places())
+  }
+
+  @Test fun thePlaceOfAProtectedNoteIsNotWrittenAfterItIsDeleted() = desk.run {
+    openBoth(); tapPane(close)
+    val secret = model.store.save(NotebookDocument(info = NoteInfo(title = "Diario", folderId = NoteInfo.ROOT, locked = true),
+      pages = List(3) { NotePage(text = PageText("parole private")) }, paginated = true))
+    beside(secret); tapPane(R.string.qn_next); tapPane(close); home()
+    assertFalse(secret.info.id in places())
+    app.filesDir.resolve("quaderno").listFiles()!!.filter { secret.info.id in it.name }.forEach { assertTrue(it.deleteRecursively()) }
+    readTheCatalogue()
+    assertTrue(rule.runOnIdle { model.catalog.notes.none { it.id == secret.info.id } })
+    home(); assertFalse("deleted", secret.info.id in places())
+    dieAndReturn(); home(); assertFalse("after the process", secret.info.id in places())
+  }
+
+  @Test fun aNoteWhichIsNoLongerProtectedIsRememberedAgain() = desk.run {
+    openBoth(); readBoth()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; settle(); home()
+    assertFalse(lesson.info.id in places())
+    rule.runOnUiThread { model.unlockActiveNote(auth) }; settle()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; settle()
+    assertFalse(model.session!!.state.value.document.info.locked)
+    home(); assertTrue(lesson.info.id in places())
   }
 
   @Test fun turningThePagesOfThePaneDoesNotRewriteThePreferences() = desk.run {
