@@ -69,6 +69,8 @@ La prima penna è la stilografica nera. La gomma inizialmente cancella il tratto
 
 ## Novità nelle pagine e nella biblioteca
 
+- Dopo una ricerca filtrata, **Seleziona tutto** comprende le note dei risultati mostrati. Una nota trovata in più sezioni conta una volta. Per ripartire da una ricerca senza filtri, usa **Cerca in tutte le note** dall’editor.
+- Per cambiare nome, posizione o carta di una cartella senza entrarci, tieni premuta la sua tessera. Nell’editor, la scheda **In questa cartella** permette di scorrere tutte le altre note della cartella.
 - In Home seleziona un mese per gestire le note in gruppo. **Altro → Recenti** attraversa le cartelle. Alla riapertura di una nota si ritrovano pagina, posizione e zoom. La memoria di lettura locale conserva fino a 48 posizioni.
 - Dall'elenco pagine scegli **Duplica questa pagina**. Seleziona un gruppo di tratti o foto col lazo per copiarlo o spostarlo su un'altra pagina. La destinazione si sceglie esplicitamente. La copia non riceve i tempi del gesto originale. Il comando Annulla comprende entrambi i fogli.
 - Con la penna attiva, **Opzioni della nota → Incolla immagine** colloca la foto al centro della zona visibile. Una foto trascinata sul foglio resta nel punto di rilascio. Per spostare foto e freccia insieme usa il lazo. Una trasformazione manuale del gruppo fissa la foto. Il comando Annulla riporta entrambi gli elementi alla posizione precedente.

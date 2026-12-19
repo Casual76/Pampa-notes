@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -119,6 +120,7 @@ internal fun LibraryFolderSheet(
   defaultSpacing: Int = PaperSpacing.DEFAULT,
   onTint: ((PaperTint) -> Unit)? = null,
   onTemplate: ((PaperTemplate) -> Unit)? = null,
+  folderId: String? = null,
 ) {
   FluidGlassModalPortal(
     item = sheet,
@@ -127,7 +129,7 @@ internal fun LibraryFolderSheet(
     paneTitle = sheet?.let { stringResource(it.title) },
   ) { mode ->
     val title = stringResource(mode.title)
-    val current = library.currentId
+    val current = folderId ?: library.currentId
     when (mode) {
       LibrarySheet.Create, LibrarySheet.Edit -> {
         val existing = if (mode == LibrarySheet.Edit) library.folders[current] else null
@@ -212,9 +214,13 @@ internal fun LibraryFolderSheet(
       LibrarySheet.Move, LibrarySheet.MoveNotes -> {
         val movingNotes = mode == LibrarySheet.MoveNotes
         val source = if (movingNotes) null else (library.folders[current] ?: return@FluidGlassModalPortal)
-        var target by rememberSaveable(mode, current) { mutableStateOf(NoteInfo.ROOT) }
-        val destination = target.takeIf { it in names } ?: NoteInfo.ROOT
-        val canMove = if (movingNotes) selectedFolders.any { it != destination } else destination != source?.parentId
+        // The current folder can change under a multi-selection. Keep the chosen destination.
+        var target by rememberSaveable(mode, source?.let { current }) { mutableStateOf(NoteInfo.ROOT) }
+        val validTarget = target == NoteInfo.ROOT || target in library.folders
+        LaunchedEffect(validTarget) { if (!validTarget && sheet == mode) onDismiss() }
+        val destination = target.takeIf { validTarget } ?: NoteInfo.ROOT
+        val canMove = validTarget && if (movingNotes) selectedFolders.any { it != destination }
+          else destination != source?.parentId && current !in library.pathTo(destination)
         val choices = library.folders.filter { (id, folder) -> (movingNotes || id != current) && folder.parentId == destination }
           .keys.sortedBy { names.getValue(it).lowercase() }
         FluidSheetScaffold(

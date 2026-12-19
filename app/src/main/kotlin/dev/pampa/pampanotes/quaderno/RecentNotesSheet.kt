@@ -4,6 +4,7 @@ package dev.pampa.pampanotes.quaderno
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -14,8 +15,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
-import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
+import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
@@ -51,7 +51,7 @@ internal fun RecentNotesSheet(
     val untitled = stringResource(R.string.qlibrary_untitled)
     val locale = fluidFormatLocale()
     val format = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
-    FluidSheetScaffold(title = title) {
+    FluidSheetScaffold(title = title, scrollable = false) {
       if (loadFolder != null) {
         // L4 · FlowRow evita tagli orizzontali con testo al 200% su telefoni stretti.
         FlowRow(
@@ -76,15 +76,17 @@ internal fun RecentNotesSheet(
         Text(stringResource(emptyRes), style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       } else {
-        FluidListGroup {
-          shown.forEachIndexed { index, note ->
-            if (index > 0) FluidListDivider()
-            val date = if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt
-            FluidListRow(
-              title = note.title.ifBlank { untitled },
-              subtitle = format.format(Date(date)),
-              onClick = { onPick(note.id) },
-            )
+        key(activeNoteId, activeTab) {
+          LazyColumn {
+            fluidGroupedItems(shown.size, key = { shown[it].id }, animateItems = false) { index ->
+              val note = shown[index]
+              val date = if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt
+              FluidListRow(
+                title = note.title.ifBlank { untitled },
+                subtitle = format.format(Date(date)),
+                onClick = { onPick(note.id) },
+              )
+            }
           }
         }
       }
