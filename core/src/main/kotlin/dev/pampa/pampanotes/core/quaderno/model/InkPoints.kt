@@ -78,6 +78,26 @@ class InkPoints private constructor(
     return InkPoints(result)
   }
 
+  /** Project the positions in sampling order onto the segment between the
+   * endpoints. Keep every time and sensor channel, including absent axes. */
+  internal fun projectedOntoSegment(): InkPoints {
+    val x0 = x(0).toDouble()
+    val y0 = y(0).toDouble()
+    val dx = x(size - 1) - x0
+    val dy = y(size - 1) - y0
+    val lengthSquared = dx * dx + dy * dy
+    if (lengthSquared == 0.0) return this
+    val result = FloatArray(size * STRIDE).also(::copyInto)
+    var fraction = 0.0
+    for (offset in result.indices step STRIDE) {
+      val dot = dx * (result[offset] - x0) + dy * (result[offset + 1] - y0)
+      fraction = (dot / lengthSquared).coerceIn(fraction, 1.0)
+      result[offset] = (x0 + dx * fraction).toFloat()
+      result[offset + 1] = (y0 + dy * fraction).toFloat()
+    }
+    return InkPoints(result)
+  }
+
   /** Allocate a writable copy with room for [extra] final samples. */
   fun copyForTail(extra: Int): Builder {
     require(extra in 0..(MAX_POINTS - size))
@@ -126,9 +146,39 @@ class InkPoints private constructor(
     }
 
     /** Freeze only the published prefix. Further appends and buffer growth leave it intact. */
-    fun snapshot(): InkPoints {
-      require(size > 0)
-      return InkPoints(data, size)
+    fun snapshot(): InkPoints = snapshot(size)
+
+    /** The moving part of a trace can be shorter than its final stationary samples. */
+    fun snapshot(count: Int): InkPoints {
+      require(count in 1..size)
+      return InkPoints(data, count)
+    }
+
+    /** Ignore previously held samples only in the recognition view. Share
+     * the uninterrupted prefix and copy the later runs in whole blocks. */
+    fun snapshot(count: Int, pauses: List<IntRange>): InkPoints {
+      if (pauses.isEmpty()) return snapshot(count)
+      require(count in 1..size)
+      val prefix = pauses.first().first
+      require(prefix in 1 until count)
+      var kept = count - prefix
+      var start = prefix
+      for (pause in pauses) {
+        require(pause.first >= start && pause.last in pause.first until count)
+        start = pause.last + 1
+        kept -= start - pause.first
+      }
+      if (kept == 0) return snapshot(prefix)
+      val tail = FloatArray(kept * STRIDE)
+      start = prefix
+      var written = 0
+      for (pause in pauses) {
+        data.copyInto(tail, written, start * STRIDE, pause.first * STRIDE)
+        written += (pause.first - start) * STRIDE
+        start = pause.last + 1
+      }
+      data.copyInto(tail, written, start * STRIDE, count * STRIDE)
+      return InkPoints(data, prefix, tail)
     }
 
     fun build(): InkPoints {

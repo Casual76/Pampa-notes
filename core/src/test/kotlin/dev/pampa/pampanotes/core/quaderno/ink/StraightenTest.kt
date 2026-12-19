@@ -43,6 +43,29 @@ class StraightenTest {
     assertEquals(17f, line.points.y(1), 0f)
   }
 
+  @Test fun projectionOfAResumedDiagonalPreservesTimingAnglesAndSampleOrder() {
+    val b = InkPoints.Builder()
+    b.add(5f, 9f, 0)
+    b.add(45f, 38f, 200, .7f, .3f)
+    repeat(8) { b.add(45f, 38f, 201 + it) }
+    b.add(44f, 37f, 952, .9f)
+    b.add(64f, 51f, 1000, null, null, -.7f)
+    b.add(105f, 79f, 1100, .6f, .5f, .2f)
+    val raw = b.snapshot()
+    val excerpt = b.snapshot(13, listOf(2..9))
+    val line = regularized(PenStroke(id = "held", points = excerpt))
+    assertEquals(5, line.size)
+    val expected = (40.0 * 100 + 29.0 * 70) / 14900.0
+    assertEquals((5 + expected * 100).toFloat(), line.x(1), 0f)
+    assertEquals((9 + expected * 70).toFloat(), line.y(1), 0f)
+    assertEquals(line.x(1), line.x(2), 0f)
+    assertEquals(line.y(1), line.y(2), 0f)
+    assertEquals(105f, line.x(4), 0f)
+    assertEquals(79f, line.y(4), 0f)
+    assertEquals(38f, raw.y(1), 0f)
+    assertEquals(37f, excerpt.y(2), 0f)
+  }
+
   @Test fun wobblyRectangleClosesWithFourRightAnglesEvenWhenStartedOnASide() {
     val points = regularized(drawn(41, 1, 80, 0, 81, 25, 80, 49, 40, 50, 0, 51, 1, 25, 0, 0, 40, 2))
     assertClosed(points)

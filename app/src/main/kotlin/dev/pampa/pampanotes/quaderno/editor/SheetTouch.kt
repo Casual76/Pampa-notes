@@ -40,8 +40,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var drawing: InkPoints.Builder? = null
   private var live: PenStroke? = null
   private var shape: PenStroke? = null
-  /** N6b · Tratto originale prima del raddrizzamento, offerto per «Ripristina tratto». */
-  private var rawBeforeShape: PenStroke? = null
+  private val pause = ShapePause()
   private var lastSampleTime = 0
   private var gestureId = ""
   private var anchor: AudioAnchor? = null
@@ -193,10 +192,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private val multiTapDownX = DoubleArray(3)
   private val multiTapDownY = DoubleArray(3)
   private val align = Runnable {
-    val stroke = live() ?: return@Runnable
+    val points = drawing ?: return@Runnable
+    val raw = live() ?: return@Runnable
+    // Tiny oscillations at rest should not lengthen the path used for recognition.
+    val fitting = pause.forRecognition(raw.points, points) ?: return@Runnable
+    val stroke = if (fitting === raw.points) raw else raw.copy(points = fitting)
     val straight = InkEdits.straighten(stroke)
     if (straight !== stroke) {
-      rawBeforeShape = stroke
       shape = straight
       if (wet && !sheet.wet.drawing) {
         wet = false
@@ -204,8 +206,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
       if (wet) sheet.wet.replace(straight)
       sheet.invalidate()
-    }
+    } else pause.notRecognized()
   }
+
   private val inspect = Runnable {
     val slot = sheet.slotAtScreen(down) ?: return@Runnable
     val targetPage = sheet.pages[slot.index]
@@ -880,8 +883,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (writingChanged) sheet.updateInteracting()
       if (wet) live()?.let {
         if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
-        shapeDropped = false
       }
+      shapeDropped = false
     } else {
       sampleTrace(event, index)
       erase()
@@ -934,9 +937,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   fun erasing(): EraseGesture? = erasing
 
   private fun sample(event: MotionEvent, index: Int): Boolean {
-    val view = sheet.transform ?: return false
+    if (sheet.transform == null) return false
     val points = drawing
     val light = pointerLight?.takeIf { it.drawing }
+    val recognize = points != null && rulerEdgeLock == null && current.shapes &&
+      (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
+    val tolerance = if (recognize) resourcesPx(1.5f) else 0f
+    var restart = false
     var writingChanged = false
     for (history in 0..event.historySize) {
       if (points?.size == InkPoints.MAX_POINTS) break
@@ -966,25 +973,35 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         continue
       }
       if (points == null) return writingChanged
-      if (points.size > 0 && posX == sampleX && posY == sampleY) continue
-      if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * sheet.pageScale() >= 1f) {
-        if (shape != null) shapeDropped = wet
-        shape = null
-        rawBeforeShape = null
-        sheet.removeCallbacks(align)
-        if (lock == null && current.shapes && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)) {
-          sheet.postDelayed(align, 500L)
+      val still = points.size > 0 && posX == sampleX && posY == sampleY
+      if (recognize && pause.moved(screenSample, tolerance, points.size)) {
+        restart = true
+        if (shape != null) {
+          shapeDropped = true
+          shape = null
         }
       }
+      if (still && !stylus) continue
       lastSampleTime = maxOf(lastSampleTime, (time - downTime).coerceIn(0L, 16_777_215L).toInt())
       val pressure = if (stylus) axis(MotionEvent.AXIS_PRESSURE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) else null
       val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
       val orientation = if (stylus) axis(MotionEvent.AXIS_ORIENTATION).takeIf { it.isFinite() }?.coerceIn(-6.284f, 6.284f) else null
+      if (still) {
+        // The same physical sample may be delivered alone or as history in a
+        // later MOVE. Retain the sensor changes either way, even during a pause.
+        val seen = points.snapshot()
+        val last = seen.size - 1
+        if (seen.pressure(last) == pressure && seen.tilt(last) == tilt && seen.orientation(last) == orientation) continue
+      }
       points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
-      if (sheet.writing.sample(posX, posY)) writingChanged = true
+      if (!still && sheet.writing.sample(posX, posY)) writingChanged = true
       sampleX = posX
       sampleY = posY
       live = null
+    }
+    if (restart) {
+      sheet.removeCallbacks(align)
+      sheet.postDelayed(align, 500L)
     }
     return writingChanged
   }
@@ -1163,7 +1180,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val realignedOnUp = shapeDropped
           // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
           if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
-          val rawOriginal = if (shape != null) rawBeforeShape else null
+          // A real pause may still contain pressure or position changes after
+          // the preview. Offer the entire original at lift, including its tail.
+          val rawOriginal = shape?.copy(points = checkNotNull(drawing).snapshot())
           live()?.let { stroke ->
             val start = anchor
             val finish = sheet.recordingTime()
@@ -1672,7 +1691,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     drawing = null
     live = null
     shape = null
-    rawBeforeShape = null
+    pause.clear()
     trace.clear()
     pointer = -1
     stylus = false
