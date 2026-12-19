@@ -77,7 +77,32 @@ object TapeFitting {
    * handwriting; with nothing crossed, a typed line just above or below it.
    */
   fun text(typed: List<TextBox>, ink: List<TextBox>, left: Float, right: Float, y: Float): TapeBand? =
-    line(typed, left, right, y, reach = 0f) ?: line(ink, left, right, y, reach = 0f) ?: line(typed, left, right, y)
+    text(typed, left, right, y) { ink }
+
+  /** A typed line has known metrics. A nearby large heading must not make
+   * the small print underneath it count as an outlier or an i-dot. */
+  fun text(
+    typed: List<TextBox>, left: Float, right: Float, y: Float,
+    maxWidth: Float = Float.POSITIVE_INFINITY, ink: () -> List<TextBox>,
+  ): TapeBand? {
+    fun closest(extra: Float): TapeBand? {
+      var best: TextBox? = null
+      var distance = Float.POSITIVE_INFINITY
+      for (box in typed) {
+        // Never pull a thin strip in blank space onto a taller heading.
+        if (extra > 0f && box.height > maxWidth) continue
+        val margin = extra * box.height
+        if (box.left > right || box.right < left || y !in box.top - margin..box.bottom + margin) continue
+        val delta = abs(box.center - y)
+        if (delta < distance) {
+          best = box
+          distance = delta
+        }
+      }
+      return best?.let { TapeBand(it.top, it.bottom) }
+    }
+    return closest(0f) ?: line(ink(), left, right, y, reach = 0f) ?: closest(REACH)
+  }
 
   /**
    * As thick as [text] plus the strip's own drift, so that every vertex covers the whole text, and

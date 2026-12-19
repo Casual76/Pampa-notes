@@ -143,6 +143,21 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
   }
 
   /**
+   * D59 uses the centre of a whole handwritten stroke. A gap between its
+   * blocks must not discard the stroke. Only use the index of this snapshot.
+   */
+  internal fun inBand(strokes: List<PenStroke>, top: Float, bottom: Float): List<PenStroke>? {
+    val tree = spatial ?: return null
+    if (snapshot !== strokes) return null
+    val candidates = ArrayList<PenStroke>()
+    // The tree is vertical. The strip's horizontal extent can change as the pen moves.
+    tree.visit(Rect(0, floor(top).toInt(), 1, ceil(bottom).toInt())) {
+      if (it.top <= bottom && it.bottom >= top) candidates.add(it.stroke)
+    }
+    return candidates
+  }
+
+  /**
    * D41 · The strokes of [strokes] whose padded blocks touch a sheet rectangle, for the live eraser. Uses the spatial
    * tree of the last frame when it describes this very list, without disturbing the frame being drawn; otherwise the
    * cached block bounds, kept for the next call. The tree is never rebuilt here.

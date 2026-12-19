@@ -1,27 +1,31 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import android.graphics.Paint
 import android.text.Layout
 import dev.pampa.pampanotes.core.quaderno.ink.TapeBand
 import dev.pampa.pampanotes.core.quaderno.ink.TapeBoxes
 import dev.pampa.pampanotes.core.quaderno.ink.TapeFitting
 import dev.pampa.pampanotes.core.quaderno.ink.TapePlacement
 import dev.pampa.pampanotes.core.quaderno.ink.TextBox
+import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import dev.pampa.pampanotes.core.quaderno.model.TapeStyle
-import dev.pampa.pampanotes.quaderno.text.glyphBox
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
+import java.lang.ref.WeakReference
 
 /**
  * Turns the gesture into a strip while it is being drawn: straight or without tremor, with the
  * chosen pattern, and fitted to the line of text under it when «Adatta spessore al testo» is on.
- * The text boxes are measured once per page and layout, not at every frame of the gesture.
+ * Only nearby lines are measured. A new tape can reuse the previous word and handwriting boxes.
  */
 internal class TapePlacer(private val sheet: NotebookSheet) {
-  private var measuredPage: NotePage? = null
-  private var measuredLayout: Layout? = null
-  private var typed = TapeBoxes(emptyList())
+  private var measuredPage = WeakReference<NotePage>(null)
+  private var measuredLayout = WeakReference<Layout>(null)
+  private var measuredInk = WeakReference<List<PenStroke>>(null)
+  private var inkFrom = 0f
+  private var inkTo = 0f
+  private val typed = TapeLines()
   private var ink = TapeBoxes(emptyList())
   private val lastQuery = FloatArray(4)
   private var lastText: TapeBand? = null
@@ -32,10 +36,15 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
    * not move the strip's span asks nothing at all.
    */
   private fun text(left: Float, right: Float, y: Float, width: Float): TapeBand? {
-    if (measure() || !hasLast || lastQuery[0] != left || lastQuery[1] != right || lastQuery[2] != y ||
-      lastQuery[3] != width) {
+    val page = sheet.page
+    val layout = sheet.editor.layout
+    if (measuredPage.get() !== page || measuredLayout.get() !== layout || !hasLast ||
+      lastQuery[0] != left || lastQuery[1] != right || lastQuery[2] != y || lastQuery[3] != width) {
       val reach = maxOf(width * WINDOW, MIN_WINDOW)
-      lastText = TapeFitting.text(typed.near(y, reach), ink.near(y, reach), left, right, y)
+      val words = typed.under(sheet.editor, page.text, left, right, y, reach)
+      lastText = TapeFitting.text(words, left, right, y, width) { handwriting(page.strokes, y, reach) }
+      if (measuredPage.get() !== page) measuredPage = WeakReference(page)
+      if (measuredLayout.get() !== layout) measuredLayout = WeakReference(layout)
       lastQuery[0] = left
       lastQuery[1] = right
       lastQuery[2] = y
@@ -58,35 +67,30 @@ internal class TapePlacer(private val sheet: NotebookSheet) {
     return stroke
   }
 
-  /** True when the page or its layout changed since the boxes were measured. */
-  private fun measure(): Boolean {
-    val page = sheet.page
-    val layout = sheet.editor.layout
-    if (page === measuredPage && layout === measuredLayout) return false
-    measuredPage = page
-    measuredLayout = layout
-    val typed = ArrayList<TextBox>()
-    if (layout != null) {
-      // The editor is laid out at the origin of the sheet, in sheet units.
-      val left = sheet.editor.totalPaddingLeft.toFloat()
-      val top = sheet.editor.totalPaddingTop.toFloat()
-      val text = layout.text
-      val font = Paint.FontMetricsInt()
-      for (line in 0 until layout.lineCount) {
-        val start = layout.getLineStart(line)
-        val end = layout.getLineEnd(line)
-        if ((start until end).all { text[it].isWhitespace() }) continue
-        // The glyphs' own box: line spacing and a photo below would make the band taller and lower.
-        layout.glyphBox(line, font)
-        val baseline = layout.getLineBaseline(line).toFloat()
-        typed.add(TextBox(left + layout.getLineLeft(line), top + baseline + font.ascent,
-          left + layout.getLineRight(line), top + baseline + font.descent))
+  /** Tapes and highlighters do not change the handwritten letters. Reusing the
+   * measurements requires the very same pen strokes, not merely the same IDs. */
+  private fun handwriting(strokes: List<PenStroke>, y: Float, reach: Float): List<TextBox> {
+    if (strokes.isEmpty()) return emptyList()
+    val old = measuredInk.get()
+    if (y - reach < inkFrom || y + reach > inkTo || old == null || old !== strokes && !sameLetters(old, strokes)) {
+      inkFrom = y - 2 * reach
+      inkTo = y + 2 * reach
+      val nearby = sheet.renderedInkIndex?.inBand(strokes, inkFrom, inkTo)
+      if (nearby == null) {
+        // Before the first frame, measure the page once. Keep the result
+        // through a drag and any following tapes on the same handwriting.
+        inkFrom = Float.NEGATIVE_INFINITY
+        inkTo = Float.POSITIVE_INFINITY
       }
+      ink = TapeBoxes(TapeFitting.inkBoxes(nearby ?: strokes))
     }
-    this.typed = TapeBoxes(typed)
-    ink = TapeBoxes(TapeFitting.inkBoxes(page.strokes))
-    return true
+    if (old !== strokes) measuredInk = WeakReference(strokes)
+    return ink.near(y, reach)
   }
+
+  private fun sameLetters(before: List<PenStroke>, after: List<PenStroke>): Boolean =
+    after is StrokeAppend && after.follows(before) &&
+      (after.appended.brush == Brush.TAPE || after.appended.brush == Brush.HIGHLIGHTER)
 
   private companion object {
     /** How far above and below the strip a box may lie to count, in thicknesses: lines of large writing fit. */
