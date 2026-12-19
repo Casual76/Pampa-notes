@@ -2,7 +2,7 @@
 
 [Piano](../../PIANO-QUADERNO.md) · [Stato](STATO.md)
 
-**Registro delle scelte dell'11 e 12 dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno. Il [registro di lavoro](STATO.md) documenta anche le scelte provvisorie della variante di prova.
+**Registro delle scelte di dicembre 2026.** Le risposte libere prevalgono sulle alternative proposte. Una proposta non diventa una decisione perché è la prima della lista. Le sigle qui valgono solo per Quaderno. Il [registro di lavoro](STATO.md) documenta anche le scelte provvisorie della variante di prova.
 
 ## Decisioni di Alessio
 
@@ -74,6 +74,7 @@
 | D64 | Duplicare dalla griglia delle pagine **apre la copia**, come il vecchio «Duplica questa pagina» (con più pagine scelte, la prima copia). | N2 |
 | D65 | Il foglio «Carta per le nuove note» **resta aperto** dopo la scelta della carta: carta e passo delle righe si scelgono insieme, e lo chiude l'utente. | N2 |
 | D66 | **Un tasto nasce da un vicino e ci rientra.** Quando un tasto si aggiunge, se ne va o va messo in risalto si usa il piano flottante dell'engine, con il layout pensato per questo. Mai un tasto che compare dal niente. Vale per tutte le app. | Alessio, 17/12 |
+| D67 | Quando la gomma attraversa il margine fra due pagine già visibili, cancella su entrambe. **Un solo Annulla** ripristina tutta la passata. Un salto di pagina o un cambio di zoom interrompe il gesto. | Alessio, 19/12 · [AO01](PROVE.md#gomma-fra-le-pagine-del-lotto-ao) |
 
 ## Scelte affidate al progetto
 

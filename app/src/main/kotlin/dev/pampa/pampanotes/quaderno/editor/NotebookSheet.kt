@@ -25,6 +25,7 @@ import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -76,6 +77,7 @@ internal open class NotebookSheet(
     }
   var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
+  var commitErase: ((PageEraser) -> List<NotePage>?)? = null
   var commitPage: ((NotePage, NotePage) -> NotePage?)? = null
   var commitCut: ((NotePage, NotePage) -> NotePage?)? = null
   var selectionAllowed: (protectedNote: Boolean) -> Boolean = { true }
@@ -774,6 +776,7 @@ internal open class NotebookSheet(
     val continuousScroll = !horizontalPaging
     val replaced = page.id != oldPage.id || page.width != oldPage.width
     val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
+    if (geometryChanged) touch.cancelErasing()
     val nextStrip = if (geometryChanged) {
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
@@ -833,6 +836,7 @@ internal open class NotebookSheet(
         this.pages = pages
         this.activeIndex = safeIndex
         this.strip = nextStrip
+        touch.rebaseErasing()
         if (!sameNote) clearInkCaches()
         if (!replaced) selection.refresh(page)
         pendingSelection?.let { ids ->
@@ -1018,6 +1022,21 @@ internal open class NotebookSheet(
   internal fun change(next: NotePage, invalidateNow: Boolean = true, forcePhotoUpdate: Boolean = false) =
     applyChange(next, commitPage, invalidateNow, forcePhotoUpdate)
 
+  internal fun erase(pass: PageEraser) {
+    if (readingOnly) return
+    val commit = commitErase
+    if (commit == null) {
+      // A standalone sheet may have only the single-page callback.
+      pass.preview(page)?.takeIf { it.changed }?.let { change(it.result()) }
+      return
+    }
+    val accepted = commit(pass) ?: return
+    if (accepted !== pages) {
+      bind(accepted, activeIndex, tools, dark, paginated, horizontalPaging)
+      onChange(page)
+    }
+  }
+
   internal fun cut(next: NotePage) = applyChange(next, commitCut ?: commitPage, true, false)
 
   private fun applyChange(
@@ -1177,6 +1196,7 @@ internal open class NotebookSheet(
     if (view !== transform) study.frame = null
     val before = transform
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
+    if (viewMoved || before?.viewport != view.viewport) touch.cancelErasing()
     if (viewMoved) wet.handoff()
     transform = view
     if (fromScroll) syncActivePageFromScroll(view)
@@ -1364,7 +1384,7 @@ internal open class NotebookSheet(
         pageInk.renderer.drawSnapshot(canvas, current.strokes, slotMatrix, darkInk, deferTape = true,
           uncovered = if (hasTape) study::reveal else null,
           skip = if (isActive && onScreen) wet.pending else emptySet(),
-          pieces = if (isActive) erasedPieces() else null, lifted = lifted?.lifted, viewport = inkViewport)
+          pieces = erasedPieces(current), lifted = lifted?.lifted, viewport = inkViewport)
         if (isActive) study.frame = pageInk.index
         if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
           pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
@@ -1425,7 +1445,7 @@ internal open class NotebookSheet(
           val unit = resources.displayMetrics.density / (view.scale * slot.scale).toFloat()
           canvas.withClip(slotRect) {
             pageInk.renderer.foreground(canvas, slotMatrix, darkInk, study::reveal, unit,
-              if (isActive) erasedPieces() else null, lifted)
+              erasedPieces(current), lifted)
             if (live?.brush == Brush.TAPE) pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
           }
           if (study.animating) animatingStudy = true
@@ -1799,8 +1819,8 @@ internal open class NotebookSheet(
   }
 
   /** D41 · Quello che la gomma ha lasciato di un tratto mentre passa, o `null` se è intatto. */
-  private fun erasedPieces(): ((PenStroke) -> List<PenStroke>?)? =
-    touch.erasing()?.takeIf { it.base === page && it.changed }?.let { gesture -> gesture::piecesOf }
+  private fun erasedPieces(target: NotePage = page): ((PenStroke) -> List<PenStroke>?)? =
+    touch.erasing(target)?.takeIf { it.changed }?.let { gesture -> gesture::piecesOf }
 
   /** I tratti come si vedono adesso: la pagina, con il lavoro della gomma ancora in corso. */
   internal fun displayedStrokes(): List<PenStroke> {
@@ -1823,9 +1843,12 @@ internal open class NotebookSheet(
   }
 
   /** D41 · I tratti della pagina vicini a un rettangolo del foglio, dall'indice spaziale del disegno. */
-  internal fun strokesNear(left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> {
+  internal fun strokesNear(left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> =
+    strokesNear(page, left, top, right, bottom)
+
+  internal fun strokesNear(page: NotePage, left: Double, top: Double, right: Double, bottom: Double): List<PenStroke> {
     val found = ArrayList<PenStroke>()
-    inkIndex.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
+    inkFor(page.id).index.near(page.strokes, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) { found += it }
     return found
   }
 

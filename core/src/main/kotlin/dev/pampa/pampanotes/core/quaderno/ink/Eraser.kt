@@ -20,7 +20,10 @@ internal class ErasedStrokes(
   override fun get(index: Int) = result[index]
 }
 
-internal class Eraser(path: List<SheetPoint>, private val radius: Float, private val whole: Boolean) {
+internal class Eraser @JvmOverloads constructor(
+  path: List<SheetPoint>, private val radius: Float, private val whole: Boolean,
+  private val window: EraserWindow? = null,
+) {
   private val gesture = EdgeIndex(path, closed = false)
   private val cuts = ArrayList<Cut>()
   private data class Cut(val start: Double, val end: Double)
@@ -77,6 +80,17 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     }
   }
 
+  private fun contact(
+    stroke: PenStroke, i: Int, x: Double, y: Double, nextX: Double, nextY: Double, from: Double, to: Double,
+  ): Boolean {
+    if (window != null && !window.clip(stroke, i, x, y, nextX, nextY, from, to)) return false
+    val start = window?.start ?: from
+    val end = window?.end ?: to
+    if (whole || (start == 0.0 && end == 1.0)) return true
+    if (end > start) cuts.add(Cut(start, end))
+    return false
+  }
+
   private inline fun cut(stroke: PenStroke, keep: (Double, Double) -> Unit): Boolean {
     val square = stroke.brush == Brush.TAPE || stroke.brush == Brush.HIGHLIGHTER
     val halfSide = stroke.width * 0.5
@@ -86,15 +100,11 @@ internal class Eraser(path: List<SheetPoint>, private val radius: Float, private
     stroke.points.forEachSegment { i, x, y, nextX, nextY ->
       val covered = if (square) {
         gesture.contactsSquare(x, y, nextX, nextY, halfSide, radius.toDouble()) { start, end ->
-          if (whole || (start == 0.0 && end == 1.0)) return@contactsSquare true
-          if (end > start) cuts.add(Cut(start, end))
-          false
+          contact(stroke, i, x, y, nextX, nextY, start, end)
         }
       } else {
         gesture.contacts(x, y, nextX, nextY, contactRadius) { start, end ->
-          if (whole || (start == 0.0 && end == 1.0)) return@contacts true
-          if (end > start) cuts.add(Cut(start, end))
-          false
+          contact(stroke, i, x, y, nextX, nextY, start, end)
         }
       }
       if (covered) {

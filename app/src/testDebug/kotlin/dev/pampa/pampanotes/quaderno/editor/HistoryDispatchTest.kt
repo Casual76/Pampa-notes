@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -17,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -284,6 +286,53 @@ class HistoryDispatchTest {
     document.validate()
     assertEquals(session.state.value.document, document)
     return document.pages.map { it.text }
+  }
+
+  @Test fun toolbarUndoAndRedoCoverTheEntirePassAcrossTheTwoVisiblePages() {
+    open(initial = "")
+    val session = requireNotNull(model.session)
+    val pages = session.state.value.document.pages
+    rule.runOnIdle {
+      for (i in pages.indices) {
+        val y = if (i == 0) 1460f else 68f
+        val row = PenStroke(id = "row$i", points = InkPoints.Builder().apply {
+          add(300f, y, 0)
+          add(700f, y, 100)
+        }.build())
+        assertNotNull(session.editFrom(pages[i], pages[i].copy(strokes = listOf(row))))
+      }
+    }
+    fun tool(id: Int) {
+      rule.onNodeWithContentDescription(app.getString(id)).performScrollTo().performClick()
+      ready()
+    }
+    tool(R.string.qtools_eraser)
+    val before = session.state.value.document.pages
+    val down = android.os.SystemClock.uptimeMillis()
+    fun send(action: Int, page: Int, ms: Long) = rule.runOnIdle {
+      val shown = sheet()
+      if (action == MotionEvent.ACTION_DOWN) shown.restore(SheetPoint(540.0, 1528.0), 1.0)
+      assertEquals(0..1, shown.visiblePageRange())
+      val at = shown.pageToScreen(SheetPoint(500.0, if (page == 0) 1390.0 else 130.0), shown.strip.slot(page))
+      val pen = MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+      val pos = MotionEvent.PointerCoords().apply { x = at.x.toFloat(); y = at.y.toFloat(); pressure = .5f }
+      val event = MotionEvent.obtain(down, down + ms, action, 1, arrayOf(pen), arrayOf(pos),
+        0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+      try { shown.dispatchTouchEvent(event) } finally { event.recycle() }
+    }
+    send(MotionEvent.ACTION_DOWN, 0, 0)
+    send(MotionEvent.ACTION_MOVE, 1, 16)
+    assertEquals(before, session.state.value.document.pages)
+    send(MotionEvent.ACTION_UP, 1, 32)
+    val after = session.state.value.document.pages
+    assertTrue(after.all { it.strokes.isEmpty() })
+    onDisk()
+    tool(R.string.qtools_undo)
+    assertEquals(before, session.state.value.document.pages)
+    onDisk()
+    tool(R.string.qtools_redo)
+    assertEquals(after, session.state.value.document.pages)
+    onDisk()
   }
 
   @Test fun horizontalSwipeUpdatesTheEditorBeforeAKeyInTheSameFrame() {

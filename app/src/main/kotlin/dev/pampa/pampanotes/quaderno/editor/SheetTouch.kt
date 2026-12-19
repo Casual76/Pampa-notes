@@ -13,6 +13,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import dev.pampa.pampanotes.core.quaderno.ink.EraseGesture
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
+import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
 import dev.pampa.pampanotes.core.quaderno.input.*
@@ -67,7 +68,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var pinched = false
   private val trace = mutableListOf<SheetPoint>()
   /** D41 · La gomma in corso, e i punti del gesto che non ha ancora fatto passare. */
-  private var erasing: EraseGesture? = null
+  private var erasing: PageEraser? = null
   private val fresh = ArrayList<SheetPoint>()
   private var traced: SheetPoint? = null
   /** D40 · Il tratto in corso sta sullo strato bagnato. */
@@ -772,8 +773,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       trace.add(first)
       traced = first
       if (current.selected == EditorTool.ERASER) {
-        erasing = EraseGesture(sheet.page, current.eraserRadius, current.eraseHighlighterOnly, current.wholeStroke,
-          current.eraseTapeOnly)
+        erasing = PageEraser(sheet.strip, sheet.activeIndex, view, current.eraserRadius,
+          current.eraseHighlighterOnly, current.wholeStroke, current.eraseTapeOnly)
         fresh.add(first)
         erase()
       }
@@ -923,18 +924,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
    * percorso: quello che è sparito resta sparito.
    */
   private fun erase() {
-    var gesture = erasing ?: return
-    if (gesture.base !== sheet.page) {
-      gesture = gesture.rebase(sheet.page)
-      erasing = gesture
-    }
-    val path = fresh.toList()
+    val pass = erasing ?: return
+    if (pass.extend(sheet.pages, fresh, sheet::strokesNear)) sheet.invalidate()
     fresh.clear()
-    if (path.isNotEmpty() && gesture.extend(path, sheet::strokesNear)) sheet.invalidate()
   }
 
-  /** La gomma in corso, per il disegno del foglio. */
-  fun erasing(): EraseGesture? = erasing
+  fun erasing(page: NotePage): EraseGesture? = erasing?.preview(page)
+
+  fun rebaseErasing() { erasing?.rebase(sheet.pages) }
+
+  fun cancelErasing() {
+    if (erasing != null) cancel()
+  }
 
   private fun sample(event: MotionEvent, index: Int): Boolean {
     if (sheet.transform == null) return false
@@ -1166,7 +1167,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         current.selected == EditorTool.ERASER -> {
           // Un solo passo di storia per tutto il gesto (D41): la pagina finale di quello che si è visto sparire.
           erase()
-          erasing?.takeIf { it.base === previous }?.let { sheet.change(it.result()) }
+          erasing?.let(sheet::erase)
           if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
         }
         current.selected == EditorTool.LASSO -> {
