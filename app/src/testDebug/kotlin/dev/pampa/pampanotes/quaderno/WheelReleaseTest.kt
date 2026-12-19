@@ -7,7 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowLooper
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk=[35], application=Application::class, qualifiers="it-w1220dp-h780dp-land-mdpi")
 class WheelReleaseTest {
+  // Schedule frames on the test dispatcher even when a save completes on a worker.
   @get:Rule val rule = createEmptyComposeRule()
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private lateinit var model: QuadernoViewModel
