@@ -1764,6 +1764,8 @@ internal open class NotebookSheet(
     return page.strokes.flatMap { pieces(it) ?: listOf(it) }
   }
 
+  /** A tape placed before the first frame should not create a renderer just to look for an index. */
+  internal val renderedInkIndex: InkIndex? get() = pageInks[page.id]?.index
   internal val inkIndex: InkIndex get() = activeInk().index
 
   /** Interroga i blocchi anche fuori schermo. Lazo e immagini conservano la geometria esatta di InkEdits. */

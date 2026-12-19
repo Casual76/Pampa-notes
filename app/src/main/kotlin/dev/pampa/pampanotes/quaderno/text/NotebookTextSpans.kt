@@ -302,14 +302,25 @@ internal open class BlockHeightSpan(val blockHeight: Int) : LineSpacing(100), Up
 private class PhotoSpace(val height: Int) : BlockHeightSpan(height)
 
 /**
- * The font box of a line, from its baseline: what its glyphs use, without the extra spacing of
- * the paragraph or the photo below it (both live in the line's descent).
+ * The font box of the selected run relative to its baseline. Extra paragraph
+ * spacing and the reserved height of a photo are not part of its glyphs.
  */
-internal fun Layout.glyphBox(line: Int, fm: Paint.FontMetricsInt) {
+internal fun Layout.glyphBox(start: Int, end: Int, fm: Paint.FontMetricsInt) {
   val body = text
-  val start = getLineStart(line)
-  val end = getLineEnd(line)
-  if (body is Spanned && end > start) body.restoreMetrics(start, end, paint, fm) else paint.getFontMetricsInt(fm)
+  val ink = TextPaint(paint)
+  if (body is Spanned) body.getSpans(start, end, RunSpan::class.java).firstOrNull()?.updateMeasureState(ink)
+  ink.getFontMetricsInt(fm)
+  if (Build.VERSION.SDK_INT >= 33) {
+    val fallback = Paint.FontMetricsInt()
+    val rtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(body, start, end - start)
+    ink.getFontMetricsInt(body, start, end - start, start, end - start, rtl, fallback)
+    fm.ascent = minOf(fm.ascent, fallback.ascent)
+    fm.descent = maxOf(fm.descent, fallback.descent)
+  }
+  // An individual raised or lowered word moves as a whole. It does not
+  // reserve the original baseline as the containing paragraph does.
+  fm.ascent += ink.baselineShift
+  fm.descent += ink.baselineShift
 }
 
 /** The native line box includes the photo. The caret and list marker belong to the text only. */
