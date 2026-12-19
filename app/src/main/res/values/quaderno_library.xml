@@ -32,6 +32,9 @@
   <string name="qlibrary_empty_detail">Puoi iniziare a scrivere o importare una nota da Altro.</string>
   <string name="qlibrary_search">Cerca in tutte le note</string>
   <string name="qlibrary_searching">Ricerca in corso…</string>
+  <string name="qlibrary_search_too_long">Usa una frase più breve. Il limite è di 512 caratteri.</string>
+  <string name="qlibrary_partial_search">La ricerca copre solo parte dei contenuti. Per il testo digitato, apri la nota e usa Trova.</string>
+  <string name="qlibrary_no_indexed_results">Nessun risultato nella parte esaminata</string>
   <string name="qlibrary_search_error">Ricerca incompleta. Sono disponibili solo i risultati per titolo.</string>
   <string name="qlibrary_results">Risultati</string>
   <string name="qlibrary_no_results">Nessuna nota trovata</string>

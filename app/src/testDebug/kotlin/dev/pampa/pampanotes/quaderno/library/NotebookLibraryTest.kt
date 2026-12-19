@@ -60,6 +60,10 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.Cover
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
+import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
+import dev.pampa.pampanotes.core.quaderno.search.SearchHit
+import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
+import dev.pampa.pampanotes.core.quaderno.search.SearchSnippet
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.time.Instant
@@ -600,6 +604,60 @@ class NotebookLibraryTest {
     rule.onNodeWithText("Spettri nascosti").assertDoesNotExist()
     rule.onNodeWithText("Questo mese").assertDoesNotExist()
     rule.onNodeWithText("Fuori").assertExists()
+  }
+
+
+  @Test fun partialIndexFiltersApplyBeforeTheTopResultsAndBeforeTheCoverageWarning() {
+    catalog = catalog.copy(notes = catalog.notes.map { it.copy(pinned = it.id == "b") })
+    val term = "prisma"
+    val hit = SearchHit("b", "lab", SearchFieldKind.TEXT, SearchSnippet("Prisma", 0, 6), pageIndex = 0)
+    val seen = mutableListOf<Set<String>>()
+    show(extras = LibraryExtras(searchDetailedFiltered = { _, _, _, narrowed ->
+      seen += narrowed
+      SearchResponse(noteHits = if (narrowed == setOf("b")) listOf(hit) else emptyList(), incomplete = "a" in narrowed)
+    }))
+    click(R.string.qlibrary_search)
+    rule.onNode(hasSetTextAction()).performTextReplacement(term)
+    awaitText(context.getString(R.string.qlibrary_partial_search))
+    click(R.string.qlottoe_filter_pinned)
+    awaitText("Ottica")
+    assertEquals(setOf("b"), seen.last())
+    rule.onNodeWithText(context.getString(R.string.qlibrary_partial_search)).assertDoesNotExist()
+  }
+
+  @Test fun partialIndexRejectsPasteLongerThanTheSharedFindLimit() {
+    val sent = mutableListOf<String>()
+    show(extras = LibraryExtras(searchDetailed = { term, _ ->
+      sent += term
+      SearchResponse()
+    }))
+    click(R.string.qlibrary_search)
+    rule.onNode(hasSetTextAction()).performTextReplacement("x".repeat(511) + "👩")
+    rule.waitForIdle()
+    assertTrue(sent.isEmpty())
+    awaitText(context.getString(R.string.qlibrary_search_too_long))
+    rule.onNode(hasSetTextAction()).performTextReplacement("quarzo")
+    awaitText(context.getString(R.string.qlibrary_no_results))
+    assertEquals(listOf("quarzo"), sent)
+    rule.onNodeWithText(context.getString(R.string.qlibrary_search_too_long)).assertDoesNotExist()
+  }
+
+  @Test fun partialIndexShowsValidBodyResultsAndExplainsAnEmptyResult() {
+    val hit = SearchHit("b", "lab", SearchFieldKind.TEXT, SearchSnippet("Prisma", 0, 6), pageIndex = 0)
+    show(extras = LibraryExtras(searchDetailed = { term, _ ->
+      SearchResponse(noteHits = if (term == "prisma") listOf(hit) else emptyList(), incomplete = term != "tutto")
+    }))
+    click(R.string.qlibrary_search)
+    rule.onNode(hasSetTextAction()).performTextReplacement("prisma")
+    awaitText(context.getString(R.string.qlibrary_partial_search))
+    awaitText("Ottica")
+    rule.onNodeWithText(context.getString(R.string.qlibrary_search_error)).assertDoesNotExist()
+    rule.onNode(hasSetTextAction()).performTextReplacement("assente")
+    awaitText(context.getString(R.string.qlibrary_no_indexed_results))
+    rule.onNodeWithText(context.getString(R.string.qlibrary_no_results)).assertDoesNotExist()
+    rule.onNode(hasSetTextAction()).performTextReplacement("tutto")
+    awaitText(context.getString(R.string.qlibrary_no_results))
+    rule.onNodeWithText(context.getString(R.string.qlibrary_partial_search)).assertDoesNotExist()
   }
 
   @Test fun existingCallersStillSearchTitlesWithoutUnwiredMenuActions() {

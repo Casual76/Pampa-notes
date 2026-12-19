@@ -14,6 +14,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +63,7 @@ internal fun NotebookFindPanel(
         if (matchingDraft && (drafts!!.findQuery.isNotEmpty() || drafts.lastAppliedInitialQuery == initialQuery)) {
           drafts.findQuery
         } else {
-          initialQuery.takeIf { it.length <= 512 }.orEmpty()
+          initialQuery.takeIf { it.length <= SearchText.MAX_QUERY_LENGTH }.orEmpty()
         },
       )
     }
@@ -75,7 +76,7 @@ internal fun NotebookFindPanel(
       )
     }
     LaunchedEffect(initialQuery, initialPdf, hasPdf) {
-      if (initialQuery.length <= 512 && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
+      if (initialQuery.length <= SearchText.MAX_QUERY_LENGTH && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
         query = initialQuery
         drafts?.lastAppliedInitialQuery = initialQuery
       }
@@ -130,7 +131,7 @@ internal fun NotebookFindPanel(
         }
       }
       FluidTextField(
-        value = query, onValueChange = { if (it.length <= 512 && it != query) { withdraw(); query = it } },
+        value = query, onValueChange = { if (it.length <= SearchText.MAX_QUERY_LENGTH && it != query) { withdraw(); query = it } },
         label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
       if (pdf) {

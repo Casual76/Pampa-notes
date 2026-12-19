@@ -58,6 +58,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.search.SearchFieldKind
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.quaderno.LibraryLayout
 import dev.pampa.pampanotes.quaderno.SearchJump
@@ -227,7 +228,13 @@ internal fun LibraryBrowser(
   var localCollapsed by remember { mutableStateOf(extras.collapsedFolders) }
   val effectiveCollapsed = if (extras.onToggleCollapse != null) extras.collapsedFolders else localCollapsed
   var query by rememberSaveable { mutableStateOf("") }
+  var tooLong by remember { mutableStateOf(false) }
+  fun changeQuery(text: String) {
+    tooLong = text.length > SearchText.MAX_QUERY_LENGTH
+    if (!tooLong) query = text
+  }
   var searching by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(searching) { if (!searching) tooLong = false }
   var searchScope by rememberSaveable { mutableStateOf(LibrarySearchScope.ALL) }
   var searchFilters by rememberSaveable(stateSaver = navigation.filters) { mutableStateOf(LibrarySearchFilters()) }
   LaunchedEffect(query.isBlank(), view) {
@@ -281,7 +288,7 @@ internal fun LibraryBrowser(
     val outcome = try {
       val response = if (runnerFiltered != null) runnerFiltered(term, folderScopeIds, activeSearchFields, matchingIds)
       else runner!!(term, folderScopeIds)
-      LibraryAnswer(request, term, response, failed = response.incomplete)
+      LibraryAnswer(request, term, response)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -298,6 +305,7 @@ internal fun LibraryBrowser(
   val noteById = remember(available) { available.associateBy { it.id } }
   val filtered = query.isNotBlank()
   val detailedResponse = answer.response
+  val partialSearch = filtered && detailedEnabled && !results.pending && !results.failed && detailedResponse.incomplete
   val detailedNoteHits = remember(detailedResponse.noteHits, matchingIds, activeSearchFields) {
     detailedResponse.noteHits.filter { it.noteId in matchingIds && (activeSearchFields == null || it.field in activeSearchFields) }
   }
@@ -597,7 +605,7 @@ internal fun LibraryBrowser(
     deleting = null
     restoring = null
     emptying = false
-    query = incoming
+    changeQuery(incoming)
     searching = true
     searchScope = LibrarySearchScope.ALL
     searchFilters = LibrarySearchFilters()
@@ -707,7 +715,7 @@ internal fun LibraryBrowser(
       search = if (selecting || inTrash) null else FluidSearchSpec(
         query = query,
         onQueryChange = {
-          query = it
+          changeQuery(it)
           searchState.requestScrollToItem(0)
         },
         active = searching,
@@ -715,7 +723,7 @@ internal fun LibraryBrowser(
         placement = FluidSearchPlacement.TopBar,
         behavior = FluidSearchBehavior.CollapseToButton,
         prompt = prompt,
-        onCloseClick = { query = "" },
+        onCloseClick = { changeQuery("") },
       ),
       toolbar = {
         if (selectionToolbar != null) {
@@ -828,9 +836,16 @@ internal fun LibraryBrowser(
           )
         }
       }
-      if (results.failed) {
+      if (searching && tooLong) {
+        item("query-too-long") {
+          FluidInlineMessage(message = stringResource(R.string.qlibrary_search_too_long), tone = FluidTone.Warning)
+        }
+      }
+      if (results.failed || partialSearch) {
         item("search-error") {
-          FluidInlineMessage(message = stringResource(R.string.qlibrary_search_error), tone = FluidTone.Warning)
+          val message = if (partialSearch) stringResource(R.string.qlibrary_partial_search)
+            else stringResource(R.string.qlibrary_search_error)
+          FluidInlineMessage(message = message, tone = FluidTone.Warning)
         }
       }
       if (inTrash) {
@@ -1004,7 +1019,8 @@ internal fun LibraryBrowser(
           when {
             results.pending -> FluidSectionHeader(stringResource(R.string.qlibrary_searching))
             filtered -> FluidEmptyState(
-              title = stringResource(R.string.qlibrary_no_results),
+              title = if (partialSearch) stringResource(R.string.qlibrary_no_indexed_results)
+                else stringResource(R.string.qlibrary_no_results),
               detail = stringResource(R.string.qlibrary_try_another),
             )
             !writes && !inTrash -> FluidEmptyState(

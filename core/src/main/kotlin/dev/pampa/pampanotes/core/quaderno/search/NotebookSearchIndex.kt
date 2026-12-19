@@ -30,35 +30,62 @@ import java.util.BitSet
  *   bloccata, cestinata, eliminata o aggiornata a una revisione superiore.
  * - M8: `allowedNote` in `search()` gira fuori dal lock interno dell'indice, evitando deadlock AB-BA.
  */
-class NotebookSearchIndex(
+class NotebookSearchIndex private constructor(
   private val directory: File,
-  private val extractor: DocumentSearchExtractor<NotebookDocument> = NotebookSearchExtractor,
+  private val extractor: DocumentSearchExtractor<NotebookDocument>,
+  private val budget: Long,
 ) : Closeable {
+  constructor(
+    directory: File, extractor: DocumentSearchExtractor<NotebookDocument> = NotebookSearchExtractor,
+  ) : this(directory, extractor, minOf(32L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8))
+
+  internal constructor(directory: File, maxResidentBytes: Long) :
+    this(directory, NotebookSearchExtractor, maxResidentBytes.coerceAtLeast(0L))
 
   private class CompiledSegment(
     val segment: IndexedSegment,
-    val normalized: SearchText.Normalized,
+    val normalized: SearchText.Compiled,
+    val clipped: Boolean = false,
   )
 
+  private class Archived(val raw: SearchSpool.Record, val folded: SearchSpool.Record)
+
+  /** The header and candidate filter stay resident. Large text and its offsets live in the
+   * same reader's anonymous scratch file. Never hold an entire collection of decoded notes. */
   private class Entry(
     val doc: IndexedDocument,
     val compiled: List<CompiledSegment>,
-    val trigrams: LongArray,
+    val trigrams: BitSet,
     val slot: Int,
-  )
+    val bytes: Long = 0L,
+    val archived: Archived? = null,
+    var unavailable: Boolean = false,
+  ) {
+    fun withHeader(next: IndexedDocument) = Entry(
+      if (archived != null) next.copy(segments = emptyList()) else next,
+      compiled, trigrams, slot, bytes, archived, unavailable,
+    )
+  }
 
   private val lock = Any()
   private val entries = HashMap<String, Entry>()
   private val slotToId = ArrayList<String?>()
   private val freeSlots = ArrayDeque<Int>()
-  private val postings = HashMap<Long, BitSet>()
-  private val pdfTextCache = HashMap<String, String>()
+  // This is a candidate filter. Two triples may share a bit, but every candidate is checked
+  // against the normalized text. A high-entropy paragraph cannot create a map entry per triple.
+  private val postings = arrayOfNulls<BitSet>(1 shl TRIGRAM_BITS)
+  private val spool = SearchSpool(directory)
+  private var indexedBytes = 0L
+  private val pdfTextCache = SearchPages(spool, budget / 4)
+  internal val retainedTextBytes get() = synchronized(lock) { indexedBytes + pdfTextCache.residentBytes }
+  private val clippedPdf = hashSetOf<String>()
   private val lastMutationGen = HashMap<String, Long>()
   /** H1 · Revisione più alta osservata per nota (impedisce a revisioni stantie di sovrascrivere o resuscitare note bloccate D54). */
   private val highestRevision = HashMap<String, Long>()
   /** H1 · Revisione fino alla quale la nota è stata rimossa/bloccata/cestinata (esclude ogni upsert <= di questa revisione). */
   private val removedRevision = HashMap<String, Long>()
   private var mutationGen = 0L
+  private var resetGeneration = 0L
   private var loaded = false
   private var dirty = false
   private var contentDirty = false
@@ -112,12 +139,8 @@ class NotebookSearchIndex(
       markMutatedLocked(id)
       var pdfChanged = false
       for ((key, value) in pdfPages) {
-        if (value.isNotBlank() && pdfTextCache.size < MAX_PDF_CACHE_ENTRIES) {
-          val clean = clipSafe(value, MAX_PDF_PAGE_CHARS)
-          if (pdfTextCache[key] != clean) {
-            pdfTextCache[key] = clean
-            pdfChanged = true
-          }
+        if (value.isNotBlank() && (key in pdfTextCache || pdfTextCache.size < MAX_PDF_CACHE_ENTRIES)) {
+          if (rememberPdf(key, value)) pdfChanged = true
         }
       }
       val extracted = extractor.extract(document, pdfTextCache)
@@ -134,9 +157,9 @@ class NotebookSearchIndex(
       // H3 · Fast-path per salvataggi solo-grafia (D53): se il contenuto indicizzabile non è cambiato,
       // aggiorna solo revisione/updatedAt in memoria senza ricostruire trigrammi né forzare fsync su disco.
       val existing = entries[id]
-      if (existing != null && !pdfChanged && sameSearchContent(existing.doc, extracted)) {
+      if (existing != null && !existing.unavailable && !pdfChanged && existing.sameContentAs(extracted)) {
         if (existing.doc.revision != extracted.revision || existing.doc.updatedAt != extracted.updatedAt) {
-          entries[id] = Entry(extracted, existing.compiled, existing.trigrams, existing.slot)
+          entries[id] = existing.withHeader(extracted)
           dirty = true
         }
         // L2 · Se c'era già un vero cambio di contenuto/PDF pendente (da `persist = false`) e qui `persist = true`, non saltarlo.
@@ -146,17 +169,25 @@ class NotebookSearchIndex(
       putLocked(extracted)
       dirty = true
       contentDirty = true
-      if (pdfChanged || pruneUnusedPdfLocked()) pdfDirty = true
+      if (pruneUnusedPdfLocked() || pdfChanged) pdfDirty = true
       if (persist) persistIfDirtyLocked()
     }
+  }
+
+  private fun Entry.sameContentAs(next: IndexedDocument): Boolean = try {
+    sameSearchContent(original(this), next)
+  } catch (_: IOException) {
+    false
   }
 
   private fun sameSearchContent(a: IndexedDocument, b: IndexedDocument): Boolean =
     a.folderId == b.folderId &&
       a.documentKind == b.documentKind &&
       a.segments == b.segments &&
+      a.partialFields == b.partialFields &&
+      a.pendingPdfIds == b.pendingPdfIds &&
       a.pdfAssets == b.pdfAssets &&
-      a.pdfPageKeys == b.pdfPageKeys
+      a.pdfPageKeys == b.pdfPageKeys && a.pdfSources == b.pdfSources
 
   /** Rimuove subito una nota dall'indice in memoria e su disco (es. eliminazione definitiva, cestino o blocco D54). */
   fun remove(noteId: String, persist: Boolean = true, minRevision: Long? = null) {
@@ -175,6 +206,32 @@ class NotebookSearchIndex(
       }
       if (pruneUnusedPdfLocked()) pdfDirty = true
       if (persist) persistIfDirtyLocked()
+    }
+  }
+
+  /** A reservation is valid for one page and one revision, even when two notes share an asset. */
+  fun waitingForPdf(page: PendingPdfPage): Boolean = synchronized(lock) {
+    val doc = entries[page.noteId]?.doc
+    !closed && doc != null && page.revision == doc.revision &&
+      page.pageId in doc.pendingPdfIds && page.cacheKey in doc.pdfPageKeys &&
+      doc.hasSource(page.pageId, page.pageIndex, page.cacheKey)
+  }
+
+  fun pendingPdfPages(document: NotebookDocument): List<PendingPdfPage> {
+    val indexed = synchronized(lock) {
+      if (closed) return emptyList()
+      entries[document.info.id]?.doc
+    } ?: return emptyList()
+    if (indexed.revision != document.revision || indexed.pendingPdfIds.isEmpty()) return emptyList()
+    return buildList { appendPendingPages(document, indexed) }
+  }
+
+  private fun MutableList<PendingPdfPage>.appendPendingPages(document: NotebookDocument, indexed: IndexedDocument) {
+    document.pages.forEachIndexed { order, page ->
+      val pdf = page.pdf
+      if (pdf != null && page.id in indexed.pendingPdfIds &&
+        pdfCacheKey(pdf.asset.sha256, pdf.index) in indexed.pdfPageKeys
+      ) add(PendingPdfPage(indexed.noteId, indexed.revision, order, page.id, pdf.asset, pdf.index))
     }
   }
 
@@ -203,34 +260,90 @@ class NotebookSearchIndex(
     ensureLoadedLocked()
     val current = entries[noteId] ?: return@synchronized false
     val key = pdfCacheKey(asset.sha256, pdfPageIndex)
-    if (current.doc.revision != expectedRevision || key !in current.doc.pdfPageKeys) return@synchronized false
-    val clean = clipSafe(text, MAX_PDF_PAGE_CHARS)
-    val prevCache = pdfTextCache[key]
-    if (prevCache == null && pdfTextCache.size >= MAX_PDF_CACHE_ENTRIES) return@synchronized false
-    pdfTextCache[key] = clean
-    if (prevCache != clean) pdfDirty = true
-    val existingSeg = current.doc.segments.firstOrNull {
+    if (current.doc.revision != expectedRevision || key !in current.doc.pdfPageKeys ||
+      !current.doc.hasSource(pageId, pageIndex, key)
+    ) return@synchronized false
+    if (key !in pdfTextCache && pdfTextCache.size >= MAX_PDF_CACHE_ENTRIES) return@synchronized false
+    val changed = rememberPdf(key, text)
+    val value = pdfTextCache[key] ?: return@synchronized false
+    attachPdf(entries.getValue(noteId), noteId, pageIndex, pageId, value, changed, persist)
+  }
+
+  /** Reuse one verified page across permitted copies without losing the cache's clipping flag. */
+  fun attachCachedPdf(page: PendingPdfPage): Boolean = synchronized(lock) {
+    if (!waitingForPdf(page)) return@synchronized false
+    val text = pdfTextCache[page.cacheKey] ?: return@synchronized false
+    attachPdf(entries.getValue(page.noteId), page.noteId, page.pageIndex, page.pageId, text,
+      changed = false, persist = false)
+  }
+
+  private fun attachPdf(
+    current: Entry, noteId: String, pageIndex: Int, pageId: String, clean: String, changed: Boolean, persist: Boolean,
+  ): Boolean {
+    // A header left behind by a scratch error is not an empty document. Keep
+    // the PDF for the next sync, which will reread the missing text from the PN.
+    if (current.unavailable) {
+      if (persist) persistIfDirtyLocked()
+      return false
+    }
+    val doc = try { original(current) } catch (_: IOException) {
+      current.unavailable = true
+      if (persist) persistIfDirtyLocked()
+      return false
+    }
+    val existingSeg = doc.segments.firstOrNull {
       it.kind == SearchFieldKind.PDF && it.pageId == pageId
     }
-    if (existingSeg != null && existingSeg.text == clean) {
+    if (existingSeg?.text.orEmpty() == clean && pageId !in current.doc.pendingPdfIds) {
       if (persist) persistIfDirtyLocked()
-      return@synchronized false
+      return changed
     }
-    val retained = current.doc.segments.filterNot { it.kind == SearchFieldKind.PDF && it.pageId == pageId }
-    val nextSegments = retained.toMutableList()
-    if (clean.isNotBlank() && nextSegments.size < MAX_SEGMENTS_PER_DOC) {
-      val usedChars = nextSegments.sumOf { it.text.length }
-      val remainingBudget = (NotebookSearchExtractor.MAX_DOC_CHARS - usedChars).coerceAtLeast(0)
-      val bounded = clipSafe(clean, remainingBudget)
-      if (bounded.isNotBlank()) {
-        nextSegments += IndexedSegment(SearchFieldKind.PDF, bounded, pageIndex = pageIndex, pageId = pageId)
+    val ready = doc.copy(pendingPdfIds = current.doc.pendingPdfIds - pageId)
+    if (existingSeg == null && clean.isBlank()) {
+      // A page without text only changes coverage. Preserve all postings and compiled offsets.
+      entries[noteId] = current.withHeader(ready)
+    } else {
+      val nextSegments = doc.segments.filterNot { it.kind == SearchFieldKind.PDF && it.pageId == pageId }
+        .toMutableList()
+      if (clean.isNotBlank()) {
+        // Keep the order of the extractor even when several attachments finish in reverse.
+        val before = nextSegments.indexOfFirst { it.kind.isVoice || (it.pageIndex ?: -1) > pageIndex }
+        nextSegments.add(if (before >= 0) before else nextSegments.size,
+          IndexedSegment(SearchFieldKind.PDF, clean, pageIndex = pageIndex, pageId = pageId))
       }
+      putLocked(ready.copy(segments = nextSegments).boundedForSearch())
     }
-    putLocked(current.doc.copy(segments = nextSegments))
     dirty = true
     contentDirty = true
     if (persist) persistIfDirtyLocked()
-    true
+    return true
+  }
+
+  private fun rememberPdf(key: String, raw: String): Boolean {
+    val clean = clipSafe(raw, MAX_PDF_PAGE_CHARS)
+    val clipped = raw.length != clean.length
+    val previous = pdfTextCache[key]
+    if (previous == clean && (key in clippedPdf) == clipped) return false
+    if (!pdfTextCache.put(key, clean)) {
+      clippedPdf.remove(key)
+      pdfDirty = true
+      return false
+    }
+    if (clipped) clippedPdf.add(key) else clippedPdf.remove(key)
+    pdfDirty = true
+    // A refreshed page is shared by all copies that have already received it.
+    // Pending pages still need to pass the queue's own access and revision checks.
+    if (previous != clean) {
+      for ((id, entry) in entries) {
+        if (key !in entry.doc.pdfPageKeys) continue
+        for (page in entry.doc.pdfSources) {
+          if (page.key == key && page.pageId !in entry.doc.pendingPdfIds) {
+            attachPdf(entries.getValue(id), id, page.index, page.pageId, clean, changed = true, persist = false)
+          }
+        }
+      }
+    }
+    return true
   }
 
   /** Risultato della sincronizzazione incrementale tra catalogo del [NotebookStore] e indice locale. */
@@ -255,10 +368,12 @@ class NotebookSearchIndex(
   ): SyncReport {
     checkCancelled()
     val startGen: Long
+    val inGeneration: Long
     synchronized(lock) {
       if (closed) return SyncReport(0, 0, emptyList(), emptySet())
       ensureLoadedLocked()
       startGen = mutationGen
+      inGeneration = resetGeneration
     }
     val catalog = store.catalog(checkCancelled)
     val eligible = HashMap<String, NoteInfo>(catalog.notes.size)
@@ -273,7 +388,7 @@ class NotebookSearchIndex(
     val staleIds: List<String>
     val removedAny: Boolean
     synchronized(lock) {
-      if (closed) return SyncReport(catalog.unreadable, 0, emptyList(), emptySet())
+      if (closed || inGeneration != resetGeneration) return SyncReport(catalog.unreadable, 0, emptyList(), emptySet())
       ensureLoadedLocked()
       val toRemove = entries.keys.filter { id ->
         id !in eligible && (lastMutationGen[id] ?: 0L) <= startGen
@@ -290,37 +405,50 @@ class NotebookSearchIndex(
         markMutatedLocked(id)
         removeLocked(id)
       }
+      if (removedAny) {
+        dirty = true
+        contentDirty = true
+        if (pruneUnusedPdfLocked()) pdfDirty = true
+        // The next cancellable call can abandon this sync. A future reader must already see
+        // a cache without the revoked entries, even if the process exits before the next flush.
+        persistIfDirtyLocked()
+      }
       staleIds = eligible.values.mapNotNull { info ->
         if ((lastMutationGen[info.id] ?: 0L) > startGen) return@mapNotNull null
         val rev = catalog.revisions[info.id] ?: -1L
         val existing = entries[info.id]
         // M6 · Controllo esatto O(1) sulle chiavi pagina PDF anziché `startsWith` su tutta la cache.
-        val missingPdfCache = existing != null && existing.doc.pdfPageKeys.any { it !in pdfTextCache }
-        if (existing != null && existing.doc.revision == rev && existing.doc.folderId == info.folderId && !missingPdfCache) null
+        val missingPdfCache = existing != null && (existing.doc.pendingPdfIds.isNotEmpty() ||
+          existing.doc.pdfPageKeys.any { it !in pdfTextCache })
+        if (existing != null && existing.doc.revision == rev && existing.doc.folderId == info.folderId &&
+          !existing.unavailable && !missingPdfCache) null
         else info.id
       }
     }
 
     var unreadable = catalog.unreadable
-    val loadedDocs = ArrayList<NotebookDocument>(staleIds.size)
     val candidatePdfs = ArrayList<PendingPdfPage>()
     for (id in staleIds) {
       checkCancelled()
       try {
-        val doc = store.loadSearchable(id, allowed, checkCancelled)
-        if (doc != null) {
-          loadedDocs += doc
-          synchronized(lock) {
-            doc.pages.forEachIndexed { idx, page ->
-              val pdf = page.pdf
-              if (pdf != null && pdf.asset.sha256 !in doc.missingMedia) {
-                val key = pdfCacheKey(pdf.asset.sha256, pdf.index)
-                if (key !in pdfTextCache) {
-                  candidatePdfs += PendingPdfPage(doc.info.id, doc.revision, idx, page.id, pdf.asset, pdf.index)
-                }
-              }
-            }
-          }
+        // A searchable document can contain several megabytes. Keep its bounded index entry
+        // before opening the next PN. Store reads and caller callbacks stay outside the lock.
+        val doc = store.loadSearchable(id, allowed, checkCancelled) ?: continue
+        checkCancelled()
+        synchronized(lock) {
+          if (closed || inGeneration != resetGeneration) return SyncReport(unreadable, 0, emptyList(), emptySet())
+          if ((lastMutationGen[id] ?: 0L) > startGen) return@synchronized
+          val current = entries[id]
+          if (current != null && current.doc.revision > doc.revision) return@synchronized
+          val extracted = extractor.extract(doc, pdfTextCache)
+          if (extracted != null) {
+            removedRevision.remove(id)
+            highestRevision[id] = maxOf(highestRevision[id] ?: -1L, doc.revision)
+            putLocked(extracted)
+            candidatePdfs.appendPendingPages(doc, extracted)
+          } else if (!removeLocked(id)) return@synchronized
+          dirty = true
+          contentDirty = true
         }
       } catch (_: IOException) {
         unreadable++
@@ -335,33 +463,14 @@ class NotebookSearchIndex(
     val confirmedPdfs: List<PendingPdfPage>
     val finalEligible: Set<String>
     synchronized(lock) {
-      if (closed) return SyncReport(unreadable, 0, emptyList(), emptySet())
-      var changed = removedAny
-      for (doc in loadedDocs) {
-        // H4 · Mai resuscitare una nota mutata (es. bloccata, eliminata o salvata a revisione più alta) dopo `startGen`.
-        if ((lastMutationGen[doc.info.id] ?: 0L) > startGen) continue
-        val current = entries[doc.info.id]
-        if (current != null && current.doc.revision > doc.revision) continue
-        val extracted = extractor.extract(doc, pdfTextCache)
-        if (extracted != null) {
-          removedRevision.remove(doc.info.id)
-          highestRevision[doc.info.id] = maxOf(highestRevision[doc.info.id] ?: -1L, doc.revision)
-          putLocked(extracted)
-          changed = true
-        } else if (removeLocked(doc.info.id)) {
-          changed = true
-        }
-      }
-      if (changed) {
-        dirty = true
-        if (pruneUnusedPdfLocked()) pdfDirty = true
-      }
+      if (closed || inGeneration != resetGeneration) return SyncReport(unreadable, 0, emptyList(), emptySet())
+      if (dirty && pruneUnusedPdfLocked()) pdfDirty = true
       persistIfDirtyLocked()
       count = entries.size
       // H4 · Filtra i PDF pendenti contro le sole note ancora indicizzate alla stessa revisione.
       confirmedPdfs = candidatePdfs.filter { p ->
         val current = entries[p.noteId]
-        current != null && current.doc.revision == p.revision && p.cacheKey in current.doc.pdfPageKeys && p.cacheKey !in pdfTextCache
+        current != null && current.doc.revision == p.revision && p.pageId in current.doc.pendingPdfIds && p.cacheKey in current.doc.pdfPageKeys
       }
       finalEligible = eligible.keys.filterTo(hashSetOf()) { it in entries }
     }
@@ -393,22 +502,46 @@ class NotebookSearchIndex(
     checkCancelled: () -> Unit = {},
     fields: Set<SearchFieldKind>? = null,
   ): SearchResponse {
+    checkCancelled()
     val normQuery = SearchText.normalizeQuery(query)
     if (normQuery.isEmpty()) return SearchResponse(incomplete = incomplete)
     if (fields != null && fields.isEmpty()) return SearchResponse(incomplete = incomplete)
     val words = SearchText.queryWords(normQuery)
+    fun included(kind: SearchFieldKind) = (!writtenOnly || !kind.isVoice) && (fields == null || kind in fields)
+    val partial = ArrayList<Entry>()
     val rawCandidates = synchronized(lock) {
       if (closed) return SearchResponse(incomplete = incomplete)
       ensureLoadedLocked()
+      // The missing text may contain the only hit, so coverage cannot depend on the trigram candidates.
+      val includePdf = included(SearchFieldKind.PDF)
+      for (entry in entries.values) {
+        val doc = entry.doc
+        if (folderScope != null && doc.folderId !in folderScope) continue
+        if (entry.unavailable || doc.partialFields.any { included(it) } ||
+          includePdf && (doc.pendingPdfIds.isNotEmpty() || doc.pdfPageKeys.any { it !in pdfTextCache || it in clippedPdf })
+        ) partial += entry
+      }
       candidateEntriesLocked(words, folderScope)
     }
     // M8 · Filtro `allowedNote` eseguito fuori dal monitor dell'indice.
-    val candidates = rawCandidates.filter { allowedNote(it.doc.noteId) }
+    checkCancelled()
+    val matched = hashMapOf<String, Entry>()
 
     val noteHits = ArrayList<SearchHit>()
     val transcriptHits = ArrayList<SearchHit>()
-    for (entry in candidates) {
+    for (candidate in rawCandidates) {
       checkCancelled()
+      if (!allowedNote(candidate.doc.noteId)) continue
+      val entry = synchronized(lock) {
+        if (candidate.unavailable || entries[candidate.doc.noteId] !== candidate) null
+        else try {
+          materialize(candidate)
+        } catch (_: IOException) {
+          candidate.unavailable = true
+          partial += candidate
+          null
+        }
+      } ?: continue
       var bestWritten: SearchHit? = null
       var bestVoice: SearchHit? = null
 
@@ -436,6 +569,7 @@ class NotebookSearchIndex(
         }
       }
 
+      if (bestWritten != null || bestVoice != null) matched[entry.doc.noteId] = candidate
       bestWritten?.let { noteHits += it }
       bestVoice?.let { transcriptHits += it }
     }
@@ -445,11 +579,21 @@ class NotebookSearchIndex(
       .thenBy { it.noteId }
     noteHits.sortWith(comparator)
     transcriptHits.sortWith(comparator)
-    return SearchResponse(
-      noteHits = if (noteHits.size > limit) noteHits.subList(0, limit) else noteHits,
-      transcriptHits = if (transcriptHits.size > limit) transcriptHits.subList(0, limit) else transcriptHits,
-      incomplete = incomplete,
-    )
+    val allowedPartial = partial.filter { allowedNote(it.doc.noteId) }
+    val confirmed = matched.filterKeys(allowedNote)
+    checkCancelled()
+    // Permission callbacks can navigate or remove a note. Resolve membership after all of them.
+    return synchronized(lock) {
+      fun visible(hit: SearchHit): Boolean {
+        val expected = confirmed[hit.noteId] ?: return false
+        return !expected.unavailable && entries[hit.noteId] === expected
+      }
+      SearchResponse(
+        noteHits = noteHits.asSequence().filter(::visible).take(limit).toList(),
+        transcriptHits = transcriptHits.asSequence().filter(::visible).take(limit).toList(),
+        incomplete = incomplete || allowedPartial.any { entries[it.doc.noteId] === it },
+      )
+    }
   }
 
   /** Compatibilità diretta con `NotebookStore.searchAccessible`: un solo `sync()` (zero doppio `catalog()`). */
@@ -487,14 +631,18 @@ class NotebookSearchIndex(
     synchronized(lock) {
       if (closed) return
       mutationGen++
+      resetGeneration++
       lastMutationGen.clear()
       highestRevision.clear()
       removedRevision.clear()
       entries.clear()
+      indexedBytes = 0L
       slotToId.clear()
       freeSlots.clear()
-      postings.clear()
+      postings.fill(null)
       pdfTextCache.clear()
+      clippedPdf.clear()
+      spool.clear()
       loaded = true
       dirty = false
       contentDirty = false
@@ -510,10 +658,13 @@ class NotebookSearchIndex(
     synchronized(lock) {
       closed = true
       entries.clear()
+      indexedBytes = 0L
       slotToId.clear()
       freeSlots.clear()
-      postings.clear()
+      postings.fill(null)
       pdfTextCache.clear()
+      clippedPdf.clear()
+      spool.close()
       lastMutationGen.clear()
       highestRevision.clear()
       removedRevision.clear()
@@ -529,7 +680,7 @@ class NotebookSearchIndex(
       if (word.length < 3) continue
       val tris = SearchText.trigrams(word)
       for (tri in tris) {
-        val set = postings[tri] ?: return emptyList()
+        val set = postings[trigramBucket(tri)] ?: return emptyList()
         if (matchingSlots == null) {
           matchingSlots = set.clone() as BitSet
         } else {
@@ -631,33 +782,121 @@ class NotebookSearchIndex(
     SearchFieldKind.TRANSCRIPT -> 20
   }
 
-  private fun putLocked(doc: IndexedDocument) {
-    val existing = entries[doc.noteId]
+  private fun putLocked(incoming: IndexedDocument) {
+    val existing = entries[incoming.noteId]
+    val id = incoming.noteId
     val slot = if (existing != null) {
       clearPostingsLocked(existing)
       existing.slot
     } else if (freeSlots.isNotEmpty()) {
-      freeSlots.removeFirst().also { slotToId[it] = doc.noteId }
+      freeSlots.removeFirst().also { slotToId[it] = id }
     } else {
-      slotToId.size.also { slotToId.add(doc.noteId) }
+      slotToId.size.also { slotToId.add(id) }
     }
-    val compiled = doc.segments.map { seg -> CompiledSegment(seg, SearchText.normalizeWithMap(seg.text)) }
-    val trigramSet = HashSet<Long>()
-    for (cs in compiled) {
-      val tris = SearchText.trigrams(cs.normalized.value)
-      for (t in tris) trigramSet.add(t)
+    val reusable = existing?.compiled?.associateBy { it.segment }
+    // A compatibility character can expand into many normalized letters. Preserve one
+    // extra document's worth of units for expansions without starving later fields.
+    var spare = NotebookSearchExtractor.MAX_DOC_CHARS
+    var adjusted: MutableSet<SearchFieldKind>? = null
+    var weight = 0L
+    val compiled = ArrayList<CompiledSegment>(incoming.segments.size)
+    for (segment in incoming.segments) {
+      val max = segment.text.length + spare
+      val reuse = reusable?.get(segment)?.takeUnless { it.clipped }
+      val item = try {
+        if (reuse != null && reuse.normalized.value.length <= max) reuse
+        else CompiledSegment(segment, SearchText.compile(segment.text, max))
+      } catch (limit: SearchText.NormalizationLimit) {
+        if (adjusted == null) adjusted = incoming.partialFields.toMutableSet()
+        adjusted.add(segment.kind)
+        val count = segment.text.indexEnd(limit.at)
+        // Retain the bounded original. Its size defines this allowance. Persisting
+        // just the folded prefix would shrink it again on every subsequent load.
+        CompiledSegment(segment, SearchText.compile(segment.text.substring(0, count), max), clipped = true)
+      }
+      val norm = item.normalized
+      spare -= (norm.value.length - segment.text.length).coerceAtLeast(0)
+      weight += 192L + item.segment.text.length * 2L + norm.value.length * 2L + norm.offsets.storageInts * 4L
+      compiled += item
     }
-    val trigrams = LongArray(trigramSet.size)
-    var i = 0
-    for (t in trigramSet) {
-      trigrams[i++] = t
-      postings.getOrPut(t) { BitSet() }.set(slot)
+    val doc = if (adjusted == null) incoming else incoming.copy(partialFields = adjusted)
+    val trigrams = BitSet(postings.size)
+    for (segment in compiled) {
+      val text = segment.normalized.value
+      for (i in 0 until text.length - 2) {
+        trigrams.set(trigramBucket(SearchText.packTrigram(text[i], text[i + 1], text[i + 2])))
+      }
     }
-    entries[doc.noteId] = Entry(doc, compiled, trigrams, slot)
+    var bucket = trigrams.nextSetBit(0)
+    while (bucket >= 0) {
+      val matches = postings[bucket] ?: BitSet().also { postings[bucket] = it }
+      matches.set(slot)
+      bucket = trigrams.nextSetBit(bucket + 1)
+    }
+    existing?.let(::retire)
+    val entry = if (indexedBytes + weight <= budget - budget / 4) {
+      indexedBytes += weight
+      Entry(doc, compiled, trigrams, slot, bytes = weight)
+    } else {
+      val header = doc.copy(segments = emptyList())
+      try {
+        val records = archive(doc, compiled)
+        Entry(header, emptyList(), trigrams, slot, archived = records)
+      } catch (_: IOException) {
+        // Do not publish a stale hit, retain an oversized body or write a failed header
+        // as an up-to-date cache. A later sync can read the original PN again.
+        val omitted = doc.segments.mapTo(doc.partialFields.toMutableSet()) { it.kind }
+        Entry(header.copy(partialFields = omitted), emptyList(), trigrams, slot, unavailable = true)
+      }
+    }
+    entries[id] = entry
+  }
+
+  private fun archive(doc: IndexedDocument, compiled: List<CompiledSegment>): Archived {
+    val raw = spool.write { writeSegments(it, doc.segments) }
+    try {
+      val folded = spool.write { out ->
+        for (item in compiled) {
+          writeUtf8(out, item.normalized.value)
+          item.normalized.offsets.write(out)
+        }
+      }
+      return Archived(raw, folded)
+    } catch (failure: Throwable) {
+      spool.release(raw)
+      throw failure
+    }
+  }
+
+  private fun original(entry: Entry): IndexedDocument {
+    val archive = entry.archived ?: return entry.doc
+    return entry.doc.copy(segments = spool.read(archive.raw, ::readSegments))
+  }
+
+  private fun materialize(entry: Entry): Entry {
+    val archive = entry.archived ?: return entry
+    val doc = original(entry)
+    val compiled = spool.read(archive.folded) { input ->
+      doc.segments.map { segment ->
+        val text = readUtf8(input, 6 * NotebookSearchExtractor.MAX_DOC_CHARS)
+        val offsets = SearchOffsets.read(input, text.length)
+        CompiledSegment(segment, SearchText.Compiled(text, offsets))
+      }
+    }
+    return Entry(doc, compiled, entry.trigrams, entry.slot)
+  }
+
+  private fun retire(entry: Entry) {
+    indexedBytes -= entry.bytes
+    entry.archived?.let {
+      spool.release(it.raw)
+      spool.release(it.folded)
+    }
   }
 
   private fun removeLocked(noteId: String): Boolean {
     val existing = entries.remove(noteId) ?: return false
+    retire(existing)
     clearPostingsLocked(existing)
     slotToId[existing.slot] = null
     freeSlots.addLast(existing.slot)
@@ -665,12 +904,19 @@ class NotebookSearchIndex(
   }
 
   private fun clearPostingsLocked(entry: Entry) {
-    for (t in entry.trigrams) {
-      val set = postings[t] ?: continue
-      set.clear(entry.slot)
-      if (set.isEmpty) postings.remove(t)
+    var bucket = entry.trigrams.nextSetBit(0)
+    while (bucket >= 0) {
+      val matches = postings[bucket]
+      if (matches != null) {
+        matches.clear(entry.slot)
+        if (matches.isEmpty) postings[bucket] = null
+      }
+      bucket = entry.trigrams.nextSetBit(bucket + 1)
     }
   }
+
+  private fun trigramBucket(value: Long) =
+    ((value * -7046029254386353131L) ushr (64 - TRIGRAM_BITS)).toInt()
 
   /** D54 · Elimina dalla cache PDF qualsiasi estratto non più referenziato da una nota attiva e non bloccata. */
   private fun pruneUnusedPdfLocked(): Boolean {
@@ -678,10 +924,8 @@ class NotebookSearchIndex(
     val activeKeys = HashSet<String>()
     for (entry in entries.values) activeKeys.addAll(entry.doc.pdfPageKeys)
     val before = pdfTextCache.size
-    val iter = pdfTextCache.keys.iterator()
-    while (iter.hasNext()) {
-      if (iter.next() !in activeKeys) iter.remove()
-    }
+    pdfTextCache.prune(activeKeys)
+    clippedPdf.retainAll(pdfTextCache.keys)
     return pdfTextCache.size != before
   }
 
@@ -689,12 +933,53 @@ class NotebookSearchIndex(
   private fun persistIfDirtyLocked() {
     if (dirty) persistIndexLocked()
     if (pdfDirty) persistPdfLocked()
+    // Never leave a stale snapshot after a failed removal or PDF replacement.
+    // Either cache can be reconstructed from permitted notes on the next sync.
+    if (dirty || pdfDirty) indexFile.delete()
+    if (pdfDirty) pdfFile.delete()
+  }
+
+  private fun writeSegments(out: DataOutputStream, segments: List<IndexedSegment>) {
+    val boundedSegs = segments.take(MAX_SEGMENTS_PER_DOC)
+    out.writeInt(boundedSegs.size)
+    for (seg in boundedSegs) {
+      out.writeByte(seg.kind.ordinal)
+      writeUtf8(out, seg.text)
+      out.writeInt(seg.pageIndex ?: -1)
+      writeNullableUtf8(out, seg.pageId)
+      writeNullableUtf8(out, seg.recordingId)
+      out.writeLong(seg.timeMs ?: -1L)
+    }
+  }
+
+  private fun readSegments(input: DataInputStream): List<IndexedSegment> {
+    val kinds = SearchFieldKind.entries
+    val segCount = input.readInt()
+    require(segCount in 0..MAX_SEGMENTS_PER_DOC)
+    val segments = ArrayList<IndexedSegment>(segCount)
+    var remaining = NotebookSearchExtractor.MAX_DOC_CHARS
+    repeat(segCount) {
+      val ordinal = input.readUnsignedByte()
+      require(ordinal in kinds.indices)
+      val kind = kinds[ordinal]
+      val maxChars = if (kind == SearchFieldKind.TEXT || kind == SearchFieldKind.TRANSCRIPT) remaining
+        else minOf(NotebookSearchExtractor.MAX_SEGMENT_CHARS, remaining)
+      val text = readUtf8(input, 3 * maxChars)
+      require(text.length <= maxChars)
+      remaining -= text.length
+      val pageIndex = input.readInt().takeIf { it >= 0 }
+      val pageId = readNullableUtf8(input, 256)
+      val recId = readNullableUtf8(input, 256)
+      val timeMs = input.readLong().takeIf { it >= 0L }
+      segments += IndexedSegment(kinds[ordinal], text, pageIndex, pageId, recId, timeMs)
+    }
+    return segments
   }
 
   private fun persistIndexLocked() {
     try {
       if (!directory.exists()) directory.mkdirs()
-      val boundedEntries = entries.values.take(MAX_INDEXED_DOCS)
+      val boundedEntries = entries.values.asSequence().filterNot { it.unavailable }.take(MAX_INDEXED_DOCS).toList()
       writeAtomically(indexFile) { out ->
         out.writeInt(INDEX_MAGIC)
         out.writeInt(SCHEMA_VERSION)
@@ -706,22 +991,25 @@ class NotebookSearchIndex(
           writeUtf8(out, doc.folderId)
           out.writeLong(doc.updatedAt)
           writeUtf8(out, doc.documentKind)
+          out.writeInt(doc.partialFields.fold(0) { flags, kind -> flags or (1 shl kind.ordinal) })
           val boundedAssets = doc.pdfAssets.take(MAX_ASSETS_PER_DOC)
           out.writeInt(boundedAssets.size)
           for (sha in boundedAssets) writeUtf8(out, sha)
           val boundedPageKeys = doc.pdfPageKeys.take(MAX_PDF_PAGES_PER_DOC)
           out.writeInt(boundedPageKeys.size)
           for (key in boundedPageKeys) writeUtf8(out, key)
-          val boundedSegs = doc.segments.take(MAX_SEGMENTS_PER_DOC)
-          out.writeInt(boundedSegs.size)
-          for (seg in boundedSegs) {
-            out.writeByte(seg.kind.ordinal)
-            writeUtf8(out, seg.text)
-            out.writeInt(seg.pageIndex ?: -1)
-            writeNullableUtf8(out, seg.pageId)
-            writeNullableUtf8(out, seg.recordingId)
-            out.writeLong(seg.timeMs ?: -1L)
+          out.writeInt(doc.pendingPdfIds.size)
+          for (pageId in doc.pendingPdfIds) writeUtf8(out, pageId)
+          val keyIndices = boundedPageKeys.withIndex().associate { it.value to it.index }
+          out.writeInt(doc.pdfSources.size)
+          for (source in doc.pdfSources) {
+            writeUtf8(out, source.pageId)
+            out.writeInt(source.index)
+            out.writeInt(keyIndices.getValue(source.key))
           }
+          val archive = entry.archived
+          if (archive == null) writeSegments(out, doc.segments)
+          else spool.read(archive.raw) { input -> input.copyTo(out, 32 * 1024) }
         }
       }
       dirty = false
@@ -735,14 +1023,16 @@ class NotebookSearchIndex(
   private fun persistPdfLocked() {
     try {
       if (!directory.exists()) directory.mkdirs()
-      val bounded = pdfTextCache.entries.take(MAX_PDF_CACHE_ENTRIES)
+      val bounded = pdfTextCache.keys.take(MAX_PDF_CACHE_ENTRIES)
       writeAtomically(pdfFile) { out ->
         out.writeInt(PDF_MAGIC)
-        out.writeInt(SCHEMA_VERSION)
+        out.writeInt(PDF_SCHEMA_VERSION)
         out.writeInt(bounded.size)
-        for ((k, v) in bounded) {
+        for (k in bounded) {
+          val v = pdfTextCache[k] ?: throw IOException("Missing PDF search page")
           writeUtf8(out, k)
           writeUtf8(out, v)
+          out.writeBoolean(k in clippedPdf)
         }
       }
       pdfDirty = false
@@ -768,6 +1058,9 @@ class NotebookSearchIndex(
           val folderId = readUtf8(input, 256)
           val updatedAt = input.readLong()
           val docKind = readUtf8(input, 64)
+          val mask = input.readInt()
+          require(mask in 0 until (1 shl kinds.size))
+          val partial = kinds.filterTo(mutableSetOf()) { mask and (1 shl it.ordinal) != 0 }
           val assetCount = input.readInt()
           require(assetCount in 0..MAX_ASSETS_PER_DOC)
           val assets = LinkedHashSet<String>(assetCount)
@@ -776,30 +1069,34 @@ class NotebookSearchIndex(
           require(pageKeyCount in 0..MAX_PDF_PAGES_PER_DOC)
           val pageKeys = LinkedHashSet<String>(pageKeyCount)
           repeat(pageKeyCount) { pageKeys += readUtf8(input, 256) }
-          val segCount = input.readInt()
-          require(segCount in 0..MAX_SEGMENTS_PER_DOC)
-          val segments = ArrayList<IndexedSegment>(segCount)
-          repeat(segCount) {
-            val ordinal = input.readUnsignedByte()
-            require(ordinal in kinds.indices)
-            val text = readUtf8(input, MAX_SEGMENT_BYTES)
-            val pageIndex = input.readInt().takeIf { it >= 0 }
-            val pageId = readNullableUtf8(input, 256)
-            val recId = readNullableUtf8(input, 256)
-            val timeMs = input.readLong().takeIf { it >= 0L }
-            segments += IndexedSegment(kinds[ordinal], text, pageIndex, pageId, recId, timeMs)
+          val pendingCount = input.readInt()
+          require(pendingCount in 0..MAX_PDF_PAGES_PER_DOC)
+          val pending = mutableSetOf<String>()
+          repeat(pendingCount) { pending += readUtf8(input, 256) }
+          val sourceCount = input.readInt()
+          require(sourceCount in 0..MAX_PDF_PAGES_PER_DOC)
+          val keys = pageKeys.toList()
+          val sources = List(sourceCount) {
+            val page = readUtf8(input, 256)
+            val index = input.readInt()
+            val source = input.readInt()
+            require(index >= 0 && source in keys.indices)
+            IndexedPdfPage(page, index, keys[source])
           }
+          val segments = readSegments(input)
           if (DocumentKind.isSupported(docKind)) {
             highestRevision[noteId] = maxOf(highestRevision[noteId] ?: -1L, revision)
-            putLocked(IndexedDocument(noteId, revision, folderId, updatedAt, docKind, segments, assets, pageKeys))
+            putLocked(IndexedDocument(noteId, revision, folderId, updatedAt, docKind, segments, assets, pageKeys, partial, pending, sources))
           }
         }
       }
     } catch (_: Exception) {
+      entries.values.forEach(::retire)
       entries.clear()
+      indexedBytes = 0L
       slotToId.clear()
       freeSlots.clear()
-      postings.clear()
+      postings.fill(null)
       highestRevision.clear()
       removedRevision.clear()
       indexFile.delete()
@@ -810,7 +1107,7 @@ class NotebookSearchIndex(
     if (!pdfFile.isFile) return
     try {
       DataInputStream(BufferedInputStream(pdfFile.inputStream(), 32_768)).use { input ->
-        if (input.readInt() != PDF_MAGIC || input.readInt() != SCHEMA_VERSION) {
+        if (input.readInt() != PDF_MAGIC || input.readInt() != PDF_SCHEMA_VERSION) {
           pdfFile.delete()
           return
         }
@@ -819,11 +1116,14 @@ class NotebookSearchIndex(
         repeat(count) {
           val key = readUtf8(input, 256)
           val text = readUtf8(input, MAX_SEGMENT_BYTES)
-          pdfTextCache[key] = text
+          require(text.length <= MAX_PDF_PAGE_CHARS)
+          if (!pdfTextCache.put(key, text)) throw IOException("PDF search cache unavailable")
+          if (input.readBoolean()) clippedPdf += key
         }
       }
     } catch (_: Exception) {
       pdfTextCache.clear()
+      clippedPdf.clear()
       pdfFile.delete()
     }
   }
@@ -850,7 +1150,7 @@ class NotebookSearchIndex(
   }
 
   private fun clipSafe(raw: String, maxChars: Int): String =
-    if (raw.length <= maxChars) raw else raw.substring(0, maxChars).trimEnd { it.isHighSurrogate() }
+    if (raw.length <= maxChars) raw else raw.substring(0, raw.indexEnd(maxChars))
 
   private fun writeUtf8(out: DataOutputStream, value: String) {
     val bytes = value.toByteArray(Charsets.UTF_8)
@@ -880,11 +1180,15 @@ class NotebookSearchIndex(
   }
 
   companion object {
+    private const val TRIGRAM_BITS = 13
     private const val INDEX_FILE = "index-v2.bin"
     private const val PDF_FILE = "pdf-text-v2.bin"
     private const val INDEX_MAGIC = 0x504E5349 // "PNSI"
     private const val PDF_MAGIC = 0x504E5054   // "PNPT"
-    private const val SCHEMA_VERSION = 2
+    // Keep the paths: an earlier derived cache must be retired on the next load, even at the
+    // same PN revision. The reverse transition also rebuilds from the original documents.
+    private const val SCHEMA_VERSION = 6
+    private const val PDF_SCHEMA_VERSION = 4
     private const val MAX_PDF_PAGE_CHARS = 65_536
     private const val MAX_SEGMENT_BYTES = 262_144
     private const val MAX_INDEXED_DOCS = 20_000

@@ -126,7 +126,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 
 | Capacità | Samsung Notes / OneNote | Quaderno oggi | Divario | P | Sforzo |
 |---|---|---|---|---|---|
-| Titoli, testo, tag | Sì, istantanea | Indice binario invertito a trigrammi (`C/search/NotebookSearchIndex.kt`, `index-v2.bin`) aggiornato al salvataggio; 500 note sintetiche `< 300 ms` a freddo; esclude cestino, cartelle non classificate e note bloccate (D54); separazione Note / Trascrizioni | **Chiuso in N5** | — | — |
+| Titoli, testo, tag | Sì, istantanea | L'indice cerca anche in fondo a pagine e trascrizioni lunghe. Gli estratti rispettano accenti ed emoji. Se la copertura è parziale compare un avviso. I filtri agiscono prima del limite di 200 risultati per gruppo. | [Limiti e prove del Lotto Q](PROVE.md#ricerca-nelle-lezioni-lunghe-del-lotto-q) | — | — |
 | Risultato in contesto | Estratto evidenziato, apertura nel punto | Estratti evidenziati con normalizzazione NFKD/accenti/NBSP/legature (`SearchText`), badge campo/pagina e salto diretto a pagina/parola/segnalibro/trascrizione con banner Trova precompilato (`A/library/LibrarySearchPanel.kt`, `NotebookEditor.kt`) | **Chiuso in N5** | — | — |
 | Testo del PDF | Sì | Indicizzazione progressiva in sottofondo (`pdf-text-v2.bin`) e fast path per singola pagina PDF con ripiego accent-folded (`NotebookPdfReader.findOnPage`) | **Chiuso in N5** | — | — |
 | Grafia | Samsung e OneNote cercano anche nello scritto a mano | Esclusa per scelta (D06, D53) | Fuori perimetro per scelta | — | — |

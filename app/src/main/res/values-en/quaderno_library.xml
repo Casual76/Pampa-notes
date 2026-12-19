@@ -32,6 +32,9 @@
   <string name="qlibrary_empty_detail">Start writing or import a note from More.</string>
   <string name="qlibrary_search">Search all notes</string>
   <string name="qlibrary_searching">Searching…</string>
+  <string name="qlibrary_search_too_long">Use a shorter phrase. The limit is 512 characters.</string>
+  <string name="qlibrary_partial_search">Search covers only some content. To check typed text, open the note and use Find.</string>
+  <string name="qlibrary_no_indexed_results">No matches in the indexed content</string>
   <string name="qlibrary_search_error">Search is incomplete. Only title matches are available.</string>
   <string name="qlibrary_results">Results</string>
   <string name="qlibrary_no_results">No notes found</string>
