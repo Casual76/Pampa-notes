@@ -65,17 +65,21 @@ internal open class NotebookSheet(
         editor.finishEditing()
         editor.invalidatePageInput()
         editor.clearFocus()
-        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+        if (focusForReading) {
+          context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+        }
       }
       field = value
       editor.isEnabled = !value
       editor.isFocusableInTouchMode = !value
       editor.isFocusable = !value
       editor.isCursorVisible = !value
-      if (value) requestFocus()
+      if (value && focusForReading) requestFocus()
       invalidate()
       if (currentHoverPoint != null) invalidateHover()
     }
+  /** Reading moves the focus from the text to the paper and closes the keyboard. A companion sheet must do neither. */
+  var focusForReading = true
   var onGestureStart: () -> Unit = {}
   var onChange: (NotePage) -> Unit = {}
   var commitErase: ((PageEraser) -> List<NotePage>?)? = null
@@ -947,7 +951,7 @@ internal open class NotebookSheet(
   internal fun activatePage(targetIndex: Int, notifySession: Boolean = true, layoutTextNow: Boolean = false): Boolean {
     if (targetIndex !in pages.indices || targetIndex == activeIndex) return false
     cancelTextContact()
-    touch.coordinatesChanging()
+    touch.coordinatesChanging(leavingPage = true)
     val oldPage = page
     val target = pages[targetIndex]
     wet.handoff()
@@ -1160,15 +1164,21 @@ internal open class NotebookSheet(
 
   private fun viewport() = Viewport(width.toDouble(), height.toDouble())
 
+  // The slot and the scroll offset can move in opposite directions during reflow.
+  // Compare the actual page-to-screen mapping last applied to the editor.
+  private fun movesPaper(view: SheetTransform): Boolean {
+    val slot = activeSlot()
+    return editor.scaleX != (view.scale * slot.scale).toFloat() ||
+      abs(editor.translationX - view.origin.x.toFloat()) > .001f ||
+      abs(editor.translationY - (view.origin.y + slot.top * view.scale).toFloat()) > .001f
+  }
+
   private fun placeActive(view: SheetTransform) {
     val slot = activeSlot()
     val scale = (view.scale * slot.scale).toFloat()
     val originX = view.origin.x.toFloat()
     val originY = (view.origin.y + slot.top * view.scale).toFloat()
-    // The slot and the scroll offset can move in opposite directions during reflow.
-    // Compare the actual page-to-screen mapping last applied to the editor.
-    if (editor.scaleX != scale || abs(editor.translationX - originX) > .001f ||
-      abs(editor.translationY - originY) > .001f) {
+    if (movesPaper(view)) {
       cancelTextContact()
       touch.coordinatesChanging()
     }
@@ -1362,6 +1372,14 @@ internal open class NotebookSheet(
       }
     }
     revealCursor = false
+    if (resized && transform != null && movesPaper(next) && closeMark(leaving = false)) {
+      // The mark can lengthen the page. Measure the longer paper in the pass after this one.
+      val paper = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+      if (next.sheetHeight != paper) {
+        next = next.withSheetHeight(paper)
+        post { requestLayout() }
+      }
+    }
     display(next)
     listening.laidOut()
     pdfNavigation.laidOut()
@@ -1909,6 +1927,9 @@ internal open class NotebookSheet(
    * avanzamento, la pagina dopo): lo strato bagnato, che sta sopra a tutta la finestra, passa i tratti al foglio.
    */
   fun settleInk() = wet.handoff()
+
+  /** Keeps the mark under the pen as it is now. [leaving] also settles a finger's one, before its note goes away. */
+  internal fun closeMark(leaving: Boolean): Boolean = !readingOnly && touch.closeMark(leaving)
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()

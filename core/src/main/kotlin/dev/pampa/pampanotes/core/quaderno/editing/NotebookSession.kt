@@ -112,6 +112,8 @@ class NotebookSession private constructor(
   private var editTime = 0L
   private var writing = false
   private var finished = false
+  /** The note is saved and nothing else can enter: every change from now on is refused. */
+  val closed: Boolean @Synchronized get() = finished
   private var changes = 0L
   private var firstPendingNs: Long? = null
   private var lastPendingNs = 0L

@@ -61,6 +61,11 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     return sheet.stationaryButton(event)
   }
 
+  /** The page is about to leave with a contact still on it: the mark belongs to the note where it began. */
+  fun finishInk(session: NotebookSession) {
+    (inputs[session]?.get()?.parent as? NotebookSheet)?.closeMark(leaving = true)
+  }
+
   fun finishInput(session: NotebookSession) {
     inputs[session]?.get()?.publishBeforeLeaving()
   }

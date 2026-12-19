@@ -268,10 +268,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
   var referenceDoc by mutableStateOf<NotebookDocument?>(null)
     private set
-  private val referencePageMemory = HashMap<String, Int>()
-  fun referencePage(noteId: String): Int = referencePageMemory[noteId] ?: 0
-  fun rememberReferencePage(noteId: String, pageIndex: Int) {
-    referencePageMemory[noteId] = pageIndex.coerceAtLeast(0)
+  /** Scelta a mano nel pannello (null = il tema): vale finché il pannello resta aperto, anche con ⇄ o sotto i 720 dp. */
+  var referenceDark by mutableStateOf(saved.get<Boolean>("referenceDark"))
+    private set
+  fun chooseReferenceDark(dark: Boolean) {
+    referenceDark = dark
+    saved["referenceDark"] = dark
+  }
+  /** D54 · Nello stato salvato va solo l'id, e mai quello di una nota protetta: dopo la morte del processo resta chiusa. */
+  private fun showReference(doc: NotebookDocument?) {
+    referenceDoc = doc
+    if (doc == null || doc.info.locked) saved.remove<String>("reference") else saved["reference"] = doc.info.id
+  }
+  /** Schermo intero della nota aperta: appartiene alla finestra, quindi ⇄ lo lascia com'è. */
+  var fullScreen by mutableStateOf(false)
+    private set
+  fun showFullScreen(active: NotebookSession, on: Boolean) {
+    if (session !== active) return
+    fullScreen = on
+    saved["fullScreen"] = on
   }
   /** Lotto E (`ESPERIENZA.md:26`) · Scheda proprietà e statistiche della nota selezionata o aperta. */
   var noteDetails by mutableStateOf<Pair<dev.pampa.pampanotes.core.quaderno.storage.NoteDetailsSummary, String>?>(null)
@@ -602,6 +617,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     context.registerComponentCallbacks(memoryCallbacks)
     store.onInkUnavailable = { viewModelScope.launch { warnInkUnavailable() } }
     operation(R.string.qn_open_failed) {
+      // Con il disco già pronto nessuna attesa sospende davvero, e la ripresa userebbe proprietà che il costruttore
+      // non ha ancora creato. Il resto comincia quando il costruttore è finito.
+      yield()
       ClosingNotebooks.await(libraryDirectory)
       media.cleanAbandonedCopies()
       InkClipboard.sweepOnce(context)
@@ -659,11 +677,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val previous = saved.remove<String>("note")
     val previousPage = saved.remove<String>("page")
     val previousUnsupported = saved.remove<String>("unsupported")
+    val previousReference = saved.remove<String>("reference")
+    val previousFullScreen = saved.get<Boolean>("fullScreen") == true
     val resume = recovery.active ?: previous
     if (resume != null) {
       // Dopo la morte del processo la pila delle note di prima resta: Indietro torna dove si era.
       activate(prepareEditor(resume), previousPage.takeIf { previous == resume },
         returnTo = if (resume == previous) previousNotes else emptyList())
+      if (resume == previous) {
+        session?.let { showFullScreen(it, previousFullScreen) }
+        if (previousReference != null) restoreReference(previousReference)
+      }
     } else if (previousUnsupported != null) {
       val inspection = runCatching { withContext(Dispatchers.IO) { store.inspect(previousUnsupported) } }.getOrNull()
       if (inspection != null && !inspection.supported && inspection.info.trashedAt == null &&
@@ -673,6 +697,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         saved["unsupported"] = previousUnsupported
       }
     }
+  }
+
+  /** Riapre la nota affiancata. Senza un'autenticazione una nota protetta non torna, e un guasto non ferma l'avvio. */
+  private suspend fun restoreReference(id: String) {
+    val active = session ?: return
+    val doc = try {
+      val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
+      if (!inspection.supported || inspection.info.locked) return
+      loadVisible(id)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return
+    }
+    if (doc.info.locked || session !== active || active.noteId == id || referenceDoc != null) return
+    showReference(doc)
   }
 
   /** D52 · All'avvio, dopo tutto il resto: una prova la sostituisce per simulare un guasto. */
@@ -1058,6 +1098,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun refresh() {
     catalog = withContext(Dispatchers.IO) { store.catalog() }
+    reading.protect(catalog.notes.filter { it.locked }.mapTo(hashSetOf()) { it.id })
     catalogVersion++
     scanRecordings()
     trackTrash()
@@ -1241,7 +1282,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     unsupportedOpen = null
     templateFolder = null
     // HIGH-1 · Rimuove solo il riferimento senza revocare `unlockedNoteIds` della nota che sta diventando `session`.
-    if (referenceDoc?.info?.id == document.info.id) referenceDoc = null
+    if (referenceDoc?.info?.id == document.info.id) showReference(null)
+    fullScreen = false
+    saved["fullScreen"] = false
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
@@ -1960,7 +2003,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         access = access.revoke(previous.info.id)
       }
       newlyUnlocked = false
-      referenceDoc = doc
+      showReference(doc)
     } finally {
       if (newlyUnlocked) access = access.revoke(id)
     }
@@ -1969,12 +2012,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** NUCLEO §1.7 · Chiude il pannello affiancato dalla UI (ignorato mentre un'operazione come Swap è in corso). */
   fun closeReference() {
     if (busy) return
+    if (referenceDoc != null) session?.let(editorDrafts::finishInk)
     clearReference()
   }
 
   private fun clearReference() {
     val previous = referenceDoc ?: return
-    referenceDoc = null
+    showReference(null)
+    referenceDark = null
+    saved.remove<Boolean>("referenceDark")
     if (previous.info.locked && previous.info.id != session?.noteId) {
       revokeClipboard(previous.info.id)
       access = access.revoke(previous.info.id)
@@ -2047,10 +2093,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // BLOCKER-1 / NEW-LOW-1 · Rivaluta lo stato D54 della nota uscente DOPO tutti i punti di sospensione:
       // per una nota bloccata su disco richiede `leftId in unlockedNoteIds` oltre a `!relocked`.
       val leftWasUnlocked = !relocked && leftId in unlockedNoteIds
+      val immersive = fullScreen
       leaveEditor(active)
       QuadernoMetrics.beginOpen(freshRef.info.id)
       try {
         activate(freshRef, returnTo = path)
+        session?.let { showFullScreen(it, immersive) }
       } catch (error: Throwable) {
         QuadernoMetrics.cancelOpen(freshRef.info.id)
         throw error
@@ -2058,7 +2106,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       unlockedRef = false
       if (freshLeft != null && (!freshLeft.info.locked || leftWasUnlocked)) {
         if (freshLeft.info.locked) access = access.grant(freshLeft.info.id)
-        referenceDoc = freshLeft
+        showReference(freshLeft)
       } else {
         clearReference()
       }
@@ -2187,7 +2235,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     activeBackupTreeUri = null
     backupCatalog = null
     selectedBackupGenerationId = null
-    referencePageMemory.clear()
     if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
       noteDetails = null
     }
@@ -2723,6 +2770,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     player.stop()
     var titled: List<NotePage>? = null
     fun publish() {
+      editorDrafts.finishInk(active)
       editorDrafts.finishInput(active)
       val pages = active.state.value.document.pages
       if (titled === pages) return
@@ -3209,7 +3257,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
     flushSearchIndexNowAsync()
-    reading.save(active.noteId, active.state.value.page.id)
+    reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
     pageObserver?.cancel()
     pageObserver = null
     saved.remove<String>("page")
@@ -3239,6 +3287,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     closing = null
     closingLocked = false
     closingUnsupported = null
+    if (session == null) fullScreen = false
   }
 
   fun cover(id: String, cover: Cover?) = operation(R.string.qn_write_failed) {
