@@ -111,7 +111,10 @@ internal fun NotebookDocument.applyPageChange(
   return avoidFragmentCollisions(current.copy(
     text = body, strokes = strokes,
     images = images,
-    height = maxOf(edited.height, current.height),
+    // The width can have changed while a text batch was open. A paginated sheet
+    // must keep its new orientation when that batch brings back the old height.
+    height = if (paginated && (before.width != current.width || before.height != current.height)) current.height
+      else maxOf(edited.height, current.height),
     paper = if (edited.paper != before.paper) edited.paper else current.paper,
     attributes = if (edited.attributes != before.attributes) edited.attributes else current.attributes,
   ), fragments, fragmentIds)

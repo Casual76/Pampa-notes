@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import androidx.core.graphics.withRotation
 import dev.pampa.pampanotes.core.quaderno.model.Asset
+import dev.pampa.pampanotes.core.quaderno.model.Crop
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.Paper
@@ -18,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.startNs
+import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.setCrop
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -46,6 +48,8 @@ internal class PaperRenderer {
   private val clip = Rect()
   private val area = RectF()
   private val region = Rect()
+  private val window = PhotoWindow()
+  private val full = Crop()
 
   fun draw(canvas: Canvas, page: NotePage, matrix: Matrix, dark: Boolean, bitmap: AssetBitmap) =
     draw(canvas, page, matrix, dark, bitmap, emptySet())
@@ -137,9 +141,34 @@ internal class PaperRenderer {
   }
 
   private fun drawImage(canvas: Canvas, image: PageImage, original: Bitmap) {
-    region.setCrop(image.crop, original.width, original.height)
-    if (region.isEmpty) missing(canvas, dark = false)
-    else canvas.drawBitmap(original, region, area, paint)
+    val crop = image.crop
+    if (crop == full) {
+      canvas.drawBitmap(original, null, area, paint)
+      return
+    }
+    val source = NotebookImages.previewSource(original)
+    if (source == null) {
+      region.setCrop(crop, original.width, original.height)
+      if (!window.draw(canvas, original, area, region.left.toDouble(), region.top.toDouble(),
+          region.right.toDouble(), region.bottom.toDouble())) missing(canvas, dark = false)
+      return
+    }
+
+    // Round inward once on the same pixel grid as the PNG and PN, including the safety inset
+    // of very large exports. In a reduced bitmap the resulting edges can fall between pixels.
+    val plan = try {
+      source.exportPlan(source.mime, crop)
+    } catch (_: IllegalArgumentException) {
+      return missing(canvas, dark = false)
+    }
+    val rect = plan.cropRect
+    val left = rect.left.toDouble() * original.width / plan.targetSize.width
+    val top = rect.top.toDouble() * original.height / plan.targetSize.height
+    val right = rect.right.toDouble() * original.width / plan.targetSize.width
+    val bottom = rect.bottom.toDouble() * original.height / plan.targetSize.height
+    if (!window.draw(canvas, original, area, left, top, right, bottom, source)) {
+      missing(canvas, dark = false)
+    }
   }
 
   private fun waiting(canvas: Canvas, pageWidth: Float, dark: Boolean) {

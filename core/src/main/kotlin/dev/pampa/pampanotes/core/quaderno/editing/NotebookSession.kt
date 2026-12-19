@@ -13,9 +13,9 @@ import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.slice
-import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.replaceWords
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
@@ -91,8 +91,9 @@ class NotebookSession private constructor(
     nanoTime: () -> Long = System::nanoTime,
   ) : this(initial, defaultHistoryBudget, layout, save, observeSave, nanoTime)
 
-  private fun position(page: NotePage, paginated: Boolean): NotePage =
-    if (page.text.figures.none { it.imageId != null }) page else layout(page, paginated)
+  private val photoPlacement = PhotoPlacement(layout)
+  private fun position(page: NotePage, paginated: Boolean, prior: NotePage): NotePage =
+    photoPlacement.position(page, paginated, prior)
 
   val noteId = initial.info.id
   private val current = MutableStateFlow(EditingState(initial))
@@ -310,7 +311,7 @@ class NotebookSession private constructor(
     val result = if (input === before) edited else input.copy(text = edited.text)
     val updatedPage = old.document.applyPageChange(source, input, result, commands).reconcilePhotos(source, input)
     val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
-      else position(updatedPage, old.document.paginated)
+      else position(updatedPage, old.document.paginated, source)
     val unchanged = page == previous
     if (publication != null) {
       publication.source = source.takeIf { resume == null }
@@ -436,7 +437,7 @@ class NotebookSession private constructor(
       state.document.applyPageChange(sourceWithPhoto, start, visible, input.commands)
         .reconcilePhotos(sourceWithPhoto, start)
     } else page.insertPhoto(cursor, image) ?: return false
-    val positioned = position(next, state.document.paginated)
+    val positioned = position(next, state.document.paginated, page)
     val pages = state.document.pages.toMutableList()
     pages[pages.indexOfFirst { it.id == pageId }] = positioned
     val updated = state.document.copy(pages = pages)
@@ -464,8 +465,11 @@ class NotebookSession private constructor(
     // Locking an inline photo also pins it so text reflow cannot move a locked image.
     val effectivePin = pin || (replacement?.locked == true)
     val next = if (effectivePin && edited.text.figures.any { it.imageId == expected.id }) {
-      val placed = if (expected == replacement) edited else position(edited, current.value.document.paginated)
-      placed.copy(text = placed.text.pinPhotos(setOf(expected.id)))
+      // Pin the position of this photo only. editFrom lays out the other lines once.
+      val image = if (expected == replacement) expected else
+        position(edited, current.value.document.paginated, page).images.first { it.id == expected.id }
+      edited.copy(images = edited.images.map { if (it.id == image.id) image else it },
+        text = edited.text.pinPhotos(setOf(expected.id)))
     } else edited
     return editFrom(page, next) != null
   }
@@ -752,6 +756,7 @@ class NotebookSession private constructor(
       }
     }
     val pages = document.pages.toMutableList()
+    val placement = PhotoPlacement(layout)
     var anchorCount = 0L
     for ((index, ranges) in ordered) {
       checkCancelled()
@@ -762,7 +767,7 @@ class NotebookSession private constructor(
       val remaining = NotebookArchive.MAX_METADATA / 48 - anchorCount
       val updated = page.text.replaceWords(ranges, text, remaining.toInt()) ?: return PreparedText(Replacement.TOO_LARGE)
       anchorCount += updated.anchors.size
-      if (updated != page.text) pages[index] = position(page.copy(text = updated), document.paginated)
+      if (updated != page.text) pages[index] = placement.position(page.copy(text = updated), document.paginated, page)
     }
     if (document.pages == pages) return PreparedText(Replacement.APPLIED)
     checkCancelled()
@@ -810,7 +815,7 @@ class NotebookSession private constructor(
     for (edit in sorted.asReversed()) {
       if (!editor.replacePreservingAnchors(edit.start, edit.end, edit.replacement)) return false
     }
-    val updatedPage = position(page.copy(text = editor.page), previous.document.paginated)
+    val updatedPage = position(page.copy(text = editor.page), previous.document.paginated, page)
     val pages = previous.document.pages.toMutableList()
     pages[pageIndex] = updatedPage
     lastGroup = null
@@ -868,24 +873,37 @@ class NotebookSession private constructor(
 
   /**
    * Lotto E · Ruota di 90° la pagina [index] (Verticale <-> Orizzontale) scambiando `width` e `height` in 1 passo Undo.
-   * Rifiutato sulle pagine con sfondo PDF per non disallineare le annotazioni dal documento PDF sorgente.
+   * Mantiene il formato se il cambio taglierebbe contenuti o altererebbe uno sfondo PDF o fotografico.
    */
   @Synchronized fun rotatePage(index: Int = current.value.index): Boolean {
+    val page = current.value.document.pages.getOrNull(index) ?: return false
+    val turned = orientation(page) ?: return false
+    return page.keepsGraphicsAfterTurn(turned) && applyOrientation(index, page, turned)
+  }
+
+  /** Scan the ink outside the UI thread and the session monitor. Only the exact page can accept the result. */
+  suspend fun rotatePageAsync(index: Int, expected: NotePage): Boolean {
+    val turned = synchronized(this) {
+      if (current.value.document.pages.getOrNull(index) !== expected) return false
+      orientation(expected)
+    } ?: return false
+    if (!withContext(Dispatchers.Default) { expected.keepsGraphicsAfterTurn(turned) }) return false
+    return applyOrientation(index, expected, turned)
+  }
+
+  private fun orientation(page: NotePage): NotePage? {
+    if (finished || !current.value.document.paginated || page.pdf != null || page.width == page.height) return null
+    if (page.height !in 1f..100_000f || page.width !in 1f..100_000f) return null
+    val rotated = page.copy(width = page.height, height = page.width).withShortSideRuling()
+    if (rotated.attributes.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return null
+    return position(rotated, true, page)
+  }
+
+  @Synchronized private fun applyOrientation(index: Int, expected: NotePage, turned: NotePage): Boolean {
     val previous = current.value
     val pages = previous.document.pages
-    if (finished || !previous.document.paginated || index !in pages.indices) return false
-    val page = pages[index]
-    if (page.pdf != null) return false
-    val nextWidth = page.height
-    val nextHeight = page.width
-    if (nextWidth == page.width && nextHeight == page.height) return false
-    if (nextWidth !in 1f..100_000f || nextHeight !in 1f..100_000f) return false
-    val rotated = page.copy(width = nextWidth, height = nextHeight).withShortSideRuling()
-    if (rotated.attributes.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return false
-    val positioned = position(rotated, true)
-    val updated = pages.toMutableList().apply {
-      this[index] = positioned
-    }
+    if (finished || !previous.document.paginated || pages.getOrNull(index) !== expected) return false
+    val updated = pages.toMutableList().apply { this[index] = turned }
     replace(previous.document.copy(pages = updated), index = previous.index, sameAssets = true)
     return true
   }
@@ -1122,7 +1140,7 @@ class NotebookSession private constructor(
       if (cut == length && part.paragraphs.lastOrNull()?.start == cut)
         part.copy(paragraphs = part.paragraphs.dropLast(1)) else part
     }
-    pages[previous.index] = position(original.copy(text = head, images = fixed), true)
+    pages[previous.index] = position(original.copy(text = head, images = fixed), true, original)
     // NUCLEO §5.2 · Il testo che prosegue oltre il fondo conserva formato e orientamento della pagina corrente;
     // solo se neppure la prima riga/figura entra (`offset == 0`) si adotta l'altezza verticale di serie.
     val nextHeight = if (offset == 0) maxOf(original.height, pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = original.width).height)
@@ -1130,7 +1148,7 @@ class NotebookSession private constructor(
     val next = NotePage(width = original.width, height = nextHeight,
       paper = original.paper, text = tail, images = following).sameRuling(original)
     if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
-    pages.add(previous.index + 1, position(next, true))
+    pages.add(previous.index + 1, position(next, true, original))
     replace(previous.document.copy(pages = pages), index = previous.index + 1)
   }
 

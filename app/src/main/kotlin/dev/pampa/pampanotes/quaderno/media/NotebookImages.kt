@@ -17,6 +17,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -102,7 +103,19 @@ internal object NotebookImages {
     return decoded.header
   }
 
-  fun bitmap(source: File, mime: String, edge: Int): Bitmap = decode(source, mime, edge).bitmap
+  // A single, already oriented preview may serve several crops. Keep only the source dimensions
+  // with it, without retaining any bitmap after eviction or changing the AssetBitmap contract.
+  private val previews = WeakHashMap<Bitmap, Header>()
+
+  fun previewSource(bitmap: Bitmap): Header? = synchronized(previews) { previews[bitmap] }
+
+  fun bitmap(source: File, mime: String, edge: Int): Bitmap {
+    val (header, bitmap) = decode(source, mime, edge)
+    if (header.width != bitmap.width || header.height != bitmap.height) {
+      synchronized(previews) { previews[bitmap] = header }
+    }
+    return bitmap
+  }
 
   fun writePng(image: PageImage, source: File, output: OutputStream) {
     val clean = cleanCrop(image, source)

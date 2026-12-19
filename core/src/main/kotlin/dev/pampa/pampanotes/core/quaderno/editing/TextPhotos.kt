@@ -31,9 +31,11 @@ class PhotoCursor(private val original: String, private val offset: Int) {
   }
 }
 
-private fun PageImage.spaceOnPaper(): Int {
+internal const val PHOTO_PADDING = 24
+
+internal fun PageImage.spaceOnPaper(): Int {
   val angle = Math.toRadians(rotation.toDouble() % 360.0)
-  return ceil(abs(cos(angle)) * height + abs(sin(angle)) * width).toInt() + 24
+  return ceil(abs(cos(angle)) * height + abs(sin(angle)) * width).toInt() + PHOTO_PADDING
 }
 
 internal fun NotePage.insertPhoto(cursor: PhotoCursor, image: PageImage): NotePage? {
@@ -79,6 +81,7 @@ internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePa
     when {
       figure.imageId != expected.id -> figure
       next == null -> null
+      expected == next || next.preservesCropFrame(expected, figure.height) && next.spaceOnPaper() <= figure.height -> figure
       else -> figure.copy(height = next.spaceOnPaper())
     }
   }

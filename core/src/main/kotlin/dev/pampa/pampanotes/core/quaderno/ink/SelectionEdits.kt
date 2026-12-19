@@ -174,6 +174,9 @@ object SelectionEdits {
 
   private const val EXACT_POINTS = 20_000L
 
+  /** A non-uniform scale of an oblique rectangle would require a shear, which a PN photo cannot store. */
+  fun canStretchAxes(image: PageImage): Boolean = image.rotation % 90f == 0f
+
   /**
    * N1 · Allunga la selezione su un asse (o due) attorno a un punto, come una maniglia di lato. I punti seguono
    * l'allungamento; lo spessore dei tratti, che è uno solo, prende la media geometrica dei due fattori. Una foto
@@ -188,6 +191,7 @@ object SelectionEdits {
     fun mapY(y: Double) = pivotY + sy * (y - pivotY)
     val images = page.images.edited(selection.images) { image ->
       if (image.locked || image.id !in selected) return@edited image
+      if (sx != sy && !canStretchAxes(image)) return null
       val turn = Turn(image.rotation)
       val fw = sqrt((sx * turn.cosine).let { it * it } + (sy * turn.sine).let { it * it })
       val fh = sqrt((sx * turn.sine).let { it * it } + (sy * turn.cosine).let { it * it })
