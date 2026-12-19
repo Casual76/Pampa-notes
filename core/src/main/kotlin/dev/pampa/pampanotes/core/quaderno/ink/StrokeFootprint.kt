@@ -9,15 +9,22 @@ import kotlin.math.sin
 
 /** The same ink footprint is used by the vector renderer and by transfers between pages. */
 fun PenStroke.tipRadius(i: Int): Float {
+  cutRadii?.at(i, width)?.let { return it }
   val p = points
-  val pressure = p.pressure(i) ?: 0.5f
-  val incline = sin(p.tilt(i) ?: 0f)
+  val direction = if (brush == Brush.FOUNTAIN) {
+    val before = maxOf(0, i - 1)
+    val after = minOf(p.size - 1, i + 1)
+    atan2(p.y(after) - p.y(before), p.x(after) - p.x(before))
+  } else 0f
+  return nibRadius(p.pressure(i), p.tilt(i), if (brush == Brush.FOUNTAIN) p.orientation(i) else null, direction)
+}
+
+internal fun PenStroke.nibRadius(force: Float?, tilt: Float?, orientation: Float?, direction: Float): Float {
+  val pressure = force ?: 0.5f
+  val incline = sin(tilt ?: 0f)
   val gain = when (brush) {
     Brush.FOUNTAIN -> {
-      val before = maxOf(0, i - 1)
-      val after = minOf(p.size - 1, i + 1)
-      val direction = atan2(p.y(after) - p.y(before), p.x(after) - p.x(before))
-      val nib = p.orientation(i) ?: (-PI / 4).toFloat()
+      val nib = orientation ?: (-PI / 4).toFloat()
       val broadside = abs(sin(direction - nib))
       (0.5f + pressure) * (0.78f + 0.31f * broadside + 0.18f * incline)
     }

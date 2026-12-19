@@ -1273,7 +1273,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (current.selected == EditorTool.ERASER && trace.isNotEmpty()) {
         overlay.pathEffect = null
         overlay.style = Paint.Style.STROKE
-        overlay.strokeWidth = resourcesPx(1.5f) / scale
+        overlay.strokeWidth = minOf(current.eraserRadius, resourcesPx(1.5f) / scale)
         overlay.color = if (darkInk) Color.WHITE else Color.BLACK
         lassoFill.color = if (darkInk) Color.argb(30, 255, 255, 255) else Color.argb(24, 0, 0, 0)
         canvas.drawCircle(latest.x.toFloat(), latest.y.toFloat(), current.eraserRadius, lassoFill)
@@ -1384,10 +1384,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     hoverStroke.pathEffect = null
     when (effectiveTool) {
       EditorTool.ERASER -> {
-        val radius = (tools.eraserRadius * scale).coerceIn(resourcesPx(4f), resourcesPx(96f))
+        val radius = tools.eraserRadius * scale
         hoverFill.color = if (darkInk) Color.argb(32, 255, 255, 255) else Color.argb(26, 0, 0, 0)
         hoverStroke.color = if (darkInk) Color.argb(200, 255, 255, 255) else Color.argb(190, 0, 0, 0)
-        hoverStroke.strokeWidth = ringWidth
+        hoverStroke.strokeWidth = minOf(radius, resourcesPx(1.5f))
         canvas.drawCircle(x, y, radius, hoverFill)
         canvas.drawCircle(x, y, radius, hoverStroke)
       }

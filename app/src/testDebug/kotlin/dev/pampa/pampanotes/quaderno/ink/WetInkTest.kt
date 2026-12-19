@@ -20,6 +20,17 @@ class WetInkTest {
 
   private val stroke = PenStroke("wet", Brush.FOUNTAIN, width = 4f, points = points(40))
 
+  @Test fun theBrushAlwaysUsesThePressureOutlineUsedByTheEraserAndPrint() {
+    for (size in listOf(1, 2, 20, 511, 512, 513)) {
+      val ink = stroke.copy(brush = Brush.BRUSH, points = points(size))
+      val preview = WetStroke.of(ink, 3, listOf(WetStroke.Tip(150f, 101f, 4, .8f)))
+      assertFalse(preview.isNativeShape)
+      assertFalse(ink.nativeShape())
+      assertEquals(size + 1, preview.stroke.points.size)
+      assertSame(ink, preview.committed())
+    }
+  }
+
   @Test fun thePredictionCannotBecomeTheNextRealSampleOrSwitchTheRenderingThreshold() {
     for (size in listOf(1, 511, 512, 513)) {
       val real = InkPoints.Builder(1024)

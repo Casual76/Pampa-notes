@@ -18,7 +18,14 @@ class EraseGesture(
   private val wholeStroke: Boolean,
   private val tapeOnly: Boolean = false,
 ) {
-  private val pieces = IdentityHashMap<PenStroke, List<PenStroke>>()
+  internal class Section(val from: Double, val to: Double, val ink: PenStroke)
+  private class Remaining(val sections: List<Section>, val fingerprint: Int?) : AbstractList<PenStroke>(), RandomAccess {
+    var blocks: EraserBlocks? = null
+    override val size get() = sections.size
+    override fun get(index: Int) = sections[index].ink
+  }
+
+  private val pieces = IdentityHashMap<PenStroke, Remaining>()
   private val parents = HashMap<String, String>()
   /** Gli id già presi: quelli della pagina e dei frammenti nati in questo gesto (anche prima di un [rebase]). */
   private var takenIds: HashSet<String>? = null
@@ -26,10 +33,16 @@ class EraseGesture(
   private var strokeCount = base.strokes.size
   private var pointCount = -1L
   private var last: SheetPoint? = null
+  private var straightStart: SheetPoint? = null
   private val valid = radius.isFinite() && radius >= 0f
 
   /** Riprende da un altro punto dopo un passaggio fuori dalla pagina. Conserva i frammenti. */
-  internal fun breakPath() { last = null }
+  internal fun startRun(at: SheetPoint) {
+    if (at != last) {
+      last = null
+      straightStart = null
+    }
+  }
 
   internal var window: EraserWindow? = null
   internal val canSplit: Boolean get() = !wholeStroke
@@ -60,33 +73,64 @@ class EraseGesture(
       right = maxOf(right, point.x)
       bottom = maxOf(bottom, point.y)
     }
-    val eraser = Eraser(path, radius, wholeStroke, window)
+    // Only the new area is queried. Keep one previous endpoint for the boundary calculation.
+    // Rebase deliberately forgets it so a newly arrived stroke cannot be erased behind the tip.
+    val route = if (wholeStroke) path else straightSections(path, straightStart)
+    straightStart = if (!wholeStroke && route.size >= 2) route[route.lastIndex - 1] else null
+    val eraser = Eraser(route, radius, wholeStroke, window, path)
     var changed = false
-    val scratch = ArrayList<PenStroke>()
     for (root in near(left - radius, top - radius, right + radius, bottom + radius)) {
       if (!root.brush.matchesEraser(highlighterOnly, tapeOnly)) continue
-      val current = pieces[root] ?: listOf(root)
-      if (current.isEmpty()) continue
-      scratch.clear()
-      var touched = false
-      for (piece in current) {
-        val first = scratch.size
-        val cut = eraser.pieces(piece, scratch) { stroke, fingerprint, start -> fragmentId(stroke, fingerprint, start) }
-        if (!cut || (scratch.size == first + 1 && scratch[first] == piece)) {
-          while (scratch.size > first) scratch.removeAt(scratch.lastIndex)
-          scratch.add(piece)
-        } else touched = true
-      }
-      if (!touched || !admit(current, scratch)) continue
-      // Come in un colpo solo, l'id del tratto resta al primo pezzo rimasto anche se quello che lo portava è sparito.
-      if (scratch.isNotEmpty() && scratch.none { it.id == root.id }) {
-        parents.remove(scratch[0].id)
-        scratch[0] = scratch[0].copy(id = root.id)
-      }
-      pieces[root] = scratch.toList()
+      val current = pieces[root]
+      if (current != null && current.isEmpty()) continue
+      val after = trim(eraser, root, current) ?: continue
+      val before = current ?: listOf(root)
+      if (after == before || !admit(before, after)) continue
+      pieces[root] = after
       changed = true
     }
     return changed
+  }
+
+  /**
+   * Intersect surviving intervals on the original stroke. Recutting a fragment would measure the nib
+   * from a new neighbour and round the time twice, so batched samples could erase different ink.
+   */
+  private fun trim(eraser: Eraser, root: PenStroke, current: Remaining?): Remaining? {
+    val old = current?.sections
+    val kept = ArrayList<Section>()
+    var fingerprint = current?.fingerprint
+    var index = 0
+    fun keep(from: Double, to: Double, prior: Section?) {
+      if (root.points.collapsedBetweenCuts(from, to)) return
+      val id = when {
+        kept.isEmpty() -> root.id
+        prior != null && prior.ink.id != root.id &&
+          (prior.from == from || root.points.cutKey(from) == root.points.cutKey(prior.from)) -> prior.ink.id
+        else -> fragmentId(root, fingerprint ?: root.points.hashCode().also { fingerprint = it }, from)
+      }
+      kept.add(if (prior != null && prior.from == from && prior.to == to && prior.ink.id == id) prior
+        else Section(from, to, root.fragment(id, from, to)))
+    }
+    val first = old?.first()?.from?.toInt() ?: 0
+    val last = if (old == null) root.points.size - 1 else kotlin.math.ceil(old.last().to).toInt()
+    val blocks = if (current != null && last - first > EraserBlocks.COUNT * 4 &&
+      current.sections.any { it.to - it.from > EraserBlocks.COUNT * 4 }) {
+      current.blocks ?: EraserBlocks(root.points).also { current.blocks = it }
+    } else null
+    val touched = eraser.cut(root, first, last, blocks, old) { left, right ->
+      if (old == null) keep(left, right, null)
+      else while (index < old.size) {
+        val prior = old[index]
+        if (prior.from >= right) break
+        val from = maxOf(left, prior.from)
+        val to = minOf(right, prior.to)
+        if (from < to) keep(from, to, prior)
+        if (prior.to > right) break
+        index++
+      }
+    }
+    return if (touched) Remaining(kept, fingerprint).also { it.blocks = blocks } else null
   }
 
   /**
@@ -111,10 +155,11 @@ class EraseGesture(
     for (stroke in page.strokes) {
       val old = if (pieces.containsKey(stroke)) stroke else byId[stroke.id]?.takeIf { it == stroke } ?: continue
       val previous = pieces.getValue(old)
-      val carried = if (conflicts.isEmpty()) previous else previous.map { item ->
-        if (item.id !in conflicts || item.id == stroke.id) item
-        else item.copy(id = newId().also { next.used().add(it) })
-      }
+      val carried = if (conflicts.isEmpty()) previous else Remaining(previous.sections.map { section ->
+        val item = section.ink
+        if (item.id !in conflicts || item.id == stroke.id) section
+        else Section(section.from, section.to, item.copy(id = newId().also { next.used().add(it) }))
+      }, previous.fingerprint)
       next.pieces[stroke] = carried
       count += carried.size - 1
       for (piece in carried) if (piece.id != stroke.id) next.parents[piece.id] = stroke.id
@@ -159,9 +204,10 @@ class EraseGesture(
   /** Lo stesso nome deterministico di [InkEdits.erase], ricondotto al tratto di [base]. */
   private fun fragmentId(stroke: PenStroke, fingerprint: Int, start: Double): String {
     val used = used()
+    val stored = stroke.points.cutKey(start)
     var index = 0
     while (true) {
-      val key = "${base.id}/${stroke.id}/$fingerprint/$start/${index++}"
+      val key = "${base.id}/${stroke.id}/$fingerprint/$stored/${index++}"
       val id = UUID.nameUUIDFromBytes(key.toByteArray()).toString()
       if (used.add(id)) {
         parents[id] = parents[stroke.id] ?: stroke.id

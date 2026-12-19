@@ -22,10 +22,15 @@ class InkEditsTest {
     add(100f, 0f, 1000, 1f, 1.2f, 1f)
   }.build(), AudioAnchor("part", 8000, 9000))
 
+  // Exact tangencies and the distance oracle below use a fixed one-unit radius.
+  private val monoline = pen.copy(brush = Brush.MONOLINE)
+
   private fun stroke(id: String, vararg xy: Int) = PenStroke(id, width = 2f,
     points = InkPoints.Builder().apply {
       for (i in xy.indices step 2) add(xy[i].toFloat(), xy[i + 1].toFloat(), i * 10)
     }.build())
+
+  private fun fixed(id: String, vararg xy: Int) = stroke(id, *xy).copy(brush = Brush.MONOLINE)
 
   @Test fun wholeStrokeUsesContinuousPathsAndTheBrushFilter() {
     val marker = pen.copy(id = "marker", brush = Brush.HIGHLIGHTER)
@@ -40,14 +45,14 @@ class InkEditsTest {
   }
 
   @Test fun isolatedDotsStationarySamplesAndTangenciesCountAsContact() {
-    val dot = stroke("dot", 53, 0)
-    val still = stroke("still", 53, 1, 53, 1)
-    val outside = stroke("outside", 54, 2)
+    val dot = fixed("dot", 53, 0)
+    val still = fixed("still", 53, 1, 53, 1)
+    val outside = fixed("outside", 54, 2)
     val original = page.copy(strokes = listOf(dot, still, outside))
     for (whole in listOf(false, true)) {
       assertEquals(listOf(outside), InkEdits.erase(original, crossing, 2f, false, whole).strokes)
     }
-    val line = page.copy(strokes = listOf(pen))
+    val line = page.copy(strokes = listOf(monoline))
     val tangent = listOf(SheetPoint(50.0, 3.0))
     assertEquals(page, InkEdits.erase(line, tangent, 2f, false, true))
     assertSame(line, InkEdits.erase(line, tangent, 2f, false, false))
@@ -102,7 +107,7 @@ class InkEditsTest {
   }
 
   @Test fun disjointAndOverlappingCutsAreMergedInStrokeOrder() {
-    val original = page.copy(strokes = listOf(pen))
+    val original = page.copy(strokes = listOf(monoline))
     val path = listOf(SheetPoint(75.0, -20.0), SheetPoint(75.0, 20.0), SheetPoint(25.0, 20.0),
       SheetPoint(25.0, 0.0), SheetPoint(20.0, 0.0))
     val pieces = InkEdits.erase(original, path + path.reversed(), 4f, false, false).strokes
@@ -113,14 +118,14 @@ class InkEditsTest {
   }
 
   @Test fun aSingleTapCanTrimTheStartAtAnExistingPoint() {
-    val original = page.copy(strokes = listOf(stroke("x", 0, 0, 5, 0, 10, 0)))
+    val original = page.copy(strokes = listOf(fixed("x", 0, 0, 5, 0, 10, 0)))
     val result = InkEdits.erase(original, listOf(SheetPoint(0.0, 0.0)), 4f, false, false)
-    assertEquals(stroke("x", 5, 0, 10, 0), result.strokes.single())
+    assertEquals(fixed("x", 5, 0, 10, 0), result.strokes.single())
     assertSame(original, InkEdits.erase(original, listOf(SheetPoint(-20.0, 0.0)), 4f, false, false))
   }
 
   @Test fun diagonalSweepsDoNotDependOnSamplingDirectionOrPathDensity() {
-    val original = page.copy(strokes = listOf(pen))
+    val original = page.copy(strokes = listOf(monoline))
     val path = (-100..100).map { SheetPoint(50.0 + it, it.toDouble()) }
     val sparse = InkEdits.erase(original, listOf(path.first(), path.last()), 4f, false, false)
     val dense = InkEdits.erase(original, path.reversed(), 4f, false, false)
@@ -138,21 +143,31 @@ class InkEditsTest {
 
   @Test fun erasedGapsFollowDistanceToTheGestureOnIrregularPaths() {
     val random = Random(107)
-    val original = page.copy(strokes = listOf(pen))
-    repeat(24) {
-      val path = List(16) { SheetPoint(random.nextDouble(-5.0, 105.0), random.nextDouble(-40.0, 40.0)) }
-      val edges = path.zipWithNext()
-      val pieces = InkEdits.erase(original, path, 1f, false, false).strokes
-      for (x in 0..100) {
-        val distance = edges.minOf { (a, b) ->
-          val dx = b.x - a.x
-          val dy = b.y - a.y
-          val t = (((x - a.x) * dx - a.y * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
-          hypot(a.x + t * dx - x, a.y + t * dy)
+    // With no change of tilt the stored pressure and the painted radii both interpolate linearly.
+    val varying = pen.copy(points = InkPoints.Builder().apply {
+      add(0f, 0f, 0, 0f, .2f, -1f)
+      add(100f, 0f, 1000, 1f, .2f, 1f)
+    }.build())
+    for (sample in listOf(monoline, varying)) {
+      val firstRadius = sample.tipRadius(0).toDouble()
+      val slope = (sample.tipRadius(1) - firstRadius) / 100
+      val original = page.copy(strokes = listOf(sample))
+      repeat(24) {
+        val path = List(16) { SheetPoint(random.nextDouble(-5.0, 105.0), random.nextDouble(-40.0, 40.0)) }
+        val edges = path.zipWithNext()
+        val pieces = InkEdits.erase(original, path, 1f, false, false).strokes
+        for (x in 0..100) {
+          val distance = edges.minOf { (a, b) ->
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val t = (((x - a.x) * dx - a.y * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+            hypot(a.x + t * dx - x, a.y + t * dy)
+          }
+          val reach = 1.0 + firstRadius + slope * x
+          if (abs(distance - reach) < 0.0001) continue
+          val kept = pieces.any { x >= it.points.x(0) && x <= it.points.x(it.points.size - 1) }
+          assertEquals("x=$x, distance=$distance", distance > reach, kept)
         }
-        if (abs(distance - 2) < 0.0001) continue
-        val kept = pieces.any { x >= it.points.x(0) && x <= it.points.x(it.points.size - 1) }
-        assertEquals("x=$x, distance=$distance", distance > 2, kept)
       }
     }
   }

@@ -15,7 +15,7 @@ object InkEdits {
     tapeOnly: Boolean = false,
   ): NotePage {
     if (path.isEmpty() || page.strokes.isEmpty() || !radius.isFinite() || radius < 0f) return page
-    return Eraser(path, radius, wholeStroke).erase(page, highlighterOnly, tapeOnly)
+    return Eraser(if (wholeStroke) path else straightSections(path), radius, wholeStroke).erase(page, highlighterOnly, tapeOnly)
   }
 
   fun select(
@@ -126,10 +126,17 @@ private fun EdgeIndex.matches(image: PageImage, partial: Boolean): Boolean {
 }
 
 internal inline fun InkPoints.forEachSegment(visit: (Int, Double, Double, Double, Double) -> Unit) {
-  var x = x(0).toDouble()
-  var y = y(0).toDouble()
+  forEachSegment(0, size - 1, visit)
+}
+
+internal inline fun InkPoints.forEachSegment(
+  first: Int, last: Int,
+  visit: (Int, Double, Double, Double, Double) -> Unit,
+) {
+  var x = x(first).toDouble()
+  var y = y(first).toDouble()
   if (size == 1) visit(0, x, y, x, y)
-  for (i in 1 until size) {
+  for (i in first + 1..last) {
     val nextX = x(i).toDouble()
     val nextY = y(i).toDouble()
     visit(i - 1, x, y, nextX, nextY)

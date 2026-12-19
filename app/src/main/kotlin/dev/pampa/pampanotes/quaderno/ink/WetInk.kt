@@ -60,7 +60,7 @@ internal class WetStroke private constructor(
       val combined = stroke.copy(points = p.withTail(builder.buildOwned()))
       val finalNative = if (baseNative) {
         combinedNative
-      } else if (p.size == 1 && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
+      } else if (p.size == 1 && stroke.brush == Brush.MONOLINE &&
         combined.points.size in 2..NATIVE_POINTS && moved) {
         combined.nativeShape()
       } else {
@@ -123,11 +123,12 @@ internal class WetStroke private constructor(
 internal const val NATIVE_POINTS = 512
 
 /**
- * La resa nativa vale per penna e pennello tra 2 e [NATIVE_POINTS] punti, senza pause oltre il secondo e con un
- * movimento; tutto il resto passa da Path. Una regola sola per il foglio e per lo strato bagnato.
+ * La resa nativa vale per la monolinea tra 2 e [NATIVE_POINTS] punti, senza pause oltre il secondo e con un
+ * movimento. Per il pennello il profilo di AndroidX ha larghezze diverse da quelle della gomma e della stampa.
+ * Usa quindi la stessa sagoma a pressione sullo strato bagnato, sul foglio e in uscita.
  */
 internal fun PenStroke.nativeShape(): Boolean {
-  if (brush != Brush.MONOLINE && brush != Brush.BRUSH) return false
+  if (brush != Brush.MONOLINE) return false
   val p = points
   if (p.size !in 2..NATIVE_POINTS) return false
   var moved = false

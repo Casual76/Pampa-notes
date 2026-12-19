@@ -68,7 +68,7 @@ class PageEraser(
       fun applyRun() {
         if (run.isEmpty()) return
         val gesture = gesture(slot, page)
-        gesture.breakPath()
+        gesture.startRun(run.first())
         if (gesture.extend(run) { l, t, r, b -> near(page, l, t, r, b) }) changed = true
         run.clear()
       }
