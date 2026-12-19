@@ -41,13 +41,24 @@ internal object NoteTextClipboard {
   private val candidates = mutableMapOf<String, Copy>()
   var onCopied: () -> Unit = {}
 
+  /** Only the existing random marker and Android's timestamp, never copied content. */
+  internal class Receipt(private val token: String, private val timestamp: Long?) {
+    fun matches(clip: ClipData): Boolean = try {
+      clip.description.timestamp == timestamp && clip.description.extras?.getString(TOKEN) == token
+    } catch (_: RuntimeException) { false }
+  }
+
   @MainThread
-  fun copy(context: Context, noteId: String?, text: CharSequence, sensitive: Boolean): Boolean {
+  fun copy(context: Context, noteId: String?, text: CharSequence, sensitive: Boolean): Boolean =
+    copyConfirmed(context, noteId, text, sensitive) != null
+
+  @MainThread
+  fun copyConfirmed(context: Context, noteId: String?, text: CharSequence, sensitive: Boolean): Receipt? {
     val manager = try {
       context.getSystemService(ClipboardManager::class.java)
     } catch (_: RuntimeException) {
       null
-    } ?: return false
+    } ?: return null
     return publish(manager, noteId, text, sensitive) { manager.setPrimaryClip(it) }
   }
 
@@ -58,7 +69,7 @@ internal object NoteTextClipboard {
     text: CharSequence,
     sensitive: Boolean,
     write: (ClipData) -> Unit,
-  ): Boolean {
+  ): Receipt? {
     val copy = Copy(noteId)
     try {
       val clip = ClipData.newPlainText("", text)
@@ -70,11 +81,11 @@ internal object NoteTextClipboard {
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: RuntimeException) {
-      return false
+      return null
     }
     candidates[copy.token] = copy
     // Solo la conferma positiva di questa scrittura autorizza il taglio nel corpo.
-    return identify(manager) === copy
+    return if (identify(manager) === copy) Receipt(copy.token, copy.timestamp) else null
   }
 
   /** Senza focus Android può nascondere la descrizione anche se gli appunti ci sono ancora. */

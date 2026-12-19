@@ -48,10 +48,17 @@ fun visibleTextColor(color: Int, dark: Boolean): Int {
 }
 
 private val plain = TextStyle()
+private val plainParagraph = ParagraphStyle()
 
 class PageTextEditor(initial: PageText = PageText()) {
+  // Cutting across a line break can join two surrounding paragraphs.
+  // Remember just the right-hand formatting at this caret, never the text.
+  private var joinedTail: ParagraphSpan? = null
   var page = initial
-    private set
+    private set(value) {
+      joinedTail = null
+      field = value
+    }
   var runs = normalized(initial.spans)
     private set
   var selectionStart = 0
@@ -95,6 +102,7 @@ class PageTextEditor(initial: PageText = PageText()) {
     val normalizedStart = boundary(start, start >= end)
     val normalizedEnd = if (start == end) normalizedStart else boundary(end, end > start)
     if (normalizedStart == selectionStart && normalizedEnd == selectionEnd) return
+    joinedTail = null
     selectionStart = normalizedStart
     selectionEnd = normalizedEnd
     typingStyle = null
@@ -249,7 +257,26 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (runs != page.spans) page = page.copy(spans = runs)
   }
 
-  /** A paste is an explicit replacement, even when some characters match the old selection. */
+  /** A different clipboard entry or another page cannot restore this caret's formatting. */
+  fun forgetCut() { joinedTail = null }
+
+  /** Called after Android has accepted the clipboard entry. */
+  fun cutSelection() {
+    val start = left
+    val end = right
+    if (start == end) return
+    val last = page.value.lineStart(end)
+    val joined = last > start && (end > last || start > 0 && page.value[start - 1] != '\n')
+    val tail = if (joined) page.paragraphAt(last) ?: ParagraphSpan(last, plainParagraph) else null
+    replace(start, end, "")
+    joinedTail = tail
+  }
+
+  /** Structured clipboard transfers must never claim to move a picture as text. */
+  fun pasteClipboard(clip: PageText, recordedAt: AudioAnchor? = null): Boolean =
+    clip.figures.isEmpty() && paste(clip, recordedAt)
+
+  /** Explicit text replacement ignores foreign photo references, even at matching line breaks. */
   fun paste(clip: PageText, recordedAt: AudioAnchor? = null): Boolean {
     val inserted = clip.value
     if (inserted.isEmpty() || !inserted.isValidUtf16() || clip.spans.any {
@@ -261,20 +288,80 @@ class PageTextEditor(initial: PageText = PageText()) {
     val start = left
     val end = right
     val cursor = start + inserted.length
+    val tables = page.remapTables(start, end, inserted.length).let { remaining ->
+      if (remaining.size + clip.tables.size > TextTable.MAX_TABLES_PER_PAGE) return false
+      if (clip.tables.isEmpty()) remaining else {
+        val added = clip.tables.map { it.copy(id = newId(), offset = start + it.offset) }
+        (remaining + added).sortedBy { it.offset }
+      }
+    }
     val inherited = typingStyle ?: if (start < end) styleAt(start) else insertionStyle(start)
     val anchors = timedReplacement(start, end, inserted.length, recordedAt)
-    val paragraphs = page.remapParagraphs(start, end, inserted)
+    val paragraphs = pastedParagraphs(clip, start, end)
     rewrite(start, end, inserted.length) {
-      if (clip.spans.isEmpty()) addRun(start, cursor, inherited)
+      if (clip.spans.isEmpty() && clip.paragraphs.isEmpty() && clip.tables.isEmpty()) addRun(start, cursor, inherited)
       else for (span in normalized(clip.spans)) addRun(start + span.start, start + span.end, span.style)
     }
     val figures = page.remapFigures(start, end, inserted.length)
-    val tables = page.remapTables(start, end, inserted.length)
     page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs, figures, tables)
     selectionStart = cursor
     selectionEnd = cursor
     typingStyle = null
     return true
+  }
+
+  private fun ParagraphSpan.hasFormatting() =
+    style != plainParagraph || rtl != null
+
+  /** A pasted line adopts its source formatting only if it occupies the entire
+   * paragraph. A word pasted in a sentence keeps the destination paragraph. */
+  private fun pastedParagraphs(clip: PageText, start: Int, end: Int): List<ParagraphSpan> {
+    val result = page.remapParagraphs(start, end, clip.value)
+    if (clip.paragraphs.isEmpty() && clip.tables.isEmpty() && joinedTail == null) return result
+    val value = clip.value
+    val firstBreak = value.indexOf('\n')
+    val lastBreak = value.lastIndexOf('\n')
+    val first = when {
+      page.value.isEmpty() -> 0
+      (start == 0 || page.value[start - 1] == '\n') && clip.paragraphs.firstOrNull()?.start == 0 -> 0
+      firstBreak >= 0 -> firstBreak + 1
+      else -> return result
+    }
+    // A final LF normally leaves the following paragraph untouched. It can
+    // also split a line back at the caret where two paragraphs were joined.
+    val next = start + lastBreak + 1
+    val tail = if (start == end && lastBreak >= 0) {
+      joinedTail?.takeIf { it.start == next } ?: page.paragraphAt(end)?.takeIf { value.endsWith('\n') }
+    } else null
+    val last = when {
+      tail != null -> lastBreak
+      page.value.isEmpty() -> value.length
+      !value.endsWith('\n') && (end == page.value.length || page.value[end] == '\n') &&
+        clip.paragraphs.lastOrNull()?.start == lastBreak + 1 -> value.length
+      else -> lastBreak
+    }
+    if (first > last && tail == null) return result
+    // If the first numbered item joined an existing sentence, it cannot
+    // display its marker. Seed the remaining list at the number it showed.
+    val merged = clip.paragraphs.firstOrNull()?.takeIf {
+      first > 0 && it.start == 0 && it.style.list == ParagraphList.NUMBERED
+    }
+    val seed = if (merged == null) null else clip.paragraphsForLayout().firstOrNull {
+      it.start in first..last && it.style.indent == merged.style.indent
+    }?.takeIf { it.number > 0 }
+    return buildList {
+      for (line in result) {
+        if (line.start >= start + first) break
+        add(line)
+      }
+      for (line in clip.paragraphs) if (line.start in first..last && line.hasFormatting()) {
+        val number = if (seed != null && seed.start == line.start) seed.number else line.numberStart
+        add(line.copy(start = start + line.start, numberStart = number))
+      }
+      if (tail != null && tail.hasFormatting()) add(tail.copy(start = next))
+      val through = if (tail != null) next else start + last
+      for (line in result) if (line.start > through) add(line)
+    }
   }
 
   fun replace(start: Int, end: Int, inserted: String, recordedAt: AudioAnchor? = null) {

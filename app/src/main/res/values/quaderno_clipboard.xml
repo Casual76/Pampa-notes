@@ -3,4 +3,6 @@
   <string name="qn_cut_copy_only">Selezione copiata. Gli elementi sono rimasti sul foglio.</string>
   <string name="qn_selection_internal_only">Immagine non disponibile per le altre app. Puoi incollare gli elementi copiati in Quaderno.</string>
   <string name="qn_selection_share_unavailable">Impossibile condividere la selezione. Verifica che tutte le foto siano disponibili.</string>
+  <string name="qn_cut_includes_photo">La selezione comprende lo spazio di una foto. Taglia il testo a parte e usa il lazo per spostare la foto.</string>
+  <string name="qn_table_too_tall">La tabella è più alta della pagina. Usa meno righe o un foglio continuo.</string>
 </resources>

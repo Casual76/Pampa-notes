@@ -1,0 +1,20 @@
+package dev.pampa.pampanotes.quaderno.text
+
+import android.app.Application
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26, 30, 35], application = Application::class)
+class TransferLessonTest {
+  @get:Rule val folder = TemporaryFolder()
+
+  @Test fun transferReopensAfterCutPasteUndoAndRedo() = runBlocking {
+    transferLesson(folder.newFolder())
+  }
+}

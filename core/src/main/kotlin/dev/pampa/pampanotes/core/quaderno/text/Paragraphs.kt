@@ -147,7 +147,29 @@ fun String.isRtlParagraph(start: Int, end: Int): Boolean {
   return false
 }
 
-fun PageText.slice(start: Int, end: Int): PageText {
+fun PageText.slice(start: Int, end: Int): PageText = slice(start, end, wholeParagraphsOnly = false)
+
+/** A copied fragment inside a sentence must not change its destination list.
+ * Skip partial paragraphs before computing the initial numbers for each depth. */
+fun PageText.clipboardSlice(start: Int, end: Int): PageText {
+  val clip = slice(start, end, wholeParagraphsOnly = true)
+  if (clip.tables.isEmpty() && clip.paragraphs.isEmpty() && (paragraphs.isEmpty() || '\n' !in clip.value)) return clip
+  // Only the two edges can be partial. Explicitly mark an ordinary complete
+  // edge so that it does not inherit the adjacent list at the destination.
+  val lines = clip.paragraphs
+  val last = clip.value.lastIndexOf('\n') + 1
+  val firstIsPlain = (start == 0 || value[start - 1] == '\n') && lines.firstOrNull()?.start != 0
+  val lastIsPlain = last > 0 && last < clip.value.length && lines.lastOrNull()?.start != last &&
+    (end == value.length || value[end] == '\n')
+  if (!firstIsPlain && !lastIsPlain) return clip
+  return clip.copy(paragraphs = buildList {
+    if (firstIsPlain) add(ParagraphSpan(0, plain))
+    addAll(lines)
+    if (lastIsPlain) add(ParagraphSpan(last, plain))
+  })
+}
+
+private fun PageText.slice(start: Int, end: Int, wholeParagraphsOnly: Boolean): PageText {
   require(start in 0..end && end <= value.length)
   require(value.getOrNull(start)?.isLowSurrogate() != true && value.getOrNull(end)?.isLowSurrogate() != true)
   if (start == end) return PageText()
@@ -158,6 +180,7 @@ fun PageText.slice(start: Int, end: Int): PageText {
     for (line in paragraphsForLayout()) {
       if (line.start < first) continue
       if (line.start >= end && end != value.length) break
+      if (wholeParagraphsOnly && (line.start < start || line.end > end && value.getOrNull(end) != '\n')) continue
       val depth = line.style.indent
       val seed = if (seen[depth] || line.number == 0) line.span.numberStart else line.number
       seen[depth] = true

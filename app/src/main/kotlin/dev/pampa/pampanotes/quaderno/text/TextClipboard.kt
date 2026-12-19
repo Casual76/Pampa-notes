@@ -24,7 +24,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 
 /** Converts just the selected text and its inline styles. Never retains the original spans. */
 internal object TextClipboard {
-  private const val MAX_STYLED_LENGTH = 131_072
+  internal const val MAX_STYLED_LENGTH = 131_072
   private const val MAX_SPANS = 1_024
   private const val MAX_OVERLAP = 64
   private val plain = TextStyle()

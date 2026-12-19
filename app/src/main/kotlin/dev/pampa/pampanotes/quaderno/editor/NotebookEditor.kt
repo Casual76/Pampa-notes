@@ -1056,6 +1056,8 @@ internal fun NotebookEditor(
                   announceSheet(resources.getString(R.string.qlotto5_a11y_ruler_snapped, deg))
                 }
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
+                sheet.editor.cutIncludesPhoto = { onNotice(R.string.qn_cut_includes_photo) }
+                sheet.editor.tableTooTall = { onNotice(R.string.qn_table_too_tall) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.state.value.save == SaveState.SAVED) }
@@ -1786,16 +1788,9 @@ internal fun NotebookEditor(
         textEditor.select(offset, offset)
         val created = textEditor.insertTable(rows, cols, headerRow)
         // M10 · Su nota a pagine fisse verifica che la singola tabella entri fisicamente nella pagina.
-        val fitsPaginated = !currentDoc.paginated || run {
-          val regularFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
-          val boldFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
-          val availW = (currentPage.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
-          val maxH = (currentPage.height - 2f * NotebookTextView.MARGIN).toInt()
-          TextTableRenderer.measure(created, availW, regularFace, boldFace, dark = false).totalHeight <= maxH
-        }
-        if (!fitsPaginated) {
+        if (currentDoc.paginated && !TextTableRenderer.fits(context.resources, currentPage, created)) {
           createTable = false
-          onNotice(R.string.qn_figure_too_tall)
+          onNotice(R.string.qn_table_too_tall)
         } else {
           // M7 · Separa l'inserimento tabella dal gruppo Undo della digitazione precedente.
           session.endTypingGroup()
@@ -1835,15 +1830,9 @@ internal fun NotebookEditor(
             val textEditor = PageTextEditor(livePage.text)
             if (!textEditor.updateTable(liveTable.id, rows, headerRow)) return@runCatching true
             val updatedTable = textEditor.page.tables.firstOrNull { it.id == liveTable.id }
-            if (liveDoc.paginated && updatedTable != null) {
-              val regularFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
-              val boldFace = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
-              val availW = (livePage.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
-              val maxH = (livePage.height - 2f * NotebookTextView.MARGIN).toInt()
-              if (TextTableRenderer.measure(updatedTable, availW, regularFace, boldFace, dark = false).totalHeight > maxH) {
-                onNotice(R.string.qn_figure_too_tall)
-                return@runCatching false
-              }
+            if (liveDoc.paginated && updatedTable != null && !TextTableRenderer.fits(context.resources, livePage, updatedTable)) {
+              onNotice(R.string.qn_table_too_tall)
+              return@runCatching false
             }
             session.endTypingGroup()
             session.editFrom(livePage, livePage.copy(text = textEditor.page))

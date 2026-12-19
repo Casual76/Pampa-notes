@@ -3,4 +3,6 @@
   <string name="qn_cut_copy_only">Selection copied. The items are still on the page.</string>
   <string name="qn_selection_internal_only">Image unavailable for other apps. You can paste the copied items in Quaderno.</string>
   <string name="qn_selection_share_unavailable">Could not share the selection. Check that all photos are available.</string>
+  <string name="qn_cut_includes_photo">The selection includes space for a photo. Cut the text separately and use the lasso to move the photo.</string>
+  <string name="qn_table_too_tall">The table is taller than the page. Use fewer rows or a continuous sheet.</string>
 </resources>
