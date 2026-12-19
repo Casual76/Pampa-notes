@@ -203,6 +203,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ingrandisce o riduce lo zoom rispetto al centro del foglio (scorciatoie tastiera Ctrl+ / Ctrl−). */
   fun zoomStep(factor: Double) {
     val current = transform ?: return
+    scroll.reset()
     val center = ScreenPoint(width * 0.5, height * 0.5)
     display(current.zoomBy(factor, center, center), fromScroll = true)
   }
@@ -210,10 +211,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ripristina lo zoom al 100% centrato (scorciatoia tastiera Ctrl+0). */
   fun resetZoom() {
     val current = transform ?: return
-    val center = ScreenPoint(width * 0.5, height * 0.5)
-    if (current.zoom > 0.01) {
-      display(current.zoomBy(1.0 / current.zoom, center, center), fromScroll = true)
-    }
+    if (current.zoom > 0.01) zoomStep(1.0 / current.zoom)
   }
   /** Lotto 5 · Invocato al passaggio su un angolo magnetico del righello per annunci TalkBack puntuali. */
   var onRulerSnap: (Int) -> Unit = {}
@@ -364,6 +362,7 @@ internal open class NotebookSheet(
   var savedSelectionPageId: String = ""
   private var revealCursor = false
   private var pageNeedsLayout = false
+  private var resumeOnLayout = false
   private var switchingPage = false
   private var jumpPending: Int? = null
   private var lastVisibleSignature: List<Any>? = null
@@ -394,6 +393,10 @@ internal open class NotebookSheet(
       onIncomingPhoto(page.id, visibleCenter(), photo)
     }
     editor.onChange = { text ->
+      // Forward delete can edit the word under a stationary caret.
+      if (text.value != page.text.value && editor.hasFocus() && !switchingPage && !readingOnly) {
+        revealCursor = true
+      }
       if (text != page.text) change(page.copy(text = text))
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
@@ -755,6 +758,8 @@ internal open class NotebookSheet(
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
     val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null
+    // display() can populate an initially empty view before the first layout.
+    val restoring = replaced && !continuousJump && hasReadingPoint(page.id)
     // A history command may bind a different page before Compose has replaced its
     // saveable state. Never apply the previous page's highlighted range to this text.
     val cursor = savedSelection?.takeIf {
@@ -782,6 +787,7 @@ internal open class NotebookSheet(
       if (!continuousJump) {
         transform = null
         pageNeedsLayout = true
+        resumeOnLayout = restoring
         clearInkCaches()
       } else {
         jumpPending = safeIndex
@@ -800,6 +806,7 @@ internal open class NotebookSheet(
         try { editor.bind(page.text, dark && page.paperFollowsTheme) } finally { switchingPage = false }
       } else editor.bind(page.text, dark && page.paperFollowsTheme)
       if (bound) {
+        if (geometryChanged && !replaced) scroll.reset()
         study.bind(oldPage, page, sameNote = sameNote && nextStrip.continuous)
         if (geometryChanged && sameNote) study.prunePages(pages.mapTo(hashSetOf()) { it.id })
         this.pages = pages
@@ -874,6 +881,9 @@ internal open class NotebookSheet(
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
       }
     }
+    // Rebinding a saved selection can request a cursor reveal as if it were user input.
+    // Once the page is bound, a new tap, key or change of selection can request it again.
+    if (restoring) revealCursor = false
   }
 
   /** N2b (H5) · Ricostruisce la vista ancorata alla stessa pagina anche al passaggio 2→1 pagine. */
@@ -955,7 +965,7 @@ internal open class NotebookSheet(
   /** N2b / D49 · Porta esplicitamente la cima della pagina [index] in cima alla vista (griglia, frecce, salto). */
   fun scrollToPage(index: Int) {
     val safe = index.coerceIn(pages.indices)
-    scroll.stop()
+    scroll.reset()
     wet.handoff()
     if (safe != activeIndex) activatePage(safe, notifySession = true)
     val view = transform
@@ -997,6 +1007,7 @@ internal open class NotebookSheet(
     pages = pages.toMutableList().apply { set(activeIndex, accepted) }
     val sizeChanged = accepted.width != before.width || accepted.height != before.height
     if (sizeChanged) {
+      scroll.reset()
       strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = activeIndex)
     }
     selection.refresh(accepted)
@@ -1066,6 +1077,7 @@ internal open class NotebookSheet(
   }
 
   fun restore(point: SheetPoint, zoom: Double) {
+    scroll.reset()
     if (width <= 0 || height <= 0) return
     val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
     display(SheetTransform(strip.width, extent, viewport(), zoom = zoom, readingPoint = activeSlot().toStrip(point)))
@@ -1173,8 +1185,11 @@ internal open class NotebookSheet(
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
   }
 
+  private fun hasReadingPoint(id: String) = (lastViewPageId.isEmpty() || lastViewPageId == id) &&
+    (lastView?.get(0) ?: 0.0) > 0
+
   private fun initialView(extent: Double): SheetTransform {
-    lastView?.takeIf { it[0] > 0 && (lastViewPageId.isEmpty() || lastViewPageId == page.id) }?.let {
+    lastView?.takeIf { hasReadingPoint(page.id) }?.let {
       return SheetTransform(strip.width, extent, viewport(), zoom = it[0],
         readingPoint = activeSlot().toStrip(SheetPoint(it[1], it[2])))
     }
@@ -1185,15 +1200,18 @@ internal open class NotebookSheet(
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    val resized = width != lastWidth || height != lastHeight
+    if (resized) scroll.reset()
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
     wetView?.takeIf { it.parent === this }?.layout(0, 0, width, height)
     val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
     // The true height of overflowing text is only known at this point. Applying the old
     // nominal bottom first would overwrite the user's saved reading point.
+    val resuming = pageNeedsLayout && resumeOnLayout
+    resumeOnLayout = false
     var next = if (pageNeedsLayout) initialView(extent) else transform ?: initialView(extent)
     pageNeedsLayout = false
-    val resized = width != lastWidth || height != lastHeight
     if (resized) {
       releaseEyedropperSnapshot()
       next = next.withViewport(viewport())
@@ -1204,10 +1222,11 @@ internal open class NotebookSheet(
     if (rulerVisible && ruler == null) {
       ruler = SheetRuler.centeredIn(width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble())
     }
-    if (next.sheetWidth != strip.width) {
-      next = rebuiltForWidth(strip, extent, viewport(), next)
-    } else if (next.sheetHeight != extent) {
-      next = next.withSheetHeight(extent)
+    // Il testo può aver cambiato l'altezza scorrevole senza modificare la carta.
+    if (next.sheetWidth != strip.width || next.sheetHeight != extent) {
+      scroll.reset()
+      next = if (next.sheetWidth != strip.width) rebuiltForWidth(strip, extent, viewport(), next)
+        else next.withSheetHeight(extent)
     }
     jumpPending?.let { targetIndex ->
       jumpPending = null
@@ -1226,7 +1245,7 @@ internal open class NotebookSheet(
       overflow = textEnd
       post { onOverflow(overflow) }
     }
-    if (editor.hasFocus() && (revealCursor || resized)) {
+    if (editor.hasFocus() && (revealCursor || resized && !resuming)) {
       editor.cursorRect()?.let { cursor ->
         val old = transform
         val slot = activeSlot()
@@ -1683,6 +1702,7 @@ internal open class NotebookSheet(
     super.onWindowFocusChanged(hasWindowFocus)
     commands.windowFocusChanged(hasWindowFocus)
     if (!hasWindowFocus) {
+      scroll.reset()
       cancelTextContact()
       study.cancel()
       touch.cancel()
@@ -1694,6 +1714,7 @@ internal open class NotebookSheet(
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
     if (!isVisible) {
+      scroll.reset()
       commands.invalidateAccess()
       cancelTextContact()
       touch.cancel()

@@ -72,4 +72,40 @@ class ReadingPositionsTest {
     for (key in prefs.all.keys) prefs.edit().putString(key, "not a position").apply()
     assertNull(ReadingPositions(prefs).lastPage(last))
   }
+
+  @Test fun visitingEightyPagesKeepsTheReadingPointOfTheOtherRecentNotes() {
+    val first = NotebookDocument()
+    val second = NotebookDocument()
+    val lecture = NotebookDocument(paginated = true, pages = List(80) { NotePage() })
+    val old = doubleArrayOf(2.0, 480.0, 68_000.0)
+    val book = ReadingPositions(prefs)
+    for (note in listOf(first, second)) {
+      old.copyInto(book.view(note.info.id, note.pages.single().id))
+      book.save(note.info.id, note.pages.single().id)
+    }
+    lecture.pages.forEachIndexed { order, page ->
+      doubleArrayOf(1.5, 500.0, 100.0 + order).copyInto(book.view(lecture.info.id, page.id))
+    }
+    book.save(lecture.info.id, lecture.pages.last().id)
+    val reopened = ReadingPositions(prefs)
+    for (note in listOf(first, second)) {
+      assertEquals(note.pages.single().id, reopened.lastPage(note))
+      assertArrayEquals(old, reopened.view(note.info.id, note.pages.single().id), 0.0)
+    }
+    assertEquals(lecture.pages.last().id, reopened.lastPage(lecture))
+    assertEquals(179.0, reopened.view(lecture.info.id, lecture.pages.last().id)[2], 0.0)
+    assertEquals(48, org.json.JSONArray(prefs.getString("places", null)).length())
+  }
+
+  @Test fun aSecondPageInAnAlreadyFullBookDoesNotEvictAnUnrelatedNote() {
+    val book = ReadingPositions(prefs, capacity = 2)
+    val a = NotebookDocument()
+    val b = NotebookDocument(paginated = true, pages = listOf(NotePage(), NotePage()))
+    book.save(a.info.id, a.pages.first().id)
+    book.save(b.info.id, b.pages.first().id)
+    book.save(b.info.id, b.pages.last().id)
+    val reopened = ReadingPositions(prefs, capacity = 2)
+    assertEquals(a.pages.first().id, reopened.lastPage(a))
+    assertEquals(b.pages.last().id, reopened.lastPage(b))
+  }
 }
