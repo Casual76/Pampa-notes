@@ -32,4 +32,13 @@ class ImmediateHistoryTest {
   @Test fun replacingTheWholeWordDoesNotRestoreTheMiddleTime() = runBlocking {
     lesson().finishAudioDuringCorrections(extra = true, whole = true)
   }
+
+  @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun aPhotoDeliveredInTheMiddleOfAnImeBatchRetainsTheAudioLinks() = runBlocking {
+    photoTypingLesson(ApplicationProvider.getApplicationContext<Application>(), folder.newFolder()) { it() }
+  }
+
+  @Test fun changingPageRetiresOldConnectionsBeforeNewTextArrives() = runBlocking {
+    pageTypingLesson(ApplicationProvider.getApplicationContext<Application>(), folder.newFolder()) { it() }
+  }
 }

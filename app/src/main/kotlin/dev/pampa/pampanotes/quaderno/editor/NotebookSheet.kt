@@ -360,6 +360,13 @@ internal open class NotebookSheet(
   var lastViewPageId: String = ""
   var savedSelection: IntArray? = null
   var savedSelectionPageId: String = ""
+  internal var pageCursor: PageCursor? = null
+
+  private fun useCursor(id: String) {
+    val cursor = pageCursor ?: return
+    savedSelection = cursor.forPage(id)
+    savedSelectionPageId = id
+  }
   private var revealCursor = false
   private var pageNeedsLayout = false
   private var resumeOnLayout = false
@@ -399,8 +406,13 @@ internal open class NotebookSheet(
       }
       if (text != page.text) change(page.copy(text = text))
     }
+    // Equal text can still move a photo that arrived during a delete + reinsert batch.
+    editor.onUnchangedTextMoved = {
+      if (commitPage != null) applyChange(page, commitPage, true, false)
+    }
     editor.onOpenLink = { url -> onOpenLink(url) }
     editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
+    editor.onFocusChangeListener = OnFocusChangeListener { _, focused -> pageCursor?.focused = focused }
     editor.onCursorChange = { start, end ->
       if (!switchingPage && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)) {
         savedSelection?.let {
@@ -762,6 +774,7 @@ internal open class NotebookSheet(
     val restoring = replaced && !continuousJump && hasReadingPoint(page.id)
     // A history command may bind a different page before Compose has replaced its
     // saveable state. Never apply the previous page's highlighted range to this text.
+    if (replaced) useCursor(page.id)
     val cursor = savedSelection?.takeIf {
       replaced && (savedSelectionPageId.isEmpty() || savedSelectionPageId == page.id)
     }?.copyOf()
@@ -881,6 +894,7 @@ internal open class NotebookSheet(
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
       }
     }
+    if (replaced) pageCursor?.resumeTyping(this, cursor)
     // Rebinding a saved selection can request a cursor reveal as if it were user input.
     // Once the page is bound, a new tap, key or change of selection can request it again.
     if (restoring) revealCursor = false
@@ -936,6 +950,7 @@ internal open class NotebookSheet(
     if (!bound) return false
     study.bind(oldPage, target, sameNote = strip.continuous)
     activeIndex = targetIndex
+    useCursor(target.id)
     if (!strip.continuous) {
       strip = PageStrip(pages, paginated, continuousScroll = !horizontalPaging, activeIndex = targetIndex)
     }
@@ -998,8 +1013,9 @@ internal open class NotebookSheet(
   private fun applyChange(
     next: NotePage, commit: ((NotePage, NotePage) -> NotePage?)?, invalidateNow: Boolean, forcePhotoUpdate: Boolean,
   ) {
-    if (readingOnly || next === page || next == page) return
+    if (readingOnly || (next == page && editor.inputBatch?.shiftsOffsets != true)) return
     val accepted = if (commit == null) next else commit(page, next) ?: return
+    if (accepted === page) return
     commands.cancelCut()
     val before = page
     editor.onSettled = null
@@ -1199,6 +1215,23 @@ internal open class NotebookSheet(
     return SheetTransform(strip.width, extent, viewport(), readingPoint = target)
   }
 
+  /** The button may still show the previous layout when finishing a composition. */
+  internal fun measuredOverflow(): Int? {
+    editor.measure(MeasureSpec.makeMeasureSpec(page.width.roundToInt(), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+    return overflowStart()
+  }
+
+  private fun overflowStart(): Int? {
+    if (!paginated || editor.measuredHeight <= page.height || editor.length() == 0) return null
+    val lines = editor.layout ?: return null
+    val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
+    val lastLine = lines.getLineForVertical(room)
+    val start = lines.getLineStart(lastLine)
+    return if (lines.getLineBottom(lastLine) > room &&
+      (start < editor.length() || page.text.paragraphs.lastOrNull()?.start == start)) start else null
+  }
+
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     val resized = width != lastWidth || height != lastHeight
     if (resized) scroll.reset()
@@ -1232,15 +1265,7 @@ internal open class NotebookSheet(
       jumpPending = null
       next = rebuiltForJump(strip, targetIndex, extent, next.viewport, next)
     }
-    val textEnd = if (paginated && editor.height > page.height && editor.length() > 0) {
-      editor.layout?.let { lines ->
-        val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
-        val lastLine = lines.getLineForVertical(room)
-        val start = lines.getLineStart(lastLine)
-        if (lines.getLineBottom(lastLine) > room &&
-          (start < editor.length() || page.text.paragraphs.lastOrNull()?.start == start)) start else null
-      }
-    } else null
+    val textEnd = overflowStart()
     if (overflow != textEnd) {
       overflow = textEnd
       post { onOverflow(overflow) }

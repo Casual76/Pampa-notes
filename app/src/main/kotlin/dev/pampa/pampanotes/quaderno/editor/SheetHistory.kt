@@ -9,23 +9,24 @@ import dev.pampa.pampanotes.quaderno.tools.EditorTool
 internal fun NotebookSheet?.stepHistory(
   session: NotebookSession, redo: Boolean, reading: ReadingPositions? = null,
 ): Boolean {
-  val restored = synchronized(session) {
+  val (before, restored) = synchronized(session) {
     val before = session.state.value
     if (redo) session.redo() else session.undo()
-    session.state.value.takeUnless { it === before }
-  } ?: return false
+    val after = session.state.value
+    if (after === before) return false
+    before to after
+  }
   if (this != null && noteId == session.noteId) {
-    val document = restored.document
     // An empty editable has no cursor context for a diff. Redo of the first word
     // on this same page should let the next keystroke extend that word.
     val continueTyping = redo && (tools.selected == EditorTool.TEXT || editor.hasFocus()) && page.id == restored.page.id &&
       page.text.value.isEmpty() && restored.page.text.value.isNotEmpty()
-    if (page.id != restored.page.id && reading != null) {
-      lastViewPageId = restored.page.id
-      lastView = reading.view(session.noteId, lastViewPageId)
-    }
-    missingMedia = document.missingMedia
-    bind(document.pages, restored.index, tools, dark, document.paginated, horizontalPaging)
+    displayState(restored, reading)
+    // A redo of typing on an existing page can also change the active page.
+    // Only re-creating the missing page may bring back its original selection.
+    if (redo && restored.document.pages.size == before.document.pages.size + 1 &&
+      restored.page.id == page.id && before.document.pages.none { it.id == page.id }
+    ) pageCursor?.redoSplit(this)
     if (continueTyping) editor.setSelection(editor.length())
   }
   return true

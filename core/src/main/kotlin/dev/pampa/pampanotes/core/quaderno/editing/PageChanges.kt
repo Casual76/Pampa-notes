@@ -34,7 +34,7 @@ internal fun NotebookDocument.applyPageChange(
   }
   val images = current.images.applyChanges(before.images, edited.images, PageImage::id)
   val body = when {
-    edited.text == before.text -> current.text
+    edited.text == before.text && (batch?.shiftsOffsets != true || current.text.figures.size <= before.text.figures.size) -> current.text
     before.text.value == current.text.value -> {
       // Equal strings can still be different revisions. Only replay the channels changed
       // by history. The others already carry the IME's exact ranges, even for a batch.
@@ -83,7 +83,14 @@ internal fun NotebookDocument.applyPageChange(
         tables = if (offsets == null) tables else tables.filterNot { it.offset in offsets },
       )
     }
-    else -> current.text.afterHistory(before.text, edited.text) { it.active() }
+    else -> {
+      val replay = current.afterPhotos(before, edited, batch) { it.activeRanges() }
+      when {
+        replay != null -> replay.copy(anchors = replay.anchors.activeRanges())
+        edited.text == before.text -> current.text
+        else -> current.text.afterHistory(before.text, edited.text) { it.active() }
+      }
+    }
   }
   val strokes = if (before.strokes == edited.strokes) current.strokes else {
     val items = current.strokes.applyChanges(before.strokes, edited.strokes, PenStroke::id, fragments)

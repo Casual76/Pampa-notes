@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -68,8 +69,12 @@ class HistoryDispatchTest {
       .getActivitiesInStage(Stage.RESUMED).single().window.decorView))
   }
 
-  private fun open(crossPage: Boolean = false, initial: String = "a") {
-    val first = NotePage(id = "a", text = PageText(initial))
+  private val restore by lazy { androidx.compose.ui.test.junit4.StateRestorationTester(rule) }
+
+  private fun open(
+    crossPage: Boolean = false, initial: String = "a", height: Float = 1528f, restoring: Boolean = false,
+  ) {
+    val first = NotePage(id = "a", height = height, text = PageText(initial))
     val doc = NotebookDocument(info = NoteInfo(id = "n", title = "Lezione"), paginated = true,
       pages = listOf(first, NotePage(id = "b")))
     val store = NotebookStore(File(app.filesDir, "quaderno"))
@@ -88,7 +93,7 @@ class HistoryDispatchTest {
     } else store.save(doc)
     val factory = viewModelFactory { initializer { QuadernoViewModel(app, SavedStateHandle()) } }
     rule.runOnUiThread { model = ViewModelProvider(models, factory)[QuadernoViewModel::class.java] }
-    rule.setContent { QuadernoApp(model) }
+    if (restoring) restore.setContent { QuadernoApp(model) } else rule.setContent { QuadernoApp(model) }
     ready()
     rule.runOnIdle { model.open("n") }
     ready()
@@ -256,5 +261,362 @@ class HistoryDispatchTest {
         anchors = listOf(TextAnchor(2, 4, AudioAnchor("part", 100))))
     }
     assertEquals(expected, written)
+  }
+
+  private fun keyboard() {
+    rule.onNodeWithContentDescription(app.getString(R.string.qtools_keyboard)).performScrollTo().performClick()
+    ready()
+  }
+
+  private fun press(code: Int, ctrl: Boolean = false) {
+    val now = android.os.SystemClock.uptimeMillis()
+    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+    for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+      val handled = activity.dispatchKeyEvent(KeyEvent(now, now, action, code, 0, if (ctrl) KeyEvent.META_CTRL_ON else 0))
+      if (action == KeyEvent.ACTION_DOWN) assertTrue(handled)
+    }
+  }
+
+  private fun onDisk(): List<PageText> {
+    val session = requireNotNull(model.session)
+    assertTrue(runBlocking { session.flush() })
+    val document = NotebookStore(File(app.filesDir, "quaderno")).load("n")
+    document.validate()
+    assertEquals(session.state.value.document, document)
+    return document.pages.map { it.text }
+  }
+
+  @Test fun horizontalSwipeUpdatesTheEditorBeforeAKeyInTheSameFrame() {
+    open(crossPage = true)
+    rule.runOnIdle { model.device.choosePageScrollMode(dev.pampa.pampanotes.quaderno.PageScrollMode.HORIZONTAL) }
+    keyboard()
+    val original = requireNotNull(model.session).state.value.page.text
+    rule.runOnIdle {
+      val sheet = sheet()
+      val old = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+      old.setSelection(3, 1)
+      val down = android.os.SystemClock.uptimeMillis() - 90
+      for (i in 0..6) {
+        val action = when (i) {
+          0 -> MotionEvent.ACTION_DOWN
+          6 -> MotionEvent.ACTION_UP
+          else -> MotionEvent.ACTION_MOVE
+        }
+        val point = MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val coordinates = MotionEvent.PointerCoords().apply {
+          x = sheet.width * (.8f - i * .1f)
+          y = sheet.height * .55f
+          pressure = 1f
+        }
+        val event = MotionEvent.obtain(down, down + 15 * i, action, 1, arrayOf(point), arrayOf(coordinates),
+          0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+      }
+      assertEquals("b", requireNotNull(model.session).state.value.page.id)
+      old.commitText("late", 1)
+      press(KeyEvent.KEYCODE_X)
+    }
+    ready()
+    val pages = onDisk()
+    assertEquals(original, pages[0])
+    assertEquals("xbeta", pages[1].value)
+  }
+
+  @Test fun firstKeyOnNextPageKeepsItsCursorAfterRecreation() {
+    open(crossPage = true, restoring = true)
+    keyboard()
+    val next = requireNotNull(rule.onNodeWithContentDescription(app.getString(R.string.qn_next))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+    rule.runOnIdle {
+      sheet().editor.setSelection(3, 1)
+      assertTrue(next())
+      press(KeyEvent.KEYCODE_X)
+    }
+    ready()
+    restore.emulateSavedInstanceStateRestore()
+    ready()
+    rule.runOnIdle {
+      requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo())).commitText("y", 1)
+    }
+    ready()
+    assertEquals(listOf("alpha", "xybeta"), onDisk().map { it.value })
+  }
+
+  @Test fun continuePageCarriesTheCursorBeforeTheNextEdit() =
+    continuePage(Selection.END, KeyEvent.KEYCODE_X) { it + "x" }
+
+  @Test fun deleteAfterContinueActsOnTheLastCharacterOfTheTail() =
+    continuePage(Selection.END, KeyEvent.KEYCODE_DEL) { it.dropLast(1) }
+
+  @Test fun aSelectionAcrossTheSplitCannotReplaceHalfTheSelectedText() =
+    continuePage(Selection.CROSSING, KeyEvent.KEYCODE_X) { "x" + it }
+
+  @Test fun reversedSelectionEntirelyInTheTailStillRefersToTheSameLetters() =
+    continuePage(Selection.TAIL, KeyEvent.KEYCODE_X) { it.dropLast(2) + "x" }
+
+  private enum class Selection { CROSSING, END, TAIL }
+
+  private fun continuePage(selection: Selection, key: Int, expected: (String) -> String) {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
+    open(initial = body, height = 240f)
+    keyboard()
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+    lateinit var split: List<String>
+    rule.runOnIdle {
+      val editor = sheet().editor
+      when (selection) {
+        Selection.END -> editor.setSelection(body.length)
+        Selection.CROSSING -> editor.setSelection(1, body.length)
+        Selection.TAIL -> editor.setSelection(body.length, body.length - 2)
+      }
+      assertTrue(action())
+      split = requireNotNull(model.session).state.value.document.pages.map { it.text.value }
+      assertEquals(3, split.size)
+      assertTrue(split[1].endsWith("sei"))
+      press(key)
+    }
+    ready()
+    assertEquals(listOf(split.first(), expected(split[1]), ""), onDisk().map { it.value })
+  }
+
+  @Test @Config(sdk = [34])
+  fun insertingAPictureBetweenTwoCorrectionsCannotDoubleTheWord() = addPhotoWhileTyping(at = 2)
+
+  @Test @Config(sdk = [34])
+  fun theMiddleAudioReferenceMovesWithTheWholeWordBelowThePhoto() = addPhotoWhileTyping(at = 0)
+
+  @Test @Config(sdk = [34])
+  fun aPhotoInsideACompositionCannotRestoreTheReplacedCharacters() = addPhotoWhileTyping(at = 2, composing = true)
+
+  private fun addPhotoWhileTyping(at: Int, composing: Boolean = false) {
+    open(crossPage = true)
+    keyboard()
+    val session = requireNotNull(model.session)
+    val input = rule.runOnIdle {
+      val ime = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
+      sendPhoto(ime, at)
+      if (composing) {
+        ime.setSelection(1, 3)
+        assertTrue(ime.setComposingText("xx", 1))
+      } else {
+        assertTrue(ime.beginBatchEdit())
+        ime.setSelection(0, 1)
+        assertTrue(ime.commitText("A", 1))
+        ime.setSelection(4, 5)
+        assertTrue(ime.commitText("A", 1))
+      }
+      ime
+    }
+    ready()
+    val withPhoto = session.state.value.page.text
+    rule.runOnIdle {
+      assertEquals(at, withPhoto.figures.single().offset)
+      if (composing) input.finishComposingText() else input.endBatchEdit()
+      assertEquals(session.state.value.page.text.value, sheet().editor.text.toString())
+    }
+    val page = onDisk().first()
+    assertEquals(if (composing) "axx\nha" else "AlphA".replaceRange(at, at, "\n"), page.value)
+    assertEquals(if (composing) 3 else at, page.figures.single().offset)
+    if (!composing) {
+      val linked = page.anchors.joinToString("") { page.value.substring(it.start, it.end) }
+      assertEquals("lp", linked)
+      assertTrue(page.anchors.all { it.audio == AudioAnchor("part", 100) })
+      // A reserved line inserted inside the italic word inherits its style.
+      // Both capitalizations leave all ranges exactly as after photo insertion.
+      assertEquals(withPhoto.copy(value = page.value), page)
+      val middle = if (at == 2) 1 else 2
+      assertEquals(listOf(TextSpan(middle, 4, TextStyle(italic = true))), page.spans)
+    }
+  }
+
+  private fun sendPhoto(ime: android.view.inputmethod.InputConnection, at: Int) {
+    val uri = android.net.Uri.parse("content://example.quaderno/lessons/1")
+    val bytes = java.io.ByteArrayOutputStream()
+    val bitmap = android.graphics.Bitmap.createBitmap(40, 10, android.graphics.Bitmap.Config.ARGB_8888)
+    try {
+      bitmap.eraseColor(android.graphics.Color.BLUE)
+      assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes))
+    } finally { bitmap.recycle() }
+    org.robolectric.Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.toByteArray().inputStream() }
+    ime.setSelection(at, at)
+    val description = android.content.ClipDescription("prova", arrayOf("image/png"))
+    assertTrue(ime.commitContent(android.view.inputmethod.InputContentInfo(uri, description, null), 0, null))
+  }
+
+  @Test fun startOfPageAndPhysicalKeyboardSurviveAWindowRecreation() {
+    open(crossPage = true, restoring = true)
+    keyboard()
+    val next = requireNotNull(rule.onNodeWithContentDescription(app.getString(R.string.qn_next))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+    rule.runOnIdle {
+      assertTrue(next())
+      press(KeyEvent.KEYCODE_FORWARD_DEL)
+      assertEquals(0, sheet().editor.selectionStart)
+      assertEquals("eta", sheet().editor.text.toString())
+    }
+    ready()
+    restore.emulateSavedInstanceStateRestore()
+    ready()
+    rule.runOnIdle {
+      assertEquals(0, sheet().editor.selectionStart)
+      assertEquals(0, sheet().editor.selectionEnd)
+      press(KeyEvent.KEYCODE_Y)
+    }
+    ready()
+    assertEquals(listOf("alpha", "yeta"), onDisk().map { it.value })
+  }
+
+  @Test fun textCommittedAtTheLastInstantChangesTheOverflowOffset() {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
+    open(initial = body, height = 240f)
+    keyboard()
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+    rule.runOnIdle {
+      val old = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
+      old.beginBatchEdit()
+      old.setSelection(0, 0)
+      old.commitText("nota ", 1)
+      assertTrue(action())
+      old.endBatchEdit()
+    }
+    ready()
+    assertEquals(listOf("nota uno\ndue\ntre", "quattro\ncinque\nsei", ""), onDisk().map { it.value })
+  }
+
+  @Test fun repeatingTheSplitPutsTheCaretBackAfterTheLastWord() {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
+    open(initial = body, height = 240f)
+    keyboard()
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+      .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+    rule.runOnIdle {
+      sheet().editor.setSelection(body.length)
+      assertTrue(action())
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+      press(KeyEvent.KEYCODE_Y, ctrl = true)
+      press(KeyEvent.KEYCODE_X)
+    }
+    ready()
+    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nseix", ""), onDisk().map { it.value })
+  }
+
+  @Test @Config(sdk = [34])
+  fun retypingTheSameLastLetterDoesNotReattachItsOldAudio() {
+    open(crossPage = true)
+    keyboard()
+    val input = rule.runOnIdle {
+      val ime = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
+      sendPhoto(ime, 2)
+      ime.beginBatchEdit()
+      ime.setSelection(1, 3)
+      assertTrue(ime.commitText("X", 1))
+      assertTrue(ime.commitText("p", 1))
+      ime
+    }
+    ready()
+    rule.runOnIdle { input.endBatchEdit() }
+    val page = onDisk().first()
+    assertEquals("aX\npha", page.value)
+    assertTrue(page.anchors.isEmpty())
+    rule.runOnIdle {
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+      press(KeyEvent.KEYCODE_Y, ctrl = true)
+    }
+    assertEquals(page, onDisk().first())
+  }
+
+  @Test @Config(sdk = [34])
+  fun reorderingIdenticalLettersMovesOnlyTheInterveningPhoto() {
+    open(initial = "aaaa")
+    keyboard()
+    val input = rule.runOnIdle {
+      val ime = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
+      sendPhoto(ime, 2)
+      ime.beginBatchEdit()
+      ime.setSelection(0, 1)
+      ime.commitText("", 1)
+      ime.setSelection(3, 3)
+      ime.commitText("a", 1)
+      ime
+    }
+    ready()
+    rule.runOnIdle {
+      assertEquals(2, requireNotNull(model.session).state.value.page.text.figures.single().offset)
+      input.endBatchEdit()
+      assertEquals("a\naaa", sheet().editor.text.toString())
+    }
+    assertEquals(1, onDisk().first().figures.single().offset)
+  }
+
+  private fun continueAction() = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+    .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+
+  @Test fun repeatingATypedLetterIsNotAnotherPageSplit() {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
+    open(initial = body, height = 240f)
+    keyboard()
+    val split = continueAction()
+    rule.runOnIdle {
+      val field = sheet().editor
+      field.setSelection(body.length, body.length - 3)
+      assertTrue(split())
+      field.setSelection(field.length())
+      press(KeyEvent.KEYCODE_A)
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+    }
+    ready()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_prev)).performClick()
+    ready()
+    rule.runOnIdle {
+      press(KeyEvent.KEYCODE_Y, ctrl = true)
+      val field = sheet().editor
+      assertEquals("quattro\ncinque\nseia", field.text.toString())
+      assertEquals(field.selectionStart, field.selectionEnd)
+      press(KeyEvent.KEYCODE_X)
+    }
+    assertEquals("quattro\ncinque\nseia", onDisk()[1].value.replace("x", ""))
+  }
+
+  @Test fun afterTwoSplitsRepeatingTheFirstStillRestoresItsCaret() {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei\nsette\notto\nnove"
+    open(initial = body, height = 240f)
+    keyboard()
+    repeat(2) {
+      val split = continueAction()
+      rule.runOnIdle {
+        val field = sheet().editor
+        field.setSelection(field.length())
+        assertTrue(split())
+      }
+      ready()
+    }
+    rule.runOnIdle {
+      repeat(2) { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+      press(KeyEvent.KEYCODE_Y, ctrl = true)
+      press(KeyEvent.KEYCODE_X)
+    }
+    assertEquals("quattro\ncinque\nsei\nsette\notto\nnovex", onDisk()[1].value)
+  }
+
+  @Test fun theSplitSelectionSurvivesRecreationBetweenUndoAndRedo() {
+    val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
+    open(initial = body, height = 240f, restoring = true)
+    keyboard()
+    val split = continueAction()
+    rule.runOnIdle {
+      sheet().editor.setSelection(body.length, body.length - 3)
+      assertTrue(split())
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+    }
+    ready()
+    restore.emulateSavedInstanceStateRestore()
+    ready()
+    rule.runOnIdle {
+      press(KeyEvent.KEYCODE_Y, ctrl = true)
+      press(KeyEvent.KEYCODE_X)
+    }
+    assertEquals("quattro\ncinque\nx", onDisk()[1].value)
   }
 }
