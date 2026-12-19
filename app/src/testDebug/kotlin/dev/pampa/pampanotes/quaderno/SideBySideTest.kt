@@ -639,4 +639,11 @@ class SideBySideTest {
   }
 
   @Test fun theWholeLesson() { assertEquals(2, desk.wholeLesson(narrow = 700, wide = 1280)) }
+
+  /** The shape of a portrait tablet: more than one page in each half. */
+  @Test fun theWholeLessonInATallWindow() {
+    val tall = SideBySide(rule, ApplicationProvider.getApplicationContext(),
+      { ShadowLooper.idleMainLooper(it, TimeUnit.MILLISECONDS) }, width = 720, height = 1230)
+    assertEquals(2, tall.wholeLesson(narrow = 600, wide = 720))
+  }
 }
