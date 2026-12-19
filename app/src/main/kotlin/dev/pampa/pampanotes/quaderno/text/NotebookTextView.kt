@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.text
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
@@ -103,12 +104,27 @@ class NotebookTextView(context: Context) : EditText(context) {
     imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
     setSingleLine(false)
     setHorizontallyScrolling(false)
+    // Use the paper layout's first-strong rule. Numbers, formulae and empty
+    // paragraphs have no strong letter and must not follow the window direction.
+    textDirection = TEXT_DIRECTION_FIRST_STRONG_LTR
     isVerticalScrollBarEnabled = false
     minimumHeight = 0
     minimumWidth = 0
     setLineSpacing(0f, 1f)
     setPadding(MARGIN, MARGIN, MARGIN, MARGIN)
-    typeface = resources.getFont(EngineR.font.inter_regular)
+    // TextView clips glyphs at its padding, even when they extend beyond their
+    // advance (e.g. italic f). Reserve the margin in its drawing clip. Clear
+    // the paint's shadow so the native layout and caret still draw in one pass.
+    setShadowLayer(MARGIN.toFloat(), 0f, 0f, Color.TRANSPARENT)
+    paint.clearShadowLayer()
+    // Keep the app's accessibility settings on controls. Document glyphs have fixed
+    // coordinates like the handwriting beneath them, including in the printed copy.
+    typeface = regularFace
+    paint.typeface = regularFace
+    if (Build.VERSION.SDK_INT >= 35) {
+      isLocalePreferredLineHeightForMinimumUsed = false
+      setUseBoundsForWidth(false)
+    }
     setTextSize(TypedValue.COMPLEX_UNIT_PX, BASE_SIZE)
     setTextColor(Color.BLACK)
     setSelection(0)
@@ -247,6 +263,16 @@ class NotebookTextView(context: Context) : EditText(context) {
     settle()
   }
 
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // TextView can reapply the new system bold setting to an already open editor.
+    if (paint.typeface != regularFace) {
+      paint.typeface = regularFace
+      requestLayout()
+      invalidate()
+    }
+  }
+
   override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
     super.onFocusChanged(focused, direction, previouslyFocusedRect)
     if (ready && !focused) {
@@ -308,14 +334,27 @@ class NotebookTextView(context: Context) : EditText(context) {
     val lines = layout ?: return super.onDraw(canvas)
     val styled = editor.page.paragraphs.isNotEmpty()
     val hasTables = editor.page.tables.isNotEmpty()
-    if (!styled && editor.page.figures.isEmpty() && !hasTables) return super.onDraw(canvas)
+    val selected = hasSelection()
+    if (!selected && !styled && editor.page.figures.isEmpty() && !hasTables) return super.onDraw(canvas)
     canvas.withSave {
       if (editor.page.figures.isNotEmpty() || hasTables) lines.clipPhotoSpaces(canvas, totalPaddingTop)
       val atEnd = isFocused && isCursorVisible && selectionStart == lines.text.length && selectionEnd == selectionStart
       val shift = if (styled && atEnd) lines.caretHorizontal(selectionEnd) - lines.getPrimaryHorizontal(selectionEnd) else 0f
       canvas.getClipBounds(drawClip)
       val y = totalPaddingTop + lines.getLineTop(lines.lineCount - 1)
-      if (shift == 0f || y >= drawClip.bottom) {
+      if (selected) {
+        // A trailing space can extend a native selection beyond the last glyph.
+        // In the two margins draw only the glyphs, without the selection path.
+        val left = totalPaddingLeft
+        val right = width - totalPaddingRight
+        canvas.withClip(left, drawClip.top, right, drawClip.bottom) { super.onDraw(canvas) }
+        if (drawClip.left < left || drawClip.right > right) canvas.withSave {
+          if (clipOutRect(left, drawClip.top, right, drawClip.bottom)) {
+            translate(left.toFloat(), totalPaddingTop.toFloat())
+            lines.draw(this)
+          }
+        }
+      } else if (shift == 0f || y >= drawClip.bottom) {
         super.onDraw(canvas)
       } else {
         // Keep the native blinking caret on the empty list row. No sentinel
