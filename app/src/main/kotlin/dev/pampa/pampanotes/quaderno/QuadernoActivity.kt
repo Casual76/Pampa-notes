@@ -73,9 +73,11 @@ import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
+import dev.pampa.pampanotes.quaderno.library.LibraryToolbarTouches
 import dev.pampa.pampanotes.quaderno.library.NoteTemplateSheet
 import dev.pampa.pampanotes.quaderno.library.NotebookLibrary
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.library.libraryToolbarHost
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanOverlay
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import dev.pampa.pampanotes.quaderno.output.PdfPaginationPreviewSheet
@@ -414,6 +416,7 @@ private fun NotebookPages(
     onDismiss = model::dismissIncomingShare,
   )
   // Indietro (D55 / NUCLEO §5.4): la nota o il documento non apribile torna a chi l'ha aperto, le Impostazioni alla biblioteca.
+  val libraryToolbar = remember { LibraryToolbarTouches() }
   FluidPageHost(
     stack = stack,
     onBack = {
@@ -423,7 +426,8 @@ private fun NotebookPages(
         else -> model.closeSettings()
       }
     },
-    modifier = Modifier.fillMaxSize(), backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled,
+    modifier = Modifier.fillMaxSize().libraryToolbarHost(libraryToolbar.takeIf { stack.last() == LIBRARY_PAGE }),
+    backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled,
   ) { key ->
     if (key == SETTINGS_PAGE) {
       QuadernoSettingsPage(
@@ -497,6 +501,7 @@ private fun NotebookPages(
         },
         extras = LibraryExtras(
           navigation = model.libraryNavigation,
+          toolbar = libraryToolbar,
           opened = model.device.opened.at,
           recordings = model.recordingsOnly,
           types = DocumentTypes.available(model.device.previewTypes),

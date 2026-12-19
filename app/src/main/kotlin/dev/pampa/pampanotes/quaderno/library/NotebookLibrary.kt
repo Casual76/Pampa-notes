@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,13 +27,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.isSpecified
@@ -158,7 +165,19 @@ internal class LibraryExtras(
   /** Lotto E · Eliminazione globale di un tag da sidebar (D54-safe), con esito count per uscire dalla vista tag. */
   val onDeleteTag: ((tag: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
   val navigation: LibraryNavigation? = null,
+  val toolbar: LibraryToolbarTouches? = null,
 )
+
+/** The screen and its optional tabs share a controller. During a selection R38
+ * reuses the bottom surface for the actions, then gives it back to the tabs. */
+@Composable
+private fun LibraryPane(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+  val chrome = rememberFluidChromeController()
+  val scrollToTop = remember { FluidScrollToTopBus() }
+  ProvideFluidChrome(chrome, bottomInset = LocalFluidBottomInset.current, scrollToTop = scrollToTop) {
+    Box(modifier, content = content)
+  }
+}
 
 @Composable
 internal fun LibrarySurface(modifier: Modifier, content: @Composable () -> Unit) {
@@ -449,7 +468,11 @@ internal fun LibraryBrowser(
     }
   }
 
+  val input = LocalInputModeManager.current
+  var focusSelection by remember { mutableStateOf(false) }
+
   fun startSelection(id: String?) {
+    focusSelection = id == null && input.inputMode == InputMode.Keyboard
     focus.clearFocus()
     searching = false
     choice.start(id)
@@ -620,7 +643,7 @@ internal fun LibraryBrowser(
   val pageBackdrop = rememberGlassBackdrop()
   val sideBackdrop = rememberGlassBackdrop()
   val pillScroll = rememberFluidFloatingTabBarScrollConnection()
-  val pill = effectiveTypes.size > 1 && !selecting
+  val pill = effectiveTypes.size > 1
   val metrics = rememberFluidScreenMetrics()
   val folderState = key(current) { rememberLazyListState() }
   val collectionState = key(view) { rememberLazyListState() }
@@ -681,11 +704,49 @@ internal fun LibraryBrowser(
           content = placesContent,
         )
       }
-      Box(
+      LibraryPane(
         Modifier.weight(1f).fillMaxHeight().fluidDrawerObscured(drawer)
           .then(if (pill) Modifier.nestedScroll(pillScroll) else Modifier),
       ) {
         Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop)) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val reduced = LocalFluidMotionPolicy.current.reducedMotion
+    LaunchedEffect(selecting, focusSelection) {
+      if (selecting && focusSelection) {
+        // With the page host the new toolbar joins focus traversal only on arrival.
+        // On wide RTL layouts the sidebar would otherwise be the last focus group.
+        if (reduced) withFrameNanos { } else awaitLibraryBar()
+        if (input.inputMode == InputMode.Keyboard && host?.isPresenting != true) {
+          focus.moveFocus(if (rtl && wide) FocusDirection.Left else FocusDirection.Previous)
+        }
+      }
+      focusSelection = false
+    }
+    val row = when {
+      selecting -> LibraryBar.Selection
+      inTrash -> LibraryBar.Trash
+      searching -> LibraryBar.Typing
+      filtered -> LibraryBar.Results
+      inFolder && writes -> LibraryBar.Create
+      view == LibraryView.Recordings && writes -> LibraryBar.Recordings
+      else -> LibraryBar.Browse
+    }
+    val keyAction: (KeyEvent) -> Boolean = keyboard@{ event ->
+      if (event.type != KeyEventType.KeyDown || host?.isPresenting == true) return@keyboard false
+      if (focusSelection) focusSelection = false
+      val shortcut = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
+      when {
+        event.key == Key.Escape && selecting -> choice.exit()
+        event.key == Key.Escape && goBack != null -> goBack()
+        shortcut && event.key == Key.F && !selecting && !inTrash -> searching = true
+        shortcut && event.key == Key.A && !searching && ids.isNotEmpty() -> choice.selectAll(ids)
+        else -> return@keyboard false
+      }
+      true
+    }
+    val selectionKey = keyAction.takeIf {
+      selecting && sheet == null && coverId == null && folderMenuId == null && batchTagIds.isEmpty()
+    }
     FluidScreen(
       title = when {
         filtered -> stringResource(R.string.qlibrary_results)
@@ -701,25 +762,16 @@ internal fun LibraryBrowser(
         inFolder -> folderState
         else -> collectionState
       },
-      modifier = Modifier.onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown || host?.isPresenting == true) return@onPreviewKeyEvent false
-        val shortcut = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
-        when {
-          event.key == Key.Escape && selecting -> choice.exit()
-          event.key == Key.Escape && goBack != null -> goBack()
-          shortcut && event.key == Key.F && !selecting && !inTrash -> searching = true
-          shortcut && event.key == Key.A && !searching && ids.isNotEmpty() -> choice.selectAll(ids)
-          else -> return@onPreviewKeyEvent false
-        }
-        true
-      },
+      modifier = Modifier.libraryToolbarTouches(row, goBack != null, extras.toolbar, selectionKey).onPreviewKeyEvent(keyAction),
       onBack = goBack,
       ambient = FluidAmbient(tone = FluidHeroTone.PrimaryToSecondary),
       metrics = metrics,
       contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
       extraBottomPadding = if (pill) FluidFloatingTabBarDefaults.ContentInset else 0.dp,
-      search = if (selecting || inTrash) null else FluidSearchSpec(
+      // Keep navigation and selection in the same R38 toolbar while the lens travels.
+      search = FluidSearchSpec(
         query = query,
+        showsAtRest = !selecting && !inTrash,
         onQueryChange = {
           changeQuery(it)
           searchState.requestScrollToItem(0)
@@ -1078,8 +1130,8 @@ internal fun LibraryBrowser(
             types = effectiveTypes,
             selected = type,
             onSelect = { next ->
-              choice.exit()
-              typeKey = next.key
+              // R38 can deliver one last touch to the tabs as the actions take over.
+              if (!choice.active) typeKey = next.key
             },
             scroll = pillScroll,
             backdrop = pageBackdrop,
