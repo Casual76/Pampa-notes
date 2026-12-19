@@ -55,6 +55,9 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var onIncomingPhoto: ((IncomingPhoto) -> Boolean)? = null
   internal var endTypingGroup: () -> Unit = {}
   internal var clipboardError: () -> Unit = {}
+  internal var cutIncludesPhoto: () -> Unit = { clipboardError() }
+  internal var tableTooTall: () -> Unit = { clipboardError() }
+  internal var acceptsTable: (TextTable) -> Boolean = { true }
   /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
   internal var sensitiveClipboard: Boolean = false
   internal var clipboardNoteId: String? = null
@@ -296,18 +299,26 @@ class NotebookTextView(context: Context) : EditText(context) {
     return clipboard.connection(outAttrs, input)
   }
 
-  internal fun pastePhoto(): Boolean = clipboard.paste(imageOnly = true)
+  internal fun pastePhoto(): Boolean = clipboard.paste(imageOnly = true) == NotebookClipboard.Result.DONE
 
-  internal fun replaceSelection(fragment: PageText?): Boolean {
+  private fun reportClipboard(result: NotebookClipboard.Result) {
+    when (result) {
+      NotebookClipboard.Result.DONE -> Unit
+      NotebookClipboard.Result.FAILED -> clipboardError()
+      NotebookClipboard.Result.PHOTO -> cutIncludesPhoto()
+      NotebookClipboard.Result.TABLE_TOO_TALL -> tableTooTall()
+    }
+  }
+
+  internal fun replaceSelection(fragment: PageText?, rejoin: Boolean = false): Boolean {
     finishEditing()
     val previous = editor.page
     if (fragment != null) {
-      if (!editor.paste(fragment, recordingTime())) return false
+      if (!rejoin) editor.forgetCut()
+      if (!editor.pasteClipboard(fragment, recordingTime())) return false
     } else {
-      val start = minOf(editor.selectionStart, editor.selectionEnd)
-      val end = maxOf(editor.selectionStart, editor.selectionEnd)
-      if (start == end) return false
-      editor.replace(start, end, "")
+      if (editor.selectionStart == editor.selectionEnd) return false
+      editor.cutSelection()
     }
     render(true, editor.selectionEnd)
     if (editor.page != previous) {
@@ -530,12 +541,10 @@ class NotebookTextView(context: Context) : EditText(context) {
     when {
       id == android.R.id.undo -> history(false)
       id == android.R.id.redo -> history(true)
-      id == android.R.id.cut || id == android.R.id.copy -> {
-        if (!clipboard.copy(cut = id == android.R.id.cut)) clipboardError()
-      }
-      id == android.R.id.paste || id == android.R.id.pasteAsPlainText -> {
-        if (!clipboard.paste(plain = id == android.R.id.pasteAsPlainText)) clipboardError()
-      }
+      id == android.R.id.cut || id == android.R.id.copy ->
+        reportClipboard(clipboard.copy(cut = id == android.R.id.cut))
+      id == android.R.id.paste || id == android.R.id.pasteAsPlainText ->
+        reportClipboard(clipboard.paste(plain = id == android.R.id.pasteAsPlainText))
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.bold -> toggleBold()
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.italic -> toggleItalic()
       Build.VERSION.SDK_INT >= 34 && id == android.R.id.underline -> toggleUnderline()

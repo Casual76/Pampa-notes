@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.text
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.res.Resources
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.text.TextPaint
 import android.text.style.UpdateLayout
 import androidx.core.graphics.withClip
 import androidx.core.net.toUri
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
@@ -38,6 +40,15 @@ internal object TextTableRenderer {
   private const val CELL_FONT_SCALE = 0.9f
   private const val BORDER_WIDTH = 1.5f
   private const val MAX_CACHED_TABLES = 48
+
+  /** Apply the same page limit to creating, editing and pasting a table. */
+  fun fits(resources: Resources, page: NotePage, table: TextTable): Boolean {
+    val regular = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
+    val bold = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
+    val width = (page.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
+    val height = (page.height - 2f * NotebookTextView.MARGIN).toInt()
+    return measure(table, width, regular, bold, dark = false).totalHeight <= height
+  }
 
   private data class CacheKey(val table: TextTable, val width: Int, val dark: Boolean)
 

@@ -30,6 +30,12 @@ Con una nota di prova già salvata, traccia alcune righe. In **Diagnostica prest
 
 Dopo un'interruzione Quaderno avvisa se ha recuperato gli ultimi tratti. Se la nota è cambiata, **Crea nota** conserva la grafia su fogli bianchi nella stessa cartella, lasciando intatta la nota aperta. **Non ora** rimanda la scelta alla prossima apertura. La protezione aggiuntiva delle singole pennate resta sospesa durante la registrazione, sulle note bloccate e per le modifiche miste in attesa di salvataggio.
 
+## Incollare una tabella
+
+1. Scrivi una voce con una casella spuntata, inserisci una tabella e scrivi una frase sotto. Seleziona le righe con la tabella e scegli **Taglia**. Incolla in fondo a una nota di prova. Riaprila e modifica una cella.
+2. Incolla ancora e verifica che le due tabelle siano indipendenti. Con Ctrl o Cmd più Maiusc+V controlla che compaiano le celle come testo.
+3. Prova a tagliare un paragrafo con una foto che segue il testo. Il messaggio spiega perché la foto non può seguire il taglio. La frase, la foto e gli appunti precedenti devono restare intatti. Usa il lazo per copiare una foto come oggetto del foglio.
+
 ## Blocco della nota e appunti
 
 Usa una nota di prova con testo, una foto e qualche tratto. Per provare l'impronta o il PIN serve un dispositivo su cui il blocco schermo sia già configurato.

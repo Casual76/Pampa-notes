@@ -37,6 +37,7 @@ import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.io.File
@@ -419,6 +420,7 @@ internal open class NotebookSheet(
       if (commitPage != null) applyChange(page, commitPage, true, false)
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
+    editor.acceptsTable = { !paginated || TextTableRenderer.fits(resources, page, it) }
     editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
     editor.onFocusChangeListener = OnFocusChangeListener { _, focused -> pageCursor?.focused = focused }
     editor.onCursorChange = { start, end ->

@@ -11,8 +11,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputContentInfo
 import dev.pampa.pampanotes.core.quaderno.model.PageText
-import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
-import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import java.util.WeakHashMap
@@ -21,6 +19,8 @@ import java.util.WeakHashMap
 internal class NotebookClipboard(private val view: NotebookTextView) {
   private val allowed get() = view.clipboardAllowed?.invoke() != false
   private val manager get() = view.context.getSystemService(ClipboardManager::class.java)
+  private var pageInput = 0L
+  private var lastCut: NoteTextClipboard.Receipt? = null
   private val active = WeakHashMap<PageConnection, Unit>()
   private val retired by lazy {
     object : BaseInputConnection(View(view.context), true) {
@@ -30,6 +30,8 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
   }
 
   fun invalidatePageInput() {
+    pageInput++
+    lastCut = null
     active.keys.toList().forEach { it.closeConnection() }
   }
 
@@ -55,48 +57,68 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
   }
 
-  fun copy(cut: Boolean): Boolean {
-    if (!allowed) return false
+  enum class Result { DONE, FAILED, PHOTO, TABLE_TOO_TALL }
+
+  fun copy(cut: Boolean): Result {
+    if (!allowed) return Result.FAILED
     view.finishEditing()
     val start = minOf(view.selectionStart, view.selectionEnd)
     val end = maxOf(view.selectionStart, view.selectionEnd)
-    if (start !in 0 until end || end > view.pageText.value.length) return false
-    val clip = view.pageText.slice(start, end)
-    try {
-      val encoded = TextClipboard.encode(clip)
-      if (cut) {
-        val copy = TextClipboard.decode(encoded)
-        if (copy.value != clip.value || copy.spans != PageTextEditor(clip).runs) return false
-      }
+    val original = view.pageText
+    val owner = view.clipboardNoteId
+    val binding = pageInput
+    if (start !in 0 until end || end > original.value.length) return Result.FAILED
+    if (cut && original.figures.any { it.offset in start until end }) return Result.PHOTO
+    val receipt = try {
+      val clip = BodyClipboard.selection(original, start, end)
+      val encoded = BodyClipboard.encode(clip)
+      if (cut && !BodyClipboard.canCut(clip, encoded)) return Result.FAILED
       val sensitive = view.sensitiveClipboard || view.clipboardProtected?.invoke() == true
-      if (!allowed || !NoteTextClipboard.copy(view.context, view.clipboardNoteId, encoded, sensitive)) return false
+      if (!allowed) return Result.FAILED
+      NoteTextClipboard.copyConfirmed(view.context, owner, encoded, sensitive) ?: return Result.FAILED
     } catch (_: RuntimeException) {
-      return false
+      return Result.FAILED
     }
-    if (cut) return allowed && view.replaceSelection(null)
-    return true
+    lastCut = null
+    if (cut) {
+      // Publishing to Android can itself change the selection or the bound page.
+      if (!allowed || view.clipboardNoteId != owner || pageInput != binding) return Result.FAILED
+      view.finishEditing()
+      if (!allowed || view.pageText !== original || view.clipboardNoteId != owner || pageInput != binding ||
+        minOf(view.selectionStart, view.selectionEnd) != start || maxOf(view.selectionStart, view.selectionEnd) != end ||
+        !view.replaceSelection(null)) return Result.FAILED
+      if (pageInput == binding) lastCut = receipt
+    }
+    return Result.DONE
   }
 
-  fun paste(plain: Boolean = false, imageOnly: Boolean = false): Boolean {
-    if (!allowed) return false
+  fun paste(plain: Boolean = false, imageOnly: Boolean = false): Result {
+    if (!allowed) return Result.FAILED
     val clip = try {
       manager?.primaryClip
     } catch (_: RuntimeException) {
       null
-    } ?: return false
-    if (clip.itemCount != 1) return false
+    } ?: return Result.FAILED
+    if (clip.itemCount != 1) return Result.FAILED
     val item = clip.getItemAt(0)
-    if (item.intent != null) return false
+    if (item.intent != null) return Result.FAILED
     if (item.uri != null) {
-      if (plain) return false
-      val photo = IncomingPhoto.fromClip(clip) ?: return false
+      if (plain) return Result.FAILED
+      val photo = IncomingPhoto.fromClip(clip) ?: return Result.FAILED
       view.finishEditing()
-      return photo.offer { allowed && view.onIncomingPhoto?.invoke(it) == true }
+      return if (photo.offer { allowed && view.onIncomingPhoto?.invoke(it) == true }) Result.DONE else Result.FAILED
     }
-    if (imageOnly) return false
-    val content = item.text ?: return false
-    if (content.isEmpty()) return false
-    val fragment = if (plain) PageText(content.toString()) else TextClipboard.decode(content)
-    return allowed && view.replaceSelection(fragment)
+    if (imageOnly) return Result.FAILED
+    val content = item.text ?: return Result.FAILED
+    if (content.isEmpty()) return Result.FAILED
+    val fragment = if (plain) PageText(content.toString()) else BodyClipboard.decode(content)
+    if (fragment.tables.isNotEmpty()) {
+      view.finishEditing()
+      if (fragment.tables.any { !view.acceptsTable(it) }) return Result.TABLE_TOO_TALL
+    }
+    val rejoin = !plain && lastCut?.matches(clip) == true
+    if (!allowed || !view.replaceSelection(fragment, rejoin)) return Result.FAILED
+    lastCut = null
+    return Result.DONE
   }
 }

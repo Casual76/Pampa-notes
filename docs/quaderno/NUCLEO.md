@@ -81,7 +81,7 @@ Ramo `t3/notes-quaderno` a `d2eb5e1` (worktree `quaderno`). Letti `PIANO-QUADERN
 | Testo e penna insieme | OneNote: inchiostro libero sopra il testo | Il testo scorre sopra l'inchiostro, che non si sposta mai (D04) | È una scelta. Va solo ripetuta nelle prove N7 | — | — |
 | Cursore e selezione | Standard | `EditText` nativo con maniglie, Ctrl+A/B/I/U/C/X/V/Z/Y (`NotebookTextView.kt:39,319-321`) | Nessuno | — | — |
 | Trova e sostituisci | Samsung trova. OneNote trova (sostituisce su desktop) | Trova e sostituisci nel testo digitato, Trova nel PDF, Ctrl+F (`A/editor/NotebookFindPanel.kt`, `C/editing/NotebookFind.kt`) | Nessuno | — | — |
-| Incolla con formato | Sì | Formato conservato, e Maiusc+V per adottare lo stile di destinazione | Nessuno | — | — |
+| Incolla con formato | Sì | Caratteri, paragrafi completi e tabelle modificabili. Ctrl o Cmd più Maiusc+V per incollare come testo semplice. [Prova AJ01](PROVE.md#appunti-di-testo-e-tabelle-del-lotto-aj) | Il taglio si ferma davanti a una foto legata alla riga. | — | — |
 
 ### 1.3 Pagine e carta
 
