@@ -4,6 +4,7 @@ import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import dev.pampa.pampanotes.core.quaderno.ink.TapeBounds
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -188,13 +189,13 @@ internal class TapeShape {
      * How far the base reaches past the strip on each side, as a fraction of the width: enough
      * for the rounded corner (CORNER × (1 − 1/√2)) and the smoothing of the curve to stay outside.
      */
-    const val EXPAND = .08f
+    const val EXPAND = TapeBounds.EXPAND
     /** Quanto il contorno può scostarsi da quello esatto, come frazione della larghezza. */
     private const val TOLERANCE = .001f
     /** Largest push of the edge, as a fraction of the width. */
-    const val ROUGHNESS = .022f
-    const val MIN_ROUGHNESS = .2f
-    const val MAX_ROUGHNESS = 2.4f
+    const val ROUGHNESS = TapeBounds.ROUGHNESS
+    const val MIN_ROUGHNESS = TapeBounds.MIN_ROUGHNESS
+    const val MAX_ROUGHNESS = TapeBounds.MAX_ROUGHNESS
     private const val STEP = .16f
     /** Un nastro sottile tiene lo stesso passo in proporzione, o i campioni gli tagliano gli angoli. */
     private const val MIN_STEP = .3f

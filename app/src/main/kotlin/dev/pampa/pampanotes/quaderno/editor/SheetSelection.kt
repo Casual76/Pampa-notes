@@ -32,6 +32,9 @@ import kotlin.math.sin
  */
 internal enum class Grip { MOVE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM, ROTATE }
 
+private val Grip.isSide: Boolean
+  get() = this == Grip.LEFT || this == Grip.RIGHT || this == Grip.TOP || this == Grip.BOTTOM
+
 /**
  * N1 · La selezione del lazo e la sua trasformazione dal vivo. Durante il gesto il foglio disegna gli oggetti scelti
  * con [live] (la stessa geometria, spostata da una matrice) e salta gli originali; al sollevamento il risultato è un
@@ -67,6 +70,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   private var sy = 1f
   private val matrix = Matrix()
   private var picked: Pair<List<PenStroke>, List<PageImage>> = emptyList<PenStroke>() to emptyList()
+  private var canStretchAxes = true
   private var rotationFrame: SelectionEdits.RotationFrame? = null
   private var live: Live? = null
 
@@ -140,7 +144,9 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
 
   private fun measure(page: NotePage) {
     area.setEmpty()
+    canStretchAxes = true
     for (image in page.images) if (image.id in ids) {
+      if (!image.locked && !SelectionEdits.canStretchAxes(image)) canStretchAxes = false
       val angle = Math.toRadians(image.rotation.toDouble() % 360.0)
       val halfX = ((abs(cos(angle)) * image.width + abs(sin(angle)) * image.height) / 2).toFloat()
       val halfY = ((abs(sin(angle)) * image.width + abs(cos(angle)) * image.height) / 2).toFloat()
@@ -176,7 +182,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
     val wide = bottomRight.x - topLeft.x >= 2 * dp(TOUCH_DP)
     val tall = bottomRight.y - topLeft.y >= 2 * dp(TOUCH_DP)
     // M1 · Le maniglie dei lati compaiono solo se entrambi i lati lasciano aria per spostare la selezione dal centro.
-    val room = wide && tall
+    val room = wide && tall && canStretchAxes
     return when (grip) {
       Grip.MOVE -> null
       Grip.TOP_LEFT -> topLeft
@@ -222,6 +228,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   }
 
   fun begin(grip: Grip, at: SheetPoint) {
+    if (!canStretchAxes && grip.isSide) return
     sheet.commands.cancelCut()
     val page = sheet.page
     this.grip = grip

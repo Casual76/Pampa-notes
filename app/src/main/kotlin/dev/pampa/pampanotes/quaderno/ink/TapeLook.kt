@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.Picture
 import android.graphics.RectF
 import androidx.core.graphics.ColorUtils
+import dev.pampa.pampanotes.core.quaderno.ink.TapeBounds
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.TapePattern
 import kotlin.math.ceil
@@ -740,10 +741,10 @@ internal class TapeLook {
     const val HALO_ALPHA = 60f
     const val HALO = 2.6f
     const val OPEN_EDGE_DP = 1.6f
-    const val COVERED_EDGE = .03f
-    const val MIN_EDGE = .7f
-    const val MAX_EDGE = 2.4f
-    private const val THIN = 6f
+    const val COVERED_EDGE = TapeBounds.COVERED_EDGE
+    const val MIN_EDGE = TapeBounds.MIN_EDGE
+    const val MAX_EDGE = TapeBounds.MAX_EDGE
+    private const val THIN = TapeBounds.THIN
     private const val FULL_BODY = 16f
     private const val UNITS_ACROSS = 3.2f
     private const val MIN_UNIT = 2.5f

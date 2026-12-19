@@ -125,12 +125,16 @@ internal fun PageList(
             }, id("duplicate"), enabled = !busy && (!selecting || chosen.isNotEmpty()))
           if (!selecting) {
             FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
-              if (session.rotatePage(state.index)) {
-                onNotice(R.string.qlottoe_page_rotate_done)
-              } else if (state.page.pdf != null) {
-                onNotice(R.string.qlottoe_page_rotate_pdf_blocked)
+              busy = true
+              scope.launch {
+                val rotated = try {
+                  session.rotatePageAsync(state.index, state.page)
+                } finally {
+                  busy = false
+                }
+                onNotice(if (rotated) R.string.qlottoe_page_rotate_done else R.string.qlottoz_page_rotate_blocked)
               }
-            }, id("rotate"), enabled = state.page.pdf == null && state.page.width != state.page.height)
+            }, id("rotate"), enabled = !busy && state.page.pdf == null && state.page.width != state.page.height)
             FluidBarAction(
               if (state.page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
               stringResource(if (state.page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),

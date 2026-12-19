@@ -188,10 +188,12 @@ internal fun ImageEditorDialog(
 internal fun PageImage.reframed(next: Crop, scale: Float, turn: Float): PageImage? {
   val originalWidth = width / (crop.right - crop.left)
   val originalHeight = height / (crop.bottom - crop.top)
-  val newWidth = (next.right - next.left) * originalWidth * scale
-  val newHeight = (next.bottom - next.top) * originalHeight * scale
-  val deltaX = (next.left + next.right - crop.left - crop.right) * originalWidth / 2
-  val deltaY = (next.top + next.bottom - crop.top - crop.bottom) * originalHeight / 2
+  val newWidth = (if (next.left == crop.left && next.right == crop.right) width
+    else (next.right - next.left) * originalWidth) * scale
+  val newHeight = (if (next.top == crop.top && next.bottom == crop.bottom) height
+    else (next.bottom - next.top) * originalHeight) * scale
+  val deltaX = ((next.left - crop.left) + (next.right - crop.right)) * originalWidth / 2
+  val deltaY = ((next.top - crop.top) + (next.bottom - crop.bottom)) * originalHeight / 2
   val angle = Math.toRadians(rotation.toDouble())
   val centerX = left + width / 2 + (cos(angle) * deltaX - sin(angle) * deltaY).toFloat()
   val centerY = top + height / 2 + (sin(angle) * deltaX + cos(angle) * deltaY).toFloat()
@@ -216,8 +218,23 @@ internal fun visualToCrop(visual: Crop, quarterTurns: Int): Crop = when (quarter
   else -> visual
 }
 
+/** Keep untouched source coordinates bit-for-bit. The inverse of 1f - x can
+ * round to a different source pixel when exporting a crop. */
+internal fun visualToCrop(visual: Crop, quarterTurns: Int, previous: Crop): Crop {
+  val before = cropToVisual(previous, quarterTurns)
+  val mapped = visualToCrop(visual, quarterTurns)
+  fun same(edge: Int) = when ((edge + quarterTurns) and 3) {
+    0 -> before.left == visual.left
+    1 -> before.top == visual.top
+    2 -> before.right == visual.right
+    else -> before.bottom == visual.bottom
+  }
+  return Crop(if (same(0)) previous.left else mapped.left, if (same(1)) previous.top else mapped.top,
+    if (same(2)) previous.right else mapped.right, if (same(3)) previous.bottom else mapped.bottom)
+}
+
 @Composable
-private fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Boolean, onCrop: (Crop) -> Unit) {
+internal fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Boolean, onCrop: (Crop) -> Unit) {
   val normalizedDeg = ((rotation % 360f) + 360f) % 360f
   val quarterTurns = when {
     kotlin.math.abs(normalizedDeg - 90f) < 0.5f -> 1
@@ -237,7 +254,7 @@ private fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Boole
   val outline = MaterialTheme.colorScheme.primary
   val minimumX = max(.035f, 2f / displayBitmap.width).coerceAtMost(1f)
   val minimumY = max(.035f, 2f / displayBitmap.height).coerceAtMost(1f)
-  val latest by rememberUpdatedState(visualCrop)
+  val latest by rememberUpdatedState(crop)
   val turns by rememberUpdatedState(effectiveTurns)
   val update by rememberUpdatedState(onCrop)
   val canDrag by rememberUpdatedState(enabled)
@@ -261,23 +278,29 @@ private fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Boole
           )
         }
       }.pointerInput(displayBitmap) {
+        var current = latest
         var left = false
         var top = false
-        detectDragGestures(onDragStart = { start ->
-          if (!canDrag) return@detectDragGestures
-          left = start.x < size.width * (latest.left + latest.right) / 2
-          top = start.y < size.height * (latest.top + latest.bottom) / 2
-        }) { change, amount ->
+        detectDragGestures(orientationLock = null, onDragEnd = {}, onDragCancel = {}, shouldAwaitTouchSlop = { true },
+          onDragStart = { down, _, _ ->
+            if (!canDrag) return@detectDragGestures
+            current = latest
+            val view = cropToVisual(current, turns)
+            left = down.position.x < size.width * (view.left + view.right) / 2
+            top = down.position.y < size.height * (view.top + view.bottom) / 2
+          }) { change, amount ->
           if (!canDrag) return@detectDragGestures
           change.consume()
-          val before = latest
+          val before = cropToVisual(current, turns)
           val dx = amount.x / size.width
           val dy = amount.y / size.height
-          val nextLeft = if (left) (before.left + dx).coerceIn(0f, max(0f, before.right - minimumX)) else before.left
-          val nextTop = if (top) (before.top + dy).coerceIn(0f, max(0f, before.bottom - minimumY)) else before.top
-          val nextRight = if (!left) (before.right + dx).coerceIn(min(1f, before.left + minimumX), 1f) else before.right
-          val nextBottom = if (!top) (before.bottom + dy).coerceIn(min(1f, before.top + minimumY), 1f) else before.bottom
-          update(visualToCrop(Crop(nextLeft, nextTop, nextRight, nextBottom), turns))
+          // A crop imported below the handle minimum can grow without moving the other axis.
+          val nextLeft = if (left) (before.left + dx).coerceIn(0f, max(before.left, before.right - minimumX)) else before.left
+          val nextTop = if (top) (before.top + dy).coerceIn(0f, max(before.top, before.bottom - minimumY)) else before.top
+          val nextRight = if (!left) (before.right + dx).coerceIn(min(before.right, before.left + minimumX), 1f) else before.right
+          val nextBottom = if (!top) (before.bottom + dy).coerceIn(min(before.bottom, before.top + minimumY), 1f) else before.bottom
+          current = visualToCrop(Crop(nextLeft, nextTop, nextRight, nextBottom), turns, current)
+          update(current)
         }
       }) {
         val left = size.width * visualCrop.left

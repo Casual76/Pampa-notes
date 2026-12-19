@@ -86,4 +86,22 @@ class SelectionGripsTest {
     assertNull(SelectionEdits.rotateAround(short, setOf("long"), 90f, 400.0, 20.0))
     assertNull(SelectionEdits.rotationFrame(short, setOf("long"))?.offset(90f, 400.0, 20.0, short.width, short.height))
   }
+
+  @Test fun stretchingCanOnlyUseTheAxesOfTheRotatedPicture() {
+    for (rotation in listOf(45f, -23f, 89.99f, 911f)) {
+      val turned = page.copy(images = listOf(photo.copy(rotation = rotation)))
+      val ids = setOf("a", "photo")
+      assertNull(SelectionEdits.stretch(turned, ids, 2f, 1f, 100.0, 100.0))
+      assertNull(SelectionEdits.stretch(turned, ids, 1f, .8f, 100.0, 100.0))
+      assertNotNull(SelectionEdits.stretch(turned, ids, 1.25f, 1.25f, 100.0, 100.0))
+      assertNotNull(SelectionEdits.stretch(turned, setOf("a"), 1.5f, 1f, 100.0, 100.0))
+    }
+    for (rotation in listOf(0f, 90f, -90f, 180f, 270f, 360f, 450f)) {
+      val turned = page.copy(images = listOf(photo.copy(rotation = rotation)))
+      val changed = requireNotNull(SelectionEdits.stretch(turned, setOf("a", "photo"), 2f, 1f, 100.0, 100.0))
+      val swap = rotation % 180f != 0f
+      assertEquals(if (swap) 100f else 200f, changed.images.single().width, .001f)
+      assertEquals(if (swap) 100f else 50f, changed.images.single().height, .001f)
+    }
+  }
 }
