@@ -30,6 +30,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var pointer = -1
   private var awaitingContact = false
   private var movingView = false
+  private val fingers = FingerMotion(sheet)
+  private var ignoredHands = 0
+  private class MarkPair(
+    val first: ScreenPoint, val second: ScreenPoint, val page: NotePage,
+    val origin: ScreenPoint, val scale: Double, val other: Int,
+  ) {
+    var zooming = false
+    var lifted = false
+    var finish: AudioAnchor? = null
+    fun position(point: ScreenPoint) = SheetPoint((point.x - origin.x) / scale, (point.y - origin.y) / scale)
+  }
+  private var pair: MarkPair? = null
+  private var fingerInterrupted = false
+
+  private fun beyondDrift() = travelled > minOf(slop.toDouble(), resourcesPx(FINGER_STROKE_DP).toDouble())
+
+  internal fun paperForDrawing(page: NotePage) = fingers.paperForDrawing(page)
+  internal fun viewForDisplay(view: SheetTransform) = if (movingView) view else fingers.onPaper(view)
   private var stylus = false
   private var last: ScreenPoint? = null
   private var focus: ScreenPoint? = null
@@ -448,12 +466,28 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val slot = (0 until multiTapTracked).firstOrNull { multiTapIds[it] == pid } ?: return false
       val x = multiTapDownX[slot]
       val y = multiTapDownY[slot]
-      if (event.isStylus(p) || isPalm(event, p) || hypot(event.getX(p) - x, event.getY(p) - y) > maxDrift) return false
+      if (event.isStylus(p) || isPalm(event, p, MULTI_CONTACT_DP) || hypot(event.getX(p) - x, event.getY(p) - y) > maxDrift) return false
       for (sample in 0 until event.historySize) {
         if (hypot(event.getHistoricalX(p, sample) - x, event.getHistoricalY(p, sample) - y) > maxDrift) return false
       }
     }
     return true
+  }
+
+  private fun trackTap(event: MotionEvent, index: Int) {
+    if (multiTapActive) {
+      val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE &&
+        !isPalm(event, index, MULTI_CONTACT_DP)
+      if (!isFinger || event.pointerCount > 3 || multiTapTracked >= 3) {
+        clearMultiTap()
+      } else {
+        val slot = multiTapTracked++
+        multiTapIds[slot] = event.getPointerId(index)
+        multiTapDownX[slot] = event.getX(index).toDouble()
+        multiTapDownY[slot] = event.getY(index).toDouble()
+        multiTapMaxCount = maxOf(multiTapMaxCount, event.pointerCount)
+      }
+    }
   }
 
   fun consume(event: MotionEvent, stoppedFling: Boolean = false): Boolean {
@@ -482,7 +516,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         clearHover()
-        val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
+        val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE &&
+          !isPalm(event, index, MULTI_CONTACT_DP)
         val downPt = event.screen(index)
         val onRuler = sheet.effectiveRuler?.let { r ->
           val d = sheet.resources.displayMetrics.density
@@ -536,18 +571,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             return true
           }
         }
-        if (multiTapActive) {
-          val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE && !isPalm(event, index)
-          if (!isFinger || event.pointerCount > 3 || multiTapTracked >= 3) {
-            clearMultiTap()
-          } else {
-            val slot = multiTapTracked++
-            multiTapIds[slot] = event.getPointerId(index)
-            multiTapDownX[slot] = event.getX(index).toDouble()
-            multiTapDownY[slot] = event.getY(index).toDouble()
-            multiTapMaxCount = maxOf(multiTapMaxCount, event.pointerCount)
-          }
-        }
+        trackTap(event, index)
         if (stylus) return true
         stopGesture(notify = false)
         if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
@@ -664,14 +688,17 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     return true
   }
 
-  private fun isPalm(event: MotionEvent, index: Int): Boolean {
+  private fun isPalm(
+    event: MotionEvent, index: Int, limit: Float = PALM_DP,
+  ): Boolean {
     if (event.isStylus(index) || event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE) return false
-    val threshold = resourcesPx(PALM_DP)
-    val major = event.getTouchMajor(index)
-    if (major.isFinite() && major >= threshold) return true
+    val tool = event.getToolType(index)
+    if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_UNKNOWN) return true
+    val threshold = resourcesPx(limit)
+    fun wide(axis: Float) = axis.isFinite() && axis >= threshold
+    if (wide(event.getTouchMajor(index)) || wide(event.getTouchMinor(index))) return true
     for (sample in 0 until event.historySize) {
-      val past = event.getHistoricalTouchMajor(index, sample)
-      if (past.isFinite() && past >= threshold) return true
+      if (wide(event.getHistoricalTouchMajor(index, sample)) || wide(event.getHistoricalTouchMinor(index, sample))) return true
     }
     return false
   }
@@ -933,7 +960,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val span = hypot(first.x - second.x, first.y - second.y)
     val prior = focus
     if (prior != null && span > 0.1 && distance > 0.1) {
-      fromContact { sheet.transform?.let { sheet.display(it.zoomBy(span / distance, prior, center), fromScroll = true) } }
+      sheet.transform?.let { view ->
+        // Keep the writer's page active while the second contact is provisional.
+        movePaper(view) { sheet.display(view.zoomBy(span / distance, prior, center), fromScroll = pair == null) }
+      }
     }
     focus = center
     distance = span
@@ -975,14 +1005,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (target != previous && !sheet.study.pending) {
         sheet.removeCallbacks(inspect)
         sheet.removeCallbacks(pasteHere)
-        val moved = view.panBy(target.x - previous.x, target.y - previous.y)
-        if (!sheet.readingOnly && current.selected != EditorTool.LASER && moved.origin == view.origin &&
-          target.y < previous.y && !sheet.paginated &&
-          view.origin.y + view.sheetHeight * view.scale <= view.viewport.heightPx + 1) {
-          val next = sheet.extendAt(view.sheetHeight)
-          if (next != sheet.page) sheet.change(next)
-        }
-        fromContact {
+        val dx = target.x - previous.x
+        val dy = target.y - previous.y
+        val moved = fingers.pan(view, dx, dy, !sheet.readingOnly && current.selected != EditorTool.LASER, slop)
+        movePaper(view) {
           // The viewport can be clamped but the last pen tap may have selected a neighbouring page.
           if (!sheet.scroll.moveTo(view, moved)) sheet.syncActivePageFromScroll(view)
         }
@@ -1069,11 +1095,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (erasing != null) cancel()
   }
 
-  private fun sample(event: MotionEvent, index: Int): Boolean {
+  private fun sample(event: MotionEvent, index: Int, pending: MarkPair? = null): Boolean {
     if (sheet.transform == null) return false
     val points = drawing
     val light = pointerLight?.takeIf { it.drawing }
-    val recognize = points != null && rulerEdgeLock == null && current.shapes &&
+    val recognize = pending == null && points != null && rulerEdgeLock == null && current.shapes &&
       (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
     val tolerance = if (recognize) resourcesPx(1.5f) else 0f
     var restart = false
@@ -1083,6 +1109,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val present = history == event.historySize
       fun axis(key: Int) = if (present) event.getAxisValue(key, index) else event.getHistoricalAxisValue(key, index, history)
       val screenSample = ScreenPoint(axis(MotionEvent.AXIS_X).toDouble(), axis(MotionEvent.AXIS_Y).toDouble())
+      if (!stylus && !present && travelled <= slop * 1.25) {
+        travelled = max(travelled, hypot(screenSample.x - down.x, screenSample.y - down.y))
+      }
       val lock = rulerEdgeLock
       val lockedOrigin = rulerSheetOrigin
       val posX: Float
@@ -1096,9 +1125,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         posX = clipped.x.toFloat()
         posY = clipped.y.toFloat()
       } else {
-        val point = sheet.screenToPage(screenSample)
-        posX = point.x.coerceIn(0.0, sheet.page.width.toDouble()).toFloat()
-        posY = point.y.coerceIn(0.0, sheet.page.height.toDouble()).toFloat()
+        val point = pending?.position(screenSample) ?: sheet.screenToPage(screenSample)
+        val paper = pending?.page ?: sheet.page
+        posX = point.x.coerceIn(0.0, paper.width.toDouble()).toFloat()
+        posY = point.y.coerceIn(0.0, paper.height.toDouble()).toFloat()
       }
       val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       if (light != null) {
@@ -1127,7 +1157,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (seen.pressure(last) == pressure && seen.tilt(last) == tilt && seen.orientation(last) == orientation) continue
       }
       points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
-      if (!still && sheet.writing.sample(posX, posY)) writingChanged = true
+      if (pending == null && !still && sheet.writing.sample(posX, posY)) writingChanged = true
       sampleX = posX
       sampleY = posY
       live = null
@@ -1143,6 +1173,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var sampleY = 0f
 
   fun live(): PenStroke? {
+    if (pair?.zooming == true) return null
     // Do not flash a phantom new tape while a tap on an existing tape is still pending disambiguation.
     if (current.selected == EditorTool.TAPE && sheet.study.pending) return null
     shape?.let { return it }
@@ -1187,6 +1218,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       return
     }
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
+    if (fingerInterrupted && !beyondDrift()) {
+      // The one remaining fingertip never went on to write. A little drift
+      // before a rejected second contact is not a request to add a dot.
+      stopGesture()
+      sheet.invalidate()
+      return
+    }
     if (!suppressed && sheet.study.finish(event, index)) {
       lastTapTime = 0L
       stopGesture()
@@ -1249,6 +1287,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)), notify = false)
       sheet.selection.finish()
     } else if (!suppressed && panning && !pinched && travelled > slop) {
+      fingers.commitPull()
       lastTapTime = 0L
       val vx: Float
       val vy: Float
@@ -1310,46 +1349,51 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         else -> {
           // The up event may carry the first turn that gives the writing guide its baseline.
           val guideOnUp = sample(event, index)
-          val realignedOnUp = shapeDropped
-          // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
-          if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
-          // A real pause may still contain pressure or position changes after
-          // the preview. Offer the entire original at lift, including its tail.
-          val rawOriginal = shape?.copy(points = checkNotNull(drawing).snapshot())
-          live()?.let { stroke ->
-            val start = anchor
-            val finish = sheet.recordingTime()
-            val audio = if (start != null && finish?.partId == start.partId) {
-              start.copy(endMs = max(start.startMs, finish.endMs))
-            } else null
-            val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
-            val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
-            val wetActive = wet && sheet.wet.drawing
-            // Layout changes invalidate immediately. Otherwise use this gesture's single final redraw below.
-            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = false)
-            val writingChanged = if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
-            if (wetActive) {
-              // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato o se finish() ha
-              // consegnato subito al foglio (MAX_HELD / WetGuard), il foglio deve invalidarsi subito.
-              val heldOnWet = if (sheet.page !== previous) sheet.wet.finish(committed, realignedOnUp) else {
-                sheet.wet.drop()
-                false
-              }
-              skipSheetInvalidate = heldOnWet && !guideOnUp && !writingChanged
-            }
-            // A resized sheet already requested layout and a redraw inside change().
-            if (sheet.page.height != previous.height || sheet.page.width != previous.width) skipSheetInvalidate = true
-            wet = false
-            if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {
-              val original = rawOriginal.copy(audio = audio, points = rawOriginal.points.compacted())
-              sheet.onShapeStraightened(sheet.page.id, original, committed)
-            }
-          }
+          skipSheetInvalidate = finishInk(previous, guideOnUp, sheet.recordingTime())
         }
       }
     }
     stopGesture()
     if (!skipSheetInvalidate) sheet.invalidate()
+  }
+
+  private fun finishInk(previous: NotePage, guideOnUp: Boolean, finish: AudioAnchor?): Boolean {
+    var skipSheetInvalidate = false
+    val realignedOnUp = shapeDropped
+    // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
+    if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
+    // A real pause may still contain pressure or position changes after
+    // the preview. Offer the entire original at lift, including its tail.
+    val rawOriginal = shape?.copy(points = checkNotNull(drawing).snapshot())
+    live()?.let { stroke ->
+      val start = anchor
+      val audio = if (start != null && finish?.partId == start.partId) {
+        start.copy(endMs = max(start.startMs, finish.endMs))
+      } else null
+      val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
+      val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
+      val wetActive = wet && sheet.wet.drawing
+      // Layout changes invalidate immediately. Otherwise use this gesture's single final redraw below.
+      sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = false)
+      val writingChanged = if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
+      if (wetActive) {
+        // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato o se finish() ha
+        // consegnato subito al foglio (MAX_HELD / WetGuard), il foglio deve invalidarsi subito.
+        val heldOnWet = if (sheet.page !== previous) sheet.wet.finish(committed, realignedOnUp) else {
+          sheet.wet.drop()
+          false
+        }
+        skipSheetInvalidate = heldOnWet && !guideOnUp && !writingChanged
+      }
+      // A resized sheet already requested layout and a redraw inside change().
+      if (sheet.page.height != previous.height || sheet.page.width != previous.width) skipSheetInvalidate = true
+      wet = false
+      if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {
+        val original = rawOriginal.copy(audio = audio, points = rawOriginal.points.compacted())
+        sheet.onShapeStraightened(sheet.page.id, original, committed)
+      }
+    }
+    return skipSheetInvalidate
   }
 
   private fun tryHorizontalFlip(dx: Double, dy: Double, vx: Float, vy: Float): Boolean {
@@ -1794,6 +1838,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   private fun stopGesture(notify: Boolean = true) {
+    pair = null
+    fingerInterrupted = false
+    fromContact { fingers.abandonPull() }
     wheelEraser = false
     // An interrupted mark goes; what the presenter already showed stays (D42).
     if (pointerLight?.drawing == true) pointerLight?.abandon()
@@ -1861,22 +1908,195 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (!stylus && pointer >= 0 && !panning) cancel()
   }
 
-  /** Check every finger, including a palm that grows while a different finger lifts. */
-  fun interceptPalm(event: MotionEvent): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_CANCEL) return false
-    for (i in 0 until event.pointerCount) if (event.isStylus(i)) return false
-    for (i in 0 until event.pointerCount) if (isPalm(event, i)) {
-      // A single handle belongs to one finger. An unrelated palm cannot move it
-      // or turn it into a pinch, but the original finger must keep its grip.
-      if ((rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) &&
-        event.actionMasked != MotionEvent.ACTION_DOWN) {
-        val owner = event.findPointerIndex(pointer)
-        if (owner >= 0 && !isPalm(event, owner)) return false
+  private inline fun movePaper(view: SheetTransform, change: () -> Unit) {
+    fingers.beforeMoving(view)
+    fromContact(change)
+    fingers.afterMoving()
+  }
+
+  // Keep the original finger trace while Android decides whether the second
+  // contact is a hand. A normal pinch drops the trace. If a hand is withdrawn,
+  // keep its owner's samples in the frame that was current before the pinch.
+  private fun keepMark(event: MotionEvent, owner: Int, hand: Boolean): Boolean {
+    if (drawing == null || stylus || owner < 0 || event.pointerCount < 2 || (!hand && rulerEdgeLock != null)) return false
+    val position = event.screen(owner)
+    val motion = max(travelled, hypot(position.x - down.x, position.y - down.y))
+    val action = event.actionMasked
+    // A stroke can continue after a second contact arrives in its very
+    // first millimetres. Keep its samples while the normal shortcut is
+    // still possible. A stationary first finger uses ordinary tap handling.
+    if (!hand && pair == null && (motion == 0.0 || event.pointerCount != 2)) return false
+    travelled = motion
+    if (action == MotionEvent.ACTION_POINTER_DOWN) {
+      lastTapTime = 0L
+      fingerInterrupted = true
+      tapBox = null
+      tapLink = null
+      tapTable = null
+      sheet.removeCallbacks(inspect)
+      sheet.removeCallbacks(pasteHere)
+      sheet.study.cancel()
+    }
+    if (hand) {
+      // Multiple large contacts may rest on the paper together.
+      for (i in 0 until event.pointerCount) {
+        if (i != owner && ignoredHands and (1 shl event.getPointerId(i)) == 0) return false
+      }
+      if (pair?.zooming == true) {
+        fromContact { fingers.withdraw(ignoredHands, followPage = false) }
+        if (sheet.page.id != pair?.page?.id) return false
+        focus = null
+      }
+      pair = null
+      clearMultiTap()
+    } else {
+      if (event.pointerCount != 2) return false
+      val other = event.screen(1 - owner)
+      if (multiTapActive && !stillTapping(event)) clearMultiTap()
+      if (action == MotionEvent.ACTION_POINTER_DOWN) {
+        trackTap(event, event.actionIndex)
+        pair = MarkPair(position, other, sheet.page, sheet.pageOrigin(), sheet.pageScale(), event.getPointerId(1 - owner))
+      }
+      val both = pair ?: return false
+      if (multiTapActive) {
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+          stopGesture(notify = false)
+          return false
+        }
+        move(event, owner)
+        return true
+      }
+      if (!both.zooming && (hypot(other.x - both.second.x, other.y - both.second.y) > slop ||
+        hypot(position.x - both.first.x, position.y - both.first.y) > slop)) {
+        both.zooming = true
+        pinched = true
+        if (wet) sheet.wet.drop()
+        wet = false
+        sheet.removeCallbacks(align)
+        shape = null
+        focus = ScreenPoint((both.first.x + both.second.x) / 2, (both.first.y + both.second.y) / 2)
+        distance = hypot(both.first.x - both.second.x, both.first.y - both.second.y)
+      }
+      if (both.zooming) {
+        sample(event, owner, both)
+        pinch(event)
+        if (action != MotionEvent.ACTION_POINTER_UP) return true
+        if (event.actionIndex == owner) {
+          // The remaining contact may be withdrawn after the writer lifts.
+          // Keep the samples and the actual audio endpoint until it resolves.
+          both.lifted = true
+          both.finish = sheet.recordingTime()
+          last = other
+          return true
+        }
+        finishPinch()
+        return false
+      }
+    }
+    if (action == MotionEvent.ACTION_POINTER_UP) {
+      pair = null
+      if (event.actionIndex == owner) {
+        end(event, owner)
+        awaitingContact = true
+        return true
+      }
+    }
+    move(event, owner)
+    return true
+  }
+
+  private fun finishPinch() {
+    stopGesture()
+    fromContact { sheet.transform?.let(sheet::syncActivePageFromScroll) }
+    sheet.invalidate()
+  }
+
+  // An already lifted writing finger has no more samples. Only withdrawal
+  // of the other finger can bring that ink back. A normal lift accepts zoom.
+  private fun afterWriterLifted(event: MotionEvent): Boolean {
+    val both = pair?.takeIf { it.lifted } ?: return false
+    val action = event.actionMasked
+    if (event.pointerCount != 1 || event.getPointerId(0) != both.other || action == MotionEvent.ACTION_DOWN) {
+      finishPinch()
+      return false
+    }
+    if (action == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0 || isPalm(event, 0)) {
+      fromContact { fingers.withdraw(1 shl both.other, followPage = false) }
+      pair = null
+      if (beyondDrift() && !sheet.readingOnly && sheet.page.id == both.page.id && sheet.pageOrigin() == both.origin &&
+        sheet.pageScale() == both.scale) {
+        finishInk(sheet.page, false, both.finish)
       }
       rejectPalm()
-      return true
+    } else if (action == MotionEvent.ACTION_MOVE) {
+      val position = event.screen(0)
+      val start = last
+      val view = sheet.transform
+      if (start != null && view != null && start != position) {
+        movePaper(view) { sheet.display(view.panBy(position.x - start.x, position.y - start.y)) }
+      }
+      last = position
+    } else {
+      finishPinch()
+      fingers.accept()
     }
-    return false
+    return true
+  }
+
+  /** Check every finger, including a palm that grows while a different finger lifts. */
+  fun interceptPalm(event: MotionEvent): Boolean {
+    if (afterWriterLifted(event)) return true
+    val action = event.actionMasked
+    val at = event.actionIndex
+    if (action == MotionEvent.ACTION_DOWN) {
+      ignoredHands = 0
+      fingers.begin(event.getPointerId(0))
+    }
+    if (action == MotionEvent.ACTION_POINTER_DOWN) ignoredHands = ignoredHands and (1 shl event.getPointerId(at)).inv()
+    if (action == MotionEvent.ACTION_CANCEL) return false
+    for (i in 0 until event.pointerCount) if (event.isStylus(i)) {
+      if (action == MotionEvent.ACTION_POINTER_DOWN && i == at && !stylus) {
+        // A hand can grow into a palm on the very sample that introduces
+        // the pen. Restore the paper before mapping the tip, never during it.
+        for (finger in 0 until event.pointerCount) if (isPalm(event, finger)) {
+          ignoredHands = ignoredHands or (1 shl event.getPointerId(finger))
+        }
+        if (ignoredHands != 0) fromContact { fingers.withdraw(ignoredHands) }
+        fingers.clear()
+      }
+      return false
+    }
+    if (action == MotionEvent.ACTION_POINTER_DOWN) fingers.contact(event.getPointerId(at))
+    val withdrawn = event.flags and MotionEvent.FLAG_CANCELED != 0
+    var hand = false
+    for (i in 0 until event.pointerCount) {
+      val bit = 1 shl event.getPointerId(i)
+      if (ignoredHands and bit != 0 || (withdrawn && i == at) || isPalm(event, i)) {
+        hand = true
+        ignoredHands = ignoredHands or bit
+      }
+    }
+    if (!hand && action == MotionEvent.ACTION_UP) fingers.accept()
+    if (!hand && (drawing == null || event.pointerCount < 2)) return false
+    val owner = event.findPointerIndex(pointer)
+    if (owner >= 0 && action != MotionEvent.ACTION_DOWN && ignoredHands and (1 shl pointer) == 0) {
+      if (rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) return false
+      if (keepMark(event, owner, hand)) return true
+    }
+    if (!hand) return false
+    fromContact { fingers.withdraw(ignoredHands) }
+    rejectPalm()
+    return true
+  }
+
+  fun platformCancel(event: MotionEvent) {
+    if (afterWriterLifted(event)) return
+    if (!stylus) {
+      var ids = 0
+      for (i in 0 until event.pointerCount) ids = ids or (1 shl event.getPointerId(i))
+      fromContact { fingers.withdraw(ids) }
+    }
+    cancel()
   }
 
   // Reject only this finger. An independent stylus hover can still have a valid press.
@@ -1890,6 +2110,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   fun cancel() {
+    fingers.clear()
     awaitingContact = true
     sheet.listening.cancelTap()
     sheet.writing.cancel()
@@ -1927,8 +2148,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val MULTI_TAP_MS = 320L
     /** N6b · Zoom alternato dal doppio tocco col dito (100% ↔ 175%). */
     const val DOUBLE_TAP_ZOOM = 1.75
-    /** L1/L2 · Oltre un pollice di impronta non è un dito ma il palmo della mano. */
-    const val PALM_DP = 160f
+    // Give a single thumb more room. History commands need two or three
+    // separate fingertips and are available immediately after writing.
+    const val PALM_DP = 80f
+    const val MULTI_CONTACT_DP = 60f
+    // A wide hand resting next to a moving fingertip must not erase a short mark.
+    const val FINGER_STROKE_DP = 8f
     /** M3 · Un tocco fermo della penna su una maniglia (col suo tremolio) sta sotto questa soglia. */
     const val STYLUS_SLOP_DP = 4f
     const val LASSO_DASH_FRAMES = 8

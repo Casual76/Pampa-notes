@@ -1213,7 +1213,8 @@ internal open class NotebookSheet(
     if (target != activeIndex) activatePage(target, notifySession = true)
   }
 
-  internal fun display(view: SheetTransform, fromScroll: Boolean = false) {
+  internal fun display(requested: SheetTransform, fromScroll: Boolean = false) {
+    val view = touch.viewForDisplay(requested)
     if (view !== transform) study.frame = null
     val before = transform
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
@@ -1390,7 +1391,7 @@ internal open class NotebookSheet(
       pageScreenRect(slot, slotRect)
       val pageInk = inkFor(current.id)
       val lifted = if (isActive) selection.live() else null
-      paper.draw(canvas, current, slotMatrix, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
+      paper.draw(canvas, touch.paperForDrawing(current), slotMatrix, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
       if (lifted != null) paper.drawImages(canvas, current, lifted.images, slotMatrix, lifted.matrix, dark, bitmap, missingMedia)
       if (isActive) pdfNavigation.draw(canvas, slotMatrix)
       canvas.withClip(slotRect) {
@@ -1553,7 +1554,7 @@ internal open class NotebookSheet(
       pageMatrix(slot, slotMatrix)
       pageScreenRect(slot, slotRect)
       val pageInk = inkFor(current.id)
-      paper.draw(canvas, current, slotMatrix, dark, bitmap, missingMedia)
+      paper.draw(canvas, touch.paperForDrawing(current), slotMatrix, dark, bitmap, missingMedia)
       canvas.withClip(slotRect) {
         val darkInk = dark && current.paperFollowsTheme
         val hasTape = if (i == activeIndex) study.count > 0 else study.hasRevealedAny || study.animating
@@ -1717,7 +1718,7 @@ internal open class NotebookSheet(
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
       cancelTextContact()
       if (scroll.dragging) scroll.reset()
-      touch.cancel()
+      touch.platformCancel(event)
       return true
     }
     if (touch.interceptPalm(event)) {
