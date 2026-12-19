@@ -204,7 +204,7 @@ internal class InkIndex(private val onIndexed: (() -> Unit)? = null) {
     resetLayers()
   }
 
-  private fun resetLayers() {
+  internal fun resetLayers() {
     frame++
     markers.clear()
     pens.clear()

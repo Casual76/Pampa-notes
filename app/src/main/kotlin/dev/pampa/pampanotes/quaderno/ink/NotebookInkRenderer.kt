@@ -20,6 +20,8 @@ import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import java.util.IdentityHashMap
 import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.floor
 
 internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
 
@@ -29,6 +31,30 @@ internal enum class InkLayer { ALL, BEHIND_TEXT, TAPE }
  * sono gli stessi tratti della pagina e la stessa geometria in cache, solo spostata, scalata, allungata o ruotata (M5).
  */
 internal class Lifted(val ids: Set<String>, val strokes: List<PenStroke>, val matrix: Matrix?)
+
+/**
+ * A display list can be recorded with a clip larger than the View. Use the same
+ * Float transform as pageMatrix, with one extra screen pixel at the edges. A
+ * revealed tape can also cast a halo outside the bounds of its recorded path.
+ */
+internal class InkViewport {
+  private val bounds = Rect()
+  private var halo = 0
+
+  fun set(left: Float, top: Float, width: Int, height: Int, scale: Float, tapeDensity: Float) {
+    bounds.set(
+      floor((-1.0 - left) / scale).toInt(), floor((-1.0 - top) / scale).toInt(),
+      ceil((width + 1.0 - left) / scale).toInt(), ceil((height + 1.0 - top) / scale).toInt(),
+    )
+    halo = ceil(tapeDensity * TapeLook.OPEN_EDGE_DP * TapeLook.HALO * .5f / scale).toInt()
+  }
+
+  fun restrict(clip: Rect): Boolean {
+    if (!clip.intersect(bounds)) return false
+    if (halo > 0) clip.inset(-halo, -halo)
+    return true
+  }
+}
 
 class NotebookInkRenderer internal constructor(
   private val index: InkIndex, private val cachePaths: Boolean,
@@ -99,15 +125,17 @@ class NotebookInkRenderer internal constructor(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
     uncovered: ((String) -> Float)? = null, skip: Set<String> = emptySet(),
     pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
+    viewport: InkViewport? = null,
   ) {
     drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL,
-      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces, lifted = lifted)
+      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces, lifted = lifted, viewport = viewport)
   }
 
   internal fun drawLayer(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
     layer: InkLayer, snapshot: Boolean = false, uncovered: ((String) -> Float)? = null,
     skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
+    viewport: InkViewport? = null,
   ) {
     val observer = index.stats
     onSheet(canvas, toScreen) {
@@ -119,7 +147,7 @@ class NotebookInkRenderer internal constructor(
         if (layer == InkLayer.ALL || (layer == InkLayer.TAPE) == tape) {
           val geometry = if (cachePaths) cached(window, observer) else null
           geometry?.lastFrame = frame
-          val reveal = uncovered?.invoke(stroke.id) ?: 0f
+          val reveal = if (tape) uncovered?.invoke(stroke.id) ?: 0f else 0f
           val replaced = pieces?.invoke(stroke)
           when {
             replaced != null -> replaced.forEach { renderKept(canvas, it, toScreen, dark, reveal, 0f, observer) }
@@ -142,6 +170,10 @@ class NotebookInkRenderer internal constructor(
             drawWash(canvas, stroke, geometry, dark, reveal, observer)
           }
         }
+      }
+      if (viewport != null && !viewport.restrict(clip)) {
+        index.resetLayers()
+        return@onSheet
       }
       if (snapshot) index.prepareSnapshot(strokes, clip, observer) else index.prepare(strokes, clip, observer)
       // L9 · Ogni tratto sollevato resta nel proprio piano: velature, evidenziatori, penne, nastri.
@@ -273,6 +305,12 @@ class NotebookInkRenderer internal constructor(
   private var liveTape: PenStroke? = null
   private var liveGeometry = Geometry()
 
+  internal fun forgetTapePreview() {
+    if (liveTape == null) return
+    liveTape = null
+    liveGeometry = Geometry()
+  }
+
   fun drawLive(canvas: Canvas, stroke: PenStroke, toScreen: Matrix, dark: Boolean) {
     onSheet(canvas, toScreen) {
       val geometry = if (stroke.brush != Brush.TAPE) null else {
@@ -360,8 +398,7 @@ class NotebookInkRenderer internal constructor(
     liveNativeStroke = null
     paths = InkPaths()
     tapeShape = TapeShape()
-    liveTape = null
-    liveGeometry = Geometry()
+    forgetTapePreview()
     scratch = Path()
     pendingTape = Path()
   }

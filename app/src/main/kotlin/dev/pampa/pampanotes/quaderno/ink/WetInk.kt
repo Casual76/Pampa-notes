@@ -42,7 +42,7 @@ internal class WetStroke private constructor(
       val tips = if (room < tail.size) tail.take(room.coerceAtLeast(0)) else tail
       if (tips.isEmpty()) return WetStroke(stroke, stroke, p.size, generation, baseNative)
       val last = p.size - 1
-      val builder = p.copyForTail(tips.size)
+      val builder = InkPoints.Builder(tips.size)
       var time = p.timeMs(last)
       var combinedNative = baseNative
       var prevX = p.x(last)
@@ -57,7 +57,7 @@ internal class WetStroke private constructor(
         prevY = tip.y
         builder.add(tip.x, tip.y, time, tip.pressure?.coerceIn(0f, 1f) ?: p.pressure(last), p.tilt(last), p.orientation(last))
       }
-      val combined = stroke.copy(points = builder.buildOwned())
+      val combined = stroke.copy(points = p.withTail(builder.buildOwned()))
       val finalNative = if (baseNative) {
         combinedNative
       } else if (p.size == 1 && (stroke.brush == Brush.MONOLINE || stroke.brush == Brush.BRUSH) &&
@@ -178,8 +178,8 @@ internal class WetHandoff {
   }
 
   /** Consegna tutto al foglio. `true` se lo strato teneva qualcosa e va spostato fuori schermo in questo fotogramma. */
-  fun hide(): Boolean {
-    if (hidden || (held.isEmpty() && !active)) {
+  fun hide(queued: Boolean = false): Boolean {
+    if (hidden || (held.isEmpty() && !active && !queued)) {
       held.clear()
       active = false
       return false

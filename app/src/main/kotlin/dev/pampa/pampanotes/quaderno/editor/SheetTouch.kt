@@ -852,8 +852,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           if (next != sheet.page) sheet.change(next)
         }
         fromContact {
-          sheet.display(moved, fromScroll = true)
-          if (moved !== view) sheet.scroll.shown()
+          // The viewport can be clamped but the last pen tap may have selected a neighbouring page.
+          if (!sheet.scroll.moveTo(view, moved)) sheet.syncActivePageFromScroll(view)
         }
       }
       return
@@ -864,13 +864,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.removeCallbacks(inspect)
       sheet.removeCallbacks(pasteHere)
     }
-    if (wet && !sheet.wet.drawing) {
+    val fellBack = wet && !sheet.wet.drawing
+    if (fellBack) {
       wet = false
       sheet.updateInteracting()
     }
     var writingChanged = false
     if (drawing != null || pointerLight?.drawing == true) {
+      val oldCount = drawing?.size ?: 0
       writingChanged = sample(event, index)
+      // A repeated MOVE at the same position does not change the ordinary pen preview.
+      // Keep predictions, guide changes, handoffs and aligned shapes on their own path.
+      if (!wet && !fellBack && !writingChanged && oldCount > 0 && drawing?.size == oldCount &&
+        current.selected == EditorTool.PEN && rulerEdgeLock == null && !palm && !shapeDropped) return
       if (writingChanged) sheet.updateInteracting()
       if (wet) live()?.let {
         if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
@@ -962,7 +968,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (points == null) return writingChanged
       if (points.size > 0 && posX == sampleX && posY == sampleY) continue
       if (points.size == 0 || hypot(posX - sampleX, posY - sampleY) * sheet.pageScale() >= 1f) {
-        if (shape != null) shapeDropped = true
+        if (shape != null) shapeDropped = wet
         shape = null
         rawBeforeShape = null
         sheet.removeCallbacks(align)
@@ -999,7 +1005,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       brush = pen.brush,
       color = pen.color,
       width = pen.width,
-      points = points.build(),
+      points = points.snapshot(),
       audio = anchor,
     ).let {
       if (current.selected == EditorTool.TAPE) {
@@ -1154,6 +1160,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         else -> {
           // The up event may carry the first turn that gives the writing guide its baseline.
           val guideOnUp = sample(event, index)
+          val realignedOnUp = shapeDropped
           // Un tratto di penna disegnato dal foglio: dopo un po', uno strato spento dal ripiego si riprova.
           if (!wet && current.selected == EditorTool.PEN) sheet.wet.sheetStroke()
           val rawOriginal = if (shape != null) rawBeforeShape else null
@@ -1163,23 +1170,27 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             val audio = if (start != null && finish?.partId == start.partId) {
               start.copy(endMs = max(start.startMs, finish.endMs))
             } else null
-            val committed = stroke.copy(audio = audio)
+            val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
             val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
             val wetActive = wet && sheet.wet.drawing
-            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = !wetActive)
+            // Layout changes invalidate immediately. Otherwise use this gesture's single final redraw below.
+            sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = false)
             val writingChanged = if (shape != null || sheet.page === previous) sheet.writing.cancel() else sheet.writing.finish()
             if (wetActive) {
               // Lo strato tiene il tratto finché non passa al foglio; se il documento l'ha rifiutato o se finish() ha
               // consegnato subito al foglio (MAX_HELD / WetGuard), il foglio deve invalidarsi subito.
-              val heldOnWet = if (sheet.page !== previous) sheet.wet.finish(committed) else {
+              val heldOnWet = if (sheet.page !== previous) sheet.wet.finish(committed, realignedOnUp) else {
                 sheet.wet.drop()
                 false
               }
-              skipSheetInvalidate = heldOnWet && !guideOnUp && !writingChanged && next.height == previous.height
+              skipSheetInvalidate = heldOnWet && !guideOnUp && !writingChanged
             }
+            // A resized sheet already requested layout and a redraw inside change().
+            if (sheet.page.height != previous.height || sheet.page.width != previous.width) skipSheetInvalidate = true
             wet = false
             if (rawOriginal != null && sheet.page !== previous && sheet.page.strokes.any { it.id == committed.id }) {
-              sheet.onShapeStraightened(sheet.page.id, rawOriginal.copy(audio = audio), committed)
+              val original = rawOriginal.copy(audio = audio, points = rawOriginal.points.compacted())
+              sheet.onShapeStraightened(sheet.page.id, original, committed)
             }
           }
         }
@@ -1649,6 +1660,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     tapBoxPage = -1
     tapLink = null
     tapTable = null
+    if (current.selected == EditorTool.TAPE) sheet.forgetTapePreview()
     if (drawing != null) sheet.writing.interrupt()
     if (wet) sheet.wet.drop()
     wet = false

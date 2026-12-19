@@ -42,6 +42,32 @@ class WetSceneTest {
     if (!scene.shouldHideLayer()) scene.presented()
   }
 
+  @Test fun delayedPresentationCannotReportALatencyFromThePreviousStrokeLayer() {
+    val latency = WetLatency()
+    val shown = mutableListOf<Long>()
+    latency.listener = { event, _, _ -> shown.add(event) }
+    val layer = WetScene(latency)
+    fun preview(event: Long) {
+      val stroke = WetStroke.of(line("a", 100f, 3f, 20f, 380f), 1, emptyList())
+      val token = WetToken(WetToken.DRAW, null, frame, event, System.nanoTime(), 1)
+      token.epoch = layer.activeEpoch
+      token.seq = ++seq
+      layer.latest = WetScene.Latest(token.seq, token.epoch, 1, stroke)
+      layer.draw(canvas, token)
+    }
+    preview(100L)
+    layer.activeEpoch++
+    val end = WetStroke.of(line("b", 200f, 4f, 50f, 200f), 2, emptyList())
+    val finish = WetToken(WetToken.FINISH, end, frame, 0L, System.nanoTime(), 2)
+    finish.epoch = layer.activeEpoch
+    layer.draw(canvas, finish)
+    layer.presented()
+    assertTrue(shown.isEmpty())
+    preview(200L)
+    layer.presented()
+    assertEquals(listOf(200L), shown)
+  }
+
   // Revisione 3: i tratti finiti sullo strato non si ritassellano a ogni punto del tratto nuovo.
   @Test fun heldStrokesKeepTheirGeometryWhileANewStrokeCrossesThem() {
     send(WetToken.FINISH, line("a", 100f, 3f, 20f, 380f))

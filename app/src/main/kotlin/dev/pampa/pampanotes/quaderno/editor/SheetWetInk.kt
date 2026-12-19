@@ -193,7 +193,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(settle)
     val started = start(event, pointer, darkInk)
     // Se questo tratto passa dal foglio, anche quelli finiti che lo strato tiene ancora devono tornarci, subito.
-    if (!started && handoff.pending.isNotEmpty()) handoff()
+    if (!started && (handoff.pending.isNotEmpty() || tokens > 0)) handoff()
     return started
   }
 
@@ -298,9 +298,11 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
    * Restituisce `true` solo se il tratto resta effettivamente trattenuto sullo strato bagnato (`stroke.id in pending`);
    * `false` se lo strato era già stato consegnato al foglio o se questo tratto ha innescato subito `handoff()`.
    */
-  fun finish(stroke: PenStroke): Boolean {
+  fun finish(stroke: PenStroke, shapeDropped: Boolean): Boolean {
     val frame = frame ?: return false
     val scene = scene ?: return false
+    // A final historical sample can leave a recognized shape without another MOVE.
+    if (shapeDropped) generation++
     this.frame = null
     wet = null
     scene.latest = null
@@ -356,9 +358,14 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
     firstPendingPosted = 0L
     nextPendingPosted = 0L
     lastPosted = 0L
+    // ParamQueue keeps DROP and the earlier DRAW tokens even when nothing was committed.
+    if (tokens + 1 >= MAX_TOKENS) {
+      handoff()
+      return
+    }
     post(WetToken(WetToken.DROP, null, frame, 0L, System.nanoTime(), generation))
     handoff.dropped()
-    if (handoff.pending.isNotEmpty()) sheet.postDelayed(settle, SETTLE_MS)
+    sheet.postDelayed(settle, SETTLE_MS)
   }
 
   /**
@@ -383,7 +390,7 @@ internal class SheetWetInk(private val sheet: NotebookSheet) {
       finishAtomicFallback()
       return
     }
-    if (!handoff.hide()) {
+    if (!handoff.hide(queued = tokens > 0)) {
       if (!enabled && !hiding && !inAtomicHandoff) detach()
       return
     }

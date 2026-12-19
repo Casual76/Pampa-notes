@@ -8,21 +8,69 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-class InkPoints private constructor(private val data: FloatArray) {
-  val size: Int get() = data.size / STRIDE
-  fun x(index: Int): Float = data[index * STRIDE]
-  fun y(index: Int): Float = data[index * STRIDE + 1]
-  fun timeMs(index: Int): Int = data[index * STRIDE + 2].toInt()
-  fun pressure(index: Int): Float? = data[index * STRIDE + 3].takeUnless(Float::isNaN)
-  fun tilt(index: Int): Float? = data[index * STRIDE + 4].takeUnless(Float::isNaN)
-  fun orientation(index: Int): Float? = data[index * STRIDE + 5].takeUnless(Float::isNaN)
+/**
+ * A fixed range of fully validated samples. A builder can append after [prefixSize], never
+ * overwrite that prefix. An optional short tail has separate storage, even if predictions
+ * overlap the positions where the builder is adding the next real samples.
+ */
+class InkPoints private constructor(
+  private val data: FloatArray,
+  private val prefixSize: Int = data.size / STRIDE,
+  private val tail: FloatArray? = null,
+) {
+  val size = prefixSize + (tail?.size ?: 0) / STRIDE
 
-  override fun equals(other: Any?) = this === other || other is InkPoints && data.contentEquals(other.data)
-  override fun hashCode() = data.contentHashCode()
+  private fun channel(index: Int, axis: Int): Float {
+    if (index in 0 until prefixSize) return data[index * STRIDE + axis]
+    if (index !in prefixSize until size) throw ArrayIndexOutOfBoundsException(index)
+    return tail!![(index - prefixSize) * STRIDE + axis]
+  }
+
+  fun x(index: Int) = channel(index, 0)
+  fun y(index: Int) = channel(index, 1)
+  fun timeMs(index: Int) = channel(index, 2).toInt()
+  fun pressure(index: Int): Float? = channel(index, 3).takeUnless(Float::isNaN)
+  fun tilt(index: Int): Float? = channel(index, 4).takeUnless(Float::isNaN)
+  fun orientation(index: Int): Float? = channel(index, 5).takeUnless(Float::isNaN)
+
+  private val compact get() = tail == null && prefixSize * STRIDE == data.size
+
+  override fun equals(other: Any?): Boolean {
+    if (this === other) return true
+    if (other !is InkPoints || size != other.size) return false
+    if (compact && other.compact) return data.contentEquals(other.data)
+    for (i in 0 until size) for (a in 0 until STRIDE) {
+      if (channel(i, a).toBits() != other.channel(i, a).toBits()) return false
+    }
+    return true
+  }
+
+  override fun hashCode(): Int {
+    if (compact) return data.contentHashCode()
+    var result = 1
+    for (i in 0 until size) for (a in 0 until STRIDE) result = 31 * result + channel(i, a).toBits()
+    return result
+  }
+
+  private fun copyInto(target: FloatArray) {
+    val end = prefixSize * STRIDE
+    data.copyInto(target, endIndex = end)
+    tail?.copyInto(target, destinationOffset = end)
+  }
+
+  /** Trim any spare builder capacity once, before retaining this stroke in a document. */
+  fun compacted(): InkPoints = if (compact) this else InkPoints(FloatArray(size * STRIDE).also(::copyInto))
+
+  /** A non-recursive view. Its small tail is immutable and cannot extend the original's size. */
+  fun withTail(extra: InkPoints): InkPoints {
+    require(size + extra.size <= MAX_POINTS && timeMs(size - 1) <= extra.timeMs(0))
+    val prefix = if (tail == null) data else compacted().data
+    return InkPoints(prefix, size, extra.compacted().data)
+  }
 
   fun translated(dx: Float, dy: Float): InkPoints {
-    val result = data.copyOf()
-    for (offset in data.indices step STRIDE) {
+    val result = FloatArray(size * STRIDE).also(::copyInto)
+    for (offset in result.indices step STRIDE) {
       result[offset] += dx
       result[offset + 1] += dy
       require(validPosition(result[offset]) && validPosition(result[offset + 1]))
@@ -30,18 +78,16 @@ class InkPoints private constructor(private val data: FloatArray) {
     return InkPoints(result)
   }
 
-  /**
-   * H4 · Prepara un builder con i campioni già validati copiati in blocco (`System.arraycopy`) e spazio esatto per
-   * [extra] punti finali (coda predetta dello strato bagnato), evitando il ciclo di copia e convalida O(N).
-   */
+  /** Allocate a writable copy with room for [extra] final samples. */
   fun copyForTail(extra: Int): Builder {
     require(extra in 0..(MAX_POINTS - size))
-    return Builder(size + extra).also { it.copyValidated(data, size) }
+    return Builder(size + extra).also { it.copyValidated(this) }
   }
 
   internal fun write(output: DataOutput) {
     output.writeInt(size)
-    for (value in data) output.writeFloat(value)
+    for (i in 0 until prefixSize * STRIDE) output.writeFloat(data[i])
+    tail?.let { values -> for (value in values) output.writeFloat(value) }
   }
 
   class Builder(initialCapacity: Int = 32) {
@@ -73,10 +119,16 @@ class InkPoints private constructor(private val data: FloatArray) {
       size++
     }
 
-    internal fun copyValidated(source: FloatArray, count: Int) {
-      require(size == 0 && count > 0 && source.size == count * STRIDE && data.size >= source.size)
-      System.arraycopy(source, 0, data, 0, source.size)
-      size = count
+    internal fun copyValidated(source: InkPoints) {
+      require(size == 0 && data.size >= source.size * STRIDE)
+      source.copyInto(data)
+      size = source.size
+    }
+
+    /** Freeze only the published prefix. Further appends and buffer growth leave it intact. */
+    fun snapshot(): InkPoints {
+      require(size > 0)
+      return InkPoints(data, size)
     }
 
     fun build(): InkPoints {
