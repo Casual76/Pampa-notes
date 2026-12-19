@@ -39,6 +39,7 @@ import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.tools.DockFace
 import dev.pampa.pampanotes.quaderno.tools.DockKind
+import dev.pampa.pampanotes.quaderno.tools.guardDockEdit
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 import dev.pampa.pampanotes.quaderno.tools.sizeText
 import kotlin.math.hypot
@@ -125,7 +126,7 @@ internal fun selectionDock(
           FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
             enabled = !working, grip = grip)
           FluidCapsuleAction(FluidIcons.ContentCut, stringResource(R.string.qn_cut_selection), { onCopy(true) },
-            enabled = !working, grip = grip)
+            modifier = Modifier.guardDockEdit(), enabled = !working, grip = grip)
         }
         if (onShare != null) {
           FluidCapsuleAction(FluidIcons.Share, stringResource(R.string.qn6_share_selection), onShare,
@@ -138,14 +139,14 @@ internal fun selectionDock(
         }
         FluidCapsuleAction(FluidIcons.Add, stringResource(R.string.qn_duplicate), {
           submit { requested -> SelectionEdits.duplicateIn(note, page, requested) }
-        }, enabled = !working, grip = grip)
+        }, modifier = Modifier.guardDockEdit(), enabled = !working, grip = grip)
         if (onTransfer != null && note.paginated && note.pages.size > 1 && selected.isNotEmpty()) {
           key(note.info.id) { PageTransferPanel(note.pages, page.id, selected, work, onTransfer) }
         }
         FluidCapsuleAction(FluidIcons.Delete, stringResource(R.string.qn_delete), {
           onChange(selected, page.copy(strokes = page.strokes.filterNot { it.id in selected },
             images = page.images.filterNot { it.id in selected && !it.locked }))
-        }, destructive = true, enabled = !working, grip = grip)
+        }, destructive = true, modifier = Modifier.guardDockEdit(), enabled = !working, grip = grip)
       }
     }
   }

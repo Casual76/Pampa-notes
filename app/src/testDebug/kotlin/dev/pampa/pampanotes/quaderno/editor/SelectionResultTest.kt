@@ -14,6 +14,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
@@ -202,9 +203,25 @@ class SelectionResultTest {
     } finally { rule.runOnIdle { InkClipboard.clear(app) } }
   }
 
+  private fun tapAfterArrival(id: Int) {
+    // runOnIdle can return while the plane is still moving. Drive the two
+    // opening frames, resize and final frame before tapping the new target.
+    rule.mainClock.advanceTimeBy(FluidMotion.PlaneResizeMillis + 4 * 16L)
+    action(id).performScrollTo().performClick()
+  }
+
+  @Test fun accessibilityCanInvokeTheNewCommandWithoutWaitingForTheAnimation() {
+    open()
+    action(R.string.qn_duplicate).performScrollTo().performSemanticsAction(
+      androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    settled { page.strokes.size == 5 }
+    assertEquals(page.strokes.takeLast(2).map { it.id }.toSet(), sheet.selectedObjects()?.first)
+    reopened()
+  }
+
   @Test fun theCopyCanBeDraggedWithoutPickingUpTheOriginal() {
     open()
-    action(R.string.qn_duplicate).performScrollTo().performClick()
+    tapAfterArrival(R.string.qn_duplicate)
     settled { page.strokes.size == 5 }
     val copies = page.strokes.takeLast(2)
     assertEquals(copies.map { it.id }.toSet(), sheet.selectedObjects()?.first)
@@ -236,7 +253,7 @@ class SelectionResultTest {
 
   @Test fun deletingTheGroupLeavesNoSelectedObjects() {
     open()
-    action(R.string.qn_delete).performScrollTo().performClick()
+    tapAfterArrival(R.string.qn_delete)
     settled { page.strokes.size == 1 }
     assertNull(sheet.selectedObjects())
     assertEquals(strokes.last(), page.strokes.single())

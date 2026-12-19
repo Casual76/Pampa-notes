@@ -18,8 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -96,9 +101,13 @@ class GlassMorphTest {
     }
   }
 
+  private var reduced = false
+  private var keyboard = false
+  private lateinit var inputManager: InputModeManager
+
   private fun scene(content: @Composable BoxScope.() -> Unit) {
     rule.setContent {
-      PampaTheme(remember { EngineSettings() }) {
+      PampaTheme(remember { EngineSettings(reducedMotion = reduced) }) {
         val backdrop = rememberGlassBackdrop()
         val host = rememberFluidGlassModalHostState()
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalFluidGlassModalHostState provides host) {
@@ -246,6 +255,256 @@ class GlassMorphTest {
         }
       })
     }
+  }
+
+  private val edits = mutableListOf<String>()
+
+  private fun editingDock() {
+    val ink = PenStroke(id = "s", points = InkPoints.Builder().apply { add(20f, 20f, 0); add(120f, 40f, 12) }.build())
+    val page = NotePage(id = "a", strokes = listOf(ink))
+    val note = NotebookDocument(paginated = true, pages = listOf(page, NotePage(id = "b")))
+    scene {
+      val input = LocalInputModeManager.current
+      SideEffect {
+        inputManager = input
+        if (keyboard) input.requestInputMode(InputMode.Keyboard)
+      }
+      Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { sheetCalls++ } })
+      val scroll = rememberScrollState()
+      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+        if (selected.isNotEmpty()) selectionDock(note, page, selected, RectF(20f, 20f, 120f, 40f), { _, _ -> null },
+          false, onChange = { _, next -> edits.add(if (next.strokes.isEmpty()) "delete" else "duplicate") },
+          onFailure = { fail("Unexpected rejection") }, dismiss = { selected = emptySet() },
+          onCopy = { edits.add(if (it) "cut" else "copy") }, onTransfer = { _, _, _ -> }, onShare = { edits.add("share") })
+        else {
+          val dock = toolDock(NotebookTools(EditorTool.PEN), { toolCalls++ }, dark = false,
+            canUndo = true, canRedo = true, onUndo = { edits.add("undo") }, onRedo = { edits.add("redo") },
+            onWheel = {}, onKeyboard = {}, onToggleRuler = {}, onEyedropper = {}, scroll = scroll)
+          if (eyedropper) eyedropperDock { eyedropper = false } else dock
+        }
+      }
+    }
+  }
+
+  private fun pressCenter(id: Int) = action(id).performTouchInput { click(center) }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun anEarlyTapAtTheNewPositionCannotCutDeleteOrDuplicateBeforeTheIconArrives() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    pressCenter(R.string.qn_delete)
+    pressCenter(R.string.qn_cut_selection)
+    advance(224)
+    pressCenter(R.string.qn_delete)
+    pressCenter(R.string.qn_duplicate)
+    advance(96)
+    assertTrue(edits.toString(), edits.isEmpty())
+    assertEquals(0, sheetCalls)
+    settle()
+    pressCenter(R.string.qn_delete)
+    pressCenter(R.string.qn_cut_selection)
+    assertEquals(listOf("delete", "cut"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun aSecondTapOnTheClosingEyedropperCannotUndoASavedStroke() {
+    eyedropper = true
+    editingDock()
+    val cancel = action(R.string.qlotto4_eyedropper_cancel).getUnclippedBoundsInRoot()
+    fun tap() = rule.onRoot().performTouchInput {
+      click(Offset(cancel.left.toPx() + cancel.width.toPx() / 2, cancel.top.toPx() + cancel.height.toPx() / 2))
+    }
+    tap()
+    advance(48)
+    assertFalse(eyedropper)
+    tap()
+    pressCenter(R.string.qtools_redo)
+    assertTrue(edits.toString(), edits.isEmpty())
+    assertEquals(0, sheetCalls)
+    // The eraser and other non-editing tools can still be chosen immediately.
+    pressCenter(R.string.qtools_eraser)
+    assertEquals(1, toolCalls)
+    settle()
+    pressCenter(R.string.qtools_undo)
+    pressCenter(R.string.qtools_redo)
+    assertEquals(listOf("undo", "redo"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun aFastReturnToTheSelectionKeepsSemanticAndNonDestructiveCommandsAvailable() {
+    editingDock()
+    now(32) { selected = setOf("s") }
+    now(32) { selected = emptySet() }
+    now(32) { selected = setOf("s") }
+    pressCenter(R.string.qn_cut_selection)
+    pressCenter(R.string.qn_copy_selection)
+    action(R.string.qn_delete).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    assertEquals(listOf("copy", "delete"), edits)
+    assertEquals(0, sheetCalls)
+    settle()
+    pressCenter(R.string.qn_cut_selection)
+    assertEquals(listOf("copy", "delete", "cut"), edits)
+  }
+
+  @Test @Config(sdk = [30], qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun belowAndroid13DeleteWaitsForTheContentFade() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    pressCenter(R.string.qn_delete)
+    assertTrue(edits.toString(), edits.isEmpty())
+    advance(400)
+    pressCenter(R.string.qn_delete)
+    assertEquals(listOf("delete"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun releasingAPressedDeleteAfterTheSelectionHasGoneCannotEditIt() {
+    selected = setOf("s")
+    editingDock()
+    action(R.string.qn_delete).performTouchInput { down(center) }
+    now(48) { selected = emptySet() }
+    rule.onRoot().performTouchInput { up() }
+    advance(48)
+    assertTrue(edits.toString(), edits.isEmpty())
+    assertEquals(0, sheetCalls)
+    settle()
+    pressCenter(R.string.qtools_undo)
+    assertEquals(listOf("undo"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun reducedMotionDoesNotDelayTheNewlyVisibleAction() {
+    reduced = true
+    editingDock()
+    now(32) { selected = setOf("s") }
+    pressCenter(R.string.qn_delete)
+    assertEquals(listOf("delete"), edits)
+  }
+
+  @Test @Config(qualifiers = "ar-w360dp-h740dp-mdpi")
+  fun theSelectionOnARightToLeftPhoneCanBeScrolledAndDismissedWhileItAppears() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    action(R.string.qn_cut_selection).performScrollTo().assertIsDisplayed()
+    pressCenter(R.string.qn_cut_selection)
+    assertTrue(edits.toString(), edits.isEmpty())
+    pressCenter(R.string.qn_clear_selection)
+    advance(64)
+    assertTrue(selected.isEmpty())
+    assertTrue(edits.isEmpty())
+    assertEquals(0, sheetCalls)
+    settle()
+    pressCenter(R.string.qtools_eraser)
+    assertEquals(1, toolCalls)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun releasingEnterOnTheOutgoingRedoCannotApplyIt() {
+    keyboard = true
+    editingDock()
+    val redo = action(R.string.qtools_redo)
+    redo.performSemanticsAction(SemanticsActions.RequestFocus)
+    advance(16)
+    redo.assertIsFocused().performKeyInput { keyDown(Key.Enter) }
+    now(48) { selected = setOf("s") }
+    redo.assertDoesNotExist()
+    rule.onRoot().performKeyInput { keyUp(Key.Enter) }
+    advance(128)
+    assertTrue(edits.toString(), edits.isEmpty())
+    val delete = action(R.string.qn_delete)
+    delete.performSemanticsAction(SemanticsActions.RequestFocus)
+    advance(16)
+    delete.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+    advance(32)
+    assertEquals(listOf("delete"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun aNewSelectionAfterATapOnDismissWaitsForItsOwnDeleteButton() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    action(R.string.qn_clear_selection).performTouchInput { down(center) }
+    advance(32)
+    rule.onRoot().performTouchInput { up() }
+    advance(48)
+    assertTrue(selected.isEmpty())
+    now(48) { selected = setOf("s") }
+    pressCenter(R.string.qn_delete)
+    assertTrue(edits.toString(), edits.isEmpty())
+    settle()
+    pressCenter(R.string.qn_delete)
+    assertEquals(listOf("delete"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun reducedMotionDoesNotTurnTheSecondTapOnDismissIntoRedo() {
+    reduced = true
+    selected = setOf("s")
+    editingDock()
+    val close = action(R.string.qn_clear_selection).fetchSemanticsNode().boundsInRoot.center + Offset(10f, 0f)
+    fun press(offset: Float) {
+      rule.onRoot().performTouchInput { down(close + Offset(0f, offset)) }
+      advance(64)
+      rule.onRoot().performTouchInput { up() }
+    }
+    // The contacts differ by more than twice the touch slop but both hit Deselect.
+    val original = action(R.string.qn_clear_selection).fetchSemanticsNode().boundsInRoot
+    assertTrue(original.contains(close - Offset(0f, 17f)))
+    assertTrue(original.contains(close + Offset(0f, 17f)))
+    press(-17f)
+    advance(80)
+    assertTrue(selected.isEmpty())
+    val redo = action(R.string.qtools_redo).fetchSemanticsNode().boundsInRoot
+    assertTrue("The two targets should overlap", redo.contains(close + Offset(0f, 17f)))
+    press(17f)
+    settle()
+    assertTrue(edits.toString(), edits.isEmpty())
+    pressCenter(R.string.qtools_redo)
+    assertEquals(listOf("redo"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun aCopyPressSpanningTheEndOfTheResizeStillWorks() {
+    editingDock()
+    now(544) { selected = setOf("s") }
+    action(R.string.qn_copy_selection).performTouchInput { down(center) }
+    advance(80)
+    rule.onRoot().performTouchInput { up() }
+    advance(64)
+    assertEquals(listOf("copy"), edits)
+    assertEquals(0, sheetCalls)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun switchingToAKeyboardWhileHoldingCopyDoesNotLoseTheTap() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    val copy = action(R.string.qn_copy_selection)
+    val node = copy.fetchSemanticsNode()
+    rule.onRoot().performTouchInput { down(node.boundsInRoot.center) }
+    advance(16)
+    rule.runOnUiThread { inputManager.requestInputMode(InputMode.Keyboard) }
+    advance(48)
+    assertEquals(InputMode.Keyboard, inputManager.inputMode)
+    assertEquals(node.id, copy.fetchSemanticsNode().id)
+    rule.onRoot().performTouchInput { up() }
+    advance(48)
+    assertEquals(listOf("copy"), edits)
+  }
+
+  @Test @Config(qualifiers = "it-w1280dp-h800dp-land-mdpi")
+  fun aTabAtTheInputModeChangeCannotSendEnterToCutInsteadOfShare() {
+    editingDock()
+    now(48) { selected = setOf("s") }
+    rule.runOnUiThread { inputManager.requestInputMode(InputMode.Keyboard) }
+    repeat(4) {
+      rule.onRoot().performKeyInput { pressKey(Key.Tab) }
+      advance(32)
+    }
+    assertEquals(InputMode.Keyboard, inputManager.inputMode)
+    rule.onRoot().performKeyInput { pressKey(Key.Enter) }
+    advance(64)
+    assertEquals(listOf("share"), edits)
   }
 
   @Test fun theFormatCapsuleComesOutOfTheToolsWhichMakeRoomForIt() {
