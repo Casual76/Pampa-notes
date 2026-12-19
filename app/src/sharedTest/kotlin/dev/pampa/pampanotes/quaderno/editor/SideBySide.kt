@@ -146,8 +146,9 @@ internal class SideBySide(
 
   fun openBoth(prepare: QuadernoViewModel.() -> Unit = {}) {
     start(prepare)
-    lesson = model.store.save(written("Analisi, lezione 12", 4, 2))
-    exercises = model.store.save(written("Esercizi, foglio 5", 3, 0))
+    // Long enough to read away from the end, where each half stops at a place of its own: the pane is the taller one.
+    lesson = model.store.save(written("Analisi, lezione 12", 7, 2))
+    exercises = model.store.save(written("Esercizi, foglio 5", 6, 0))
     open(lesson)
     beside(exercises)
   }

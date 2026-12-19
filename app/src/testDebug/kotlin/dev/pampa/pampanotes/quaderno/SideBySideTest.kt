@@ -640,6 +640,20 @@ class SideBySideTest {
 
   @Test fun theWholeLesson() { assertEquals(2, desk.wholeLesson(narrow = 700, wide = 1280)) }
 
+  /** The pane reaches the end of a note before the editor does. That must not move the place of the editor. */
+  @Test fun aPlaceAtTheEndOfTheNoteComesBackExactly() = desk.run {
+    openBoth()
+    for ((width, height) in listOf(1280 to 800, 720 to 1230)) {
+      resize(width, height)
+      rule.runOnIdle { editor().scrollToPage(lesson.pages.lastIndex) }; settle()
+      val end = half(editor()); assertEquals(lesson.pages.lastIndex, end.page)
+      repeat(3) {
+        swap(); assertEquals("in the pane", end.page, half(pane()).page); assertEquals(end.zoom, half(pane()).zoom, .02)
+        swap(); assertPlace("back in the editor, $width by $height, ${it + 1}", end, editor())
+      }
+    }
+  }
+
   /** The shape of a portrait tablet: more than one page in each half. */
   @Test fun theWholeLessonInATallWindow() {
     val tall = SideBySide(rule, ApplicationProvider.getApplicationContext(),
