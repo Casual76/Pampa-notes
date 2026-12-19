@@ -513,6 +513,7 @@ internal fun NotebookEditor(
     val targetId = session.state.value.page.id
     val protection = session.state.value.document.info.locked
     val point = at ?: sheet.visibleCenter()
+    val selectionTurn = sheet.selectionTurn
     scope.launch {
       val outcome = paster.paste(entry, session, targetId, point) {
         canvas === sheet && !readingOnly && !sheet.readingOnly && acceptsClipboard(protection)
@@ -524,7 +525,10 @@ internal fun NotebookEditor(
         InkPaster.Outcome.Limit -> onNotice(R.string.qn_paste_ink_limit)
         InkPaster.Outcome.Refused -> onNotice(R.string.qn_paste_ink_error)
         is InkPaster.Outcome.Pasted -> {
-          if (outcome.ids.isNotEmpty()) canvas?.selectWhenShown(outcome.ids)
+          // A new gesture may already be dragging another group while the photos arrive.
+          if (outcome.ids.isNotEmpty() && canvas === sheet && sheet.selectionTurn == selectionTurn) {
+            sheet.selectWhenShown(outcome.ids)
+          }
           if (outcome.missingPhotos > 0) {
             val plural = if (outcome.ids.isEmpty()) R.plurals.qn_paste_ink_photos_lost
               else R.plurals.qn_paste_ink_partial
@@ -1297,10 +1301,10 @@ internal fun NotebookEditor(
                 onChange = { requested, next ->
                   val current = session.state.value
                   if (current.page !== page || current.document.pages !== note.pages ||
-                    canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
-                  else {
-                    canvas?.clearSelection()
-                    session.editFrom(page, next)
+                    canvas?.selectedObjects()?.first != requested || session.editFrom(page, next) == null) {
+                    onNotice(R.string.qn_selection_changed)
+                  } else {
+                    canvas.showSelectionResult(session, reading, page)
                   }
                 },
                 onFailure = onNotice, dismiss = { canvas?.clearSelection() }, work = selectionWork,
@@ -1321,9 +1325,13 @@ internal fun NotebookEditor(
                   else {
                     follow = false
                     selectionWork.transfer(scope, requested, {
-                      session.transferSelectionAsync(page, it, target, copy)
+                      session.state.value.document.pages === note.pages &&
+                        session.transferSelectionAsync(page, it, target, copy)
                     }) { success ->
-                      if (success) canvas?.clearSelection() else onNotice(R.string.qn_page_transfer_refused)
+                      if (success) {
+                        val before = note.pages.getOrNull(session.state.value.index)
+                        if (before?.id == target) canvas.showSelectionResult(session, reading, before)
+                      } else onNotice(R.string.qn_page_transfer_refused)
                     }
                   }
                 })

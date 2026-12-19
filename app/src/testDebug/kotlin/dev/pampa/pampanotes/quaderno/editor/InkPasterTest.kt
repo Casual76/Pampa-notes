@@ -114,4 +114,72 @@ class InkPasterTest {
     assertFalse(session.state.value.canUndo)
     assertTrue(InkClipboard.pasteDirectory(app).listFiles().isNullOrEmpty())
   }
+
+  @Test fun anUnavailablePhotoCannotPushTheWritingOffASmallerSheet() = runBlocking {
+    val pen = PenStroke(id = "line", brush = Brush.MONOLINE, width = 4f, points = InkPoints.Builder().apply {
+      add(50f, 60f, 0)
+      add(170f, 120f, 100)
+    }.build())
+    val distant = photo.copy(left = 820f)
+    val from = NotePage(strokes = listOf(pen), images = listOf(distant))
+    val content = requireNotNull(InkClip.capture(from, setOf(pen.id, distant.id)))
+    val store = NotebookStore(folder.newFolder())
+    for (available in listOf(true, false)) {
+      val entry = InkClipboard.copy(app, "notes", content, null)
+      InkClipboard.fill(app, entry) { _, target -> if (available) source.copyTo(target) }
+      withTimeout(5_000) { entry.done.await() }
+      val page = NotePage(width = 480f, height = 480f)
+      val session = NotebookSession(store.save(NotebookDocument(pages = listOf(page)))) { doc, files ->
+        store.save(doc, files)
+      }
+      val result = paster.paste(entry, session, page.id, center)
+      if (available) {
+        assertEquals(InkPaster.Outcome.TooLarge, result)
+        assertFalse(session.state.value.canUndo)
+        continue
+      }
+      assertTrue("the pen alone fits, got $result", result is InkPaster.Outcome.Pasted)
+      assertEquals(1, (result as InkPaster.Outcome.Pasted).missingPhotos)
+      val pasted = session.state.value.page.strokes.single()
+      assertEquals(setOf(pasted.id), result.ids)
+      assertEquals(180f, pasted.points.x(0), .001f)
+      assertEquals(210f, pasted.points.y(0), .001f)
+      assertTrue(session.flush())
+      assertEquals(session.state.value.page, store.load(session.noteId).pages.single())
+      session.undo()
+      assertEquals(page, session.state.value.page)
+      session.redo()
+      assertEquals(pasted, session.state.value.page.strokes.single())
+      assertTrue(session.flush())
+    }
+  }
+
+  @Test fun missingPhotosDoNotOffsetTheOtherPhotoOrTheStroke() = runBlocking {
+    val pen = PenStroke(id = "line", brush = Brush.MONOLINE, width = 4f, points = InkPoints.Builder().apply {
+      add(102f, 110f, 0)
+      add(170f, 150f, 100)
+    }.build())
+    val absent = photo.copy(id = "other", left = 860f, asset = Asset("a".repeat(64), 100, "image/png"))
+    val from = NotePage(strokes = listOf(pen), images = listOf(absent, photo))
+    val group = requireNotNull(InkClip.capture(from, setOf(pen.id, absent.id, photo.id)))
+    val entry = InkClipboard.copy(app, "notes", group, null)
+    InkClipboard.fill(app, entry) { file, target -> if (file == asset) source.copyTo(target) }
+    withTimeout(5_000) { entry.done.await() }
+    val store = NotebookStore(folder.newFolder())
+    val session = NotebookSession(store.save(NotebookDocument(pages = listOf(NotePage())))) { doc, files ->
+      store.save(doc, files)
+    }
+    val page = session.state.value.page
+    val result = paster.paste(entry, session, page.id, center) as InkPaster.Outcome.Pasted
+    assertEquals(1, result.missingPhotos)
+    assertTrue(session.flush())
+    val loaded = store.load(session.noteId).pages.single()
+    val destination = loaded.images.single()
+    assertEquals(asset, destination.asset)
+    assertEquals(18f, destination.left - loaded.strokes.single().points.x(0), .001f)
+    val frame = requireNotNull(InkClip.capture(loaded, result.ids))
+    assertEquals(240f, frame.left + frame.width / 2f, .001f)
+    assertEquals(240f, frame.top + frame.height / 2f, .001f)
+    store.verifyAsset(session.noteId, asset)
+  }
 }

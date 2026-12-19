@@ -330,6 +330,8 @@ internal open class NotebookSheet(
   /** N1 · Inerzia, barra di scorrimento, rotellina e tasti. */
   val scroll = SheetScroll(this)
   private var pendingSelection: Set<String>? = null
+  internal var selectionTurn = 0L
+    private set
   /** D40 · Lo strato a bassa latenza del tratto in corso. */
   val wet = SheetWetInk(this)
   private var wetView: android.view.View? = null
@@ -845,7 +847,7 @@ internal open class NotebookSheet(
         pendingSelection?.let { ids ->
           if (page.holds(ids)) {
             pendingSelection = null
-            selection.select(ids, page)
+            if (!selection.active && !touch.isInteracting) selection.select(ids, page)
           }
         }
       } else if (!replaced) {
@@ -1076,8 +1078,13 @@ internal open class NotebookSheet(
     onChange(accepted)
   }
 
-  fun clearSelection() {
+  private fun retirePendingSelection() {
+    selectionTurn++
     pendingSelection = null
+  }
+
+  fun clearSelection() {
+    retirePendingSelection()
     selection.clear()
   }
 
@@ -1086,7 +1093,7 @@ internal open class NotebookSheet(
 
   /** N1 · Sceglie gli oggetti appena incollati, anche se la pagina che li contiene non è ancora arrivata al foglio. */
   fun selectWhenShown(ids: Set<String>) {
-    if (ids.isEmpty()) return
+    if (ids.isEmpty() || selection.active || touch.isInteracting) return
     if (page.holds(ids)) {
       pendingSelection = null
       selection.select(ids)
@@ -1629,6 +1636,7 @@ internal open class NotebookSheet(
       } else {
         scroll.stop()
         readingMark.clear()
+        retirePendingSelection()
         onGestureStart()
         listening.cancelTap()
         touch.takeWheelEraser(local)
@@ -1729,6 +1737,7 @@ internal open class NotebookSheet(
       // MEDIUM #7 · Spegne subito il cursore hover anche su tocchi diretti verso l'editor testo.
       touch.clearHover()
       readingMark.clear()
+      retirePendingSelection()
       onGestureStart()
       stoppedFling = scroll.moving
       scroll.stop()
