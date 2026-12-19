@@ -11,7 +11,7 @@
   <string name="qlotto6_diagnostics_wet_ink">Instant ink</string>
   <string name="qlotto6_diagnostics_wet_ink_target">Target p95 ≤ %1$.1f ms (%2$.0f Hz)</string>
   <string name="qlotto6_diagnostics_frames">Sheet smoothness</string>
-  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% within %2$.1f ms · %3$d frames · worst %4$.1f ms</string>
+  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% on time · average budget %2$.1f ms · %3$d frames · worst %4$.1f ms</string>
   <string name="qlotto6_diagnostics_series_detail">p50 %1$.1f ms · p95 %2$.1f ms · max %3$.1f ms (%4$d)</string>
   <string name="qlotto6_diagnostics_no_data">No samples in this session</string>
   <string name="qlotto6_diagnostics_status_ok">OK</string>
@@ -35,4 +35,8 @@
   <string name="qlotto6_split_swap">Switch to this note</string>
   <string name="qlotto6_split_readonly_badge">Read only</string>
   <string name="qlotto6_split_pane_desc">Side-by-side read-only note: %1$s</string>
+  <string name="qlottox_frames_missing">Missing reports %1$d · percentage based on received data</string>
+  <string name="qlottox_process">Process (PSS) %1$.1f MiB</string>
+  <string name="qlottox_graphics">Graphics %1$.1f MiB</string>
+  <string name="qlottox_low">Low</string>
 </resources>

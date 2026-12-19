@@ -11,7 +11,7 @@
   <string name="qlotto6_diagnostics_wet_ink">Penna istantanea</string>
   <string name="qlotto6_diagnostics_wet_ink_target">Obiettivo p95 ≤ %1$.1f ms (%2$.0f Hz)</string>
   <string name="qlotto6_diagnostics_frames">Fluidità del foglio</string>
-  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% entro %2$.1f ms · %3$d fotogrammi · peggiore %4$.1f ms</string>
+  <string name="qlotto6_diagnostics_frames_detail">%1$.1f%% puntuali · budget medio %2$.1f ms · %3$d fotogrammi · peggiore %4$.1f ms</string>
   <string name="qlotto6_diagnostics_series_detail">p50 %1$.1f ms · p95 %2$.1f ms · max %3$.1f ms (%4$d)</string>
   <string name="qlotto6_diagnostics_no_data">Nessuna misura in questa sessione</string>
   <string name="qlotto6_diagnostics_status_ok">OK</string>
@@ -35,4 +35,8 @@
   <string name="qlotto6_split_swap">Passa a questa nota</string>
   <string name="qlotto6_split_readonly_badge">Sola lettura</string>
   <string name="qlotto6_split_pane_desc">Nota affiancata in sola lettura: %1$s</string>
+  <string name="qlottox_frames_missing">Misure mancanti %1$d · percentuale sui dati ricevuti</string>
+  <string name="qlottox_process">Processo (PSS) %1$.1f MiB</string>
+  <string name="qlottox_graphics">Grafica %1$.1f MiB</string>
+  <string name="qlottox_low">Bassa</string>
 </resources>

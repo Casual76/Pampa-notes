@@ -76,11 +76,12 @@ internal fun QuadernoDiagnosticsSheet(
     var healthBusy by remember(visible) { mutableStateOf(false) }
     var selfCheck by remember(visible) { mutableStateOf<SelfCheckReport?>(null) }
     val snapshot = remember(visible, revision) { QuadernoMetrics.snapshot() }
-    val memory = remember(visible, revision) { QuadernoMetrics.measureMemory() }
+    var memory by remember(visible, revision) { mutableStateOf(QuadernoMetrics.measureMemory()) }
     val wetInkState by WetInkStatus.state.collectAsState()
     var storage by remember(visible, revision) { mutableStateOf<StorageSnapshot?>(null) }
     LaunchedEffect(visible, revision) {
       if (visible) {
+        memory = QuadernoMetrics.measureProcessMemory(memory)
         storage = QuadernoMetrics.measureStorage(context)
         if (readPurgedCount != null) {
           purgedCount = try {
@@ -201,7 +202,7 @@ internal fun QuadernoDiagnosticsSheet(
         } else {
           stringResource(
             R.string.qlotto6_diagnostics_frames_detail,
-            snapshot.frames.withinBudgetPercent,
+            snapshot.frames.displayPercent,
             snapshot.frames.budgetMs,
             snapshot.frames.totalFrames,
             snapshot.frames.worstFrameMs,
@@ -209,14 +210,20 @@ internal fun QuadernoDiagnosticsSheet(
         }
         MetricRow(
           title = stringResource(R.string.qlotto6_diagnostics_frames),
-          subtitle = frameSubtitle,
+          subtitle = if (snapshot.frames.lostReports > 0) {
+            frameSubtitle + "\n" + stringResource(R.string.qlottox_frames_missing, snapshot.frames.lostReports)
+          } else frameSubtitle,
           status = snapshot.frameStatus,
+          lowerIsWorse = true,
           tag = "qdiag:frames",
         )
       }
 
       FluidSectionHeader(stringResource(R.string.qlotto6_diagnostics_section_resources))
       FluidListGroup {
+        val pss = memory.processPssBytes?.let { stringResource(R.string.qlottox_process, toMiB(it)) }
+        val graphics = memory.graphicsBytes?.let { stringResource(R.string.qlottox_graphics, toMiB(it)) }
+        val processDetail = listOfNotNull(pss, graphics).joinToString(" · ")
         FluidListRow(
           title = stringResource(R.string.qlotto6_diagnostics_memory),
           subtitle = stringResource(
@@ -224,7 +231,7 @@ internal fun QuadernoDiagnosticsSheet(
             toMiB(memory.javaUsedBytes),
             toMiB(memory.javaMaxBytes),
             toMiB(memory.nativeHeapBytes),
-          ),
+          ) + if (processDetail.isEmpty()) "" else "\n" + processDetail,
           disclosure = false,
           modifier = Modifier.testTag("qdiag:memory"),
         )
@@ -417,10 +424,11 @@ private fun MetricRow(
   subtitle: String,
   status: N7Status,
   tag: String,
+  lowerIsWorse: Boolean = false,
 ) {
   val statusText = when (status) {
     N7Status.PASS -> stringResource(R.string.qlotto6_diagnostics_status_ok)
-    N7Status.WARN -> stringResource(R.string.qlotto6_diagnostics_status_warn)
+    N7Status.WARN -> stringResource(if (lowerIsWorse) R.string.qlottox_low else R.string.qlotto6_diagnostics_status_warn)
     N7Status.NO_DATA -> stringResource(R.string.qlotto6_diagnostics_status_nd)
   }
   val statusTone = when (status) {

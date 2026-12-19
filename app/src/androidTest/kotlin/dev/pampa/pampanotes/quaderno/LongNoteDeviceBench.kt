@@ -76,7 +76,7 @@ abstract class LongNoteDeviceBench {
       val lab = Lab(name, context, root)
       lab.metric("emulated", if (emulated) 1 else 0)
       lab.metric("api", Build.VERSION.SDK_INT)
-      lab.metric("thresholds", if (enforceThresholds && name in listOf("G01", "G03", "G06", "H03", "H04", "L02")) 1 else 0)
+      lab.metric("thresholds", if (enforceThresholds && name in listOf("G01", "G03", "G06", "H03", "H04", "L02", "X01", "X02", "X03")) 1 else 0)
       lab.metric("viewportWidthPx", viewportWidth)
       lab.metric("viewportHeightPx", viewportHeight)
       if (generate) lab.generate()

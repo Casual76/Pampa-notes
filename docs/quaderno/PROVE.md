@@ -231,6 +231,26 @@ Su tablet verificare anche la consegna degli eventi in due finestre, il cambio d
 - Dividere due volte, annullare entrambe le divisioni, ricreare la finestra e ripeterle. Verificare il verso della selezione e scrivere subito dopo il testo trasferito. Per un normale Ripeti di una singola battuta su una pagina già esistente, la vecchia selezione della divisione non deve ricomparire.
 - Sul tablet ripetere T05 con la tastiera Samsung e quella fisica. Controllare anche l'ordine di due pressioni consecutive durante lo sfoglio, più foto nella stessa parola, la selezione a cavallo della divisione e il ritorno alla tastiera dopo il ridimensionamento della finestra.
 
+## Fotogrammi e memoria del Lotto X
+
+Eseguire le tre prove di [LottoXFramesDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoXFramesDeviceTest.kt) in processi di strumentazione separati. Usare lo stesso dispositivo e la stessa finestra. Non cambiare orientamento, frequenza configurata o dimensioni durante il confronto. Ogni prova usa una finestra vuota e dati sintetici.
+
+- **X01** · `x01S07WithPhotos` apre S07 con 5.533 tratti, 680.481 campioni e 55 PNG e ripete il percorso sul foglio accelerato. Il caricamento delle foto durante la misura è asincrono. Controllare quante sono apparse in ogni percorso e quante nel passaggio separato di verifica.
+- **X02** · `x02ShortControl` prepara un foglio di controllo con 121.000 campioni, senza foto.
+- **X03** · `x03TenTimesAsLong` usa la stessa densità e 1.210.000 campioni su un foglio dieci volte più lungo.
+
+Eseguire X02 prima di X03 senza reinstallare né cancellare i dati fra le due prove. Dopo X02 la cache di prova conserva un codice casuale per la sola coppia. X03 lo legge e lo rimuove. Il confronto richiede la stessa coppia, la stessa versione di Android, dimensioni e densità uguali. Se la cache è stata svuotata, ripetere da X02.
+
+Su hardware si percorre la pagina dall'inizio al fondo, si ingrandisce a 3× e si torna all'inizio per cinque volte. Sono cambi di vista programmati, uno per impulso dello schermo. Le fasce adiacenti a 1× si sovrappongono. La prova rapida sugli emulatori esegue un solo percorso a campione, senza imporre soglie di velocità.
+
+### Come leggere il rapporto
+
+- Ogni riga `phase=window` comprende i cambi richiesti, quelli disegnati e i rapporti ricevuti. [ScrollJourney](../../app/src/sharedTest/kotlin/dev/pampa/pampanotes/quaderno/ScrollJourney.kt) distingue i cambi senza misura dalle notifiche perse da Android. Una seconda notifica nella stessa fascia temporale non può compensare un'altra vista senza campione.
+- La percentuale si riferisce ai rapporti validi. Il limite è quello di ogni singolo fotogramma, indicato da Android quando disponibile e ricavato dalla frequenza negli altri casi. Il budget mostrato è la media. Con durata incoerente o con scadenza e frequenza entrambe inutilizzabili manca una misura valida. Se le misure mancanti possono cambiare il verdetto rispetto al 95%, il pannello indica **N/D**.
+- A parte, dopo il passaggio cronometrato, si campiona la memoria alla fine del disegno di ciascuna posizione, anche a 3×. Si riportano i massimi osservati. Un picco fra campioni può sfuggire. Il confronto usa come riferimento la finestra vuota col documento già in memoria.
+- Salvare l'output completo della strumentazione per X02 e X03. Dalla radice del progetto eseguire `python3 tools/quaderno/compare_scroll_memory.py X02.log X03.log`. Il [confronto](../../tools/quaderno/compare_scroll_memory.py) distingue heap Java, nativa, grafica e PSS del processo. I valori si sovrappongono e non vanno sommati. Un denominatore nullo o un contatore assente lascia il confronto indeterminato. Una crescita di almeno dieci volte richiede un approfondimento.
+- L'esito di N7 richiede le prove fisiche del percorso, della scrittura e della settimana di lezioni. H04 resta una prova software sul disegno della carta, P02 misura la scrittura con la guida e X01–X03 misurano il cambio di punto di lettura.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.
