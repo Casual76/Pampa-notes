@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
 import android.icu.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -108,17 +109,55 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     return note.pages.mapIndexedNotNull { index, p -> p.pdf?.let { PdfNotePage(id, p.id, index, it) } }
   }
 
+  /** A multi-word match can depend on other pages. Read each distinct contributor once. */
+  suspend fun verifySupportingPages(note: NotebookDocument, expected: SearchPosition): Boolean {
+    if (!expected.hasOtherPdfTerms) return true
+    return try {
+      reading { ticket -> verifySupportingPages(note, expected, ticket, 0) }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private suspend fun verifySupportingPages(
+    note: NotebookDocument, expected: SearchPosition, ticket: Any, alreadyCopied: Long,
+  ): Boolean {
+    if (note.info.id != id) return false
+    var copied = alreadyCopied
+    var characters = 0L
+    return expected.verifyOtherPdfTerms(note) { source ->
+      currentCoroutineContext().ensureActive()
+      read(ticket) { pages ->
+        pages.read(id, source.asset, source.index, onRead = { bytes ->
+          copied += bytes
+          if (copied > COPY_LIMIT) throw PdfScanLimit()
+        }) { pdf ->
+          checkCurrent(ticket)
+          val text = (pdf as FluidPageText).pageText(source.index).text
+          checkCurrent(ticket)
+          characters += text.length
+          if (characters > MAX_SEARCH_CHARS) throw PdfScanLimit()
+          text
+        }
+      }
+    }
+  }
+
   /** M9 · Percorso rapido su una sola pagina PDF (usato dal salto dalla ricerca globale N5 senza scansionare tutto il libro). */
   suspend fun findOnPage(
     note: NotebookDocument,
     pageIndex: Int,
     query: String,
     limit: Int = MAX_RESULTS,
+    expected: SearchPosition? = null,
   ): PdfMatches = reading { ticket ->
     require(limit in 1..MAX_RESULTS && query.length <= MAX_TERM)
     val page = references(note).firstOrNull { it.index == pageIndex } ?: return@reading PdfMatches(emptyList())
     val term = query.trim().replace(WHITESPACE, " ")
     if (term.isEmpty() || !page.matches(note)) return@reading PdfMatches(emptyList())
+    if (expected != null && !expected.addressesPdf(note, page.id)) return@reading PdfMatches(emptyList())
     val source = page.source
     var copied = 0L
     val layout = try {
@@ -139,6 +178,26 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       return@reading PdfMatches(emptyList(), unavailable = 1)
     }
     val hasText = !layout.isBlank
+    if (expected != null) {
+      if (!expected.appliesTo(note, layout.text)) return@reading PdfMatches(emptyList(), hasText = hasText)
+      val bounds = layout.boxes(expected.start until expected.end)
+      if (bounds.isEmpty()) return@reading PdfMatches(emptyList(), hasText = hasText)
+      if (expected.hasOtherPdfTerms) {
+        val valid = try {
+          verifySupportingPages(note, expected, ticket, copied)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: PdfScanLimit) {
+          return@reading PdfMatches(emptyList(), truncated = true, hasText = hasText)
+        } catch (_: Exception) {
+          return@reading PdfMatches(emptyList(), unavailable = 1, hasText = hasText)
+        }
+        if (!valid) return@reading PdfMatches(emptyList(), hasText = hasText)
+      }
+      val snippet = SearchText.buildSnippet(layout.text, expected.start, expected.end).text
+      val match = PdfMatch(page, snippet, bounds)
+      return@reading PdfMatches(listOf(match), hasText = hasText)
+    }
     val matches = layout.findOnPage(page, term, limit)
     PdfMatches(matches, truncated = matches.size >= limit, unavailable = 0, hasText = hasText)
   }
@@ -260,6 +319,12 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
   }
 }
 
+private fun FluidPageTextLayout.boxes(range: IntRange): List<Rect> = rects(range).asSequence()
+  .filter { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() }
+  .map { it.intersect(Rect(0f, 0f, 1f, 1f)) }
+  .filter { it.width > 0f && it.height > 0f }
+  .take(64).toList()
+
 /** Ignore visual line wraps when matching a phrase, retaining original character boxes. */
 private suspend fun FluidPageTextLayout.findOnPage(
   page: PdfNotePage, term: String, limit: Int,
@@ -294,9 +359,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
       if (boundaries.isBoundary(left)) left else boundaries.following(left),
       if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
     ).trim()
-    val boxes = rects(positions[from] until positions[to]).asSequence().filter {
-      it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite()
-    }.map { it.intersect(Rect(0f, 0f, 1f, 1f)) }.filter { it.width > 0f && it.height > 0f }.take(64).toList()
+    val boxes = boxes(positions[from] until positions[to])
     found.add(PdfMatch(page, snippet, boxes))
     start = to
   }
@@ -320,9 +383,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
         if (boundaries.isBoundary(left)) left else boundaries.following(left),
         if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
       ).trim()
-      val boxes = rects(positions[from] until positions[to]).asSequence().filter {
-        it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite()
-      }.map { it.intersect(Rect(0f, 0f, 1f, 1f)) }.filter { it.width > 0f && it.height > 0f }.take(64).toList()
+      val boxes = boxes(positions[from] until positions[to])
       found.add(PdfMatch(page, snippet, boxes))
     }
     normCursor = hit + normTerm.length

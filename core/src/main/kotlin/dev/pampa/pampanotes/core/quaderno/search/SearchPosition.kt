@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.search
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
 
 /** Detail needed only by the derived index. A hit never retains the other cells. */
@@ -43,6 +44,7 @@ internal fun IndexedSegment.prefix(count: Int): IndexedSegment {
 /** The address of the highlighted term, independent of list order or a reused playback time. */
 sealed interface SearchSource {
   data class Body(val pageId: String) : SearchSource
+  data class Pdf(val pageId: String, val key: String) : SearchSource
   data class Cell(val pageId: String, val tableId: String, val row: Int, val column: Int) : SearchSource
   data class Voice(
     val recordingId: String,
@@ -64,10 +66,24 @@ data class SearchPosition internal constructor(
   private val term: String,
   private val conditions: List<SearchCondition>,
 ) {
-  /** Revalidate after loading. Never fall back to another page, voice version or similarly named cell. */
-  fun appliesTo(note: NotebookDocument): Boolean {
-    if (note.info.id != noteId || note.info.locked || note.info.trashedAt != null || note.revision < revision) return false
+  private fun current(note: NotebookDocument) = note.info.id == noteId && !note.info.locked &&
+    note.info.trashedAt == null && note.revision >= revision
+
+  /** Check the address before opening a page. An edited note may reuse an old page id. */
+  fun addressesPdf(note: NotebookDocument, pageId: String): Boolean {
+    val target = source as? SearchSource.Pdf ?: return false
+    if (!current(note) || target.pageId != pageId) return false
+    val page = note.pages.firstOrNull { it.id == pageId }?.pdf ?: return false
+    return page.asset.sha256 !in note.missingMedia && pdfCacheKey(page.asset.sha256, page.index) == target.key
+  }
+
+  fun appliesTo(note: NotebookDocument): Boolean = appliesTo(note, null)
+
+  /** Validate against the same text that supplies the reader's character rectangles. */
+  fun appliesTo(note: NotebookDocument, pdfText: String?): Boolean {
+    if (!current(note)) return false
     val text = when (source) {
+      is SearchSource.Pdf -> pdfText?.takeIf { addressesPdf(note, source.pageId) }
       is SearchSource.Body -> note.pages.firstOrNull { it.id == source.pageId }?.text?.value
       is SearchSource.Cell -> note.pages.firstOrNull { it.id == source.pageId }?.text?.tables
         ?.firstOrNull { it.id == source.tableId }?.rows?.getOrNull(source.row)?.getOrNull(source.column)
@@ -88,7 +104,26 @@ data class SearchPosition internal constructor(
     if (!text.stillMatches(start, end, term)) return false
     if (conditions.isEmpty()) return true
     val tables = hashMapOf<String, String>()
-    return conditions.all { it.satisfiedBy(note, revision, tables) }
+    val key = (source as? SearchSource.Pdf)?.key
+    return conditions.all { it.satisfiedBy(note, key, pdfText, tables) }
+  }
+
+  private fun otherPage(condition: SearchCondition): Boolean =
+    condition.kind == SearchFieldKind.PDF && condition.detail != (source as? SearchSource.Pdf)?.key
+
+  val hasOtherPdfTerms: Boolean get() = conditions.any(::otherPage)
+
+  /** After [appliesTo], check only the other layouts that contributed a word to this result.
+   * Duplicate notebook pages share one PDF layout. Never keep the text of the whole book. */
+  suspend fun verifyOtherPdfTerms(note: NotebookDocument, readText: suspend (PdfBackground) -> String): Boolean {
+    if (!current(note)) return false
+    for ((key, terms) in conditions.filter(::otherPage).groupBy { it.detail }) {
+      val source = note.pages.firstOrNull { it.id == terms.first().pageId }?.pdf ?: return false
+      if (source.asset.sha256 in note.missingMedia || key != pdfCacheKey(source.asset.sha256, source.index)) return false
+      val text = readText(source)
+      if (!terms.all { text.stillMatches(it.range.first, it.range.last + 1, it.term) }) return false
+    }
+    return true
   }
 }
 
@@ -101,7 +136,7 @@ private fun String.stillMatches(start: Int, end: Int, term: String): Boolean {
 }
 
 /** A phrase crossing a cell or a query won by several terms must still satisfy all its parts.
- * Store only an address and a term from the query. No background playback or PDF read on opening. */
+ * Only an address and a term from the query are retained. */
 internal data class SearchCondition(
   val kind: SearchFieldKind,
   val pageId: String?,
@@ -110,13 +145,20 @@ internal data class SearchCondition(
   val range: IntRange,
   val term: String,
 ) {
-  fun satisfiedBy(note: NotebookDocument, revision: Long, tables: MutableMap<String, String>): Boolean {
+  fun satisfiedBy(
+    note: NotebookDocument, currentPdfKey: String?, layout: String?, tables: MutableMap<String, String>,
+  ): Boolean {
     val page = pageId?.let { id -> note.pages.firstOrNull { it.id == id } }
     val voice = recordingId?.let { id -> note.recordings.firstOrNull { it.id == id } }
     val candidate = when (kind) {
       SearchFieldKind.TITLE -> note.info.title
       SearchFieldKind.TAG -> return note.info.tags.any { it.stillMatches(range.first, range.last + 1, term) }
-      SearchFieldKind.PDF -> return note.revision == revision && page?.pdf != null
+      SearchFieldKind.PDF -> {
+        val pdf = page?.pdf ?: return false
+        if (pdf.asset.sha256 in note.missingMedia || detail != pdfCacheKey(pdf.asset.sha256, pdf.index)) return false
+        if (detail != currentPdfKey) return true
+        layout
+      }
       SearchFieldKind.TEXT -> if (detail == null) page?.text?.value else {
         val table = page?.text?.tables?.firstOrNull { it.id == detail } ?: return false
         tables.getOrPut(detail) { table.indexedText().first }
@@ -129,8 +171,10 @@ internal data class SearchCondition(
   }
 }
 
-internal fun IndexedSegment.condition(range: IntRange, term: String): SearchCondition {
-  val id = when (val detail = part) {
+internal fun IndexedSegment.condition(range: IntRange, term: String, document: IndexedDocument): SearchCondition {
+  val id = if (kind == SearchFieldKind.PDF) {
+    document.pdfSources.firstOrNull { it.pageId == pageId && it.index == pageIndex }?.key
+  } else when (val detail = part) {
     is IndexedPart.Table -> detail.id
     is IndexedPart.Transcript -> detail.versionId
     is IndexedPart.Bookmark -> detail.id
@@ -145,7 +189,14 @@ internal fun IndexedSegment.position(
   val start = range.first
   val end = range.last + 1
   val source = when (val detail = part) {
-    null -> if (kind == SearchFieldKind.TEXT && pageId != null) SearchSource.Body(pageId) else return null
+    null -> when {
+      kind == SearchFieldKind.TEXT && pageId != null -> SearchSource.Body(pageId)
+      kind == SearchFieldKind.PDF && pageId != null -> {
+        val page = document.pdfSources.firstOrNull { it.pageId == pageId && it.index == pageIndex } ?: return null
+        SearchSource.Pdf(pageId, page.key)
+      }
+      else -> return null
+    }
     is IndexedPart.Table -> {
       // If a phrase spans cells, reveal its first real word, never a separator or the page's LF.
       val cell = detail.cells.firstOrNull { it.start < end && it.end > start } ?: return null
@@ -156,7 +207,7 @@ internal fun IndexedSegment.position(
       return SearchPosition(document.noteId, document.revision,
         SearchSource.Cell(pageId ?: return null, detail.id, cell.row, cell.column),
         first - cell.start, last - cell.start, matched,
-        if (whole) conditions else conditions + condition(range, term))
+        if (whole) conditions else conditions + condition(range, term, document))
     }
     is IndexedPart.Transcript -> SearchSource.Voice(recordingId ?: return null, versionId = detail.versionId)
     is IndexedPart.Bookmark -> SearchSource.Voice(recordingId ?: return null, bookmarkId = detail.id, partId = detail.partId)

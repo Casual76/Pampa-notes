@@ -195,14 +195,18 @@ object SearchText {
     scan(original, checkCancelled, { value, start, end ->
       // A following combining accent can still extend the previous word.
       if (pending >= 0 && !finish()) return false
-      for (unit in value) {
+      for (i in value.indices) {
+        val unit = value[i]
         starts[head] = start
         if (++head == starts.size) head = 0
         while (matched > 0 && term[matched] != unit) matched = fallback[matched - 1]
         if (term[matched] == unit) matched++
         if (matched == term.length) {
           val first = starts[head]
-          if (pending < 0 && first >= nextOffset && left.isBoundary(first)) {
+          // A combining mark extends only the last normalized unit of a ligature,
+          // exactly as in compile(). A partial ending must already be a boundary.
+          if (pending < 0 && first >= nextOffset && left.isBoundary(first) &&
+            (i == value.lastIndex || right.isBoundary(end))) {
             pending = first
             until = end
           }
@@ -324,6 +328,22 @@ object SearchText {
       }
       return right == offset
     }
+  }
+
+  /** Use exactly the normalization of the final search, without allocating an offset map. */
+  internal fun pdfFilter(text: String): PdfPageFilter {
+    val filter = PdfPageFilter()
+    var first = ' '
+    var second = ' '
+    var count = 0
+    scan(text, {}, { value, _, _ ->
+      for (unit in value) {
+        if (count++ >= 2) filter.add(packTrigram(first, second, unit))
+        first = second
+        second = unit
+      }
+    }, { _ -> })
+    return filter
   }
 
   /** Estrae trigrammi distinti (3 char impacchettati in un Long) per il filtro rapido dell'indice invertito. */

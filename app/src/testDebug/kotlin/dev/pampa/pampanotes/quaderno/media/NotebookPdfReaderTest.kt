@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.ui.fluid.viewer.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
+import dev.pampa.pampanotes.core.quaderno.search.pdfCacheKey
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
@@ -279,5 +281,83 @@ class NotebookPdfReaderTest {
       assertEquals("keep", other.readText())
     } finally { old.delete(); other.delete() }
     Unit
+  }
+
+  @Test fun theIndexedAccentMatchWinsOverALaterLiteralWord() = runBlocking {
+    val note = save()
+    val reader = NotebookPdfReader(note.info.id, media)
+    val pdf = requireNotNull(note.pages.first().pdf)
+    val value = "Caffe\u0300 nella lezione. Altro caffe a fine pagina"
+    supply = { layout(value) }
+    try {
+      val position = NotebookSearchIndex(folder.newFolder()).use { index ->
+        index.upsert(note, mapOf(pdfCacheKey(pdf.asset.sha256, pdf.index) to value))
+        val hit = index.search("caffe").noteHits.single()
+        assertEquals(0, hit.matchStart)
+        assertEquals(6, hit.matchEnd)
+        hit.position
+      }
+      val match = reader.findOnPage(note, 0, "caffe", expected = requireNotNull(position)).matches.first()
+      assertEquals(0f, match.bounds.first().left, .001f)
+      assertEquals(listOf(2), requests)
+    } finally { reader.dispose() }
+  }
+
+  @Test fun aChangedPdfCannotReuseAnOlderBooksAddressEvenWithIdenticalText() = runBlocking {
+    val note = save()
+    val reader = NotebookPdfReader(note.info.id, media)
+    val source = requireNotNull(note.pages.first().pdf)
+    val value = "Spettro e fotone"
+    supply = { layout(value) }
+    try {
+      val position = NotebookSearchIndex(folder.newFolder()).use { index ->
+        index.upsert(note, mapOf(pdfCacheKey(source.asset.sha256, source.index) to value))
+        index.search("fotone").noteHits.single().position
+      }
+      val changed = note.copy(pages = note.pages.mapIndexed { i, page ->
+        if (i == 0) page.copy(pdf = source.copy(index = 0)) else page
+      })
+      assertTrue(reader.findOnPage(changed, 0, "fotone", expected = requireNotNull(position)).matches.isEmpty())
+      assertTrue(requests.isEmpty())
+      supply = { layout("fotone alla posizione sbagliata") }
+      assertTrue(reader.findOnPage(note, 0, "fotone", expected = requireNotNull(position)).matches.isEmpty())
+    } finally { reader.dispose() }
+  }
+
+  @Test fun aReorderedBookKeepsAllSupportingTerms() = runBlocking {
+    val note = save()
+    val reader = NotebookPdfReader(note.info.id, media)
+    val hash = requireNotNull(note.pages.first().pdf).asset.sha256
+    var first = "caffe e luce"
+    var second = "quarzo"
+    supply = { layout(if (it == 2) first else second) }
+    try {
+      val position = NotebookSearchIndex(folder.newFolder()).use { index ->
+        index.upsert(note, mapOf(pdfCacheKey(hash, 2) to first, pdfCacheKey(hash, 0) to second))
+        requireNotNull(index.search("quarzo caffe").noteHits.single().position)
+      }
+      val moved = note.copy(pages = note.pages.reversed(), revision = note.revision + 1)
+      val result = reader.findOnPage(moved, 4, "quarzo caffe", expected = position)
+      assertEquals(note.pages.first().id, result.matches.single().page.id)
+      assertTrue(result.matches.single().bounds.isNotEmpty())
+      assertEquals(listOf(2, 0), requests)
+      second = "ambra"
+      assertTrue(reader.findOnPage(note, 0, "quarzo caffe", expected = position).matches.isEmpty())
+    } finally { reader.dispose() }
+  }
+
+  @Test fun anIndexedWordWithNoVisibleBoxesDoesNotCountAsAVisit() = runBlocking {
+    val note = save()
+    val reader = NotebookPdfReader(note.info.id, media)
+    val hash = requireNotNull(note.pages.first().pdf).asset.sha256
+    val text = "caffe e luce"
+    supply = { FluidPageTextLayout(text, FloatArray(4 * text.length)) }
+    try {
+      val position = NotebookSearchIndex(folder.newFolder()).use { index ->
+        index.upsert(note, mapOf(pdfCacheKey(hash, 2) to text))
+        requireNotNull(index.search("caffe").noteHits.single().position)
+      }
+      assertTrue(reader.findOnPage(note, 0, "caffe", expected = position).matches.isEmpty())
+    } finally { reader.dispose() }
   }
 }

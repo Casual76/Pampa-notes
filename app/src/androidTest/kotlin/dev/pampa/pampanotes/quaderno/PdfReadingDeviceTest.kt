@@ -1,6 +1,10 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.graphics.Color
+import android.os.Bundle
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
+import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
+import dev.pampa.pampanotes.core.quaderno.search.pdfCacheKey
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -56,12 +60,72 @@ class PdfReadingDeviceTest {
     Unit
   }
 
+  /** A 500-page notebook with two distinct PDF sources. Only real engine text enters the index. */
+  @Test fun w01ARealPdfResultStillIdentifiesTheFiveHundredthPage() = runBlocking(Dispatchers.IO) {
+    assumeTrue(context.packageName == "dev.pampa.pampanotes.quaderno")
+    val file = folder.newFile("libro.pdf").apply { writeBytes(syntheticPdf(dense = true)) }
+    val store = NotebookStore(folder.newFolder())
+    val media = NotebookMedia(context, store)
+    val raw = media.pdfNote(file, "Dispensa", NoteInfo.ROOT)
+    val copies = List(499) { raw.pages.first().copy(id = newId()) } + raw.pages[2]
+    val asset = raw.assets().single()
+    val note = store.save(raw.copy(pages = copies), mapOf(asset.sha256 to file))
+    assertTrue(file.delete())
+    val pages = media.pdfPages()
+    val text = try {
+      listOf(0, 2).associate { source ->
+        val value = pages.read(note.info.id, asset, source) { pdf ->
+          (pdf as FluidPageText).pageText(source).text
+        }
+        pdfCacheKey(asset.sha256, source) to value
+      }
+    } finally { pages.close() }
+    val first = text.getValue(pdfCacheKey(asset.sha256, 0))
+    assertTrue(first.length * 499 > 512_000)
+    val dir = folder.newFolder()
+    NotebookSearchIndex(dir).use { it.upsert(note, text) }
+    val hit = NotebookSearchIndex(dir).use {
+      val response = it.search("vetro")
+      assertFalse(response.incomplete)
+      response.noteHits.single()
+    }
+    assertEquals(499, hit.pageIndex)
+    assertEquals(note.pages.last().id, hit.pageId)
+    val reader = NotebookPdfReader(note.info.id, media)
+    try {
+      val result = reader.findOnPage(note, 499, "vetro", expected = requireNotNull(hit.position))
+      val match = result.matches.single()
+      assertEquals(hit.pageId, match.page.id)
+      assertTrue(match.bounds.isNotEmpty())
+      val bitmap = reader.bitmap(note.pages.last().pdf!!, 800)
+      try {
+        val box = match.bounds.first()
+        var ink = 0
+        for (x in (box.left * bitmap.width).toInt() until (box.right * bitmap.width).toInt()) {
+          for (y in (box.top * bitmap.height).toInt() until (box.bottom * bitmap.height).toInt()) {
+            if (Color.red(bitmap.getPixel(x, y)) < 128) ink++
+          }
+        }
+        assertTrue("The highlighted word must contain printed ink", ink > 1)
+      } finally { bitmap.recycle() }
+      assertEquals(note, store.load(note.info.id))
+    } finally { reader.dispose() }
+    InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+      putString("stream", "\nQUADERNO_H test=W01 pages=500 sourcePages=2 firstLength=" + first.length + " verified=1\n")
+    })
+    Unit
+  }
+
   /** Three ASCII pages, one internal link and two bookmarks. No dependency on fonts installed by the test. */
-  private fun syntheticPdf(): ByteArray {
+  private fun syntheticPdf(dense: Boolean = false): ByteArray {
     fun page(stream: Int, extra: String = "") = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] " +
       "/Resources << /Font << /F1 9 0 R >> >> /Contents $stream 0 R $extra >>"
     fun text(words: String): String {
-      val command = "BT /F1 18 Tf 42 310 Td ($words) Tj ET\n"
+      val command = if (dense && words == "Prisma e luce") buildString {
+        append("BT /F1 8 Tf 20 450 Td ")
+        repeat(34) { append("(Prisma e luce. Un raggio attraversa la lente.) Tj 0 -12 Td ") }
+        append("ET\n")
+      } else "BT /F1 18 Tf 42 310 Td ($words) Tj ET\n"
       return "<< /Length " + command.length + " >>\nstream\n" + command + "endstream"
     }
     val objects = listOf(

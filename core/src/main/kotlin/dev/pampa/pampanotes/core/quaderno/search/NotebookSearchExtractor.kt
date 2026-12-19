@@ -19,7 +19,13 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
 
   override val documentKind: String = IndexedDocument.KIND_NOTE
 
-  override fun extract(document: NotebookDocument, pdfPages: Map<String, String>): IndexedDocument? {
+  override fun extract(document: NotebookDocument, pdfPages: Map<String, String>) =
+    extract(document, pdfPages, keepPdfSeparate = false)
+
+  /** The library can read the original page directly, including repeated uses of a PDF. */
+  internal fun extract(
+    document: NotebookDocument, pdfPages: Map<String, String>, keepPdfSeparate: Boolean,
+  ): IndexedDocument? {
     val info = document.info
     if (info.kind != DocumentKind.NOTE || info.trashedAt != null || info.locked) return null
     val segments = ArrayList<IndexedSegment>()
@@ -79,6 +85,10 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
           return@forEachIndexed
         }
         sources += IndexedPdfPage(page.id, index, key)
+        if (keepPdfSeparate) {
+          if (key !in pdfPages) pendingPdfIds += page.id
+          return@forEachIndexed
+        }
         val pdfText = pdfPages[key]
         if (pdfText == null) {
           if (pendingPdfIds.size < MAX_PDF_PAGES_PER_DOC) pendingPdfIds += page.id

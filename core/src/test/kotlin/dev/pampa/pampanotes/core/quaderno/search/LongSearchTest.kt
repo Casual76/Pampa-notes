@@ -258,7 +258,7 @@ class LongSearchTest {
     }
   }
 
-  @Test fun aLongFieldCanYieldRoomToPdfTextArrivingLater() {
+  @Test fun aLongFieldAndASeparatePdfPageBothKeepTheirFullCoverage() {
     val pdf = Asset("a".repeat(64), 100, "application/pdf")
     val doc = note("a".repeat(510_000)).let {
       it.copy(pages = it.pages + NotePage(id = "pdf", pdf = PdfBackground(pdf, 0)))
@@ -267,7 +267,7 @@ class LongSearchTest {
       index.upsert(doc)
       index.populatePdfText("n", 1, 1, "pdf", pdf, 0, "b".repeat(60_000) + " monocolo")
       assertEquals("pdf", index.search("monocolo").noteHits.single().pageId)
-      assertTrue(index.search("termine", fields = textField).incomplete)
+      assertFalse(index.search("termine", fields = textField).incomplete)
       assertFalse(index.search("termine", fields = setOf(SearchFieldKind.PDF)).incomplete)
     }
   }
