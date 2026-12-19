@@ -361,6 +361,9 @@ internal open class NotebookSheet(
   private var lastWidth = 0
   private var lastHeight = 0
   private var textTouch = false
+  /** A closed note keeps nothing more: a contact on it while its page leaves must not draw, tap or scroll. */
+  internal var noteClosed: () -> Boolean = { false }
+  private var contactRefused = false
   private var dragTarget: String? = null
   private var originalTouch: MotionEvent? = null
   private var selectionStart = 0
@@ -372,6 +375,15 @@ internal open class NotebookSheet(
   var savedSelection: IntArray? = null
   var savedSelectionPageId: String = ""
   internal var pageCursor: PageCursor? = null
+
+  /** The text can be shorter than when the cursor was put there. */
+  private fun bringIntoText(cursor: IntArray) {
+    val text = editor.text ?: return
+    for (i in cursor.indices) {
+      val at = cursor[i].coerceIn(0, text.length)
+      cursor[i] = if (at in 1 until text.length && text[at].isLowSurrogate() && text[at - 1].isHighSurrogate()) at - 1 else at
+    }
+  }
 
   private fun useCursor(id: String) {
     val cursor = pageCursor ?: return
@@ -785,7 +797,7 @@ internal open class NotebookSheet(
     val continuousScroll = !horizontalPaging
     val replaced = page.id != oldPage.id || page.width != oldPage.width
     val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
-    if (geometryChanged) touch.cancelErasing()
+    if (geometryChanged) touch.cancelErasing(viewOnly = false)
     val nextStrip = if (geometryChanged) {
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
@@ -889,18 +901,16 @@ internal open class NotebookSheet(
         listening.laidOut()
       }
     } else if (replaced) {
-      val length = editor.length()
-      val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
-      editor.setSelection(saved?.get(0) ?: 0, saved?.get(1) ?: 0)
+      cursor?.let(::bringIntoText)
+      editor.setSelection(cursor?.get(0) ?: 0, cursor?.get(1) ?: 0)
       if (width > 0 && height > 0) display(initialView(if (nextStrip.continuous) nextStrip.height else page.height.toDouble()))
     } else if (listChanged && width > 0 && height > 0) {
       notifyVisiblePages()
     }
     if (!replaced) transform?.let(::writeLastView)
     if (replaced && continuousJump) {
-      val length = editor.length()
-      val saved = cursor?.takeIf { it.all { offset -> offset in 0..length } }
-      editor.setSelection(saved?.get(0) ?: 0, saved?.get(1) ?: 0)
+      cursor?.let(::bringIntoText)
+      editor.setSelection(cursor?.get(0) ?: 0, cursor?.get(1) ?: 0)
     }
     if (switched || replaced) {
       if (tools.selected == EditorTool.TEXT) {
@@ -1228,7 +1238,7 @@ internal open class NotebookSheet(
     if (view !== transform) study.frame = null
     val before = transform
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
-    if (viewMoved || before?.viewport != view.viewport) touch.cancelErasing()
+    if (viewMoved || before?.viewport != view.viewport) touch.cancelErasing(viewOnly = true)
     if (viewMoved) wet.handoff()
     transform = view
     if (fromScroll) syncActivePageFromScroll(view)
@@ -1372,7 +1382,9 @@ internal open class NotebookSheet(
       }
     }
     revealCursor = false
-    if (resized && transform != null && movesPaper(next) && closeMark(leaving = false)) {
+    // The eraser reaches as far as the window it started in, so it also ends when only the height changes.
+    val cut = movesPaper(next) || touch.isErasing && transform?.viewport != next.viewport
+    if (resized && transform != null && cut && closeMark(leaving = false)) {
       // The mark can lengthen the page. Measure the longer paper in the pass after this one.
       val paper = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
       if (next.sheetHeight != paper) {
@@ -1732,6 +1744,16 @@ internal open class NotebookSheet(
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    val closed = noteClosed()
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) contactRefused = closed
+    else if (closed && !contactRefused) {
+      // A hand which was already here, and whatever lands next to it: what it had done is in the note by now.
+      contactRefused = true
+      cancelTextContact()
+      if (scroll.dragging) scroll.reset()
+      touch.cancel()
+    }
+    if (contactRefused) return true
     // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
       cancelTextContact()
@@ -1927,6 +1949,9 @@ internal open class NotebookSheet(
    * avanzamento, la pagina dopo): lo strato bagnato, che sta sopra a tutta la finestra, passa i tratti al foglio.
    */
   fun settleInk() = wet.handoff()
+
+  /** Something is being drawn or erased and is not in the note yet. */
+  internal val marking: Boolean get() = !readingOnly && touch.marking
 
   /** Keeps the mark under the pen as it is now. [leaving] also settles a finger's one, before its note goes away. */
   internal fun closeMark(leaving: Boolean): Boolean = !readingOnly && touch.closeMark(leaving)

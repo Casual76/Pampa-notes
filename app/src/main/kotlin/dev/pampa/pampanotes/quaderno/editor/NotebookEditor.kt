@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,6 +165,8 @@ internal fun NotebookEditor(
   onCloseReference: (() -> Unit)? = null,
   /** H2 · Bozze in memoria sul ViewModel (tabelle, Trova): sopravvivono alle rotazioni senza finire nel Bundle IPC. */
   editorDrafts: EditorDrafts? = null,
+  /** Reading mode and cursor of this opening. Without an owner they last as long as the saved state of this page. */
+  place: EditorPlace? = null,
   /** Q7 · Aggiunge una nuova parte a una registrazione vocale esistente della nota aperta. */
   onAppendRecording: ((String) -> Unit)? = null,
   /** Q7 · Sposta una registrazione vocale completa verso un'altra nota compatibile. */
@@ -271,7 +274,11 @@ internal fun NotebookEditor(
     onDispose { if (latestTools != latestSavedTools) settings.save(latestTools) }
   }
   val lastView = remember(info.id, page.id) { reading.view(info.id, page.id) }
-  val cursor = key(info.id) { rememberSaveable(saver = PageCursor.saver) { PageCursor() } }
+  // The owner lets go of its place as soon as the note closes: the page which leaves keeps the one it had.
+  val held = remember(session) { place } ?: rememberSaveable(info.id, saver = EditorPlace.saver) { EditorPlace() }
+  val cursor = held.cursor
+  // The old window takes the focus away before the new one can ask: what counts is who was typing when Android saved.
+  val wasTyping = rememberSaveable(info.id, saver = Saver<Boolean, Boolean>({ cursor.focused }, { it })) { false }
   var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
@@ -307,7 +314,12 @@ internal fun NotebookEditor(
   var ownFullScreen by rememberSaveable(info.id) { mutableStateOf(false) }
   val givenFullScreen by rememberUpdatedState(windowFullScreen)
   val fullScreen by remember(info.id) { derivedStateOf { givenFullScreen ?: ownFullScreen } }
-  var readingOnly by rememberSaveable(info.id) { mutableStateOf(searchJump?.readingOnly == true) }
+  remember(session, held) {
+    cursor.comeBack(wasTyping)
+    if (searchJump?.readingOnly == true) held.readingOnly = true
+    held
+  }
+  var readingOnly by held::readingOnly
   var rulerVisible by rememberSaveable(info.id) { mutableStateOf(false) }
   var eyedropperActive by remember(info.id) { mutableStateOf(false) }
   LaunchedEffect(page.id) { eyedropperActive = false }
@@ -569,6 +581,8 @@ internal fun NotebookEditor(
   }
 
   fun playAt(anchor: AudioAnchor, linked: Boolean = false) {
+    // A finger can lift just after the note closed: its voice would go on in the library or in the next note.
+    if (session.closed) return
     val latest = session.state.value.document
     val part = latest.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == anchor.partId } }
     val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(latest)
@@ -1065,6 +1079,7 @@ internal fun NotebookEditor(
                 sheet.commitPage = { before, edited ->
                   session.editFrom(before, edited, sheet.editor.inputBatch).also { if (it == null) refused(edited) }
                 }
+                sheet.noteClosed = { session.closed }
                 sheet.recordingTime = { session.recordingTime() }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
@@ -1183,6 +1198,8 @@ internal fun NotebookEditor(
               },
               onReset = null,
               onRelease = {
+                // Losing the focus now is not the writer's choice.
+                it.pageCursor = null
                 it.listening.index = null
                 it.listening.currentDocument = null
                 it.onWheel = {}

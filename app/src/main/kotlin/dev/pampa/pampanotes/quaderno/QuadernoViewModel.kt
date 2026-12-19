@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -22,6 +23,7 @@ import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.backup.BackupCatalog
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
+import dev.pampa.pampanotes.core.quaderno.editing.LocalChanges
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
@@ -67,6 +69,7 @@ import dev.pampa.pampanotes.quaderno.library.LibraryNavigation
 import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
+import dev.pampa.pampanotes.quaderno.editor.EditorPlace
 import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
@@ -206,6 +209,24 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** H2 · Bozze in memoria per tabelle e ricerca: sopravvivono alla rotazione senza mai finire nel Bundle IPC. */
   val editorDrafts = EditorDrafts { active ->
     if (session === active && !relocked) suggestTitle(active)
+  }
+  /** Lettura e cursore della nota aperta: in memoria per le rotazioni, nello stato salvato per un nuovo processo. */
+  var editorPlace = EditorPlace()
+    private set
+  private var waitingPlace: Bundle? = saved["place"]
+
+  init {
+    // Si decide mentre Android salva: una nota protetta, anche altrove o da un istante, non lascia niente (D54).
+    saved.setSavedStateProvider("place") {
+      val state = session?.state?.value
+      val waiting = waitingPlace
+      fun locked(id: String?) = catalog.notes.any { it.id == id && it.locked }
+      when {
+        state == null -> waiting?.takeUnless { locked(EditorPlace.noteOf(it)) } ?: Bundle.EMPTY
+        activeLocked || state.document.info.locked || locked(state.document.info.id) -> Bundle.EMPTY
+        else -> editorPlace.save(state.document, state.index)
+      }
+    }
   }
   val libraryNavigation = LibraryNavigation()
   val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
@@ -674,28 +695,47 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(recovery.notice)
       refresh()
     }
-    val previous = saved.remove<String>("note")
-    val previousPage = saved.remove<String>("page")
-    val previousUnsupported = saved.remove<String>("unsupported")
-    val previousReference = saved.remove<String>("reference")
+    // Android can end the process again while the note is still being read. What says where it was stays until it is back.
+    val previous = saved.get<String>("note")
+    val previousPage = saved.get<String>("page")
+    val previousUnsupported = saved.get<String>("unsupported")
+    val previousReference = saved.get<String>("reference")
     val previousFullScreen = saved.get<Boolean>("fullScreen") == true
     val resume = recovery.active ?: previous
+    val place = waitingPlace.takeIf { previous == resume }
     if (resume != null) {
-      // Dopo la morte del processo la pila delle note di prima resta: Indietro torna dove si era.
-      activate(prepareEditor(resume), previousPage.takeIf { previous == resume },
-        returnTo = if (resume == previous) previousNotes else emptyList())
+      try {
+        val opening = prepareEditor(resume)
+        val page = previousPage?.takeIf { id -> previous == resume && opening.document.pages.any { it.id == id } }
+          ?: EditorPlace.pageNear(place, opening.document)
+        // Dopo la morte del processo la pila delle note di prima resta: Indietro torna dove si era.
+        activate(opening.document, page, returnTo = if (resume == previous) previousNotes else emptyList(), opening,
+          EditorPlace.restore(place, opening.document))
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (gone: Exception) {
+        for (key in listOf("note", "page", "unsupported", "reference")) saved.remove<Any>(key)
+        waitingPlace = null
+        throw gone
+      }
+      waitingPlace = null
+      saved.remove<String>("unsupported")
       if (resume == previous) {
         session?.let { showFullScreen(it, previousFullScreen) }
         if (previousReference != null) restoreReference(previousReference)
       }
-    } else if (previousUnsupported != null) {
+      if (referenceDoc == null) saved.remove<String>("reference")
+    } else {
+      saved.remove<String>("page")
+      saved.remove<String>("reference")
+      waitingPlace = null
+      if (previousUnsupported == null) return
       val inspection = runCatching { withContext(Dispatchers.IO) { store.inspect(previousUnsupported) } }.getOrNull()
       if (inspection != null && !inspection.supported && inspection.info.trashedAt == null &&
         folders.classified(inspection.info.folderId) && !folders.inTrash(inspection.info.folderId)
       ) {
         unsupportedOpen = UnsupportedDocumentView(inspection.info, inspection.containerVersion)
-        saved["unsupported"] = previousUnsupported
-      }
+      } else saved.remove<String>("unsupported")
     }
   }
 
@@ -1102,6 +1142,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
     referenceDoc?.info?.let { shown -> if (!shown.locked && locked.any { it.id == shown.id }) clearReference() }
+    // And the saved state still holds the first line of the open one.
+    if (session != null && locked.any { it.id == session?.noteId }) forgetOpenedTitle()
     catalogVersion++
     scanRecordings()
     trackTrash()
@@ -1198,6 +1240,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return note
   }
 
+  /**
+   * [shown] as [loadVisible] would give it now. As long as the file has not changed it is the document already in memory:
+   * only its header is read again, for the protection, the trash and the folder. Null if it must not be shown.
+   */
+  private suspend fun visibleCopy(shown: NotebookDocument): NotebookDocument? = try {
+    val disk = withContext(Dispatchers.IO) { store.inspect(shown.info.id) }
+    val folders = context.notebookFolders()
+    folders.requireFolder(disk.info.folderId)
+    when {
+      !disk.supported || disk.info.trashedAt != null || folders.inTrash(disk.info.folderId) -> null
+      disk.revision == shown.revision -> shown
+      else -> loadVisible(shown.info.id)
+    }
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    null
+  }
+
   /** Keep a tentative destination out of the editor's reusable window until activate succeeds. */
   private suspend fun prepareEditor(id: String): NotebookStore.EditorOpening {
     val ticket = inkWindow
@@ -1275,7 +1336,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun activate(
     document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList(),
-    opening: NotebookStore.EditorOpening? = null,
+    opening: NotebookStore.EditorOpening? = null, place: EditorPlace? = null,
   ) {
     check(document.info.trashedAt == null && session == null)
     unsupportedOpen?.let { current ->
@@ -1291,12 +1352,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
-    if (document.info.locked) {
-      saved.remove<String>("autoTitleNote")
-      openedWithoutTitle = false
-      openedFirstLine = ""
-      titleExplicitlyEdited = true
-    } else if (saved.get<String>("autoTitleNote") != document.info.id) {
+    if (document.info.locked) forgetOpenedTitle()
+    else if (saved.get<String>("autoTitleNote") != document.info.id) {
       saved["autoTitleNote"] = document.info.id
       openedWithoutTitle = document.info.title.isBlank()
       openedFirstLine = AutoTitle.derive(document)
@@ -1310,6 +1367,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       else NotebookSession(document, layout, saveNote, QuadernoMetrics::recordAttempt)
     val resume = restorePage?.takeIf { id -> document.pages.any { it.id == id } } ?: reading.lastPage(document)
     if (resume != null) active.showPage(document.pages.indexOfFirst { it.id == resume })
+    editorPlace = place ?: EditorPlace()
     session = active
     access = access.open(document.info.id, document.info.locked)
     separateInk = if (activeLocked || relocked) null else store.separateInk(document)
@@ -1324,6 +1382,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (active.titleEdited && !titleExplicitlyEdited) titleExplicitlyEdited = true
       }
     }
+  }
+
+  private fun forgetOpenedTitle() {
+    saved.remove<String>("autoTitleNote")
+    openedWithoutTitle = false
+    openedFirstLine = ""
+    titleExplicitlyEdited = true
   }
 
   fun create(folder: String, paper: Paper) = newNote(folder, paper, paginated = false, size = null)
@@ -2089,10 +2154,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       unlockedRef = true
     }
     try {
-      if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
+      var freshLeft: NotebookDocument? = null
+      var incoming: NotebookDocument? = freshRef
+      val left = saveAndFinish(active, leaveDraft = draft != null) {
+        freshLeft = visibleCopy(active.state.value.document)
+        // D54 · The other note waited as long as this one was being saved. Protected meanwhile, it opens covered.
+        incoming = visibleCopy(incoming ?: freshRef)
+        incoming != null
+      }
+      val opening = incoming
+      if (!left || opening == null) {
+        if (opening == null) clearReference()
+        return@operation
+      }
+      // Da qui a `activate` nessuna sospensione: la pagina è ancora sotto la penna e la sua nota è già chiusa.
       val leftId = active.noteId
       val path = previousNotes.filter { it != freshRef.info.id }
-      val freshLeft = runCatching { loadVisible(leftId) }.getOrNull()
       // BLOCKER-1 / NEW-LOW-1 · Rivaluta lo stato D54 della nota uscente DOPO tutti i punti di sospensione:
       // per una nota bloccata su disco richiede `leftId in unlockedNoteIds` oltre a `!relocked`.
       val leftWasUnlocked = !relocked && leftId in unlockedNoteIds
@@ -2100,16 +2177,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       QuadernoMetrics.beginOpen(freshRef.info.id)
       try {
-        activate(freshRef, returnTo = path)
+        activate(opening, returnTo = path)
         session?.let { showFullScreen(it, immersive) }
       } catch (error: Throwable) {
         QuadernoMetrics.cancelOpen(freshRef.info.id)
         throw error
       }
       unlockedRef = false
-      if (freshLeft != null && (!freshLeft.info.locked || leftWasUnlocked)) {
-        if (freshLeft.info.locked) access = access.grant(freshLeft.info.id)
-        showReference(freshLeft)
+      val beside = freshLeft
+      if (beside != null && (!beside.info.locked || leftWasUnlocked)) {
+        if (beside.info.locked) access = access.grant(beside.info.id)
+        showReference(beside)
       } else {
         clearReference()
       }
@@ -2155,10 +2233,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       pdfSearch.revoke(id)
       if (target) {
         revokeClipboard(id)
-        saved.remove<String>("autoTitleNote")
-        openedWithoutTitle = false
-        openedFirstLine = ""
-        titleExplicitlyEdited = true
+        forgetOpenedTitle()
         aria.dismiss()
         noteDetails = null
         pendingSearchJump = null
@@ -2769,8 +2844,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   // Shortcuts and the split view can arrive before Android ends an IME batch. Settle
   // the source before deriving its title, then check for late input after the final suspension.
-  private suspend fun saveAndFinish(active: NotebookSession, leaveDraft: Boolean): Boolean {
-    player.stop()
+  // [beforeFinish] is the last thing allowed to wait: it runs again whenever the note changed meanwhile, and can still
+  // say no, with the note saved and open.
+  private suspend fun saveAndFinish(
+    active: NotebookSession, leaveDraft: Boolean, beforeFinish: suspend () -> Boolean = { true },
+  ): Boolean {
     var titled: List<NotePage>? = null
     fun publish() {
       editorDrafts.finishInk(active)
@@ -2788,14 +2866,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       val revision = active.state.value.document.revision
       refresh()
+      if (!beforeFinish()) return false
       publish()
     } while (!active.finishIfSaved(revision, leaveDraft))
+    // Only now: until here a word of this page could still be tapped, and its voice would go on in the next note.
+    player.stop()
     return true
   }
 
   private fun NotebookSession.finishEditorIfSaved(revision: Long, leaveDraft: Boolean = false): Boolean {
+    if (editorDrafts.marking(this)) return false
     editorDrafts.finishInput(this)
     return finishIfSaved(revision, leaveDraft)
+  }
+
+  /** As [finishEditorIfSaved], for a note which has just been copied elsewhere. */
+  private fun NotebookSession.finishEditorAfterCopy(copied: LocalChanges): Boolean {
+    if (editorDrafts.marking(this)) return false
+    editorDrafts.finishInput(this)
+    return finishAfterCopy(copied)
   }
 
   /** ⇄ / H10 · Passa a un'altra nota con verifica D54 su disco dentro `operation` (mai autorizzazioni appese su abort). */
@@ -2874,6 +2963,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun keepLocalCopy() = operation(R.string.qn_write_failed) {
     val active = session ?: return@operation
+    // Under the pen the note would not close: say so before a copy stays in the library for nothing.
+    if (editorDrafts.marking(active)) {
+      message = context.getString(R.string.qn_wait)
+      return@operation
+    }
     editorDrafts.finishInput(active)
     val local = active.localChanges() ?: return@operation
     val label = local.document.info.title.ifBlank { context.getString(R.string.note_untitled) }
@@ -2882,8 +2976,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       store.saveLocalCopy(local.document, local.files, context.getString(R.string.qn_keep_both, label))
     }
     refresh()
-    editorDrafts.finishInput(active)
-    if (!active.finishAfterCopy(local)) {
+    if (!active.finishEditorAfterCopy(local)) {
       message = context.getString(R.string.qn_copy_new_edits)
       return@operation
     }
@@ -2967,20 +3060,29 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Una revisione protetta da un altro scrittore richiede conferma prima di sostituirla.
       val prompt = disk.info.locked && noteId !in unlockedNoteIds
       if (prompt && !authenticateLock(authenticator, R.string.qlock_prompt_open, disk.info.title, noteId)) return@operation
-      if (session !== active || relocked || active.localChanges()?.document !== local.document) {
+      if (session !== active || relocked || editorDrafts.marking(active) ||
+        active.localChanges()?.document !== local.document) {
         message = context.getString(R.string.qn_wait)
         return@operation
       }
       val bgBefore = backgroundGeneration
-      val overwritten = withContext(Dispatchers.IO) {
-        val info = local.document.info
-        store.save(local.document.copy(revision = disk.revision,
-          info = info.copy(locked = info.locked || disk.info.locked)), local.files)
-      }
-      editorDrafts.finishInput(active)
-      if (!active.finishAfterCopy(local)) {
-        message = context.getString(R.string.qn_wait)
-        return@operation
+      var replaced = disk.revision to disk.info.locked
+      var mine = local
+      // After the first write there is no going back: what was drawn or typed meanwhile is mine too, and follows it.
+      while (true) {
+        val (revision, locked) = replaced
+        val written = withContext(Dispatchers.IO) {
+          val info = mine.document.info
+          store.save(mine.document.copy(revision = revision, info = info.copy(locked = info.locked || locked)), mine.files)
+        }
+        replaced = written.revision to written.info.locked
+        editorDrafts.finishInk(active)
+        editorDrafts.finishInput(active)
+        if (active.finishAfterCopy(mine)) break
+        mine = active.localChanges() ?: run {
+          message = context.getString(R.string.qn_wait)
+          return@operation
+        }
       }
       // HIGH-3 · Ri-valuta lo sblocco DOPO l'I/O: se `onAppBackground()` ha ribloccato nel frattempo, non resuscita mai `unlockedNoteIds`.
       val stillUnlocked = !relocked && (prompt || noteId in unlockedNoteIds) && backgroundGeneration == bgBefore
@@ -2993,7 +3095,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       if (stillUnlocked) access = access.grant(noteId)
       refresh()
-      openWithinOperation(overwritten.info.id, authenticator)
+      openWithinOperation(noteId, authenticator)
     }
   }
 

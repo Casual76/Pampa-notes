@@ -1083,8 +1083,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun rebaseErasing() { erasing?.rebase(sheet.pages) }
 
-  fun cancelErasing() {
-    if (erasing != null) cancel()
+  val isErasing: Boolean get() = erasing != null
+
+  /** A pass which only waits for the finger to lift does not need the [viewOnly] any more, only the same pages. */
+  fun cancelErasing(viewOnly: Boolean) {
+    if (erasing != null && !(viewOnly && closed != null)) cancel()
   }
 
   private fun sample(event: MotionEvent, index: Int, pending: MarkPair? = null): Boolean {
@@ -1163,6 +1166,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private var sampleX = 0f
   private var sampleY = 0f
+
+  val marking: Boolean get() = !suppressed && (erasing != null || manipulating || live() != null && (stylus || travelled > slop))
 
   fun live(): PenStroke? {
     if (pair?.zooming == true) return null
@@ -1330,8 +1335,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         current.selected == EditorTool.ERASER -> {
           // Un solo passo di storia per tutto il gesto (D41): la pagina finale di quello che si è visto sparire.
           erase()
-          erasing?.let(sheet::erase)
-          if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
+          settle(previous, null)
         }
         current.selected == EditorTool.LASSO -> {
           val polygon = if (current.rectangle) corners() else trace
@@ -1347,6 +1351,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     stopGesture()
     if (!skipSheetInvalidate) sheet.invalidate()
+  }
+
+  /** What this contact has done until now enters the note, as a single step. */
+  private fun settle(previous: NotePage, finish: AudioAnchor?) {
+    val pass = erasing
+    when {
+      manipulating -> sheet.selection.finish()
+      pass != null -> {
+        sheet.erase(pass)
+        if (sheet.page.strokes !== previous.strokes) sheet.writing.reset()
+      }
+      else -> finishInk(previous, false, finish)
+    }
   }
 
   private fun finishInk(previous: NotePage, guideOnUp: Boolean, finish: AudioAnchor?): Boolean {
@@ -1899,14 +1916,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   }
 
   /**
-   * The paper is about to move under this contact, or [leaving] with its note. Keep what is already written as a
-   * single mark and ignore the rest of the contact: its next samples belong to another mapping or another note.
-   * A pen's mark is final here. A finger's one waits for the lift, as always, unless the note is leaving.
+   * The paper is about to move under this contact, or [leaving] with its note. Keep what is already done, a stroke, what
+   * the eraser took away or a selection where it was carried, as a single step. Ignore the rest of the contact: its next
+   * samples belong to another mapping or another note. A pen's mark is final here. A finger's one waits for the lift, as
+   * always, unless the note is leaving.
    * Returns true when the page received the mark.
    */
   fun closeMark(leaving: Boolean): Boolean {
     val waiting = closed
-    if (drawing == null || suppressed || sheet.study.pending) return false
+    if (drawing == null && erasing == null && !manipulating || suppressed || sheet.study.pending) return false
     // A second finger at rest does not end the stroke, as in keepMark. Once the two fingers zoom, there is none.
     if (pair?.let { it.zooming || it.lifted } == true) return false
     if ((tapBox != null || tapLink != null || tapTable != null) && travelled <= slop) return false
@@ -1925,7 +1943,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       return false
     }
     val before = sheet.page
-    if (waiting == null || waiting.page == before.id) finishInk(before, false, if (waiting != null) waiting.finish else sheet.recordingTime())
+    if (waiting == null || waiting.page == before.id) settle(before, if (waiting != null) waiting.finish else sheet.recordingTime())
     cancel()
     return sheet.page !== before
   }
@@ -2082,7 +2100,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val lifted = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && event.actionIndex == owner
     if (isPalm(event, owner) || (lifted && event.flags and MotionEvent.FLAG_CANCELED != 0)) rejectPalm()
     else if (lifted) {
-      if (sheet.page.id == mark.page && !sheet.readingOnly) finishInk(sheet.page, false, mark.finish)
+      if (sheet.page.id == mark.page && !sheet.readingOnly) settle(sheet.page, mark.finish)
       rejectPalm()
     }
     return true

@@ -1035,6 +1035,8 @@ private fun AudioPartTrimEditor(
         FluidButton(
           text = stringResource(R.string.qlottof_trim_preview),
           onClick = {
+            // A button already under the finger still answers when the note has closed: no voice for a page which left.
+            if (session.closed) return@FluidButton
             // M1 · Passa una copia leggera con i limiti correnti delle maniglie (anche non ancora applicati).
             val previewPart = part.copy(
               trimStartMs = startMs,
