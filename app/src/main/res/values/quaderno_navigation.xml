@@ -93,6 +93,13 @@
     <item quantity="many">%1$d foto aggiunte alla nota.</item>
     <item quantity="other">%1$d foto aggiunte alla nota.</item>
   </plurals>
+  <plurals name="qnav_share_skipped">
+    <item quantity="one">%1$d elemento non si può ricevere: resta nell’altra app.</item>
+    <item quantity="many">%1$d elementi non si possono ricevere: restano nell’altra app.</item>
+    <item quantity="other">%1$d elementi non si possono ricevere: restano nell’altra app.</item>
+  </plurals>
+  <string name="qnav_share_text_left">Il testo arrivato insieme ai file non si può ricevere: resta nell’altra app.</string>
+  <string name="qnav_share_text_long">Il testo è troppo lungo: se ne ricevono al massimo 100.000 caratteri per volta.</string>
   <!-- N4b · Schede selettore ⇄ -->
   <string name="qnav_switch_recent">Recenti</string>
   <string name="qnav_switch_folder">In questa cartella</string>

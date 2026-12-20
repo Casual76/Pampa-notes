@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
@@ -16,20 +17,27 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.PageText
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-/** N4b · Foto condivise da un'altra app, già copiate nella cache privata prima che scada il permesso dell'URI. */
+/**
+ * N4b · Foto e testo condivisi da un'altra app. Le foto sono già copiate nella cache privata prima che scada il permesso
+ * dell'URI. [title] vale solo per una nota nuova, [skipped] conta quello che non si è potuto ricevere.
+ */
 internal data class IncomingPhotoShare(
   val batchDir: File,
   val files: List<File>,
   val openNote: NoteInfo?,
   val targets: List<NoteInfo>,
+  val text: PageText? = null,
+  val title: String = "",
+  val skipped: Int = 0,
 )
 
 /**
- * N4b · Foglio di scelta destinazione per una o più foto condivise verso Quaderno («Nuova nota», «Nota aperta» se
+ * N4b · Foglio di scelta destinazione per foto e testo condivisi verso Quaderno («Nuova nota», «Nota aperta» se
  * l'editor è già aperto, oppure una delle note recenti/classificate).
  */
 @Composable
@@ -45,7 +53,10 @@ internal fun IncomingShareSheet(
     val untitled = stringResource(R.string.qlibrary_untitled)
     val locale = fluidFormatLocale()
     val format = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
-    FluidSheetScaffold(title = title) {
+    FluidSheetScaffold(
+      title = title,
+      message = if (active.skipped == 0) null else pluralStringResource(R.plurals.qnav_share_skipped, active.skipped, active.skipped),
+    ) {
       FluidListGroup {
         FluidListRow(
           title = stringResource(R.string.qnav_share_new_note),

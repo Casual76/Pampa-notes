@@ -85,6 +85,7 @@ internal data class ExportRequest(
 internal data class Delivery(val completed: Int, val failures: Map<String, Int>)
 
 internal class NoImportSpace : IOException()
+private const val HEAD_BYTES = 8192
 internal class UnavailableAudio(cause: Throwable) : IOException(cause)
 internal class UnsupportedVoice(cause: Throwable) : IOException(cause)
 
@@ -98,7 +99,12 @@ internal class NotebookFiles(
 
   suspend fun receive(uri: Uri, target: File, max: Long) {
     val task = currentCoroutineContext()
-    val input = resolver.openInputStream(uri) ?: throw IOException("Unreadable document")
+    val input = try {
+      resolver.openInputStream(uri)
+    } catch (denied: SecurityException) {
+      // The other app has taken its permission back. It says nothing about protected recordings.
+      throw IOException(denied)
+    } ?: throw IOException("Unreadable document")
     input.use {
       target.outputStream().use { output ->
         val buffer = ByteArray(65536)
@@ -122,22 +128,56 @@ internal class NotebookFiles(
     }
   }
 
-  private fun displayName(uri: Uri): String = if (uri.scheme == "file") uri.lastPathSegment.orEmpty() else
+  private fun displayName(uri: Uri): String = if (uri.scheme == "file") uri.lastPathSegment.orEmpty() else runCatching {
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
       if (cursor.moveToFirst()) cursor.getString(0) else null
-    }.orEmpty()
+    }
+  }.getOrNull().orEmpty()
 
   internal fun title(uri: Uri): String {
     return displayName(uri).substringBeforeLast('.').filterNot(Char::isISOControl).trim().take(200)
       .trimEnd { it.isHighSurrogate() }
   }
 
-  private fun decodeMarkdownUtf8IfApplicable(uri: Uri, source: File): Pair<String, ByteArray>? {
+  private fun mime(uri: Uri): String? =
+    runCatching { resolver.getType(uri) }.getOrNull()?.substringBefore(';')?.trim()?.lowercase()
+
+  private fun looksMarkdown(uri: Uri): Boolean {
     val name = displayName(uri).lowercase()
-    val mime = runCatching { resolver.getType(uri) }.getOrNull()?.substringBefore(';')?.trim()?.lowercase()
-    val looksMarkdown = name.endsWith(".md") || name.endsWith(".markdown") ||
-      mime == "text/markdown" || mime == "text/x-markdown"
-    if (!looksMarkdown) return null
+    val mime = mime(uri)
+    return name.endsWith(".md") || name.endsWith(".markdown") || mime == "text/markdown" || mime == "text/x-markdown"
+  }
+
+  internal fun looksText(uri: Uri): Boolean = displayName(uri).endsWith(".txt", ignoreCase = true) || mime(uri) == "text/plain"
+
+  /**
+   * Whether [prepare] knows a file which is neither a photo nor a PDF: an archive, a recording, Markdown. Only the first
+   * bytes and the name count, because the type declared by another app can be wrong. [head] is a scratch file.
+   */
+  internal suspend fun importable(uri: Uri, head: File): Boolean {
+    if (looksMarkdown(uri)) return true
+    try {
+      (resolver.openInputStream(uri) ?: return false).use { input ->
+        head.outputStream().use { output ->
+          val buffer = ByteArray(HEAD_BYTES)
+          var left = HEAD_BYTES
+          while (left > 0) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer, 0, left)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            left -= read
+          }
+        }
+      }
+      return MimeSniffer.isZip(head.readBytes()) || VoiceImport.recognizes(head)
+    } finally {
+      head.delete()
+    }
+  }
+
+  private fun decodeMarkdownUtf8IfApplicable(uri: Uri, source: File): Pair<String, ByteArray>? {
+    if (!looksMarkdown(uri)) return null
     val len = source.length()
     if (len !in 1L..(8L shl 20)) return null
     val bytes = source.readBytes()

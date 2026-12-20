@@ -250,6 +250,7 @@ internal fun NotebookEditor(
   var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
   val context = LocalContext.current
   val resources = LocalResources.current
+  val modals = LocalFluidGlassModalHostState.current
   val paster = remember(context) { InkPaster(context.cacheDir) }
   val listeningLead = remember(context) { ListeningLead(context) }
   val settings = remember(context) { ToolPreferences(context) }
@@ -668,6 +669,14 @@ internal fun NotebookEditor(
       }
       destination = null
     }
+  }
+  LaunchedEffect(held.arrival, page.id, canvas) {
+    val target = held.arrival ?: return@LaunchedEffect
+    val current = canvas ?: return@LaunchedEffect
+    if (target.pageId != page.id) return@LaunchedEffect
+    withFrameNanos { }
+    current.readingMark.visit(target, accent, fromLibrary = true)
+    held.arrival = null
   }
   LaunchedEffect(pdfDestination, page.id, canvas) {
     val target = pdfDestination ?: return@LaunchedEffect
@@ -1158,6 +1167,7 @@ internal fun NotebookEditor(
                 }
                 sheet.pageCursor = cursor
                 sheet.readingOnly = readingOnly
+                sheet.acceptsDroppedText = !ariaVisible && modals?.isPresenting != true
                 sheet.fingerTapUndo = fingerTapUndo
                 sheet.leftHanded = leftHanded
                 sheet.rulerVisible = rulerVisible && !readingOnly

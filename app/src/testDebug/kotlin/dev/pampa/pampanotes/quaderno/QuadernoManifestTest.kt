@@ -1,0 +1,47 @@
+package dev.pampa.pampanotes.quaderno
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+
+/** Lotto AZ · What the other apps see of Quaderno: read from the manifest itself, which the JVM tests do not install. */
+class QuadernoManifestTest {
+  private val android = "http://schemas.android.com/apk/res/android"
+  private val manifest = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+    .parse(File("src/quaderno/AndroidManifest.xml")).documentElement
+  private fun Element.all(tag: String) = getElementsByTagName(tag).let { found -> List(found.length) { found.item(it) as Element } }
+  private fun Element.named() = getAttributeNS(android, "name")
+  private val activity = manifest.all("activity").single { it.named().endsWith(".QuadernoActivity") }
+
+  private fun types(action: String): Set<String> = activity.all("intent-filter")
+    .filter { filter -> filter.all("action").any { it.named() == "android.intent.action.$action" } }
+    .onEach { filter -> assertEquals(listOf("android.intent.category.DEFAULT"), filter.all("category").map { it.named() }) }
+    .flatMapTo(hashSetOf()) { filter -> filter.all("data").map { it.getAttributeNS(android, "mimeType") }.filter(String::isNotEmpty) }
+
+  private val audio = setOf("audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
+  private val files = audio + setOf("image/*", "application/pdf", "application/sdoc", "application/sdocx",
+    "application/vnd.pampa.notes", "application/zip", "application/x-zip-compressed", "application/octet-stream")
+  private val text = setOf("text/plain", "text/markdown", "text/x-markdown")
+
+  @Test fun itIsOfferedForWhatItCanReceive() {
+    assertEquals(files + "text/*", types("SEND"))
+    assertEquals(files + text, types("SEND_MULTIPLE"))
+    assertEquals(files + text, types("VIEW"))
+  }
+
+  /** Not the browser, not the file system: a file comes from an app which lends it. */
+  @Test fun openWithOnlyTakesFilesLentByAnotherApp() {
+    val filters = activity.all("intent-filter").filter { filter -> filter.all("action").any { it.named() == "android.intent.action.VIEW" } }
+    assertEquals(setOf("content"), filters.flatMapTo(hashSetOf()) { filter ->
+      filter.all("data").map { it.getAttributeNS(android, "scheme") }.filter(String::isNotEmpty)
+    })
+  }
+
+  @Test fun itStillHasNoNetwork() {
+    val permissions = manifest.all("uses-permission")
+    assertEquals("removeAll", permissions.first().getAttributeNS("http://schemas.android.com/tools", "node"))
+    assertFalse(permissions.any { it.named() == "android.permission.INTERNET" })
+  }
+}

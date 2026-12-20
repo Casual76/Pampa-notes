@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.content.ClipData
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -30,6 +31,8 @@ import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.InkClipboard
+import dev.pampa.pampanotes.quaderno.SharedText
+import dev.pampa.pampanotes.quaderno.SharedTextTooLong
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkViewport
@@ -38,6 +41,7 @@ import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
+import dev.pampa.pampanotes.quaderno.text.textBottom
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.io.File
@@ -94,6 +98,8 @@ internal open class NotebookSheet(
   var onSelection: (Set<String>) -> Unit = {}
   var onImage: (PageImage) -> Unit = {}
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
+  /** False while a panel lies over the page: text dropped on it is not for the note below. */
+  var acceptsDroppedText = true
   var onOverflow: (Int?) -> Unit = {}
   /** N1 · Col lazo, tenendo fermo sulla carta con qualcosa negli appunti: dove offrire «Incolla». */
   var onPasteHere: (SheetPoint, ScreenPoint) -> Unit = { _, _ -> }
@@ -1900,7 +1906,16 @@ internal open class NotebookSheet(
   override fun dispatchDragEvent(event: DragEvent): Boolean {
     if (readingOnly) return false
     if (event.action == DragEvent.ACTION_DRAG_STARTED) {
-      dragTarget = page.id.takeIf { event.clipDescription?.hasMimeType(IncomingPhoto.MIME) == true }
+      val photo = event.clipDescription?.hasMimeType(IncomingPhoto.MIME) == true
+      if (!photo && !acceptsDroppedText && event.localState == null) {
+        // Under something which is open, the text field must not take it by itself either.
+        dragTarget = null
+        return false
+      }
+      // Text moved inside this window is still a matter of the text field.
+      dragTarget = page.id.takeIf {
+        photo || event.localState == null && event.clipDescription?.hasMimeType("text/*") == true
+      }
     }
     val target = dragTarget ?: return super.dispatchDragEvent(event)
     if (event.action == DragEvent.ACTION_DRAG_ENDED) dragTarget = null
@@ -1912,11 +1927,41 @@ internal open class NotebookSheet(
     if (!strip.continuous && target != targetPage.id) return false
     val point = screenToPage(dropScreen, slot)
     if (point.x !in 0.0..targetPage.width.toDouble() || point.y !in 0.0..targetPage.height.toDouble()) return false
-    val photo = IncomingPhoto.fromDrop(context, event) ?: return false
+    val photo = IncomingPhoto.fromDrop(context, event) ?: return dropText(slot.index, point, event.clipData ?: return false)
     return photo.offer {
       editor.finishEditing()
       onIncomingPhoto(targetPage.id, point, it)
     }
+  }
+
+  /** Text from another window enters where it falls: among the words already there, or below them. One step of Undo. */
+  private fun dropText(index: Int, point: SheetPoint, clip: ClipData): Boolean {
+    if (!acceptsDroppedText) return false
+    val text = try {
+      SharedText.of(clip)
+    } catch (_: SharedTextTooLong) {
+      onPictureNotice(R.string.qnav_share_text_long)
+      null
+    } ?: return false
+    if (index != activeIndex && (marking || !activatePage(index, layoutTextNow = true))) return false
+    editor.finishEditing()
+    val lines = editor.layout ?: return false
+    val before = page.text
+    val y = point.y.toFloat() - editor.totalPaddingTop
+    val next = if (editor.length() > 0 && y < lines.height) {
+      val line = lines.getLineForVertical(y.toInt())
+      val intoSpace = y - lines.textBottom(line)
+      if (intoSpace < 0f) {
+        editor.setSelection(editor.getOffsetForPosition(point.x.toFloat(), point.y.toFloat()))
+        return editor.replaceSelection(text)
+      }
+      SharedText.within(context, page, text, lines.getLineEnd(line) - 1, intoSpace, recordingTime())
+    } else {
+      SharedText.append(context, page, text, point.y.toFloat(), recordingTime())
+    } ?: return false
+    editor.endTypingGroup()
+    try { change(page.copy(text = next)) } finally { editor.endTypingGroup() }
+    return page.text != before && editor.bind(page.text, dark && page.paperFollowsTheme)
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.core.os.bundleOf
+import dev.pampa.pampanotes.core.quaderno.editing.TextMatch
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 
 /**
@@ -15,6 +16,8 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
  */
 internal class EditorPlace(readingOnly: Boolean = false, val cursor: PageCursor = PageCursor()) {
   var readingOnly by mutableStateOf(readingOnly)
+  /** Text which has just come from another app, to be shown once. */
+  var arrival by mutableStateOf<TextMatch?>(null)
 
   fun save(note: NotebookDocument, page: Int): Bundle = cursor.ends().let { (start, end) ->
     bundleOf(NOTE to note.info.id, PAGE to page, READING to readingOnly, CURSOR_PAGE to cursor.page,

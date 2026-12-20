@@ -180,60 +180,64 @@ class QuadernoActivity : ComponentActivity() {
         intent.clipData = null
         model.openSearchFromShortcut()
       }
-      Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-        val uris = extractSharedUris(intent, packageName)
+      Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW -> {
+        val shared = readShared(intent, packageName)
         intent.action = Intent.ACTION_MAIN
         // H1-a · replaceExtras(null) evita BaseBundle.unparcel() su extra malformati su API 26–32.
         runCatching { intent.replaceExtras(null as Bundle?) }
         intent.clipData = null
-        if (uris.isNotEmpty()) model.receiveShare(uris)
+        intent.data = null
+        model.receiveShare(shared)
       }
     }
   }
 }
 
 /**
- * H1 · Estrae in sicurezza solo URI `content://` esterni da `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, senza mai crashare
- * su `BadParcelableException` / `ClassCastException` da intent malformati su API 26–32.
+ * H1 · Estrae in sicurezza solo URI `content://` esterni da una condivisione o da «Apri con», senza mai crashare su
+ * `BadParcelableException` / `ClassCastException` da intent malformati su API 26–32.
  */
+internal fun extractSharedUris(intent: Intent, ownPackageName: String = ""): List<Uri> =
+  sharedUris(intent, ownPackageName).filter { isAllowedShareUri(it, ownPackageName) }.take(MAX_SHARED_FILES)
+
+/** Gli extra, o gli elementi del `ClipData` se negli extra non c'è niente che si possa aprire. */
 @Suppress("DEPRECATION")
-internal fun extractSharedUris(intent: Intent, ownPackageName: String = ""): List<Uri> {
-  val found = linkedSetOf<Uri>()
-  fun addIfAllowed(uri: Uri?) {
-    if (uri == null || found.size >= MAX_SHARED_FILES) return
-    if (isAllowedShareUri(uri, ownPackageName)) found += uri
-  }
-  runCatching {
-    when (intent.action) {
-      Intent.ACTION_SEND -> {
-        val extra: Any? = if (Build.VERSION.SDK_INT >= 33) {
-          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
-        }
-        addIfAllowed(extra as? Uri)
-      }
-      Intent.ACTION_SEND_MULTIPLE -> {
-        val extras: List<*>? = if (Build.VERSION.SDK_INT >= 33) {
-          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
-        }
-        extras?.forEach { item ->
-          if (found.size >= MAX_SHARED_FILES) return@forEach
-          addIfAllowed(item as? Uri)
-        }
-      }
+private fun sharedUris(intent: Intent, ownPackageName: String): Set<Uri> {
+  val extras = runCatching {
+    val found: List<Any?> = when (intent.action) {
+      Intent.ACTION_VIEW -> listOf(intent.data)
+      Intent.ACTION_SEND -> listOf(if (Build.VERSION.SDK_INT >= 33) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      } else {
+        intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
+      })
+      Intent.ACTION_SEND_MULTIPLE -> if (Build.VERSION.SDK_INT >= 33) {
+        intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      } else {
+        intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
+      }.orEmpty()
+      else -> emptyList()
     }
-  }
-  val clip = runCatching { intent.clipData }.getOrNull()
-  if (found.isEmpty() && clip != null) {
-    val limit = minOf(clip.itemCount, MAX_SHARED_FILES)
-    for (i in 0 until limit) {
-      addIfAllowed(runCatching { clip.getItemAt(i)?.uri }.getOrNull())
-    }
-  }
-  return found.toList()
+    found.filterIsInstance<Uri>().toSet()
+  }.getOrDefault(emptySet())
+  if (extras.any { isAllowedShareUri(it, ownPackageName) }) return extras
+  // Next to a text, the `ClipData` only has its small preview: Chrome adds one to a link.
+  if (extras.isEmpty() && intent.type?.startsWith("text/") == true &&
+    runCatching { intent.hasExtra(Intent.EXTRA_TEXT) }.getOrDefault(false)) return extras
+  val clip = runCatching { intent.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it)?.uri } } }.getOrNull()
+  return clip.orEmpty().filterNotNullTo(linkedSetOf()).ifEmpty { extras }
+}
+
+/** Ogni extra si legge da solo: uno malformato non si porta via gli altri. */
+internal fun readShared(intent: Intent, ownPackageName: String = ""): SharedContent {
+  val uris = extractSharedUris(intent, ownPackageName)
+  val refused = sharedUris(intent, ownPackageName).size - uris.size
+  if (intent.action == Intent.ACTION_VIEW) return SharedContent(uris, refused)
+  val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) }.getOrNull()
+    ?: runCatching { intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n") }.getOrNull()
+    ?: runCatching { intent.clipData?.getItemAt(0)?.text }.getOrNull()
+  return SharedContent(uris, refused, text,
+    subject = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT) }.getOrNull())
 }
 
 @Composable
