@@ -1085,9 +1085,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   val isErasing: Boolean get() = erasing != null
 
-  /** A pass which only waits for the finger to lift does not need the [viewOnly] any more, only the same pages. */
-  fun cancelErasing(viewOnly: Boolean) {
-    if (erasing != null && !(viewOnly && closed != null)) cancel()
+  /** Other pages, or the same ones somewhere else: the pass is over and nothing of it remains. */
+  fun checkErasing(pages: List<NotePage>, paginated: Boolean, continuousScroll: Boolean, activeIndex: Int) {
+    if (erasing?.holds(pages, paginated, continuousScroll, activeIndex) == false) cancel()
   }
 
   private fun sample(event: MotionEvent, index: Int, pending: MarkPair? = null): Boolean {
@@ -1927,7 +1927,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (drawing == null && erasing == null && !manipulating || suppressed || sheet.study.pending) return false
     // A second finger at rest does not end the stroke, as in keepMark. Once the two fingers zoom, there is none.
     if (pair?.let { it.zooming || it.lifted } == true) return false
-    if ((tapBox != null || tapLink != null || tapTable != null) && travelled <= slop) return false
+    if ((tapBox != null || tapLink != null || tapTable != null) && travelled <= slop) {
+      // Still only a touch. Its sheet has moved, though: from here on it can tick the box, not erase what is hidden.
+      if (erasing != null && !leaving) { erasing = null; fresh.clear() }
+      return false
+    }
     if (fingerInterrupted && !beyondDrift()) return false
     if (!stylus && !leaving) {
       if (waiting != null) return false

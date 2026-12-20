@@ -1242,21 +1242,41 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /**
    * [shown] as [loadVisible] would give it now. As long as the file has not changed it is the document already in memory:
-   * only its header is read again, for the protection, the trash and the folder. Null if it must not be shown.
+   * only its header is read again, for the protection, the trash and the folder. Null if it must not be shown any more.
+   * A file which cannot be read now fails instead: it says nothing about where the note is.
    */
-  private suspend fun visibleCopy(shown: NotebookDocument): NotebookDocument? = try {
-    val disk = withContext(Dispatchers.IO) { store.inspect(shown.info.id) }
-    val folders = context.notebookFolders()
-    folders.requireFolder(disk.info.folderId)
-    when {
-      !disk.supported || disk.info.trashedAt != null || folders.inTrash(disk.info.folderId) -> null
-      disk.revision == shown.revision -> shown
-      else -> loadVisible(shown.info.id)
+  private suspend fun visibleCopy(shown: NotebookDocument): NotebookDocument? {
+    var disk: NoteInfo? = null
+    return try {
+      val inspection = withContext(Dispatchers.IO) { store.inspect(shown.info.id) }
+      disk = inspection.info
+      val folders = context.notebookFolders()
+      folders.requireFolder(disk.folderId)
+      when {
+        !inspection.supported || disk.trashedAt != null || folders.inTrash(disk.folderId) -> null
+        inspection.revision == shown.revision -> shown
+        else -> loadVisible(shown.info.id)
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Exception) {
+      if (gone(shown.info, disk, error)) null else throw error
     }
-  } catch (cancelled: CancellationException) {
-    throw cancelled
-  } catch (_: Exception) {
-    null
+  }
+
+  /** After [error]: [shown] may not stay on screen, or (D54) its header already says that it is protected now. */
+  private suspend fun gone(shown: NoteInfo, disk: NoteInfo?, error: Exception): Boolean =
+    error is UnclassifiedFolder || error is UnsupportedDocument || disk?.locked == true && !shown.locked ||
+      withContext(Dispatchers.IO) {
+        // Whatever stops the note from being read may stop this too, and then it is not a missing file.
+        try { store.fileSize(shown.id) == 0L } catch (_: Exception) { false }
+      }
+
+  /** ⇄ gives up, the open note stays. The pane closes only if its note may not be shown any more. */
+  private suspend fun refuseSwap(gone: Boolean) {
+    if (gone) clearReference()
+    refresh()
+    message = context.getString(if (gone) R.string.qn_beside_gone else R.string.qn_beside_unreadable)
   }
 
   /** Keep a tentative destination out of the editor's reusable window until activate succeeds. */
@@ -2117,9 +2137,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       withContext(Dispatchers.IO) { store.inspect(ref.info.id) }
     } catch (cancelled: CancellationException) {
       throw cancelled
-    } catch (_: Exception) {
-      clearReference()
-      refresh()
+    } catch (error: Exception) {
+      refuseSwap(gone(ref.info, null, error))
       return@operation
     }
     var unlockedRef = false
@@ -2136,10 +2155,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } catch (cancelled: CancellationException) {
       if (unlockedRef) access = access.revoke(ref.info.id)
       throw cancelled
-    } catch (_: Exception) {
+    } catch (error: Exception) {
       if (unlockedRef) access = access.revoke(ref.info.id)
-      clearReference()
-      refresh()
+      refuseSwap(gone(ref.info, inspection.info, error))
       return@operation
     }
     if (freshRef.info.locked && backgroundGeneration != bgBeforeLoad) {
@@ -2156,15 +2174,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     try {
       var freshLeft: NotebookDocument? = null
       var incoming: NotebookDocument? = freshRef
+      var unreadable = false
       val left = saveAndFinish(active, leaveDraft = draft != null) {
-        freshLeft = visibleCopy(active.state.value.document)
-        // D54 · The other note waited as long as this one was being saved. Protected meanwhile, it opens covered.
-        incoming = visibleCopy(incoming ?: freshRef)
-        incoming != null
+        try {
+          freshLeft = visibleCopy(active.state.value.document)
+          // D54 · The other note waited as long as this one was being saved. Protected meanwhile, it opens covered.
+          incoming = visibleCopy(incoming ?: freshRef)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          unreadable = true
+        }
+        !unreadable && incoming != null
       }
       val opening = incoming
       if (!left || opening == null) {
-        if (opening == null) clearReference()
+        // D54 · Its file said that it is protected now: whatever stopped ⇄, its words do not stay uncovered.
+        val covered = !ref.info.locked && (freshRef.info.locked || opening?.info?.locked == true)
+        if (unreadable || opening == null) refuseSwap(gone = !unreadable || covered)
+        else if (covered) clearReference()
         return@operation
       }
       // Da qui a `activate` nessuna sospensione: la pagina è ancora sotto la penna e la sua nota è già chiusa.

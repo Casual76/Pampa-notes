@@ -259,7 +259,7 @@ class NotebookSession private constructor(
     val old = current.value
     val note = old.document
     if (finished || old.index != pass.origin ||
-      !pass.strip.matchesGeometry(note.pages, note.paginated, pass.strip.continuousScroll, old.index)) return null
+      !pass.holds(note.pages, note.paginated, pass.strip.continuousScroll, old.index)) return null
     val edits = pass.gestures.filterValues { it.changed }
     if (edits.isEmpty()) return note.pages
     val results = edits.mapValues { it.value.result() }
@@ -271,8 +271,10 @@ class NotebookSession private constructor(
     for ((index, gesture) in edits) {
       val before = gesture.base
       val current = pages[index]
-      if (current.id != before.id || current.width != before.width || current.height != before.height) return null
+      if (current.id != before.id || current.width != before.width) return null
+      // The eraser takes ink away and nothing else: a sheet which got shorter again stays short.
       val updated = note.applyPageChange(current, before, results.getValue(index), batch = null, fragmentIds = ids)
+        .let { if (it.height == current.height) it else it.copy(height = current.height) }
       if (updated != current) {
         pages[index] = updated
         changed = true

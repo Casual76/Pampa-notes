@@ -20,6 +20,8 @@
   <string name="qn_saving">Saving</string>
   <string name="qn_failed">Note not saved. Check available storage and try again.</string>
   <string name="qn_closed_edit">This change did not enter the note, which had just closed. Repeat it in the open note.</string>
+  <string name="qn_beside_gone">The note beside this one is no longer available. This one stays open.</string>
+  <string name="qn_beside_unreadable">One of the two notes cannot be read. Nothing has changed: you can try again or close the panel.</string>
   <string name="qn_stale">A newer change exists. The on-device version has not been overwritten.</string>
   <string name="qn_retry">Retry</string>
   <string name="qn_cancel">Cancel</string>

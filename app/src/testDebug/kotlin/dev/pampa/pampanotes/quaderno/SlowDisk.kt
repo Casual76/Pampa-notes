@@ -10,11 +10,13 @@ import org.robolectric.shadows.ShadowLooper
 internal class SlowDisk {
   private val gate = CountDownLatch(1)
   @Volatile var held: String? = null
+  /** Runs as soon as a file is written, before anybody reads it again. */
+  @Volatile var written: (String) -> Unit = {}
 
   fun slow(model: QuadernoViewModel) {
     val save: (NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument = { document, files, _ ->
       if (document.info.id == held) gate.await(30, TimeUnit.SECONDS)
-      model.store.save(document, files)
+      model.store.save(document, files).also { written(document.info.id) }
     }
     QuadernoViewModel::class.java.getDeclaredField("saveNote").apply { isAccessible = true }.set(model, save)
   }

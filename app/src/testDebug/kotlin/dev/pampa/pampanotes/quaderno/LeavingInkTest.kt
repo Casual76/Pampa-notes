@@ -50,7 +50,8 @@ class LeavingInkTest {
 
   /**
    * Starts [leave] and draws: while the note is being saved, and whenever its page is still the active one although the
-   * note is closed. Every stroke which was seen on the page must be in the file.
+   * note is closed. The last stroke never lifts: the page leaves from under it. Every stroke which was seen on the page
+   * must be in the file.
    */
   private fun leaving(leave: SideBySide.() -> Unit, arrived: SideBySide.() -> Boolean) = desk.run {
     fullLesson()
@@ -73,6 +74,9 @@ class LeavingInkTest {
       trace.append("| ")
       if (most > 0) seen++
     }
+    val last = Contacts()
+    var nib = -1
+    var samples = 0
     hurry {
       // The file is still being written when the note is asked to close.
       stroke()
@@ -81,13 +85,19 @@ class LeavingInkTest {
       while (active() === session) {
         assertTrue("the note never closes", System.nanoTime() < end)
         if (session.closed) { if (late < 2) { late++; stroke() } }
-        else if (session.state.value.save == SaveState.SAVING && seen < 4) stroke()
+        else if (session.state.value.save == SaveState.SAVING && seen < 3) stroke()
+        else if (nib < 0) { nib = last.down(at(editor(), .25f, .9f), pen); seen++ }
+        else if (samples < 30) last.write(nib, ++samples..samples)
         tick()
       }
       until("the next page") { arrived() }
+      assertTrue("the last stroke began on the open note", nib >= 0 && samples > 0)
+      last.write(nib, samples + 1..samples + 6); last.up(nib)
     }
     assertTrue("the pen was writing", seen >= 2)
-    assertEquals("every stroke seen on the page is in the file, live points: $trace", before + seen, saved(lesson).size)
+    val file = saved(lesson)
+    assertEquals("every stroke seen on the page is in the file, live points: $trace", before + seen, file.size)
+    assertTrue("the last one up to where the page left it", file.last().points.size > 1)
     assertNull(model.message)
     assertEquals("the page never stays on screen with its note closed", 0, late)
     assertTrue("nothing lands in the other note", saved(exercises).isEmpty())

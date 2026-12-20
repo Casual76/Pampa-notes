@@ -797,7 +797,7 @@ internal open class NotebookSheet(
     val continuousScroll = !horizontalPaging
     val replaced = page.id != oldPage.id || page.width != oldPage.width
     val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
-    if (geometryChanged) touch.cancelErasing(viewOnly = false)
+    if (geometryChanged) touch.checkErasing(pages, paginated, continuousScroll, safeIndex)
     val nextStrip = if (geometryChanged) {
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
@@ -1238,7 +1238,6 @@ internal open class NotebookSheet(
     if (view !== transform) study.frame = null
     val before = transform
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
-    if (viewMoved || before?.viewport != view.viewport) touch.cancelErasing(viewOnly = true)
     if (viewMoved) wet.handoff()
     transform = view
     if (fromScroll) syncActivePageFromScroll(view)
