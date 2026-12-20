@@ -2,7 +2,7 @@
 
 [Piano](../../PIANO-QUADERNO.md) · [Registro dei campioni](CAMPIONI.md) · [Stato](STATO.md)
 
-Le righe descrivono i criteri completi di accettazione. La [prova locale](VERIFICA-LOCALE.md) e il [registro](STATO.md) indicano le parti già eseguite sulla variante di sviluppo. Le soglie di prestazione sono obiettivi iniziali da misurare e discutere. Il collaudo fisico richiede una finestra autorizzata.
+Le righe descrivono i criteri completi di accettazione. La [prova locale](VERIFICA-LOCALE.md) e il [registro](STATO.md) indicano le parti già eseguite sulla variante di sviluppo. Le soglie di prestazione sono obiettivi iniziali da misurare e discutere. Il collaudo fisico richiede una finestra autorizzata. Le prove da fare a mano sul Tab S9 sono riunite in [una sola lista](PROVA-TABLET.md).
 
 ## Dimostrazione che vale più di dieci schermate
 
@@ -464,6 +464,12 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - [WholeLessonTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/WholeLessonTest.kt) blocca il salvataggio della nota mentre si registra, in pausa e dopo «Termina». Alla riapertura dell'app ci sono voce e tratti, con un solo avviso.
 - [TwoHourLessonTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/voice/TwoHourLessonTest.kt) misura anche il ritardo di ogni tratto fino al registro.
 - **Sul Tab S9.** Registrare venti minuti scrivendo di continuo. Forzare la chiusura dell'app durante la registrazione, in pausa e subito dopo «Termina», mentre si scrive. Ripetere tenendo premuto il tasto di accensione. Alla riapertura contare i tratti e toccarne due per riascoltare.
+
+## Riprendere con il microfono occupato del Lotto AY
+
+- [CaptureControllerTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/capture/CaptureControllerTest.kt) rifiuta il microfono a «Riprendi», più volte di seguito, poi lo restituisce. Ogni tocco deve arrivare al microfono. La registrazione resta in pausa e continua nello stesso file, senza campioni persi o ripetuti. Con «Termina» toccato mentre il microfono è occupato, o prima che risponda, la voce registrata resta intera e la registrazione risulta finita, non interrotta. Un microfono che non si apre all'inizio continua a non avviare la registrazione.
+- [WaitingVoiceTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/WaitingVoiceTest.kt) prova a cestinare, fissare in alto e togliere con la cartella una nota che ha un audio da recuperare. La nota resta dov'è, la cartella resta intera e il messaggio dice quale nota aprire. Di una nota protetta non dice il nome.
+- **Sul Tab S9.** Toccare «Riprendi» durante la chiamata: la registrazione deve restare in pausa, o tornarci dopo un secondo, e la barra deve dire che il microfono è occupato o spento. Chiudere la chiamata e toccare di nuovo: la voce deve continuare nella stessa registrazione.
 
 ## S07 sintetico sul Galaxy Tab S9
 

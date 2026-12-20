@@ -16,6 +16,8 @@ internal data class MicState(
   val phase: MicPhase = MicPhase.IDLE,
   val interrupted: Boolean = false,
   val durationMs: Long = 0L,
+  /** Still interrupted after asking to resume. */
+  val busy: Boolean = false,
 )
 
 internal val notebookRecorder = CaptureController()

@@ -1701,6 +1701,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     recoverBeforeChanges(selected)
     val folders = context.notebookFolders()
     if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
+    val voices = arrayListOf<NoteInfo>()
     val (failed, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
       var failures = 0
       var lockedHits = 0
@@ -1712,11 +1713,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           val info = document.info
           folders.requireFolder(info.folderId)
           val fromTrash = action == LibraryAction.Restore || action == LibraryAction.Purge
-          check(document.draft == null && (info.trashedAt != null) == fromTrash)
+          check((info.trashedAt != null) == fromTrash)
           // D54 · Dalla biblioteca non si duplicano, cestinano o eliminano note bloccate senza prima sbloccarle.
           if (info.locked && (action == LibraryAction.Duplicate || action == LibraryAction.Trash || action == LibraryAction.Purge)) {
             throw LockedNoteActionBlocked()
           }
+          if (document.draft != null) throw RecordingToRecover(info)
           if (action == LibraryAction.Purge) {
             store.purge(id, document.revision, now()) { folders.classified(it.folderId) }
             continue
@@ -1742,6 +1744,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         } catch (_: UnsupportedDocument) {
           failures++
           unsupportedHits++
+        } catch (waiting: RecordingToRecover) {
+          failures++
+          voices += waiting.info
         } catch (_: Exception) {
           failures++
         }
@@ -1765,10 +1770,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = when {
         lockedBlocked == failed -> context.getString(R.string.qlock_action_blocked)
         unsupportedBlocked == failed -> context.getString(R.string.qmulti_unsupported_action)
+        // Also among other reasons: trying again says the next one.
+        voices.isNotEmpty() -> waitingVoice(voices.first())
         else -> context.getString(R.string.qn_manage_failed, failed, selected.size)
       }
     }
   }
+
+  /** Lot AY · The voice of [note] is still outside its file: what to do first. D54: a protected note has no name here. */
+  private fun waitingVoice(note: NoteInfo): String = if (note.locked) context.getString(R.string.qn_record_first_locked)
+    else context.getString(R.string.qn_record_first, note.title.ifBlank { context.getString(R.string.note_untitled) })
 
   private suspend fun reviveFolders(ids: List<String>) {
     val restored = catalog.notes.filter { it.id in ids && it.trashedAt == null }.map { it.folderId }
@@ -1816,6 +1827,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         return@operation
       }
       val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == null }
+      val voice = targets.firstOrNull { it.id in listed.recordingDrafts }
       recoverBeforeChanges(targets.map { it.id })
       val (failed, total) = withContext(Dispatchers.IO) {
         // D54 · Non si sposta nel cestino una cartella che contiene una nota bloccata.
@@ -1824,6 +1836,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (targets.any { it.id in listed.unsupported || !DocumentKind.isSupported(it.kind) }) {
           return@withContext -2 to targets.size
         }
+        // Known before the first note moves: the folder stays whole instead of being half emptied.
+        if (voice != null) return@withContext -3 to targets.size
         targets.count { info ->
           ensureActive()
           try {
@@ -1846,6 +1860,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       if (failed == -2) {
         message = context.getString(R.string.qmulti_folder_blocked)
+        return@operation
+      }
+      if (failed == -3 && voice != null) {
+        message = waitingVoice(voice)
         return@operation
       }
       if (failed > 0) {

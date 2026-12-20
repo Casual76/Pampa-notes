@@ -198,16 +198,83 @@ class CaptureControllerTest {
     assertEquals(1, mic.starts)
   }
 
-  @Test fun ingressoPersoPoiRipresaFallitaConservaIlWav() = runBlocking {
+  /** «Riprendi» with the call still going on. Giving up would end the lesson, with the rest of it unrecorded. */
+  @Test fun aResumeWithoutTheMicrophoneStaysPausedUntilItIsFree() = runBlocking {
     assertTrue(start())
     sent(ShortArray(320) { 9 }, 20)
     mic.failure = FluidMicrophoneFailure.Lost
     mic.send(ShortArray(0))
     assertTrue(await(MicPhase.PAUSED).interrupted)
     mic.allowed = false
+    val seen = mutableListOf<MicState>()
+    val watching = launch(Dispatchers.Unconfined) { controller.state.collect { seen += it } }
+    repeat(3) { turn ->
+      withTimeout(5_000) { while (mic.starts < turn + 2 || !controller.state.value.busy) { session.resume(); delay(20) } }
+    }
+    assertEquals(MicState(part, MicPhase.PAUSED, true, 20, busy = true), controller.state.value)
+    mic.allowed = true
+    withTimeout(5_000) { while (controller.state.value.phase != MicPhase.RECORDING) { session.resume(); delay(20) } }
+    watching.cancel()
+    assertTrue("$seen", seen.dropLast(1).none { it.phase == MicPhase.RECORDING })
+    assertFalse(controller.state.value.busy)
+    sent(ShortArray(160) { 7 }, 30)
+    session.finish()
+    assertEquals(MicState(part, MicPhase.STOPPED, true, 30), await(MicPhase.STOPPED))
+    val voice = target.readBytes().drop(44).toByteArray()
+    val samples = ByteBuffer.wrap(voice).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    assertEquals(List(320) { 9.toShort() } + List(160) { 7.toShort() }, List(samples.remaining()) { samples.get() })
+  }
+
+  @Test fun aLessonEndedWithoutTheMicrophoneKeepsItsVoice() = runBlocking {
+    assertTrue(start())
+    sent(ShortArray(320) { 9 }, 20)
+    session.pause(); await(MicPhase.PAUSED)
+    mic.allowed = false
     session.resume()
-    assertRecoverable()
-    assertEquals(2, mic.starts)
+    withTimeout(5_000) { while (!controller.state.value.busy) delay(5) }
+    session.finish()
+    assertEquals(MicState(part, MicPhase.STOPPED, true, 20), await(MicPhase.STOPPED))
+    assertEquals(684L, target.length())
+  }
+
+  /** «Termina» before the busy microphone has answered to «Riprendi». */
+  @Test fun aLessonEndedWhileTheMicrophoneIsRefusedIsNotInterrupted() = runBlocking {
+    val slow = object : FluidPcmSource by mic {
+      override fun start(sampleRate: Int) = mic.start(sampleRate).also { if (!it) session.finish() }
+    }
+    assertTrue(controller.start(part, target, folder.root, { true }, { it.confirm {} }) { slow })
+    sent(ShortArray(320) { 9 }, 20)
+    session.pause(); await(MicPhase.PAUSED)
+    mic.allowed = false
+    session.resume()
+    val end = withTimeout(5_000) { controller.state.first { it.phase == MicPhase.STOPPED || it.phase == MicPhase.FAILED } }
+    assertEquals(MicState(part, MicPhase.STOPPED, true, 20), end)
+    assertEquals(684L, target.length())
+  }
+
+  /** No tap on «Riprendi» is lost, however close to the refusal of the one before. */
+  @Test fun everyResumeAsksForTheMicrophoneAgain() = runBlocking {
+    assertTrue(start())
+    sent(ShortArray(320) { 9 }, 20)
+    session.pause(); await(MicPhase.PAUSED)
+    mic.allowed = false
+    repeat(60) { turn ->
+      session.resume()
+      assertNotNull("tap $turn", withTimeoutOrNull(500) { while (mic.starts < turn + 2) delay(1); true })
+      delay(20)
+    }
+  }
+
+  @Test fun aMicrophoneWhichDoesNotOpenAtTheBeginningBeginsNothing() = runBlocking {
+    mic.allowed = false
+    assertFalse(start())
+    assertEquals(MicState(part, MicPhase.FAILED), await(MicPhase.FAILED))
+    assertNull(WaveDrafts(drafts).inspect(part))
+    assertTrue(Thread.getAllStackTraces().keys.none { it.name == "FluidAudioRecorder" })
+    controller.release(part)
+    assertTrue(target.delete())
+    mic.allowed = true
+    assertTrue(start())
   }
 
   @Test fun erroreDiLetturaNonButtaLaBozza() = runBlocking {
