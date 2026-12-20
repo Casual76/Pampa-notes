@@ -32,7 +32,8 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
   fun invalidatePageInput() {
     pageInput++
     lastCut = null
-    active.keys.toList().forEach { it.closeConnection() }
+    // Not toList(): with one connection it reads it without asking, and the memory can take it away between the two.
+    active.keys.toTypedArray().forEach { it.closeConnection() }
   }
 
   fun connection(info: EditorInfo, input: InputConnection): InputConnection {
