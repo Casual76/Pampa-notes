@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.delay
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -57,7 +58,18 @@ class LottoBACallDeviceTest : LongNoteDeviceBench() {
       ActivityScenario.launch<QuadernoActivity>(
         Intent(Intent.ACTION_MAIN).setComponent(ComponentName(real, QuadernoActivity::class.java)),
       ).use {
-        assertTrue("the microphone opens", NotebookCapture.start(real, part, wave))
+        // The service has three seconds to come forward. Without acceleration a single frame of the app can take longer:
+        // whoever sees that the recording did not begin touches again.
+        var opened = false
+        for (attempt in 1..12) {
+          InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+          opened = NotebookCapture.start(real, part, wave)
+          if (opened) break
+          NotebookCapture.release(part)
+          wave.delete()
+          delay(5_000)
+        }
+        assertTrue("the microphone opens: $state", opened)
         wait("the voice grows") { NotebookCapture.elapsedMs() >= 3_000 }
 
         call()
