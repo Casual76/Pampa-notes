@@ -519,7 +519,8 @@ internal class VoiceEditing(private val editing: () -> Unit = {}) {
   /** H2 · Bozze nome registrazione e segnalibri in memoria (mai nel Bundle SavedInstanceState). */
   val nameDrafts = mutableMapOf<String, String>()
   val bookmarkDrafts = mutableMapOf<String, String>()
-  var memory = TranscriptDraftState()
+  /** Observed as what it holds: a page which is being drawn keeps its own, and never reads one born after it. */
+  var memory by mutableStateOf(TranscriptDraftState())
     private set
 
   fun start(value: RecordingVersion) {

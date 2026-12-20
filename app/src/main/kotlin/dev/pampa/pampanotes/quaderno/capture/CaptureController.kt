@@ -201,7 +201,8 @@ internal class CaptureSession(
     val stopping = MicState(partId, MicPhase.STOPPING, wasInterrupted || lost, elapsedMs())
     state.value = stopping
     val result = runCatching { engine?.stop() }.getOrNull()
-    val success = finished && !lost && result != null && result.durationMillis > 0
+    // From R39 a voice without its last moments is handed over too: it is kept, but not as if nothing had happened.
+    val success = finished && !lost && result != null && result.complete && result.durationMillis > 0
     val terminal = stopping.copy(
       phase = if (success) MicPhase.STOPPED else MicPhase.FAILED,
       interrupted = wasInterrupted || lost || (!success && samples > 0),

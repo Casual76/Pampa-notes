@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -312,5 +313,19 @@ class TranscriptEditPanelTest {
     field().assertTextEquals("Due")
     assertTrue(names.isEmpty() && edits.isEmpty())
     assertEquals(0, exits)
+  }
+
+  /** A correction which begins while the page is being drawn: the page goes on with the draft it knows. */
+  @Test fun aNewDraftNeverReachesAPageWhichIsAlreadyBeingDrawn() {
+    val voice = VoiceEditing()
+    voice.memory.query = "prima"
+    val page = Snapshot.takeSnapshot()
+    try {
+      voice.start(RecordingVersion(text = "Uno", model = "test"))
+      assertEquals("prima", page.enter { voice.memory.query })
+    } finally {
+      page.dispose()
+    }
+    assertEquals("", voice.memory.query)
   }
 }
