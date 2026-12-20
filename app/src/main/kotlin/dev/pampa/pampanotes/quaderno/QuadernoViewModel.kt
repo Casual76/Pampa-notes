@@ -39,6 +39,7 @@ import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryReport
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryPending
 import dev.pampa.pampanotes.core.quaderno.storage.SeparateInk
@@ -2786,10 +2787,35 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           folders.classified(it.folderId) && !folders.inTrash(it.folderId)
       }
       val targets = LibraryOrder.byLastOpened(readable, device.opened.at).take(MAX_SHARE_TARGETS)
-      val oldDir = incomingShare?.batchDir
-      incomingShare = IncomingPhotoShare(batchDir, stagedPhotos.toList(), openInfo, targets, words, title, skipped)
-      keepBatch = true
-      if (oldDir != null) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(oldDir) }
+      // Something shared before is still waiting for its note: nothing of it is lost, the two go together. The very same
+      // thing again is only somebody who thought that it had not arrived.
+      val previous = incomingShare
+      val repeated = previous != null && previous.text?.value == words?.value && previous.files.size == stagedPhotos.size &&
+        withContext(Dispatchers.IO) { previous.files.map(NotebookArchive::sha256) == stagedPhotos.map(NotebookArchive::sha256) }
+      val waiting = previous.takeUnless { repeated }
+      val together = try {
+        SharedText.join(listOfNotNull(waiting?.text, words))
+      } catch (_: SharedTextTooLong) {
+        // As when a text is too long by itself: the photos which came with it have their place all the same.
+        message = context.getString(R.string.qnav_share_text_long)
+        if (stagedPhotos.isEmpty()) return
+        waiting?.text
+      }
+      // From the first photo which moves to the new choice nothing can stop it in between.
+      withContext(NonCancellable) {
+        val photos = withContext(Dispatchers.IO) {
+          waiting?.files.orEmpty().mapIndexedNotNull { i, file ->
+            File(batchDir, "before-$i.bin").takeIf { i + stagedPhotos.size < MAX_SHARED_FILES && file.renameTo(it) }
+          }
+        }
+        // Its sheet can still be sent away meanwhile: then only what has just arrived asks for a note.
+        val before = waiting?.takeIf { incomingShare === it }
+        incomingShare = if (before == null) IncomingPhotoShare(batchDir, stagedPhotos.toList(), openInfo, targets, words, title, skipped)
+          else IncomingPhotoShare(batchDir, photos + stagedPhotos, openInfo, targets, together, before.title.ifEmpty { title },
+            skipped + before.skipped + before.files.size - photos.size, together = true)
+        keepBatch = true
+        if (previous != null) withContext(Dispatchers.IO) { deleteShareTree(previous.batchDir) }
+      }
     } finally {
       if (!keepBatch) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(batchDir) }
     }
@@ -2964,7 +2990,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorDrafts.finishInk(active)
     editorDrafts.finishInput(active)
     active.showPage(active.state.value.document.pages.lastIndex)
-    if (active.state.value.document.paginated && !SharedText.hasRoom(context, active.state.value.page)) active.insertPage()
+    if (active.state.value.document.paginated && !SharedText.hasRoom(context, active.state.value.page)) {
+      var written: PageText? = null
+      val added = active.insertPage { fresh ->
+        SharedText.append(context, fresh, text)?.let { fresh.copy(text = it) }?.also { written = it.text } ?: fresh
+      }
+      if (added) return written?.let { it.value.length - text.value.length }
+    }
     val page = active.state.value.page
     val next = SharedText.append(context, page, text) ?: return null
     active.endTypingGroup()

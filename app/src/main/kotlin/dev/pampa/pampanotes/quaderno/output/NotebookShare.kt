@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.output
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptFormatter
+import dev.pampa.pampanotes.quaderno.QuadernoActivity
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import java.io.File
@@ -224,6 +226,8 @@ internal class NotebookShare(
       }
       return Intent.createChooser(send, chooserTitle).apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // It would offer itself, and then refuse a file of its own.
+        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, QuadernoActivity::class.java)))
       }
     }
 

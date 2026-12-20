@@ -98,6 +98,7 @@
     <item quantity="many">%1$d elementi non si possono ricevere: restano nell’altra app.</item>
     <item quantity="other">%1$d elementi non si possono ricevere: restano nell’altra app.</item>
   </plurals>
+  <string name="qnav_share_together">C’è anche quello che avevi condiviso prima.</string>
   <string name="qnav_share_text_left">Il testo arrivato insieme ai file non si può ricevere: resta nell’altra app.</string>
   <string name="qnav_share_text_long">Il testo è troppo lungo: se ne ricevono al massimo 100.000 caratteri per volta.</string>
   <!-- N4b · Schede selettore ⇄ -->
