@@ -19,6 +19,10 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /** Aggregate only. Never expose a note title, an identifier, a location or the contents of a stroke. */
 data class InkRecoveryReport(val restoredStrokes: Int = 0, val interrupted: Int = 0, val unavailable: Boolean = false)
 
+/** Bytes which can never be a run again, unlike a disk which does not answer now. */
+internal fun Exception.isDamagedInk() = this is IllegalArgumentException || this is java.io.EOFException ||
+  this is java.io.UTFDataFormatException || this is IndexOutOfBoundsException
+
 internal fun NotebookDocument.inkIndex(): Index? = privateIndexSha256?.let { Index(revision, it) }
 
 /**
@@ -42,7 +46,7 @@ internal class InkRecovery private constructor(
   }
 
   fun offer(document: NotebookDocument): SeparateInk? {
-    if (!document.canJournalInk()) return null
+    if (!document.canJournalInk() || document.draft != null) return null
     val id = document.info.id
     val run = separate[id]?.peek() ?: return null
     return SeparateInk(this, id, document.inkIndex() ?: return null, run)
@@ -74,6 +78,7 @@ internal class InkRecovery private constructor(
         val name = entry.fileName.toString()
         when {
           NotebookDocument.validId(name) -> ids.add(name)
+          name.startsWith(AHEAD) -> name.removePrefix(AHEAD).takeIf(NotebookDocument::validId)?.let { ids.add(it) }
           name.startsWith(DAMAGED) && validDirectory(entry) -> parseRun(name, DAMAGED)?.let { ids.add(it.first) }
           name.startsWith(SEPARATE) && validDirectory(entry) -> parseRun(name, SEPARATE)?.let { (id, run) ->
             remember(id, run)
@@ -101,23 +106,56 @@ internal class InkRecovery private constructor(
   }
 
   inner class Lease internal constructor(private val path: Path, val scope: InkJournal.Scope) : Closeable {
+    private val ahead = root.resolve("$AHEAD${scope.noteId}")
     @Volatile internal var purgeOnRelease = false
     fun checkOwner() = check(active[path] === this && current())
 
-    fun create(): InkJournal {
+    fun create(): InkJournal = create(path)
+
+    private fun create(directory: Path): InkJournal {
       checkOwner()
-      Files.createDirectory(path)
+      Files.createDirectory(directory)
+      sync(root)
+      return journal(directory) { true }
+    }
+
+    fun existing(allowed: () -> Boolean = { true }): InkJournal = journal(path, allowed)
+
+    private fun journal(directory: Path, allowed: () -> Boolean): InkJournal {
+      checkOwner()
+      require(validDirectory(directory))
+      return InkJournal(directory.toFile(), scope) { active[path] === this && !purgeOnRelease && allowed() }
+    }
+
+    fun present(): Boolean = listOf(path, ahead).any { !Files.notExists(it, NOFOLLOW_LINKS) }
+
+    /** A second run over a generation still being published. In the end only one of the two bases is installed. */
+    fun createAhead(): InkJournal {
+      dropAhead()
+      return create(ahead)
+    }
+
+    fun dropAhead() = retireDirectory(ahead)
+
+    /** The second generation is installed, and the run over the previous one has nothing more to say. */
+    fun advance(): InkJournal {
+      retireDirectory(path)
+      Files.move(ahead, path, ATOMIC_MOVE)
       sync(root)
       return existing()
     }
 
-    fun existing(allowed: () -> Boolean = { true }): InkJournal {
-      checkOwner()
-      require(validDirectory(path))
-      return InkJournal(path.toFile(), scope) { active[path] === this && !purgeOnRelease && allowed() }
+    /** After an interruption only the installed generation says which of the two runs is the good one. */
+    fun settle(installed: Index, allowed: () -> Boolean) {
+      if (Files.notExists(ahead, NOFOLLOW_LINKS)) return
+      val follows = try {
+        journal(ahead, allowed).read()?.base?.index == installed
+      } catch (problem: Exception) {
+        if (!problem.isDamagedInk()) throw problem
+        false
+      }
+      if (follows || Files.notExists(path, NOFOLLOW_LINKS)) advance() else dropAhead()
     }
-
-    fun present(): Boolean = !Files.notExists(path, NOFOLLOW_LINKS)
 
     private fun savedRun(run: InkRun, prefix: String) = root.resolve("$prefix${scope.noteId}.${run.suffix}")
 
@@ -161,7 +199,11 @@ internal class InkRecovery private constructor(
       entries.mapNotNull { parseRun(it.fileName.toString(), prefix)?.second }
     }
 
-    fun retire() = retireDirectory(path)
+    /** The run ahead goes first: alone it would look like the good one. */
+    fun retire() {
+      dropAhead()
+      retireDirectory(path)
+    }
 
     /** Rename before unlink. After interruption a retired directory can only ever be cleaned up. */
     private fun retireDirectory(original: Path) {
@@ -222,6 +264,7 @@ internal class InkRecovery private constructor(
   companion object {
     private const val SEPARATE = ".separate."
     private const val DAMAGED = ".damaged."
+    private const val AHEAD = ".ahead."
     private val active = ConcurrentHashMap<Path, InkRecovery.Lease>()
     private fun validDirectory(path: Path) = Files.isDirectory(path, NOFOLLOW_LINKS)
     private fun sync(directory: Path) = FileChannel.open(directory, READ, NOFOLLOW_LINKS).use { it.force(true) }

@@ -97,7 +97,11 @@ class WholeLessonTest {
   private fun SideBySide.disk(): () -> Unit {
     val folders = listOf(File(app.filesDir, "quaderno"), drafts, File(app.noBackupFilesDir, "quaderno-ink"))
     val copy = File(app.cacheDir, "disk").apply { deleteRecursively() }
-    folders.forEachIndexed { i, it -> if (it.exists()) it.copyRecursively(File(copy, "$i")) }
+    // The microphone may still be writing, so a file is whatever it holds when it is read.
+    folders.forEachIndexed { i, root -> root.walk().filter { it.exists() }.forEach { file ->
+      val target = File(copy, "$i").resolve(file.relativeTo(root))
+      if (file.isDirectory) target.mkdirs() else target.writeBytes(file.readBytes())
+    } }
     return { folders.forEachIndexed { i, it -> it.deleteRecursively(); File(copy, "$i").let { old -> if (old.exists()) old.copyRecursively(it) } } }
   }
 
@@ -162,6 +166,58 @@ class WholeLessonTest {
   }
   @Test fun aProcessWhichDiesWhileRecordingLeavesTheLessonUpToThatMoment() = killed(append = false)
   @Test fun aProcessWhichDiesInTheSecondHalfKeepsTheFirstOne() = killed(append = true)
+
+  /** The note cannot be written any more: whatever the pen does now is only on the disk if it has a place of its own. */
+  private fun SideBySide.stuck(event: () -> Unit): () -> Unit {
+    val next = File(app.filesDir, "quaderno/${lesson.info.id}.pn.next")
+    check(File(next, "busy").apply { parentFile!!.mkdirs() }.createNewFile())
+    event()
+    rule.runOnUiThread { model.message = null }; settle()
+    for (y in listOf(.55f, .65f, .75f)) draw(at(editor(), .25f, y))
+    wait { model.session!!.state.value.save != SaveState.SAVING }
+    assertNotEquals(SaveState.SAVED, model.session!!.state.value.save)
+    val end = System.nanoTime() + 1_000_000_000L
+    while (System.nanoTime() < end) { tick(); Thread.sleep(5) }
+    val image = disk()
+    return { image(); assertTrue(next.deleteRecursively()) }
+  }
+
+  /** Lotto AX · Every stroke is there once, in order, with the moment it had. */
+  private fun killedWithTheNoteBehind(event: SideBySide.() -> Unit, linked: Boolean) = desk.run {
+    openBoth()
+    val before = ids()
+    record()
+    draw(at(editor(), .25f, .45f)); listen(1_300); waitForTheFile()
+    val image = stuck { event() }
+    val written = strokes().since(before)
+    assertEquals(4, written.size)
+    assertEquals(listOf(part) + List(3) { part.takeIf { linked } }, written.map { it.audio?.partId })
+    assertTrue(File(app.filesDir, "quaderno/${lesson.info.id}.pn.next").deleteRecursively())
+    if (NotebookCapture.state.value.phase != MicPhase.IDLE) NotebookCapture.finish(part)
+    wait { NotebookCapture.state.value.phase in setOf(MicPhase.IDLE, MicPhase.STOPPED) }; settle()
+    // Had it lived, the same process would have saved everything by itself.
+    rule.runOnUiThread { model.session!!.retry() }; waitForTheFile()
+    assertEquals(written.map { it.id }, saved(lesson).since(before).map { it.id })
+    rule.runOnUiThread { model.message = null }
+    dieAndReturn(image)
+    assertEquals(app.getString(R.string.qn_record_recovered), model.message)
+    val kept = note()
+    assertNull(kept.draft)
+    assertEquals(written, kept.pages.flatMap { it.strokes }.since(before))
+    assertEquals(kept.pages.flatMap { it.strokes }, strokes())
+    assertEquals(1, kept.recordings.single().parts.size)
+    assertTrue(File(app.noBackupFilesDir, "quaderno-ink").walk().none { it.isFile })
+    rule.runOnUiThread { model.message = null }
+    dieAndReturn()
+    assertNull("it is said once", model.message)
+    assertEquals(kept, note())
+  }
+  @Test fun theInkOfALessonIsThereEvenIfTheNoteWasNeverSavedAgain() = killedWithTheNoteBehind({}, linked = true)
+  @Test fun theInkWrittenDuringAPauseIsThereToo() =
+    killedWithTheNoteBehind({ NotebookCapture.pause(part); phase(MicPhase.PAUSED); settle() }, linked = false)
+  @Test fun theInkWrittenWhileTheVoiceCannotEnterTheNoteIsThereToo() = killedWithTheNoteBehind(
+    { NotebookCapture.finish(part); wait { NotebookCapture.state.value.phase in setOf(MicPhase.IDLE, MicPhase.STOPPED) }; settle() },
+    linked = false)
 
   // ---------- 3 · No room for the voice in the note ----------
 

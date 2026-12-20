@@ -28,17 +28,17 @@ class InkContinuityTest {
       edited.copy(height = page.height - 1), edited.copy(height = Float.NaN), edited.copy(id = "other"),
       edited.copy(text = PageText("Dopo")), edited.copy(paper = Paper.GRID), edited.copy(width = 1900f),
       edited.copy(attributes = emptyMap()), edited.copy(strokes = listOf(a)), edited.copy(strokes = StrokeAppend(arrayListOf(), a)),
-      edited.copy(strokes = StrokeAppend(page.strokes, a.copy(audio = AudioAnchor("recording", 0)))),
     )) assertNull(note.inkAddition(page, other))
     assertNull(note.copy(paginated = true).inkAddition(page, edited))
     assertSame(a, note.copy(paginated = true).inkAddition(page, edited.copy(height = page.height)))
+    val linked = a.copy(audio = AudioAnchor("recording", 0))
+    assertSame(linked, note.copy(draft = CaptureDraft()).inkAddition(page, edited.copy(strokes = StrokeAppend(page.strokes, linked))))
   }
 
-  @Test fun lockedTrashMicrophoneAndUnknownKindsCannotCreateOrReplayAnAddition() {
+  @Test fun lockedTrashAndUnknownKindsCannotCreateOrReplayAnAddition() {
     for (excluded in listOf(
       note.copy(info = note.info.copy(locked = true)), note.copy(info = note.info.copy(trashedAt = 1)),
-      note.copy(info = note.info.copy(kind = "sheet")), note.copy(draft = CaptureDraft()),
-      note.copy(revision = 0),
+      note.copy(info = note.info.copy(kind = "sheet")), note.copy(revision = 0),
     )) {
       assertNull(excluded.inkAddition(page, edited))
       assertThrows(IllegalArgumentException::class.java) { snapshot.replay(excluded, index) }
@@ -86,8 +86,21 @@ class InkContinuityTest {
       snapshot.copy(additions = listOf(first, second.copy(height = 1700f))),
       snapshot.copy(additions = listOf(first, second.copy(stroke = a))),
       snapshot.copy(additions = listOf(first, second.copy(stroke = b.copy(id = page.id)))),
-      snapshot.copy(additions = listOf(first, second.copy(stroke = b.copy(audio = AudioAnchor("part", 0))))),
     )) assertThrows(IllegalArgumentException::class.java) { bad.replay(note, index) }
     assertTrue(note.pages.single().strokes.isEmpty())
+  }
+
+  /** The voice may still be open, be in the note, have ended before the pen did or not exist any more. */
+  @Test fun aStrokeKeepsOnlyTheMomentsItsVoiceHas() {
+    fun replay(note: NotebookDocument, from: Long, to: Long) = checkNotNull(snapshot.copy(additions = listOf(
+      first.copy(stroke = a.copy(audio = AudioAnchor("live", from, to))))).replay(note, index)).pages.single().strokes.single().audio
+    val open = note.copy(draft = CaptureDraft(partId = "live"))
+    val part = RecordingPart("live", Asset("e".repeat(64), 44, "audio/wav"), 5_000)
+    val ended = note.copy(recordings = listOf(Recording(title = "Lezione", parts = listOf(part))))
+    for (voice in listOf(open, ended)) assertEquals(AudioAnchor("live", 4_000, 4_500), replay(voice, 4_000, 4_500))
+    assertEquals(AudioAnchor("live", 9_000, 9_500), replay(open, 9_000, 9_500))
+    assertEquals(AudioAnchor("live", 4_900, 5_000), replay(ended, 4_900, 9_000))
+    assertEquals(AudioAnchor("live", 5_000, 5_000), replay(ended, 5_200, 9_000))
+    for (gone in listOf(replay(ended, 5_251, 9_000), replay(note, 0, 10))) assertNull(gone)
   }
 }

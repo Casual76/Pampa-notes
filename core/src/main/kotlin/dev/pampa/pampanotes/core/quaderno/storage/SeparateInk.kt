@@ -42,9 +42,10 @@ class SeparateInk internal constructor(
       val width = changes.first().width
       var height = 0f
       val strokes = changes.map { addition ->
-        require(addition.stroke.audio == null && width == addition.width && addition.height >= height)
+        require(width == addition.width && addition.height >= height)
         height = addition.height
-        addition.stroke.copy(id = copyId("stroke-${addition.stroke.id}"))
+        // The voice stays with the original note.
+        addition.stroke.copy(id = copyId("stroke-${addition.stroke.id}"), audio = null)
       }
       NotePage(id = copyId("page-$id"), width = width ?: inferredWidth(strokes), height = height, strokes = strokes)
     }
