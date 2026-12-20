@@ -16,13 +16,20 @@ import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.MicState
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal class NotebookRecording(private val context: Application, private val store: NotebookStore) {
+/** The voice is whole in its draft, but there is no room to bring it into the note. */
+internal class NoRecordingSpace : IOException()
+
+internal class NotebookRecording(
+  private val context: Application, private val store: NotebookStore,
+  private val available: (File) -> Long = { it.usableSpace },
+) {
   private val directory = File(context.filesDir, "voice-drafts")
   private val drafts = WaveDrafts(directory)
 
@@ -47,11 +54,21 @@ internal class NotebookRecording(private val context: Application, private val s
     return NotebookCapture.start(context, draft.partId, target)
   }
 
+  /**
+   * A private file which grows writes what is new twice. Once the voice belongs to the note, every save carries it: on a
+   * full disk they would all fail, with whatever is written meanwhile. Until there is room it waits in its draft.
+   */
+  private fun checkSpace(partId: String) {
+    val bytes = drafts.target(partId).length()
+    if (bytes > 44 && available(directory) < bytes * 2 + MARGIN) throw NoRecordingSpace()
+  }
+
   suspend fun commit(session: NotebookSession, partId: String): Boolean = withContext(Dispatchers.IO) {
     lock.withLock {
       val before = session.state.value
       try {
         if (before.document.draft?.partId == partId) {
+          checkSpace(partId)
           val part = drafts.inspect(partId)
           val target = drafts.target(partId)
           check(session.finishRecording(partId, part, target.takeIf { part != null }) { target.delete() })
@@ -83,6 +100,7 @@ internal class NotebookRecording(private val context: Application, private val s
             active = id
             continue
           }
+          checkSpace(partId)
           val part = drafts.inspect(partId)
           val assets = if (part == null) emptyMap() else mapOf(part.asset.sha256 to drafts.target(partId))
           store.save(document.attachCapture(part), assets)
@@ -91,6 +109,8 @@ internal class NotebookRecording(private val context: Application, private val s
           if (notice == null) notice = if (part == null) R.string.qn_record_empty else R.string.qn_record_recovered
         } catch (cancelled: CancellationException) {
           throw cancelled
+        } catch (_: NoRecordingSpace) {
+          if (notice != R.string.qn_record_incomplete) notice = R.string.qn_record_space
         } catch (_: Exception) {
           notice = R.string.qn_record_incomplete
         }
@@ -129,6 +149,7 @@ internal class NotebookRecording(private val context: Application, private val s
 
   private companion object {
     val lock = Mutex()
+    const val MARGIN = 4L * 1024 * 1024
   }
 }
 
@@ -140,4 +161,15 @@ internal fun NotebookSession.recordingTime(): AudioAnchor? {
   return if (part == live.partId && live.phase == MicPhase.RECORDING) {
     AudioAnchor(part, NotebookCapture.elapsedMs())
   } else null
+}
+
+/** The voice paused or ended under the pen: the mark begun at [start] reaches the last moment which was heard. */
+internal fun NotebookSession.recordedSince(start: AudioAnchor): AudioAnchor? {
+  val note = state.value.document
+  if (note.draft?.partId == start.partId) {
+    val heard = if (NotebookCapture.state.value.partId == start.partId) NotebookCapture.elapsedMs() else 0L
+    return start.copy(endMs = maxOf(start.endMs, heard))
+  }
+  val part = note.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == start.partId } } ?: return null
+  return start.copy(startMs = minOf(start.startMs, part.durationMs), endMs = part.durationMs)
 }

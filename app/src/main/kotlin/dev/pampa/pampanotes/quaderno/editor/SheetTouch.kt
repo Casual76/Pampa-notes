@@ -1378,7 +1378,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val start = anchor
       val audio = if (start != null && finish?.partId == start.partId) {
         start.copy(endMs = max(start.startMs, finish.endMs))
-      } else null
+      } else start?.let(sheet.recordedSince)
       val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
       val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
       val wetActive = wet && sheet.wet.drawing

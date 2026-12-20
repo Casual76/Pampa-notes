@@ -99,10 +99,27 @@ internal fun RecordingBar(
       elapsed = NotebookCapture.elapsedMs()
     }
   }
+  val context = LocalContext.current
+  val minutes by produceState<Long?>(null, recording) {
+    value = null
+    while (recording) {
+      value = withContext(Dispatchers.IO) { NotebookCapture.minutesLeft(context) }.takeIf { it < 15 }
+      delay(10_000)
+    }
+  }
+  // Between the request and the microphone there is a moment without either.
+  val waiting by produceState(false, live.partId, part) {
+    value = false
+    if (live.partId != part) {
+      delay(1_000)
+      value = true
+    }
+  }
   val label = when {
     recording -> R.string.qn_recording
     paused && live.interrupted -> R.string.qn_record_interrupted
     paused -> R.string.qn_record_paused
+    waiting -> R.string.qn_record_waiting
     else -> R.string.qn_working
   }
   // Il contenitore tiene tutta la riga: «Segna» nasce dalla pausa e «Riprova» prende il posto di chi se ne va.
@@ -115,6 +132,15 @@ internal fun RecordingBar(
         Text(elapsedLabel(elapsed), style = MaterialTheme.typography.titleSmall,
           color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+        // Not an alert: it would take the next stroke, and stay after «Riprendi» in the notification.
+        if (paused && live.interrupted) {
+          Text(stringResource(R.string.qn_record_taken), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        minutes?.let {
+          Text(stringResource(R.string.qn_record_left, it.toInt()), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         if (draft.bookmarks.isNotEmpty()) {
           Text(stringResource(R.string.qn_record_marks, draft.bookmarks.size), style = MaterialTheme.typography.labelMedium)
         }
