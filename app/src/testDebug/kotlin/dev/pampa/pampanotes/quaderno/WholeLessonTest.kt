@@ -294,15 +294,22 @@ class WholeLessonTest {
     val disk = notebookRecorder.javaClass.getDeclaredField("available").apply { isAccessible = true }
     val real = disk.get(notebookRecorder)
     // What is left above the reserve, at 32 kB a second.
-    var free = (8L shl 20) + 40 * 60 * 32_000L
+    var free = (8L shl 20) + 63 * 60 * 32_000L
     disk.set(notebookRecorder, { _: File -> free })
     try {
       openBoth(); record(); settle()
       fun told(minutes: Int) = rule.onAllNodesWithText(app.getString(R.string.qn_record_left, minutes)).fetchSemanticsNodes().size
-      assertEquals(0, told(40))
-      free -= 28 * 60 * 32_000L
+      fun room(minutes: Int) = rule.onAllNodesWithText(app.getString(R.string.qn_record_room, minutes)).fetchSemanticsNodes().size
+      assertEquals("a whole lesson fits", 0, room(60))
+      // Said in time to free some, without the red of the last minutes.
+      free -= 20 * 60 * 32_000L
+      rule.mainClock.advanceTimeBy(11_000)
+      wait { room(40) == 1 }
+      assertEquals(0, told(43) + told(40))
+      free -= 31 * 60 * 32_000L
       rule.mainClock.advanceTimeBy(11_000)
       wait { told(12) == 1 }
+      assertEquals(0, room(10))
       NotebookCapture.pause(part); phase(MicPhase.PAUSED); settle()
       assertEquals("nothing grows during a pause", 0, told(12))
     } finally {

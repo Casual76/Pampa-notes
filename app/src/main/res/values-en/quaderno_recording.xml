@@ -13,12 +13,16 @@
   <string name="qn_record_space">The recording has ended, but there isn’t enough space to save it in the note. The audio is safe on this device: free up space, then tap “Recover recording”.</string>
   <string name="qn_record_taken">Recording is paused: the microphone is off, or a call or another app is using the microphone or audio. Tap “Resume” as soon as you can.</string>
   <string name="qn_record_busy">The microphone is still busy or off. The recording stays paused: try again in a moment.</string>
+  <string name="qn_record_waits">It goes on by itself as soon as the microphone and the sound are free</string>
+  <string name="qn_record_went_on">Went on by itself: %1$s without voice</string>
+  <string name="qn_record_stay">Stay paused</string>
   <string name="qn_record_backup">Backup not created: “%1$s” has a recording to recover. Open it, tap “Recover recording”, then try again.</string>
   <string name="qn_record_backup_locked">Backup not created: a protected note has a recording to recover. Open it, tap “Recover recording”, then try again.</string>
   <string name="qn_record_first">First recover the recording in “%1$s”: open the note, tap “Recover recording”, then try again.</string>
   <string name="qn_record_first_locked">First recover the recording in a protected note: open it, tap “Recover recording”, then try again.</string>
   <string name="qn_record_waiting">Audio to be saved</string>
   <string name="qn_record_left">Storage almost full: about %1$d min left</string>
+  <string name="qn_record_room">Room for about %1$d min</string>
   <string name="qn_record_retry">Recover recording</string>
   <string name="qn_record_block">Finish recording before leaving the note or saving a copy.</string>
   <string name="qn_recording">Recording</string>

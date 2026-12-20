@@ -108,9 +108,11 @@ class NotebookCaptureService : Service() {
       val paused = state.phase == MicPhase.PAUSED
       val text = context.getString(when {
         state.phase == MicPhase.STARTING -> R.string.qcapture_starting
+        paused && state.waiting -> R.string.qcapture_waiting
         paused && state.busy -> R.string.qn_record_busy
         paused && state.interrupted -> R.string.qcapture_interrupted
         paused -> R.string.qcapture_paused
+        state.awayMs > 0 -> R.string.qcapture_went_on
         else -> R.string.qcapture_recording
       })
       fun action(name: String) = PendingIntent.getService(
@@ -135,9 +137,11 @@ class NotebookCaptureService : Service() {
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPublicVersion(builder().build())
         .setContentIntent(content)
-      if (paused) {
+      // While it waits the actions are already the ones of a recording: the voice can come back under a finger, and the
+      // places of two longer words would put «Termina» there. «Pausa» now means that it must not go on by itself.
+      if (paused && !state.waiting) {
         notification.addAction(0, context.getString(R.string.qcapture_resume), action(RESUME))
-      } else if (state.phase == MicPhase.RECORDING) {
+      } else if (paused || state.phase == MicPhase.RECORDING) {
         notification.addAction(0, context.getString(R.string.qcapture_pause), action(PAUSE))
       }
       return notification.addAction(0, context.getString(R.string.qcapture_finish), action(FINISH)).build()

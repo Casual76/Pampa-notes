@@ -3,12 +3,15 @@ package dev.pampa.pampanotes.quaderno.capture
 import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
+import android.app.Notification
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Looper
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.voice.WaveDrafts
 import dev.pampa.pampanotes.quaderno.CountingMicrophone
 import java.io.File
@@ -25,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAudioRecord
+import org.robolectric.shadows.ShadowPowerManager
 
 /** Lotto AW · The microphone of a whole lesson: taken away, given back, commanded from two places at once. */
 @RunWith(RobolectricTestRunner::class)
@@ -155,6 +159,167 @@ class LessonMicrophoneTest {
     })
     record()
     assertEquals(MicPhase.RECORDING, verdict())
+  }
+
+  // ---------- Lotto BA · The phone gives the microphone back ----------
+
+  /** As an app which starts to play, or the ring of a call. */
+  private fun loseFocus(change: Int = AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+    val request = shadowOf(audio).lastAudioFocusRequest.audioFocusRequest
+    val listener = request.javaClass.getMethod("getOnAudioFocusChangeListener").invoke(request) as AudioManager.OnAudioFocusChangeListener
+    listener.onAudioFocusChange(change)
+  }
+  private suspend fun stays(phase: MicPhase, ms: Long) {
+    val end = System.nanoTime() + ms * 1_000_000
+    while (System.nanoTime() < end) {
+      shadowOf(Looper.getMainLooper()).idle(); delay(20)
+      assertEquals(phase, NotebookCapture.state.value.phase)
+    }
+  }
+  private val awake get() = ShadowPowerManager.getLatestWakeLock()?.isHeld == true
+
+  private suspend fun CoroutineScope.afterACall() {
+    voice = 900
+    record(); listen(500)
+    assertFalse(awake)
+    audio.mode = AudioManager.MODE_RINGTONE
+    loseFocus(); until(MicPhase.PAUSED)
+    assertTrue(NotebookCapture.state.value.waiting)
+    assertTrue("with the screen off too", awake)
+    audio.mode = AudioManager.MODE_IN_CALL
+    val heard = NotebookCapture.elapsedMs()
+    stays(MicPhase.PAUSED, 3_500)
+    audio.mode = AudioManager.MODE_NORMAL
+    until(MicPhase.RECORDING)
+    assertTrue(NotebookCapture.state.value.run { awayMs >= 5_000 && !waiting && !interrupted })
+    listen(500)
+    assertFalse(awake)
+    assertEquals(app.getString(R.string.qcapture_went_on),
+      shadowOf(service.get()).lastForegroundNotification.extras.getString(Notification.EXTRA_TEXT))
+    NotebookCapture.finish(part); until(MicPhase.STOPPED)
+    assertTrue(checkNotNull(WaveDrafts(directory).inspect(part)).durationMs >= heard + 500)
+  }
+  @Test fun afterACallTheLessonGoesOnByItself() = runBlocking { afterACall() }
+  @Config(sdk = [26]) @Test fun afterACallTheLessonGoesOnByItselfOnAndroid8() = runBlocking { afterACall() }
+
+  @Test fun aLessonPausedByHandDuringTheCallStaysPaused() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    audio.mode = AudioManager.MODE_IN_CALL
+    loseFocus(); until(MicPhase.PAUSED)
+    NotebookCapture.pause(part); until { !NotebookCapture.state.value.waiting }
+    assertFalse(awake)
+    audio.mode = AudioManager.MODE_NORMAL
+    stays(MicPhase.PAUSED, 4_500)
+    assertFalse("a pause of one's own", NotebookCapture.state.value.interrupted)
+    NotebookCapture.resume(part); until(MicPhase.RECORDING)
+    assertEquals(0, NotebookCapture.state.value.awayMs)
+  }
+
+  @Test fun aVideoEndsAndTheLessonGoesOn() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    shadowOf(audio).setIsMusicActive(true)
+    loseFocus(AudioManager.AUDIOFOCUS_LOSS); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 3_500)
+    shadowOf(audio).setIsMusicActive(false)
+    until(MicPhase.RECORDING)
+  }
+
+  /** On before the lesson, which had stopped it: Android gives it the sound back as soon as the call ends. */
+  @Test fun theMusicOfBeforeTheLessonDoesNotHoldIt() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    audio.mode = AudioManager.MODE_IN_CALL
+    loseFocus(); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 2_500)
+    shadowOf(audio).setIsMusicActive(true); audio.mode = AudioManager.MODE_NORMAL
+    until(MicPhase.RECORDING)
+  }
+
+  @Test fun aCallDuringAVideoLeavesTheVideo() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    shadowOf(audio).setIsMusicActive(true)
+    loseFocus(AudioManager.AUDIOFOCUS_LOSS); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 1_500)
+    shadowOf(audio).setIsMusicActive(false); audio.mode = AudioManager.MODE_IN_CALL
+    stays(MicPhase.PAUSED, 1_500)
+    shadowOf(audio).setIsMusicActive(true); audio.mode = AudioManager.MODE_NORMAL
+    stays(MicPhase.PAUSED, 3_500)
+    shadowOf(audio).setIsMusicActive(false)
+    until(MicPhase.RECORDING)
+  }
+
+  /** A voice message in another app: the microphone is not taken back while it is being recorded. */
+  @Test fun anotherRecorderIsWaitedFor() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    shadowOf(audio).setActiveRecordingConfigurations(listOf(client(8, MediaRecorder.AudioSource.MIC, false)), false)
+    loseFocus(); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 3_500)
+    // Only the assistant which waits for its name is left.
+    shadowOf(audio).setActiveRecordingConfigurations(listOf(client(9, 1999, false)), false)
+    until(MicPhase.RECORDING)
+  }
+
+  /** From the panel of the phone, which says it to nobody: trying again would ask to switch it on at every attempt. */
+  @Test fun aMicrophoneSwitchedOffFromThePanelWaitsForWhoSwitchedItOff() = runBlocking {
+    shadowOf(audio).setActiveRecordingConfigurations(listOf(client(7, MediaRecorder.AudioSource.MIC, true)), false)
+    record(); until(MicPhase.PAUSED)
+    shadowOf(audio).setActiveRecordingConfigurations(emptyList(), false)
+    val heard = NotebookCapture.elapsedMs()
+    stays(MicPhase.PAUSED, 4_500)
+    assertTrue(NotebookCapture.state.value.run { interrupted && !waiting })
+    assertEquals("no more silence in the lesson", heard, NotebookCapture.elapsedMs())
+    assertFalse(awake)
+    voice = 900
+    NotebookCapture.resume(part); until(MicPhase.RECORDING); listen(1_500)
+    assertEquals(MicPhase.RECORDING, NotebookCapture.state.value.phase)
+  }
+
+  /** Android leaves a notice in the queue also after we stopped listening: the switch must not be forgotten for it. */
+  @Test fun theSwitchOfThePanelIsToldTwice() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    val field = shadowOf(audio).javaClass.getDeclaredField("audioRecordingCallbacks").apply { isAccessible = true }
+    val notice = (field.get(shadowOf(audio)) as Collection<*>).single() as AudioManager.AudioRecordingCallback
+    val session = notice.javaClass.declaredFields.single { it.type == Int::class.javaPrimitiveType }.apply { isAccessible = true }.getInt(notice)
+    val ours = mutableListOf(client(session, MediaRecorder.AudioSource.MIC, true))
+    shadowOf(audio).setActiveRecordingConfigurations(ours, false)
+    notice.onRecordingConfigChanged(ours)
+    shadowOf(audio).setActiveRecordingConfigurations(emptyList(), false)
+    notice.onRecordingConfigChanged(ours)
+    until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 4_500)
+    assertFalse(NotebookCapture.state.value.waiting)
+  }
+
+  /** The sound is over before anybody looks, and Android lists no recorder. */
+  @Test fun aShortSoundIsEnough() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    loseFocus(); until(MicPhase.PAUSED); until(MicPhase.RECORDING)
+  }
+
+  /** The mode of the phone stays normal: only who plays says what it is. */
+  @Test fun anAlarmIsWaitedFor() = runBlocking {
+    voice = 900
+    record(); listen(300)
+    shadowOf(audio).setActivePlaybackConfigurationsFor(listOf(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()))
+    loseFocus(); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 3_500)
+    shadowOf(audio).setActivePlaybackConfigurationsFor(emptyList())
+    until(MicPhase.RECORDING)
+  }
+
+  /** Muted by another app, not from the panel: Android says when it ends. */
+  @Test fun aMicrophoneMutedByAnotherAppIsWaitedFor() = runBlocking {
+    audio.isMicrophoneMute = true
+    record(); until(MicPhase.PAUSED)
+    stays(MicPhase.PAUSED, 3_500)
+    voice = 900; audio.isMicrophoneMute = false
+    until(MicPhase.RECORDING)
   }
 
   @Test fun pauseAndResumeInARowLoseAndRepeatNothing() = runBlocking {

@@ -65,6 +65,13 @@ class NotebookCaptureServiceTest {
     val busy = NotebookCaptureService.notification(app, token, MicState(part, MicPhase.PAUSED, true, busy = true))
     assertEquals(app.getString(R.string.qn_record_busy), busy.extras.getString(Notification.EXTRA_TEXT))
     assertEquals(paused.actions.map { it.title.toString() }, busy.actions.map { it.title.toString() })
+    val waiting = NotebookCaptureService.notification(app, token, MicState(part, MicPhase.PAUSED, true, busy = true, waiting = true))
+    assertEquals(app.getString(R.string.qcapture_waiting), waiting.extras.getString(Notification.EXTRA_TEXT))
+    // The voice comes back under a finger: nothing changes place, nor meaning.
+    assertEquals(recording.actions.map { it.title.toString() to it.actionIntent }, waiting.actions.map { it.title.toString() to it.actionIntent })
+    val back = NotebookCaptureService.notification(app, token, MicState(part, MicPhase.RECORDING, awayMs = 4_000))
+    assertEquals(app.getString(R.string.qcapture_went_on), back.extras.getString(Notification.EXTRA_TEXT))
+    assertEquals(recording.actions.map { it.title.toString() }, back.actions.map { it.title.toString() })
     assertNotEquals(recording.actions.first().actionIntent, paused.actions.first().actionIntent)
     assertNotEquals(recording.actions.last().actionIntent, next.actions.last().actionIntent)
     for (notification in listOf(recording, paused)) {

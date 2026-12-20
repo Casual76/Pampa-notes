@@ -103,7 +103,7 @@ internal fun RecordingBar(
   val minutes by produceState<Long?>(null, recording) {
     value = null
     while (recording) {
-      value = withContext(Dispatchers.IO) { NotebookCapture.minutesLeft(context) }.takeIf { it < 15 }
+      value = withContext(Dispatchers.IO) { NotebookCapture.minutesLeft(context) }.takeIf { it < 60 }
       delay(10_000)
     }
   }
@@ -131,18 +131,33 @@ internal fun RecordingBar(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
         Text(elapsedLabel(elapsed), style = MaterialTheme.typography.titleSmall,
           color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-        Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+        // A phone has room for one of the two: «Interrotta» alone would not say that it goes on by itself.
+        if (!paused || !live.waiting) Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
         // Not an alert: it would take the next stroke, and stay after «Riprendi» in the notification.
         if (paused && live.interrupted) {
-          Text(stringResource(if (live.busy) R.string.qn_record_busy else R.string.qn_record_taken), color = MaterialTheme.colorScheme.error,
+          val text = when {
+            live.waiting -> R.string.qn_record_waits
+            live.busy -> R.string.qn_record_busy
+            else -> R.string.qn_record_taken
+          }
+          Text(stringResource(text), color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        minutes?.let {
+        if (recording && live.awayMs > 0) {
+          Text(stringResource(R.string.qn_record_went_on, elapsedLabel(live.awayMs)), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        minutes?.takeIf { it < 15 }?.let {
           Text(stringResource(R.string.qn_record_left, it.toInt()), color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (draft.bookmarks.isNotEmpty()) {
           Text(stringResource(R.string.qn_record_marks, draft.bookmarks.size), style = MaterialTheme.typography.labelMedium)
+        }
+        // Enough for now, not for a whole lesson. Rounded, not to count down under the eyes of who is writing.
+        minutes?.takeIf { it >= 15 }?.let {
+          Text(stringResource(R.string.qn_record_room, (it / 5 * 5).toInt()), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium)
         }
       }
       if (recording || paused) {
@@ -154,6 +169,11 @@ internal fun RecordingBar(
             finishText()
             if (recording) NotebookCapture.pause(part) else NotebookCapture.resume(part)
           }, Modifier.fluidGlassId("toggle", glass))
+        // Last before «Termina», where «Pausa» is while recording: the voice can come back under a finger which is coming down.
+        if (paused && live.waiting) FluidBarAction(FluidIcons.Pause, stringResource(R.string.qn_record_stay), {
+          finishText()
+          NotebookCapture.pause(part)
+        }, Modifier.fluidGlassId("stay", glass))
         FluidBarAction(FluidIcons.Stop, stringResource(R.string.qn_record_finish), {
           finishText()
           NotebookCapture.finish(part)
