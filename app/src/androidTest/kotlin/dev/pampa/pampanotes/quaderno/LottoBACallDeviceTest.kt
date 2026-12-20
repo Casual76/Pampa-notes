@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
@@ -46,7 +47,10 @@ class LottoBACallDeviceTest : LongNoteDeviceBench() {
       shell("am start -a android.intent.action.CALL -d tel:5550142")
       wait("the call takes the microphone") { state.phase == MicPhase.PAUSED }
     }
-    fun hangUp() { shell("input keyevent KEYCODE_ENDCALL") }
+    // Without a call that key turns the screen off, and whatever runs next finds no window.
+    fun hangUp() {
+      if (real.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) shell("input keyevent KEYCODE_ENDCALL")
+    }
 
     shell("pm grant ${real.packageName} android.permission.RECORD_AUDIO")
     try {
@@ -91,6 +95,7 @@ class LottoBACallDeviceTest : LongNoteDeviceBench() {
       }
     } finally {
       hangUp()
+      shell("input keyevent KEYCODE_WAKEUP")
       NotebookCapture.finish(part)
       val end = SystemClock.elapsedRealtime() + 20_000
       while (state.partId == part && state.phase != MicPhase.STOPPED && state.phase != MicPhase.FAILED &&
