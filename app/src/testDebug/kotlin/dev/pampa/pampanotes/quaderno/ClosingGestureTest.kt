@@ -6,6 +6,8 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
@@ -297,6 +299,9 @@ class ClosingGestureTest {
     whileTheLessonIsSaved({ it.copy(info = it.info.copy(trashedAt = System.currentTimeMillis())) }) {
       assertEquals("the lesson stays", lesson.info.id, model.session?.noteId)
       assertNull(model.referenceDoc)
+      assertEquals("and says why", app.getString(R.string.qn_beside_gone), model.message)
+      rule.onNodeWithText(app.getString(R.string.qn_ok)).performClick(); settle()
+      assertNull(model.message)
       draw(at(editor(), .25f, .8f)); waitForTheFile()
       assertEquals("and can still be written on", 2, saved(lesson).size)
       model.store.save(model.store.load(lesson.info.id).let { it.copy(pages = it.pages.map { page -> page.copy(strokes = page.strokes.take(1)) }) })

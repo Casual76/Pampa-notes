@@ -115,6 +115,35 @@ class PageEraserTest {
     }
   }
 
+  /** A sheet on its own grows below its last line, also while a finger which has erased waits to lift. */
+  @Test fun aSheetWhichOnlyGetsLongerKeepsTheWholeGesture() {
+    for (paginated in listOf(false, true)) for (change in 0..2) {
+      val book = note().let { if (paginated) it else it.copy(paginated = false, pages = it.pages.take(1)) }
+      val session = session(book)
+      val strip = PageStrip(book.pages, paginated, continuousScroll = !paginated)
+      val pass = PageEraser(strip, 0, SheetTransform(strip.width, strip.height, Viewport(240.0, 900.0)), 8f, false, true, false)
+      pass.drag(book, SheetPoint(120.0, 10.0), SheetPoint(120.0, 230.0))
+      val sheet = book.pages.first()
+      val added = row("new", 400f)
+      session.editFrom(sheet, when (change) {
+        0 -> sheet.copy(height = 640f, strokes = sheet.strokes + added)
+        1 -> sheet.copy(height = 200f)
+        else -> sheet.copy(width = 300f)
+      })
+      val before = session.state.value.document
+      val result = session.erasePages(pass)
+      if (change > 0) {
+        assertNull("another paper", result)
+        assertEquals(before.pages, session.state.value.document.pages)
+        continue
+      }
+      assertEquals(640f, checkNotNull(result)[0].height)
+      assertEquals(listOf(added), result[0].strokes)
+      session.undo()
+      assertEquals("one step", before.pages, session.state.value.document.pages)
+    }
+  }
+
   @Test fun anUnrelatedNewStrokeIsPreservedAndAChangedOneIsNeverReplacedByOldFragments() {
     for (rebound in listOf(false, true)) {
       val book = note()
@@ -255,5 +284,21 @@ class PageEraserTest {
     assertTrue(updated[0].strokes.isEmpty())
     assertSame(book.pages[1], updated[1])
     assertSame(book.pages[2], updated[2])
+  }
+
+  /** The sheet got longer under the eraser, and Undo made it short again before the lift. */
+  @Test fun aSheetWhichIsShortAgainStaysShort() {
+    val book = note(1).copy(paginated = false)
+    val session = session(book)
+    val strip = PageStrip(book.pages, false, continuousScroll = true, activeIndex = 0)
+    val pass = PageEraser(strip, 0, SheetTransform(strip.width, strip.height, Viewport(240.0, 900.0)), 8f, false, whole = true, tapeOnly = false)
+    val page = book.pages.single()
+    checkNotNull(session.editFrom(page, page.copy(strokes = page.strokes + row("lower", 500f), height = 600f)))
+    pass.drag(session.state.value.document, SheetPoint(120.0, 60.0), SheetPoint(120.0, 180.0))
+    session.undo()
+    assertEquals(240f, session.state.value.page.height)
+    val after = checkNotNull(session.erasePages(pass)).single()
+    assertTrue(after.strokes.isEmpty())
+    assertEquals(240f, after.height)
   }
 }

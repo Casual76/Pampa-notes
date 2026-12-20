@@ -26,6 +26,18 @@ class PageEraser(
     internal set
   internal val gestures = mutableMapOf<Int, EraseGesture>()
 
+  /**
+   * True while every point of the pass still falls on the same ink. A sheet on its own can get longer and its
+   * coordinates stay where they are. In a column, another height moves all the pages below.
+   */
+  fun holds(pages: List<NotePage>, paginated: Boolean, continuousScroll: Boolean, activeIndex: Int): Boolean =
+    strip.matchesGeometry(pages, paginated, continuousScroll, activeIndex) ||
+      !strip.continuous && strip.paginated == paginated && strip.continuousScroll == continuousScroll &&
+      activeIndex == origin && pages.size == strip.size && pages.indices.all {
+        val slot = strip.slot(it)
+        pages[it].id == slot.id && pages[it].width == slot.pageWidth && pages[it].height >= slot.pageHeight
+      }
+
   fun preview(page: NotePage): EraseGesture? =
     strip.slotById(page.id)?.let { gestures[it.index] }?.takeIf { it.base === page }
 

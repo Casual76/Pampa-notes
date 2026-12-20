@@ -20,6 +20,8 @@
   <string name="qn_saving">Salvataggio in corso</string>
   <string name="qn_failed">Nota non salvata. Controlla lo spazio disponibile e riprova.</string>
   <string name="qn_closed_edit">Questa modifica non è entrata nella nota, che si era appena chiusa. Ripetila nella nota aperta.</string>
+  <string name="qn_beside_gone">La nota accanto non è più disponibile. Questa resta aperta.</string>
+  <string name="qn_beside_unreadable">Non riesco a leggere una delle due note. Non è cambiato niente: puoi riprovare o chiudere il pannello.</string>
   <string name="qn_stale">Esiste una modifica più recente. La versione sul dispositivo non è stata sovrascritta.</string>
   <string name="qn_retry">Riprova</string>
   <string name="qn_cancel">Annulla</string>
