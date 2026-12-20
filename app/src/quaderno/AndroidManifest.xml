@@ -47,12 +47,70 @@
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="image/*" />
         <data android:mimeType="application/pdf" />
+        <data android:mimeType="text/*" />
+        <!-- M4A and WAV, the ones it can read, under every name in use. Android 8 calls an M4A «audio/mpeg». -->
+        <data android:mimeType="audio/mp4" />
+        <data android:mimeType="audio/m4a" />
+        <data android:mimeType="audio/x-m4a" />
+        <data android:mimeType="audio/mpeg" />
+        <data android:mimeType="audio/wav" />
+        <data android:mimeType="audio/x-wav" />
+        <data android:mimeType="audio/wave" />
+        <data android:mimeType="audio/vnd.wave" />
+        <!-- Samsung Notes calls its files "sdoc"; a file manager often calls them, and .pn, just a stream of bytes. -->
+        <data android:mimeType="application/sdoc" />
+        <data android:mimeType="application/sdocx" />
+        <data android:mimeType="application/vnd.pampa.notes" />
+        <data android:mimeType="application/zip" />
+        <data android:mimeType="application/x-zip-compressed" />
+        <data android:mimeType="application/octet-stream" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.SEND_MULTIPLE" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="image/*" />
         <data android:mimeType="application/pdf" />
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="text/markdown" />
+        <data android:mimeType="text/x-markdown" />
+        <data android:mimeType="audio/mp4" />
+        <data android:mimeType="audio/m4a" />
+        <data android:mimeType="audio/x-m4a" />
+        <data android:mimeType="audio/mpeg" />
+        <data android:mimeType="audio/wav" />
+        <data android:mimeType="audio/x-wav" />
+        <data android:mimeType="audio/wave" />
+        <data android:mimeType="audio/vnd.wave" />
+        <data android:mimeType="application/sdoc" />
+        <data android:mimeType="application/sdocx" />
+        <data android:mimeType="application/vnd.pampa.notes" />
+        <data android:mimeType="application/zip" />
+        <data android:mimeType="application/x-zip-compressed" />
+        <data android:mimeType="application/octet-stream" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="content" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="text/markdown" />
+        <data android:mimeType="text/x-markdown" />
+        <data android:mimeType="audio/mp4" />
+        <data android:mimeType="audio/m4a" />
+        <data android:mimeType="audio/x-m4a" />
+        <data android:mimeType="audio/mpeg" />
+        <data android:mimeType="audio/wav" />
+        <data android:mimeType="audio/x-wav" />
+        <data android:mimeType="audio/wave" />
+        <data android:mimeType="audio/vnd.wave" />
+        <data android:mimeType="application/sdoc" />
+        <data android:mimeType="application/sdocx" />
+        <data android:mimeType="application/vnd.pampa.notes" />
+        <data android:mimeType="application/zip" />
+        <data android:mimeType="application/x-zip-compressed" />
+        <data android:mimeType="application/octet-stream" />
       </intent-filter>
       <meta-data
         android:name="android.app.shortcuts"

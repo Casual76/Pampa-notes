@@ -79,6 +79,12 @@
     <item quantity="one">%1$d photo added to the note.</item>
     <item quantity="other">%1$d photos added to the note.</item>
   </plurals>
+  <plurals name="qnav_share_skipped">
+    <item quantity="one">%1$d item can’t be received. It stays in the other app.</item>
+    <item quantity="other">%1$d items can’t be received. They stay in the other app.</item>
+  </plurals>
+  <string name="qnav_share_text_left">The text sent with the files can’t be received. It stays in the other app.</string>
+  <string name="qnav_share_text_long">The text is too long. Up to 100,000 characters can be received at a time.</string>
   <string name="qnav_switch_recent">Recent</string>
   <string name="qnav_switch_folder">In this folder</string>
   <string name="qnav_switch_folder_empty">No other notes in this folder.</string>

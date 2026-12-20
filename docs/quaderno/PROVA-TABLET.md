@@ -2,7 +2,7 @@
 
 Questa è la lista per Alessio. Raccoglie in ordine le prove che gli emulatori non possono fare. Le descrizioni complete stanno in [PROVE.md](PROVE.md).
 
-Servono circa 40 minuti, anche divisi in più volte. Se qualcosa non va bastano il numero e una frase, per esempio «4: il tratto è sparito».
+Servono circa 45 minuti, anche divisi in più volte. Se qualcosa non va bastano il numero e una frase, per esempio «4: il tratto è sparito».
 
 ## Prima di cominciare
 
@@ -35,6 +35,14 @@ Servono circa 40 minuti, anche divisi in più volte. Se qualcosa non va bastano 
 13. Registra con le cuffie Bluetooth e staccale a metà.
 14. Registra con lo schermo spento e metti in pausa dalla notifica.
 15. **Per ultima.** Registra e scrivi, poi riavvia il tablet tenendo premuto il tasto di accensione. Alla riapertura devono esserci tutti i tratti. Dell’audio possono mancare solo gli ultimi secondi: segna quanti.
+
+## Da altre app (5 minuti)
+
+Queste si possono fare quando si vuole, anche prima delle altre.
+
+16. Condividi verso Quaderno una frase dal browser, una da WhatsApp e un link da YouTube. Prova nota nuova, nota aperta e una nota scritta a mano: il testo non deve finire sopra la grafia e il link deve aprirsi con un tocco.
+17. Da Samsung Notes condividi una nota come file verso Quaderno. Dall’app File apri un PDF e un audio scegliendo Quaderno. Devono comparire le stesse domande di quando importi da dentro l’app.
+18. Metti Quaderno accanto al browser e trascina una frase sul foglio: deve entrare dove la lasci. Un Annulla deve toglierla tutta.
 
 ## Una settimana vera
 
