@@ -57,12 +57,14 @@ import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictDiffSummary
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingQueueState
+import dev.pampa.pampanotes.core.quaderno.storage.RecordingToRecover
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.core.quaderno.storage.toConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.LibraryNavigation
@@ -860,7 +862,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val sourceId = active.noteId
     if (sourceId == targetNoteId) return@operation
     if (active.state.value.document.draft != null || isActiveRecording()) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     var bgBefore = backgroundGeneration
@@ -954,7 +956,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val docBefore = active.state.value.document
     if (docBefore.info.locked) throw LockedNoteActionBlocked()
     if (docBefore.draft != null || isActiveRecording()) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     val sdocxAsset = docBefore.originals.firstOrNull {
@@ -1122,6 +1124,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           error is NoImportSpace -> R.string.qn_import_space
+          error is NoRecordingSpace -> R.string.qn_record_space
           error is UnavailableAudio -> R.string.qn_save_error_audio
           error is StaleRevision && failure == R.string.qn_samsung_mismatch -> failure
           error is StaleRevision -> R.string.qn_export_changed
@@ -2130,7 +2133,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val draft = active.state.value.document.draft
     val mic = NotebookCapture.state.value
     if (draft != null && mic.partId == draft.partId) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     val inspection = try {
@@ -2460,6 +2463,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     message = context.getString(R.string.qnav_settings_clear_recents_done)
   }
 
+  /** A voice which waits for room is not a recording which can be ended. */
+  private fun recordingBlock(draft: CaptureDraft? = session?.state?.value?.document?.draft) = context.getString(
+    if (draft == null || NotebookCapture.state.value.partId == draft.partId) R.string.qn_record_block else R.string.qn_record_incomplete)
+
   private fun isActiveRecording(): Boolean {
     val active = session ?: return false
     val draft = active.state.value.document.draft ?: return false
@@ -2484,7 +2491,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun createFromShortcut() = whenReady {
     operation(R.string.qn_write_failed) {
       if (isActiveRecording()) {
-        message = context.getString(R.string.qn_record_block)
+        message = recordingBlock()
         return@operation
       }
       dismissCompetingModals()
@@ -2510,7 +2517,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun openTemplateFromShortcut() = whenReady {
     operation(R.string.qn_write_failed) {
       if (isActiveRecording()) {
-        message = context.getString(R.string.qn_record_block)
+        message = recordingBlock()
         return@operation
       }
       dismissCompetingModals()
@@ -2530,7 +2537,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun openSearchFromShortcut() = whenReady {
     operation(R.string.qn_write_failed) {
       if (isActiveRecording()) {
-        message = context.getString(R.string.qn_record_block)
+        message = recordingBlock()
         return@operation
       }
       dismissCompetingModals()
@@ -2698,7 +2705,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val share = incomingShare ?: return
     // H3 · Se è in corso una registrazione, lascia aperto il foglio così l'utente può ancora scegliere «Nota aperta».
     if (isActiveRecording()) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return
     }
     operation(R.string.qn_photo_failed) {
@@ -2747,7 +2754,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val sameOpen = session?.noteId == noteId
     // H3 · Non chiude la registrazione e non scarta le foto se l'utente sceglie un'altra nota mentre registra.
     if (!sameOpen && isActiveRecording()) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return
     }
     operation(R.string.qn_photo_failed) {
@@ -2851,7 +2858,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private suspend fun flushAndCloseActive(): Boolean {
     val active = session ?: return true
     if (isActiveRecording()) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return false
     }
     val draft = active.state.value.document.draft
@@ -2936,7 +2943,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val draft = active.state.value.document.draft
     val mic = NotebookCapture.state.value
     if (draft != null && mic.partId == draft.partId) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     // H10 / M1 · Se `next` è bloccata, controlla i soli metadati (`store.inspect`, senza decodificare testo/tratti in RAM)
@@ -3308,7 +3315,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qlottob_backup_failed) {
       try {
         if (session?.state?.value?.document?.draft != null) {
-          message = context.getString(R.string.qn_record_block)
+          message = recordingBlock()
           return@operation
         }
         if (session?.flush() == false) {
@@ -3377,6 +3384,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             message = context.getString(R.string.qlottob_backup_restored, restored.restoredNotes)
           }
         }
+      } catch (waiting: RecordingToRecover) {
+        val note = waiting.info
+        message = if (note.locked) context.getString(R.string.qn_record_backup_locked)
+          else context.getString(R.string.qn_record_backup, note.title.ifBlank { context.getString(R.string.note_untitled) })
       } finally {
         passphrase.fill('\u0000')
       }
@@ -3826,7 +3837,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (printPreview != null) return@operation
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     if (!active.flush()) {
@@ -3868,7 +3879,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun startExport(ids: List<String>) = operation(R.string.qn_export_failed) {
     if (session?.state?.value?.document?.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
     } else if (session?.flush() == false) {
       message = context.getString(R.string.qn_failed)
     } else {
@@ -4078,7 +4089,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return
     }
     if (state.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return
     }
     scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center)
@@ -4416,7 +4427,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun shareActivePdf() = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     if (!active.flush()) {
@@ -4438,7 +4449,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun shareActivePage(viewportTop: Float = 0f, viewportHeight: Float? = null) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     if (!active.flush()) {
@@ -4491,7 +4502,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val note = loadVisible(id)
     if (note.info.locked) throw LockedNoteActionBlocked()
     if (note.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock(note.draft)
       return@operation
     }
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
@@ -4503,7 +4514,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun shareRecordingAudio(recordingId: String, partId: String) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     if (!active.flush()) {
@@ -4530,7 +4541,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   ) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
-      message = context.getString(R.string.qn_record_block)
+      message = recordingBlock()
       return@operation
     }
     if (!active.flush()) {

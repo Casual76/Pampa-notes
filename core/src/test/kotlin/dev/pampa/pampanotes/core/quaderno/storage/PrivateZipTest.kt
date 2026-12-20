@@ -51,6 +51,31 @@ class PrivateZipTest {
     assertEquals(listOf(file), folder.root.listFiles()!!.toList())
   }
 
+  /** A note with a recorded lesson, on a disk with [room] bytes left. */
+  private class Disk(path: String, val room: Long) : File(path) {
+    override fun getUsableSpace() = room
+  }
+
+  @Test fun aFullDiskPutsOffReclaimingSpaceInsteadOfStoppingTheSaves() {
+    start()
+    val scraps = ByteArray(33 * 1024 * 1024).also { java.util.Random(41).nextBytes(it) }
+    repeat(2) { index ->
+      PrivateZip(file).publish(setOf(media)) { zip ->
+        zip.entry(header, byteArrayOf((index + 2).toByte()))
+        zip.entry("scraps-$index", scraps)
+      }
+    }
+    val long = file.length()
+    // Less than a second copy of the lesson: the next stroke is appended.
+    PrivateZip(Disk(file.path, 200L * 1024)).publish(setOf(media)) { zip -> zip.entry(header, byteArrayOf(9)) }
+    assertTrue("appended", file.length() > long)
+    checkRevision(9)
+    // There is little room, but enough: the space comes back.
+    PrivateZip(Disk(file.path, 8L * 1024 * 1024)).publish(setOf(media)) { zip -> zip.entry(header, byteArrayOf(10)) }
+    assertTrue("reclaimed", file.length() < bytes.size * 2)
+    checkRevision(10)
+  }
+
   @Test fun interruptedAppendRollsBackBeforeOpeningEvenWhenFooterIsOutOfRange() {
     start()
     val first = file.length()

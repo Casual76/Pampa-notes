@@ -68,6 +68,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
+import dev.pampa.pampanotes.quaderno.recordedSince
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
@@ -1081,6 +1082,7 @@ internal fun NotebookEditor(
                 }
                 sheet.noteClosed = { session.closed }
                 sheet.recordingTime = { session.recordingTime() }
+                sheet.recordedSince = { session.recordedSince(it) }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
                 sheet.onReadingView = { pageId, zoom, x, y ->

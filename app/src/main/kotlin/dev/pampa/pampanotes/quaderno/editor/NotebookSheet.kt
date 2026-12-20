@@ -288,6 +288,7 @@ internal open class NotebookSheet(
   val pdfNavigation = PdfNavigation(this)
   val readingMark = ReadingMatch(this)
   var recordingTime: () -> AudioAnchor? = { null }
+  var recordedSince: (AudioAnchor) -> AudioAnchor? = { null }
   var bitmap: AssetBitmap = { _, _ -> null }
   var missingMedia: Set<String> = emptySet()
     set(value) {

@@ -1,0 +1,97 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+
+/** Lotto AW · A voice which does not fit in its note, at every opening of the app until there is room. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class WaitingVoiceTest {
+  private val app = ApplicationProvider.getApplicationContext<Application>()
+  private val store = NotebookStore(File(app.filesDir, "quaderno"))
+  private val wave = File(File(app.filesDir, "voice-drafts").apply { mkdirs() }, "voce.wav")
+
+  private fun record(ms: Int) = wave.writeBytes(ByteBuffer.allocate(44 + ms * 32).order(ByteOrder.LITTLE_ENDIAN)
+    .put("RIFF".encodeToByteArray()).putInt(36).put("WAVEfmt ".encodeToByteArray()).putInt(16).putShort(1).putShort(1)
+    .putInt(16000).putInt(32000).putShort(2).putShort(16).put("data".encodeToByteArray()).putInt(0).array())
+
+  private fun NotebookDocument.recover(free: Long) = runBlocking {
+    NotebookRecording(app, store) { free }.recover(store.catalog()).also { assertNull(it.active) }.notice
+  }
+
+  @Test fun theVoiceWaitsUntouchedAndComesBackOnce() {
+    record(2_000)
+    val written = PenStroke(audio = AudioAnchor("voce", 700, 900), points = InkPoints.Builder().apply { add(9f, 9f, 0) }.build())
+    val note = store.save(NotebookDocument(pages = listOf(NotePage(strokes = listOf(written))), draft = CaptureDraft(partId = "voce")))
+    val bytes = wave.readBytes()
+    val file = File(app.filesDir, "quaderno/${note.info.id}.pn")
+    val before = file.readBytes()
+    // The private file writes the voice twice before the draft can go.
+    repeat(2) { assertEquals(R.string.qn_record_space, note.recover(free = bytes.size + 4L * 1024 * 1024)) }
+    assertArrayEquals(bytes, wave.readBytes())
+    assertArrayEquals(before, file.readBytes())
+    assertEquals(R.string.qn_record_recovered, note.recover(free = bytes.size * 2 + 4L * 1024 * 1024))
+    val kept = store.load(note.info.id)
+    assertEquals(2_000L, kept.recordings.single().parts.single().durationMs)
+    assertEquals(listOf(written), kept.pages.single().strokes)
+    assertFalse(wave.exists())
+    assertNull(note.recover(free = 0))
+    assertEquals(kept, store.load(note.info.id))
+  }
+
+  /** Nothing to bring into the note: a full disk is not a reason to leave the recording open. */
+  @Test fun anEmptyVoiceDoesNotNeedRoom() {
+    record(0)
+    val note = store.save(NotebookDocument(draft = CaptureDraft(partId = "voce")))
+    assertEquals(R.string.qn_record_empty, note.recover(free = 0))
+    assertNull(store.load(note.info.id).draft)
+  }
+
+  /** A full copy cannot leave the voice behind: it says which note is waiting, not that the folder or the words are wrong. */
+  @Test fun aBackupSaysWhichNoteHoldsTheWaitingVoice() {
+    wave.writeText("not a voice")
+    val note = store.save(NotebookDocument(info = NoteInfo(title = "Chimica"), draft = CaptureDraft(partId = "voce")))
+    assertEquals(app.getString(R.string.qn_record_backup, "Chimica"), backup())
+    // D54: the name of a protected note is never shown.
+    store.save(note.copy(info = note.info.copy(locked = true)))
+    assertEquals(app.getString(R.string.qn_record_backup_locked), backup())
+    assertEquals("not a voice", wave.readText())
+    assertNotNull(store.load(note.info.id).draft)
+  }
+
+  private fun backup(): String {
+    val model = QuadernoViewModel(app, SavedStateHandle())
+    settle(model)
+    assertEquals(app.getString(R.string.qn_record_incomplete), model.message)
+    model.message = null
+    model.onBackupFolderPicked(Uri.parse("content://prova/tree/copie"))
+    model.executeLocalBackup(LocalBackupAction.CREATE, "parole segrete".toCharArray()) { _, _ -> NoteAuthOutcome.SUCCESS }
+    settle(model)
+    return model.message!!
+  }
+
+  private fun settle(model: QuadernoViewModel) {
+    val end = System.nanoTime() + 20_000_000_000L
+    while ((model.busy || model.message == null) && System.nanoTime() < end) {
+      ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2)
+    }
+    assertFalse(model.busy)
+  }
+}

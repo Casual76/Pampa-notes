@@ -15,7 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-private const val SAMPLE_RATE = 16_000
+internal const val SAMPLE_RATE = 16_000
 private const val RESERVE = 8L * 1024 * 1024
 private const val FOREGROUND_TIMEOUT = 3_000L
 
@@ -61,6 +61,9 @@ internal class CaptureController(private val available: (File) -> Long = { it.us
   fun pending(token: String) = current?.takeIf { it.token == token && it.awaitingForeground }
 
   fun elapsedMs(): Long = current?.elapsedMs() ?: state.value.durationMs
+
+  /** How long the voice can still grow in [directory] before the recording has to stop. */
+  fun minutesLeft(directory: File): Long = (available(directory) - RESERVE).coerceAtLeast(0L) / (SAMPLE_RATE * 2 * 60)
 
   @Synchronized fun release(partId: String) {
     val state = mutable.value
@@ -210,7 +213,13 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
         if (state.value.phase != phase || state.value.interrupted != interrupted) {
           val next = MicState(partId, phase, interrupted, elapsedMs())
           state.value = next
-          update(next)
+          try {
+            update(next)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            // A notification which is not updated is not a reason to stop listening.
+          }
           started.complete(true)
         }
         when (commands.receive()) {

@@ -32,7 +32,7 @@ internal object NotebookCapture {
         check(app.canStartCapture())
         NotebookCaptureService.request(app, session.token)
       },
-      microphone = { FluidMicrophone(app, it) },
+      microphone = { HeardMicrophone(FluidMicrophone(app, it)) { app.microphoneMuted() } },
     )
   }
 
@@ -41,6 +41,7 @@ internal object NotebookCapture {
   fun finish(partId: String) { notebookRecorder.session(partId)?.finish() }
   fun release(partId: String) = notebookRecorder.release(partId)
   fun elapsedMs(): Long = notebookRecorder.elapsedMs()
+  fun minutesLeft(context: Context): Long = notebookRecorder.minutesLeft(File(context.filesDir, "voice-drafts"))
 }
 
 private fun Context.hasMicPermission() =

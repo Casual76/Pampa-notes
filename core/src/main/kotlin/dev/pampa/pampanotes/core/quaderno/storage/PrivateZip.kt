@@ -156,6 +156,7 @@ internal class PrivateZip(
   fun publish(
     keep: Set<String>,
     compact: Boolean = false,
+    incoming: Long = 0L,
     verify: (File) -> Unit = {},
     write: (ZipOutputStream) -> Unit,
   ) {
@@ -163,8 +164,11 @@ internal class PrivateZip(
     try {
       val old = if (keep.isEmpty() || compact) null else Directory.read(file)
       val retained = old?.entries?.filterKeys { it in keep }
+      val live = retained?.values?.sumOf { it.compressedSize } ?: 0L
+      // Reclaiming space takes room for a second copy, [incoming] files included. Without it a longer file is better
+      // than a note which no longer saves.
       val append = retained != null && file.length() < ZIP32_LIMIT &&
-        file.length() - retained.values.sumOf { it.compressedSize } < COMPACT_AFTER
+        (file.length() - live < COMPACT_AFTER || file.usableSpace < live + incoming + COMPACT_MARGIN)
       val copy = if (append) emptySet() else keep
       var hash = writeArchive(staging) { output ->
         if (copy.isNotEmpty()) copyFromPrevious(copy, output)
@@ -452,6 +456,7 @@ internal class PrivateZip(
     const val BUFFER_SIZE = 64 * 1024
     const val MAX_DIRECTORY = 16 * 1024 * 1024
     const val COMPACT_AFTER = 64 * 1024 * 1024
+    const val COMPACT_MARGIN = 4 * 1024 * 1024
     const val ZIP32_LIMIT = 0xffffffffL
     fun little(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
   }

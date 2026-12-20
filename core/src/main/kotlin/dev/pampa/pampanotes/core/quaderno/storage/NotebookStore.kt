@@ -37,6 +37,8 @@ class StaleRevision : IOException("The notebook has changed")
 class SamsungAlreadyImported : IOException("This Samsung source is already in the library")
 class SamsungCheckUnavailable : IOException("Some previous imports cannot be checked")
 class IncompleteSearch(val matches: Set<String>) : IOException("Unreadable documents")
+/** A full copy would miss a voice which is not in its note yet. */
+class RecordingToRecover(val info: NoteInfo) : IllegalArgumentException("A recording is not in its note yet")
 class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOException("Import already published", cause)
 /** NUCLEO §5.1 · Documento con tipo o versione contenitore più nuovi di questa app: mai aperto né riscritto. */
 class UnsupportedDocument(
@@ -386,7 +388,8 @@ class NotebookStore internal constructor(
   /** Includes trash. An incomplete inventory must never be published as a full generation. */
   internal fun backupRevisions(): Map<String, Long> = synchronized(monitor) {
     val inventory = catalog()
-    require(inventory.unreadable == 0 && inventory.recordingDrafts.isEmpty())
+    inventory.notes.firstOrNull { it.id in inventory.recordingDrafts }?.let { throw RecordingToRecover(it) }
+    require(inventory.unreadable == 0)
     if (inventory.unsupported.isNotEmpty()) {
       val first = inspect(inventory.unsupported.first())
       throw UnsupportedDocument(first.info, first.containerVersion)
@@ -1380,7 +1383,8 @@ class NotebookStore internal constructor(
       if (candidate != null) candidate(InkJournal.Index(next.revision, plan.privateIndexIdentity()))
       checkAccess()
       DocumentLocks.changing(directory, next.info.id)
-      publish(target, next, plan, keep, ::checkAccess, observe) { asset ->
+      val incoming = assets.filterKeys { NotebookArchive.blob(it) !in keep }.values.sumOf { it.length() }
+      publish(target, next, plan, keep, ::checkAccess, observe, incoming) { asset ->
         requireNotNull(assets[asset.sha256]).inputStream()
       }
       if (direct != null) {
@@ -1701,12 +1705,13 @@ class NotebookStore internal constructor(
     keep: Set<String>,
     checkAccess: () -> Unit = {},
     observe: (PublicationStep) -> Unit = {},
+    incoming: Long = 0L,
     open: (Asset) -> InputStream,
   ) {
     PrivateZip(file) { step ->
       observe(step)
       if (step == PublicationStep.STAGED) checkAccess()
-    }.publish(keep, verify = { published ->
+    }.publish(keep, incoming = incoming, verify = { published ->
       ZipFile(published).use { zip ->
         val (info, revision) = NotebookArchive.privateIndex(zip, onReceipt = { require(it == plan.received) })
         require(info == note.info && revision == note.revision)
