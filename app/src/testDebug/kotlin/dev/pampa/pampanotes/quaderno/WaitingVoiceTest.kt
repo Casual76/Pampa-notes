@@ -5,13 +5,18 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
+import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.library.LibraryAction
+import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -76,11 +81,47 @@ class WaitingVoiceTest {
     assertNotNull(store.load(note.info.id).draft)
   }
 
-  private fun backup(): String {
-    val model = QuadernoViewModel(app, SavedStateHandle())
+  /** Lotto AY · In the library the note stays where it is, its folder stays whole, and the reason is the voice. */
+  @Test fun theLibrarySaysWhichVoiceToBringBackFirst() {
+    wave.writeText("not a voice")
+    runBlocking { app.libraryPreferences.updateData { LibraryPreferences().put("subject", LibraryFolder("Scienze")) } }
+    val note = store.save(NotebookDocument(info = NoteInfo(title = "Chimica", folderId = "subject"), draft = CaptureDraft(partId = "voce")))
+    val other = store.save(NotebookDocument(info = NoteInfo(title = "Fisica", folderId = "subject"))).info.id
+    val both = listOf(note.info.id, other)
+    val first = app.getString(R.string.qn_record_first, "Chimica")
+    val model = opened()
+    assertEquals(first, model.told { manage(listOf(note.info.id), LibraryAction.Trash) })
+    assertEquals(first, model.told { manage(both, LibraryAction.Pin(true)) })
+    assertEquals(first, model.told { deleteFolder("subject") })
+    assertTrue(store.load(other).info.pinned)
+    assertTrue(both.all { store.load(it).info.trashedAt == null })
+    assertNull(runBlocking { app.libraryPreferences.data.first() }.folders.getValue("subject").trashedAt)
+    // Together with a note which fails for another reason.
+    val secret = store.save(NotebookDocument(info = NoteInfo(title = "Diario", folderId = "subject", locked = true))).info.id
+    assertEquals(first, model.told { manage(listOf(secret, note.info.id), LibraryAction.Trash) })
+    // D54: the name of a protected note is never shown, and its protection comes first where it already did.
+    store.save(note.copy(info = note.info.copy(locked = true)))
+    assertEquals(app.getString(R.string.qn_record_first_locked), model.told { manage(listOf(note.info.id), LibraryAction.Pin(true)) })
+    assertEquals(app.getString(R.string.qlock_action_blocked), model.told { manage(listOf(note.info.id), LibraryAction.Trash) })
+    assertEquals(app.getString(R.string.qlock_folder_blocked), model.told { deleteFolder("subject") })
+    assertEquals("not a voice", wave.readText())
+  }
+
+  private fun QuadernoViewModel.told(action: QuadernoViewModel.() -> Unit): String {
+    message = null
+    action()
+    settle(this)
+    return message!!
+  }
+
+  private fun opened() = QuadernoViewModel(app, SavedStateHandle()).also { model ->
     settle(model)
     assertEquals(app.getString(R.string.qn_record_incomplete), model.message)
     model.message = null
+  }
+
+  private fun backup(): String {
+    val model = opened()
     model.onBackupFolderPicked(Uri.parse("content://prova/tree/copie"))
     model.executeLocalBackup(LocalBackupAction.CREATE, "parole segrete".toCharArray()) { _, _ -> NoteAuthOutcome.SUCCESS }
     settle(model)

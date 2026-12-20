@@ -92,7 +92,8 @@ class LessonMicrophoneTest {
     NotebookCapture.resume(part); until(MicPhase.RECORDING); listen(2_000)
     assertEquals(MicPhase.RECORDING, NotebookCapture.state.value.phase)
     NotebookCapture.finish(part); until(MicPhase.STOPPED)
-    assertTrue(checkNotNull(WaveDrafts(directory).inspect(part)).durationMs >= 4_000)
+    // Twice 49 blocks of 20 ms: the one which fills the second of zeros is not kept.
+    assertTrue(checkNotNull(WaveDrafts(directory).inspect(part)).durationMs >= 3_960)
   }
 
   @Test fun aLessonBegunDuringACallWaitsForTheMicrophone() = runBlocking {

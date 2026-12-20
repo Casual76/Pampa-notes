@@ -1,0 +1,47 @@
+# Provare Quaderno sul Tab S9
+
+Questa è la lista per Alessio. Raccoglie in ordine le prove che gli emulatori non possono fare. Le descrizioni complete stanno in [PROVE.md](PROVE.md).
+
+Servono circa 40 minuti, anche divisi in più volte. Se qualcosa non va bastano il numero e una frase, per esempio «4: il tratto è sparito».
+
+## Prima di cominciare
+
+- Quaderno ha la sua icona ed è separato da Pampa Notes: le note vere non si toccano.
+- Prima di mettere dentro appunti che contano, fai un **Backup locale cifrato** dalle Impostazioni, in una cartella a scelta. Scrivi da parte la frase segreta: senza, la copia non si apre.
+
+## Scrivere (10 minuti)
+
+1. Scrivi mezza pagina come a lezione, con la mano appoggiata. Non deve comparire nessun segno del palmo e nessun tratto deve sparire.
+2. Annulla con due dita e ripeti con tre, subito dopo aver alzato la penna e con la mano ancora appoggiata.
+3. Cancella con il tasto della penna, poi apri la ruota senza toccare il foglio e cambia strumento.
+4. Scrivi vicino al fondo di un foglio continuo, finché si allunga da solo. Cancella un tratto proprio lì.
+5. Seleziona una formula col lazo, spostala, ingrandiscila e ruotala. Le maniglie devono essere facili da prendere.
+
+## Due note insieme (5 minuti)
+
+6. Apri una lezione con gli esercizi di fianco. Tocca ⇄ mentre continui a scrivere: ogni tratto visto deve restare nella lezione.
+7. Sposta il divisore di One UI con la penna appoggiata, poi con la tastiera aperta.
+
+## Uscire e rientrare (5 minuti)
+
+8. Scrivi e premi subito Indietro, poi riapri. Ripeti cinque volte in fretta: l’ultimo tratto deve esserci sempre.
+9. Metti il cursore a metà di un testo, vai alla Home, apri altre app pesanti e torna. Il cursore deve essere allo stesso punto.
+
+## Registrare (15 minuti)
+
+10. Registra cinque minuti scrivendo. Tocca «Termina e salva» e riascolta toccando le parole: la penna deve seguire la voce.
+11. Durante una registrazione fatti chiamare. La barra deve dire che la voce è in pausa, senza fermare la penna. Tocca «Riprendi» mentre sei ancora al telefono: deve restare in pausa, o tornarci dopo un secondo, e dirlo. Dopo la chiamata «Riprendi» deve continuare la stessa registrazione.
+12. Ripeti con una chiamata di WhatsApp, e poi spegnendo il microfono dai comandi rapidi.
+13. Registra con le cuffie Bluetooth e staccale a metà.
+14. Registra con lo schermo spento e metti in pausa dalla notifica.
+15. **Per ultima.** Registra e scrivi, poi riavvia il tablet tenendo premuto il tasto di accensione. Alla riapertura devono esserci tutti i tratti. Dell’audio possono mancare solo gli ultimi secondi: segna quanti.
+
+## Una settimana vera
+
+Usa Quaderno per una o due materie per cinque giorni, tenendo Samsung Notes come riserva. A fine giornata segna soltanto:
+
+- se hai perso qualcosa, anche un solo tratto;
+- la cosa che ti ha rallentato di più;
+- la cosa che hai cercato e non hai trovato.
+
+Con queste risposte si chiude la parte pratica e comincia la fase grafica (D46).

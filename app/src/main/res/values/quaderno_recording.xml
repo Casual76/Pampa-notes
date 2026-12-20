@@ -12,8 +12,11 @@
   <string name="qn_record_incomplete">Registrazione da recuperare. La bozza è ancora nei dati dell’app.</string>
   <string name="qn_record_space">La registrazione è finita, ma non c’è spazio per salvarla nella nota. L’audio è al sicuro sul dispositivo: libera spazio e tocca «Recupera registrazione».</string>
   <string name="qn_record_taken">La registrazione è in pausa: il microfono è spento, oppure una chiamata o un’altra app sta usando il microfono o l’audio. Tocca «Riprendi» appena puoi.</string>
+  <string name="qn_record_busy">Il microfono è ancora occupato o spento. La registrazione resta in pausa: riprova fra poco.</string>
   <string name="qn_record_backup">Backup non creato: «%1$s» ha una registrazione da recuperare. Aprila, tocca «Recupera registrazione» e riprova.</string>
   <string name="qn_record_backup_locked">Backup non creato: una nota protetta ha una registrazione da recuperare. Aprila, tocca «Recupera registrazione» e riprova.</string>
+  <string name="qn_record_first">Prima recupera la registrazione di «%1$s»: apri la nota, tocca «Recupera registrazione» e riprova.</string>
+  <string name="qn_record_first_locked">Prima recupera la registrazione di una nota protetta: aprila, tocca «Recupera registrazione» e riprova.</string>
   <string name="qn_record_waiting">Audio da salvare</string>
   <string name="qn_record_left">Spazio quasi finito: circa %1$d min</string>
   <string name="qn_record_retry">Recupera registrazione</string>

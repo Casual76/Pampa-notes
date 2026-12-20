@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.capture
 
 import dev.antigravity.fluidengine.audio.FluidAudioRecorder
 import dev.antigravity.fluidengine.audio.FluidMicrophoneConfig
+import dev.antigravity.fluidengine.audio.FluidMicrophoneFailure
 import dev.antigravity.fluidengine.audio.FluidPcmSource
 import dev.antigravity.fluidengine.audio.FluidRecorderConfig
 import dev.antigravity.fluidengine.audio.FluidRecorderStatus
@@ -85,6 +86,8 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
   @Volatile private var finishing = false
   @Volatile private var samples = 0L
   private var wasInterrupted = false
+  /** «Riprendi» while a call or another app still has the microphone. */
+  @Volatile private var refused = false
 
   fun confirm(update: suspend (MicState) -> Unit) = foreground.complete(update)
 
@@ -111,6 +114,8 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
 
   private inner class SampleCounter(private val source: FluidPcmSource) : FluidPcmSource by source {
     private val released = Semaphore(1)
+    private var begun = false
+    override val failure get() = if (refused) FluidMicrophoneFailure.Busy else source.failure
 
     override fun start(sampleRate: Int): Boolean {
       released.acquireUninterruptibly()
@@ -120,11 +125,16 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
         runCatching { source.stop() }
         false
       }
-      if (!opened) released.release()
-      return opened
+      // The engine cannot go on after a microphone which does not open. The lesson stays paused instead, as after a call.
+      // «Termina» meanwhile finds it paused too, and the lesson ends as it should.
+      refused = !opened && begun
+      begun = begun || opened
+      if (!opened && !refused) released.release()
+      return opened || refused
     }
 
     override fun read(frame: ShortArray): Int {
+      if (refused) return -1
       val count = try {
         source.read(frame)
       } catch (_: Exception) {
@@ -207,11 +217,12 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
         val status = recorder.status.value
         val paused = status as? FluidRecorderStatus.Paused
         check(paused != null || status is FluidRecorderStatus.Recording)
-        val phase = if (paused != null) MicPhase.PAUSED else MicPhase.RECORDING
-        val interrupted = paused?.interrupted == true
+        val busy = refused
+        val phase = if (paused != null || busy) MicPhase.PAUSED else MicPhase.RECORDING
+        val interrupted = busy || paused?.interrupted == true
         wasInterrupted = wasInterrupted || interrupted
-        if (state.value.phase != phase || state.value.interrupted != interrupted) {
-          val next = MicState(partId, phase, interrupted, elapsedMs())
+        if (state.value.phase != phase || state.value.interrupted != interrupted || state.value.busy != busy) {
+          val next = MicState(partId, phase, interrupted, elapsedMs(), busy)
           state.value = next
           try {
             update(next)
@@ -225,7 +236,8 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
         when (commands.receive()) {
           Command.FINISH -> break
           Command.PAUSE -> if (paused == null) recorder.pause()
-          Command.RESUME -> if (paused != null && !finishing) {
+          // Not [paused]: a refused microphone may have been seen while the engine was still giving up.
+          Command.RESUME -> if (recorder.status.value is FluidRecorderStatus.Paused && !finishing) {
             check(permitted() && canWrite() && recorder.resume())
           }
           Command.STATUS -> Unit

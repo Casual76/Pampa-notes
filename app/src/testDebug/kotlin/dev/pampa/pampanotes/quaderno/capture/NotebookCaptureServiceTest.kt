@@ -62,6 +62,9 @@ class NotebookCaptureServiceTest {
       recording.actions.map { it.title.toString() })
     assertEquals(app.getString(R.string.qcapture_resume), paused.actions.first().title)
     assertEquals(app.getString(R.string.qcapture_interrupted), paused.extras.getString(Notification.EXTRA_TEXT))
+    val busy = NotebookCaptureService.notification(app, token, MicState(part, MicPhase.PAUSED, true, busy = true))
+    assertEquals(app.getString(R.string.qn_record_busy), busy.extras.getString(Notification.EXTRA_TEXT))
+    assertEquals(paused.actions.map { it.title.toString() }, busy.actions.map { it.title.toString() })
     assertNotEquals(recording.actions.first().actionIntent, paused.actions.first().actionIntent)
     assertNotEquals(recording.actions.last().actionIntent, next.actions.last().actionIntent)
     for (notification in listOf(recording, paused)) {

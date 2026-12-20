@@ -108,6 +108,7 @@ class NotebookCaptureService : Service() {
       val paused = state.phase == MicPhase.PAUSED
       val text = context.getString(when {
         state.phase == MicPhase.STARTING -> R.string.qcapture_starting
+        paused && state.busy -> R.string.qn_record_busy
         paused && state.interrupted -> R.string.qcapture_interrupted
         paused -> R.string.qcapture_paused
         else -> R.string.qcapture_recording
@@ -122,6 +123,7 @@ class NotebookCaptureService : Service() {
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
         .setContentTitle(context.getString(R.string.app_name))
         .setContentText(text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setOngoing(true)
         .setSilent(true)

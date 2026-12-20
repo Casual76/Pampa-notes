@@ -134,7 +134,7 @@ internal fun RecordingBar(
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
         // Not an alert: it would take the next stroke, and stay after «Riprendi» in the notification.
         if (paused && live.interrupted) {
-          Text(stringResource(R.string.qn_record_taken), color = MaterialTheme.colorScheme.error,
+          Text(stringResource(if (live.busy) R.string.qn_record_busy else R.string.qn_record_taken), color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         minutes?.let {
