@@ -30,8 +30,8 @@ Servono circa 45 minuti, anche divisi in più volte. Se qualcosa non va bastano 
 ## Registrare (15 minuti)
 
 10. Registra cinque minuti scrivendo. Tocca «Termina e salva» e riascolta toccando le parole: la penna deve seguire la voce.
-11. Durante una registrazione fatti chiamare. La barra deve dire che la voce è in pausa, senza fermare la penna. Tocca «Riprendi» mentre sei ancora al telefono: deve restare in pausa, o tornarci dopo un secondo, e dirlo. Dopo la chiamata «Riprendi» deve continuare la stessa registrazione.
-12. Ripeti con una chiamata di WhatsApp, e poi spegnendo il microfono dai comandi rapidi.
+11. Durante una registrazione fatti chiamare. La barra deve dire che la voce è in pausa, senza fermare la penna. Tocca «Riprendi» mentre sei ancora al telefono: deve restare in pausa, o tornarci dopo un secondo, e dirlo. Dopo la chiamata non toccare niente: entro pochi secondi la voce deve ripartire da sola, nella stessa registrazione, e la barra deve dire per quanto è mancata. Ripeti toccando «Resta in pausa» durante la chiamata: alla fine non deve ripartire. Riprova anche con la musica accesa prima di registrare: dopo la chiamata deve fermarsi la musica e tornare la voce.
+12. Ripeti con una chiamata di WhatsApp, con un video di YouTube di pochi secondi, e poi spegnendo il microfono dai comandi rapidi. In quest’ultimo caso non riparte da sola: riaccendi il microfono e tocca «Riprendi».
 13. Registra con le cuffie Bluetooth e staccale a metà.
 14. Registra con lo schermo spento e metti in pausa dalla notifica.
 15. **Per ultima.** Registra e scrivi, poi riavvia il tablet tenendo premuto il tasto di accensione. Alla riapertura devono esserci tutti i tratti. Dell’audio possono mancare solo gli ultimi secondi: segna quanti.

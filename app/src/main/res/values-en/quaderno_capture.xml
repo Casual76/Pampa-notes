@@ -4,6 +4,8 @@
   <string name="qcapture_recording">Recording in progress</string>
   <string name="qcapture_paused">Recording paused</string>
   <string name="qcapture_interrupted">Paused: the microphone or audio is busy or off. Tap “Resume” as soon as you can.</string>
+  <string name="qcapture_waiting">Paused: it goes on by itself as soon as the microphone and the sound are free.</string>
+  <string name="qcapture_went_on">Recording, resumed by itself</string>
   <string name="qcapture_pause">Pause</string>
   <string name="qcapture_resume">Resume</string>
   <string name="qcapture_finish">Finish</string>

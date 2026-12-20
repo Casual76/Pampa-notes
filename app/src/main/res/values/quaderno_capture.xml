@@ -4,6 +4,8 @@
   <string name="qcapture_recording">Registrazione in corso</string>
   <string name="qcapture_paused">Registrazione in pausa</string>
   <string name="qcapture_interrupted">In pausa: microfono o audio occupato o spento. Tocca «Riprendi» appena puoi.</string>
+  <string name="qcapture_waiting">In pausa: riparte da sola appena microfono e audio sono liberi.</string>
+  <string name="qcapture_went_on">Registrazione in corso, ripresa da sola</string>
   <string name="qcapture_pause">Pausa</string>
   <string name="qcapture_resume">Riprendi</string>
   <string name="qcapture_finish">Termina</string>

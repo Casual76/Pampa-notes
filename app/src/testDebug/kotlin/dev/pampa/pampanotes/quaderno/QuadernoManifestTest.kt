@@ -43,5 +43,7 @@ class QuadernoManifestTest {
     val permissions = manifest.all("uses-permission")
     assertEquals("removeAll", permissions.first().getAttributeNS("http://schemas.android.com/tools", "node"))
     assertFalse(permissions.any { it.named() == "android.permission.INTERNET" })
+    // Without it the phone could fall asleep before the end of a call.
+    assertTrue(permissions.any { it.named() == "android.permission.WAKE_LOCK" })
   }
 }

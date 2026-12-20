@@ -20,7 +20,10 @@ internal const val SAMPLE_RATE = 16_000
 private const val RESERVE = 8L * 1024 * 1024
 private const val FOREGROUND_TIMEOUT = 3_000L
 
-internal class CaptureController(private val available: (File) -> Long = { it.usableSpace }) {
+internal class CaptureController(
+  private val settle: Long = Interruption.SETTLE,
+  private val available: (File) -> Long = { it.usableSpace },
+) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val mutable = MutableStateFlow(MicState())
   val state = mutable.asStateFlow()
@@ -32,12 +35,13 @@ internal class CaptureController(private val available: (File) -> Long = { it.us
     filesDir: File,
     permitted: () -> Boolean,
     request: (CaptureSession) -> Unit,
+    phone: PhoneAudio? = null,
     microphone: (FluidMicrophoneConfig) -> FluidPcmSource,
   ): Boolean {
     currentCoroutineContext().ensureActive()
     val session = synchronized(this) {
       if (mutable.value.phase != MicPhase.IDLE || !NotebookDocument.validId(partId)) return false
-      val session = CaptureSession(partId, mutable)
+      val session = CaptureSession(partId, mutable, Interruption(phone, settle))
       current = session
       mutable.value = MicState(partId, MicPhase.STARTING)
       session
@@ -74,8 +78,12 @@ internal class CaptureController(private val available: (File) -> Long = { it.us
   }
 }
 
-internal class CaptureSession(val partId: String, private val state: MutableStateFlow<MicState>) {
-  private enum class Command { PAUSE, RESUME, FINISH, STATUS }
+internal class CaptureSession(
+  val partId: String,
+  private val state: MutableStateFlow<MicState>,
+  private val interruption: Interruption,
+) {
+  private enum class Command { PAUSE, RESUME, GO_ON, FINISH, STATUS }
 
   val token = UUID.randomUUID().toString()
   val started = CompletableDeferred<Boolean>()
@@ -116,6 +124,11 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
     private val released = Semaphore(1)
     private var begun = false
     override val failure get() = if (refused) FluidMicrophoneFailure.Busy else source.failure
+    override var onInterrupted: (() -> Unit)?
+      get() = source.onInterrupted
+      set(value) {
+        source.onInterrupted = value?.let { pause -> { interruption.arrived(); pause() } }
+      }
 
     override fun start(sampleRate: Int): Boolean {
       released.acquireUninterruptibly()
@@ -134,13 +147,13 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
     }
 
     override fun read(frame: ShortArray): Int {
-      if (refused) return -1
       val count = try {
-        source.read(frame)
+        if (refused) -1 else source.read(frame)
       } catch (_: Exception) {
-        return -1
+        -1
       }
       if (count > 0) samples += count
+      if (count < 0) interruption.arrived()
       return count
     }
 
@@ -221,8 +234,11 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
         val phase = if (paused != null || busy) MicPhase.PAUSED else MicPhase.RECORDING
         val interrupted = busy || paused?.interrupted == true
         wasInterrupted = wasInterrupted || interrupted
-        if (state.value.phase != phase || state.value.interrupted != interrupted || state.value.busy != busy) {
-          val next = MicState(partId, phase, interrupted, elapsedMs(), busy)
+        val goOn = interruption.look(interrupted)
+        val told = interrupted && !interruption.held
+        val next = MicState(partId, phase, told, elapsedMs(), busy && told, interruption.waiting,
+          if (phase == MicPhase.RECORDING) interruption.awayMs else 0L)
+        if (state.value != next.copy(durationMs = state.value.durationMs)) {
           state.value = next
           try {
             update(next)
@@ -233,17 +249,28 @@ internal class CaptureSession(val partId: String, private val state: MutableStat
           }
           started.complete(true)
         }
+        // In the queue: a «Pausa» or a «Termina» which is already there comes first.
+        if (goOn) commands.trySend(Command.GO_ON)
         when (commands.receive()) {
           Command.FINISH -> break
-          Command.PAUSE -> if (paused == null) recorder.pause()
+          Command.PAUSE -> {
+            // Even if the phone was faster.
+            interruption.pausedByHand()
+            if (paused == null) recorder.pause()
+          }
           // Not [paused]: a refused microphone may have been seen while the engine was still giving up.
           Command.RESUME -> if (recorder.status.value is FluidRecorderStatus.Paused && !finishing) {
+            interruption.resumedByHand()
+            check(permitted() && canWrite() && recorder.resume())
+          }
+          Command.GO_ON -> if (recorder.status.value is FluidRecorderStatus.Paused && !interruption.held && !finishing) {
             check(permitted() && canWrite() && recorder.resume())
           }
           Command.STATUS -> Unit
         }
       }
     } finally {
+      interruption.leave()
       monitor.cancel()
       observer.cancel()
     }

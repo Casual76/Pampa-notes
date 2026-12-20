@@ -80,6 +80,7 @@
 | D70 | Toccando una parola scritta a mano, **avviare subito il riascolto**. La lista serve quando i momenti sono distanti o le registrazioni sono diverse. | Alessio, 19/12 · [AQ01](PROVE.md#riascolto-della-parola-del-lotto-aq) |
 | D71 | Se il passaggio collegato alla parola è stato tagliato, **partire dal punto rimasto più vicino**. L’anticipo di D35 si applica al punto raggiungibile. | Alessio, 19/12 · [AQ02](PROVE.md#riascolto-della-parola-del-lotto-aq) |
 | D72 | **Annulla e Ripeti sono immediati** anche appena sollevata la penna. Ignorare gli appoggi larghi e i contatti ritirati da Android. | Alessio, 19/12 · [AS01](PROVE.md#palmo-e-gesti-del-lotto-as) |
+| D73 | **Dopo una chiamata la registrazione riprende da sola e lo dice**, appena il microfono è libero. Mai se l’ha messa in pausa l’utente. Quando la voce si ferma senza che nessuno l’abbia chiesto basta la riga nella barra: **niente vibrazione**. Niente indicatore del livello della voce. | Alessio, 20/12 · [Lotto BA](PROVE.md#riprendere-da-sola-dopo-una-chiamata-del-lotto-ba) |
 
 ## Scelte affidate al progetto
 

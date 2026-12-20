@@ -18,6 +18,10 @@ internal data class MicState(
   val durationMs: Long = 0L,
   /** Still interrupted after asking to resume. */
   val busy: Boolean = false,
+  /** It goes on by itself as soon as the phone gives the microphone back. */
+  val waiting: Boolean = false,
+  /** It went on by itself, after this long without voice. */
+  val awayMs: Long = 0L,
 )
 
 internal val notebookRecorder = CaptureController()
@@ -34,6 +38,7 @@ internal object NotebookCapture {
         check(app.canStartCapture())
         NotebookCaptureService.request(app, session.token)
       },
+      phone = AndroidPhoneAudio(app),
       microphone = { HeardMicrophone(FluidMicrophone(app, it)) { app.microphoneMuted() } },
     )
   }

@@ -80,8 +80,10 @@ class CaptureControllerTest {
   }
 
   @After fun close() = runBlocking {
-    controller.session(part)?.finish()
-    withTimeout(5_000) { while (controller.session(part) != null) delay(5) }
+    for (each in listOf(controller, quick)) {
+      each.session(part)?.finish()
+      withTimeout(5_000) { while (each.session(part) != null) delay(5) }
+    }
   }
 
   @Test fun ilWavConservaAncheSilenziEBlocchiParzialiAttraversoDuePause() = runBlocking {
@@ -275,6 +277,116 @@ class CaptureControllerTest {
     assertTrue(target.delete())
     mic.allowed = true
     assertTrue(start())
+  }
+
+  // ---------- Lotto BA · The voice goes on by itself ----------
+
+  private val phone = object : PhoneAudio {
+    @Volatile var taken = false
+    @Volatile var awake = false
+    @Volatile var asked: ((Boolean) -> Unit)? = null
+    override fun taken() = taken.also { asked?.invoke(it) }
+    override fun switchedOff() = false
+    override fun stayAwake(awake: Boolean) { this.awake = awake }
+  }
+  private suspend fun lesson() {
+    assertTrue(quick.start(part, target, folder.root, { granted }, { it.confirm {} }, phone) { mic })
+    mic.send(ShortArray(320) { 9 })
+    withTimeout(5_000) { while (quick.elapsedMs() != 20L) delay(5) }
+  }
+  private val quick = CaptureController(settle = 100) { free }
+  private suspend fun until(done: (MicState) -> Boolean) = withTimeout(8_000) { quick.state.first(done) }
+
+  /** Nobody is there to try again: a microphone which does not open must not end the lesson. */
+  @Test fun aMicrophoneStillClosedAfterTheCallIsTriedAgain() = runBlocking {
+    lesson()
+    mic.allowed = false
+    mic.onInterrupted!!.invoke()
+    until { it.busy }
+    assertTrue(quick.state.value.waiting); assertTrue(phone.awake)
+    mic.allowed = true
+    assertTrue(until { it.phase == MicPhase.RECORDING }.awayMs > 0)
+    mic.send(ShortArray(160) { 7 })
+    withTimeout(5_000) { while (quick.elapsedMs() != 30L) delay(5) }
+    checkNotNull(quick.session(part)).finish()
+    assertEquals(MicState(part, MicPhase.STOPPED, true, 30), until { it.phase == MicPhase.STOPPED })
+    assertFalse(phone.awake)
+    val voice = target.readBytes().drop(44).toByteArray()
+    val samples = ByteBuffer.wrap(voice).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    assertEquals(List(320) { 9.toShort() } + List(160) { 7.toShort() }, List(samples.remaining()) { samples.get() })
+  }
+
+  /** The finger on «Pausa» and the ring of the call in the same instant: the microphone never opens again by itself. */
+  @Test fun aPauseInTheSameInstantOfACallWins() = runBlocking {
+    lesson()
+    coroutineScope {
+      launch(Dispatchers.Default) { mic.onInterrupted!!.invoke() }
+      launch(Dispatchers.Default) { checkNotNull(quick.session(part)).pause() }
+    }
+    until { it.phase == MicPhase.PAUSED && !it.waiting }
+    delay(2_500)
+    assertEquals(MicPhase.PAUSED, quick.state.value.phase)
+    assertEquals(1, mic.starts)
+    checkNotNull(quick.session(part)).finish()
+    assertEquals(20, until { it.phase == MicPhase.STOPPED }.durationMs)
+  }
+
+  /** A finger already in the queue when the microphone is about to open again by itself. */
+  private suspend fun atTheReturn(finger: CaptureSession.() -> Unit) {
+    lesson()
+    phone.taken = true
+    mic.onInterrupted!!.invoke()
+    until { it.waiting }
+    val session = checkNotNull(quick.session(part))
+    var free = 0L
+    phone.asked = { taken ->
+      val now = System.nanoTime()
+      if (!taken && free == 0L) free = now
+      else if (!taken && now - free > 100_000_000) { phone.asked = null; session.finger() }
+    }
+    phone.taken = false
+    withTimeout(8_000) { while (phone.asked != null) delay(5) }
+  }
+
+  @Test fun aPauseInTheInstantOfTheReturnComesFirst() = runBlocking {
+    atTheReturn { pause() }
+    until { it.phase == MicPhase.PAUSED && !it.waiting }
+    delay(1_500)
+    assertEquals(1, mic.starts)
+    assertEquals(MicState(part, MicPhase.PAUSED, false, 20), quick.state.value)
+  }
+
+  /** Asked twice to go on, the lesson must not end. */
+  @Test fun aResumeInTheInstantOfTheReturnDoesNotEndTheLesson() = runBlocking {
+    atTheReturn { resume() }
+    until { it.phase != MicPhase.PAUSED }
+    delay(300)
+    assertEquals(MicPhase.RECORDING, quick.state.value.phase)
+    assertEquals(0, quick.state.value.awayMs)
+    assertEquals(2, mic.starts)
+  }
+
+  @Test fun aLessonEndedDuringTheCallDoesNotOpenTheMicrophone() = runBlocking {
+    lesson()
+    phone.taken = true
+    mic.onInterrupted!!.invoke()
+    until { it.waiting }
+    checkNotNull(quick.session(part)).finish()
+    phone.taken = false
+    assertEquals(MicState(part, MicPhase.STOPPED, true, 20), until { it.phase == MicPhase.STOPPED })
+    assertFalse(phone.awake)
+    assertEquals(1, mic.starts)
+  }
+
+  /** The disk fills up, or the permission goes, while nobody looks: what was recorded is kept. */
+  @Test fun aFullDiskDuringTheCallKeepsTheVoice() = runBlocking {
+    lesson()
+    phone.taken = true
+    mic.onInterrupted!!.invoke()
+    until { it.waiting }
+    free = 0L; phone.taken = false
+    assertEquals(MicState(part, MicPhase.FAILED, true, 20), until { it.phase == MicPhase.FAILED })
+    assertEquals(684L, target.length()); assertEquals(1, mic.starts); assertFalse(phone.awake)
   }
 
   @Test fun erroreDiLetturaNonButtaLaBozza() = runBlocking {
