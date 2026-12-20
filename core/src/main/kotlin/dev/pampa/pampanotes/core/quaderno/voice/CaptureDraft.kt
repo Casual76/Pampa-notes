@@ -20,6 +20,13 @@ data class CaptureDraft(
 fun NotebookDocument.attachCapture(part: RecordingPart?): NotebookDocument =
   draft?.let { CaptureEnd(it, part).finish(this) } ?: this
 
+/** A moment survives as far as its voice goes: the clock under the pen may run a little ahead of the samples. */
+internal fun AudioAnchor.within(duration: Long): AudioAnchor? = when {
+  duration == 0L || startMs > duration + 250L -> null
+  endMs <= duration -> this
+  else -> copy(startMs = startMs.coerceAtMost(duration), endMs = duration)
+}
+
 /**
  * Finish the same draft across adjacent history states. Reuse unchanged
  * pages, and keep appended strokes sharing the same packed prefixes.
@@ -59,12 +66,7 @@ internal class CaptureEnd(private val draft: CaptureDraft, private val part: Rec
     return document.copy(pages = bounded, recordings = audio, draft = null)
   }
 
-  private fun AudioAnchor.finished(): AudioAnchor? {
-    if (partId != draft.partId) return this
-    if (duration == 0L || startMs > duration + 250L) return null
-    if (endMs <= duration) return this
-    return copy(startMs = startMs.coerceAtMost(duration), endMs = duration)
-  }
+  private fun AudioAnchor.finished(): AudioAnchor? = if (partId != draft.partId) this else within(duration)
 
   private fun PenStroke.finished(): PenStroke {
     val result = audio?.finished()

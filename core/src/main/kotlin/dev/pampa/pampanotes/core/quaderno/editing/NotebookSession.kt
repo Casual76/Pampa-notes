@@ -500,7 +500,7 @@ class NotebookSession private constructor(
     note.validate()
     if (draft.append) skipPendingRemoval(draft.recordingId)
     lastGroup = null
-    apply(Snapshot(note, current.index))
+    apply(Snapshot(note, current.index), aboutVoice = true)
     return true
   }
 
@@ -541,7 +541,7 @@ class NotebookSession private constructor(
     if (finished || draft.partId != partId || timeMs !in 0L..86_400_000L || label.length > 512) return false
     val mark = Bookmark(label = label, audio = AudioAnchor(partId, timeMs))
     val updated = draft.copy(bookmarks = draft.bookmarks + mark)
-    apply(Snapshot(current.document.copy(draft = updated), current.index))
+    apply(Snapshot(current.document.copy(draft = updated), current.index), aboutVoice = true)
     return true
   }
 
@@ -570,7 +570,7 @@ class NotebookSession private constructor(
     }
     pendingCleanup[partId] = onSaved
     lastGroup = null
-    apply(Snapshot(completed, current.index))
+    apply(Snapshot(completed, current.index), aboutVoice = true)
     return true
   }
 
@@ -1290,7 +1290,10 @@ class NotebookSession private constructor(
     apply(Snapshot(next, index), sameAssets, append)
   }
 
-  private fun apply(snapshot: Snapshot, sameAssets: Boolean = false, append: NotePage? = null) {
+  /** [aboutVoice]: the recording begins, gets a mark or ends. No stroke comes, goes or moves. */
+  private fun apply(
+    snapshot: Snapshot, sameAssets: Boolean = false, append: NotePage? = null, aboutVoice: Boolean = false,
+  ) {
     val old = current.value
     val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
     // Local availability is not part of undo. A paste can supply a blob the replica was waiting for.
@@ -1309,7 +1312,7 @@ class NotebookSession private constructor(
       if (firstPendingNs == null) firstPendingNs = lastPendingNs
     }
     val status = if (old.save == SaveState.CONFLICT) SaveState.CONFLICT else SaveState.SAVING
-    if (status == SaveState.SAVING) inkRecorder?.accepted(writer, changes, document, append, lastPendingNs)
+    if (status == SaveState.SAVING) inkRecorder?.accepted(writer, changes, document, append, lastPendingNs, aboutVoice)
     val moved = old.index != snapshot.index || old.document.pages !== document.pages
     current.value = EditingState(document.copy(originals = originals), snapshot.index,
       status, undo.isNotEmpty(), redo.isNotEmpty(), if (moved) old.pageVersion + 1 else old.pageVersion)

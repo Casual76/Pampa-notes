@@ -171,10 +171,14 @@ class InkMemoryFlowTest {
     rule.runOnUiThread { other.open(note.info.id, auth) }
     ready(other)
     val first = other.session!!.state.value.page.strokes.first()
+    // Reading the note waits here: a quick disk could otherwise open it before this window goes to the background.
+    val reading = NotebookStore::class.java.getDeclaredField("monitor").apply { isAccessible = true }.get(model.store)!!
     rule.runOnUiThread {
-      model.open("sample", auth)
-      assertTrue(model.busy)
-      model.onAppBackground()
+      synchronized(reading) {
+        model.open("sample", auth)
+        assertTrue(model.busy)
+        model.onAppBackground()
+      }
     }
     ready()
     assertNotNull(model.session)

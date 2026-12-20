@@ -333,14 +333,24 @@ class NotebookStore internal constructor(
       var hash: String? = null
       val entry = NotebookArchive.privateIndexEntry(zip, onIdentity = { hash = it })
       require(entry.info.id == id)
-      if (!entry.supported || !entry.info.allowsInkRecovery() || entry.indexRecord?.activePart != null ||
-        !allowed(entry.info)) return null
+      if (!entry.supported || !allowed(entry.info)) return null
+      if (!entry.info.allowsInkRecovery()) {
+        // D54 · Strokes behind a barrier are never put back, not even once the note is unlocked: they cannot wait in the clear.
+        val stopped = entry.info.locked && try {
+          lease.existing { allowed(entry.info) }.read()?.barrier != null
+        } catch (problem: Exception) {
+          if (!problem.isDamagedInk()) throw problem
+          false
+        }
+        return if (stopped) ReconciledInk(interrupted = true) else null
+      }
+      val installed = InkJournal.Index(entry.revision, checkNotNull(hash))
+      lease.settle(installed) { allowed(entry.info) }
       val journal = lease.existing { allowed(entry.info) }
       val snapshot = try {
         journal.read() ?: return ReconciledInk()
       } catch (problem: Exception) {
-        if (problem !is IllegalArgumentException && problem !is java.io.EOFException &&
-          problem !is java.io.UTFDataFormatException && problem !is IndexOutOfBoundsException) throw problem
+        if (!problem.isDamagedInk()) throw problem
         if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
         lease.damaged()
         return ReconciledInk(interrupted = true)
@@ -348,7 +358,6 @@ class NotebookStore internal constructor(
       lease.checkOwner()
       if (snapshot.barrier != null) return ReconciledInk(interrupted = true)
       if (snapshot.additions.isEmpty()) return ReconciledInk()
-      val installed = InkJournal.Index(entry.revision, checkNotNull(hash))
       val divergent = installed != snapshot.base.index && snapshot.receipts.none { it.candidate == installed }
       val prefix = if (divergent) 0 else snapshot.installedPrefix(installed)
       val count = snapshot.additions.size - prefix
@@ -365,7 +374,13 @@ class NotebookStore internal constructor(
       val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false) {
         if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
       }.single()
-      val replay = snapshot.replay(note, installed) ?: return ReconciledInk()
+      val replay = try {
+        snapshot.replay(note, installed) ?: return ReconciledInk()
+      } catch (_: IllegalArgumentException) {
+        // Beyond the limit of points, for instance. No later attempt can end otherwise, and waiting would close the note for good.
+        lease.setAside(InkRun(snapshot.base.session, prefix))
+        return ReconciledInk(interrupted = true)
+      }
       val writer = journal.start(snapshot.base)
       val through = snapshot.additions.last().command
       PendingInk(replay, installed, count) { writer.receipt(through, it, recovery = true) }
@@ -650,9 +665,7 @@ class NotebookStore internal constructor(
           if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
           if (!allowed(entry.info)) throw SecurityException("Notebook unavailable")
           val budget = NotebookArchive.ReadBudget()
-          if (owner != null && entry.info.allowsInkRecovery() && entry.indexRecord?.activePart == null) {
-            budget.editor = request
-          }
+          if (owner != null && entry.info.allowsInkRecovery()) budget.editor = request
           NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, false, budget, checkCancelled).single()
         }
       }
@@ -1336,7 +1349,8 @@ class NotebookStore internal constructor(
         entry.info to entry.revision
       } else null
       if (current != null && current.first.id != document.info.id) throw StaleRevision()
-      if (!recoveringInk && current != null && current.first.allowsInkRecovery() && !hadDraft &&
+      // A voice waits too: entering first would leave the ink without the generation it was written on.
+      if (!recoveringInk && current != null && current.first.allowsInkRecovery() &&
         waitingForInk(document.info.id)) throw InkRecoveryPending()
       if (arrival != null && hadDraft) throw StaleRevision()
       if (result != null) require(transcriptionReady && !hadDraft && document.draft == null && current != null)

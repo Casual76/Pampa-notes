@@ -24,6 +24,8 @@ internal class InkRecorder(
   private val noteId = initial.info.id
   private class Pending(val change: Addition, val timeNs: Long)
   private val queue = ArrayDeque<Pending>()
+  // Commands about the voice have no record. The numbers of the run skip them and stay contiguous.
+  private val aboutVoice = ArrayDeque<Long>()
 
   // Only short operations under queue. A gap stops additions, but a subsequent undo must still invalidate the run.
   private var latest = 0L
@@ -42,14 +44,25 @@ internal class InkRecorder(
   private var planned: Pair<Long, Index>? = null
   private var lease: InkRecovery.Lease? = null
   private var writer: InkJournal.Writer? = null
+  // A candidate with none of the run in it, such as the voice alone, cannot have a receipt: those begin at one
+  // addition. Until it is installed or refused, the same additions also go into a run over that candidate.
+  private var candidate: Index? = null
+  private var ahead: InkJournal.Writer? = null
   private var durable = 0L
   private var sealed = false
   private var invalidationPending = false
 
-  fun accepted(scope: CoroutineScope, command: Long, note: NotebookDocument, append: NotePage?, timeNs: Long) {
+  fun accepted(
+    scope: CoroutineScope, command: Long, note: NotebookDocument, append: NotePage?, timeNs: Long,
+    voice: Boolean = false,
+  ) {
     synchronized(queue) {
       latest = command
       if (detached) return
+      if (voice) {
+        aboutVoice.addLast(command)
+        return
+      }
       val stroke = append?.strokes?.lastOrNull()
       if (stroke == null || !note.canJournalInk()) {
         accepting = false
@@ -63,7 +76,8 @@ internal class InkRecorder(
         overflow = true
       } else {
         began = true
-        queue.addLast(Pending(Addition(command, append.id, append.height, note.info.updatedAt, stroke, append.width), timeNs))
+        queue.addLast(Pending(Addition(command - aboutVoice.size, append.id, append.height, note.info.updatedAt, stroke,
+          append.width), timeNs))
         queuedPoints += stroke.points.size
       }
       if (pumping) return
@@ -87,11 +101,41 @@ internal class InkRecorder(
     try {
       val journal = acquired.create()
       lease = acquired
-      return journal.start(Base(acquired.scope, UUID.randomUUID(), checkNotNull(expected), after)).also { writer = it }
+      val run = journal.start(Base(acquired.scope, UUID.randomUUID(), checkNotNull(expected), after))
+      writer = run
+      candidate?.let(::branch)
+      return run
     } catch (failure: Exception) {
       if (lease == null) acquired.close()
       throw failure
     }
+  }
+
+  /** The run so far, over a candidate which has none of it. Without a run, [start] comes back here. */
+  private fun branch(index: Index) {
+    ahead = null
+    if (writer == null) return
+    val owner = checkNotNull(lease)
+    val copy = owner.createAhead().start(Base(owner.scope, UUID.randomUUID(), index, after))
+    for (group in checkNotNull(owner.existing().read()).additions.chunked(InkJournalCodec.MAX_GROUP)) copy.append(group)
+    ahead = copy
+  }
+
+  private fun leaveAhead() {
+    if (ahead != null) checkNotNull(lease).dropAhead()
+    ahead = null
+  }
+
+  /** The candidate is installed while the pen goes on: its run becomes the only one. */
+  private fun advance() {
+    if (ahead == null) return
+    try {
+      val journal = checkNotNull(lease).advance()
+      writer = journal.start(checkNotNull(journal.read()).base)
+    } catch (_: Exception) {
+      stopAdditions()
+    }
+    ahead = null
   }
 
   private fun warn() { runCatching { store.onInkUnavailable?.invoke() } }
@@ -109,6 +153,7 @@ internal class InkRecorder(
     if (sealed) return
     invalidationPending = true
     try {
+      leaveAhead()
       writer?.barrier(durable + 1)
       sealed = true
     } catch (_: Exception) {
@@ -146,7 +191,9 @@ internal class InkRecorder(
     if (stop) invalidate()
     if (batch.isEmpty()) return true
     try {
-      (writer ?: start()).append(batch.map { it.change })
+      val group = batch.map { it.change }
+      (writer ?: start()).append(group)
+      ahead?.append(group)
       durable = batch.last().change.command
       if (durations != null) {
         val end = System.nanoTime()
@@ -161,15 +208,23 @@ internal class InkRecorder(
 
   /** A PN candidate must name its exact prefix even if the pump has already gone further. */
   private fun beforePublication(number: Long, index: Index) = synchronized(disk) {
-    while (durable < number && drainGroup()) { /* drain through the snapshot */ }
+    val through = synchronized(queue) { number - aboutVoice.count { it <= number } }
+    while (durable < through && drainGroup()) { /* drain through the snapshot */ }
     if (invalidationPending) invalidate()
-    if (!sealed && number > after && number <= durable) {
+    candidate = null
+    if (!sealed && through in after..durable) {
       try {
-        checkNotNull(writer).receipt(number, index)
+        if (through > after) {
+          checkNotNull(writer).receipt(through, index)
+          leaveAhead()
+        } else {
+          branch(index)
+          candidate = index
+        }
       } catch (failure: Exception) {
         // Freeze before dropping disk. No newer durable record may be left behind without its receipt.
         stopAdditions()
-        if (number < durable) throw SupersededInkSnapshot(failure)
+        if (through < durable) throw SupersededInkSnapshot(failure)
       }
     }
     planned = number to index
@@ -201,6 +256,7 @@ internal class InkRecorder(
             overflow = false
             needBarrier = false
             began = false
+            aboutVoice.clear()
             after = number
             accepting = result.canJournalInk() && expected != null
           }
@@ -211,7 +267,8 @@ internal class InkRecorder(
         durable = number
         sealed = false
         invalidationPending = false
-      }
+      } else if (candidate != null) advance()
+      candidate = null
     }
     return result
   }
@@ -233,6 +290,7 @@ internal class InkRecorder(
     } finally {
       lease = null
       writer = null
+      ahead = null
     }
   }
 

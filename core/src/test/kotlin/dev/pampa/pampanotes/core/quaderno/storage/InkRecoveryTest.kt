@@ -213,19 +213,16 @@ class InkRecoveryTest {
     assertFalse(file.exists())
   }
 
-  @Test fun unfinishedBarrierIsOnlyReconciledAfterTheLockIsRemoved() = kotlinx.coroutines.runBlocking {
+  @Test fun strokesBehindABarrierDoNotWaitInTheClearForAProtectedNote() = kotlinx.coroutines.runBlocking {
     val store = NotebookStore(library)
     val note = store.save(seed)
     start { barrier(3) }
     val locked = store.save(note.copy(info = seed.info.copy(locked = true)))
-    assertEquals(InkRecoveryReport(), store.recoverInk(privateDir) { true })
-    assertTrue(store.waitingForInk("note"))
-    assertTrue(privateDir.walk().any { it.name.endsWith(".head") })
-    val editor = store.editSession(locked, { page, _ -> page }, {})
-    assertTrue(editor.changeLock(false) { error("No reread") }.commandSaved)
-    store.retryInk("note") { true }
+    assertEquals(InkRecoveryReport(interrupted = 1), store.recoverInk(privateDir) { true })
     assertFalse(store.waitingForInk("note"))
     assertTrue(privateDir.walk().none { it.isFile })
+    val editor = store.editSession(locked, { page, _ -> page }, {})
+    assertTrue(editor.changeLock(false) { error("No reread") }.commandSaved)
     var durable = 0L
     store.observeInkCommit = { durable = it }
     val before = editor.state.value.page

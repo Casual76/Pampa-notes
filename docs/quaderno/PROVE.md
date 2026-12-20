@@ -457,6 +457,14 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - **Sul Tab S9.** Riempire la memoria fino a lasciare 200 MB e registrare: avviso dei minuti, fine da sola, «Audio da salvare». Liberare spazio e toccare «Recupera registrazione».
 - **Sul Tab S9.** Registrare con cuffie Bluetooth e staccarle. Mettere in pausa e riprendere dalla notifica a schermo bloccato. Riavviare il tablet tenendo premuto il tasto di accensione e misurare quanti secondi mancano alla fine dell'audio.
 
+## I tratti di una lezione del Lotto AX
+
+- [RecordingInkTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/RecordingInkTest.kt) conserva il disco com'è in un punto preciso e riapre da lì. Il punto cade mentre la nota si salva, mentre comincia la registrazione, mentre si mette un segno, mentre «Termina» salva la voce, e durante il primo e il secondo recupero. I tratti devono tornare nell'ordine, una volta sola e con il loro istante. Se la voce è più corta o vuota restano i tratti. Un tratto annullato non torna. La prova copre anche registro pieno, nota protetta e disco che rifiuta la voce.
+- [RecordingExitTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/RecordingExitTest.kt) uccide un processo vero in sette punti, tre dei quali durante il recupero.
+- [WholeLessonTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/WholeLessonTest.kt) blocca il salvataggio della nota mentre si registra, in pausa e dopo «Termina». Alla riapertura dell'app ci sono voce e tratti, con un solo avviso.
+- [TwoHourLessonTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/voice/TwoHourLessonTest.kt) misura anche il ritardo di ogni tratto fino al registro.
+- **Sul Tab S9.** Registrare venti minuti scrivendo di continuo. Forzare la chiusura dell'app durante la registrazione, in pausa e subito dopo «Termina», mentre si scrive. Ripetere tenendo premuto il tasto di accensione. Alla riapertura contare i tratti e toccarne due per riascoltare.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.
