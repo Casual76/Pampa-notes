@@ -13,13 +13,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.IdlingPolicies
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -30,6 +33,12 @@ import org.junit.Test
  */
 class LottoAZFromOtherAppsDeviceTest : LongNoteDeviceBench() {
   @get:Rule val rule = createEmptyComposeRule()
+
+  /** Android 11 without acceleration needs seconds for a frame of the whole app: a minute is not a sign of a loop. */
+  @Before fun patience() {
+    IdlingPolicies.setMasterPolicyTimeout(5, TimeUnit.MINUTES)
+    IdlingPolicies.setIdlingResourceTimeout(5, TimeUnit.MINUTES)
+  }
 
   @Test fun az01ReceiveTextAndOpenAFile() = probe("AZ01", generate = false) {
     assumeTrue(emulated)
@@ -53,11 +62,11 @@ class LottoAZFromOtherAppsDeviceTest : LongNoteDeviceBench() {
         scenario.onActivity { it.startActivity(intent.setComponent(quaderno)) }
         test(scenario)
         scenario.withModel { it.close() }
-        rule.waitUntil(30_000L) { scenario.withModel { !it.busy && it.session == null } }
+        rule.waitUntil(120_000L) { scenario.withModel { !it.busy && it.session == null } }
       }
     }
     fun ActivityScenario<QuadernoActivity>.opened(): NotebookDocument {
-      rule.waitUntil(30_000L) { withModel { !it.busy && it.session?.state?.value?.save == SaveState.SAVED } }
+      rule.waitUntil(120_000L) { withModel { !it.busy && it.session?.state?.value?.save == SaveState.SAVED } }
       return withModel { checkNotNull(it.session).state.value.document }.also { made += it.info.id }
     }
 
@@ -66,7 +75,7 @@ class LottoAZFromOtherAppsDeviceTest : LongNoteDeviceBench() {
         .putExtra(Intent.EXTRA_SUBJECT, "Lotto AZ")
       receive(words) { scenario ->
         val fresh = real.getString(R.string.qnav_share_new_note_detail)
-        rule.waitUntil(30_000L) { rule.onAllNodes(hasText(fresh)).fetchSemanticsNodes().size == 1 }
+        rule.waitUntil(120_000L) { rule.onAllNodes(hasText(fresh)).fetchSemanticsNodes().size == 1 }
         rule.onNodeWithText(fresh).performClick()
         val note = scenario.opened()
         assertEquals("Lotto AZ", note.info.title)
@@ -83,7 +92,7 @@ class LottoAZFromOtherAppsDeviceTest : LongNoteDeviceBench() {
       val source = NotebookStore(library)
       val original = source.save(NotebookDocument(info = NoteInfo(title = "Lotto AZ · file"),
         pages = listOf(NotePage(text = PageText("Da un gestore file")))))
-      val portable = File(library, "prestato.zip").also { source.export(listOf(original.info.id), it) }
+      val portable = File(library.parentFile!!, "prestato.zip").also { source.export(listOf(original.info.id), it) }
       val file = checkNotNull(real.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "lotto-az-${original.info.id}.pn")
         put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
