@@ -83,6 +83,7 @@
     <item quantity="one">%1$d item can’t be received. It stays in the other app.</item>
     <item quantity="other">%1$d items can’t be received. They stay in the other app.</item>
   </plurals>
+  <string name="qnav_share_together">What you shared before is here too.</string>
   <string name="qnav_share_text_left">The text sent with the files can’t be received. It stays in the other app.</string>
   <string name="qnav_share_text_long">The text is too long. Up to 100,000 characters can be received at a time.</string>
   <string name="qnav_switch_recent">Recent</string>

@@ -2,6 +2,8 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
@@ -11,12 +13,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -118,15 +125,31 @@ internal fun NoteHeader(
           overflow = TextOverflow.Ellipsis,
         )
       } else {
+        val interactions = remember { MutableInteractionSource() }
+        val writing by interactions.collectIsFocusedAsState()
+        var typed by remember { mutableStateOf(TextFieldValue(info.title)) }
+        var last by remember(info.title) { mutableStateOf(info.title) }
+        // The dots begin from the first letter. The field under them goes back there too, or a touch would land on another word.
+        LaunchedEffect(writing) { if (!writing) typed = typed.copy(selection = TextRange.Zero) }
         BasicTextField(
-          value = info.title, onValueChange = { rename(it.replace('\n', ' ')) },
+          value = typed.copy(text = info.title),
+          onValueChange = {
+            typed = it
+            if (it.text != last) {
+              last = it.text
+              rename(it.text.replace('\n', ' '))
+            }
+          },
           modifier = baseField.semantics { contentDescription = title }, singleLine = true,
-          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style,
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style, interactionSource = interactions,
           decorationBox = { content ->
             if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),
               style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1, overflow = TextOverflow.Ellipsis)
-            content()
+            // A field cuts a long title in the middle of a letter. While nobody writes it, it ends with dots instead.
+            else if (!writing) Text(info.title, Modifier.clearAndSetSemantics { testTag = "note-title" }, style = style,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.alpha(if (writing) 1f else 0f)) { content() }
           },
         )
       }
