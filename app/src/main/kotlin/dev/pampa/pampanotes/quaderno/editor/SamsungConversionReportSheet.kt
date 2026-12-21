@@ -4,6 +4,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -69,7 +70,10 @@ internal fun SamsungConversionReportSheet(
             val detailText = if (issue.missingImages == 0 && issue.skippedObjects == 0) {
               stringResource(R.string.qn_times_unconfirmed)
             } else {
-              stringResource(R.string.qlottoc_samsung_page_detail, issue.missingImages, issue.skippedObjects)
+              listOf(
+                pluralStringResource(R.plurals.qlottoc_samsung_missing_images, issue.missingImages, issue.missingImages),
+                pluralStringResource(R.plurals.qlottoc_samsung_skipped_objects, issue.skippedObjects, issue.skippedObjects),
+              ).joinToString(" · ")
             }
             FluidListRow(
               title = stringResource(R.string.qlottoc_samsung_page_row, issue.pageIndex + 1),

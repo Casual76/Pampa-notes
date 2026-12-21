@@ -7,13 +7,39 @@
   <string name="qlottob_export_format">Formato</string>
   <string name="qlottob_export_summary_title">Riepilogo prima dell’esportazione</string>
   <string name="qlottob_export_checking">Analisi dei contenuti in corso…</string>
-  <string name="qlottob_export_stats">%1$d note · %2$d pagine · ~%3$d pagine in uscita</string>
-  <string name="qlottob_export_materials">Materiali: %1$d immagini · %2$d pagine PDF · %3$d registrazioni</string>
+  <plurals name="qlottob_export_notes_count">
+    <item quantity="one">%1$d nota</item>
+    <item quantity="other">%1$d note</item>
+  </plurals>
+  <plurals name="qlottob_export_pages_count">
+    <item quantity="one">%1$d pagina</item>
+    <item quantity="other">%1$d pagine</item>
+  </plurals>
+  <plurals name="qlottob_export_output_pages_count">
+    <item quantity="one">~%1$d pagina in uscita</item>
+    <item quantity="other">~%1$d pagine in uscita</item>
+  </plurals>
+  <string name="qlottob_export_materials_prefix">Materiali: %1$s</string>
+  <plurals name="qlottob_export_images_count">
+    <item quantity="one">%1$d immagine</item>
+    <item quantity="other">%1$d immagini</item>
+  </plurals>
+  <plurals name="qlottob_export_pdf_pages_count">
+    <item quantity="one">%1$d pagina PDF</item>
+    <item quantity="other">%1$d pagine PDF</item>
+  </plurals>
+  <plurals name="qlottob_export_recordings_count">
+    <item quantity="one">%1$d registrazione</item>
+    <item quantity="other">%1$d registrazioni</item>
+  </plurals>
   <string name="qlottob_export_raster_pdf">Gli sfondi PDF saranno salvati come immagini ad alta nitidezza nel documento esportato.</string>
   <string name="qlottob_export_raster_ink">Alcune pagine con grafia molto densa saranno convertite in immagine per garantire la compatibilità e limiti di memoria sicuri.</string>
   <string name="qlottob_export_missing_pn">Mancano media necessari (%1$d). Recuperali prima di esportare in .pn: non è possibile esportare un archivio incompleto.</string>
   <string name="qlottob_export_missing_visual">Mancano sfondi PDF o immagini necessari (%1$d). Recuperali prima di esportare.</string>
-  <string name="qlottob_export_missing_audio_info">%1$d registrazioni hanno audio non ancora disponibile: l’esportazione può comunque procedere senza l’audio.</string>
+  <plurals name="qlottob_export_missing_audio_info">
+    <item quantity="one">%1$d registrazione ha audio non ancora disponibile: l’esportazione può comunque procedere senza l’audio.</item>
+    <item quantity="other">%1$d registrazioni hanno audio non ancora disponibile: l’esportazione può comunque procedere senza l’audio.</item>
+  </plurals>
   <string name="qlottob_export_figure_outside">Almeno una foto in linea esce dai bordi della pagina: Word (.docx) non la supporta. Scegli PDF oppure ridimensiona la foto.</string>
   <string name="qlottob_export_oversized_notice">Elementi più alti di un A4 da dividere o adattare · %1$d</string>
   <string name="qap_keep_cuts">La modifica supera il limite di 512 pagine del PDF. I salti precedenti sono rimasti invariati.</string>

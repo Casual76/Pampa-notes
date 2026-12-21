@@ -79,6 +79,23 @@ class LottoCAppTest {
     }
   }
 
+  private fun parsePluralKeys(xmlFile: File): Map<String, Set<String>> {
+    val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xmlFile)
+    val nodes = doc.getElementsByTagName("plurals")
+    return buildMap {
+      for (i in 0 until nodes.length) {
+        val plural = nodes.item(i) as org.w3c.dom.Element
+        val items = plural.getElementsByTagName("item")
+        val quantities = buildSet {
+          for (j in 0 until items.length) {
+            add(items.item(j).attributes.getNamedItem("quantity").nodeValue)
+          }
+        }
+        put(plural.getAttribute("name"), quantities)
+      }
+    }
+  }
+
   @Test fun itAndEnLottoCStringsHaveFullKeyParity() {
     val candidates = listOf(
       File("src/main/res"),
@@ -88,6 +105,10 @@ class LottoCAppTest {
     val enKeys = parseStringKeys(File(candidates, "values-en/quaderno_lottoc.xml"))
     assertTrue("Devono esistere almeno 25 chiavi Lotto C", itKeys.size >= 25)
     assertEquals("Parità 1:1 chiavi IT/EN in quaderno_lottoc.xml", itKeys, enKeys)
+    val itPlurals = parsePluralKeys(File(candidates, "values/quaderno_lottoc.xml"))
+    val enPlurals = parsePluralKeys(File(candidates, "values-en/quaderno_lottoc.xml"))
+    assertTrue("Devono esistere plurali Lotto C", itPlurals.size >= 2)
+    assertEquals("Parità 1:1 plurali IT/EN in quaderno_lottoc.xml", itPlurals, enPlurals)
   }
 
   @Test fun q7VoicePanelSupportsBookmarkCrudTranscriptDiffAppendAndD54MoveFilter() = runBlocking {

@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -133,19 +134,26 @@ internal fun QuadernoExportSheet(
         Text(stringResource(R.string.qlottob_export_checking), style = MaterialTheme.typography.bodyMedium)
       } else {
         FluidListGroup {
-          FluidListRow(
-            title = stringResource(
-              R.string.qlottob_export_stats,
-              preflight.noteCount,
-              preflight.pageCount,
+          val statsTitle = listOf(
+            pluralStringResource(R.plurals.qlottob_export_notes_count, preflight.noteCount, preflight.noteCount),
+            pluralStringResource(R.plurals.qlottob_export_pages_count, preflight.pageCount, preflight.pageCount),
+            pluralStringResource(
+              R.plurals.qlottob_export_output_pages_count,
+              preflight.estimatedOutputPages,
               preflight.estimatedOutputPages,
             ),
-            subtitle = stringResource(
-              R.string.qlottob_export_materials,
-              preflight.imageCount,
-              preflight.pdfPageCount,
-              preflight.recordingCount,
-            ),
+          ).joinToString(" · ")
+          val materialsSubtitle = stringResource(
+            R.string.qlottob_export_materials_prefix,
+            listOf(
+              pluralStringResource(R.plurals.qlottob_export_images_count, preflight.imageCount, preflight.imageCount),
+              pluralStringResource(R.plurals.qlottob_export_pdf_pages_count, preflight.pdfPageCount, preflight.pdfPageCount),
+              pluralStringResource(R.plurals.qlottob_export_recordings_count, preflight.recordingCount, preflight.recordingCount),
+            ).joinToString(" · "),
+          )
+          FluidListRow(
+            title = statsTitle,
+            subtitle = materialsSubtitle,
             disclosure = false,
           )
         }
@@ -168,7 +176,11 @@ internal fun QuadernoExportSheet(
         }
         if (preflight.missingOptionalAudioCount > 0) {
           FluidInlineMessage(
-            message = stringResource(R.string.qlottob_export_missing_audio_info, preflight.missingOptionalAudioCount),
+            message = pluralStringResource(
+              R.plurals.qlottob_export_missing_audio_info,
+              preflight.missingOptionalAudioCount,
+              preflight.missingOptionalAudioCount,
+            ),
             tone = FluidTone.Warning,
           )
         }

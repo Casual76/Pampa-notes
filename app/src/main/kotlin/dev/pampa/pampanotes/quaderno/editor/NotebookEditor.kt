@@ -934,7 +934,8 @@ internal fun NotebookEditor(
       bookmarks = allBookmarks,
       onJumpBookmark = { anchor -> playAt(anchor) },
     )
-    if (note.paginated) {
+    val keepStepperInFullScreen = note.pages.size > 1 && pageScrollMode == PageScrollMode.HORIZONTAL
+    if (note.paginated && (!fullScreen || keepStepperInFullScreen)) {
       PageStepper(
         index = state.index,
         count = note.pages.size,
@@ -1240,7 +1241,8 @@ internal fun NotebookEditor(
         // I vetri che compaiono sopra il foglio stanno fuori dalla sorgente che rifrangono.
         PasteOfferCapsule(pasteOffer?.third, onPaste = { pasteInk(pasteOffer?.second) }, modifier = sheetInset)
         FocusActions(fullScreen && !reserveControls, voiceAction, ::toggleFullScreen, atStart = physicalLeft)
-        val showFloatingPagePill = note.paginated && (fullScreen || note.pages.size > 1)
+        val showFloatingPagePill = note.paginated &&
+          ((fullScreen && !keepStepperInFullScreen) || (!fullScreen && note.pages.size > 1))
         if (note.paginated) {
           // N2a/D46 · Il nodo resta sempre montato per continuità della regione viva TalkBack,
           // ma non disegna la pillola scura duplicata sopra il titolo su note da 1 pagina fuori schermo intero.

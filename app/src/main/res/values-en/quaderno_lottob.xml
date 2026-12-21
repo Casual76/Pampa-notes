@@ -7,13 +7,39 @@
   <string name="qlottob_export_format">Format</string>
   <string name="qlottob_export_summary_title">Pre-export summary</string>
   <string name="qlottob_export_checking">Analyzing contents…</string>
-  <string name="qlottob_export_stats">%1$d notes · %2$d pages · ~%3$d output pages</string>
-  <string name="qlottob_export_materials">Materials: %1$d images · %2$d PDF pages · %3$d recordings</string>
+  <plurals name="qlottob_export_notes_count">
+    <item quantity="one">%1$d note</item>
+    <item quantity="other">%1$d notes</item>
+  </plurals>
+  <plurals name="qlottob_export_pages_count">
+    <item quantity="one">%1$d page</item>
+    <item quantity="other">%1$d pages</item>
+  </plurals>
+  <plurals name="qlottob_export_output_pages_count">
+    <item quantity="one">~%1$d output page</item>
+    <item quantity="other">~%1$d output pages</item>
+  </plurals>
+  <string name="qlottob_export_materials_prefix">Materials: %1$s</string>
+  <plurals name="qlottob_export_images_count">
+    <item quantity="one">%1$d image</item>
+    <item quantity="other">%1$d images</item>
+  </plurals>
+  <plurals name="qlottob_export_pdf_pages_count">
+    <item quantity="one">%1$d PDF page</item>
+    <item quantity="other">%1$d PDF pages</item>
+  </plurals>
+  <plurals name="qlottob_export_recordings_count">
+    <item quantity="one">%1$d recording</item>
+    <item quantity="other">%1$d recordings</item>
+  </plurals>
   <string name="qlottob_export_raster_pdf">PDF backgrounds will be saved as crisp raster images in the exported document.</string>
   <string name="qlottob_export_raster_ink">Some pages with very dense ink will be rasterized to preserve compatibility and safe memory bounds.</string>
   <string name="qlottob_export_missing_pn">Required media are missing (%1$d). Recover them before exporting to .pn: incomplete archives cannot be exported.</string>
   <string name="qlottob_export_missing_visual">Required PDF backgrounds or images are missing (%1$d). Recover them before exporting.</string>
-  <string name="qlottob_export_missing_audio_info">%1$d recordings have audio not yet available: export can still proceed without audio.</string>
+  <plurals name="qlottob_export_missing_audio_info">
+    <item quantity="one">%1$d recording has audio not yet available: export can still proceed without audio.</item>
+    <item quantity="other">%1$d recordings have audio not yet available: export can still proceed without audio.</item>
+  </plurals>
   <string name="qlottob_export_figure_outside">At least one inline image extends outside the page bounds: Word (.docx) does not support it. Switch to PDF or resize the image.</string>
   <string name="qlottob_export_oversized_notice">Items taller than A4 to split or fit · %1$d</string>
   <string name="qap_keep_cuts">That change would exceed the 512-page PDF limit. Your previous breaks are still in place.</string>
