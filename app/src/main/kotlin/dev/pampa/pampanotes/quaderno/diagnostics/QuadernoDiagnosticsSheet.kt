@@ -102,13 +102,15 @@ internal fun QuadernoDiagnosticsSheet(
     val saveTitle = stringResource(R.string.qlottog_command_save)
     val prepared = snapshot.commandPrepared
     val consolidated = snapshot.commandSaved
-    val saveDetail = if (consolidated.count == 0L && snapshot.save.count == 0L) noData else {
-      val first = if (prepared.count == 0L) noData else stringResource(R.string.qlottog_prepared,
-        prepared.p50Ms, prepared.p95Ms)
-      val saved = if (consolidated.count == 0L) noData else stringResource(R.string.qlottog_consolidated,
-        consolidated.p50Ms, consolidated.p95Ms)
-      val store = stringResource(R.string.qlotto6_diagnostics_save)
-      "$first\n$saved\n$store · ${formatSeriesOrEmpty(snapshot.save, noData)}"
+    val saveDetail = if (prepared.count == 0L && consolidated.count == 0L && snapshot.save.count == 0L) noData else {
+      buildList {
+        if (prepared.count > 0L) add(stringResource(R.string.qlottog_prepared, prepared.p50Ms, prepared.p95Ms))
+        if (consolidated.count > 0L) add(stringResource(R.string.qlottog_consolidated, consolidated.p50Ms, consolidated.p95Ms))
+        if (snapshot.save.count > 0L) {
+          val store = stringResource(R.string.qlotto6_diagnostics_save)
+          add("$store · ${formatSeriesOrEmpty(snapshot.save, noData)}")
+        }
+      }.joinToString("\n")
     }
 
     FluidSheetScaffold(

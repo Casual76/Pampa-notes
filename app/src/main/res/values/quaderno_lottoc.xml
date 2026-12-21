@@ -25,7 +25,14 @@
   <!-- Q6 · Report Samsung per pagina -->
   <string name="qlottoc_samsung_report_title">Report conversione Samsung</string>
   <string name="qlottoc_samsung_page_row">Pagina %1$d</string>
-  <string name="qlottoc_samsung_page_detail">%1$d immagini mancanti · %2$d elementi saltati</string>
+  <plurals name="qlottoc_samsung_missing_images">
+    <item quantity="one">%1$d immagine mancante</item>
+    <item quantity="other">%1$d immagini mancanti</item>
+  </plurals>
+  <plurals name="qlottoc_samsung_skipped_objects">
+    <item quantity="one">%1$d elemento saltato</item>
+    <item quantity="other">%1$d elementi saltati</item>
+  </plurals>
   <string name="qlottoc_samsung_go_page">Vai a pagina %1$d</string>
   <string name="qlottoc_samsung_retry">Riprova conversione</string>
   <string name="qlottoc_samsung_attach_image">Allega immagine di riferimento</string>

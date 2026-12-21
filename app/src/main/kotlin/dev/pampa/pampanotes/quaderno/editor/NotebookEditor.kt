@@ -934,7 +934,7 @@ internal fun NotebookEditor(
       bookmarks = allBookmarks,
       onJumpBookmark = { anchor -> playAt(anchor) },
     )
-    if (note.paginated) {
+    if (note.paginated && !fullScreen) {
       PageStepper(
         index = state.index,
         count = note.pages.size,
