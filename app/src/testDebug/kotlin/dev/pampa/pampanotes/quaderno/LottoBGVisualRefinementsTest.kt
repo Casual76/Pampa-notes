@@ -122,6 +122,51 @@ class LottoBGVisualRefinementsTest {
     rule.onNodeWithContentDescription(app.getString(R.string.qn_next)).assertIsDisplayed()
   }
 
+  @Test fun fullScreenOnMultiPageContinuousHidesStepperWhileHorizontalBookKeepsNavigation() {
+    lateinit var model: QuadernoViewModel
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
+    rule.setContent { QuadernoApp(model) }
+    rule.waitUntil(20_000L) {
+      ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    rule.waitForIdle()
+    val saved = model.store.save(
+      NotebookDocument(
+        info = NoteInfo(title = "Analisi II"),
+        paginated = true,
+        pages = listOf(NotePage(id = "p1"), NotePage(id = "p2")),
+      ),
+    )
+    rule.runOnIdle {
+      model.device.choosePageScrollMode(PageScrollMode.CONTINUOUS)
+      model.open(saved.info.id)
+    }
+    rule.waitUntil(20_000L) {
+      ShadowLooper.idleMainLooper()
+      !model.busy
+    }
+    rule.waitForIdle()
+    assertNull(model.message)
+
+    // In scorrimento continuo (D49), schermo intero nasconde il selettore superiore (le pagine scorrono in verticale).
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_fullscreen)).performClick()
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_prev)).assertDoesNotExist()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_next)).assertDoesNotExist()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 1, 2)).assertExists()
+
+    // In modalità sfoglio orizzontale a libro, il selettore resta accessibile anche a schermo intero (TalkBack/tastiera/mouse).
+    rule.runOnIdle { model.device.choosePageScrollMode(PageScrollMode.HORIZONTAL) }
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_prev)).assertIsDisplayed()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_next)).assertIsDisplayed().performClick()
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_page, 2, 2)).assertExists()
+
+    rule.runOnIdle { model.device.choosePageScrollMode(PageScrollMode.CONTINUOUS) }
+  }
+
   @Test fun diagnosticsSheetDoesNotDuplicateNoDataWhenOnlyStoreSavesExist() {
     QuadernoMetrics.reset()
     QuadernoMetrics.recordSave(52_000_000L)
@@ -280,5 +325,129 @@ class LottoBGVisualRefinementsTest {
     rule.waitForIdle()
     rule.onNodeWithText("1 immagine mancante · 1 elemento saltato").assertExists()
     rule.onNodeWithText("2 immagini mancanti · 0 elementi saltati").assertExists()
+  }
+
+  @Test
+  @Config(sdk = [35], application = Application::class, qualifiers = "en-w1220dp-h780dp-land-mdpi")
+  fun exportSheetUsesEnglishSingularZeroAndPluralForms() {
+    val single = ExportPreflight(
+      ids = listOf("n1"),
+      format = NotebookFormat.PDF,
+      noteCount = 1,
+      pageCount = 1,
+      estimatedOutputPages = 1,
+      imageCount = 0,
+      pdfPageCount = 1,
+      recordingCount = 1,
+      willRasterizePdf = false,
+      willRasterizeDenseInk = false,
+      missingRequiredMediaCount = 0,
+      missingOptionalAudioCount = 1,
+      figureOutsidePageNotes = emptyList(),
+      hasUnverifiedConversion = false,
+      continuousSheets = emptyList(),
+      oversizedElements = emptyList(),
+    )
+    rule.setContent {
+      SheetHost {
+        QuadernoExportSheet(
+          ids = listOf("n1"),
+          format = NotebookFormat.PDF,
+          separate = true,
+          preflight = single,
+          loading = false,
+          oversizedPolicy = OversizedPolicy.SPLIT,
+          onSelectFormat = {},
+          onSelectSeparate = {},
+          onSelectOversizedPolicy = {},
+          onOpenOrder = {},
+          onOpenPaginationPreview = {},
+          onConfirm = {},
+          onDismiss = {},
+        )
+      }
+    }
+    rule.waitForIdle()
+    rule.onNodeWithText("1 note · 1 page · ~1 output page").assertExists()
+    rule.onNodeWithText("Materials: 0 images · 1 PDF page · 1 recording").assertExists()
+    rule.onNodeWithText("1 recording has audio not yet available: export can still proceed without audio.")
+      .assertExists()
+  }
+
+  @Test
+  @Config(sdk = [35], application = Application::class, qualifiers = "en-w1220dp-h780dp-land-mdpi")
+  fun exportSheetUsesEnglishPluralFormsForMultipleItems() {
+    val plural = ExportPreflight(
+      ids = listOf("n1", "n2"),
+      format = NotebookFormat.PDF,
+      noteCount = 2,
+      pageCount = 5,
+      estimatedOutputPages = 8,
+      imageCount = 4,
+      pdfPageCount = 2,
+      recordingCount = 0,
+      willRasterizePdf = false,
+      willRasterizeDenseInk = false,
+      missingRequiredMediaCount = 0,
+      missingOptionalAudioCount = 2,
+      figureOutsidePageNotes = emptyList(),
+      hasUnverifiedConversion = false,
+      continuousSheets = emptyList(),
+      oversizedElements = emptyList(),
+    )
+    rule.setContent {
+      SheetHost {
+        QuadernoExportSheet(
+          ids = listOf("n1", "n2"),
+          format = NotebookFormat.PDF,
+          separate = true,
+          preflight = plural,
+          loading = false,
+          oversizedPolicy = OversizedPolicy.SPLIT,
+          onSelectFormat = {},
+          onSelectSeparate = {},
+          onSelectOversizedPolicy = {},
+          onOpenOrder = {},
+          onOpenPaginationPreview = {},
+          onConfirm = {},
+          onDismiss = {},
+        )
+      }
+    }
+    rule.waitForIdle()
+    rule.onNodeWithText("2 notes · 5 pages · ~8 output pages").assertExists()
+    rule.onNodeWithText("Materials: 4 images · 2 PDF pages · 0 recordings").assertExists()
+    rule.onNodeWithText("2 recordings have audio not yet available: export can still proceed without audio.")
+      .assertExists()
+  }
+
+  @Test
+  @Config(sdk = [35], application = Application::class, qualifiers = "en-w1220dp-h780dp-land-mdpi")
+  fun samsungReportUsesEnglishSingularZeroAndPluralForms() {
+    val notice = ConversionNotice(
+      missingImages = 3,
+      skippedObjects = 1,
+      pages = listOf(
+        ConversionPageIssue(pageIndex = 0, missingImages = 1, skippedObjects = 1),
+        ConversionPageIssue(pageIndex = 1, missingImages = 2, skippedObjects = 0),
+      ),
+    )
+    rule.setContent {
+      SheetHost {
+        SamsungConversionReportSheet(
+          visible = true,
+          notice = notice,
+          hasSource = true,
+          readingOnly = false,
+          locked = false,
+          pageCount = 2,
+          onGoToPage = {},
+          onDismiss = {},
+        )
+      }
+    }
+    rule.waitForIdle()
+    rule.onNodeWithText("1 missing image · 1 skipped item").assertExists()
+    rule.onNodeWithText("2 missing images · 0 skipped items").assertExists()
   }
 }

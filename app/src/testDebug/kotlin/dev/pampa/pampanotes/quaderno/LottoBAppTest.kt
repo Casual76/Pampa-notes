@@ -87,6 +87,23 @@ class LottoBAppTest {
     }
   }
 
+  private fun parsePluralKeys(xmlFile: File): Map<String, Set<String>> {
+    val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xmlFile)
+    val nodes = doc.getElementsByTagName("plurals")
+    return buildMap {
+      for (i in 0 until nodes.length) {
+        val plural = nodes.item(i) as org.w3c.dom.Element
+        val items = plural.getElementsByTagName("item")
+        val quantities = buildSet {
+          for (j in 0 until items.length) {
+            add(items.item(j).attributes.getNamedItem("quantity").nodeValue)
+          }
+        }
+        put(plural.getAttribute("name"), quantities)
+      }
+    }
+  }
+
   @Test fun itAndEnLottoBStringsHaveFullKeyParity() {
     val candidates = listOf(
       File("src/main/res"),
@@ -96,6 +113,10 @@ class LottoBAppTest {
     val enKeys = parseStringKeys(File(candidates, "values-en/quaderno_lottob.xml"))
     assertTrue("Devono esistere chiavi Lotto B", itKeys.size >= 40)
     assertEquals("Parità 1:1 chiavi IT/EN in quaderno_lottob.xml", itKeys, enKeys)
+    val itPlurals = parsePluralKeys(File(candidates, "values/quaderno_lottob.xml"))
+    val enPlurals = parsePluralKeys(File(candidates, "values-en/quaderno_lottob.xml"))
+    assertTrue("Devono esistere plurali Lotto B", itPlurals.size >= 7)
+    assertEquals("Parità 1:1 plurali IT/EN in quaderno_lottob.xml", itPlurals, enPlurals)
   }
 
   @Test fun q8PreflightDistinguishesRequiredMissingVisualVsOptionalMissingAudioAndFigureOutsideWord() = runBlocking {
