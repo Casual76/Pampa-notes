@@ -880,8 +880,17 @@ class NotebookSession private constructor(
     val updatedPage = position(page.copy(text = editor.page), previous.document.paginated, page)
     val pages = previous.document.pages.toMutableList()
     pages[pageIndex] = updatedPage
+    val candidate = previous.document.copy(pages = pages)
+    try {
+      candidate.validate()
+      NotebookArchive.checkTextReplacement(candidate)
+    } catch (_: IllegalArgumentException) {
+      return false
+    } catch (_: NotebookArchive.MetadataCapacity) {
+      return false
+    }
     lastGroup = null
-    replace(previous.document.copy(pages = pages), group = null, index = pageIndex)
+    replace(candidate, group = null, index = pageIndex)
     return true
   }
 

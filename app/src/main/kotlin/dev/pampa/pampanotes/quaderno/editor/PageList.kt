@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.runtime.snapshots.Snapshot
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -162,9 +163,15 @@ internal fun PageList(
   val title = stringResource(R.string.qn_pages)
   val context = LocalContext.current
   val missing by rememberUpdatedState(state.document.missingMedia)
-  // Recensione N2a · Una copia verificata di ogni PDF per griglia, non una per miniatura.
+  // Recensione N2a / Lotto BH · Una copia verificata di ogni PDF per griglia; `markClosed` immediato su dispose
+  // e chiusura effettiva (`PdfPages.close` + delete file) sempre su `Dispatchers.IO`, mai sul main thread.
   val sources = remember(session, media) { ThumbnailSources(session.noteId, media) }
-  DisposableEffect(sources) { onDispose { sources.close() } }
+  DisposableEffect(sources) {
+    onDispose {
+      sources.markClosed()
+      CoroutineScope(Dispatchers.IO).launch { sources.close() }
+    }
+  }
   val pictures = thumbnails ?: remember(sources) {
     PageThumbnails { page, edge -> renderPageThumbnail(context, page, missing, sources, edge) }
   }

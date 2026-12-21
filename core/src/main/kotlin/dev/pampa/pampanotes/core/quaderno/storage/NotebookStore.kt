@@ -1778,6 +1778,12 @@ class NotebookStore internal constructor(
     source(id).takeIf { it.isFile }?.length() ?: 0L
   }
 
+  /** Lotto BH · Restituisce true se esiste un file `.pn` su disco per [id] (anche vuoto o danneggiato). */
+  fun hasStoredFile(id: String): Boolean = synchronized(monitor) {
+    resumeImport()
+    source(id).exists()
+  }
+
   /**
    * Lotto E (`ESPERIENZA.md` §1) · Ispeziona peso e contatori di una nota.
    * Per D54, se `!allowed(info)` (sempre bloccante) oppure `info.locked == true && !includeProtectedContent`,

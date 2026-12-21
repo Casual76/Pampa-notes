@@ -77,7 +77,11 @@ internal class PageThumbnails(
  * pagine erano sessanta copie del file intero, una dopo l'altra sotto il lucchetto comune dei media. Le sessioni si
  * chiudono con [release] quando il foglio si chiude e con [close] quando la griglia se ne va.
  */
-internal class ThumbnailSources(private val noteId: String, private val media: NotebookMedia) : Closeable {
+internal class ThumbnailSources(
+  private val noteId: String,
+  private val media: NotebookMedia,
+  private val openPages: () -> PdfPages = { media.pdfPages() },
+) : Closeable {
   private val gate = Mutex()
   private val sessions = LinkedHashMap<Asset, PdfPages>()
   @Volatile private var paused = false
@@ -85,14 +89,31 @@ internal class ThumbnailSources(private val noteId: String, private val media: N
 
   suspend fun pdf(asset: Asset, index: Int, edge: Int): Bitmap = gate.withLock {
     if (closed || paused) throw CancellationException("Griglia chiusa")
-    val pages = sessions.remove(asset) ?: media.pdfPages()
+    val pages = sessions.remove(asset) ?: openPages()
     sessions[asset] = pages
-    while (sessions.size > MAX_PDFS) sessions.remove(sessions.keys.first())?.close()
+    val evicted = mutableListOf<PdfPages>()
+    while (sessions.size > MAX_PDFS) {
+      sessions.remove(sessions.keys.first())?.let { evicted += it }
+    }
+    if (evicted.isNotEmpty()) {
+      withContext(NonCancellable + Dispatchers.IO) {
+        for (stale in evicted) runCatching { stale.close() }
+      }
+    }
+    var rendered: Bitmap? = null
     try {
-      // Un riquadro uscito dallo schermo finisce la sua pagina: interromperla butterebbe la copia del PDF.
-      withContext(NonCancellable) { pages.render(noteId, asset, index, edge) {} }
-    } finally {
-      if (closed || paused) closeAll()
+      try {
+        // Un riquadro uscito dallo schermo finisce la sua pagina: interromperla butterebbe la copia del PDF.
+        withContext(NonCancellable) { rendered = pages.render(noteId, asset, index, edge) {} }
+      } finally {
+        if (closed || paused) withContext(NonCancellable + Dispatchers.IO) { closeAll() }
+      }
+      // Lotto BH · `NonCancellable` non lo guarda: a chi non aspetta più non si consegna un'immagine da liberare.
+      currentCoroutineContext().ensureActive()
+      return requireNotNull(rendered)
+    } catch (failure: Throwable) {
+      rendered?.recycle()
+      throw failure
     }
   }
 
@@ -101,6 +122,11 @@ internal class ThumbnailSources(private val noteId: String, private val media: N
   /** Riapre la lettura quando il foglio torna visibile. */
   fun resume() {
     paused = false
+  }
+
+  /** Segna la sorgente come chiusa in modo sincrono senza bloccare il thread chiamante. */
+  fun markClosed() {
+    closed = true
   }
 
   /** Chiude le copie aperte; la prossima miniatura ne apre una nuova. */
