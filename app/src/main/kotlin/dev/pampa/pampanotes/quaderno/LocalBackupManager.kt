@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.core.quaderno.backup.*
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
@@ -194,7 +195,7 @@ internal object LocalBackupManager {
         }
       }
 
-      val existingIds = store.catalog().notes.mapTo(hashSetOf()) { it.id }
+      val existing = store.catalog().notes.associateBy { it.id }
       var lockedCount = 0
 
       for (section in sections) {
@@ -205,8 +206,11 @@ internal object LocalBackupManager {
           if (!pn.isFile || !pn.name.endsWith(".pn")) continue
           val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
           try {
-            val hasUnreadableLocalFile = doc.info.id !in existingIds && store.hasStoredFile(doc.info.id)
-            if (doc.info.id !in existingIds && !hasUnreadableLocalFile) {
+            val local = existing[doc.info.id]
+            val hasUnreadableLocalFile = local == null && store.hasStoredFile(doc.info.id)
+            if (local != null && store.sameContent(doc)) {
+              // Già rimessa da un tentativo interrotto, e da allora uguale: una seconda copia non salva niente in più.
+            } else if (local == null && !hasUnreadableLocalFile) {
               // Ripristino pulito su dispositivo vuoto o nota assente: conserva ID, cartella e blocco D54, 0 trascrizioni.
               store.save(doc.copy(revision = 0L), assets)
             } else {
@@ -214,9 +218,9 @@ internal object LocalBackupManager {
               val copyTitle = boundedBackupTitle(doc.info.title)
               if (hasUnreadableLocalFile || doc.info.trashedAt != null) {
                 // Evita di aprire un `.pn` locale corrotto (o di chiamare `duplicateContent` su una nota nel cestino):
-                // salva con nuovo ID preservando cartella, stato cestino e blocco D54.
+                // salva con nuovo ID preservando cartella, stato cestino e blocco D54, anche se messo dopo il backup.
                 val reassigned = doc.copy(
-                  info = doc.info.copy(id = newId(), title = copyTitle),
+                  info = doc.info.copy(id = newId(), title = copyTitle, locked = doc.info.locked || local?.locked == true),
                   revision = 0L,
                 )
                 store.save(reassigned, assets)
@@ -238,6 +242,10 @@ internal object LocalBackupManager {
       assetScratch.deleteRecursively()
     }
   }
+
+  /** La nota locale con lo stesso id è questa, a parte il numero di revisione. Se non si legge, non lo è. */
+  private fun NotebookStore.sameContent(doc: NotebookDocument): Boolean =
+    runCatching { load(doc.info.id).copy(revision = doc.revision) == doc }.getOrDefault(false)
 
   // ── Bridge SAF (`OpenDocumentTree`) ────────────────────────────────────────────────────────────────────
 
@@ -404,13 +412,35 @@ internal object LocalBackupManager {
    * staccata) lo lascia assente o a metà: quella snapshot si salta, invece di far sembrare sbagliata la frase segreta.
    * Un marcatore che non si riesce a leggere resta un errore: la copia potrebbe essere buona.
    */
-  private fun isWhole(resolver: ContentResolver, entries: Array<DocumentFile>): Boolean {
-    val marker = entries.firstOrNull { it.isFile && it.name == "size" } ?: return false
+  private fun isWhole(resolver: ContentResolver, snapshot: DocumentFile, entries: Array<DocumentFile>): Boolean {
+    val marker = entries.firstOrNull { it.isFile && it.name == "size" }
+    if (marker == null) {
+      if ("size" in listedNames(resolver, snapshot)) throw IOException("Cartella SAF non leggibile")
+      return false
+    }
     val input = resolver.openInputStream(marker.uri) ?: throw IOException("Stream SAF non disponibile")
     return input.use {
       var length = 0
       while (length <= Long.SIZE_BYTES && it.read() >= 0) length++
       length == Long.SIZE_BYTES
+    }
+  }
+
+  /**
+   * `DocumentFile` risponde «vuota» e «senza nome» anche quando la lettura non riesce (chiavetta staccata, cartella in rete
+   * ancora in caricamento). Prima di dire che un file manca lo si richiede, e un errore resta un errore.
+   */
+  private fun listedNames(resolver: ContentResolver, directory: DocumentFile): Set<String> {
+    if (directory.uri.scheme != ContentResolver.SCHEME_CONTENT) return emptySet()
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory.uri, DocumentsContract.getDocumentId(directory.uri))
+    val cursor = try {
+      resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+    } catch (failure: RuntimeException) {
+      throw IOException("Cartella SAF non leggibile", failure)
+    } ?: throw IOException("Cartella SAF non leggibile")
+    return cursor.use {
+      if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) throw IOException("Cartella SAF ancora in caricamento")
+      buildSet { while (it.moveToNext()) it.getString(0)?.let(::add) }
     }
   }
 
@@ -431,7 +461,7 @@ internal object LocalBackupManager {
       val snapUuid = name.removeSuffix(".snapshot")
       if (!isCanonicalUuid(snapUuid)) continue
       val entries = child.listFiles()
-      if (!isWhole(resolver, entries)) continue
+      if (!isWhole(resolver, child, entries)) continue
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
       val manifestName = "$snapUuid.obj"
@@ -467,7 +497,7 @@ internal object LocalBackupManager {
       val snapUuid = name.removeSuffix(".snapshot")
       if (!isCanonicalUuid(snapUuid)) continue
       val entries = child.listFiles()
-      if (!isWhole(resolver, entries)) continue
+      if (!isWhole(resolver, child, entries)) continue
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
       for (entry in entries) {

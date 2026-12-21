@@ -1778,10 +1778,14 @@ class NotebookStore internal constructor(
     source(id).takeIf { it.isFile }?.length() ?: 0L
   }
 
-  /** Lotto BH · Restituisce true se esiste un file `.pn` su disco per [id] (anche vuoto o danneggiato). */
+  /**
+   * Lotto BH · Restituisce true se per [id] c'è qualcosa su disco, anche vuoto o danneggiato. Non tenta la ripresa: i resti
+   * di un salvataggio interrotto (`.pending`, `.rollback`) che non tornano con la nota la fanno fallire, e occupano il nome.
+   */
   fun hasStoredFile(id: String): Boolean = synchronized(monitor) {
+    require(NotebookDocument.validId(id))
     resumeImport()
-    source(id).exists()
+    listOf("", ".pending", ".rollback").any { File(directory, "$id.pn$it").exists() }
   }
 
   /**

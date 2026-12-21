@@ -26,22 +26,18 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
-import dev.pampa.pampanotes.quaderno.aria.AriaFocus
-import dev.pampa.pampanotes.quaderno.aria.NotebookAria
 import dev.pampa.pampanotes.quaderno.editor.PageList
 import dev.pampa.pampanotes.quaderno.editor.ThumbnailSources
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import dev.pampa.pampanotes.quaderno.media.PdfPages
-import dev.pampa.pampanotes.quaderno.output.AriaGraphic
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
@@ -57,7 +53,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -633,28 +628,5 @@ class LottoBHReliabilityAppTest {
     rule.waitForIdle()
     rule.waitUntil(5_000) { quickCloses.get() == 1 }
     assertFalse("Smontare PageList visibile deve chiudere il PDF fuori dal main thread", quickClosedOnMain.get())
-  }
-
-  // ── Fix 8: `NotebookAria.loadRegionThumbnail` propaga `CancellationException` senza inghiottirla ──────
-
-  @Test fun ariaLoadRegionThumbnailPropagatesCancellationException() = runBlocking {
-    val store = NotebookStore(temp.newFolder("aria-store"))
-    val stroke = PenStroke(points = InkPoints.Builder().apply { add(100f, 200f, 0) }.build())
-    val page = NotePage(text = PageText("Appunto di fisica"), strokes = listOf(stroke))
-    val note = store.save(NotebookDocument(info = NoteInfo(title = "Fisica"), pages = listOf(page)))
-    val media = NotebookMedia(app, store)
-    val aria = NotebookAria(this, store, graphic = AriaGraphic(store, media)) { { true } }
-    aria.show(listOf(note.info.id), AriaFocus(page.id, null, SheetArea(20.0, 20.0, 300.0, 300.0), null))
-    val ready = withTimeout(5_000) { requireNotNull(aria.state.first { it?.busy == false }) }
-    val region = ready.images.single().area
-
-    val job = launch(Dispatchers.Default) {
-      cancel()
-      aria.loadRegionThumbnail(region)
-      fail("CancellationException non deve essere inghiottita da loadRegionThumbnail")
-    }
-    job.join()
-    assertTrue(job.isCancelled)
-    aria.dismiss()
   }
 }

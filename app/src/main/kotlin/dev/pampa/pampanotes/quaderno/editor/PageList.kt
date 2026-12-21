@@ -169,7 +169,7 @@ internal fun PageList(
   DisposableEffect(sources) {
     onDispose {
       sources.markClosed()
-      CoroutineScope(Dispatchers.IO).launch { sources.close() }
+      CoroutineScope(Dispatchers.IO).launch { sources.release() }
     }
   }
   val pictures = thumbnails ?: remember(sources) {
