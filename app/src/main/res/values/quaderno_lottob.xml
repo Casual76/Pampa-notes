@@ -92,9 +92,7 @@
   <string name="qlottob_backup_verify">Verifica backup in una cartella</string>
   <string name="qlottob_backup_restore">Ripristina da una cartella</string>
   <string name="qlottob_backup_passphrase_short">Inserisci almeno 6 caratteri per la frase segreta.</string>
-  <string name="qlottob_backup_created">Backup cifrato creato e verificato (%1$d note).</string>
-  <string name="qlottob_backup_verified">Backup integro: %1$d note (%2$d bloccate), %3$d generazioni.</string>
-  <string name="qlottob_backup_restored">Ripristino completato (%1$d note). Nessuna trascrizione riavviata.</string>
+  <string name="qlottob_backup_verified">Backup integro. Note: %1$d · bloccate: %2$d · versioni: %3$d.</string>
   <string name="qlottob_backup_failed">Operazione di backup non riuscita. Controlla cartella e frase segreta.</string>
   <string name="qlottob_backup_auth_required">Autenticati per ripristinare le note bloccate del backup.</string>
   <string name="qlottob_conflict_title">Conflitto di sincronizzazione</string>

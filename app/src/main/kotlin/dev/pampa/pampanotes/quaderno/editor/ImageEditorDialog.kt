@@ -85,6 +85,8 @@ internal fun ImageEditorDialog(
   apply: (PageImage?, Boolean) -> Unit,
   onDuplicate: ((PageImage) -> Unit)? = null,
 ) {
+  // A photo which cannot be read is not one still being read: it can be turned, resized, unlocked or thrown away.
+  var unreadable by remember(image.asset, noteId, waiting) { mutableStateOf(false) }
   val bitmap by produceState<Bitmap?>(null, image.asset, noteId, waiting) {
     value = null
     if (waiting) return@produceState
@@ -95,6 +97,7 @@ internal fun ImageEditorDialog(
     } catch (_: Exception) {
       null
     }
+    unreadable = value == null
   }
   var crop by remember(image) { mutableStateOf(image.crop) }
   var scale by remember(image) { mutableFloatStateOf(1f) }
@@ -111,7 +114,7 @@ internal fun ImageEditorDialog(
       title = label,
       modifier = Modifier.dismissPageSheetOnEscape(onDismiss).focusRequester(focus).focusable(),
       actions = {
-        val canApply = !waiting && result != null && bitmap != null && (!image.locked || !locked)
+        val canApply = !waiting && result != null && (bitmap != null || unreadable) && (!image.locked || !locked)
         FluidButton(stringResource(R.string.qn_apply), { apply(result, false) },
           enabled = canApply, fillWidth = true)
         FluidButton(stringResource(R.string.qn_cancel), onDismiss, style = FluidButtonStyle.Plain, fillWidth = true)
@@ -133,6 +136,8 @@ internal fun ImageEditorDialog(
       } else if (waiting) {
         Text(androidx.compose.ui.res.pluralStringResource(R.plurals.qn_waiting_images, 1, 1),
           style = MaterialTheme.typography.bodyMedium)
+      } else if (unreadable) {
+        FluidInlineMessage(message = stringResource(R.string.qlottobi_photo_unreadable), tone = FluidTone.Warning)
       } else {
         Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodyMedium)
       }
@@ -144,34 +149,35 @@ internal fun ImageEditorDialog(
         if (!waiting) {
           FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller), {
             scale = (scale / 1.15f).coerceAtLeast(.1f)
-          }, enabled = !locked)
+          }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
           Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
           FluidCapsuleAction(FluidIcons.ExpandLess, stringResource(R.string.qn_larger), {
             scale = (scale * 1.15f).coerceAtMost(5f)
-          }, enabled = !locked)
+          }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
           FluidCapsuleAction(FluidIcons.Replay, stringResource(R.string.qlottoe_image_rotate_left), {
             rotation = (rotation + 270f) % 360f
-          }, enabled = !locked)
+          }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
           FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_image_rotate_right), {
             rotation = (rotation + 90f) % 360f
-          }, enabled = !locked)
+          }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
           FluidCapsuleAction(
             if (locked) FluidIcons.Lock else FluidIcons.LockOpen,
             stringResource(if (locked) R.string.qlottoe_image_unlock else R.string.qlottoe_image_lock),
             { locked = !locked },
             selected = locked,
+            grip = FluidPressGrip.YieldsToScroll,
           )
           if (onDuplicate != null && result != null) {
             FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoe_image_duplicate), {
               onDuplicate(result)
-            })
+            }, grip = FluidPressGrip.YieldsToScroll)
           }
           FluidCapsuleAction(FluidIcons.History, stringResource(R.string.qn_restore), {
             rotation = 0f
             scale = 1f
             crop = Crop()
             locked = false
-          }, enabled = !locked)
+          }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
         }
         FluidCapsuleAction(
           FluidIcons.Delete,
@@ -179,6 +185,7 @@ internal fun ImageEditorDialog(
           { apply(null, false) },
           enabled = !locked && !image.locked,
           destructive = true,
+          grip = FluidPressGrip.YieldsToScroll,
         )
       }
     }

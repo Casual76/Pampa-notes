@@ -82,7 +82,7 @@ private fun SamsungReviewList(review: SamsungReview, choose: (String) -> Unit, c
       val height = list.layoutInfo.viewportSize.height.toFloat()
       when (it.key) {
         Key.MoveHome -> scope.launch { list.scrollToItem(0) }
-        Key.MoveEnd -> scope.launch { list.scrollToItem(list.layoutInfo.totalItemsCount - 1) }
+        Key.MoveEnd -> scope.launch { list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
         Key.PageUp -> scope.launch { list.scrollBy(-height) }
         Key.PageDown -> scope.launch { list.scrollBy(height) }
         else -> return@onKeyEvent false

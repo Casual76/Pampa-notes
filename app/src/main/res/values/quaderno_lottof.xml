@@ -35,7 +35,7 @@
 
   <!-- Lotto F · Pilastro 4: Backup SAF multi-generazione, Conflitti Diff, Media mancanti, Aria v2.5, Salute archivio -->
   <string name="qlottof_backup_folder_title">Cartella backup salvata</string>
-  <string name="qlottof_backup_folder_fallback">Cartella SAF selezionata</string>
+  <string name="qlottof_backup_folder_fallback">Cartella scelta</string>
   <string name="qlottof_backup_change_folder">Cambia cartella</string>
   <string name="qlottof_backup_forget_folder">Dimentica cartella</string>
   <string name="qlottof_backup_list_generations">Elenca generazioni</string>
@@ -46,8 +46,6 @@
     <item quantity="one">%1$d nota · %2$d nuove / %3$d riutilizzate</item>
     <item quantity="other">%1$d note · %2$d nuove / %3$d riutilizzate</item>
   </plurals>
-  <string name="qlottof_backup_generation_d54">D54 · %1$d</string>
-  <string name="qlottof_backup_generation_d54_only">D54</string>
   <string name="qlottof_backup_target_selected">Generazione selezionata: %1$s</string>
 
   <string name="qlottof_conflict_diff_title">Confronto Sessione vs Disco</string>
@@ -59,7 +57,7 @@
   <string name="qlottof_conflict_row_strokes">Tratti</string>
   <string name="qlottof_conflict_row_voice">Registrazioni</string>
   <string name="qlottof_conflict_disk_missing">La copia su disco non è più disponibile (potrebbe essere stata eliminata o spostata).</string>
-  <string name="qlottof_conflict_protected">Nota protetta (D54): i conteggi restano nascosti finché non viene sbloccata.</string>
+  <string name="qlottof_conflict_protected">Nota protetta: i conteggi restano nascosti finché non viene sbloccata.</string>
 
   <plurals name="qlottof_missing_banner_note">
     <item quantity="one">%1$d allegato in attesa · Tocca per dettagli</item>
@@ -76,7 +74,6 @@
   <string name="qlottof_missing_recovery_hint">Per ripristinare gli allegati mancanti offline, importa di nuovo l\'archivio .pn completo o ripristina una generazione integra da Impostazioni → Backup locale cifrato.</string>
 
   <string name="qlottof_aria_summary_stats">Statistiche reali</string>
-  <string name="qlottof_aria_summary_truncated">Riepilogo calcolato sulle prime %1$d note (+%2$d omesse per limite locale).</string>
   <string name="qlottof_aria_summary_notes">Note analizzate</string>
   <string name="qlottof_aria_summary_pages">Pagine</string>
   <string name="qlottof_aria_summary_words">Parole</string>
@@ -98,14 +95,14 @@
     <item quantity="other">Indice ricostruito: %1$d note in %2$d ms</item>
   </plurals>
   <string name="qlottof_diag_health_error">Operazione non riuscita. Riprova più tardi.</string>
-  <string name="qlottof_diag_selfcheck_run">Auto-verifica N7 + Q11 (sandbox)</string>
+  <string name="qlottof_diag_selfcheck_run">Avvia l\'auto-verifica</string>
   <string name="qlottof_diag_selfcheck_pass">Auto-verifica sandbox superata (%1$d ms)</string>
   <string name="qlottof_diag_selfcheck_fail">Auto-verifica sandbox con anomalie (%1$d ms)</string>
-  <string name="qlottof_diag_selfcheck_spatial">N7 Indice spaziale (500 tratti)</string>
-  <string name="qlottof_diag_selfcheck_save">N7 Salvataggio incrementale (5 passi)</string>
-  <string name="qlottof_diag_selfcheck_q11">Q11 Migrazione + D54 + Rollback</string>
+  <string name="qlottof_diag_selfcheck_spatial">Indice dei tratti (500 tratti)</string>
+  <string name="qlottof_diag_selfcheck_save">Salvataggio progressivo (5 passi)</string>
+  <string name="qlottof_diag_selfcheck_q11">Passaggio delle note, blocco e ritorno indietro</string>
   <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 tratti · controlli=%2$d · %3$d ms</string>
   <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 tratti · max=%2$s ms (soglia %3$d ms)</string>
-  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verificate · D54 %2$d/1 · rollback=%3$d .pn · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">Verificate %1$d di 2 · bloccate %2$d di 1 · file rimasti %3$d · %4$d ms</string>
   <string name="qlottof_diag_selfcheck_err">Controllo non superato</string>
 </resources>

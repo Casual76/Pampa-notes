@@ -355,6 +355,9 @@ internal fun VoicePanel(
   },
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title, content = editorSheetContent {
     val picked = note.recordings.firstOrNull { it.id == editing }
+    // One step at a time: back from a recording or from the links returns to the list, and a name being typed stays.
+    FluidBackHandler(enabled = visible && !readingOnly && picked != null) { editing = null }
+    FluidBackHandler(enabled = visible && (readingOnly || picked == null) && showLinks) { showLinks = false }
     if (!readingOnly && picked != null) {
       VoiceDetails(
         note = note,
@@ -613,6 +616,7 @@ private fun VoiceDetails(
     return
   }
   if (pickingMoveTarget) {
+    FluidBackHandler { pickingMoveTarget = false }
     val allowedTargets = remember(moveCandidates, note.info.id, note.info.locked) {
       moveCandidates.filter { candidate ->
         candidate.id != note.info.id &&
@@ -653,6 +657,7 @@ private fun VoiceDetails(
     return
   }
   if (remove) {
+    FluidBackHandler { remove = false }
     FluidSheetScaffold(title = stringResource(R.string.qn_voice_confirm),
       message = stringResource(R.string.qn_voice_detail)) {
       FluidButton(stringResource(R.string.qn_voice_remove), {

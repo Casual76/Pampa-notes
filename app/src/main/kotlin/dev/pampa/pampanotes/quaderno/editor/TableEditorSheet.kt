@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.content.res.Resources
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,14 +11,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.tools.InkSymbols
 
 /** N6 · Foglio per creare una nuova tabella semplice scegliendo righe, colonne e riga di intestazione. */
@@ -130,13 +139,30 @@ internal fun TableCreateSheet(
   }
 }
 
+/** H4 · Works on the live page and table, never on what the sheet was opened with. Null when the table was written. */
+internal fun NotebookSession.writeTable(
+  resources: Resources, ids: Pair<String, String>, rows: List<List<String>>, headerRow: Boolean,
+): Int? = runCatching {
+  val document = state.value.document
+  val page = document.pages.firstOrNull { it.id == ids.first } ?: return null
+  val editor = PageTextEditor(page.text)
+  if (!editor.updateTable(ids.second, rows, headerRow)) return null
+  val table = editor.page.tables.firstOrNull { it.id == ids.second }
+  if (document.paginated && table != null && !TextTableRenderer.fits(resources, page, table)) return R.string.qn_table_too_tall
+  endTypingGroup()
+  val written = editFrom(page, page.copy(text = editor.page))
+  endTypingGroup()
+  if (written == null) R.string.qn_write_failed else null
+}.getOrElse { R.string.qn_write_failed }
+
 /** N6 · Foglio per modificare celle, righe, colonne e intestazione di una [TextTable] in un solo passo Annulla. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TableEditSheet(
   table: TextTable?,
   onDismiss: () -> Unit,
-  onSave: (rows: List<List<String>>, headerRow: Boolean) -> Unit,
+  /** Why it could not be saved, or null when it was: only then the sheet closes and its draft goes. */
+  onSave: (rows: List<List<String>>, headerRow: Boolean) -> Int?,
   onDelete: () -> Unit,
   drafts: EditorDrafts? = null,
 ) {
@@ -147,7 +173,9 @@ internal fun TableEditSheet(
     val hasMatchingDraft = drafts != null && drafts.tableKey == active && drafts.tableRows != null
     var rows by remember(active) { mutableStateOf(if (hasMatchingDraft) drafts!!.tableRows!! else active.rows) }
     var headerRow by remember(active) { mutableStateOf(if (hasMatchingDraft) drafts!!.tableHeaderRow ?: active.headerRow else active.headerRow) }
+    var problem by remember(active) { mutableStateOf<Int?>(null) }
     LaunchedEffect(active, rows, headerRow) {
+      problem = null
       if (drafts != null) {
         drafts.tableKey = active
         drafts.tableRows = rows
@@ -165,8 +193,11 @@ internal fun TableEditSheet(
         FluidButton(
           text = stringResource(R.string.qn_apply),
           onClick = {
-            drafts?.clearTable()
-            onSave(sanitizeTableRows(rows), headerRow)
+            problem = onSave(sanitizeTableRows(rows), headerRow)
+            if (problem == null) {
+              drafts?.clearTable()
+              onDismiss()
+            }
           },
           fillWidth = true,
         )
@@ -185,6 +216,13 @@ internal fun TableEditSheet(
         "${stringResource(R.string.qn6_table_rows, rows.size)} · ${stringResource(R.string.qn6_table_cols, cols)}",
         style = MaterialTheme.typography.labelLarge,
       )
+      problem?.let {
+        FluidInlineMessage(
+          message = stringResource(it),
+          tone = FluidTone.Danger,
+          modifier = Modifier.testTag("qtable:problem").semantics { liveRegion = LiveRegionMode.Assertive },
+        )
+      }
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
         verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),

@@ -353,7 +353,8 @@ private fun LazyListScope.contextPreview(
       )
       if (stats.truncatedNotes > 0) {
         FluidInlineMessage(
-          message = stringResource(R.string.qlottof_aria_summary_truncated, stats.noteCount, stats.truncatedNotes),
+          message = pluralStringResource(
+            R.plurals.qlottobi_aria_summary_truncated, stats.truncatedNotes, stats.noteCount, stats.truncatedNotes),
           tone = FluidTone.Info,
         )
       }
@@ -709,7 +710,7 @@ private fun Modifier.readingKeys(list: LazyListState): Modifier {
       Key.PageDown -> scope.launch { list.scrollBy(page) }
       Key.PageUp -> scope.launch { list.scrollBy(-page) }
       Key.MoveHome -> scope.launch { list.scrollToItem(0) }
-      Key.MoveEnd -> scope.launch { list.scrollToItem(list.layoutInfo.totalItemsCount - 1) }
+      Key.MoveEnd -> scope.launch { list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
       else -> return@onKeyEvent false
     }
     true

@@ -3,7 +3,7 @@
   <!-- N7 · Diagnostica prestazioni e memoria (PROVE.md) -->
   <string name="qlotto6_diagnostics_title">Diagnostica prestazioni</string>
   <string name="qlotto6_diagnostics_subtitle">Aperture, salvataggi, penna, fotogrammi e spazio (offline)</string>
-  <string name="qlotto6_diagnostics_section_timing">Tempi e fluidità (N7)</string>
+  <string name="qlotto6_diagnostics_section_timing">Tempi e fluidità</string>
   <string name="qlotto6_diagnostics_section_resources">Memoria e archivio locale</string>
   <string name="qlotto6_diagnostics_open">Apertura nota</string>
   <string name="qlotto6_diagnostics_open_target">Obiettivo p95 ≤ 2.000 ms</string>

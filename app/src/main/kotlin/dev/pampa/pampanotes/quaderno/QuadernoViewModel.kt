@@ -3608,7 +3608,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase)
             }
             device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
-            message = context.getString(R.string.qlottob_backup_created, version.notes)
+            message = context.resources.getQuantityString(R.plurals.qlottobi_backup_created, version.notes, version.notes)
           }
           LocalBackupAction.VERIFY -> {
             val result = withContext(Dispatchers.IO) {
@@ -3666,7 +3666,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             syncSearchIndexAsync()
             refresh()
             device.recordBackupVerified(formatter.format(java.util.Date(restored.version.createdAt)))
-            message = context.getString(R.string.qlottob_backup_restored, restored.restoredNotes)
+            message = context.resources.getQuantityString(
+              R.plurals.qlottobi_backup_restored, restored.restoredNotes, restored.restoredNotes)
           }
         }
       } catch (waiting: RecordingToRecover) {

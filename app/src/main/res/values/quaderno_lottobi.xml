@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto BI · Dettagli di tutti i giorni -->
+  <string name="qlottobi_photo_unreadable">Questa foto non si apre. Puoi comunque girarla, ridimensionarla, sbloccarla o eliminarla.</string>
+  <string name="qlottobi_backup_protected">Protetto</string>
+  <plurals name="qlottobi_backup_locked">
+    <item quantity="one">%1$d bloccata</item>
+    <item quantity="other">%1$d bloccate</item>
+  </plurals>
+  <plurals name="qlottobi_backup_created">
+    <item quantity="one">Backup cifrato creato e verificato (%1$d nota).</item>
+    <item quantity="other">Backup cifrato creato e verificato (%1$d note).</item>
+  </plurals>
+  <plurals name="qlottobi_backup_restored">
+    <item quantity="one">Ripristino completato (%1$d nota). Nessuna trascrizione riavviata.</item>
+    <item quantity="other">Ripristino completato (%1$d note). Nessuna trascrizione riavviata.</item>
+  </plurals>
+  <plurals name="qlottobi_aria_summary_truncated">
+    <item quantity="one">Riepilogo delle prime %1$d note: %2$d è rimasta fuori.</item>
+    <item quantity="other">Riepilogo delle prime %1$d note: %2$d sono rimaste fuori.</item>
+  </plurals>
+</resources>

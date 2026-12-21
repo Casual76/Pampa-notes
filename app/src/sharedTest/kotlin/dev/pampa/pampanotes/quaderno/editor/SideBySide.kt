@@ -241,7 +241,7 @@ internal class SideBySide(
   fun shows(label: Int) = labelled(label).fetchSemanticsNodes().isNotEmpty()
   fun tap(label: Int) { labelled(label).onFirst().performClick(); settle() }
   /** On the bar of a wide editor, in its options when the bar has no room for it. */
-  private fun command(label: Int) {
+  fun command(label: Int) {
     if (shows(label)) return tap(label)
     tap(R.string.qn_options)
     rule.onNode(hasText(app.getString(label)) and hasClickAction()).performScrollTo().performClick(); settle()

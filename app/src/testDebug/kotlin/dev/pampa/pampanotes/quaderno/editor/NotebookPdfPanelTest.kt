@@ -49,6 +49,8 @@ class NotebookPdfPanelTest {
   private var pageReads = 0
   private var jump: PdfJump? = null
   private val sample = "La luce attraversa il prisma"
+  private var first = sample
+  private var last = "Luce nel vuoto"
   private val mock = object : NotebookPdf, FluidPageText, FluidPageOutline {
     override val count = 3
     override val locked = false
@@ -61,7 +63,7 @@ class NotebookPdfPanelTest {
     override suspend fun pageText(index: Int): FluidPageTextLayout {
       pageReads++
       check(index != 1)
-      val text = if (index == 0) sample else "Luce nel vuoto"
+      val text = if (index == 0) first else last
       return FluidPageTextLayout(text, FloatArray(text.length * 4))
     }
   }
@@ -152,6 +154,20 @@ class NotebookPdfPanelTest {
       rule.onNodeWithText("Da escludere").assertDoesNotExist()
       rule.onNodeWithText("Lenti").performScrollTo().performClick()
       rule.runOnIdle { assertEquals(note.pages[2].id, jump!!.page.id) }
+    } finally { runBlocking { reader.dispose() } }
+  }
+
+  @Test fun theNextPageStartsFromItsOwnFirstSection() {
+    first = "Prima pagina. " + "riga\n".repeat(200)
+    last = "Seconda pagina. " + "riga\n".repeat(200)
+    var shown by mutableStateOf(0)
+    show { PdfPagePanel(note, note.pages[shown], reader, true, {}, {}) }
+    try {
+      await("Prima pagina.")
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_pdf_next_section)).performScrollTo().performClick()
+      rule.onNodeWithText("Prima pagina.", substring = true).assertDoesNotExist()
+      rule.runOnIdle { shown = 2 }
+      await("Seconda pagina.")
     } finally { runBlocking { reader.dispose() } }
   }
 
