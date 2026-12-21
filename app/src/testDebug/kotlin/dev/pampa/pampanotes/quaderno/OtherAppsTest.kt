@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
@@ -40,6 +41,8 @@ import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.capture.FakePcm
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.output.NotebookShare
+import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
@@ -314,6 +317,89 @@ class OtherAppsTest {
     choose("piena")
     assertEquals(listOf("", "Ancora"), model.session!!.state.value.document.pages.map { it.text.value })
     assertEquals(full.strokes, model.session!!.state.value.document.pages.first().strokes)
+    rule.runOnIdle { model.session!!.undo() }; ready()
+    assertEquals("the new page goes with its text", listOf(full.strokes), model.session!!.state.value.document.pages.map { it.strokes })
+    rule.runOnIdle { model.session!!.redo() }; ready()
+    assertEquals(listOf("", "Ancora"), model.session!!.state.value.document.pages.map { it.text.value })
+  }
+
+  /** Shared, then back to the browser for another one, and only then a choice: the first used to disappear. */
+  @Test fun twoSharesInARowGoTogether() {
+    start(send("Primo") { putExtra(Intent.EXTRA_SUBJECT, "Capitolo") })
+    arrive(send("Secondo", other.offer("sole.png", "image/png", photo()), type = "image/png") { putExtra(Intent.EXTRA_SUBJECT, "Altro") })
+    rule.onNodeWithText(app.getString(R.string.qnav_share_together), substring = true).assertIsDisplayed()
+    arrive(send(null, other.offer("luna.png", "image/png", photo()), type = "image/png"))
+    assertEquals(2, model.incomingShare!!.files.size)
+    assertTrue(model.incomingShare!!.files.all { it.isFile })
+    choose(app.getString(R.string.qnav_share_new_note_detail), app.resources.getQuantityString(R.plurals.qnav_share_added, 2, 2))
+    // Each photo has a line of its own, after the words.
+    assertEquals("Primo\nSecondo", page.text.value.trimEnd('\n'))
+    assertEquals(2, page.images.size)
+    assertEquals("Capitolo", model.session!!.state.value.document.info.title)
+    nothingLeftBehind()
+  }
+
+  @Test fun theSameThingSharedAgainComesInOnce() {
+    start(send("Primo", other.offer("sole.png", "image/png", photo()), type = "image/png"))
+    arrive(send("Primo", other.offer("sole.png", "image/png", photo()), type = "image/png"))
+    assertFalse(model.incomingShare!!.together)
+    assertEquals(1, model.incomingShare!!.files.size)
+    assertTrue(model.incomingShare!!.files.single().isFile)
+    choose(app.getString(R.string.qnav_share_new_note_detail), addedPhoto)
+    assertEquals("Primo", page.text.value.trimEnd('\n'))
+    assertEquals(1, page.images.size)
+    nothingLeftBehind()
+  }
+
+  /** The photo has its place all the same, as when the text is too long by itself. */
+  @Test fun twoSharesWhichAreTooLongTogetherLeaveTheFirst() {
+    start(send("a".repeat(60_000)))
+    arrive(send("b".repeat(60_000), other.offer("sole.png", "image/png", photo()), type = "image/png"),
+      app.getString(R.string.qnav_share_text_long))
+    assertEquals("a".repeat(60_000), model.incomingShare!!.text!!.value)
+    assertEquals("the photo is not lost in silence", 1, model.incomingShare!!.files.size)
+    rule.runOnIdle { model.dismissMessage() }
+    arrive(send("c".repeat(60_000)), app.getString(R.string.qnav_share_text_long))
+    assertEquals("a".repeat(60_000), model.incomingShare!!.text!!.value)
+    assertTrue(model.incomingShare!!.files.single().isFile)
+    rule.runOnIdle { model.dismissMessage(); model.dismissIncomingShare() }; ready()
+    nothingLeftBehind()
+  }
+
+  /** A disk which takes its time to move a photo. */
+  private class SlowPhoto(path: String, val asked: CountDownLatch, val go: CountDownLatch) : File(path) {
+    override fun renameTo(dest: File): Boolean { asked.countDown(); go.await(20, TimeUnit.SECONDS); return super.renameTo(dest) }
+  }
+
+  @Test fun aShareSentAwayDoesNotComeBackWithTheNextOne() {
+    start(send("Primo", other.offer("sole.png", "image/png", photo()), type = "image/png"))
+    val first = model.incomingShare!!
+    val asked = CountDownLatch(1); val go = CountDownLatch(1)
+    val set = QuadernoViewModel::class.java.getDeclaredMethod("setIncomingShare", IncomingPhotoShare::class.java).apply { isAccessible = true }
+    // Two files with the same path are equal: without the null the state would keep the first ones.
+    rule.runOnIdle { set.invoke(model, null); set.invoke(model, first.copy(files = first.files.map { SlowPhoto(it.path, asked, go) })) }
+    try {
+      rule.runOnIdle { controller.newIntent(send("Secondo")) }
+      until { asked.count == 0L }
+      rule.runOnUiThread { model.dismissIncomingShare() }
+    } finally { go.countDown() }
+    ready()
+    assertEquals("Secondo", model.incomingShare!!.text!!.value)
+    assertEquals(0, model.incomingShare!!.files.size)
+    assertFalse(model.incomingShare!!.together)
+    newNote()
+    assertEquals("Secondo", page.text.value)
+    nothingLeftBehind()
+  }
+
+  /** In the sheet of Android it would be a choice which always ends with a refusal. */
+  @Test fun quadernoDoesNotOfferItselfForItsOwnFiles() {
+    val file = File(app.cacheDir, "quaderno-share/Lezione.pn").apply { parentFile!!.mkdirs(); writeText("x") }
+    try {
+      val chooser = NotebookShare.buildChooserIntent(app, PreparedShare(file, "application/octet-stream", "Lezione"), "Condividi")
+      val excluded = chooser.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)!!.single()
+      assertEquals(ComponentName(app, QuadernoActivity::class.java), excluded)
+    } finally { file.delete() }
   }
 
   @Test fun formattedTextKeepsItsStyle() {

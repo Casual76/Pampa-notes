@@ -34,6 +34,8 @@ internal data class IncomingPhotoShare(
   val text: PageText? = null,
   val title: String = "",
   val skipped: Int = 0,
+  /** Two shares in a row, without a choice in between. */
+  val together: Boolean = false,
 )
 
 /**
@@ -55,7 +57,10 @@ internal fun IncomingShareSheet(
     val format = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
     FluidSheetScaffold(
       title = title,
-      message = if (active.skipped == 0) null else pluralStringResource(R.plurals.qnav_share_skipped, active.skipped, active.skipped),
+      message = listOfNotNull(
+        if (active.together) stringResource(R.string.qnav_share_together) else null,
+        if (active.skipped == 0) null else pluralStringResource(R.plurals.qnav_share_skipped, active.skipped, active.skipped),
+      ).joinToString("\n").ifEmpty { null },
     ) {
       FluidListGroup {
         FluidListRow(

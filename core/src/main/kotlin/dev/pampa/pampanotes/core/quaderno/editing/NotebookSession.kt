@@ -892,18 +892,20 @@ class NotebookSession private constructor(
     if (old.index != index) current.value = old.copy(index = index, pageVersion = old.pageVersion + 1)
   }
 
-  @Synchronized fun insertPage() {
+  /** [fill] writes on the new page in the same step: one Undo takes away both. False when there is no place for a page. */
+  @Synchronized fun insertPage(fill: (NotePage) -> NotePage = { it }): Boolean {
     val previous = current.value
     val pages = previous.document.pages.toMutableList()
-    if (finished || pages.size >= NotebookDocument.MAX_PAGES) return
+    if (finished || pages.size >= NotebookDocument.MAX_PAGES) return false
     val next = previous.index + 1
     val page = previous.page
     // NUCLEO §5.2 · Su una nota a pagine si conserva il formato e l'orientamento della pagina corrente (A4
     // orizzontale, Letter, 16:9, PDF); solo convertendo un rotolo continuo in pagine si usa la proporzione di serie.
     val nextHeight = if (previous.document.paginated) page.height.coerceAtMost(100_000f)
     else pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = page.width).height
-    pages.add(next, NotePage(width = page.width, height = nextHeight, paper = page.paper).sameRuling(page))
+    pages.add(next, fill(NotePage(width = page.width, height = nextHeight, paper = page.paper).sameRuling(page)))
     replace(previous.document.copy(paginated = true, pages = pages), index = next)
+    return true
   }
 
   /** N2a · Una pagina nuova del formato scelto dopo quella mostrata, con la sua carta e il suo passo delle righe. */
