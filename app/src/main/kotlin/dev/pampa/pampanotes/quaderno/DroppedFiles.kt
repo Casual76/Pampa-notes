@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 
 /** Files dragged in from another window. They take the road of the shared ones: same questions, same refusals. */
 internal object DroppedFiles {
@@ -58,8 +59,12 @@ internal object DroppedFiles {
     val clip = event.clipData ?: return null
     val files = files(clip)
     if (files.isEmpty()) {
-      val words = List(clip.itemCount) { clip.getItemAt(it) }.mapNotNull { it.text ?: it.uri?.toString() }
-      return SharedContent(text = words.singleOrNull() ?: words.joinToString("\n")).takeIf { it.hasText }
+      val items = List(clip.itemCount) { clip.getItemAt(it) }
+      // As in SharedText.of: an address is words only when it is a safe link, never a file:// or content:// one.
+      val words = items.mapNotNull { it.text ?: it.uri?.let { uri -> TextLinks.normalizeSafeUrl(uri.toString()) } }
+      val text = SharedContent(text = words.singleOrNull() ?: words.joinToString("\n"))
+      // An address which is no words is refused like a shared one, with its message.
+      return if (text.hasText) text else items.mapNotNull { it.uri }.takeIf { it.isNotEmpty() }?.let { SharedContent(it) }
     }
     var owner = context
     while (owner is ContextWrapper && owner !is Activity) owner = owner.baseContext
