@@ -60,6 +60,7 @@ import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.SearchJump
+import dev.pampa.pampanotes.quaderno.SharedContent
 import dev.pampa.pampanotes.quaderno.WheelQuickAction
 import dev.pampa.pampanotes.quaderno.conversionMessage
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
@@ -114,6 +115,8 @@ internal fun NotebookEditor(
   onAddPdf: () -> Unit,
   onImage: (SheetPoint) -> Unit,
   onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
+  /** What falls on the sheet and is neither one photo nor words. */
+  onDroppedFiles: (SharedContent) -> Unit = {},
   onNotice: (Int) -> Unit,
   onNoticeText: (String) -> Unit = {},
   onExport: () -> Unit,
@@ -1076,6 +1079,7 @@ internal fun NotebookEditor(
                   incoming.destinationAvailable = { !readingOnly && !sheet.readingOnly && canvas === sheet }
                   onIncomingPhoto(id, point, incoming)
                 }
+                sheet.onDroppedFiles = onDroppedFiles
                 sheet.editor.endTypingGroup = session::endTypingGroup
                 sheet.editor.onFormattingChange = { formatting = it }
                 sheet.editor.onUndo = undo

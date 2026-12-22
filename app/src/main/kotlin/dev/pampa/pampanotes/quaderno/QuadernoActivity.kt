@@ -299,7 +299,7 @@ internal fun QuadernoApp(
       LocalFluidGlassModalHostState provides host,
       LocalFluidNotificationHostState provides notices,
     ) {
-      Box(Modifier.fillMaxSize()) {
+      DropWindow(noteOpen = model.session != null, receive = model::receiveShare) {
         val review by model.aria.state.collectAsStateWithLifecycle()
         Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) {
           NotebookPages(model, review != null, authenticator, onOpenLink)
@@ -694,6 +694,7 @@ private fun NotebookPages(
                       }
                     },
                     onIncomingPhoto = model::receivePhoto,
+                    onDroppedFiles = model::receiveShare,
                     onNotice = { model.message = resources.getString(it) },
                     onNoticeText = { model.message = it },
                     onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
