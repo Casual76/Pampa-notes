@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +43,7 @@ import dev.pampa.pampanotes.quaderno.tools.DockKind
 import dev.pampa.pampanotes.quaderno.tools.guardDockEdit
 import dev.pampa.pampanotes.quaderno.tools.penStyles
 import dev.pampa.pampanotes.quaderno.tools.sizeText
+import dev.pampa.pampanotes.quaderno.tools.sliderKeys
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -153,7 +155,7 @@ internal fun selectionDock(
 }
 
 @Composable
-private fun SelectionOptions(
+internal fun SelectionOptions(
   page: NotePage,
   ids: Set<String>,
   frame: RectF,
@@ -207,10 +209,13 @@ private fun SelectionOptions(
         })
       }
       FluidSliderRow(stringResource(R.string.qn_selection_size), size,
-        { size = it.roundToInt().toFloat() }, valueRange = 25f..200f, valueLabel = "${size.roundToInt()}%",
+        { size = it.roundToInt().toFloat() }, Modifier.sliderKeys(size, 25f..200f, 5f) { size = it.roundToInt().toFloat() },
+        valueRange = 25f..200f, valueLabel = "${size.roundToInt()}%",
         snapValues = listOf(50f, 100f, 150f))
       FluidSliderRow(stringResource(R.string.qn_selection_angle), angle,
-        { angle = it.roundToInt().toFloat() }, valueRange = -180f..180f, valueLabel = "${angle.roundToInt()}°",
+        { angle = it.roundToInt().toFloat() },
+        Modifier.testTag("qselection:angle").sliderKeys(angle, -180f..180f, 5f) { angle = it.roundToInt().toFloat() },
+        valueRange = -180f..180f, valueLabel = "${angle.roundToInt()}°",
         snapValues = listOf(-90f, -45f, 0f, 45f, 90f))
       editableInk.firstOrNull()?.let { firstInk ->
         val maxWidth = maxOf(if (editableInk.all { it.brush == Brush.HIGHLIGHTER }) 48f else 24f, firstInk.width)
@@ -219,6 +224,7 @@ private fun SelectionOptions(
           title = stringResource(R.string.qn6b_selection_thickness),
           value = shownWidth,
           onValueChange = { widthOverride = ((it * 2f).roundToInt() / 2f).coerceIn(1f, maxWidth) },
+          modifier = Modifier.sliderKeys(shownWidth, 1f..maxWidth, .5f) { widthOverride = it },
           valueRange = 1f..maxWidth,
           valueLabel = sizeText(shownWidth),
         )

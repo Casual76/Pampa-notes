@@ -756,7 +756,7 @@ internal fun NotebookEditor(
       if (ariaVisible || menu != null || voices || find || readPdf || pageList || tagsOpen || papers ||
         paperTemplates || paperTints || outlineOpen || insertSpaceOpen ||
         pictures || image != null || clearInk != null || hits.isNotEmpty() || details || confirmPrint ||
-        createTable || editingTable != null || shareSheet) {
+        createTable || editingTable != null || shareSheet || spacings || showMissingMedia || missingPdfDrawPage != null) {
         return@onPreviewKeyEvent false
       }
       if (event.action == android.view.KeyEvent.ACTION_DOWN && !event.isAltPressed &&
@@ -1596,13 +1596,6 @@ internal fun NotebookEditor(
             focus.clearFocus()
             tagsOpen = true
           })
-          if (onShowDetails != null) {
-            add(NoteCommand(R.string.qlottoe_details_action, FluidIcons.Info) {
-              finish()
-              focus.clearFocus()
-              onShowDetails()
-            })
-          }
           add(NoteCommand(if (info.pinned) R.string.qlibrary_unpin else R.string.qlibrary_pin,
             if (info.pinned) FluidIcons.Filled.Star else FluidIcons.Star) {
             session.favorite(!info.pinned)
@@ -1616,6 +1609,14 @@ internal fun NotebookEditor(
               onToggleLock()
             })
           }
+        }
+        // Also while reading: they change nothing.
+        if (onShowDetails != null) {
+          add(NoteCommand(R.string.qlottoe_details_action, FluidIcons.Info) {
+            finish()
+            focus.clearFocus()
+            onShowDetails()
+          })
         }
       },
       buildList {
@@ -1895,32 +1896,7 @@ internal fun NotebookEditor(
     table = activeTableEdit?.second?.takeUnless { readingOnly },
     onDismiss = { editingTable = null },
     drafts = editorDrafts,
-    onSave = { rows, headerRow ->
-      val ids = editingTable
-      if (ids != null) {
-        // H4 · Rilegge sempre pagina e tabella live da `session.state.value`, mai da uno snapshot Compose stantio.
-        val liveDoc = session.state.value.document
-        val livePage = liveDoc.pages.firstOrNull { it.id == ids.first }
-        val liveTable = livePage?.text?.tables?.firstOrNull { it.id == ids.second }
-        if (livePage != null && liveTable != null) {
-          val outcome = runCatching {
-            val textEditor = PageTextEditor(livePage.text)
-            if (!textEditor.updateTable(liveTable.id, rows, headerRow)) return@runCatching true
-            val updatedTable = textEditor.page.tables.firstOrNull { it.id == liveTable.id }
-            if (liveDoc.paginated && updatedTable != null && !TextTableRenderer.fits(context.resources, livePage, updatedTable)) {
-              onNotice(R.string.qn_table_too_tall)
-              return@runCatching false
-            }
-            session.endTypingGroup()
-            session.editFrom(livePage, livePage.copy(text = textEditor.page))
-            session.endTypingGroup()
-            true
-          }
-          if (outcome.isFailure) onNotice(R.string.qn_write_failed)
-        }
-      }
-      editingTable = null
-    },
+    onSave = { rows, headerRow -> editingTable?.let { ids -> session.writeTable(context.resources, ids, rows, headerRow) } },
     onDelete = {
       val ids = editingTable
       if (ids != null) {

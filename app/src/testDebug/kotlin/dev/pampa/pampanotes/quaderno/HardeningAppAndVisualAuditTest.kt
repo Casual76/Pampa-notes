@@ -470,7 +470,7 @@ class HardeningAppAndVisualAuditTest {
               TableEditSheet(
                 table = table,
                 onDismiss = {},
-                onSave = { _, _ -> },
+                onSave = { _, _ -> null },
                 onDelete = {},
                 drafts = drafts,
               )

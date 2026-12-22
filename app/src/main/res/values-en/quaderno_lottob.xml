@@ -92,9 +92,7 @@
   <string name="qlottob_backup_verify">Verify backup in a folder</string>
   <string name="qlottob_backup_restore">Restore from a folder</string>
   <string name="qlottob_backup_passphrase_short">Enter at least 6 characters for the passphrase.</string>
-  <string name="qlottob_backup_created">Encrypted backup created and verified (%1$d notes).</string>
-  <string name="qlottob_backup_verified">Backup intact: %1$d notes (%2$d locked), %3$d generations.</string>
-  <string name="qlottob_backup_restored">Restore completed (%1$d notes). No transcriptions restarted.</string>
+  <string name="qlottob_backup_verified">Backup intact. Notes: %1$d · locked: %2$d · versions: %3$d.</string>
   <string name="qlottob_backup_failed">Backup operation failed. Check the folder and passphrase.</string>
   <string name="qlottob_backup_auth_required">Authenticate to restore locked notes from the backup.</string>
   <string name="qlottob_conflict_title">Sync conflict</string>

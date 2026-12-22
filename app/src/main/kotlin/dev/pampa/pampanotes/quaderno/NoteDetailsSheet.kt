@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -126,19 +127,21 @@ internal fun NoteDetailsSheet(
   }
 }
 
+/** A number stays at the end of the row; a folder, a date or large text goes under its name, where it can wrap. */
 @Composable
 private fun DetailRow(label: String, value: String) {
+  val below = value.length > 14 || LocalDensity.current.fontScale > 1.3f
   FluidListRow(
     title = label,
-    subtitle = "",
+    subtitle = if (below) value else "",
     disclosure = false,
-    badge = {
+    badge = if (below) null else ({
       Text(
         text = value,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-    },
+    }),
   )
 }
 

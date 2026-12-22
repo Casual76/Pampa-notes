@@ -374,6 +374,8 @@ private fun PageTile(
   val later = stringResource(R.string.qpage_move_later)
   val select = stringResource(R.string.qpage_select)
   val here = stringResource(R.string.qpage_current)
+  val bookmark = stringResource(R.string.qlottoe_page_bookmark_badge)
+  val marks = listOfNotNull(here.takeIf { current }, bookmark.takeIf { page.isBookmarked }).joinToString(", ")
   val interaction = remember { MutableInteractionSource() }
   val focused by interaction.collectIsFocusedAsState()
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -407,9 +409,10 @@ private fun PageTile(
       // Prima della semantica: il fuoco resta nel nodo della pagina, che poi la dice a TalkBack.
       .focusable(interactionSource = interaction)
       .clearAndSetSemantics {
-        contentDescription = label
-        if (current) stateDescription = here
+        // While choosing, the state is whether the page is chosen: the rest goes with its name.
+        contentDescription = if (selected == null || marks.isEmpty()) label else "$label, $marks"
         if (selected == null) {
+          if (marks.isNotEmpty()) stateDescription = marks
           role = Role.Button
           onClick(open) { onOpen(); true }
           if (editable) onLongClick(select) { onSelect(); true }

@@ -177,7 +177,7 @@ private fun PdfPageContent(
 }
 
 @Composable
-private fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) {
+internal fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) {
   if (text.isBlank()) {
     Text(stringResource(R.string.qn_pdf_missing_text))
     return
@@ -185,7 +185,8 @@ private fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) 
   val copy = noteTextCopy(noteId, sensitive)
   var copied by remember(text) { mutableStateOf<Boolean?>(null) }
   val chunks = remember(text) { pdfTextChunks(text) }
-  var section by rememberSaveable { mutableIntStateOf(0) }
+  // The next page starts from its own beginning.
+  var section by rememberSaveable(text) { mutableIntStateOf(0) }
   val index = section.coerceIn(chunks.indices)
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap)) {
     FluidButton(stringResource(R.string.qn_pdf_copy_page), {

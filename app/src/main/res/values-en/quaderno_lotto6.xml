@@ -3,7 +3,7 @@
   <!-- N7 · Performance & storage diagnostics (PROVE.md) -->
   <string name="qlotto6_diagnostics_title">Performance diagnostics</string>
   <string name="qlotto6_diagnostics_subtitle">Opens, saves, wet ink, frames, and storage (offline)</string>
-  <string name="qlotto6_diagnostics_section_timing">Timings and smoothness (N7)</string>
+  <string name="qlotto6_diagnostics_section_timing">Timings and smoothness</string>
   <string name="qlotto6_diagnostics_section_resources">Memory and local storage</string>
   <string name="qlotto6_diagnostics_open">Note open</string>
   <string name="qlotto6_diagnostics_open_target">Target p95 ≤ 2,000 ms</string>

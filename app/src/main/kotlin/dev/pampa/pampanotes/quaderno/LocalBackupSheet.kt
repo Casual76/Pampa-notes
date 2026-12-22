@@ -235,9 +235,9 @@ internal fun LocalBackupSheet(
               val isSelected = version.id == activeId
               val hasD54 = version.needsProtection || version.lockedNotes > 0
               val d54Label = if (version.lockedNotes > 0) {
-                stringResource(R.string.qlottof_backup_generation_d54, version.lockedNotes)
+                pluralStringResource(R.plurals.qlottobi_backup_locked, version.lockedNotes, version.lockedNotes)
               } else {
-                stringResource(R.string.qlottof_backup_generation_d54_only)
+                stringResource(R.string.qlottobi_backup_protected)
               }
               FluidListRow(
                 title = dateFormat.format(Date(version.createdAt)),

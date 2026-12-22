@@ -155,6 +155,19 @@ class NotebookPdfPanelTest {
     } finally { runBlocking { reader.dispose() } }
   }
 
+  @Test fun theNextPageStartsFromItsOwnFirstSection() {
+    var text by mutableStateOf("Prima pagina. " + "riga\n".repeat(700))
+    show { SelectablePdfText("nota", text, false) }
+    try {
+      await("Prima pagina.")
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_pdf_next_section)).performClick()
+      rule.onNodeWithText("Prima pagina.", substring = true).assertDoesNotExist()
+      // The text changes while the same panel stays on screen: no gap in which the sections could be forgotten.
+      rule.runOnIdle { text = "Seconda pagina. " + "riga\n".repeat(700) }
+      await("Seconda pagina.")
+    } finally { runBlocking { reader.dispose() } }
+  }
+
   @Test fun longSelectablePagesKeepEveryCharacterAcrossTextSections() {
     val original = "a".repeat(3071) + "😀" + "testo\n".repeat(650)
     val chunks = pdfTextChunks(original)

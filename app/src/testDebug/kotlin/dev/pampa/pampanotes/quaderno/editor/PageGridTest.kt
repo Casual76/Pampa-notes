@@ -105,7 +105,7 @@ class PageGridTest {
       onMove = { ids, target -> moves.add(ids.single() to target) })
   }
 
-  private fun tile(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 60))
+  private fun tile(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 60), substring = true)
 
   @Test fun sixtyPdfPagesScrollWithBoundedMemoryAndCancelWhatLeavesTheScreen() {
     grid()
@@ -175,7 +175,9 @@ class PageGridTest {
 
   @Test fun inSelectionATileIsACheckboxAndTheOpenPageIsAnnounced() {
     grid(selecting = true, chosen = listOf("p0"))
-    tile(1).assertIsOn()
+    // Uno stato qui direbbe «pagina aperta» al posto di «selezionata»: TalkBack ne legge uno solo.
+    tile(1).assertIsOn().assertContentDescriptionContains(app.getString(R.string.qpage_current), substring = true)
+      .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     tile(2).assertIsOff()
   }
 
@@ -303,7 +305,7 @@ class PageGridTest {
         dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(java.io.File(app.filesDir, "group"))),
         thumbnails = thumbnails) {}
     }
-    fun page(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 6))
+    fun page(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 6), substring = true)
     rule.onNodeWithContentDescription(app.getString(R.string.qpage_select)).performClick()
     page(1).performClick()
     page(2).performClick()

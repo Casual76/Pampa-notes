@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto BI · Everyday details -->
+  <string name="qlottobi_photo_unreadable">This photo cannot be opened. You can still turn, resize, unlock or delete it.</string>
+  <string name="qlottobi_backup_protected">Protected</string>
+  <plurals name="qlottobi_backup_locked">
+    <item quantity="one">%1$d locked</item>
+    <item quantity="other">%1$d locked</item>
+  </plurals>
+  <plurals name="qlottobi_backup_created">
+    <item quantity="one">Encrypted backup created and verified (%1$d note).</item>
+    <item quantity="other">Encrypted backup created and verified (%1$d notes).</item>
+  </plurals>
+  <plurals name="qlottobi_backup_restored">
+    <item quantity="one">Restore completed (%1$d note). No transcriptions restarted.</item>
+    <item quantity="other">Restore completed (%1$d notes). No transcriptions restarted.</item>
+  </plurals>
+  <plurals name="qlottobi_aria_summary_truncated">
+    <item quantity="one">Summary of the first %1$d notes: %2$d was left out.</item>
+    <item quantity="other">Summary of the first %1$d notes: %2$d were left out.</item>
+  </plurals>
+</resources>

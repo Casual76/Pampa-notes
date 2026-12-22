@@ -393,7 +393,7 @@ class LottoFAppTest {
       val save = localized.getString(R.string.qlottof_diag_selfcheck_save_detail, 42, "612.3", 500)
       assertTrue(save, save.startsWith("42/105 ${words.first} ") && "612.3" in save && "500" in save)
       val q11 = localized.getString(R.string.qlottof_diag_selfcheck_q11_detail, 1, 0, 3, 77)
-      assertTrue(q11, q11.startsWith("1/2 ${words.second} ") && "D54 0/1" in q11 && "rollback=3" in q11 && "77 ms" in q11)
+      assertTrue(q11, q11.startsWith("1/2 ${words.second} ") && " 0/1 " in q11 && " 3 " in q11 && "77 ms" in q11)
     }
     assertTrue(SelfCheckItem(SelfCheckKind.Q11_MIGRATION, passed = false, elapsedMs = 1, detail = "x").let { !it.functional })
     assertTrue(SelfCheckItem(SelfCheckKind.SPATIAL_INDEX, passed = false, elapsedMs = 600, detail = "x", functional = true).functional)

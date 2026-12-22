@@ -35,7 +35,7 @@
 
   <!-- Lotto F · Pillar 4: Multi-generation SAF backup, Conflict diff, Missing media, Aria v2.5, Archive health -->
   <string name="qlottof_backup_folder_title">Saved backup folder</string>
-  <string name="qlottof_backup_folder_fallback">Selected SAF folder</string>
+  <string name="qlottof_backup_folder_fallback">Chosen folder</string>
   <string name="qlottof_backup_change_folder">Change folder</string>
   <string name="qlottof_backup_forget_folder">Forget folder</string>
   <string name="qlottof_backup_list_generations">List generations</string>
@@ -46,8 +46,6 @@
     <item quantity="one">%1$d note · %2$d new / %3$d reused</item>
     <item quantity="other">%1$d notes · %2$d new / %3$d reused</item>
   </plurals>
-  <string name="qlottof_backup_generation_d54">D54 · %1$d</string>
-  <string name="qlottof_backup_generation_d54_only">D54</string>
   <string name="qlottof_backup_target_selected">Selected generation: %1$s</string>
 
   <string name="qlottof_conflict_diff_title">Session vs Disk comparison</string>
@@ -59,7 +57,7 @@
   <string name="qlottof_conflict_row_strokes">Strokes</string>
   <string name="qlottof_conflict_row_voice">Recordings</string>
   <string name="qlottof_conflict_disk_missing">The disk copy is no longer available (it may have been deleted or moved).</string>
-  <string name="qlottof_conflict_protected">Protected note (D54): content counts stay hidden until unlocked.</string>
+  <string name="qlottof_conflict_protected">Protected note: content counts stay hidden until unlocked.</string>
 
   <plurals name="qlottof_missing_banner_note">
     <item quantity="one">%1$d pending attachment · Tap for details</item>
@@ -76,7 +74,6 @@
   <string name="qlottof_missing_recovery_hint">To restore missing attachments offline, re-import the complete .pn archive or restore an intact generation from Settings → Encrypted local backup.</string>
 
   <string name="qlottof_aria_summary_stats">Factual statistics</string>
-  <string name="qlottof_aria_summary_truncated">Summary computed on the first %1$d notes (+%2$d omitted due to local limit).</string>
   <string name="qlottof_aria_summary_notes">Notes analyzed</string>
   <string name="qlottof_aria_summary_pages">Pages</string>
   <string name="qlottof_aria_summary_words">Words</string>
@@ -98,14 +95,14 @@
     <item quantity="other">Index rebuilt: %1$d notes in %2$d ms</item>
   </plurals>
   <string name="qlottof_diag_health_error">Operation failed. Please try again.</string>
-  <string name="qlottof_diag_selfcheck_run">N7 + Q11 self-check (sandbox)</string>
+  <string name="qlottof_diag_selfcheck_run">Run the self-check</string>
   <string name="qlottof_diag_selfcheck_pass">Sandbox self-check passed (%1$d ms)</string>
   <string name="qlottof_diag_selfcheck_fail">Sandbox self-check reported issues (%1$d ms)</string>
-  <string name="qlottof_diag_selfcheck_spatial">N7 Spatial index (500 strokes)</string>
-  <string name="qlottof_diag_selfcheck_save">N7 Incremental save (5 steps)</string>
-  <string name="qlottof_diag_selfcheck_q11">Q11 Migration + D54 + Rollback</string>
+  <string name="qlottof_diag_selfcheck_spatial">Stroke index (500 strokes)</string>
+  <string name="qlottof_diag_selfcheck_save">Incremental save (5 steps)</string>
+  <string name="qlottof_diag_selfcheck_q11">Note migration, lock, and rollback</string>
   <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 hits · checks=%2$d · %3$d ms</string>
   <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 strokes · max=%2$s ms (target %3$d ms)</string>
-  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verified · D54 %2$d/1 · rollback=%3$d .pn · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verified · locked %2$d/1 · files left %3$d · %4$d ms</string>
   <string name="qlottof_diag_selfcheck_err">Check failed</string>
 </resources>

@@ -113,9 +113,12 @@ internal val NotebookTools.tipSizes: List<Float>
     else -> FluidInkDefaults.PenWidths.map { it.value }
   }
 
-internal fun NotebookTools.withTipSize(size: Float): NotebookTools =
-  if (selected == EditorTool.ERASER) copy(eraserRadius = size)
-  else withPreset(activePen.copy(width = size))
+/** As [pickInk]: from the text or the lasso it is the pen which changes, and the tool in use stays. */
+internal fun NotebookTools.withTipSize(size: Float): NotebookTools = when (selected) {
+  EditorTool.ERASER -> copy(eraserRadius = size)
+  EditorTool.HIGHLIGHTER, EditorTool.TAPE -> withPreset(activePen.copy(width = size))
+  else -> copy(pen = pen.copy(width = size))
+}
 
 @Composable
 internal fun sizeText(value: Float): String {

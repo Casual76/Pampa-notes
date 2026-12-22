@@ -204,8 +204,8 @@ internal fun LibraryFolderSheet(
             fillWidth = true,
             enabled = sheet == mode && name.isNotBlank(),
             onClick = {
-              val saved = existing?.copy(name = name, icon = subject.key, color = color)
-                ?: LibraryFolder(name, current, subject.key, color = color)
+              val saved = existing?.copy(name = name.trim(), icon = subject.key, color = color)
+                ?: LibraryFolder(name.trim(), current, subject.key, color = color)
               onFolder(saved)
             },
           )
