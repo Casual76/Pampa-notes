@@ -108,6 +108,7 @@ object NotebookMarkdown {
 
     // In Markdown a line right below an item or a quotation belongs to it. Only a blank line ends them.
     var above = Block.NONE
+    var aboveIsItem = false
     var lineStart = 0
     while (lineStart <= raw.length) {
       val newline = raw.indexOf('\n', lineStart)
@@ -123,7 +124,7 @@ object NotebookMarkdown {
         val block = if (style.quote) Block.QUOTE else if (isList) Block.LIST else Block.NONE
         when {
           continuation -> Unit
-          above == Block.QUOTE && block == Block.QUOTE -> sb.append(">\n")
+          above == Block.QUOTE && block == Block.QUOTE && !(isList && aboveIsItem) -> sb.append(">\n")
           above != Block.NONE && above != block -> ensureBlankLine(sb)
         }
         val prefix = buildString {
@@ -142,6 +143,7 @@ object NotebookMarkdown {
         sb.append('\n')
         if (block == Block.NONE) sb.append('\n')
         above = block
+        aboveIsItem = isList
       } else if (!tablesByOffset.containsKey(lineEnd) && !figuresByOffset.containsKey(lineEnd)) {
         if (sb.isNotEmpty() && !sb.endsWith("\n\n")) sb.append('\n')
         above = Block.NONE

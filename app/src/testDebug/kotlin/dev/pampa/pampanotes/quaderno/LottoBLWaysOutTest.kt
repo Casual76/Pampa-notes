@@ -79,6 +79,11 @@ class LottoBLWaysOutTest {
     assertThrows(LockedNoteActionBlocked::class.java) { export(locked, "vecchio.md") }
     assertEquals("Di prima", shelf.files.getValue("vecchio.md").decodeToString())
 
+    // A place in the cloud can say zero of a file it has not fetched yet.
+    shelf.files["nuvola.md"] = "Lontano".toByteArray(); shelf.unknown = "nuvola.md"
+    assertThrows(LockedNoteActionBlocked::class.java) { export(locked, "nuvola.md") }
+    assertEquals("Lontano", shelf.files.getValue("nuvola.md").decodeToString())
+
     assertEquals(1, export(open, "vecchio.md").completed)
     until { shelf.files.getValue("vecchio.md").decodeToString() == "# Aperta\n\nOnde\n" }
   }
@@ -205,12 +210,13 @@ class LottoBLWaysOutTest {
 /** A place chosen with the system picker, which has already made the file. */
 internal class Shelf : ContentProvider() {
   val files: MutableMap<String, ByteArray> = java.util.concurrent.ConcurrentHashMap()
+  var unknown = ""
   fun uri(name: String): Uri = DocumentsContract.buildDocumentUri(AUTHORITY, name)
 
   override fun onCreate() = true
   override fun getType(uri: Uri) = "text/markdown"
   override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) =
-    files[uri.lastPathSegment]?.let { MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>(it.size.toLong())) } }
+    files[uri.lastPathSegment]?.let { MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>(if (uri.lastPathSegment == unknown) 0L else it.size.toLong())) } }
 
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
     val name = requireNotNull(uri.lastPathSegment)

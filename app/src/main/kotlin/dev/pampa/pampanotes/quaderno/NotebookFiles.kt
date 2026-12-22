@@ -140,11 +140,13 @@ internal class NotebookFiles(
     }
   }.getOrNull().orEmpty()
 
-  private fun sizeOf(uri: Uri): Long? = runCatching {
-    resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+  /** Not only by the size it declares: some places say zero of a file they have not fetched yet. */
+  private fun isEmpty(uri: Uri): Boolean = runCatching {
+    val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
       if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
     }
-  }.getOrNull()
+    size == 0L && resolver.openInputStream(uri)?.use { it.read() } == -1
+  }.getOrDefault(false)
 
   internal fun title(uri: Uri): String {
     return displayName(uri).substringBeforeLast('.').filterNot(Char::isISOControl).trim().take(200)
@@ -405,7 +407,7 @@ internal class NotebookFiles(
     val failures = linkedMapOf<String, Int>()
     var completed = 0
     // The system has already made the file which was asked for. If nothing goes into it, it must not stay behind.
-    val empty = directory == null && sizeOf(uri) == 0L
+    val empty = directory == null && isEmpty(uri)
     val unlockedOnly: (NoteInfo) -> Boolean = { info ->
       if (info.locked) throw LockedNoteActionBlocked()
       true
