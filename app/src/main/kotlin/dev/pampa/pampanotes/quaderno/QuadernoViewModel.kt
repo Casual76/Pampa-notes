@@ -1124,6 +1124,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
           error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
           error is UnsupportedVoice -> R.string.qn_voice_unsupported
+          error is ImportTextTooLong -> R.string.qlottobl_text_too_long
           error is ChangedTranscriptionReview -> R.string.qn_orders_changed
           error is ChangedTranscriptionRoute -> if (failure == R.string.qn_transcription_failed)
             R.string.qn_orders_changed else R.string.qn_import_route_changed
@@ -1762,7 +1763,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     refresh()
     when (action) {
       // Una nota ripristinata torna nella sua cartella, anche se la cartella era nel cestino.
-      LibraryAction.Restore -> reviveFolders(selected)
+      LibraryAction.Restore -> {
+        reviveFolders(selected)
+        // Until now its folder was in the trash too, and the search had left the note out.
+        syncSearchIndexAsync()
+      }
       LibraryAction.Trash -> {
         val trashed = catalog.notes.filter { it.id in selected && it.trashedAt != null }.map { it.id }
         if (trashed.isNotEmpty()) offerUndo(context.getString(R.string.qnav_notes_trashed)) {
@@ -4311,8 +4316,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     refreshExportPreflight(savingIds!!, exportFormat)
   }
 
-  fun prepareExport(format: NotebookFormat, separate: Boolean): String {
-    val ids = requireNotNull(savingIds)
+  /** The name to offer for the file, or null if this export has already gone: two quick taps are one. */
+  fun prepareExport(format: NotebookFormat, separate: Boolean): String? {
+    val ids = savingIds ?: return null
     saved["export"] = ArrayList(ids)
     saved["separate"] = separate
     saved["format"] = format.name
@@ -4326,8 +4332,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     exportPreflightError = null
     exportPreflightLoading = false
     savingIds = null
-    val info = if (ids.size != 1) null else session?.state?.value?.document?.info
-      ?: catalog.notes.firstOrNull { it.id == ids.first() }
+    val info = if (ids.size != 1) null else session?.state?.value?.document?.info?.takeIf { it.id == ids.first() }
+      ?: catalog.notes.firstOrNull { it.id == ids.first() } ?: NoteInfo(id = ids.first())
     return files.fileName(info, format)
   }
 

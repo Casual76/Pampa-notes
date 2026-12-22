@@ -16,10 +16,24 @@ import kotlin.math.abs
  * - Rende espliciti con segnaposto leggibili gli elementi non testuali (sfondi PDF, immagini, grafia, nastri studio, registrazioni).
  */
 object NotebookMarkdown {
-  fun render(note: NotebookDocument, includeCurrentTranscript: Boolean = false): String =
-    StringWriter().also { write(note, it, includeCurrentTranscript) }.toString()
+  /** The words of the app which end up in the file: the core cannot read them from its resources. */
+  data class Labels(
+    val recordings: String = "Registrazioni",
+    val recording: (Int) -> String = { "Registrazione $it" },
+    val audioMissing: String = "audio non disponibile",
+    val pdf: (Int) -> String = { "Sfondo PDF · pagina $it" },
+    val image: String = "Immagine",
+    val images: (Int) -> String = { "Immagini sul foglio: $it" },
+    val missing: String = "non disponibile",
+    val missingImages: (Int) -> String = { "$it non disponibili" },
+    val ink: (Int) -> String = { "Appunti a mano libera · $it tratti" },
+    val tape: (Int) -> String = { "Nastri di ripasso · $it" },
+  )
 
-  fun write(note: NotebookDocument, output: Writer, includeCurrentTranscript: Boolean = false) {
+  fun render(note: NotebookDocument, includeCurrentTranscript: Boolean = false, labels: Labels = Labels()): String =
+    StringWriter().also { write(note, it, includeCurrentTranscript, labels) }.toString()
+
+  fun write(note: NotebookDocument, output: Writer, includeCurrentTranscript: Boolean = false, labels: Labels = Labels()) {
     require(!note.info.locked && note.info.trashedAt == null) { "Nota non esportabile in Markdown" }
     note.validate()
     val sb = StringBuilder()
@@ -39,19 +53,19 @@ object NotebookMarkdown {
         ensureBlankLine(sb)
         sb.append("---\n\n")
       }
-      writePage(sb, page, note.missingMedia)
+      writePage(sb, page, note.missingMedia, labels)
     }
 
     if (note.recordings.isNotEmpty()) {
       ensureBlankLine(sb)
-      sb.append("## Registrazioni\n\n")
+      sb.append("## ").append(labels.recordings).append("\n\n")
       note.recordings.forEachIndexed { index, rec ->
-        val label = rec.title.trim().ifEmpty { "Registrazione ${index + 1}" }
+        val label = rec.title.trim().ifEmpty { labels.recording(index + 1) }
         val durationMs = rec.parts.sumOf { it.effectiveDurationMs.coerceAtLeast(0L) }
         val missing = rec.parts.any { it.asset.sha256 in note.missingMedia }
         sb.append("- ").append(escapeInline(label))
         if (durationMs > 0L) sb.append(" (").append(formatDuration(durationMs)).append(")")
-        if (missing) sb.append(" — _audio non disponibile_")
+        if (missing) sb.append(" — _").append(labels.audioMissing).append("_")
         sb.append('\n')
         if (includeCurrentTranscript) {
           val current = rec.versions.firstOrNull { it.id == rec.currentVersion }
@@ -71,11 +85,13 @@ object NotebookMarkdown {
     output.flush()
   }
 
-  private fun writePage(sb: StringBuilder, page: NotePage, missingMedia: Set<String>) {
+  private enum class Block { NONE, LIST, QUOTE }
+
+  private fun writePage(sb: StringBuilder, page: NotePage, missingMedia: Set<String>, labels: Labels) {
     val pdf = page.pdf
     if (pdf != null) {
-      val missingSuffix = if (pdf.asset.sha256 in missingMedia) " · non disponibile" else ""
-      sb.append("> [Sfondo PDF · pagina ").append(pdf.index + 1).append(missingSuffix).append("]\n\n")
+      val missingSuffix = if (pdf.asset.sha256 in missingMedia) " · ${labels.missing}" else ""
+      sb.append("> [").append(labels.pdf(pdf.index + 1)).append(missingSuffix).append("]\n\n")
     }
 
     val text = page.text
@@ -90,6 +106,8 @@ object NotebookMarkdown {
     val emittedFigureOffsets = hashSetOf<Int>()
     val emittedTableOffsets = hashSetOf<Int>()
 
+    // In Markdown a line right below an item or a quotation belongs to it. Only a blank line ends them.
+    var above = Block.NONE
     var lineStart = 0
     while (lineStart <= raw.length) {
       val newline = raw.indexOf('\n', lineStart)
@@ -101,6 +119,13 @@ object NotebookMarkdown {
 
       if (lineText.isNotEmpty()) {
         val headingLevel = detectHeadingLevel(lineStart, lineEnd, runs, style)
+        val isList = style.list != ParagraphList.NONE
+        val block = if (style.quote) Block.QUOTE else if (isList) Block.LIST else Block.NONE
+        when {
+          continuation -> Unit
+          above == Block.QUOTE && block == Block.QUOTE -> sb.append(">\n")
+          above != Block.NONE && above != block -> ensureBlankLine(sb)
+        }
         val prefix = buildString {
           if (style.quote) append("> ")
           if (style.indent > 0 && headingLevel == 0) append("  ".repeat(style.indent.coerceAtMost(6)))
@@ -115,15 +140,17 @@ object NotebookMarkdown {
         sb.append(prefix)
         sb.append(renderInline(raw, lineStart, lineEnd, runs, links, stripHeadingBold = headingLevel > 0))
         sb.append('\n')
-        val isList = style.list != ParagraphList.NONE
-        if (!isList && !style.quote) sb.append('\n')
+        if (block == Block.NONE) sb.append('\n')
+        above = block
       } else if (!tablesByOffset.containsKey(lineEnd) && !figuresByOffset.containsKey(lineEnd)) {
         if (sb.isNotEmpty() && !sb.endsWith("\n\n")) sb.append('\n')
+        above = Block.NONE
       }
 
       if (newline >= 0) {
         tablesByOffset[newline]?.let { tables ->
           emittedTableOffsets += newline
+          above = Block.NONE
           for (table in tables) {
             ensureBlankLine(sb)
             writeTable(sb, table)
@@ -132,11 +159,12 @@ object NotebookMarkdown {
         }
         figuresByOffset[newline]?.let { figs ->
           emittedFigureOffsets += newline
+          above = Block.NONE
           for (fig in figs) {
             ensureBlankLine(sb)
             val img = fig.imageId?.let(imagesById::get)
             val missing = img != null && img.asset.sha256 in missingMedia
-            sb.append("> [Immagine").append(if (missing) " · non disponibile" else "").append("]\n\n")
+            sb.append("> [").append(labels.image).append(if (missing) " · ${labels.missing}" else "").append("]\n\n")
           }
         }
         lineStart = newline + 1
@@ -160,7 +188,7 @@ object NotebookMarkdown {
         ensureBlankLine(sb)
         val img = fig.imageId?.let(imagesById::get)
         val missing = img != null && img.asset.sha256 in missingMedia
-        sb.append("> [Immagine").append(if (missing) " · non disponibile" else "").append("]\n\n")
+        sb.append("> [").append(labels.image).append(if (missing) " · ${labels.missing}" else "").append("]\n\n")
       }
     }
 
@@ -168,8 +196,8 @@ object NotebookMarkdown {
     if (freeImages.isNotEmpty()) {
       ensureBlankLine(sb)
       val missingCount = freeImages.count { it.asset.sha256 in missingMedia }
-      sb.append("> [Immagini sul foglio: ").append(freeImages.size)
-      if (missingCount > 0) sb.append(" (").append(missingCount).append(" non disponibili)")
+      sb.append("> [").append(labels.images(freeImages.size))
+      if (missingCount > 0) sb.append(" (").append(labels.missingImages(missingCount)).append(")")
       sb.append("]\n\n")
     }
 
@@ -178,8 +206,8 @@ object NotebookMarkdown {
     if (visibleInk > 0 || visibleTape > 0) {
       ensureBlankLine(sb)
       val parts = buildList {
-        if (visibleInk > 0) add("Appunti a mano libera · $visibleInk tratti")
-        if (visibleTape > 0) add("Nastri di ripasso · $visibleTape")
+        if (visibleInk > 0) add(labels.ink(visibleInk))
+        if (visibleTape > 0) add(labels.tape(visibleTape))
       }
       sb.append("> [").append(parts.joinToString(" · ")).append("]\n\n")
     }

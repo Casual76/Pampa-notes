@@ -1030,7 +1030,7 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       val effectiveSeparate = if (!multiple) false else if (!supportsJoin) true else model.exportSeparate
       val exportFailedText = stringResource(R.string.qn_export_failed)
       fun save(type: NotebookFormat, separate: Boolean) {
-        val name = model.prepareExport(type, separate)
+        val name = model.prepareExport(type, separate) ?: return
         try {
           if (separate) folder.launch(null)
           else when (type) {

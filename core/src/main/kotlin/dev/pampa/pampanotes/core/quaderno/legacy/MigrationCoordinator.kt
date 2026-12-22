@@ -325,6 +325,8 @@ class MigrationCoordinator(
           preserveOriginal = true,
           rawOriginalBytes = rawBytes,
         )
+        // Lotto BL · Half a text is not a migrated text: the source stays where it is, and the item says that it failed.
+        require(MarkdownImportWarning.TRUNCATED_LARGE_INPUT !in prepared.warnings) { "Testo oltre il limite di una nota" }
         val preId = newId()
         reserveIds(listOf(preId))
         val doc = prepared.document.copy(

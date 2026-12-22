@@ -619,7 +619,7 @@ class QuadernoFlowTest {
     rule.runOnIdle {
       assertThrows(IllegalArgumentException::class.java) { model.orderExport(listOf(ids[0], ids[0], ids[1])) }
       model.orderExport(ordered)
-      assertTrue(model.prepareExport(NotebookFormat.PDF, false).endsWith(".pdf"))
+      assertTrue(model.prepareExport(NotebookFormat.PDF, false)!!.endsWith(".pdf"))
     }
     assertEquals(ordered, saved.get<ArrayList<String>>("export"))
   }

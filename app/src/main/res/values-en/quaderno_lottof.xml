@@ -48,15 +48,15 @@
   </plurals>
   <string name="qlottof_backup_target_selected">Selected generation: %1$s</string>
 
-  <string name="qlottof_conflict_diff_title">Session vs Disk comparison</string>
-  <string name="qlottof_conflict_col_session">Session</string>
-  <string name="qlottof_conflict_col_disk">Disk</string>
+  <string name="qlottof_conflict_diff_title">The two versions</string>
+  <string name="qlottof_conflict_col_session">Open here</string>
+  <string name="qlottof_conflict_col_disk">The other</string>
   <string name="qlottof_conflict_row_updated">Updated</string>
   <string name="qlottof_conflict_row_pages">Pages</string>
   <string name="qlottof_conflict_row_words">Words</string>
   <string name="qlottof_conflict_row_strokes">Strokes</string>
   <string name="qlottof_conflict_row_voice">Recordings</string>
-  <string name="qlottof_conflict_disk_missing">The disk copy is no longer available (it may have been deleted or moved).</string>
+  <string name="qlottof_conflict_disk_missing">The other version is no longer there: it may have been deleted. The one open here can be saved as a new note.</string>
   <string name="qlottof_conflict_protected">Protected note: content counts stay hidden until unlocked.</string>
 
   <plurals name="qlottof_missing_banner_note">

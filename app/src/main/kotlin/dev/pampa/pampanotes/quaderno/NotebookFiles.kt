@@ -3,11 +3,13 @@ package dev.pampa.pampanotes.quaderno
 import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
+import dev.pampa.pampanotes.core.importing.PlainTextExtractor
 import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
@@ -19,6 +21,7 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
@@ -32,8 +35,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Job
@@ -85,6 +87,10 @@ internal data class ExportRequest(
 internal data class Delivery(val completed: Int, val failures: Map<String, Int>)
 
 internal class NoImportSpace : IOException()
+/** More text than a note takes. It is refused as a whole: a note which stops in the middle would look like all of it. */
+internal class ImportTextTooLong : IOException()
+private const val MAX_TEXT_BYTES = 8L shl 20
+private const val MAX_TEXT_CHARS = 512_000
 private const val HEAD_BYTES = 8192
 internal class UnavailableAudio(cause: Throwable) : IOException(cause)
 internal class UnsupportedVoice(cause: Throwable) : IOException(cause)
@@ -134,6 +140,12 @@ internal class NotebookFiles(
     }
   }.getOrNull().orEmpty()
 
+  private fun sizeOf(uri: Uri): Long? = runCatching {
+    resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+    }
+  }.getOrNull()
+
   internal fun title(uri: Uri): String {
     return displayName(uri).substringBeforeLast('.').filterNot(Char::isISOControl).trim().take(200)
       .trimEnd { it.isHighSurrogate() }
@@ -176,23 +188,24 @@ internal class NotebookFiles(
     }
   }
 
-  private fun decodeMarkdownUtf8IfApplicable(uri: Uri, source: File): Pair<String, ByteArray>? {
-    if (!looksMarkdown(uri)) return null
-    val len = source.length()
-    if (len !in 1L..(8L shl 20)) return null
+  /** A file which says to be a text, in the encoding it was saved in. Null when it is something else, whatever its name. */
+  private fun textOf(uri: Uri, source: File): Pair<String, ByteArray>? {
+    if (!looksMarkdown(uri) && !looksText(uri)) return null
+    if (source.length() > MAX_TEXT_BYTES) throw ImportTextTooLong()
     val bytes = source.readBytes()
-    if (bytes.any { it == 0.toByte() }) return null
-    return try {
-      val text = Charsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(bytes))
-        .toString()
-        .removePrefix("\uFEFF")
-      text to bytes
-    } catch (_: Exception) {
-      null
+    // What is neither UTF-8 nor UTF-16 comes from an older Windows, whose quotation marks Latin-1 does not have.
+    val charset = PlainTextExtractor.detectCharset(bytes).let { if (it == Charsets.ISO_8859_1) Charset.forName("windows-1252") else it }
+    val text = String(bytes, charset).removePrefix("\uFEFF")
+    return if ('\u0000' in text) null else text to bytes
+  }
+
+  private fun plainNote(text: String, title: String, folder: String): NotebookDocument {
+    val words = try {
+      SharedText.read(PlainTextExtractor.normalizeNewlines(text), MAX_TEXT_CHARS)
+    } catch (_: SharedTextTooLong) {
+      throw ImportTextTooLong()
     }
+    return NotebookDocument(info = NoteInfo(title = title, folderId = folder), pages = listOf(NotePage(text = words ?: PageText())))
   }
 
   suspend fun prepare(
@@ -250,9 +263,14 @@ internal class NotebookFiles(
         }
         return ImportPreview(temp, folder, listOf(voice.document), voice.files, IncomingKind.VOICE)
       }
-      val decodedMarkdown = decodeMarkdownUtf8IfApplicable(uri, source)
-      if (decodedMarkdown != null) {
-        val (markdownText, rawBytes) = decodedMarkdown
+      val pdf = prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())
+      val words = if (pdf) null else textOf(uri, source)
+      if (words != null && !looksMarkdown(uri)) {
+        val imported = store.save(plainNote(words.first, title(uri), folder))
+        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+      }
+      if (words != null) {
+        val (markdownText, rawBytes) = words
         val prepared = NotebookMarkdownImport.parse(
           markdown = markdownText,
           title = title(uri).ifBlank { null },
@@ -260,6 +278,7 @@ internal class NotebookFiles(
           preserveOriginal = true,
           rawOriginalBytes = rawBytes,
         )
+        if (MarkdownImportWarning.TRUNCATED_LARGE_INPUT in prepared.warnings) throw ImportTextTooLong()
         val origAsset = prepared.originalAsset
         val origBytes = prepared.originalBytes
         val assets = if (origAsset != null && origBytes != null) {
@@ -269,7 +288,7 @@ internal class NotebookFiles(
         val imported = store.save(prepared.document, assets)
         return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
       }
-      val page = if (prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) {
+      val page = if (pdf) {
         media.pdfNote(source, title(uri), folder)
       } else {
         media.imageNote(source, title(uri), folder)
@@ -371,7 +390,7 @@ internal class NotebookFiles(
         val note = store.load(ids.single())
         if (note.info.locked) throw LockedNoteActionBlocked()
         prepared.bufferedWriter(Charsets.UTF_8).use { writer ->
-          NotebookMarkdown.write(note, writer)
+          NotebookMarkdown.write(note, writer, labels = markdownLabels(context))
         }
       }
     }
@@ -385,6 +404,8 @@ internal class NotebookFiles(
     val format = request.format
     val failures = linkedMapOf<String, Int>()
     var completed = 0
+    // The system has already made the file which was asked for. If nothing goes into it, it must not stay behind.
+    val empty = directory == null && sizeOf(uri) == 0L
     val unlockedOnly: (NoteInfo) -> Boolean = { info ->
       if (info.locked) throw LockedNoteActionBlocked()
       true
@@ -410,10 +431,10 @@ internal class NotebookFiles(
           created = directory.createFile(format.mime, name) ?: throw IOException("No file created")
         }
         if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
-        val stream = resolver.openOutputStream(created?.uri ?: uri, "wt") ?: throw IOException("Cannot save")
-        stream.use { output ->
-          if (context.noteRevisions(store, ids, unlockedOnly) != selected) throw StaleRevision()
-          store.deliver(selected, allowed = unlockedOnly) {
+        store.deliver(selected, allowed = unlockedOnly) {
+          // Only now: opening a file which was there before already empties it.
+          val stream = resolver.openOutputStream(created?.uri ?: uri, "wt") ?: throw IOException("Cannot save")
+          stream.use { output ->
             prepared.inputStream().use { input ->
               val buffer = ByteArray(65536)
               while (true) {
@@ -429,6 +450,7 @@ internal class NotebookFiles(
         completed++
       } catch (error: Exception) {
         runCatching { created?.delete() }
+        if (empty) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
         task.ensureActive()
         if (error is UnclassifiedFolder || error is LockedNoteActionBlocked) throw error
         if (directory == null) throw error
@@ -445,4 +467,19 @@ internal class NotebookFiles(
     }
     return Delivery(completed, failures)
   }
+}
+
+private fun markdownLabels(context: Context) = context.resources.let { words ->
+  NotebookMarkdown.Labels(
+    recordings = words.getString(R.string.qlottobl_md_recordings),
+    recording = { words.getString(R.string.qn_record_name, it) },
+    audioMissing = words.getString(R.string.qlottobl_md_audio_missing),
+    pdf = { words.getString(R.string.qlottobl_md_pdf, it) },
+    image = words.getString(R.string.qlottobl_md_image),
+    images = { words.getQuantityString(R.plurals.qlottobl_md_images, it, it) },
+    missing = words.getString(R.string.qlottobl_md_missing),
+    missingImages = { words.getQuantityString(R.plurals.qlottobl_md_missing_images, it, it) },
+    ink = { words.getQuantityString(R.plurals.qlottobl_md_ink, it, it) },
+    tape = { words.getQuantityString(R.plurals.qlottobl_md_tape, it, it) },
+  )
 }
