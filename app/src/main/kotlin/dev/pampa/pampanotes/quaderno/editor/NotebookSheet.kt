@@ -30,7 +30,9 @@ import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.quaderno.DroppedFiles
 import dev.pampa.pampanotes.quaderno.InkClipboard
+import dev.pampa.pampanotes.quaderno.SharedContent
 import dev.pampa.pampanotes.quaderno.SharedText
 import dev.pampa.pampanotes.quaderno.SharedTextTooLong
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
@@ -98,6 +100,7 @@ internal open class NotebookSheet(
   var onSelection: (Set<String>) -> Unit = {}
   var onImage: (PageImage) -> Unit = {}
   var onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean = { _, _, _ -> false }
+  var onDroppedFiles: (SharedContent) -> Unit = {}
   /** False while a panel lies over the page: text dropped on it is not for the note below. */
   var acceptsDroppedText = true
   var onOverflow: (Int?) -> Unit = {}
@@ -1927,7 +1930,15 @@ internal open class NotebookSheet(
     if (!strip.continuous && target != targetPage.id) return false
     val point = screenToPage(dropScreen, slot)
     if (point.x !in 0.0..targetPage.width.toDouble() || point.y !in 0.0..targetPage.height.toDouble()) return false
-    val photo = IncomingPhoto.fromDrop(context, event) ?: return dropText(slot.index, point, event.clipData ?: return false)
+    val clip = event.clipData ?: return false
+    if (IncomingPhoto.fromClip(clip) == null) {
+      // Several photos, or a text file: they ask for a note, as when they are shared.
+      if (DroppedFiles.files(clip).isEmpty()) return dropText(slot.index, point, clip)
+      if (!acceptsDroppedText) return false
+      onDroppedFiles(DroppedFiles.take(context, event) ?: return false)
+      return true
+    }
+    val photo = IncomingPhoto.fromDrop(context, event) ?: return false
     return photo.offer {
       editor.finishEditing()
       onIncomingPhoto(targetPage.id, point, it)

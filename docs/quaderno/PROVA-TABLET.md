@@ -42,7 +42,7 @@ Queste si possono fare quando si vuole, anche prima delle altre.
 
 16. Condividi verso Quaderno una frase dal browser, una da WhatsApp e un link da YouTube. Prova nota nuova, nota aperta e una nota scritta a mano: il testo non deve finire sopra la grafia e il link deve aprirsi con un tocco.
 17. Da Samsung Notes condividi una nota come file verso Quaderno. Dall’app File apri un PDF e un audio scegliendo Quaderno. Devono comparire le stesse domande di quando importi da dentro l’app.
-18. Metti Quaderno accanto al browser e trascina una frase sul foglio: deve entrare dove la lasci. Un Annulla deve toglierla tutta.
+18. Metti Quaderno accanto al browser e trascina una frase sul foglio: deve entrare dove la lasci. Un Annulla deve toglierla tutta. Poi dall’app File trascina un PDF e una nota di Samsung Notes salvata come `.sdocx`: devono comparire le stesse domande della condivisione.
 
 ## Una settimana vera
 

@@ -27,6 +27,8 @@ internal class SharedContent(
   val refused: Int = 0,
   val text: CharSequence? = null,
   val subject: CharSequence? = null,
+  /** Gives back the permission to read a file which was dropped here, once it has been copied. */
+  val release: () -> Unit = {},
 ) {
   val hasText get() = !text.isNullOrBlank()
 }

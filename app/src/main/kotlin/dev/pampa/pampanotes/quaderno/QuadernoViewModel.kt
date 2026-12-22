@@ -2589,6 +2589,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val given = shared.uris.distinct()
     val selected = given.filter { isAllowedShareUri(it, context.packageName) }.take(MAX_SHARED_FILES)
     if (selected.isEmpty() && !shared.hasText) {
+      shared.release()
       message = context.getString(R.string.qnav_share_unsupported)
       return
     }
@@ -2604,6 +2605,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           try {
             receiveShared(shared, selected, shared.refused + given.size - selected.size)
           } finally {
+            shared.release()
             notice.cancel()
             preparing = null
             importProgress = null

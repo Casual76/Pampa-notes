@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -752,7 +753,10 @@ class OtherAppsTest {
     assertEquals(app.getString(R.string.qnav_share_text_long), model.message)
     rule.runOnIdle { model.dismissMessage() }
     assertFalse("blank", drop(words(" \u0000 "), at))
-    assertFalse("an address of this device", drop(ClipData.newRawUri("", Uri.parse("content://$link/1")), at))
+    drop(ClipData.newRawUri("", Uri.parse("content://$link/1")), at)
+    ready(app.getString(R.string.qnav_share_unsupported))
+    assertEquals("an address of this device is not a text", "Appunti", page.text.value)
+    rule.runOnIdle { model.dismissMessage() }
     // Aria has a field of its own.
     rule.runOnIdle { model.ariaFromPage(AriaFocus(page.id, null, null, null)) }
     until { model.aria.state.value != null }; rule.waitForIdle()
@@ -765,6 +769,102 @@ class OtherAppsTest {
     assertEquals("Appunti", page.text.value)
     assertTrue(drop(words("Da fuori"), at))
     assertTrue(page.text.value.endsWith("Da fuori"))
+  }
+
+  // ---------- 4b · Files dragged from another window ----------
+
+  private fun clip(type: String, vararg files: Uri) =
+    ClipData(ClipDescription("", arrayOf(type)), ClipData.Item(files.first())).apply { files.drop(1).forEach { addItem(ClipData.Item(it)) } }
+
+  /** On the window, away from any sheet: null for a drag which nobody there wants. */
+  private fun dropOnWindow(clip: ClipData, inside: Any? = null, above: () -> Unit = {}): Boolean {
+    val window = controller.get().window.decorView
+    fun send(action: Int) = rule.runOnIdle<Boolean> {
+      window.dispatchDragEvent(DragEventBuilder.newBuilder().setAction(action).setX(window.width / 2f).setY(window.height / 2f)
+        .setClipDescription(clip.description).setLocalState(inside).apply { if (action == DragEvent.ACTION_DROP) setClipData(clip) }.build())
+    }
+    send(DragEvent.ACTION_DRAG_STARTED); send(DragEvent.ACTION_DRAG_ENTERED); send(DragEvent.ACTION_DRAG_LOCATION)
+    rule.waitForIdle(); above()
+    return send(DragEvent.ACTION_DROP).also { send(DragEvent.ACTION_DRAG_ENDED); rule.waitForIdle() }
+  }
+
+  @Test fun aFileDraggedOnANoteAsksWhatASharedOneAsks() {
+    note("aperta", "Appunti")
+    start()
+    val files = listOf(Triple("Ottica.sdocx", "application/sdoc", samsung()), Triple("Portata.pn", "application/octet-stream", portable()),
+      Triple("Lezione.wav", "audio/x-wav", voice()))
+    for ((name, type, bytes) in files) for (reading in listOf(false, true)) {
+      rule.runOnIdle { model.open("aperta") }; ready()
+      canvas().readingOnly = reading
+      assertTrue("$name reading=$reading", drop(clip(type, other.offer(name, type, bytes)), SheetPoint(300.0, 300.0)))
+      ready()
+      assertNotEquals("aperta", model.session?.noteId)
+      assertTrue(name, model.preview != null || model.session != null)
+      rule.runOnIdle { model.cancelImport(); if (model.session != null) model.close() }; ready()
+    }
+    assertEquals("Appunti", store.load("aperta").pages.single().text.value)
+    nothingLeftBehind()
+  }
+
+  @Test fun severalPhotosDroppedOnANoteAskWhereAndCanEnterIt() {
+    note("aperta", "Appunti")
+    start(open = "aperta")
+    val photos = Array(2) { other.offer("sole$it.png", "image/png", photo()) }
+    assertTrue(drop(clip("image/png", *photos), SheetPoint(300.0, 500.0)))
+    ready()
+    sheetText().assertExists()
+    openNote(app.resources.getQuantityString(R.plurals.qnav_share_added, 2, 2))
+    assertEquals(2, page.images.size)
+    nothingLeftBehind()
+  }
+
+  @Test fun theLibraryTakesWordsPhotosAndFiles() {
+    start()
+    assertTrue(dropOnWindow(words("Una frase")) { rule.onNodeWithTag("qdrop:above").assertExists() })
+    rule.onNodeWithTag("qdrop:above").assertDoesNotExist()
+    ready(); sheetText().assertExists()
+    newNote()
+    assertEquals("Una frase", page.text.value)
+    rule.runOnIdle { model.close() }; ready()
+
+    assertTrue(dropOnWindow(clip("image/png", other.offer("sole.png", "image/png", photo())))); ready()
+    sheetText().assertExists()
+    rule.runOnIdle { model.dismissIncomingShare() }; ready()
+
+    assertTrue(dropOnWindow(clip("application/sdoc", other.offer("Ottica.sdocx", "application/sdoc", samsung())))); ready()
+    assertNotNull(model.preview)
+    rule.runOnIdle { model.cancelImport() }; ready()
+    nothingLeftBehind()
+  }
+
+  @Test fun whatMovesInsideQuadernoOrIsNoFileIsLeftAlone() {
+    note("aperta", "Appunti")
+    start()
+    val file = clip("application/sdoc", other.offer("Ottica.sdocx", "application/sdoc", samsung()))
+    assertFalse("from this window", dropOnWindow(file, inside = Any()) { rule.onNodeWithTag("qdrop:above").assertDoesNotExist() })
+    ready(); assertNull(model.preview)
+    // Over an open note a sentence belongs to its sheet, and to nobody else.
+    rule.runOnIdle { model.open("aperta") }; ready()
+    canvas().readingOnly = true
+    assertFalse(drop(words("Da fuori"), SheetPoint(300.0, 500.0)))
+    ready(); assertNull(model.incomingShare)
+    assertEquals("Appunti", page.text.value)
+  }
+
+  @Test fun thePermissionIsGivenBackOnceWhateverHappens() {
+    start()
+    var given = 0
+    fun receive(vararg files: Uri, message: String? = null) {
+      given = 0
+      rule.runOnIdle { model.receiveShare(SharedContent(files.toList(), release = { given++ })) }
+      ready(message)
+      assertEquals(1, given)
+      rule.runOnIdle { model.dismissMessage(); model.cancelImport(); model.dismissIncomingShare() }; ready()
+    }
+    receive(other.offer("sole.png", "image/png", photo()))
+    receive(other.offer("Ottica.sdocx", "application/sdoc", samsung()))
+    receive(other.offer("rotto.sdocx", "application/sdoc", samsung().copyOf(200)), message = app.getString(R.string.qn_import_failed))
+    receive(Uri.parse("file:///data/local/tmp/a.pdf"), message = app.getString(R.string.qnav_share_unsupported))
   }
 
   // ---------- 5 · Several things together ----------
