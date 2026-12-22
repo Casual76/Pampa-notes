@@ -119,28 +119,40 @@ internal class NotebookAria(
       synchronized(thumbnailCache) { thumbnailCache.remove(region) }
       return null
     }
-    val decoded = withContext(Dispatchers.IO) {
-      val info = runCatching { store.inspect(region.note.id).info }.getOrNull() ?: return@withContext null
-      if (info.locked || info.trashedAt != null || !allowed(info)) return@withContext null
-      val png = runCatching {
-        renderer.prepare(region) { target ->
-          val currentInfo = runCatching { store.inspect(target.note.id).info }.getOrNull() ?: return@prepare false
-          !currentInfo.locked && currentInfo.trashedAt == null && allowed(currentInfo)
-        }
-      }.getOrNull() ?: return@withContext null
-      decodeBoundedBitmap(png, THUMBNAIL_MAX_PX)
-    } ?: return null
-    val latestAllowed = access()
-    val stillSafe = withContext(Dispatchers.IO) {
-      val info = runCatching { store.inspect(region.note.id).info }.getOrNull()
-      info != null && !info.locked && info.trashedAt == null && latestAllowed(info)
+    var decoded: Bitmap? = null
+    try {
+      val bitmap = withContext(Dispatchers.IO) {
+        val info = runCatching { store.inspect(region.note.id).info }.getOrNull() ?: return@withContext null
+        if (info.locked || info.trashedAt != null || !allowed(info)) return@withContext null
+        val png = try {
+          renderer.prepare(region) { target ->
+            val currentInfo = runCatching { store.inspect(target.note.id).info }.getOrNull() ?: return@prepare false
+            !currentInfo.locked && currentInfo.trashedAt == null && allowed(currentInfo)
+          }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        } ?: return@withContext null
+        decodeBoundedBitmap(png, THUMBNAIL_MAX_PX)?.also { decoded = it }
+      } ?: return null
+      val latestAllowed = access()
+      val stillSafe = withContext(Dispatchers.IO) {
+        val info = runCatching { store.inspect(region.note.id).info }.getOrNull()
+        info != null && !info.locked && info.trashedAt == null && latestAllowed(info)
+      }
+      if (!stillSafe || sequence != ticket || ui.value == null || region.note.id !in ids) {
+        decoded = null
+        bitmap.recycle()
+        return null
+      }
+      synchronized(thumbnailCache) { thumbnailCache.put(region, bitmap) }
+      decoded = null
+      return bitmap
+    } catch (failure: Throwable) {
+      decoded?.recycle()
+      throw failure
     }
-    if (!stillSafe || sequence != ticket || ui.value == null || region.note.id !in ids) {
-      decoded.recycle()
-      return null
-    }
-    synchronized(thumbnailCache) { thumbnailCache.put(region, decoded) }
-    return decoded
   }
 
   fun toggleImage(index: Int) {

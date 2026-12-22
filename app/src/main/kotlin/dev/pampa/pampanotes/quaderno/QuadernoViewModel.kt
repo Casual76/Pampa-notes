@@ -2113,6 +2113,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val previous = referenceDoc
       if (previous != null && previous.info.locked && previous.info.id != active.noteId && previous.info.id != id) {
         revokeClipboard(previous.info.id)
+        TextTableRenderer.clearCache()
         access = access.revoke(previous.info.id)
       }
       newlyUnlocked = false
@@ -2136,6 +2137,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<Boolean>("referenceDark")
     if (previous.info.locked && previous.info.id != session?.noteId) {
       revokeClipboard(previous.info.id)
+      TextTableRenderer.clearCache()
       access = access.revoke(previous.info.id)
     }
   }
@@ -2871,6 +2873,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       // H2 · Convalida e dispone tutte le foto PRIMA di creare la nota, così non resta mai una nota vuota orfana.
       val placed = withContext(Dispatchers.IO) { stagePlacements(template, share.files) }
+      if (incomingShare !== share) return@operation
       if (placed.isEmpty() && share.text == null) {
         incomingShare = null
         withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(share.batchDir) }
@@ -2906,12 +2909,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (share.title.isEmpty()) openedFirstLine = ""
         val active = requireNotNull(session)
         handedOff = true
-        commitStagedPlacements(active, placed, share.batchDir, afterText = share.text != null)
+        commitStagedPlacements(active, placed, share, afterText = share.text != null)
         refresh()
       } finally {
         if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(share.batchDir) }
       }
     }
+  }
+
+  /** Going back to the gallery while the photos are being placed matters only to a protected note, which closes. */
+  private fun canApplyShareTo(active: NotebookSession, bgBefore: Long): Boolean {
+    if (session !== active) return false
+    val state = active.state.value
+    val info = state.document.info
+    if (state.save == SaveState.CONFLICT || info.trashedAt != null) return false
+    return !info.locked || !relocked && info.id in unlockedNoteIds && backgroundGeneration == bgBefore
   }
 
   fun applyIncomingShareToNote(noteId: String) {
@@ -2927,6 +2939,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return
     }
     operation(if (share.text == null) R.string.qn_photo_failed else R.string.qn_failed) {
+      val bgBefore = backgroundGeneration
       val folders = context.notebookFolders()
       if (sameOpen) {
         val active = requireNotNull(session)
@@ -2938,7 +2951,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           message = context.getString(if (info.locked) R.string.qlock_action_blocked else R.string.qn_failed)
           return@operation
         }
-        val placed = withContext(Dispatchers.IO) { stagePlacements(state.page, share.files) }
+        // Lotto BH · Calcola la geometria delle foto sulla vera pagina di destinazione (`last()` se precede testo).
+        val geometryPage = if (share.text != null) state.document.pages.last() else state.page
+        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files) }
+        // The sheet stays open while the photos are read. Sent away meanwhile, its files are already gone.
+        if (incomingShare !== share) return@operation
+        // Lotto BH · Ricontrolla sessione e autorizzazione D54 dopo la sospensione IO (es. app in background -> relock).
+        if (!canApplyShareTo(active, bgBefore)) {
+          message = context.getString(if (active.state.value.document.info.locked) R.string.qlock_action_blocked else R.string.qn_failed)
+          return@operation
+        }
         val arrived = share.text?.let { appendShared(active, it) }
         if (share.text != null && arrived == null) {
           message = context.getString(R.string.qn_failed)
@@ -2946,11 +2968,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         incomingShare = null
         dismissCompetingModals(keepIncomingShare = true)
-        commitStagedPlacements(active, placed, share.batchDir, afterText = arrived != null)
+        commitStagedPlacements(active, placed, share, afterText = arrived != null, bgBefore = bgBefore)
         showArrival(active, arrived)
         refresh()
       } else {
-        // H3 / D54 · Convalida la nota di destinazione PRIMA di chiudere la nota aperta o svuotare `incomingShare`.
+        // H3 / D54 · Convalida la nota di destinazione e dispone le foto PRIMA di chiudere la nota aperta o svuotare `incomingShare`.
         val opening = prepareEditor(noteId)
         val doc = opening.document
         check(doc.draft == null)
@@ -2958,6 +2980,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           message = context.getString(R.string.qlock_action_blocked)
           return@operation
         }
+        // Without a text the photos go where the note opens, which is the page read last.
+        val geometryPage = if (share.text != null) doc.pages.last()
+          else reading.lastPage(doc).let { shown -> doc.pages.firstOrNull { it.id == shown } } ?: doc.pages.first()
+        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files) }
+        if (incomingShare !== share) return@operation
         incomingShare = null
         var handedOff = false
         try {
@@ -2971,10 +2998,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
           activate(opening)
           val active = requireNotNull(session)
-          val arrived = share.text?.let { requireNotNull(appendShared(active, it)) }
-          val placed = withContext(Dispatchers.IO) { stagePlacements(active.state.value.page, share.files) }
+          val arrived = if (share.text != null) {
+            appendShared(active, share.text) ?: run {
+              // Lotto BH · Non scarta i file condivisi se il testo non entra (es. limite pagine/caratteri).
+              incomingShare = share
+              handedOff = true
+              message = context.getString(R.string.qn_failed)
+              return@operation
+            }
+          } else null
           handedOff = true
-          commitStagedPlacements(active, placed, share.batchDir, afterText = arrived != null)
+          commitStagedPlacements(active, placed, share, afterText = arrived != null, bgBefore = bgBefore)
           showArrival(active, arrived)
           refresh()
         } finally {
@@ -3031,23 +3065,34 @@ internal class QuadernoViewModel @JvmOverloads constructor(
    * H2 · Trasferisce la proprietà dei file accettati a `NotebookSession.addImage` (`onSaved` cancella il file e la
    * cartella solo quando vuota), così un errore transitorio o `SaveState.FAILED` non lascia mai `pendingFiles` su un
    * percorso già cancellato. Solo i file non accettati vengono rimossi subito nel `finally`.
+   * Se la nota si ricopre (D54) o va in conflitto a metà, le foto rimaste tornano in [incomingShare]: il testo è già entrato.
    */
   private suspend fun commitStagedPlacements(
     active: NotebookSession,
     placed: List<Pair<PageImage, File>>,
-    batchDir: File,
+    share: IncomingPhotoShare,
     afterText: Boolean = false,
+    bgBefore: Long? = null,
   ) {
+    val batchDir = share.batchDir
     val ownedBySession = hashSetOf<File>()
+    var waiting = emptyList<File>()
     var added = 0
+    var blockedByLock = false
     try {
-      // H2-b · Ricontrolla CONFLICT subito prima di mutare (può sopraggiungere durante la decodifica IO).
-      if (active.state.value.save == SaveState.CONFLICT) {
-        message = context.getString(R.string.qn_failed)
+      // H2-b / Lotto BH · Ricontrolla CONFLICT e autorizzazione D54 subito prima di mutare e dopo ogni sospensione.
+      fun canMutate(): Boolean = bgBefore == null || canApplyShareTo(active, bgBefore)
+      if (active.state.value.save == SaveState.CONFLICT || !canMutate()) {
+        blockedByLock = active.state.value.document.info.locked
+        message = context.getString(if (blockedByLock) R.string.qlock_action_blocked else R.string.qn_failed)
+        waiting = placed.map { it.second }
         return
       }
       for ((image, file) in placed) {
-        if (active.state.value.save == SaveState.CONFLICT) break
+        if (active.state.value.save == SaveState.CONFLICT || !canMutate()) {
+          blockedByLock = active.state.value.document.info.locked && !canMutate()
+          break
+        }
         val page = active.state.value.page
         val saved = {
           file.delete()
@@ -3059,6 +3104,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val fitted = if (!afterText) null else withContext(Dispatchers.Default) {
           runCatching { page.fitTextPhoto(context, image, end, active.state.value.document.paginated) }.getOrNull()
         }
+        if (active.state.value.save == SaveState.CONFLICT || !canMutate()) {
+          blockedByLock = active.state.value.document.info.locked && !canMutate()
+          break
+        }
         val taken = if (fitted == null) active.addImage(page.id, image, file, saved)
           else active.addTextPhoto(page.id, fitted, file, PhotoCursor(page.text.value, end), saved)
         if (taken) {
@@ -3066,15 +3115,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           added++
         }
       }
-      if (!active.flush()) message = context.getString(R.string.qn_failed)
-      else if (added > 0 && message == null) {
+      if (blockedByLock || active.state.value.save == SaveState.CONFLICT) waiting = placed.map { it.second } - ownedBySession
+      if (blockedByLock) {
+        if (message == null) message = context.getString(R.string.qlock_action_blocked)
+        if (added > 0 && !active.flush()) message = context.getString(R.string.qn_failed)
+      } else if (!active.flush()) {
+        message = context.getString(R.string.qn_failed)
+      } else if (added > 0 && message == null) {
         message = context.resources.getQuantityString(R.plurals.qnav_share_added, added, added)
       }
     } finally {
       withContext(NonCancellable + Dispatchers.IO) {
-        batchDir.listFiles()?.forEach { f -> if (f !in ownedBySession) deleteShareTree(f) }
+        batchDir.listFiles()?.forEach { f -> if (f !in ownedBySession && f !in waiting) deleteShareTree(f) }
         batchDir.delete()
       }
+      if (waiting.isNotEmpty()) incomingShare = share.copy(files = waiting, text = null, skipped = 0, together = false)
     }
   }
 
@@ -3568,6 +3623,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             )
           }
           LocalBackupAction.RESTORE -> {
+            val partialFolders = java.util.concurrent.atomic.AtomicReference<LibraryPreferences?>(null)
+            var restoreCompleted = false
             val restored = try {
               LocalBackupManager.restoreFromTree(
                 context,
@@ -3575,6 +3632,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 store,
                 passphrase,
                 generationId = chosenGenerationId,
+                partialFoldersOut = partialFolders,
               ) { _ ->
                 authenticating = true
                 try {
@@ -3586,20 +3644,24 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 } finally {
                   authenticating = false
                 }
-              }
+              }.also { restoreCompleted = true }
             } catch (_: SecurityException) {
               message = context.getString(R.string.qlottob_backup_auth_required)
               return@operation
-            }
-            if (restored.folders.folders.isNotEmpty() || restored.folders.papers.isNotEmpty() ||
-              restored.folders.spacings.isNotEmpty() || restored.folders.tints.isNotEmpty() ||
-              restored.folders.templates.isNotEmpty() || restored.folders.sorts.isNotEmpty() ||
-              restored.folders.sortReversed.isNotEmpty() || restored.folders.pinnedFirst
-            ) {
-              updateFolders { existing ->
-                LocalBackupManager.mergeLibraryPreferencesSafely(existing, restored.folders)
+            } finally {
+              if (!restoreCompleted) {
+                val recovered = partialFolders.get()
+                if (recovered != null) {
+                  withContext(NonCancellable) {
+                    applyRestoredBackupFolders(recovered)
+                    access = access.stopped()
+                    syncSearchIndexAsync()
+                    refresh()
+                  }
+                }
               }
             }
+            applyRestoredBackupFolders(restored.folders)
             access = access.stopped()
             syncSearchIndexAsync()
             refresh()
@@ -3613,6 +3675,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           else context.getString(R.string.qn_record_backup, note.title.ifBlank { context.getString(R.string.note_untitled) })
       } finally {
         passphrase.fill('\u0000')
+      }
+    }
+  }
+
+  private suspend fun applyRestoredBackupFolders(folders: LibraryPreferences) {
+    if (folders.folders.isNotEmpty() || folders.papers.isNotEmpty() ||
+      folders.spacings.isNotEmpty() || folders.tints.isNotEmpty() ||
+      folders.templates.isNotEmpty() || folders.sorts.isNotEmpty() ||
+      folders.sortReversed.isNotEmpty() || folders.pinnedFirst
+    ) {
+      updateFolders { existing ->
+        LocalBackupManager.mergeLibraryPreferencesSafely(existing, folders)
       }
     }
   }

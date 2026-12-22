@@ -385,7 +385,8 @@ class NotebookMediaTest {
       val failure = runCatching { pages.render(note.info.id, asset, 1, 32) {} }.exceptionOrNull()
       assertTrue(failure is CancellationException)
       assertEquals(cancelled.message, failure?.message)
-      assertSame(closeFailure, failure!!.suppressed.single())
+      // Tornando dal thread di lettura l'eccezione può essere una copia: l'errore di chiusura sta sull'originale.
+      assertSame(closeFailure, generateSequence(failure) { it.cause }.last().suppressed.single())
       assertFalse(copy.exists())
       assertTrue(pdf.closed)
     }

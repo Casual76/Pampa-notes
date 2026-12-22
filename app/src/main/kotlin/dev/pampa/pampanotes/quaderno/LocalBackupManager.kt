@@ -1,7 +1,9 @@
 package dev.pampa.pampanotes.quaderno
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.core.quaderno.backup.*
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
@@ -15,11 +17,13 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -152,6 +156,7 @@ internal object LocalBackupManager {
     store: NotebookStore,
     passphrase: CharArray,
     generationId: UUID? = null,
+    partialFoldersOut: AtomicReference<LibraryPreferences?>? = null,
     localProtectionReady: () -> Boolean,
   ): LocalBackupRestoreResult {
     require(passphrase.size >= 6) { "Frase segreta troppo corta" }
@@ -173,38 +178,49 @@ internal object LocalBackupManager {
 
     val dest = File(privateStagingParent, "restore-${UUID.randomUUID()}")
     val assetScratch = File(privateStagingParent, "assets-${UUID.randomUUID()}").apply { mkdirs() }
+    var restoredCount = 0
+    var restoredFolders = LibraryPreferences()
     try {
       backup.restore(targetVersion.id, dest, localProtectionReady)
       backup.confirmRestore(targetVersion.id, dest, localProtectionReady)
 
-      val existingIds = store.catalog().notes.mapTo(hashSetOf()) { it.id }
-      var restoredCount = 0
-      var lockedCount = 0
-      var restoredFolders = LibraryPreferences()
-
-      for (section in listOf("ordinary", "protected")) {
-        val area = File(dest, section)
-        if (!area.isDirectory) continue
-        val prefsFile = File(area, "quaderno_library.json")
+      // Lotto BH · Carica i metadati cartelle di entrambe le sezioni prima di salvare le note, così un errore parziale
+      // a metà ripristino non lascia mai note già salvate con `folderId` sconosciuti.
+      val sections = listOf("ordinary", "protected")
+      for (section in sections) {
+        val prefsFile = File(File(dest, section), "quaderno_library.json")
         if (prefsFile.isFile) {
           val sectionPrefs = json.decodeFromString<LibraryPreferences>(prefsFile.readText(Charsets.UTF_8))
           restoredFolders = mergeLibraryPreferencesSafely(restoredFolders, sectionPrefs)
         }
+      }
+
+      val existing = store.catalog().notes.associateBy { it.id }
+      var lockedCount = 0
+
+      for (section in sections) {
+        val area = File(dest, section)
+        if (!area.isDirectory) continue
         val notesDir = File(area, "notes")
         for (pn in notesDir.listFiles().orEmpty().sortedBy { it.name }) {
           if (!pn.isFile || !pn.name.endsWith(".pn")) continue
           val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
           try {
-            if (doc.info.id !in existingIds) {
+            val local = existing[doc.info.id]
+            val hasUnreadableLocalFile = local == null && store.hasStoredFile(doc.info.id)
+            if (local != null && store.sameContent(doc)) {
+              // Già rimessa da un tentativo interrotto, e da allora uguale: una seconda copia non salva niente in più.
+            } else if (local == null && !hasUnreadableLocalFile) {
               // Ripristino pulito su dispositivo vuoto o nota assente: conserva ID, cartella e blocco D54, 0 trascrizioni.
               store.save(doc.copy(revision = 0L), assets)
             } else {
-              // Nota già presente localmente: non sovrascrivere mai lavoro locale silenziosamente.
+              // Nota già presente localmente (anche corrotta/illeggibile): non sovrascrivere mai lavoro locale silenziosamente.
               val copyTitle = boundedBackupTitle(doc.info.title)
-              if (doc.info.trashedAt != null) {
-                // `duplicateContent` rifiuta le note nel cestino: salva con nuovo ID preservando stato cestino e D54.
+              if (hasUnreadableLocalFile || doc.info.trashedAt != null) {
+                // Evita di aprire un `.pn` locale corrotto (o di chiamare `duplicateContent` su una nota nel cestino):
+                // salva con nuovo ID preservando cartella, stato cestino e blocco D54, anche se messo dopo il backup.
                 val reassigned = doc.copy(
-                  info = doc.info.copy(id = newId(), title = copyTitle),
+                  info = doc.info.copy(id = newId(), title = copyTitle, locked = doc.info.locked || local?.locked == true),
                   revision = 0L,
                 )
                 store.save(reassigned, assets)
@@ -221,10 +237,15 @@ internal object LocalBackupManager {
       }
       return LocalBackupRestoreResult(targetVersion, restoredCount, lockedCount, restoredFolders)
     } finally {
+      if (restoredCount > 0) partialFoldersOut?.set(restoredFolders)
       dest.deleteRecursively()
       assetScratch.deleteRecursively()
     }
   }
+
+  /** La nota locale con lo stesso id è questa, a parte il numero di revisione. Se non si legge, non lo è. */
+  private fun NotebookStore.sameContent(doc: NotebookDocument): Boolean =
+    runCatching { load(doc.info.id).copy(revision = doc.revision) == doc }.getOrDefault(false)
 
   // ── Bridge SAF (`OpenDocumentTree`) ────────────────────────────────────────────────────────────────────
 
@@ -296,17 +317,20 @@ internal object LocalBackupManager {
     store: NotebookStore,
     passphrase: CharArray,
     generationId: UUID? = null,
+    partialFoldersOut: AtomicReference<LibraryPreferences?>? = null,
     authorizeProtection: suspend (BackupVersion) -> Boolean,
   ): LocalBackupRestoreResult {
-    val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
-    val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
-    val work = File(rootStage, "res-${UUID.randomUUID()}").apply { mkdirs() }
-    val repo = File(work, "repo").apply { mkdirs() }
-    val parent = File(work, "parent").apply { mkdirs() }
+    var work: File? = null
     try {
-      val verified = withContext(Dispatchers.IO) {
-        pullExistingBackupFromTree(context, tree, repo)
-        verifyDirectory(repo, passphrase, generationId = generationId)
+      val (repo, parent, verified) = withContext(Dispatchers.IO) {
+        val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
+        val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
+        val staging = File(rootStage, "res-${UUID.randomUUID()}").apply { mkdirs() }
+        work = staging
+        val localRepo = File(staging, "repo").apply { mkdirs() }
+        val localParent = File(staging, "parent").apply { mkdirs() }
+        pullExistingBackupFromTree(context, tree, localRepo)
+        Triple(localRepo, localParent, verifyDirectory(localRepo, passphrase, generationId = generationId))
       }
       val ready = if (verified.latest.needsProtection) {
         authorizeProtection(verified.latest)
@@ -325,11 +349,15 @@ internal object LocalBackupManager {
           store = store,
           passphrase = passphrase,
           generationId = verified.latest.id,
+          partialFoldersOut = partialFoldersOut,
           localProtectionReady = { ready },
         )
       }
     } finally {
-      work.deleteRecursively()
+      val staging = work
+      if (staging != null) {
+        withContext(NonCancellable + Dispatchers.IO) { staging.deleteRecursively() }
+      }
     }
   }
 
@@ -379,8 +407,45 @@ internal object LocalBackupManager {
     )
   }
 
+  /**
+   * Lotto BH · `pushBackupToTree` scrive `size` per ultimo, otto byte. Un caricamento interrotto (processo ucciso, chiavetta
+   * staccata) lo lascia assente o a metà: quella snapshot si salta, invece di far sembrare sbagliata la frase segreta.
+   * Un marcatore che non si riesce a leggere resta un errore: la copia potrebbe essere buona.
+   */
+  private fun isWhole(resolver: ContentResolver, snapshot: DocumentFile, entries: Array<DocumentFile>): Boolean {
+    val marker = entries.firstOrNull { it.isFile && it.name == "size" }
+    if (marker == null) {
+      if ("size" in listedNames(resolver, snapshot)) throw IOException("Cartella SAF non leggibile")
+      return false
+    }
+    val input = resolver.openInputStream(marker.uri) ?: throw IOException("Stream SAF non disponibile")
+    return input.use {
+      var length = 0
+      while (length <= Long.SIZE_BYTES && it.read() >= 0) length++
+      length == Long.SIZE_BYTES
+    }
+  }
+
+  /**
+   * `DocumentFile` risponde «vuota» e «senza nome» anche quando la lettura non riesce (chiavetta staccata, cartella in rete
+   * ancora in caricamento). Prima di dire che un file manca lo si richiede, e un errore resta un errore.
+   */
+  private fun listedNames(resolver: ContentResolver, directory: DocumentFile): Set<String> {
+    if (directory.uri.scheme != ContentResolver.SCHEME_CONTENT) return emptySet()
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory.uri, DocumentsContract.getDocumentId(directory.uri))
+    val cursor = try {
+      resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+    } catch (failure: RuntimeException) {
+      throw IOException("Cartella SAF non leggibile", failure)
+    } ?: throw IOException("Cartella SAF non leggibile")
+    return cursor.use {
+      if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) throw IOException("Cartella SAF ancora in caricamento")
+      buildSet { while (it.moveToNext()) it.getString(0)?.let(::add) }
+    }
+  }
+
   /** Lotto F · Pull leggero dei soli metadati e manifest delle snapshot (salta i blob pesanti di allegati/note). */
-  private fun pullManifestsFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+  internal fun pullManifestsFromTree(context: Context, tree: DocumentFile, localRepo: File) {
     val resolver = context.contentResolver
     val repoCanonical = localRepo.canonicalFile.toPath()
     val children = tree.listFiles()
@@ -395,10 +460,12 @@ internal object LocalBackupManager {
       if (!child.isDirectory || !name.endsWith(".snapshot")) continue
       val snapUuid = name.removeSuffix(".snapshot")
       if (!isCanonicalUuid(snapUuid)) continue
+      val entries = child.listFiles()
+      if (!isWhole(resolver, child, entries)) continue
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
       val manifestName = "$snapUuid.obj"
-      for (entry in child.listFiles()) {
+      for (entry in entries) {
         val entryName = entry.name ?: continue
         if (!entry.isFile) continue
         val limit = when (entryName) {
@@ -414,7 +481,7 @@ internal object LocalBackupManager {
     }
   }
 
-  private fun pullExistingBackupFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+  internal fun pullExistingBackupFromTree(context: Context, tree: DocumentFile, localRepo: File) {
     val resolver = context.contentResolver
     val repoCanonical = localRepo.canonicalFile.toPath()
     val children = tree.listFiles()
@@ -429,9 +496,11 @@ internal object LocalBackupManager {
       if (!child.isDirectory || !name.endsWith(".snapshot")) continue
       val snapUuid = name.removeSuffix(".snapshot")
       if (!isCanonicalUuid(snapUuid)) continue
+      val entries = child.listFiles()
+      if (!isWhole(resolver, child, entries)) continue
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
-      for (entry in child.listFiles()) {
+      for (entry in entries) {
         val entryName = entry.name ?: continue
         if (!entry.isFile) continue
         val limit = when {

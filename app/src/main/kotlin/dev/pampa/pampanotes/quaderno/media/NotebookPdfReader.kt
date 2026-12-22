@@ -99,8 +99,18 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     release()
   }
 
-  suspend fun bitmap(page: PdfBackground, edge: Int): Bitmap = read(current()) {
-    it.render(id, page.asset, page.index, edge) {}
+  suspend fun bitmap(page: PdfBackground, edge: Int): Bitmap {
+    var rendered: Bitmap? = null
+    return try {
+      reading { ticket ->
+        read(ticket) { pages ->
+          pages.render(id, page.asset, page.index, edge) {}.also { rendered = it }
+        }
+      }.also { rendered = null }
+    } catch (failure: Throwable) {
+      rendered?.recycle()
+      throw failure
+    }
   }
 
   private fun references(note: NotebookDocument): List<PdfNotePage> {

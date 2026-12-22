@@ -1779,6 +1779,16 @@ class NotebookStore internal constructor(
   }
 
   /**
+   * Lotto BH · Restituisce true se per [id] c'è qualcosa su disco, anche vuoto o danneggiato. Non tenta la ripresa: i resti
+   * di un salvataggio interrotto (`.pending`, `.rollback`) che non tornano con la nota la fanno fallire, e occupano il nome.
+   */
+  fun hasStoredFile(id: String): Boolean = synchronized(monitor) {
+    require(NotebookDocument.validId(id))
+    resumeImport()
+    listOf("", ".pending", ".rollback").any { File(directory, "$id.pn$it").exists() }
+  }
+
+  /**
    * Lotto E (`ESPERIENZA.md` §1) · Ispeziona peso e contatori di una nota.
    * Per D54, se `!allowed(info)` (sempre bloccante) oppure `info.locked == true && !includeProtectedContent`,
    * NON legge il corpo del documento e restituisce i soli metadati sicuri azzerando contatori e tag.
