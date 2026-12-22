@@ -1891,10 +1891,13 @@ internal fun NotebookEditor(
   }
   // M5 / MEDIUM-5 · Pulisce `editingTable` e la bozza tabella in memoria se sparisce (Undo/conflitto) o in sola lettura.
   LaunchedEffect(activeTableEdit, readingOnly) {
-    if (editingTable != null && (activeTableEdit == null || readingOnly)) {
-      editingTable = null
-      editorDrafts?.clearTable()
-    }
+    val ids = editingTable ?: return@LaunchedEffect
+    val kept = session.state.value.document.pages.any { p -> p.id == ids.first && p.text.tables.any { it.id == ids.second } }
+    // A table which was created a moment ago can reach the session before this composition.
+    if (kept && !readingOnly) return@LaunchedEffect
+    if (!kept) onNotice(R.string.qlottobk_table_gone)
+    editingTable = null
+    editorDrafts?.clearTable()
   }
   TableEditSheet(
     table = activeTableEdit?.second?.takeUnless { readingOnly },

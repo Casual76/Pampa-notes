@@ -115,6 +115,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class QuadernoViewModel @JvmOverloads constructor(
   application: Application,
@@ -3625,7 +3627,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             )
           }
           LocalBackupAction.RESTORE -> {
-            val partialFolders = java.util.concurrent.atomic.AtomicReference<LibraryPreferences?>(null)
+            val notesBegun = AtomicBoolean(false)
             var restoreCompleted = false
             val restored = try {
               LocalBackupManager.restoreFromTree(
@@ -3634,7 +3636,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 store,
                 passphrase,
                 generationId = chosenGenerationId,
-                partialFoldersOut = partialFolders,
+                beforeNotes = { folders ->
+                  notesBegun.set(true)
+                  runBlocking { applyRestoredBackupFolders(folders) }
+                },
               ) { _ ->
                 authenticating = true
                 try {
@@ -3651,15 +3656,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               message = context.getString(R.string.qlottob_backup_auth_required)
               return@operation
             } finally {
-              if (!restoreCompleted) {
-                val recovered = partialFolders.get()
-                if (recovered != null) {
-                  withContext(NonCancellable) {
-                    applyRestoredBackupFolders(recovered)
-                    access = access.stopped()
-                    syncSearchIndexAsync()
-                    refresh()
-                  }
+              if (!restoreCompleted && notesBegun.get()) {
+                withContext(NonCancellable) {
+                  access = access.stopped()
+                  syncSearchIndexAsync()
+                  refresh()
                 }
               }
             }
