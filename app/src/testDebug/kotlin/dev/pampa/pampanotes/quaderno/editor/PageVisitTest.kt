@@ -103,7 +103,7 @@ class PageVisitTest {
   }
 
   private fun action(id: Int) = rule.onNodeWithContentDescription(app.getString(id))
-  private fun page(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 6))
+  private fun page(number: Int) = rule.onNodeWithContentDescription(app.getString(R.string.qn_page, number, 6), substring = true)
   private fun confirm() = rule.onAllNodes(hasText(app.getString(R.string.qpage_delete)) and hasClickAction())
 
   private fun verify(count: Int) {

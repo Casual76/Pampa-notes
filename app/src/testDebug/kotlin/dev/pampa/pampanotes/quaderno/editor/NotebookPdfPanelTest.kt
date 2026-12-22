@@ -49,8 +49,6 @@ class NotebookPdfPanelTest {
   private var pageReads = 0
   private var jump: PdfJump? = null
   private val sample = "La luce attraversa il prisma"
-  private var first = sample
-  private var last = "Luce nel vuoto"
   private val mock = object : NotebookPdf, FluidPageText, FluidPageOutline {
     override val count = 3
     override val locked = false
@@ -63,7 +61,7 @@ class NotebookPdfPanelTest {
     override suspend fun pageText(index: Int): FluidPageTextLayout {
       pageReads++
       check(index != 1)
-      val text = if (index == 0) first else last
+      val text = if (index == 0) sample else "Luce nel vuoto"
       return FluidPageTextLayout(text, FloatArray(text.length * 4))
     }
   }
@@ -158,15 +156,14 @@ class NotebookPdfPanelTest {
   }
 
   @Test fun theNextPageStartsFromItsOwnFirstSection() {
-    first = "Prima pagina. " + "riga\n".repeat(200)
-    last = "Seconda pagina. " + "riga\n".repeat(200)
-    var shown by mutableStateOf(0)
-    show { PdfPagePanel(note, note.pages[shown], reader, true, {}, {}) }
+    var text by mutableStateOf("Prima pagina. " + "riga\n".repeat(700))
+    show { SelectablePdfText("nota", text, false) }
     try {
       await("Prima pagina.")
-      rule.onNodeWithContentDescription(app.getString(R.string.qn_pdf_next_section)).performScrollTo().performClick()
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_pdf_next_section)).performClick()
       rule.onNodeWithText("Prima pagina.", substring = true).assertDoesNotExist()
-      rule.runOnIdle { shown = 2 }
+      // The text changes while the same panel stays on screen: no gap in which the sections could be forgotten.
+      rule.runOnIdle { text = "Seconda pagina. " + "riga\n".repeat(700) }
       await("Seconda pagina.")
     } finally { runBlocking { reader.dispose() } }
   }

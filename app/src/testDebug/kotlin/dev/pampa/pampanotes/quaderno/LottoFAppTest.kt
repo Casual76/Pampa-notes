@@ -389,11 +389,11 @@ class LottoFAppTest {
       android.content.res.Configuration(context.resources.configuration).apply { setLocale(java.util.Locale.ITALIAN) },
     )
     // La parola propria di ogni lingua prova che sono stati letti tutti e due i file, non due volte il predefinito.
-    for ((localized, words) in listOf(italian to ("tratti" to "Verificate"), english to ("strokes" to "Verified"))) {
+    for ((localized, words) in listOf(italian to ("tratti" to "verificate"), english to ("strokes" to "verified"))) {
       val save = localized.getString(R.string.qlottof_diag_selfcheck_save_detail, 42, "612.3", 500)
       assertTrue(save, save.startsWith("42/105 ${words.first} ") && "612.3" in save && "500" in save)
       val q11 = localized.getString(R.string.qlottof_diag_selfcheck_q11_detail, 1, 0, 3, 77)
-      assertTrue(q11, q11.startsWith("${words.second} 1 ") && "0 " in q11 && " 3 " in q11 && "77 ms" in q11)
+      assertTrue(q11, q11.startsWith("1/2 ${words.second} ") && " 0/1 " in q11 && " 3 " in q11 && "77 ms" in q11)
     }
     assertTrue(SelfCheckItem(SelfCheckKind.Q11_MIGRATION, passed = false, elapsedMs = 1, detail = "x").let { !it.functional })
     assertTrue(SelfCheckItem(SelfCheckKind.SPATIAL_INDEX, passed = false, elapsedMs = 600, detail = "x", functional = true).functional)

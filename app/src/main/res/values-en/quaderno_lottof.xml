@@ -103,6 +103,6 @@
   <string name="qlottof_diag_selfcheck_q11">Note migration, lock, and rollback</string>
   <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 hits · checks=%2$d · %3$d ms</string>
   <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 strokes · max=%2$s ms (target %3$d ms)</string>
-  <string name="qlottof_diag_selfcheck_q11_detail">Verified %1$d of 2 · locked %2$d of 1 · files left %3$d · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verified · locked %2$d/1 · files left %3$d · %4$d ms</string>
   <string name="qlottof_diag_selfcheck_err">Check failed</string>
 </resources>

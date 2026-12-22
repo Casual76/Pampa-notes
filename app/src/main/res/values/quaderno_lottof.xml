@@ -103,6 +103,6 @@
   <string name="qlottof_diag_selfcheck_q11">Passaggio delle note, blocco e ritorno indietro</string>
   <string name="qlottof_diag_selfcheck_spatial_detail">%1$d/500 tratti · controlli=%2$d · %3$d ms</string>
   <string name="qlottof_diag_selfcheck_save_detail">%1$d/105 tratti · max=%2$s ms (soglia %3$d ms)</string>
-  <string name="qlottof_diag_selfcheck_q11_detail">Verificate %1$d di 2 · bloccate %2$d di 1 · file rimasti %3$d · %4$d ms</string>
+  <string name="qlottof_diag_selfcheck_q11_detail">%1$d/2 verificate · bloccate %2$d/1 · file rimasti %3$d · %4$d ms</string>
   <string name="qlottof_diag_selfcheck_err">Controllo non superato</string>
 </resources>

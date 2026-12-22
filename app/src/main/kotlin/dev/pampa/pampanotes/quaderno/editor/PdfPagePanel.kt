@@ -177,7 +177,7 @@ private fun PdfPageContent(
 }
 
 @Composable
-private fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) {
+internal fun SelectablePdfText(noteId: String, text: String, sensitive: Boolean) {
   if (text.isBlank()) {
     Text(stringResource(R.string.qn_pdf_missing_text))
     return
