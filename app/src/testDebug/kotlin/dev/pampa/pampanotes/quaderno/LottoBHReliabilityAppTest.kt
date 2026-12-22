@@ -201,7 +201,7 @@ class LottoBHReliabilityAppTest {
         privateStagingParent = staging,
         store = targetStore,
         passphrase = pass.copyOf(),
-        partialFoldersOut = partialOut,
+        beforeNotes = partialOut::set,
         localProtectionReady = { true },
       )
       assertEquals(label, 2, result.restoredNotes)
@@ -214,7 +214,7 @@ class LottoBHReliabilityAppTest {
       assertEquals("Analisi", partialOut.get()?.folders?.get(folderId)?.name)
     }
 
-    // Caso C: fallimento a metà ripristino dopo aver già salvato la prima nota -> `partialFoldersOut` popolato.
+    // Caso C: fallimento a metà ripristino dopo aver già salvato la prima nota -> le cartelle erano già state consegnate.
     val partialDir = temp.newFolder("target-partial")
     val partialStore = NotebookStore(partialDir)
     val partialFolders = AtomicReference<LibraryPreferences?>(null)
@@ -225,7 +225,7 @@ class LottoBHReliabilityAppTest {
         privateStagingParent = staging,
         store = partialStore,
         passphrase = pass.copyOf(),
-        partialFoldersOut = partialFolders,
+        beforeNotes = partialFolders::set,
         // Vero durante verify/restore/nota ordinaria; diventa falso subito dopo che la nota ordinaria è stata salvata.
         localProtectionReady = { !openFile.exists() },
       )

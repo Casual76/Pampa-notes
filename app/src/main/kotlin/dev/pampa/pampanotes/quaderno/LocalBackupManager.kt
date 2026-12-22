@@ -12,12 +12,12 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.hasTheContentOf
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -156,7 +156,7 @@ internal object LocalBackupManager {
     store: NotebookStore,
     passphrase: CharArray,
     generationId: UUID? = null,
-    partialFoldersOut: AtomicReference<LibraryPreferences?>? = null,
+    beforeNotes: (LibraryPreferences) -> Unit = {},
     localProtectionReady: () -> Boolean,
   ): LocalBackupRestoreResult {
     require(passphrase.size >= 6) { "Frase segreta troppo corta" }
@@ -197,6 +197,7 @@ internal object LocalBackupManager {
 
       val existing = store.catalog().notes.associateBy { it.id }
       var lockedCount = 0
+      var foldersGiven = false
 
       for (section in sections) {
         val area = File(dest, section)
@@ -205,6 +206,11 @@ internal object LocalBackupManager {
         for (pn in notesDir.listFiles().orEmpty().sortedBy { it.name }) {
           if (!pn.isFile || !pn.name.endsWith(".pn")) continue
           val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
+          // Lotto BK · Prima le cartelle: se Android chiude l'app a metà, le note già tornate si vedono lo stesso.
+          if (!foldersGiven) {
+            foldersGiven = true
+            beforeNotes(restoredFolders)
+          }
           try {
             val local = existing[doc.info.id]
             val hasUnreadableLocalFile = local == null && store.hasStoredFile(doc.info.id)
@@ -216,7 +222,9 @@ internal object LocalBackupManager {
             } else {
               // Nota già presente localmente (anche corrotta/illeggibile): non sovrascrivere mai lavoro locale silenziosamente.
               val copyTitle = boundedBackupTitle(doc.info.title)
-              if (hasUnreadableLocalFile || doc.info.trashedAt != null) {
+              if (existing.values.any { it.title == copyTitle && store.isCopyOf(it.id, doc) }) {
+                // Lotto BK · Questa versione è già tornata come copia: ripetere il ripristino non ne aggiunge un'altra.
+              } else if (hasUnreadableLocalFile || doc.info.trashedAt != null) {
                 // Evita di aprire un `.pn` locale corrotto (o di chiamare `duplicateContent` su una nota nel cestino):
                 // salva con nuovo ID preservando cartella, stato cestino e blocco D54, anche se messo dopo il backup.
                 val reassigned = doc.copy(
@@ -237,7 +245,6 @@ internal object LocalBackupManager {
       }
       return LocalBackupRestoreResult(targetVersion, restoredCount, lockedCount, restoredFolders)
     } finally {
-      if (restoredCount > 0) partialFoldersOut?.set(restoredFolders)
       dest.deleteRecursively()
       assetScratch.deleteRecursively()
     }
@@ -246,6 +253,10 @@ internal object LocalBackupManager {
   /** La nota locale con lo stesso id è questa, a parte il numero di revisione. Se non si legge, non lo è. */
   private fun NotebookStore.sameContent(doc: NotebookDocument): Boolean =
     runCatching { load(doc.info.id).copy(revision = doc.revision) == doc }.getOrDefault(false)
+
+  /** La nota [id] è una copia di [doc] fatta da un ripristino, e da allora nessuno l'ha cambiata. */
+  private fun NotebookStore.isCopyOf(id: String, doc: NotebookDocument): Boolean =
+    runCatching { load(id).hasTheContentOf(doc) }.getOrDefault(false)
 
   // ── Bridge SAF (`OpenDocumentTree`) ────────────────────────────────────────────────────────────────────
 
@@ -317,7 +328,7 @@ internal object LocalBackupManager {
     store: NotebookStore,
     passphrase: CharArray,
     generationId: UUID? = null,
-    partialFoldersOut: AtomicReference<LibraryPreferences?>? = null,
+    beforeNotes: (LibraryPreferences) -> Unit = {},
     authorizeProtection: suspend (BackupVersion) -> Boolean,
   ): LocalBackupRestoreResult {
     var work: File? = null
@@ -349,7 +360,7 @@ internal object LocalBackupManager {
           store = store,
           passphrase = passphrase,
           generationId = verified.latest.id,
-          partialFoldersOut = partialFoldersOut,
+          beforeNotes = beforeNotes,
           localProtectionReady = { ready },
         )
       }
