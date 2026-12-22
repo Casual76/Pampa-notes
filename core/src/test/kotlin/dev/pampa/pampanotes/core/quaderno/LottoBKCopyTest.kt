@@ -46,4 +46,12 @@ class LottoBKCopyTest {
     )
     for ((what, note) in changed) assertFalse(what, note.hasTheContentOf(lesson))
   }
+
+  @Test fun aCopyWithoutTheMediaIsNotTheVersionWhichHasThem() {
+    val photo = NotebookDocument(info = NoteInfo(title = "Foto"),
+      pages = listOf(NotePage(images = listOf(PageImage(asset = asset.copy(mime = "image/png"), left = 1f, top = 1f, width = 5f, height = 5f)))))
+    val copy = photo.duplicateContent("Foto (backup)").copy(missingMedia = setOf(asset.sha256))
+    assertFalse("the version with the photo must come back", copy.hasTheContentOf(photo))
+    assertTrue(copy.hasTheContentOf(photo.copy(missingMedia = setOf(asset.sha256))))
+  }
 }

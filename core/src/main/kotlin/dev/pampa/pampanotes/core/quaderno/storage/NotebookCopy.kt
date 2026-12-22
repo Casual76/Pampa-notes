@@ -42,7 +42,9 @@ internal fun NotebookDocument.duplicateContent(
 }
 
 /** Whether [other] holds the same pages and recordings, as a copy of this one does: every id in it is new. */
-fun NotebookDocument.hasTheContentOf(other: NotebookDocument): Boolean = contentOnly() == other.contentOnly()
+fun NotebookDocument.hasTheContentOf(other: NotebookDocument): Boolean =
+  // A copy which lacks media [other] has is not that version: the media would never come back.
+  missingMedia.all { it in other.missingMedia } && contentOnly() == other.contentOnly()
 
 /** The same document with ids which only count the things in it, and nothing about where it is kept. */
 private fun NotebookDocument.contentOnly(): NotebookDocument {
