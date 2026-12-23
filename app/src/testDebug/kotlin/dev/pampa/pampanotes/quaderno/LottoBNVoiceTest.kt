@@ -116,7 +116,9 @@ class LottoBNVoiceTest {
         Box(Modifier.width(400.dp).height(330.dp)) { MoveTargets(targets, library.folderPaths(), { picked = it.id }, {}) }
       }
     }
-    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("qvoice:move-target:n7"))
+    val list = rule.onNode(hasScrollToIndexAction())
+    list.assertHeightIsAtLeast(96.dp)
+    list.performScrollToNode(hasTestTag("qvoice:move-target:n7"))
     rule.onNodeWithTag("qvoice:move-target:n7").assertIsDisplayed().performClick()
     assertEquals("n7", picked)
     rule.onNodeWithText("Annulla").assertIsDisplayed()
