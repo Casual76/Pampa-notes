@@ -44,6 +44,11 @@ Queste si possono fare quando si vuole, anche prima delle altre.
 17. Da Samsung Notes condividi una nota come file verso Quaderno. Dall’app File apri un PDF e un audio scegliendo Quaderno. Devono comparire le stesse domande di quando importi da dentro l’app.
 18. Metti Quaderno accanto al browser e trascina una frase sul foglio: deve entrare dove la lasci. Un Annulla deve toglierla tutta. Poi dall’app File trascina un PDF e una nota di Samsung Notes salvata come `.sdocx`: devono comparire le stesse domande della condivisione.
 
+## Riascoltare lontano dal foglio (5 minuti)
+
+19. Fai partire una registrazione di almeno dieci minuti e spegni lo schermo: la voce deve continuare. Metti in pausa e riparti dalla notifica, dalla schermata di blocco e dal tasto delle cuffie. Poi apri un’altra app e ripeti.
+20. Mentre ascolti fatti mandare un messaggio con la suoneria accesa, poi fatti chiamare. La voce deve fermarsi e ripartire da sola. Stacca le cuffie: deve fermarsi e restare ferma. Se hai una nota protetta, spegnendo lo schermo la sua voce deve tacere.
+
 ## Una settimana vera
 
 Usa Quaderno per una o due materie per cinque giorni, tenendo Samsung Notes come riserva. A fine giornata segna soltanto:

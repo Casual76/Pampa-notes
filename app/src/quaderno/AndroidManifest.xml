@@ -8,7 +8,9 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-  <!-- A lesson which waits for the end of a call, with the screen off. -->
+  <!-- Listening with the screen off, or behind another app. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <!-- A lesson which waits for the end of a call, and a voice which goes on, with the screen off. -->
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-permission android:name="android.permission.USE_FINGERPRINT" android:maxSdkVersion="28" />
@@ -133,6 +135,10 @@
       android:name=".quaderno.capture.NotebookCaptureService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
+    <service
+      android:name=".quaderno.playback.NotebookListeningService"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback" />
     <service
       android:name="dev.antigravity.fluidengine.viewer.pdf.FluidPdfService"
       android:exported="false"

@@ -788,13 +788,14 @@ class NotebookPlayerTest {
   }
 
   private class FakeRoute : ListeningRoute {
-    var permitted = true
-    var lost: (() -> Unit)? = null
-    override fun acquire(onLoss: () -> Unit): Boolean {
-      if (permitted) lost = onLoss
-      return permitted
+    var turn = ListeningRoute.Turn.NOW
+    var listener: ListeningRoute.Listener? = null
+    val lost: (() -> Unit)? get() = listener?.let { it::lost }
+    override fun acquire(listener: ListeningRoute.Listener): ListeningRoute.Turn {
+      if (turn != ListeningRoute.Turn.NEVER) this.listener = listener
+      return turn
     }
-    override fun release() { lost = null }
+    override fun release() { listener = null }
   }
 
   @Test fun losingHeadphonesDuringPreparationNeverAutoplaysThroughTheSpeaker() {
@@ -817,12 +818,12 @@ class NotebookPlayerTest {
   }
 
   @Test fun deniedFocusNeverStartsPlaybackAndOldInterruptionsCannotPauseANewRecording() {
-    route.permitted = false
+    route.turn = ListeningRoute.Turn.NEVER
     player.play(note, "prima")
     drain()
     assertTrue(state.failed)
     assertTrue(tracks.isEmpty())
-    route.permitted = true
+    route.turn = ListeningRoute.Turn.NOW
     player.play(note, "prima")
     drain()
     val first = requireNotNull(route.lost)
@@ -835,6 +836,168 @@ class NotebookPlayerTest {
     player.stop()
     drain()
     assertNull(route.lost)
+  }
+
+  // ---------- Lotto BN: a sound which comes back ----------
+
+  private val phone get() = requireNotNull(route.listener)
+  private fun playing(part: String = "prima"): FakeTrack {
+    player.play(note, part)
+    drain()
+    return tracks.last().also { it.ready(1000); drain() }
+  }
+
+  @Test fun aMessageWhichChimesStopsTheVoiceOnlyWhileItSounds() {
+    val track = playing()
+    track.positionMs = 420
+    phone.lent()
+    drain()
+    assertFalse(state.playing)
+    assertTrue(state.waiting)
+    assertEquals(420L, state.positionMs)
+    assertNotNull("The phone must be able to say that it is over", route.listener)
+    phone.returned()
+    drain()
+    assertTrue(state.playing)
+    assertFalse(state.waiting)
+    assertEquals(2, track.starts)
+    assertTrue(track.seeks.isEmpty())
+  }
+
+  @Test fun whoPausesDuringTheCallIsNotAnsweredByTheVoice() {
+    val track = playing()
+    val call = phone
+    call.lent()
+    drain()
+    player.pause()
+    drain()
+    assertFalse(state.waiting)
+    assertNull(route.listener)
+    call.returned()
+    drain()
+    assertFalse(state.playing)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun headphonesPulledOutDuringTheCallKeepTheSpeakerSilent() {
+    val track = playing()
+    val call = phone
+    call.lent()
+    call.lost()
+    call.returned()
+    drain()
+    assertFalse(state.playing)
+    assertFalse(state.waiting)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun anotherPlayerIsNotATemporaryNoise() {
+    playing()
+    phone.lost()
+    drain()
+    assertFalse(state.playing)
+    assertFalse(state.waiting)
+    assertNull(route.listener)
+  }
+
+  @Test fun aVoiceAskedForDuringACallStartsWhenItEnds() {
+    route.turn = ListeningRoute.Turn.LATER
+    val track = playing()
+    assertFalse(state.failed)
+    assertFalse(state.loading)
+    assertTrue(state.waiting)
+    assertEquals(0, track.starts)
+    phone.returned()
+    drain()
+    assertTrue(state.playing)
+    assertFalse(state.waiting)
+    assertEquals(1, track.starts)
+  }
+
+  @Test fun askingAgainTakesTheSoundIfThePhoneLetsIt() {
+    val track = playing()
+    val call = phone
+    call.lent()
+    drain()
+    player.toggle()
+    drain()
+    assertTrue("The button says «Riproduci»: it plays", state.playing)
+    assertFalse(state.waiting)
+    assertEquals(2, track.starts)
+    // The answer to the old request says nothing of the new one.
+    call.returned()
+    call.lent()
+    drain()
+    assertTrue(state.playing)
+    route.turn = ListeningRoute.Turn.LATER
+    phone.lent()
+    drain()
+    player.resume()
+    drain()
+    assertTrue("Still in the call", state.waiting)
+    assertFalse(state.playing)
+  }
+
+  @Test fun anotherWordTappedDuringTheCallIsWhereItGoesOn() {
+    val track = playing()
+    phone.lent()
+    drain()
+    route.turn = ListeningRoute.Turn.LATER
+    player.play(note, "prima", 700)
+    drain()
+    track.sought()
+    drain()
+    assertTrue(state.waiting)
+    assertEquals(700L, state.positionMs)
+    phone.returned()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(listOf(700L), track.seeks)
+  }
+
+  @Test fun aSeekDuringTheCallWaitsToo() {
+    val track = playing()
+    phone.lent()
+    drain()
+    player.seek(300)
+    drain()
+    track.sought()
+    drain()
+    assertTrue(state.waiting)
+    assertEquals(1, track.starts)
+    phone.returned()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(300L, state.positionMs)
+  }
+
+  @Test fun aPartWhichEndsUnderAChimeIsFollowedByTheNextOne() {
+    val track = playing()
+    phone.lent()
+    track.positionMs = 1000
+    track.listener.completed()
+    drain()
+    assertEquals("prima", state.partId)
+    assertTrue(state.waiting)
+    phone.returned()
+    drain()
+    assertEquals("seconda", state.partId)
+    tracks.last().ready(1000)
+    assertTrue(state.playing)
+    assertEquals("The end of the first part is not played again", 1, track.starts)
+  }
+
+  @Test fun resumeNeverPauses() {
+    val track = playing()
+    player.resume()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(1, track.starts)
+    player.pause()
+    player.resume()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(2, track.starts)
   }
 
   private class FakeTrack : LocalTrack {

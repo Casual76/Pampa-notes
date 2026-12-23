@@ -39,6 +39,8 @@ internal data class Playback(
   val trimStartMs: Long = 0L,
   val trimEndMs: Long = durationMs,
   val followFromMs: Long = 0L,
+  /** Silent for a call or another sound: it goes on by itself when they end. */
+  val waiting: Boolean = false,
 ) {
   /** During the lead, keep the page the reader chose in view. */
   fun moment(timeline: ListeningIndex): WritingMoment? {
@@ -134,6 +136,7 @@ internal class NotebookPlayer internal constructor(
         val cue = if (leadSeconds != null || source.part.isTrimmed) Cue(positionMs, leadSeconds) else null
         val current = active
         if (current != null && selected == source) {
+          if (state.value.waiting) current.askAgain()
           current.request(positionMs, true, cue)
         } else {
           open(source, positionMs, true, cue)
@@ -172,12 +175,23 @@ internal class NotebookPlayer internal constructor(
 
   fun toggle() {
     command {
-      val source = selected ?: return@command
-      val current = active
-      if (current == null) {
-        val start = if (state.value.failed) state.value.positionMs else source.part.effectiveStartMs
-        open(source, start, true)
-      } else current.setPlaying(!current.playWhenReady)
+      if (active?.playWhenReady == true && !state.value.waiting) active?.setPlaying(false) else goOn()
+    }
+  }
+
+  fun resume() {
+    command { goOn() }
+  }
+
+  private fun goOn() {
+    val source = selected ?: return
+    val current = active
+    if (current == null) {
+      val start = if (state.value.failed) state.value.positionMs else source.part.effectiveStartMs
+      open(source, start, true)
+    } else {
+      if (state.value.waiting) current.askAgain()
+      current.setPlaying(true)
     }
   }
 
@@ -250,21 +264,66 @@ internal class NotebookPlayer internal constructor(
       private set
     private var permission: AtomicBoolean? = null
     private val canPlay get() = permission?.get() == true
+    /** The part ended while the sound was somebody else's. */
+    private var ended = false
 
     private fun listen(play: Boolean) {
       if (play == (permission != null)) return
       if (play) {
         val granted = AtomicBoolean(true)
-        check(route.acquire {
-          // A seek callback can run before the queued pause. Revoke this acquisition immediately.
-          granted.set(false)
-          command { if (permission === granted) setPlaying(false) }
-        })
+        var gone = false
+        // The phone answers on its own thread, even before the request has returned: one thing at a time.
+        val turn = synchronized(granted) {
+          route.acquire(object : ListeningRoute.Listener {
+            // A seek callback can run before the queued pause. Revoke this acquisition immediately.
+            override fun lost() = synchronized(granted) {
+              gone = true
+              granted.set(false)
+              command { if (permission === granted) setPlaying(false) }
+            }
+
+            override fun lent() = synchronized(granted) {
+              granted.set(false)
+              command { if (permission === granted) giveWay() }
+            }
+
+            override fun returned() = synchronized(granted) {
+              // Headphones pulled out meanwhile: the voice must not come back from the speaker.
+              if (!gone) {
+                granted.set(true)
+                command { if (permission === granted) takeBack() }
+              }
+            }
+          }).also { if (it == ListeningRoute.Turn.LATER) granted.set(false) }
+        }
+        check(turn != ListeningRoute.Turn.NEVER)
         permission = granted
       } else {
         permission = null
         route.release()
       }
+    }
+
+    private fun giveWay() = guarded {
+      if (canPlay) return@guarded
+      if (state.value.playing) {
+        progress?.cancel()
+        track.pause()
+        status.value = at(track.positionMs).copy(playing = false)
+      }
+      status.value = state.value.copy(waiting = true)
+    }
+
+    private fun takeBack() = guarded {
+      if (!canPlay) return@guarded
+      status.value = state.value.copy(waiting = false)
+      if (ended) next() else setPlaying(true)
+    }
+
+    /** «Riprendi», or another word, during the call: the phone is asked again instead of waiting for its answer. */
+    fun askAgain() {
+      listen(false)
+      status.value = state.value.copy(waiting = false)
     }
 
     fun applySpeed(): Float {
@@ -317,6 +376,7 @@ internal class NotebookPlayer internal constructor(
         track.pause()
       }
       correctionMs = 0L
+      ended = false
       pendingCue = if (ready) null else cue
       status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true)
       if (ready && seeking == null) seekTo(state.value.positionMs)
@@ -374,6 +434,9 @@ internal class NotebookPlayer internal constructor(
     fun setPlaying(play: Boolean) = guarded {
       listen(play)
       playWhenReady = play
+      ended = false
+      val waiting = play && !canPlay
+      if (state.value.waiting != waiting) status.value = state.value.copy(waiting = waiting)
       if (!ready || seeking != null || state.value.playing == play) return@guarded
       if (play) {
         if (!canPlay) return@guarded
@@ -415,7 +478,11 @@ internal class NotebookPlayer internal constructor(
     }
 
     override fun completed() = guarded {
-      if (!state.value.playing || !canPlay) return@guarded
+      if (!state.value.playing) return@guarded
+      if (!canPlay) ended = true else next()
+    }
+
+    private fun next() {
       val next = if (source.index < source.parts.lastIndex) source.copy(index = source.index + 1) else null
       if (next != null && next.available) {
         open(next, next.part.effectiveStartMs, true)
@@ -430,7 +497,7 @@ internal class NotebookPlayer internal constructor(
     override fun failed() {
       if (active !== this) return
       release()
-      status.value = state.value.copy(playing = false, loading = false, failed = true)
+      status.value = state.value.copy(playing = false, loading = false, failed = true, waiting = false)
     }
 
     private fun bounds(): Pair<Long, Long> {

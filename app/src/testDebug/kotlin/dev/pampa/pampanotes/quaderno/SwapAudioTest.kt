@@ -1,11 +1,14 @@
 package dev.pampa.pampanotes.quaderno
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Process
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
@@ -20,6 +23,7 @@ import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.editor.SideBySide
 import dev.pampa.pampanotes.quaderno.playback.ListeningRoute
 import dev.pampa.pampanotes.quaderno.playback.LocalTrack
+import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import java.io.File
 import java.io.FileDescriptor
@@ -36,6 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -69,7 +74,7 @@ class SwapAudioTest {
   }
   private val tracks = CopyOnWriteArrayList<Track>()
   private val silent = object : ListeningRoute {
-    override fun acquire(onLoss: () -> Unit) = true
+    override fun acquire(listener: ListeningRoute.Listener) = ListeningRoute.Turn.NOW
     override fun release() = Unit
   }
   private fun QuadernoViewModel.listenWithTheTestDecoder() {
@@ -201,6 +206,46 @@ class SwapAudioTest {
   @Test fun aFingerLiftedOnAMarkOnceTheLessonWentToThePane() =
     liftedOnceClosed({ model.swapWithReference(auth) }) { model.session?.noteId == exercises.info.id }
   @Test fun aFingerLiftedOnAMarkOnceTheLessonClosed() = liftedOnceClosed({ model.close() }) { model.session == null }
+
+  // ---------- Lotto BN: behind another app ----------
+
+  private fun SideBySide.behind() { rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED); heard() }
+  private fun inFront(front: Boolean = true) {
+    val process = ActivityManager.RunningAppProcessInfo().apply {
+      pid = Process.myPid()
+      importance = if (front) ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        else ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+    }
+    shadowOf(app().getSystemService(ActivityManager::class.java)).setProcesses(listOf(process))
+  }
+
+  @Test fun theLessonGoesOnWithTheScreenOff() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    assertTrue("the phone was asked while the app was in front", NotebookListeningService.keeps(model.player))
+    behind()
+    assertEquals("the screen is off", 1, sounding())
+    home()
+    assertEquals(1, sounding())
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    assertTrue(model.session!!.state.value.document.info.locked)
+    assertFalse("a protected note is not carried behind", NotebookListeningService.keeps(model.player))
+    assertEquals("in front of the app it still speaks", 1, sounding())
+    behind()
+    assertEquals("a covered note is silent", 0, sounding())
+  }
+
+  @Test fun withoutTheServiceTheVoiceStopsWithTheApp() = desk.run {
+    inFront(false)
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    assertFalse(NotebookListeningService.keeps(model.player))
+    behind()
+    assertEquals(0, sounding())
+  }
 
   // ---------- The preview of a cut ----------
 

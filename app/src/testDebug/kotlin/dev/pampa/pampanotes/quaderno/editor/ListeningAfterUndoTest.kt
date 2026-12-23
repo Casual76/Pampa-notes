@@ -54,7 +54,7 @@ class ListeningAfterUndoTest {
   private val store by lazy { NotebookStore(files.newFolder()) }
   private val clock = TestCoroutineScheduler()
   private val route = object : ListeningRoute {
-    override fun acquire(onLoss: () -> Unit) = true
+    override fun acquire(listener: ListeningRoute.Listener) = ListeningRoute.Turn.NOW
     override fun release() = Unit
   }
   private val starts = mutableListOf<Pair<String, Long>>()

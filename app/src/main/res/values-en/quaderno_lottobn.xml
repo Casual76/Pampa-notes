@@ -1,0 +1,10 @@
+<resources>
+  <string name="qlisten_channel">Notebook listening</string>
+  <string name="qlisten_title">Recording in a note</string>
+  <string name="qlisten_playing">Playing</string>
+  <string name="qlisten_paused">Listening paused</string>
+  <string name="qlisten_waiting">Paused for a call or another sound: it goes on by itself.</string>
+  <string name="qvoice_move_detail">The voice, its bookmarks and transcripts move to the other note. Your notes stay here, but tapping them no longer plays it.</string>
+  <string name="qvoice_move_search">Search notes or folders</string>
+  <string name="qvoice_move_none">No note matches these words.</string>
+</resources>

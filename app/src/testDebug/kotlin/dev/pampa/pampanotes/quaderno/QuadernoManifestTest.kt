@@ -46,4 +46,13 @@ class QuadernoManifestTest {
     // Without it the phone could fall asleep before the end of a call.
     assertTrue(permissions.any { it.named() == "android.permission.WAKE_LOCK" })
   }
+
+  /** Lotto BN. Without the type and its permission Android 14 ends the voice, with an error, as soon as the screen goes off. */
+  @Test fun theVoiceMayGoOnBehindAnotherApp() {
+    val permissions = manifest.all("uses-permission").map { it.named() }
+    for (type in listOf("MICROPHONE", "MEDIA_PLAYBACK")) assertTrue(type, "android.permission.FOREGROUND_SERVICE_$type" in permissions)
+    val service = manifest.all("service").single { it.named() == ".quaderno.playback.NotebookListeningService" }
+    assertEquals("mediaPlayback", service.getAttributeNS(android, "foregroundServiceType"))
+    assertEquals("false", service.getAttributeNS(android, "exported"))
+  }
 }

@@ -73,6 +73,7 @@ import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
+import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
@@ -618,6 +619,7 @@ private fun NotebookPages(
         val foldersState by LocalContext.current.libraryPreferences.data.collectAsStateWithLifecycle(
           initialValue = dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences(),
         )
+        val folderPaths = remember(foldersState) { foldersState.folderPaths() }
         val allLibraryTags = remember(model.catalog, foldersState) { model.allUnlockedTags(foldersState) }
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         var splitWidthPx by remember { mutableIntStateOf(0) }
@@ -660,6 +662,7 @@ private fun NotebookPages(
                       model.moveRecording(recordingId, targetNoteId, authenticator)
                     },
                     moveRecordingCandidates = moveCandidates,
+                    moveRecordingFolders = folderPaths,
                     onRetrySamsungConversion = model::retrySamsungConversion,
                     onRecover = model::recoverRecording,
                     onKeepLocal = model::keepLocalCopy,
