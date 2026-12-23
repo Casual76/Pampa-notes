@@ -313,6 +313,42 @@ class SwapAudioTest {
     assertNull(model.player.state.value.partId)
   }
 
+  /** The same word in a note which is not protected: without its service it would speak with nothing to stop it. */
+  @Test fun aWordFoundLateDoesNotSpeakBehindWithoutItsService() = desk.run {
+    inFront(false)
+    lessonWithAVoice()
+    val lesson = model.session!!.state.value.document
+    behind()
+    rule.runOnUiThread { model.player.play(lesson, "voce", 30_000) }; heard()
+    assertEquals(0, sounding())
+    home()
+    rule.runOnUiThread { model.player.play(lesson, "voce", 30_000) }; heard()
+    assertEquals("in front it speaks", 1, sounding())
+  }
+
+  /** The disk fails while the note is being protected: nobody knows how it was left, so it is covered, and silent. */
+  @Test fun aNoteCoveredByAFailureIsSilentToo() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    val file = File(app.filesDir, "quaderno/${lesson.info.id}.pn")
+    val kept = file.readBytes()
+    val breaking = NoteAuthenticator { _, _ ->
+      assertTrue(file.delete() && file.mkdirs() && File(file, "x").createNewFile())
+      NoteAuthOutcome.SUCCESS
+    }
+    try {
+      rule.runOnUiThread { model.toggleActiveNoteLock(breaking) }
+      until("the note is covered") { model.relocked }
+      heard()
+      assertEquals(0, sounding())
+      assertFalse(NotebookListeningService.keeps(model.player))
+    } finally {
+      file.deleteRecursively(); file.writeBytes(kept)
+    }
+  }
+
   @Test fun withoutTheServiceTheVoiceStopsWithTheApp() = desk.run {
     inFront(false)
     lessonWithAVoice()

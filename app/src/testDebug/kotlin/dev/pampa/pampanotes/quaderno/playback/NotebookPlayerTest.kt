@@ -1158,6 +1158,62 @@ class NotebookPlayerTest {
     assertTrue("the player is still alive", state.playing)
   }
 
+  @Test fun tenSecondsOnCloseToTheEndOfACutGoToTheNextPart() {
+    fun cut(part: String) = tracks.size.let { before ->
+      player.play(cutInTwo(), part)
+      drain()
+      assertEquals(before + 1, tracks.size)
+      tracks.last().also { it.ready(1000) }
+    }
+    // While it plays, and from a pause.
+    for (paused in listOf(false, true)) {
+      cut("prima")
+      if (paused) player.pause()
+      player.seek(800)
+      drain()
+      tracks.last().sought()
+      drain()
+      if (paused) { assertEquals("prima", state.partId); player.resume(); drain() }
+      assertEquals("seconda", state.partId)
+      player.stop()
+      drain()
+    }
+    val last = cut("seconda")
+    player.seek(800)
+    drain()
+    last.sought()
+    drain()
+    assertFalse("the lesson is over", state.playing || state.wanted)
+    assertEquals(800L, state.positionMs)
+    assertEquals(listOf(800L), last.seeks)
+    player.resume()
+    drain()
+    tracks.last().ready(1000)
+    assertTrue("and is heard again only by who asks", state.playing)
+    assertEquals(0L, state.positionMs)
+  }
+
+  /** The phone can say no even to who was already waiting. It is a failure of this voice, not of the player. */
+  @Test fun aRefusalDuringTheCallLeavesThePlayerAlive() {
+    for (ask in listOf<() -> Unit>({ player.resume() }, { player.play(note, "prima", 700) })) {
+      route.turn = ListeningRoute.Turn.NOW
+      playing()
+      phone.lent()
+      drain()
+      route.turn = ListeningRoute.Turn.NEVER
+      ask()
+      drain()
+      assertTrue(state.failed)
+      assertFalse(state.wanted || state.waiting)
+      assertNull(route.listener)
+      route.turn = ListeningRoute.Turn.NOW
+      playing()
+      assertTrue(state.playing)
+      player.stop()
+      drain()
+    }
+  }
+
   @Test fun theEndOfBeforeDoesNotCountAfterASeek() {
     val track = playing()
     player.seek(300)

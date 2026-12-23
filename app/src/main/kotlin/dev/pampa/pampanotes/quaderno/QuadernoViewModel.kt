@@ -417,7 +417,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var pendingSearchReading by mutableStateOf(false)
     private set
-  private var access by mutableStateOf(NoteAccess())
+  private var currentAccess by mutableStateOf(NoteAccess())
+  /** D54/D74 · Whatever covers the note, its voice stops there: the headphones and the end of a call find nobody. */
+  private var access
+    get() = currentAccess
+    set(value) {
+      currentAccess = value
+      if (value.covered) {
+        NotebookListeningService.letGo(player)
+        player.pause()
+      }
+    }
   private val unlockedNoteIds get() = access.grants
   private val backgroundGeneration get() = access.generation
   val activeLocked get() = access.protectedId != null
@@ -2320,7 +2330,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }) { store.inspect(id).info.locked }
       if (session !== active) return@operation
       access = access.settle(id, result.published)
-      if (activeLocked) keepVoiceInFront()
+      if (activeLocked) NotebookListeningService.letGo(player)
       if (!activeLocked || relocked) revokeClipboard(id)
       if (relocked) clearSensitiveOverlaysAndCaches()
       if (activeLocked) {
@@ -2363,23 +2373,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     flushSearchIndexNowAsync()
     if (referenceDoc?.info?.locked == true) clearReference()
     clearSensitiveOverlaysAndCaches()
-    if (activeLocked) keepVoiceInFront()
-  }
-
-  /**
-   * D54/D74 · The voice of a protected note is heard only in front of the app. The editor says so too, but once the note is
-   * covered it may no longer be there: until then the headphones could start it again.
-   */
-  private fun keepVoiceInFront() {
-    NotebookListeningService.letGo(player)
-    if (foregroundGeneration.value == null) player.pause()
   }
 
   /** The player asks here for every voice, whoever wants it: a word found late must not speak once the note is covered. */
   private fun mayListen(): Boolean {
     if (activeLocked) return !relocked && foregroundGeneration.value != null
     NotebookListeningService.keep(context, player)
-    return true
+    // Behind another app without its service it would speak with no command to stop it.
+    return foregroundGeneration.value != null || NotebookListeningService.keeps(player)
   }
 
   fun onAppResume() {

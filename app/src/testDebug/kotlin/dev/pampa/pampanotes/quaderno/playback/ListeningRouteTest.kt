@@ -69,6 +69,20 @@ class ListeningRouteTest {
     assertEquals(2, second.size)
   }
 
+  /** The main thread is busy: the news of the headphones is still on its way when another word is asked for. */
+  @Test fun headphonesPulledOutJustBeforeAskingAgainAreStillHeard() {
+    route.acquire(listener)
+    app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+    val second = mutableListOf<String>()
+    route.acquire(object : ListeningRoute.Listener {
+      override fun lost() { second += "lost" }
+      override fun lent() { second += "lent" }
+      override fun returned() { second += "returned" }
+    })
+    shadowOf(Looper.getMainLooper()).idle()
+    assertEquals(listOf("lost"), heard + second)
+  }
+
   @Test fun duringACallThePhoneAnswersLaterAndARefusalLeavesNothingBehind() {
     sound.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
     assertEquals(ListeningRoute.Turn.LATER, route.acquire(listener))

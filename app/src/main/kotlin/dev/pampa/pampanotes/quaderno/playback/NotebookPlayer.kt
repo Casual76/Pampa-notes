@@ -209,7 +209,7 @@ internal class NotebookPlayer internal constructor(
       open(source, start, true)
     } else {
       if (state.value.waiting) current.askAgain()
-      current.setPlaying(true)
+      current.goOn()
     }
   }
 
@@ -372,9 +372,15 @@ internal class NotebookPlayer internal constructor(
     }
 
     /** «Riprendi», or another word, during the call: the phone is asked again instead of waiting for its answer. */
-    fun askAgain() {
+    fun askAgain() = guarded {
       turn = Turn().also { it.ask() }
       status.value = state.value.copy(waiting = false)
+    }
+
+    /** Asked by the person: the last part, once it is over, is heard again. */
+    fun goOn() {
+      if (following == null) ended = false
+      setPlaying(true)
     }
 
     fun applySpeed(): Float {
@@ -482,6 +488,8 @@ internal class NotebookPlayer internal constructor(
 
     private fun resumeIfRequested() {
       status.value = state.value.copy(loading = false)
+      // «Ten seconds on», close to the end of a cut: the part is over, it does not begin again.
+      if (over(state.value.positionMs)) ended = true
       setPlaying(playWhenReady)
     }
 
@@ -489,8 +497,7 @@ internal class NotebookPlayer internal constructor(
       listen(play)
       playWhenReady = play
       status.value = state.value.copy(waiting = play && !canPlay, wanted = play)
-      // What comes after a part which is over is the following one. Only the last can be heard again.
-      if (following == null) ended = false
+      // What comes after a part which is over is the following one, or nothing.
       if (ended && play) {
         if (canPlay) next()
         return@guarded

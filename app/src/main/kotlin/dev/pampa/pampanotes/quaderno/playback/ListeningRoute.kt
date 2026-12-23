@@ -29,15 +29,14 @@ internal interface ListeningRoute {
 
 internal class AndroidListeningRoute(private val context: Context) : ListeningRoute {
   private val manager by lazy { requireNotNull(context.getSystemService(AudioManager::class.java)) }
-  private var focus: AudioFocusRequest? = null
-  @Volatile private var route: BroadcastReceiver? = null
+  /** Who has the sound now, or waits for it. */
+  private class Held(val listener: ListeningRoute.Listener) { var focus: AudioFocusRequest? = null }
+  @Volatile private var held: Held? = null
+  /** One for the whole listening: news of the headphones already on its way must not find a turn which is gone. */
+  private var headphones: BroadcastReceiver? = null
 
   override fun acquire(listener: ListeningRoute.Listener): ListeningRoute.Turn {
-    val receiver = object : BroadcastReceiver() {
-      override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && route === this) listener.lost()
-      }
-    }
+    val next = Held(listener)
     val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
       .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -45,40 +44,51 @@ internal class AndroidListeningRoute(private val context: Context) : ListeningRo
       .setWillPauseWhenDucked(true)
       .setAcceptsDelayedFocusGain(true)
       .setOnAudioFocusChangeListener { change ->
-        if (route === receiver) when (change) {
+        // Our own new request also takes the sound from the old one: that is not news.
+        if (held === next) when (change) {
           AudioManager.AUDIOFOCUS_GAIN -> listener.returned()
           AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> listener.lent()
           AudioManager.AUDIOFOCUS_LOSS -> listener.lost()
         }
       }.build()
+    next.focus = request
+    val before = held
+    held = next
     try {
-      // The new one listens before the old one stops: headphones pulled out in between are heard by one of them.
-      ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-        ContextCompat.RECEIVER_NOT_EXPORTED)
-      val old = route
-      route = receiver
-      if (old != null) runCatching { context.unregisterReceiver(old) }
+      if (headphones == null) {
+        val receiver = object : BroadcastReceiver() {
+          override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) held?.listener?.lost()
+          }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+          ContextCompat.RECEIVER_NOT_EXPORTED)
+        headphones = receiver
+      }
       val answer = manager.requestAudioFocus(request)
+      before?.abandon()
       if (answer == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
         release()
         return ListeningRoute.Turn.NEVER
       }
-      val previous = focus
-      focus = request
-      if (previous != null) runCatching { manager.abandonAudioFocusRequest(previous) }
       return if (answer == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) ListeningRoute.Turn.LATER else ListeningRoute.Turn.NOW
     } catch (error: Exception) {
+      before?.abandon()
       release()
       throw error
     }
   }
 
-  override fun release() {
-    val old = route
-    route = null
-    if (old != null) runCatching { context.unregisterReceiver(old) }
-    val previous = focus
+  private fun Held.abandon() {
+    focus?.let { request -> runCatching { manager.abandonAudioFocusRequest(request) } }
     focus = null
-    if (previous != null) runCatching { manager.abandonAudioFocusRequest(previous) }
+  }
+
+  override fun release() {
+    val old = held
+    held = null
+    headphones?.let { receiver -> runCatching { context.unregisterReceiver(receiver) } }
+    headphones = null
+    old?.abandon()
   }
 }
