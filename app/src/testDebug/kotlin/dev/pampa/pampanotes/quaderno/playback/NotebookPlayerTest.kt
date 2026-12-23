@@ -791,13 +791,14 @@ class NotebookPlayerTest {
     var turn = ListeningRoute.Turn.NOW
     var listener: ListeningRoute.Listener? = null
     var asked = 0
+    var released = 0
     val lost: (() -> Unit)? get() = listener?.let { it::lost }
     override fun acquire(listener: ListeningRoute.Listener): ListeningRoute.Turn {
       asked++
       if (turn != ListeningRoute.Turn.NEVER) this.listener = listener
       return turn
     }
-    override fun release() { listener = null }
+    override fun release() { listener = null; released++ }
   }
 
   @Test fun losingHeadphonesDuringPreparationNeverAutoplaysThroughTheSpeaker() {
@@ -829,6 +830,7 @@ class NotebookPlayerTest {
     player.play(note, "prima")
     drain()
     val first = requireNotNull(route.lost)
+    player.stop()
     player.play(note, "altra")
     drain()
     tracks.last().ready(1000)
@@ -1191,6 +1193,61 @@ class NotebookPlayerTest {
     tracks.last().ready(1000)
     assertTrue("and is heard again only by who asks", state.playing)
     assertEquals(0L, state.positionMs)
+  }
+
+  @Test fun playAskedWhileTheEndIsLookedForIsNotForgotten() {
+    player.play(cutInTwo(), "seconda")
+    drain()
+    val last = tracks.single().also { it.ready(1000) }
+    player.pause()
+    player.seek(800)
+    drain()
+    player.resume()
+    drain()
+    last.sought()
+    drain()
+    assertEquals(listOf(800L, 0L), last.seeks)
+    last.sought()
+    drain()
+    assertTrue(state.playing)
+    assertEquals(0L, state.positionMs)
+    // Changed idea in the meantime: it stays at the end.
+    player.pause()
+    player.seek(800)
+    player.resume()
+    player.pause()
+    drain()
+    last.sought()
+    drain()
+    assertFalse(state.playing || state.wanted)
+    assertEquals(800L, state.positionMs)
+  }
+
+  /** With the turn given back and asked again, the news of the headphones would find nobody in between. */
+  @Test fun anotherRecordingKeepsTheSameEar() {
+    playing()
+    val (asked, released) = route.asked to route.released
+    player.play(note, "altra")
+    drain()
+    tracks.last().ready(500)
+    assertTrue(state.playing)
+    assertEquals("the sound was already ours", asked, route.asked)
+    phone.lent()
+    drain()
+    route.turn = ListeningRoute.Turn.LATER
+    player.play(note, "prima")
+    drain()
+    tracks.last().ready(1000)
+    assertTrue(state.waiting)
+    assertEquals("in a call it is asked again", asked + 1, route.asked)
+    assertEquals("and never given back in between", released, route.released)
+    phone.returned()
+    drain()
+    assertTrue(state.playing)
+    phone.lost()
+    drain()
+    assertFalse(state.playing)
+    assertEquals(released + 1, route.released)
   }
 
   /** The phone can say no even to who was already waiting. It is a failure of this voice, not of the player. */

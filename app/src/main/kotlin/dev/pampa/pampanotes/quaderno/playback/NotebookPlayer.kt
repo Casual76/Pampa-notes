@@ -157,7 +157,9 @@ internal class NotebookPlayer internal constructor(
           if (state.value.waiting) current.askAgain()
           current.request(positionMs, true, cue)
         } else {
-          open(source, positionMs, true, cue)
+          val same = current?.handOver()
+          open(source, positionMs, true, cue, same)
+          if (same?.mine == false) active?.askAgain()
         }
         return@trySend
       }
@@ -239,6 +241,7 @@ internal class NotebookPlayer internal constructor(
   private fun open(source: Source, positionMs: Long, play: Boolean, cue: Cue? = null, turn: Turn? = null) {
     if (!source.available) {
       clear()
+      if (turn != null) route.release()
       status.value = Playback(source.part.id, failed = true, speed = preferredSpeed)
       return
     }
@@ -332,8 +335,13 @@ internal class NotebookPlayer internal constructor(
     private val canPlay get() = turn?.mine == true
     /** The part ended while the sound was somebody else's. */
     private var ended = false
+    /** «Riproduci» while the end is still being looked for: the last part is wanted from the beginning. */
+    private var again = false
     private val following get() = source.parts.getOrNull(source.index + 1)
       ?.let { source.copy(index = source.index + 1) }?.takeIf { it.available }
+
+    /** What is heard next keeps the turn: with a new one, headphones pulled out in between would find nobody. */
+    fun handOver(): Turn? = turn.also { turn = null }
 
     private fun listen(play: Boolean) {
       if (play == (turn != null)) return
@@ -379,7 +387,10 @@ internal class NotebookPlayer internal constructor(
 
     /** Asked by the person: the last part, once it is over, is heard again. */
     fun goOn() {
-      if (following == null) ended = false
+      if (following == null) {
+        ended = false
+        again = state.value.loading
+      }
       setPlaying(true)
     }
 
@@ -436,6 +447,7 @@ internal class NotebookPlayer internal constructor(
       }
       correctionMs = 0L
       ended = false
+      again = false
       pendingCue = if (ready) null else cue
       status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true, wanted = play,
         waiting = play && !canPlay)
@@ -489,13 +501,15 @@ internal class NotebookPlayer internal constructor(
     private fun resumeIfRequested() {
       status.value = state.value.copy(loading = false)
       // «Ten seconds on», close to the end of a cut: the part is over, it does not begin again.
-      if (over(state.value.positionMs)) ended = true
+      if (over(state.value.positionMs) && !again) ended = true
+      again = false
       setPlaying(playWhenReady)
     }
 
     fun setPlaying(play: Boolean) = guarded {
       listen(play)
       playWhenReady = play
+      if (!play) again = false
       status.value = state.value.copy(waiting = play && !canPlay, wanted = play)
       // What comes after a part which is over is the following one, or nothing.
       if (ended && play) {
@@ -544,9 +558,7 @@ internal class NotebookPlayer internal constructor(
     private fun next() {
       val next = following
       if (next != null) {
-        val same = turn
-        turn = null
-        open(next, next.part.effectiveStartMs, true, turn = same)
+        open(next, next.part.effectiveStartMs, true, turn = handOver())
       } else {
         val (_, maxPos) = bounds()
         val end = maxPos.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)
