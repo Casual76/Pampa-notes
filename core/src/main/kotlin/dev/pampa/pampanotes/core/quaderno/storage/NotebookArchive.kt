@@ -151,7 +151,7 @@ object NotebookArchive {
   }
 
   private fun NotebookDocument.audioDuration(): Long = recordings.fold(0L) { total, session ->
-    session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.durationMs) }
+    session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.effectiveDurationMs) }
   }
 
   internal class Plan(
@@ -708,9 +708,11 @@ object NotebookArchive {
     for (anchor in anchors) {
       val (rec, part) = partToRecording[anchor.partId] ?: continue
       val versionId = rec.currentVersion ?: continue
+      // What was cut away is not read, not even around a word which is still there.
+      if (anchor.endMs < part.effectiveStartMs || anchor.startMs > part.effectiveEndMs) continue
       val pad = 10_000L
-      val start = (anchor.startMs - pad).coerceAtLeast(0L)
-      val end = minOf(part.durationMs, maxOf(anchor.endMs + pad, start + 1_000L), start + AriaContext.MAX_WINDOW_MS)
+      val start = (anchor.startMs - pad).coerceAtLeast(part.effectiveStartMs)
+      val end = minOf(part.effectiveEndMs, maxOf(anchor.endMs + pad, start + 1_000L), start + AriaContext.MAX_WINDOW_MS)
       if (end <= start) continue
       val key = "${rec.id}:${part.id}:${start / 5_000L}"
       if (seenKeys.add(key)) {
@@ -727,10 +729,10 @@ object NotebookArchive {
         val versionId = rec.currentVersion ?: continue
         if (rec.versions.none { it.id == versionId }) continue
         val part = rec.parts.firstOrNull { it.durationMs > 0L } ?: continue
-        val end = minOf(part.durationMs, AriaContext.MAX_WINDOW_MS)
+        val end = minOf(part.effectiveEndMs, part.effectiveStartMs + AriaContext.MAX_WINDOW_MS)
         out += TranscriptCandidate(
           recordingTitle = rec.title,
-          window = TranscriptWindow(note, rec.id, versionId, AudioAnchor(part.id, 0L, end)),
+          window = TranscriptWindow(note, rec.id, versionId, AudioAnchor(part.id, part.effectiveStartMs, end)),
         )
         if (out.size >= 4) break
       }

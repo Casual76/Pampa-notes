@@ -24,6 +24,7 @@ import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.AudioProjection
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.PreparedCurrent
@@ -353,10 +354,14 @@ internal class NotebookFiles(
     when (format) {
       NotebookFormat.PN -> store.export(ids, prepared, images = media, pdf = { source, indices, destination ->
         runBlocking(job) { media.writeBackgrounds(source, indices, destination) }
-      }, audio = { part, source, destination ->
-        task.ensureActive()
-        try {
-          CurrentAudio.project(part, source, destination)
+      }, audio = object : AudioProjection {
+        override fun project(part: RecordingPart, source: File, target: File): String {
+          task.ensureActive()
+          return readable { CurrentAudio.project(part, source, target) }
+        }
+        override fun lasting(written: File) = readable { CurrentAudio.lasting(written) }
+        private fun <T> readable(read: () -> T): T = try {
+          read()
         } catch (error: Exception) {
           task.ensureActive()
           throw UnavailableAudio(error)

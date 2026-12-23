@@ -502,6 +502,12 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - **BN01.** [LottoBNListeningDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBNListeningDeviceTest.kt), `bn01TheLessonGoesOnBehindAnotherApp`, solo su un emulatore. Con il servizio, l’audio e il telefono di Android: la voce avanza dietro la schermata Home e a schermo spento, si ferma sotto un avviso e durante una chiamata vera e riparte da sola, obbedisce ai tasti delle cuffie e non lascia niente quando finisce.
 - **Sul Tab S9.** I punti 19 e 20 della [prova sul tablet](PROVA-TABLET.md).
 
+## Registrazioni ritagliate e in attesa del Lotto BO
+
+- [LottoBOCutVoiceTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/LottoBOCutVoiceTest.kt): quello che è stato tagliato non si conta in biblioteca e non si legge, nemmeno intorno a una parola vicina al taglio. Una copia esportata dichiara la durata del suo file, e nessun collegamento punta oltre la fine.
+- [WaitingVoiceTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/WaitingVoiceTest.kt): una voce che aspetta spazio lascia libero il microfono, resta intera e torna nella nota appena c’è posto. La nota che la aspetta non è fra le destinazioni di «Sposta in un’altra nota».
+- **BO01.** [CurrentAudioDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/voiceexport/CurrentAudioDeviceTest.kt), `bo01AVoiceCutAgainAndAgainIsStillTheLengthOfItsFile`. Con il codificatore AAC di Android: quattro ritagli di fila, e ogni volta il file scritto passa il controllo di importazione.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

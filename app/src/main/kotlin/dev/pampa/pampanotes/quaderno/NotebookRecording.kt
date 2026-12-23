@@ -102,12 +102,17 @@ internal class NotebookRecording(
             active = id
             continue
           }
-          checkSpace(partId)
-          val part = drafts.inspect(partId)
-          val assets = if (part == null) emptyMap() else mapOf(part.asset.sha256 to drafts.target(partId))
-          store.save(document.attachCapture(part), assets)
-          drafts.target(partId).delete()
-          NotebookCapture.release(partId)
+          val part = try {
+            checkSpace(partId)
+            drafts.inspect(partId).also { part ->
+              val assets = if (part == null) emptyMap() else mapOf(part.asset.sha256 to drafts.target(partId))
+              store.save(document.attachCapture(part), assets)
+              drafts.target(partId).delete()
+            }
+          } finally {
+            // As in [commit]: a voice which waits for room is in its draft. The microphone is free for the next one.
+            NotebookCapture.release(partId)
+          }
           if (notice == null) notice = if (part == null) R.string.qn_record_empty else R.string.qn_record_recovered
         } catch (cancelled: CancellationException) {
           throw cancelled

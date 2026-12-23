@@ -111,7 +111,7 @@ object AriaContext {
     val session = requireNotNull(document.recordings.singleOrNull { it.id == window.recordingId })
     require(session.currentVersion == window.versionId)
     val part = requireNotNull(session.parts.singleOrNull { it.id == partId })
-    require(end <= part.durationMs)
+    require(start >= part.effectiveStartMs && end <= part.effectiveEndMs)
     val version = requireNotNull(session.versions.singleOrNull { it.id == window.versionId })
     val selected = version.anchors.filter {
       val time = it.audio

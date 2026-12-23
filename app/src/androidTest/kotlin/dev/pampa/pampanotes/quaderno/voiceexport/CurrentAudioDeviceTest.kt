@@ -61,6 +61,30 @@ class CurrentAudioDeviceTest {
     }
   }
 
+  /**
+   * Lotto BO · Each cut leaves out the packets it falls in. Once the copy kept the length which was asked for, and after two
+   * cuts it no longer matched its own file: the app refused to play what it had written.
+   */
+  @Test fun bo01AVoiceCutAgainAndAgainIsStillTheLengthOfItsFile() {
+    val scratch = files.newFolder()
+    var file = recording()
+    var part = part(file).copy(durationMs = RandomAccessFile(file, "r").use { inspectM4a(it).durationUs / 1000 })
+    var drift = 0L
+    repeat(4) { times ->
+      val cut = part.copy(trimStartMs = 101, trimEndMs = part.durationMs - 101)
+      val target = files.newFile()
+      assertEquals("audio/mp4", CurrentAudio.project(cut, file, target))
+      val lasting = CurrentAudio.lasting(target)
+      drift += cut.effectiveDurationMs - lasting
+      val asset = Asset(NotebookArchive.sha256(target), target.length(), "audio/mp4")
+      val accepted = requireNotNull(VoiceImport.acceptableTimes(asset, target, scratch) {}) { "cut $times" }
+      assertTrue("cut $times: $lasting in $accepted", lasting in accepted)
+      part = RecordingPart(asset = asset, durationMs = lasting)
+      file = target
+    }
+    assertTrue("a cut takes away a little more than it was asked: $drift", drift > 0)
+  }
+
   @Test fun conservaPacchettiTempiEPosizioniSonoreMaNonLaPosizioneGpsONotePrivate() {
     val source = recording(ExtraTrack.METADATA)
     val original = source.readBytes()

@@ -7,6 +7,9 @@ import java.io.OutputStream
 
 fun interface AudioProjection {
   fun project(part: RecordingPart, source: File, target: File): String
+
+  /** How long the written file really is, when only the file can say. The note must not promise more than it holds. */
+  fun lasting(written: File): Long? = null
 }
 
 fun interface PdfProjection {
@@ -46,14 +49,16 @@ internal class CurrentCopy(
       val clean = include(prepared, "application/pdf")
       refs.forEachIndexed { index, ref -> pages[ref] = PdfBackground(clean, index) }
     }
-    val trimmedParts = note.recordings.flatMap { it.parts }.filter { it.isTrimmed }.associateBy { it.id }
+    val cleaned = note.recordings.flatMap { it.parts }.associate { it.id to cleanAudio(id, it) }
+    val trimmedParts = note.recordings.flatMap { it.parts }.filter { it.isTrimmed }
+      .associate { it.id to Kept(it, cleaned.getValue(it.id).durationMs) }
     return note.copy(
       info = note.info.copy(folderId = NoteInfo.ROOT, locked = false),
       revision = 0,
       originals = emptyList(),
       missingMedia = emptySet(),
       recordings = note.recordings.map { recording ->
-        val cleanedParts = recording.parts.map { cleanAudio(id, it) }
+        val cleanedParts = recording.parts.map { cleaned.getValue(it.id) }
         val keptVersions = recording.versions
           .filter { it.id == recording.currentVersion }
           .map { version ->
@@ -102,11 +107,14 @@ internal class CurrentCopy(
     )
   }
 
-  private fun remapAnchor(anchor: AudioAnchor, trimmedParts: Map<String, RecordingPart>): AudioAnchor? {
-    val part = trimmedParts[anchor.partId] ?: return anchor
-    val start = part.effectiveStartMs
-    val end = part.effectiveEndMs
-    val duration = part.effectiveDurationMs
+  /** A part before the cut, and how long what is kept of it lasts in the new file. */
+  private class Kept(val part: RecordingPart, val durationMs: Long)
+
+  private fun remapAnchor(anchor: AudioAnchor, trimmedParts: Map<String, Kept>): AudioAnchor? {
+    val kept = trimmedParts[anchor.partId] ?: return anchor
+    val start = kept.part.effectiveStartMs
+    val end = kept.part.effectiveEndMs
+    val duration = kept.durationMs
     if (anchor.endMs < start || anchor.startMs > end) return null
     val nextStart = (anchor.startMs - start).coerceIn(0L, duration)
     val nextEnd = (anchor.endMs - start).coerceIn(nextStart, duration)
@@ -130,11 +138,12 @@ internal class CurrentCopy(
     val target = File.createTempFile("voice", ".audio", scratch)
     val mime = original(id, part.asset) { source -> projector.project(part, source, target) }
     require(mime.startsWith("audio/"))
+    val lasting = if (part.isTrimmed) projector.lasting(target) ?: part.effectiveDurationMs else part.durationMs
     val clean = include(target, mime)
     require(!part.isTrimmed || clean.sha256 != part.asset.sha256) { "Unapplied audio trim" }
     return part.copy(
       asset = clean,
-      durationMs = if (part.isTrimmed) part.effectiveDurationMs else part.durationMs,
+      durationMs = lasting,
       trimStartMs = 0L,
       trimEndMs = null,
     )
