@@ -48,8 +48,8 @@ internal object SharedText {
    * Reads styles as a paste does. Null when there is nothing to read. The HTML which can come along is left out, as in a
    * paste: `Html.fromHtml` needs minutes for two kilobytes written on purpose, cannot be stopped, and mixes up tables.
    */
-  fun read(text: CharSequence?): PageText? {
-    if ((text?.length ?: 0) > MAX_LENGTH) throw SharedTextTooLong()
+  fun read(text: CharSequence?, max: Int = MAX_LENGTH): PageText? {
+    if ((text?.length ?: 0) > max) throw SharedTextTooLong()
     return text?.let { TextClipboard.decode(it).cleaned() }?.takeIf { it.value.isNotEmpty() }
   }
 

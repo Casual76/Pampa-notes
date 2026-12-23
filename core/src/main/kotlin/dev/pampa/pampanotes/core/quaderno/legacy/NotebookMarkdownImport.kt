@@ -119,14 +119,20 @@ object NotebookMarkdownImport {
           tableRows += splitTableCells(lines[i])
           i++
         }
-        if (tables.size < TextTable.MAX_TABLES_PER_PAGE) {
-          val maxCols = tableRows.maxOf { it.size }.coerceIn(1, TextTable.MAX_COLS)
-          if (tableRows.size > TextTable.MAX_ROWS || tableRows.any { it.size > TextTable.MAX_COLS }) {
-            warnings += MarkdownImportWarning.TABLE_CLAMPED
-          }
+        // Lotto BL · A table which is too long goes on in another one, under the same header. One which is too wide, or
+        // with too much in a cell, stays as text. Nothing of it is left out.
+        val pieces = if (tableRows.size <= TextTable.MAX_ROWS) listOf(tableRows)
+          else tableRows.drop(1).chunked(TextTable.MAX_ROWS - 1).map { listOf(tableRows.first()) + it }
+        val cells = { rows: List<List<String>> -> rows.flatten().map { it.replace("<br>", "\n", ignoreCase = true).length } }
+        val fits = tableRows.none { it.size > TextTable.MAX_COLS } && pieces.all { rows ->
+          cells(rows).let { sizes -> sizes.all { it <= TextTable.MAX_CELL_CHARS } && sizes.sumOf(Int::toLong) <= TextTable.MAX_TABLE_CHARS }
+        }
+        if (pieces.size > 1 || !fits) warnings += MarkdownImportWarning.TABLE_CLAMPED
+        if (fits && tables.size + pieces.size <= TextTable.MAX_TABLES_PER_PAGE) for (rows in pieces) {
+          val maxCols = rows.maxOf { it.size }.coerceIn(1, TextTable.MAX_COLS)
           // H6 · Rispetta rigorosamente MAX_CELL_CHARS e il budget complessivo MAX_TABLE_CHARS.
           var remainingTableChars = TextTable.MAX_TABLE_CHARS
-          val normalizedRows = tableRows.take(TextTable.MAX_ROWS).map { row ->
+          val normalizedRows = rows.map { row ->
             List(maxCols) { c ->
               val rawCell = row.getOrElse(c) { "" }.replace("<br>", "\n", ignoreCase = true)
               val allowed = minOf(TextTable.MAX_CELL_CHARS.toLong(), remainingTableChars).toInt().coerceAtLeast(0)
@@ -145,6 +151,7 @@ object NotebookMarkdownImport {
         } else {
           // M1 · Oltre MAX_TABLES_PER_PAGE preserva il contenuto come testo semplice invece di perderlo.
           warnings += MarkdownImportWarning.TABLE_CLAMPED
+          if (sb.isNotEmpty() && sb.last() != '\n') sb.append('\n')
           for (row in tableRows) {
             appendInline(row.joinToString(" | "), sb, spans, warnings, baseStyle = TextStyle())
             sb.append('\n')

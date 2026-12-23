@@ -870,4 +870,30 @@ class SheetReviewTest {
     sheet.onInitializeAccessibilityNodeInfo(after)
     assertTrue(after.actionList.any { it.label?.toString() == context.getString(dev.pampa.pampanotes.R.string.qn_uncheck_item, "Latte") })
   }
+
+  @Test fun aTickedItemIsReadWithoutTheLinesBelowIt() {
+    val text = PageText("Latte\nPane\nAppunti di storia\n\nAltro", paragraphs = listOf(
+      ParagraphSpan(0, ParagraphStyle(list = ParagraphList.CHECKLIST)), ParagraphSpan(6, ParagraphStyle(list = ParagraphList.CHECKLIST))))
+    open(NotePage(text = text), NotebookTools(writingGuide = false))
+    val info = AccessibilityNodeInfo.obtain()
+    sheet.onInitializeAccessibilityNodeInfo(info)
+    val labels = info.actionList.mapNotNull { it.label?.toString() }
+    for (item in listOf("Latte", "Pane")) assertTrue("$labels", context.getString(dev.pampa.pampanotes.R.string.qn_check_item, item) in labels)
+  }
+
+  @Test fun theDeleteKeyRemovesWhatTheLassoHoldsAndLeavesALockedPhoto() {
+    val stroke = line("d", 200f, 200f, 300f, 300f)
+    val other = line("fuori", 900f, 900f, 950f, 950f)
+    val locked = photo.copy(id = "ferma", left = 320f, top = 200f, width = 60f, height = 60f, locked = true)
+    val page = NotePage(strokes = listOf(stroke, other), images = listOf(locked))
+    open(page, lasso)
+    for (key in listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL)) {
+      sheet.bind(page, lasso, dark = false, paginated = false)
+      select(150f, 150f, 450f, 450f)
+      assertTrue("d" in sheet.selection.ids)
+      assertTrue(sheet.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+      assertEquals(listOf("fuori"), sheet.page.strokes.map { it.id })
+      assertEquals(listOf("ferma"), sheet.page.images.map { it.id })
+    }
+  }
 }

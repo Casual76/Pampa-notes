@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,6 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
@@ -37,6 +41,8 @@ import java.util.Date
  * - «Mantieni versione di questa sessione» (sovrascrive su disco),
  * - «Carica la versione aggiornata su disco» (scarta modifiche correnti).
  */
+private enum class ConflictLoss { OTHER, MINE }
+
 @Composable
 internal fun ConflictResolutionSheet(
   visible: Boolean,
@@ -49,12 +55,32 @@ internal fun ConflictResolutionSheet(
   loadingDiff: Boolean = false,
 ) {
   val title = stringResource(R.string.qlottob_conflict_title)
+  // Lotto BL · Two of the three answers throw something away for good: they say what, and ask once more.
+  var asking by remember(visible, noteTitle) { mutableStateOf<ConflictLoss?>(null) }
   FluidGlassSheet(
     visible = visible,
     onDismissRequest = onDismiss,
     paneTitle = title,
   ) {
     val safeTitle = noteTitle.trim().let { if (it.length > 48) it.take(47).trimEnd { c -> c.isHighSurrogate() } + "…" else it }
+    asking?.let { loss ->
+      FluidBackHandler { asking = null }
+      FluidSheetScaffold(
+        title = stringResource(if (loss == ConflictLoss.OTHER) R.string.qlottob_conflict_keep_local else R.string.qlottob_conflict_use_disk),
+        message = stringResource(if (loss == ConflictLoss.OTHER) R.string.qlottobl_conflict_lose_other else R.string.qlottobl_conflict_lose_mine),
+      ) {
+        FluidButton(
+          text = stringResource(if (loss == ConflictLoss.OTHER) R.string.qlottobl_conflict_replace else R.string.qlottobl_conflict_discard),
+          onClick = if (loss == ConflictLoss.OTHER) onKeepLocal else onUseDisk,
+          style = FluidButtonStyle.Destructive,
+          fillWidth = true,
+          modifier = Modifier.testTag("qconflict:confirm"),
+        )
+        FluidButton(stringResource(R.string.qn_cancel), { asking = null }, style = FluidButtonStyle.Plain, fillWidth = true)
+      }
+      return@FluidGlassSheet
+    }
+    val gone = diff?.diskMissing == true
     FluidSheetScaffold(
       title = if (safeTitle.isEmpty()) title else "$title · $safeTitle",
       message = stringResource(R.string.qlottob_conflict_message),
@@ -73,22 +99,23 @@ internal fun ConflictResolutionSheet(
         ConflictDiffCard(diff)
       }
       FluidButton(
-        text = stringResource(R.string.qlottob_conflict_keep_both),
+        text = stringResource(if (gone) R.string.qlottobl_conflict_save_new else R.string.qlottob_conflict_keep_both),
         onClick = onKeepBoth,
         fillWidth = true,
         modifier = Modifier.testTag("qconflict:keep_both"),
       )
-      FluidButton(
+      // Without the other version there is nothing to replace, and nothing to go back to.
+      if (!gone) FluidButton(
         text = stringResource(R.string.qlottob_conflict_keep_local),
-        onClick = onKeepLocal,
+        onClick = { asking = ConflictLoss.OTHER },
         style = FluidButtonStyle.Tinted,
         fillWidth = true,
         modifier = Modifier.testTag("qconflict:keep_local"),
       )
-      FluidButton(
+      if (!gone) FluidButton(
         text = stringResource(R.string.qlottob_conflict_use_disk),
-        onClick = onUseDisk,
-        style = FluidButtonStyle.Destructive,
+        onClick = { asking = ConflictLoss.MINE },
+        style = FluidButtonStyle.Tinted,
         fillWidth = true,
         modifier = Modifier.testTag("qconflict:use_disk"),
       )

@@ -1894,6 +1894,11 @@ internal open class NotebookSheet(
       if (event.repeatCount == 0) copySelection(cut = event.keyCode == KeyEvent.KEYCODE_X)
       return true
     }
+    if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && !command && !event.isAltPressed && selection.ids.isNotEmpty() &&
+      (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL)) {
+      if (event.repeatCount == 0) deleteSelection()
+      return true
+    }
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V && command) {
       // N1 · Se gli appunti di sistema hanno ancora i nostri tratti, si incollano quelli; altrimenti una foto, come prima.
       if (event.repeatCount == 0 && !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto()) {
@@ -2083,6 +2088,13 @@ internal open class NotebookSheet(
 
   internal fun copySelection(cut: Boolean): Boolean = commands.copy(cut)
 
+  /** As the command of the dock: a photo which is locked stays. */
+  private fun deleteSelection() {
+    val ids = selection.ids
+    if (readingOnly || selection.active || ids.isEmpty()) return
+    change(page.copy(strokes = page.strokes.filterNot { it.id in ids }, images = page.images.filterNot { it.id in ids && !it.locked }))
+  }
+
   /** N1 · TalkBack, Switch Access e tastiere: ingrandisci, riduci, ruota la selezione; avanti e indietro di uno schermo. */
   private fun transformSelection(scale: Float, degrees: Float): Boolean {
     val ids = selection.ids
@@ -2118,11 +2130,11 @@ internal open class NotebookSheet(
     val text = page.text
     val paragraphs = text.paragraphs
     val items = ArrayList<Triple<Int, Boolean, String>>()
-    for ((index, paragraph) in paragraphs.withIndex()) {
+    for (paragraph in paragraphs) {
       if (paragraph.style.list != ParagraphList.CHECKLIST) continue
-      val end = paragraphs.getOrNull(index + 1)?.start ?: text.value.length
-      val words = text.value.substring(paragraph.start.coerceIn(0, text.value.length), end.coerceIn(0, text.value.length))
-        .trim().take(CHECK_LABEL)
+      // Its own line only: the paragraphs below may have no style, and then they are not in the list.
+      val start = paragraph.start.coerceIn(0, text.value.length)
+      val words = text.value.substring(start).substringBefore('\n').trim().take(CHECK_LABEL)
       items += Triple(paragraph.start, paragraph.style.checked, words)
       if (items.size == CHECK_ACTIONS) break
     }

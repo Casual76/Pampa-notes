@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto BL · Esportare, importare e scegliere fra due versioni -->
+  <string name="qlottobl_conflict_lose_other">L’altra versione viene sostituita da quella aperta qui e non si può recuperare.</string>
+  <string name="qlottobl_conflict_lose_mine">Quello che hai cambiato qui va perso e non si può recuperare.</string>
+  <string name="qlottobl_conflict_replace">Sostituisci l’altra</string>
+  <string name="qlottobl_conflict_discard">Scarta le mie modifiche</string>
+  <string name="qlottobl_conflict_save_new">Salva come nota nuova</string>
+  <string name="qlottobl_text_too_long">Questo testo è troppo lungo per una nota sola. Dividilo in più file da meno di 512.000 caratteri.</string>
+  <string name="qlottobl_md_recordings">Registrazioni</string>
+  <string name="qlottobl_md_audio_missing">audio non disponibile</string>
+  <string name="qlottobl_md_pdf">Sfondo PDF · pagina %1$d</string>
+  <string name="qlottobl_md_image">Immagine</string>
+  <string name="qlottobl_md_missing">non disponibile</string>
+  <plurals name="qlottobl_md_images">
+    <item quantity="one">%1$d immagine sul foglio</item>
+    <item quantity="other">%1$d immagini sul foglio</item>
+  </plurals>
+  <plurals name="qlottobl_md_missing_images">
+    <item quantity="one">%1$d non disponibile</item>
+    <item quantity="other">%1$d non disponibili</item>
+  </plurals>
+  <plurals name="qlottobl_md_ink">
+    <item quantity="one">Appunti a mano libera · %1$d tratto</item>
+    <item quantity="other">Appunti a mano libera · %1$d tratti</item>
+  </plurals>
+  <plurals name="qlottobl_md_tape">
+    <item quantity="one">%1$d nastro di ripasso</item>
+    <item quantity="other">%1$d nastri di ripasso</item>
+  </plurals>
+</resources>

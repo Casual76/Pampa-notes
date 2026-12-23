@@ -73,6 +73,7 @@ internal suspend fun prepareBatch(
           is SamsungCheckUnavailable -> R.string.qn_samsung_check_skipped
           is UnsupportedDocument -> R.string.qmulti_unsupported_import
           is UnsupportedVoice -> R.string.qn_voice_unsupported
+          is ImportTextTooLong -> R.string.qlottobl_text_too_long
           is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           is SecurityException -> R.string.qn_import_secure

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lotto BL · Esportare, importare e scegliere fra due versioni -->
+  <string name="qlottobl_conflict_lose_other">The other version is replaced by the one open here and cannot be recovered.</string>
+  <string name="qlottobl_conflict_lose_mine">What you changed here is lost and cannot be recovered.</string>
+  <string name="qlottobl_conflict_replace">Replace the other one</string>
+  <string name="qlottobl_conflict_discard">Discard my changes</string>
+  <string name="qlottobl_conflict_save_new">Save as a new note</string>
+  <string name="qlottobl_text_too_long">This text is too long for a single note. Split it into files of less than 512,000 characters.</string>
+  <string name="qlottobl_md_recordings">Recordings</string>
+  <string name="qlottobl_md_audio_missing">audio not available</string>
+  <string name="qlottobl_md_pdf">PDF background · page %1$d</string>
+  <string name="qlottobl_md_image">Image</string>
+  <string name="qlottobl_md_missing">not available</string>
+  <plurals name="qlottobl_md_images">
+    <item quantity="one">%1$d image on the page</item>
+    <item quantity="other">%1$d images on the page</item>
+  </plurals>
+  <plurals name="qlottobl_md_missing_images">
+    <item quantity="one">%1$d not available</item>
+    <item quantity="other">%1$d not available</item>
+  </plurals>
+  <plurals name="qlottobl_md_ink">
+    <item quantity="one">Handwriting · %1$d stroke</item>
+    <item quantity="other">Handwriting · %1$d strokes</item>
+  </plurals>
+  <plurals name="qlottobl_md_tape">
+    <item quantity="one">%1$d study tape</item>
+    <item quantity="other">%1$d study tapes</item>
+  </plurals>
+</resources>
