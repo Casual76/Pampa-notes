@@ -50,6 +50,25 @@ class ListeningRouteTest {
     assertEquals("nobody listens any more", 6, heard.size)
   }
 
+  @Test fun askedAgainTheNewTurnTakesThePlaceOfTheOldOne() {
+    route.acquire(listener)
+    val second = mutableListOf<String>()
+    assertEquals(ListeningRoute.Turn.NOW, route.acquire(object : ListeningRoute.Listener {
+      override fun lost() { second += "lost" }
+      override fun lent() { second += "lent" }
+      override fun returned() { second += "returned" }
+    }))
+    app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+    shadowOf(Looper.getMainLooper()).idle()
+    change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    assertEquals(listOf("lost", "lent"), second)
+    assertEquals(emptyList<String>(), heard)
+    route.release()
+    app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+    shadowOf(Looper.getMainLooper()).idle()
+    assertEquals(2, second.size)
+  }
+
   @Test fun duringACallThePhoneAnswersLaterAndARefusalLeavesNothingBehind() {
     sound.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
     assertEquals(ListeningRoute.Turn.LATER, route.acquire(listener))

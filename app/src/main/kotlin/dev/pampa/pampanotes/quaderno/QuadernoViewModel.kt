@@ -681,6 +681,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       failure?.let { throw it }
       showInkReport(ink)
     }
+    player.permit = ::mayListen
     viewModelScope.launch {
       NotebookCapture.state.collect { state ->
         val part = state.partId ?: return@collect
@@ -817,7 +818,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         refresh()
         val current = session ?: return@operation
         player.stop()
-        if (!recording.begin(current)) {
+        if (!recording.begin(current, quiet = player::stop)) {
           message = context.getString(R.string.qn_cannot_record)
           if (current.state.value.document.draft != null) whenReady { recoverRecording() }
         }
@@ -836,7 +837,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_cannot_record) {
       if (relocked || session !== current) return@operation
       player.stop()
-      if (!recording.begin(current, appendToRecordingId = appendId)) {
+      if (!recording.begin(current, appendToRecordingId = appendId, quiet = player::stop)) {
         message = context.getString(R.string.qn_cannot_record)
         if (current.state.value.document.draft != null) whenReady { recoverRecording() }
       }
@@ -2372,6 +2373,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun keepVoiceInFront() {
     NotebookListeningService.letGo(player)
     if (foregroundGeneration.value == null) player.pause()
+  }
+
+  /** The player asks here for every voice, whoever wants it: a word found late must not speak once the note is covered. */
+  private fun mayListen(): Boolean {
+    if (activeLocked) return !relocked && foregroundGeneration.value != null
+    NotebookListeningService.keep(context, player)
+    return true
   }
 
   fun onAppResume() {

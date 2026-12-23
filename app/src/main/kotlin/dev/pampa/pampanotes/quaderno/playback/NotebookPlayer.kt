@@ -11,6 +11,7 @@ import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.core.quaderno.timeline.WritingMoment
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +105,15 @@ internal class NotebookPlayer internal constructor(
 
   private val status = MutableStateFlow(Playback())
   val state: StateFlow<Playback> = status.asStateFlow()
+  /**
+   * Asked where a command to play is given, before anything can sound. A note which is covered says no; one which may be
+   * heard behind another app gets ready for it here, while the app is certainly in front.
+   */
+  var permit: () -> Boolean = { true }
+  /** How many times the sound was taken away for good: headphones pulled out, another player. */
+  private val taken = AtomicInteger()
+  /** [taken] when the last command to play was given. What was asked before the headphones went out is no longer wanted. */
+  private var wish = 0
   private var preferredSpeed = 1f
   private var selected: Source? = null
   private var active: Session? = null
@@ -132,7 +142,10 @@ internal class NotebookPlayer internal constructor(
     playFrom(note, anchor.partId, anchor.startMs, leadSeconds)
 
   private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?) {
+    if (!permit()) return
+    val asked = taken.get()
     val queued = commands.trySend {
+      wish = asked
       for (recording in note.recordings) {
         val index = recording.parts.indexOfFirst { it.id == partId }
         if (index < 0) continue
@@ -180,7 +193,12 @@ internal class NotebookPlayer internal constructor(
 
   /** «Pausa» and «Riproduci» are two commands. With one, a pause which arrives late would start the voice again. */
   fun resume() {
-    command { goOn() }
+    if (!permit()) return
+    val asked = taken.get()
+    command {
+      wish = asked
+      goOn()
+    }
   }
 
   private fun goOn() {
@@ -261,13 +279,20 @@ internal class NotebookPlayer internal constructor(
       val answer = route.acquire(this)
       if (answer == ListeningRoute.Turn.LATER) held.set(false)
       check(answer != ListeningRoute.Turn.NEVER)
+      // Lost while the command was on its way: the turn of before heard it, and it is no longer there to say so.
+      if (taken.get() != wish) end()
+    }
+
+    private fun end() {
+      gone = true
+      held.set(false)
+      tell { setPlaying(false) }
     }
 
     // A seek callback can run before the queued pause. Revoke this acquisition immediately.
     @Synchronized override fun lost() {
-      gone = true
-      held.set(false)
-      tell { setPlaying(false) }
+      taken.incrementAndGet()
+      end()
     }
 
     @Synchronized override fun lent() {
@@ -321,12 +346,23 @@ internal class NotebookPlayer internal constructor(
 
     fun giveWay() = guarded {
       if (canPlay) return@guarded
-      if (state.value.playing) {
-        progress?.cancel()
-        track.pause()
-        status.value = at(track.positionMs).copy(playing = false)
-      }
+      if (state.value.playing) hush()
       status.value = state.value.copy(waiting = true)
+    }
+
+    /** The decoder stops where it is. When that is the end, what comes next is the following part. */
+    private fun hush() {
+      progress?.cancel()
+      track.pause()
+      val now = track.positionMs
+      status.value = at(now).copy(playing = false)
+      if (over(now)) ended = true
+    }
+
+    /** At the end of a cut. A whole file says by itself when it is over. */
+    private fun over(positionMs: Long): Boolean {
+      val (_, end) = bounds()
+      return source.part.isTrimmed && end > 0L && positionMs >= end
     }
 
     fun takeBack() = guarded {
@@ -337,7 +373,7 @@ internal class NotebookPlayer internal constructor(
 
     /** «Riprendi», or another word, during the call: the phone is asked again instead of waiting for its answer. */
     fun askAgain() {
-      listen(false)
+      turn = Turn().also { it.ask() }
       status.value = state.value.copy(waiting = false)
     }
 
@@ -369,6 +405,8 @@ internal class NotebookPlayer internal constructor(
       loading = scope.launch {
         guarded {
           listen(playWhenReady)
+          // In a call: known now, not when a long lesson has been copied.
+          status.value = state.value.copy(waiting = playWhenReady && !canPlay)
           withContext(io) {
             store.withAudio(cacheDir(), source.noteId, source.part.asset) { fd ->
               withContext(worker) {
@@ -393,7 +431,8 @@ internal class NotebookPlayer internal constructor(
       correctionMs = 0L
       ended = false
       pendingCue = if (ready) null else cue
-      status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true, wanted = play)
+      status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true, wanted = play,
+        waiting = play && !canPlay)
       if (ready && seeking == null) seekTo(state.value.positionMs)
     }
 
@@ -468,37 +507,31 @@ internal class NotebookPlayer internal constructor(
         status.value = state.value.copy(playing = true)
         updateSpeed()
         progress = scope.launch {
-          while (true) {
-            val pos = track.positionMs
-            val (_, maxPos) = bounds()
-            val remaining = maxPos - pos
-            val delayMs = if (source.part.isTrimmed && remaining <= 1_000L) {
+          // The end of a cut closes this decoder from here: it must not be asked anything more.
+          while (active === this@Session) {
+            var delayMs = 150L
+            guarded {
+              val (_, maxPos) = bounds()
+              val remaining = maxPos - track.positionMs
               // Close to a cut even one normal tick can outlast the remaining
               // audio. Allow for a change to the fastest playback speed.
-              (remaining / SPEEDS.last()).toLong().coerceIn(1L, 60L)
-            } else 150L
+              if (source.part.isTrimmed && remaining <= 1_000L) delayMs = (remaining / SPEEDS.last()).toLong().coerceIn(1L, 60L)
+            }
             delay(delayMs)
             guarded {
               val latest = track.positionMs
-              val (_, endBound) = bounds()
-              if (source.part.isTrimmed && endBound > 0L && latest >= endBound) {
-                completed()
-              } else {
-                status.value = at(latest)
-              }
+              if (over(latest)) completed() else status.value = at(latest)
             }
           }
         }
-      } else {
-        progress?.cancel()
-        track.pause()
-        status.value = at(track.positionMs).copy(playing = false)
-      }
+      } else hush()
     }
 
+    /** It can arrive after the pause of a call, or of a finger: the part is over all the same. */
     override fun completed() = guarded {
-      if (!state.value.playing) return@guarded
-      if (!canPlay) ended = true else next()
+      // While another point is looked for, this is the end of before.
+      if (state.value.loading) return@guarded
+      if (state.value.playing && canPlay) next() else ended = true
     }
 
     private fun next() {

@@ -28,6 +28,7 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import java.io.File
 import java.io.FileDescriptor
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -75,12 +76,14 @@ class SwapAudioTest {
   private val tracks = CopyOnWriteArrayList<Track>()
   private var turn = ListeningRoute.Turn.NOW
   private val silent = object : ListeningRoute {
-    override fun acquire(listener: ListeningRoute.Listener) = turn
-    override fun release() = Unit
+    override fun acquire(listener: ListeningRoute.Listener) = turn.also { phone = listener }
+    override fun release() { phone = null }
   }
+  @Volatile private var phone: ListeningRoute.Listener? = null
   private fun QuadernoViewModel.listenWithTheTestDecoder() {
     val mine = NotebookPlayer(store, { app().cacheDir }, { thread.asCoroutineDispatcher() }, Dispatchers.IO,
       { Track().also(tracks::add) }, {}, silent)
+    mine.permit = player.permit
     QuadernoViewModel::class.java.getDeclaredField("player").apply { isAccessible = true }.set(this, mine)
   }
   private fun app() = ApplicationProvider.getApplicationContext<Application>()
@@ -265,7 +268,34 @@ class SwapAudioTest {
     assertTrue(NotebookListeningService.keeps(model.player))
     behind()
     assertTrue("it still comes back by itself", model.player.state.value.waiting)
-    rule.runOnUiThread { model.player.stop() }; heard()
+    phone!!.returned(); heard()
+    assertEquals("the call is over, the screen is still off", 1, sounding())
+  }
+
+  /** The screen goes off in the same moment as the finger lifts: the player has not even begun. */
+  @Test fun theScreenGoesOffRightAfterTheTap() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    val busy = CountDownLatch(1)
+    thread.submit { busy.await() }
+    rule.runOnUiThread { model.player.play(model.session!!.state.value.document, "voce", 30_000) }
+    rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    assertNull("nothing is known of it yet", model.player.state.value.partId)
+    busy.countDown(); heard()
+    assertEquals(1, sounding())
+    assertTrue(NotebookListeningService.keeps(model.player))
+  }
+
+  /** A word is looked for in a long transcript, and found when the note is already covered. */
+  @Test fun aWordFoundLateDoesNotSpeakForACoveredNote() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    val protected = model.session!!.state.value.document
+    behind()
+    rule.runOnUiThread { model.player.play(protected, "voce", 30_000); model.player.resume() }; heard()
+    assertEquals(0, sounding())
+    assertFalse(NotebookListeningService.keeps(model.player))
   }
 
   @Test fun aWordTappedWhileItsRecordingLeavesTheNote() = desk.run {

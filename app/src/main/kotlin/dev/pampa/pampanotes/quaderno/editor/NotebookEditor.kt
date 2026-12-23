@@ -1219,7 +1219,8 @@ internal fun NotebookEditor(
                 sheet.setWetHost(wetHostRef[0])
                 sheet.listening.index = if (hasAudioAnchors) built?.second else null
                 sheet.listening.currentDocument = if (hasAudioAnchors) ({ session.state.value.document }) else null
-                sheet.listening.onJump = { choices ->
+                sheet.listening.onJump = { found ->
+                  val choices = session.state.value.document.reachable(found)
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = { follow = false }

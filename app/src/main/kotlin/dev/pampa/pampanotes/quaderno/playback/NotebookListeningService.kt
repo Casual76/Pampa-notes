@@ -57,9 +57,14 @@ class NotebookListeningService : Service() {
   private class Hold(val player: NotebookPlayer) {
     val token = UUID.randomUUID().toString()
     val over = CompletableDeferred<Unit>()
+    /** The voice was asked for before this service: until it is known, silence is not the end. */
+    var begun = false
+
+    /** A note which has just been protected no longer answers, even before its commands disappear. */
+    fun ask(command: (NotebookPlayer) -> Unit) { if (held === this) command(player) }
   }
 
-  private enum class Rest(val limit: Long) { PAUSED(10 * 60_000L), WAITING(60 * 60_000L) }
+  private enum class Rest(val limit: Long) { STARTING(10_000L), PAUSED(10 * 60_000L), WAITING(60 * 60_000L) }
 
   private val scope = MainScope()
   private var hold: Hold? = null
@@ -84,13 +89,13 @@ class NotebookListeningService : Service() {
     val current = hold
     if (intent?.action == START) begin(token)
     else if (current == null) stopSelf(startId)
-    else if (token == current.token && held === current) when (intent?.action) {
-      PLAY -> current.player.resume()
-      PAUSE -> current.player.pause()
-      BACK -> move(current.player, -STEP)
-      FORWARD -> move(current.player, STEP)
+    else if (token == current.token) when (intent?.action) {
+      PLAY -> current.ask { it.resume() }
+      PAUSE -> current.ask { it.pause() }
+      BACK -> current.ask { move(it, -STEP) }
+      FORWARD -> current.ask { move(it, STEP) }
       LEAVE -> {
-        current.player.pause()
+        current.ask { it.pause() }
         close()
       }
     }
@@ -135,13 +140,14 @@ class NotebookListeningService : Service() {
   private fun follow(hold: Hold, session: MediaSession, now: Playback) {
     if (this.hold !== hold) return
     val alive = now.playing || now.wanted
+    if (alive) hold.begun = true
     // In front of the app its own bar is enough. Behind, who paused from the headphones must be able to go on.
-    if (now.partId == null || now.failed || !alive && onScreen()) {
+    if (hold.begun && (now.partId == null || now.failed || !alive && onScreen())) {
       close()
       return
     }
     stayAwake(now.going)
-    rest(if (now.waiting) Rest.WAITING else if (alive) null else Rest.PAUSED, hold)
+    rest(if (!hold.begun) Rest.STARTING else if (now.waiting) Rest.WAITING else if (alive) null else Rest.PAUSED, hold)
     val before = shown
     val time = SystemClock.elapsedRealtime()
     val expected = if (before == null) 0L else before.positionMs + if (before.playing) ((time - told) * before.speed).toLong() else 0L
@@ -171,7 +177,7 @@ class NotebookListeningService : Service() {
     limit = next?.let {
       scope.launch {
         delay(it.limit)
-        hold.player.pause()
+        if (it != Rest.STARTING) hold.player.pause()
         close()
       }
     }
@@ -229,14 +235,12 @@ class NotebookListeningService : Service() {
   }
 
   private inner class Commands(private val hold: Hold) : MediaSession.Callback() {
-    /** A note which has just been protected no longer answers the headphones, even before this session is closed. */
-    private fun ask(command: (NotebookPlayer) -> Unit) { if (held === hold) command(hold.player) }
-    override fun onPlay() = ask { it.resume() }
-    override fun onPause() = ask { it.pause() }
-    override fun onStop() = ask { it.pause() }
-    override fun onSeekTo(pos: Long) = ask { it.seek(it.state.value.trimStartMs + pos.coerceAtLeast(0L)) }
-    override fun onRewind() = ask { move(it, -STEP) }
-    override fun onFastForward() = ask { move(it, STEP) }
+    override fun onPlay() = hold.ask { it.resume() }
+    override fun onPause() = hold.ask { it.pause() }
+    override fun onStop() = hold.ask { it.pause() }
+    override fun onSeekTo(pos: Long) = hold.ask { it.seek(it.state.value.trimStartMs + pos.coerceAtLeast(0L)) }
+    override fun onRewind() = hold.ask { move(it, -STEP) }
+    override fun onFastForward() = hold.ask { move(it, STEP) }
     override fun onCustomAction(action: String, extras: Bundle?) {
       if (action == BACK) onRewind() else if (action == FORWARD) onFastForward()
     }

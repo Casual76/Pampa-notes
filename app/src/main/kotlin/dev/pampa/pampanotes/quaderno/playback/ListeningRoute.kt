@@ -22,6 +22,7 @@ internal interface ListeningRoute {
     fun returned()
   }
 
+  /** Asked again while a turn is still held, the new one takes its place without a gap. */
   fun acquire(listener: Listener): Turn
   fun release()
 }
@@ -32,7 +33,6 @@ internal class AndroidListeningRoute(private val context: Context) : ListeningRo
   @Volatile private var route: BroadcastReceiver? = null
 
   override fun acquire(listener: ListeningRoute.Listener): ListeningRoute.Turn {
-    if (focus != null) return ListeningRoute.Turn.NOW
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && route === this) listener.lost()
@@ -51,16 +51,21 @@ internal class AndroidListeningRoute(private val context: Context) : ListeningRo
           AudioManager.AUDIOFOCUS_LOSS -> listener.lost()
         }
       }.build()
-    route = receiver
     try {
+      // The new one listens before the old one stops: headphones pulled out in between are heard by one of them.
       ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
         ContextCompat.RECEIVER_NOT_EXPORTED)
+      val old = route
+      route = receiver
+      if (old != null) runCatching { context.unregisterReceiver(old) }
       val answer = manager.requestAudioFocus(request)
       if (answer == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
         release()
         return ListeningRoute.Turn.NEVER
       }
+      val previous = focus
       focus = request
+      if (previous != null) runCatching { manager.abandonAudioFocusRequest(previous) }
       return if (answer == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) ListeningRoute.Turn.LATER else ListeningRoute.Turn.NOW
     } catch (error: Exception) {
       release()

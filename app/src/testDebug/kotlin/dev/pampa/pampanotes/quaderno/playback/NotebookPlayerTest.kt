@@ -1066,6 +1066,146 @@ class NotebookPlayerTest {
     }
   }
 
+  /** The finger asks, the headphones go out, and only then the player hears both. */
+  @Test fun whatWasAskedBeforeTheHeadphonesWentOutIsNoLongerWanted() {
+    val asks = listOf<Pair<String, () -> Unit>>(
+      "Riproduci" to { player.resume() }, "another word" to { player.play(note, "prima", 700) },
+      "another recording" to { player.play(note, "altra") },
+    )
+    for ((what, ask) in asks) for (turn in listOf(ListeningRoute.Turn.LATER, ListeningRoute.Turn.NOW)) {
+      route.turn = ListeningRoute.Turn.NOW
+      val track = playing()
+      val ear = phone
+      ear.lent()
+      drain()
+      route.turn = turn
+      ask()
+      ear.lost()
+      drain()
+      if (track.seeks.isNotEmpty()) track.sought()
+      tracks.last().takeIf { it !== track }?.ready(500)
+      drain()
+      route.listener?.returned()
+      drain()
+      assertFalse("$what, $turn", state.playing || state.wanted || state.waiting)
+      assertEquals("$what, $turn", 1, track.starts + if (tracks.last() === track) 0 else tracks.last().starts)
+      assertNull(route.listener)
+      route.turn = ListeningRoute.Turn.NOW
+      player.resume()
+      drain()
+      assertTrue("$what, $turn: asked again, from the speaker", state.playing)
+      player.stop()
+      drain()
+    }
+  }
+
+  @Test fun theEndIsRememberedInWhateverOrderItComes() {
+    // The call first, then the end of the file; and the same with a finger instead of the call.
+    for (call in listOf(true, false)) {
+      val track = playing()
+      track.positionMs = 1000
+      if (call) phone.lent() else player.pause()
+      drain()
+      track.listener.completed()
+      if (call) phone.returned() else player.resume()
+      drain()
+      assertEquals("seconda", state.partId)
+      tracks.last().ready(1000)
+      assertTrue(state.playing)
+      assertEquals(1, track.starts)
+      player.stop()
+      drain()
+    }
+  }
+
+  private fun cutInTwo() = note.copy(recordings = listOf(note.recordings.first().let { voice ->
+    voice.copy(parts = voice.parts.map { it.copy(trimEndMs = 800) })
+  }))
+
+  @Test fun aCutPartWhichEndsUnderACallIsNotPlayedAgain() {
+    for (button in listOf(true, false)) {
+      player.play(cutInTwo(), "prima")
+      drain()
+      val track = tracks.last().also { it.ready(1000) }
+      track.positionMs = 800
+      phone.lent()
+      drain()
+      if (button) player.resume() else phone.returned()
+      drain()
+      assertEquals("seconda", state.partId)
+      assertTrue(track.seeks.isEmpty())
+      player.stop()
+      drain()
+    }
+  }
+
+  @Test fun theEndOfACutClosesItsDecoderAndGoesOn() {
+    player.play(cutInTwo(), "prima")
+    drain()
+    tracks.last().ready(1000)
+    tracks.last().positionMs = 800
+    clock.advanceTimeBy(1_000)
+    drain()
+    assertEquals("seconda", state.partId)
+    tracks.last().ready(1000)
+    tracks.last().positionMs = 800
+    clock.advanceTimeBy(1_000)
+    drain()
+    assertFalse(state.playing || state.wanted || state.failed)
+    player.resume()
+    drain()
+    tracks.last().ready(1000)
+    assertTrue("the player is still alive", state.playing)
+  }
+
+  @Test fun theEndOfBeforeDoesNotCountAfterASeek() {
+    val track = playing()
+    player.seek(300)
+    drain()
+    track.listener.completed()
+    track.sought()
+    drain()
+    assertEquals("prima", state.partId)
+    assertTrue(state.playing)
+    assertEquals(1, tracks.size)
+  }
+
+  @Test fun aCallIsKnownWhileTheLessonIsStillBeingCopied() {
+    route.turn = ListeningRoute.Turn.LATER
+    player.play(note, "prima")
+    beforeCopy()
+    assertTrue(state.wanted && state.waiting)
+    assertFalse("the phone may sleep", state.going)
+    phone.returned()
+    clock.runCurrent()
+    assertTrue(state.going)
+    drain()
+    tracks.single().ready(1000)
+    assertTrue(state.playing)
+    phone.lent()
+    drain()
+    player.play(note, "prima", 400)
+    drain()
+    assertTrue("and while it looks for another word", state.loading && state.waiting)
+    assertFalse(state.going)
+  }
+
+  @Test fun aCoveredNoteIsNotHeardWhoeverAsks() {
+    player.permit = { false }
+    player.play(note, "prima")
+    player.playLinked(note, AudioAnchor("prima", 100), 2)
+    drain()
+    assertEquals(Playback(), state)
+    player.permit = { true }
+    playing()
+    player.pause()
+    drain()
+    player.permit = { false }
+    player.resume()
+    drain()
+    assertFalse(state.playing || state.wanted)
+  }
+
   @Test fun aCallBetweenTwoPartsIsWaitedForByTheNextOne() {
     val track = playing()
     val ear = phone
@@ -1135,7 +1275,9 @@ class NotebookPlayerTest {
   private class FakeTrack : LocalTrack {
     lateinit var listener: LocalTrack.Listener
     lateinit var content: String
+    // MediaPlayer throws once it is released, and the error would end the player with it.
     override var positionMs = 0L
+      get() { check(releases == 0) { "A closed decoder" }; return field }
     override var durationMs = -1L
     var failStart = false
     var starts = 0

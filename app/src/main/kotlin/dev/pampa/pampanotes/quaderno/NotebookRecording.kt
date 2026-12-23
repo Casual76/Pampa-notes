@@ -33,7 +33,8 @@ internal class NotebookRecording(
   private val directory = File(context.filesDir, "voice-drafts")
   private val drafts = WaveDrafts(directory)
 
-  suspend fun begin(session: NotebookSession, appendToRecordingId: String? = null): Boolean {
+  /** [quiet] is called when the note already says that it records, so nothing old can speak after it, and before the microphone. */
+  suspend fun begin(session: NotebookSession, appendToRecordingId: String? = null, quiet: () -> Unit): Boolean {
     if (NotebookCapture.state.value.phase != MicPhase.IDLE) return false
     val current = session.state.value.document
     val draft = if (appendToRecordingId != null) {
@@ -51,6 +52,7 @@ internal class NotebookRecording(
     val target = withContext(Dispatchers.IO) { drafts.target(draft.partId).also { check(!it.exists()) } }
     if (!session.reserveRecording(draft)) return false
     if (!session.flush()) return false
+    quiet()
     return NotebookCapture.start(context, draft.partId, target)
   }
 

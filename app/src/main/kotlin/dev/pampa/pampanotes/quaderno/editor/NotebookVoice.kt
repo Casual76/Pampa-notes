@@ -1222,11 +1222,18 @@ private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (Au
   }
 }
 
+/** The moments which can still be heard. Two which were cut away begin at the same point: they are one choice. */
+internal fun NotebookDocument.reachable(moments: List<AudioAnchor>): List<AudioAnchor> {
+  if (moments.size < 2) return moments
+  val parts = recordings.flatMap { it.parts }.associateBy { it.id }
+  return moments.distinctBy { it.partId to (parts[it.partId]?.heardAt(it.startMs) ?: it.startMs) }
+}
+
 @Composable
 internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close: () -> Unit, play: (AudioAnchor) -> Unit) {
   if (hits.isEmpty()) return
   val title = stringResource(R.string.qn_listen_multiple)
-  val choices = remember(hits) { hits.distinctBy { it.partId to it.startMs } }
+  val choices = remember(hits, note.recordings) { note.reachable(hits) }
   val parts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
   fun heard(anchor: AudioAnchor) = parts[anchor.partId]?.heardAt(anchor.startMs) ?: anchor.startMs
   // Two moments which would show the same second, in the time of the kept part, also say the milliseconds.

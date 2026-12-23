@@ -135,6 +135,33 @@ class NotebookListeningServiceTest {
     assertFalse(NotebookListeningService.keeps(player))
   }
 
+  /** It is asked for with the finger, before the player has said anything: silence is not yet the end. */
+  @Test fun theServiceWaitsForAVoiceWhichHasJustBeenAskedFor() {
+    voice.value = Playback()
+    begin()
+    rest(3_000)
+    assertFalse(over())
+    assertFalse(awake)
+    voice.value = Playback("lezione", loading = true, wanted = true)
+    rest(60_000)
+    assertFalse(over())
+    assertTrue(awake)
+    voice.value = Playback("lezione", failed = true)
+    rest()
+    assertTrue(over())
+  }
+
+  @Test fun aVoiceWhichNeverComesLeavesNothing() {
+    voice.value = Playback("vecchia", failed = true)
+    begin()
+    rest(9_000)
+    assertFalse(over())
+    rest(2_000)
+    assertTrue(over())
+    assertFalse(NotebookListeningService.keeps(player))
+    verify(exactly = 0) { player.pause() }
+  }
+
   @Test fun aLessonWhichIsStillLoadingIsCarriedToo() {
     voice.value = voice.value.copy(playing = false, loading = true)
     begin()

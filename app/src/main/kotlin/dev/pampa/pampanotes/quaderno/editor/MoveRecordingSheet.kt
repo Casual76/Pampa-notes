@@ -76,7 +76,7 @@ internal fun MoveTargets(
         Text(stringResource(R.string.qvoice_move_none), style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
       }
-      fluidGroupedItems(shown, key = { it.id }, animateItems = false) { target ->
+      fluidGroupedItems(shown, key = { "note:${it.id}" }, animateItems = false) { target ->
         FluidListRow(
           title = title(target), titleMaxLines = 2,
           subtitle = folder(target) + " · " + dates.format(Date(target.updatedAt)),

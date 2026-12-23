@@ -12,17 +12,24 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.editor.*
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import io.mockk.mockk
 import io.mockk.verify
+import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -93,13 +100,14 @@ class LottoBNVoiceTest {
   }
 
   @Test fun whatARowSaysCanBeLookedFor() {
-    val long = "Termodinamica " + "e statistica ".repeat(46)
+    val long = "Termodinamica " + "e statistica ".repeat(46) + "quantistica"
     val targets = List(12) { NoteInfo(id = "n$it", title = "Lezione $it", folderId = "fisica") } +
       NoteInfo(id = "vuoto", title = "", folderId = "fisica") + NoteInfo(id = "lungo", title = long, folderId = "fisica") +
-      NoteInfo(id = "sciolta", title = "Spesa")
+      // Names which the list could be using for itself.
+      NoteInfo(id = "sciolta", title = "Spesa") + NoteInfo(id = "detail", title = "Uno") + NoteInfo(id = "search", title = "Due")
     assertTrue(long.length > 512)
     show { MoveTargets(targets, library.folderPaths(), {}, {}) }
-    for ((words, id) in listOf("senza titolo" to "vuoto", "termodinamica" to "lungo", "Note" to "sciolta")) {
+    for ((words, id) in listOf("senza titolo" to "vuoto", "QUANTISTICA" to "lungo", "Note" to "sciolta")) {
       rule.onNode(hasSetTextAction()).performTextReplacement(words)
       rule.waitForIdle()
       rule.onNodeWithTag("qvoice:move-target:$id").assertIsDisplayed()
@@ -131,6 +139,35 @@ class LottoBNVoiceTest {
     show { JumpToAudio(note, listOf(AudioAnchor("p", 8_900), AudioAnchor("p", 9_100)), {}, {}) }
     rule.onNodeWithText("00:08,400", substring = true).assertIsDisplayed()
     rule.onNodeWithText("00:08,600", substring = true).assertIsDisplayed()
+  }
+
+  @Test fun twoWordsWhichWereCutAwayAreOneChoice() {
+    val part = RecordingPart("p", Asset("a".repeat(64), 1, "audio/mp4"), 60_000, trimStartMs = 10_000)
+    val note = NotebookDocument(recordings = listOf(Recording(title = "Fisica", parts = listOf(part))))
+    val moments = listOf(AudioAnchor("p", 8_000), AudioAnchor("p", 9_000), AudioAnchor("p", 20_000))
+    assertEquals(listOf(moments[0], moments[2]), note.reachable(moments))
+    show { JumpToAudio(note, moments, {}, {}) }
+    rule.onAllNodesWithText("00:00", substring = true).assertCountEquals(1)
+    rule.onNodeWithText("00:10", substring = true).assertIsDisplayed()
+  }
+
+  /** The finger can touch an old word while the disk is still busy: it is silenced when nothing more can be asked. */
+  @Test fun whatWasPlayingIsStoppedJustBeforeTheMicrophone() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val store = NotebookStore(File(app.filesDir, "quaderno"))
+    val session = NotebookSession(store.save(NotebookDocument()), store::save)
+    var stopped = 0
+    runBlocking {
+      NotebookRecording(app, store).begin(session, quiet = {
+        stopped++
+        assertNotNull("no word can be played from here", session.state.value.document.draft)
+        assertEquals(MicPhase.IDLE, NotebookCapture.state.value.phase)
+      })
+    }
+    assertEquals(1, stopped)
+    // Without the permission the microphone gives up, and as in the app it is left free.
+    NotebookCapture.release(session.state.value.document.draft!!.partId)
+    assertEquals(MicPhase.IDLE, NotebookCapture.state.value.phase)
   }
 
   /** The bar counts from the beginning which was kept: a mark must say the same minute. */
