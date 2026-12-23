@@ -858,9 +858,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   suspend fun moveRecordingCandidates(sourceId: String, sourceLocked: Boolean): List<NoteInfo> {
     val folders = context.notebookFolders()
     val unsupportedIds = catalog.unsupported
+    val waiting = catalog.recordingDrafts.toSet()
     return catalog.notes.filter { info ->
       info.id != sourceId &&
         info.id !in unsupportedIds &&
+        // A note which still waits for its own voice cannot take another one.
+        info.id !in waiting &&
         DocumentKind.isSupported(info.kind) &&
         info.trashedAt == null &&
         folders.classified(info.folderId) &&

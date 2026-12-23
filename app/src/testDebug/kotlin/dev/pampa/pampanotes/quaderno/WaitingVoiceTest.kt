@@ -10,12 +10,20 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.capture.FakePcm
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.capture.MicState
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -59,6 +67,40 @@ class WaitingVoiceTest {
     assertFalse(wave.exists())
     assertNull(note.recover(free = 0))
     assertEquals(kept, store.load(note.info.id))
+  }
+
+  /** Lotto BO · The app was closed while the lesson went on, and comes back on a full disk: other notes can still record. */
+  @Test fun aVoiceWhichWaitsLeavesTheMicrophoneToTheNextOne() {
+    val note = store.save(NotebookDocument(draft = CaptureDraft(partId = "voce")))
+    val mic = FakePcm()
+    val started = CoroutineScope(Dispatchers.IO).async {
+      notebookRecorder.start("voce", wave, app.filesDir, { true }, { it.confirm {} }) { mic }
+    }
+    fun until(what: String, done: () -> Boolean) {
+      val end = System.nanoTime() + 20_000_000_000L
+      while (!done()) { assertTrue(what, System.nanoTime() < end); ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
+    }
+    until("recording") { NotebookCapture.state.value.phase == MicPhase.RECORDING }
+    mic.send(ShortArray(320))
+    until("something heard") { started.isCompleted && NotebookCapture.elapsedMs() >= 20L }
+    NotebookCapture.finish("voce")
+    until("stopped") { NotebookCapture.state.value.terminal }
+    assertEquals(R.string.qn_record_space, note.recover(free = 1))
+    assertEquals("the next recording can begin", MicState(), NotebookCapture.state.value)
+    assertTrue("and this voice is still whole", wave.length() > 44)
+    // The note does not say that it is still recording, and can be tried again.
+    assertEquals(R.string.qn_record_recovered, note.recover(free = Long.MAX_VALUE / 4))
+    assertEquals(listOf("voce"), store.load(note.info.id).recordings.flatMap { it.parts }.map { it.id })
+  }
+
+  /** Lotto BO · It would be refused at the end of the move, with a message which does not say why. */
+  @Test fun aNoteWhichWaitsForItsVoiceIsNotOfferedAnotherOne() {
+    wave.writeText("not a voice")
+    val lesson = store.save(NotebookDocument(info = NoteInfo(title = "Lezione"))).info.id
+    val free = store.save(NotebookDocument(info = NoteInfo(title = "Libera"))).info.id
+    store.save(NotebookDocument(info = NoteInfo(title = "Chimica"), draft = CaptureDraft(partId = "voce")))
+    val model = opened()
+    assertEquals(listOf(free), runBlocking { model.moveRecordingCandidates(lesson, sourceLocked = false) }.map { it.id })
   }
 
   /** Nothing to bring into the note: a full disk is not a reason to leave the recording open. */

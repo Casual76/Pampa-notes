@@ -59,6 +59,17 @@ class CurrentAudioTest {
     assertArrayEquals(wave(fmt, data).apply { this[lastIndex] = 0 }, target.readBytes())
   }
 
+  /** Lotto BO */
+  @Test fun aCutVoiceSaysHowLongItIs() {
+    val source = files.newFile().apply {
+      writeBytes(wave(chunk("fmt ", format(channels = 1)), chunk("data", ByteArray(96_000) { it.toByte() })))
+    }
+    val target = files.newFile()
+    val cut = part(source, 1000, "audio/wav").copy(trimStartMs = 125, trimEndMs = 850)
+    CurrentAudio.project(cut, source, target)
+    assertEquals(cut.effectiveDurationMs, CurrentAudio.lasting(target))
+  }
+
   @Test fun rifiutaFormatiAmbiguiTroncamentiDurateIncompatibiliECampioniParziali() {
     val fmt = chunk("fmt ", format())
     val data = chunk("data", ByteArray(192_000))

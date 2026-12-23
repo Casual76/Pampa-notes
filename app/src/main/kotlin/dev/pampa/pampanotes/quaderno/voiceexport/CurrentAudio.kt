@@ -6,6 +6,11 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 
 internal object CurrentAudio {
+  /** AAC is cut between two packets: what was written can be a little shorter than what was asked. */
+  fun lasting(written: File): Long = RandomAccessFile(written, "r").use { input ->
+    if (input.fourCC() == "RIFF") inspectWave(input).durationMs else inspectM4a(input).durationUs / 1000
+  }
+
   fun project(part: RecordingPart, source: File, target: File): String {
     require(source.isFile)
     if (target.exists()) require(target.isFile && !Files.isSameFile(source.toPath(), target.toPath()))
