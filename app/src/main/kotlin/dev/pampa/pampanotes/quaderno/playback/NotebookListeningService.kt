@@ -42,8 +42,9 @@ internal fun KeepListening(player: NotebookPlayer, allowed: Boolean) {
   val context = LocalContext.current.applicationContext
   LaunchedEffect(player, allowed) {
     if (!allowed) NotebookListeningService.letGo(player)
-    else player.state.map { it.playing }.distinctUntilChanged().collect { playing ->
-      if (playing) NotebookListeningService.keep(context, player)
+    // From when it is asked for: the screen can go off while a long lesson loads, or during a call.
+    else player.state.map { it.wanted }.distinctUntilChanged().collect { wanted ->
+      if (wanted) NotebookListeningService.keep(context, player)
     }
   }
 }
@@ -83,8 +84,9 @@ class NotebookListeningService : Service() {
     val current = hold
     if (intent?.action == START) begin(token)
     else if (current == null) stopSelf(startId)
-    else if (token == current.token) when (intent?.action) {
-      TOGGLE -> current.player.toggle()
+    else if (token == current.token && held === current) when (intent?.action) {
+      PLAY -> current.player.resume()
+      PAUSE -> current.player.pause()
       BACK -> move(current.player, -STEP)
       FORWARD -> move(current.player, STEP)
       LEAVE -> {
@@ -118,7 +120,7 @@ class NotebookListeningService : Service() {
     work?.cancel()
     hold = next
     shown = null
-    session.setCallback(Commands(next.player))
+    session.setCallback(Commands(next))
     session.setMetadata(null)
     session.isActive = true
     work = scope.launch {
@@ -132,13 +134,13 @@ class NotebookListeningService : Service() {
 
   private fun follow(hold: Hold, session: MediaSession, now: Playback) {
     if (this.hold !== hold) return
-    val alive = now.playing || now.loading || now.waiting
+    val alive = now.playing || now.wanted
     // In front of the app its own bar is enough. Behind, who paused from the headphones must be able to go on.
     if (now.partId == null || now.failed || !alive && onScreen()) {
       close()
       return
     }
-    stayAwake(now.playing || now.loading)
+    stayAwake(now.going)
     rest(if (now.waiting) Rest.WAITING else if (alive) null else Rest.PAUSED, hold)
     val before = shown
     val time = SystemClock.elapsedRealtime()
@@ -156,7 +158,7 @@ class NotebookListeningService : Service() {
         .build())
     }
     session.setPlaybackState(playbackState(this, now))
-    if (before == null || before.playing != now.playing || before.waiting != now.waiting || before.loading != now.loading) {
+    if (before == null || before.going != now.going || before.waiting != now.waiting) {
       // A notification which is not updated is not a reason to stop.
       runCatching { show(hold.token, session, now) }
     }
@@ -226,13 +228,15 @@ class NotebookListeningService : Service() {
     super.onDestroy()
   }
 
-  private inner class Commands(private val player: NotebookPlayer) : MediaSession.Callback() {
-    override fun onPlay() = player.resume()
-    override fun onPause() = player.pause()
-    override fun onStop() = player.pause()
-    override fun onSeekTo(pos: Long) = player.seek(player.state.value.trimStartMs + pos.coerceAtLeast(0L))
-    override fun onRewind() = move(player, -STEP)
-    override fun onFastForward() = move(player, STEP)
+  private inner class Commands(private val hold: Hold) : MediaSession.Callback() {
+    /** A note which has just been protected no longer answers the headphones, even before this session is closed. */
+    private fun ask(command: (NotebookPlayer) -> Unit) { if (held === hold) command(hold.player) }
+    override fun onPlay() = ask { it.resume() }
+    override fun onPause() = ask { it.pause() }
+    override fun onStop() = ask { it.pause() }
+    override fun onSeekTo(pos: Long) = ask { it.seek(it.state.value.trimStartMs + pos.coerceAtLeast(0L)) }
+    override fun onRewind() = ask { move(it, -STEP) }
+    override fun onFastForward() = ask { move(it, STEP) }
     override fun onCustomAction(action: String, extras: Bundle?) {
       if (action == BACK) onRewind() else if (action == FORWARD) onFastForward()
     }
@@ -244,7 +248,8 @@ class NotebookListeningService : Service() {
     private const val STEP = 10_000L
     private const val AWAKE = 10 * 60_000L
     private const val START = "dev.pampa.pampanotes.quaderno.playback.START"
-    private const val TOGGLE = "dev.pampa.pampanotes.quaderno.playback.TOGGLE"
+    private const val PLAY = "dev.pampa.pampanotes.quaderno.playback.PLAY"
+    private const val PAUSE = "dev.pampa.pampanotes.quaderno.playback.PAUSE"
     private const val BACK = "dev.pampa.pampanotes.quaderno.playback.BACK"
     private const val FORWARD = "dev.pampa.pampanotes.quaderno.playback.FORWARD"
     private const val LEAVE = "dev.pampa.pampanotes.quaderno.playback.LEAVE"
@@ -283,7 +288,7 @@ class NotebookListeningService : Service() {
     fun playbackState(context: Context, now: Playback): PlaybackState {
       val state = when {
         now.playing -> PlaybackState.STATE_PLAYING
-        now.loading -> PlaybackState.STATE_BUFFERING
+        now.going -> PlaybackState.STATE_BUFFERING
         else -> PlaybackState.STATE_PAUSED
       }
       return PlaybackState.Builder()
@@ -304,7 +309,7 @@ class NotebookListeningService : Service() {
         Notification.Action.Builder(Icon.createWithResource(context, icon), context.getString(label), pending(name)).build()
       val open = Intent(context, QuadernoActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-      val goes = state.playing || state.loading
+      val goes = state.going
       return Notification.Builder(context, CHANNEL)
         .setSmallIcon(android.R.drawable.ic_media_play)
         .setContentTitle(context.getString(R.string.qlisten_title))
@@ -322,8 +327,8 @@ class NotebookListeningService : Service() {
         .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION, open, PendingIntent.FLAG_IMMUTABLE))
         .setDeleteIntent(pending(LEAVE))
         .addAction(action(android.R.drawable.ic_media_rew, R.string.qn_listen_earlier, BACK))
-        .addAction(if (goes) action(android.R.drawable.ic_media_pause, R.string.qn_listen_pause, TOGGLE)
-          else action(android.R.drawable.ic_media_play, R.string.qn_listen_resume, TOGGLE))
+        .addAction(if (goes) action(android.R.drawable.ic_media_pause, R.string.qn_listen_pause, PAUSE)
+          else action(android.R.drawable.ic_media_play, R.string.qn_listen_resume, PLAY))
         .addAction(action(android.R.drawable.ic_media_ff, R.string.qlottoe_playback_forward_10s, FORWARD))
         .setStyle(Notification.MediaStyle().setMediaSession(session).setShowActionsInCompactView(0, 1, 2))
         .build()

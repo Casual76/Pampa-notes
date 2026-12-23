@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,17 +40,20 @@ internal fun MoveTargets(
   var query by rememberSaveable { mutableStateOf("") }
   val untitled = stringResource(R.string.note_untitled)
   val root = stringResource(R.string.qlibrary_root)
-  val shown = remember(targets, folders, query) {
+  fun title(note: NoteInfo) = note.title.ifBlank { untitled }
+  fun folder(note: NoteInfo) = folders[note.folderId]?.ifBlank { null } ?: root
+  // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question.
+  val words = remember(targets, folders, untitled, root) {
+    lazy { targets.map { note -> listOf(title(note), folder(note)).map { SearchText.normalizeWithMap(it).value } } }
+  }
+  val shown = remember(targets, words, query) {
     val term = SearchText.normalizeQuery(query)
-    if (term.isEmpty()) targets else targets.filter {
-      term in SearchText.normalizeQuery(it.title) || term in SearchText.normalizeQuery(folders[it.folderId].orEmpty())
-    }
+    if (term.isEmpty()) targets else targets.filterIndexed { i, _ -> words.value[i].any { term in it } }
   }
   val locale = fluidFormatLocale()
   val dates = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
   FluidSheetScaffold(
     title = stringResource(R.string.qlottoc_voice_move_title), scrollable = false,
-    message = if (targets.isEmpty()) null else stringResource(R.string.qvoice_move_detail),
     actions = { FluidButton(stringResource(R.string.qn_cancel), cancel, style = FluidButtonStyle.Plain, fillWidth = true) },
   ) {
     if (targets.isEmpty()) {
@@ -57,16 +61,25 @@ internal fun MoveTargets(
         color = MaterialTheme.colorScheme.onSurfaceVariant)
       return@FluidSheetScaffold
     }
-    if (targets.size > FEW) FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it },
-      modifier = Modifier.fillMaxWidth(), autoFocus = false, placeholder = stringResource(R.string.qvoice_move_search))
-    if (shown.isEmpty()) Text(stringResource(R.string.qvoice_move_none), style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    // Everything scrolls together: with large text and the keyboard open, what stood above left no room for the notes.
     LazyColumn(Modifier.fillMaxWidth()) {
+      item(key = "detail") {
+        Text(stringResource(R.string.qvoice_move_detail), Modifier.padding(bottom = FluidSheetScaffoldDefaults.BodyGap),
+          style = MaterialTheme.typography.bodyMedium)
+      }
+      if (targets.size > FEW) item(key = "search") {
+        FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it },
+          modifier = Modifier.fillMaxWidth().padding(bottom = FluidSheetScaffoldDefaults.BodyGap), autoFocus = false,
+          placeholder = stringResource(R.string.qvoice_move_search))
+      }
+      if (shown.isEmpty()) item(key = "none") {
+        Text(stringResource(R.string.qvoice_move_none), style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+      }
       fluidGroupedItems(shown, key = { it.id }, animateItems = false) { target ->
-        val folder = folders[target.folderId]?.ifBlank { null } ?: root
         FluidListRow(
-          title = target.title.ifBlank { untitled }, titleMaxLines = 2,
-          subtitle = folder + " · " + dates.format(Date(target.updatedAt)),
+          title = title(target), titleMaxLines = 2,
+          subtitle = folder(target) + " · " + dates.format(Date(target.updatedAt)),
           leading = { Icon(FluidIcons.DriveFileMove, contentDescription = null) },
           onClick = { pick(target) },
           modifier = Modifier.testTag("qvoice:move-target:${target.id}"),

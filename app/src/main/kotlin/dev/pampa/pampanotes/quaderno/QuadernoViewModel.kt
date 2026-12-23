@@ -104,6 +104,7 @@ import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
 import dev.pampa.pampanotes.quaderno.text.layoutFigures
@@ -919,6 +920,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qn_wait)
         return@operation
       }
+      // A word tapped while the note was being saved: its recording is about to leave.
+      player.stop()
       stillUnlocked = !relocked && sourceId in unlockedNoteIds && backgroundGeneration == bgBefore
       clearReference()
       leaveEditor(active)
@@ -2294,6 +2297,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       access = access.beginChange(id)
       pdfSearch.revoke(id)
       if (target) {
+        NotebookListeningService.letGo(player)
         revokeClipboard(id)
         forgetOpenedTitle()
         aria.dismiss()
@@ -2315,6 +2319,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }) { store.inspect(id).info.locked }
       if (session !== active) return@operation
       access = access.settle(id, result.published)
+      if (activeLocked) keepVoiceInFront()
       if (!activeLocked || relocked) revokeClipboard(id)
       if (relocked) clearSensitiveOverlaysAndCaches()
       if (activeLocked) {
@@ -2357,6 +2362,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     flushSearchIndexNowAsync()
     if (referenceDoc?.info?.locked == true) clearReference()
     clearSensitiveOverlaysAndCaches()
+    if (activeLocked) keepVoiceInFront()
+  }
+
+  /**
+   * D54/D74 · The voice of a protected note is heard only in front of the app. The editor says so too, but once the note is
+   * covered it may no longer be there: until then the headphones could start it again.
+   */
+  private fun keepVoiceInFront() {
+    NotebookListeningService.letGo(player)
+    if (foregroundGeneration.value == null) player.pause()
   }
 
   fun onAppResume() {

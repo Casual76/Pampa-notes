@@ -592,6 +592,11 @@ internal fun NotebookEditor(
     // A finger can lift just after the note closed: its voice would go on in the library or in the next note.
     if (session.closed) return
     val latest = session.state.value.document
+    // The microphone would record the old voice too.
+    if (latest.draft != null) {
+      onNotice(R.string.qlisten_recording)
+      return
+    }
     val part = latest.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == anchor.partId } }
     val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(latest)
     if (issue != null) {
@@ -746,7 +751,8 @@ internal fun NotebookEditor(
     canvas?.editor?.finishEditing()
     val covered = session.state.value.document.info.locked
     reading.save(info.id, session.state.value.page.id, covered)
-    if (covered || !NotebookListeningService.keeps(player)) player.pause()
+    if (covered) NotebookListeningService.letGo(player)
+    if (!NotebookListeningService.keeps(player)) player.pause()
     if (latestTools != latestSavedTools) {
       settings.save(latestTools)
       lastSavedTools = latestTools

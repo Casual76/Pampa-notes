@@ -73,8 +73,9 @@ class SwapAudioTest {
     override fun close() { sounding = false }
   }
   private val tracks = CopyOnWriteArrayList<Track>()
+  private var turn = ListeningRoute.Turn.NOW
   private val silent = object : ListeningRoute {
-    override fun acquire(listener: ListeningRoute.Listener) = ListeningRoute.Turn.NOW
+    override fun acquire(listener: ListeningRoute.Listener) = turn
     override fun release() = Unit
   }
   private fun QuadernoViewModel.listenWithTheTestDecoder() {
@@ -102,7 +103,8 @@ class SwapAudioTest {
       for (i in 0..10) add(300f + i * 4f, 900f, i * 8, .6f)
     }.build())
     lesson = model.store.save(NotebookDocument(info = NoteInfo(title = "Lezione", folderId = NoteInfo.ROOT),
-      recordings = listOf(Recording(id = "registrazione", parts = listOf(part))),
+      recordings = listOf(Recording(id = "registrazione", parts = listOf(part),
+        bookmarks = listOf(Bookmark("segno", "Teorema", AudioAnchor("voce", 30_000L))))),
       pages = listOf(NotePage(strokes = listOf(spoken))) + List(3) { NotePage(strokes = List(ink) { s ->
         PenStroke(points = InkPoints.Builder().apply {
           for (i in 0..119) add(60f + (s * 7 + i * 1.7f) % 900f, 60f + (s * 13 + i) % 300f, i * 4, .5f)
@@ -237,6 +239,50 @@ class SwapAudioTest {
     assertEquals("a covered note is silent", 0, sounding())
   }
 
+  /** The editor of a covered note may already be gone: the voice is kept in front by who holds the note. */
+  @Test fun aProtectedVoiceDoesNotNeedTheEditorToStayInFront() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    assertEquals(1, sounding())
+    rule.runOnUiThread {
+      NotebookListeningService.keep(app, model.player)
+      assertTrue(NotebookListeningService.keeps(model.player))
+      model.onAppBackground()
+      assertFalse("the headphones no longer reach it", NotebookListeningService.keeps(model.player))
+    }
+    heard()
+    assertEquals(0, sounding())
+  }
+
+  @Test fun aVoiceWhichWaitsForTheEndOfACallIsCarriedToo() = desk.run {
+    inFront()
+    turn = ListeningRoute.Turn.LATER
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertTrue(model.player.state.value.waiting)
+    assertTrue(NotebookListeningService.keeps(model.player))
+    behind()
+    assertTrue("it still comes back by itself", model.player.state.value.waiting)
+    rule.runOnUiThread { model.player.stop() }; heard()
+  }
+
+  @Test fun aWordTappedWhileItsRecordingLeavesTheNote() = desk.run {
+    lessonWithAVoice()
+    val archive = model.store.save(NotebookDocument(info = NoteInfo(title = "Archivio", folderId = NoteInfo.ROOT, locked = true)))
+    // The finger lifts while the phone asks for the fingerprint of the other note.
+    val tapping = NoteAuthenticator { _, _ ->
+      model.player.play(model.session!!.state.value.document, "voce", 30_000)
+      NoteAuthOutcome.SUCCESS
+    }
+    rule.runOnUiThread { model.moveRecording("registrazione", archive.info.id, tapping) }
+    until("the recording is in the other note") { model.store.load(archive.info.id).recordings.isNotEmpty() }
+    heard()
+    assertEquals(0, sounding())
+    assertNull(model.player.state.value.partId)
+  }
+
   @Test fun withoutTheServiceTheVoiceStopsWithTheApp() = desk.run {
     inFront(false)
     lessonWithAVoice()
@@ -283,6 +329,21 @@ class SwapAudioTest {
   @Test fun aFingerLiftedOnThePreviewOnceTheLessonClosed() = previewOfACut(closing = true)
 
   // ---------- The microphone ----------
+
+  @Test fun anOldVoiceIsNotPlayedIntoTheMicrophone() = desk.run {
+    lessonWithAVoice()
+    val session = model.session!!
+    assertTrue(session.reserveRecording(CaptureDraft(partId = "dal-vivo", title = "Lezione")))
+    waitForTheFile(); settle()
+    Contacts().tap(spokenMark()); heard()
+    assertQuiet("a word, while recording")
+    // The list of what is in the note stays open to who records: a mark of the old voice too.
+    command(R.string.qn6b_outline)
+    rule.onNodeWithTag("qnav:voice-bm:segno").performScrollTo().performClick(); heard()
+    assertEquals(app.getString(R.string.qlisten_recording), model.message)
+    rule.runOnUiThread { model.message = null }
+    assertQuiet("a mark of the old voice, while recording")
+  }
 
   @Test fun aLessonBeingRecordedStaysWhereItIs() = desk.run {
     openBoth()

@@ -7,4 +7,5 @@
   <string name="qvoice_move_detail">The voice, its bookmarks and transcripts move to the other note. Your notes stay here, but tapping them no longer plays it.</string>
   <string name="qvoice_move_search">Search notes or folders</string>
   <string name="qvoice_move_none">No note matches these words.</string>
+  <string name="qlisten_recording">Finish recording to listen to the voice.</string>
 </resources>

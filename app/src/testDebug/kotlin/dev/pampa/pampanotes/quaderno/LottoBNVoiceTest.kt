@@ -3,10 +3,15 @@ package dev.pampa.pampanotes.quaderno
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
@@ -17,6 +22,7 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -52,12 +58,14 @@ class LottoBNVoiceTest {
   @Test fun eachNoteOfTheListSaysWhichFolderItIsIn() {
     assertEquals(mapOf("analisi" to "Analisi", "fisica" to "Fisica", "orale" to "Analisi › Orale"), library.folderPaths())
     var picked: String? = null
+    val monday = 1_765_800_000_000L
+    val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, java.util.Locale.ITALIAN)
     val targets = listOf("analisi", "fisica", "orale", NoteInfo.ROOT).mapIndexed { i, folder ->
-      NoteInfo(id = "n$i", title = "Lezione 3", folderId = folder)
+      NoteInfo(id = "n$i", title = "Lezione 3", folderId = folder, createdAt = monday, updatedAt = monday + i * 86_400_000L)
     }
     show { MoveTargets(targets, library.folderPaths(), { picked = it.id }, {}) }
-    rule.onNodeWithText("Analisi · ", substring = true).assertIsDisplayed()
-    rule.onNodeWithText("Analisi › Orale · ", substring = true).assertIsDisplayed()
+    rule.onNodeWithText("Analisi · " + day.format(java.util.Date(monday))).assertIsDisplayed()
+    rule.onNodeWithText("Analisi › Orale · " + day.format(java.util.Date(monday + 2 * 86_400_000L))).assertIsDisplayed()
     rule.onNodeWithText("La voce, i segnalibri", substring = true).assertIsDisplayed()
     // Four notes are read at a glance.
     rule.onNode(hasSetTextAction()).assertDoesNotExist()
@@ -84,6 +92,45 @@ class LottoBNVoiceTest {
     rule.onNodeWithText("Nessuna nota con queste parole.").assertIsDisplayed()
   }
 
+  @Test fun whatARowSaysCanBeLookedFor() {
+    val long = "Termodinamica " + "e statistica ".repeat(46)
+    val targets = List(12) { NoteInfo(id = "n$it", title = "Lezione $it", folderId = "fisica") } +
+      NoteInfo(id = "vuoto", title = "", folderId = "fisica") + NoteInfo(id = "lungo", title = long, folderId = "fisica") +
+      NoteInfo(id = "sciolta", title = "Spesa")
+    assertTrue(long.length > 512)
+    show { MoveTargets(targets, library.folderPaths(), {}, {}) }
+    for ((words, id) in listOf("senza titolo" to "vuoto", "termodinamica" to "lungo", "Note" to "sciolta")) {
+      rule.onNode(hasSetTextAction()).performTextReplacement(words)
+      rule.waitForIdle()
+      rule.onNodeWithTag("qvoice:move-target:$id").assertIsDisplayed()
+      rule.onNodeWithTag("qvoice:move-target:n0").assertDoesNotExist()
+    }
+  }
+
+  /** The keyboard is open and the text is twice as large: the notes are still there to be chosen. */
+  @Test fun theNotesCanBeReachedInALowWindowWithLargeText() {
+    var picked: String? = null
+    val targets = List(12) { NoteInfo(id = "n$it", title = "Lezione $it", folderId = "fisica") }
+    show {
+      CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+        Box(Modifier.width(400.dp).height(330.dp)) { MoveTargets(targets, library.folderPaths(), { picked = it.id }, {}) }
+      }
+    }
+    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("qvoice:move-target:n7"))
+    rule.onNodeWithTag("qvoice:move-target:n7").assertIsDisplayed().performClick()
+    assertEquals("n7", picked)
+    rule.onNodeWithText("Annulla").assertIsDisplayed()
+  }
+
+  /** Cut half a second, and two words of different seconds fall in the same one: the milliseconds tell them apart. */
+  @Test fun twoWordsOfTheSameSecondAreToldApartAfterACut() {
+    val part = RecordingPart("p", Asset("a".repeat(64), 1, "audio/mp4"), 60_000, trimStartMs = 500)
+    val note = NotebookDocument(recordings = listOf(Recording(title = "Fisica", parts = listOf(part))))
+    show { JumpToAudio(note, listOf(AudioAnchor("p", 8_900), AudioAnchor("p", 9_100)), {}, {}) }
+    rule.onNodeWithText("00:08,400", substring = true).assertIsDisplayed()
+    rule.onNodeWithText("00:08,600", substring = true).assertIsDisplayed()
+  }
+
   /** The bar counts from the beginning which was kept: a mark must say the same minute. */
   @Test fun aMarkSaysTheMinuteOfTheBar() {
     val part = RecordingPart("p", Asset("a".repeat(64), 1, "audio/mp4"), 3_600_000, trimStartMs = 300_000, trimEndMs = 3_000_000)
@@ -93,15 +140,26 @@ class LottoBNVoiceTest {
     assertEquals(420_000L, part.copy(trimStartMs = 0, trimEndMs = null).heardAt(420_000))
     val note = NotebookDocument(recordings = listOf(Recording(title = "Fisica", parts = listOf(part),
       bookmarks = listOf(Bookmark(label = "Dimostrazione", audio = AudioAnchor("p", 420_000))))))
-    show { OutlineSheet(visible = true, note = note, onJump = {}, onDismiss = {}, onJumpVoice = {}) }
-    rule.onNodeWithText("Fisica · 02:00").assertIsDisplayed()
+    var asked: AudioAnchor? = null
+    show { OutlineSheet(visible = true, note = note, onJump = {}, onDismiss = {}, onJumpVoice = { asked = it }) }
+    rule.onNodeWithText("Fisica · 02:00").assertIsDisplayed().performClick()
+    rule.runOnIdle { assertEquals("the file is still asked for its own time", 420_000L, asked?.startMs) }
   }
 
   @Test fun theBarSaysThatTheVoiceComesBack() {
-    show {
-      PlaybackBar(mockk<NotebookPlayer>(relaxUnitFun = true), Playback("p", 100, 1000, waiting = true), false, {})
-    }
+    val player = mockk<NotebookPlayer>(relaxUnitFun = true)
+    show { PlaybackBar(player, Playback("p", 100, 1000, waiting = true, wanted = true), false, {}) }
     rule.onNodeWithText("riparte da sola", substring = true).assertIsDisplayed()
-    rule.onNodeWithContentDescription("Riproduci").assertIsEnabled()
+    rule.onNodeWithContentDescription("Riproduci").assertIsEnabled().performClick()
+    verify(exactly = 1) { player.resume() }
+  }
+
+  /** What the button shows is what it asks, also when the voice stopped a moment before the finger. */
+  @Test fun theBarAsksForWhatItShows() {
+    val player = mockk<NotebookPlayer>(relaxUnitFun = true)
+    show { PlaybackBar(player, Playback("p", 100, 1000, playing = true, wanted = true), false, {}) }
+    rule.onNodeWithContentDescription("Metti in pausa").performClick()
+    verify(exactly = 1) { player.pause() }
+    verify(exactly = 0) { player.resume() }
   }
 }

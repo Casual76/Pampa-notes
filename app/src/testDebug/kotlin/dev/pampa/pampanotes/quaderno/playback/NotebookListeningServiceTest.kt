@@ -33,7 +33,7 @@ import org.robolectric.shadows.ShadowPowerManager
 @Config(sdk = [34], application = Application::class, qualifiers = "it")
 class NotebookListeningServiceTest {
   private val app = ApplicationProvider.getApplicationContext<Application>()
-  private val voice = MutableStateFlow(Playback("lezione", 60_000, 3_600_000, playing = true, trimStartMs = 30_000, trimEndMs = 3_000_000))
+  private val voice = MutableStateFlow(Playback("lezione", 60_000, 3_600_000, playing = true, wanted = true, trimStartMs = 30_000, trimEndMs = 3_000_000))
   private val player = mockk<NotebookPlayer>(relaxUnitFun = true) { every { state } returns voice }
   private val controller = Robolectric.buildService(NotebookListeningService::class.java).create()
   private val service = controller.get()
@@ -93,7 +93,7 @@ class NotebookListeningServiceTest {
     for (intent in playing.actions.map { it.actionIntent } + playing.contentIntent + playing.deleteIntent) assertTrue(intent.isImmutable)
     assertFalse(playing.extras.toString().contains("lezione"))
     press(0); press(1); press(2)
-    verify(exactly = 1) { player.seek(50_000); player.toggle(); player.seek(70_000) }
+    verify(exactly = 1) { player.seek(50_000); player.pause(); player.seek(70_000) }
     // Ten seconds never leave the kept part.
     voice.value = voice.value.copy(positionMs = 31_000)
     press(0)
@@ -105,18 +105,29 @@ class NotebookListeningServiceTest {
   @Test fun pausedInFrontOfTheAppItGoesAwayBehindItStaysTenMinutes() {
     begin()
     behind()
-    voice.value = voice.value.copy(playing = false)
+    val late = shadowOf(shown().actions[1].actionIntent).savedIntent
+    voice.value = voice.value.copy(playing = false, wanted = false)
     rest()
     assertFalse(over())
+    // Headphones pulled out a moment before «Pausa» arrives: it stays a pause.
+    tell(late)
+    verify(exactly = 1) { player.pause() }
+    verify(exactly = 0) { player.resume() }
+    press(1)
+    verify(exactly = 1) { player.resume(); player.pause() }
     assertEquals("Ascolto in pausa", shown().says())
     assertEquals(app.getString(R.string.qn_listen_resume), shown().actions[1].title)
     assertFalse("it can be swiped away", shown().flags and Notification.FLAG_ONGOING_EVENT != 0)
     assertFalse(awake)
     assertTrue(NotebookListeningService.keeps(player))
-    voice.value = voice.value.copy(playing = true)
-    rest(11 * 60_000L)
+    voice.value = voice.value.copy(playing = true, wanted = true)
+    repeat(25) {
+      voice.value = voice.value.copy(positionMs = voice.value.positionMs + 60_000)
+      rest(60_000L)
+      assertTrue("minute $it: the phone is still awake", awake)
+    }
     assertFalse("playing has no limit", over())
-    voice.value = voice.value.copy(playing = false)
+    voice.value = voice.value.copy(playing = false, wanted = false)
     rest(9 * 60_000L)
     assertFalse(over())
     rest(2 * 60_000L)
@@ -124,9 +135,32 @@ class NotebookListeningServiceTest {
     assertFalse(NotebookListeningService.keeps(player))
   }
 
+  @Test fun aLessonWhichIsStillLoadingIsCarriedToo() {
+    voice.value = voice.value.copy(playing = false, loading = true)
+    begin()
+    behind()
+    rest(60_000)
+    assertFalse(over())
+    assertEquals("In ascolto", shown().says())
+    assertTrue(awake)
+    // Paused from the headphones before it is ready: the phone may sleep, whatever still loads.
+    voice.value = voice.value.copy(wanted = false)
+    rest()
+    assertFalse(awake)
+    assertEquals("Ascolto in pausa", shown().says())
+    assertEquals(android.media.session.PlaybackState.STATE_PAUSED, NotebookListeningService.playbackState(app, voice.value).state)
+    voice.value = voice.value.copy(wanted = true, waiting = true)
+    rest()
+    assertFalse("a call while it loads", awake)
+    assertEquals(app.getString(R.string.qlisten_waiting), shown().says())
+    voice.value = voice.value.copy(waiting = false)
+    rest()
+    assertTrue(awake)
+  }
+
   @Test fun pausedInFrontOfTheAppNothingStays() {
     begin()
-    voice.value = voice.value.copy(playing = false)
+    voice.value = voice.value.copy(playing = false, wanted = false)
     rest()
     assertTrue(over())
     assertFalse(NotebookListeningService.keeps(player))
@@ -160,8 +194,15 @@ class NotebookListeningServiceTest {
 
   @Test fun aProtectedNoteIsLetGoWithoutStoppingItsVoice() {
     begin()
+    val play = shadowOf(shown().actions[1].actionIntent).savedIntent.let { Intent(it).setAction(it.action!!.replace("PAUSE", "PLAY")) }
+    tell(play)
+    verify(exactly = 1) { player.resume() }
     NotebookListeningService.letGo(player)
     assertFalse(NotebookListeningService.keeps(player))
+    // The notification is still there for a moment: its commands no longer reach the note.
+    tell(play); press(0); press(2)
+    verify(exactly = 1) { player.resume() }
+    verify(exactly = 0) { player.seek(any()) }
     rest()
     assertTrue(over())
     verify(exactly = 0) { player.pause(); player.stop() }
@@ -170,7 +211,7 @@ class NotebookListeningServiceTest {
   @Test fun swipedAwayItStaysPausedInTheNote() {
     begin()
     behind()
-    voice.value = voice.value.copy(playing = false)
+    voice.value = voice.value.copy(playing = false, wanted = false)
     rest()
     tell(shadowOf(shown().deleteIntent).savedIntent)
     assertTrue(over())
@@ -184,7 +225,7 @@ class NotebookListeningServiceTest {
     rest()
     assertTrue("Android wants to see it first", shadowOf(service).lastForegroundNotificationId > 0)
     assertTrue(over())
-    verify(exactly = 0) { player.toggle() }
+    verify(exactly = 0) { player.pause(); player.resume() }
   }
 
   @Test fun anOldRequestDoesNotTouchTheVoiceOfToday() {
@@ -196,7 +237,7 @@ class NotebookListeningServiceTest {
     assertFalse(over())
     assertTrue(NotebookListeningService.keeps(player))
     press(1)
-    verify(exactly = 1) { player.toggle() }
+    verify(exactly = 1) { player.pause() }
   }
 
   @Test fun theAppRemovedFromTheRecentsIsSilent() {
@@ -210,7 +251,7 @@ class NotebookListeningServiceTest {
     assertEquals(30_000L, now.position)
     assertEquals(1.5f, now.playbackSpeed)
     assertEquals(android.media.session.PlaybackState.STATE_PLAYING, now.state)
-    val still = NotebookListeningService.playbackState(app, voice.value.copy(playing = false))
+    val still = NotebookListeningService.playbackState(app, voice.value.copy(playing = false, wanted = false))
     assertEquals(0f, still.playbackSpeed)
     assertEquals(android.media.session.PlaybackState.STATE_PAUSED, still.state)
   }

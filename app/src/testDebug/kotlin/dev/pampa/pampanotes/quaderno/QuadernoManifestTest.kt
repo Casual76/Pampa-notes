@@ -50,7 +50,7 @@ class QuadernoManifestTest {
   /** Lotto BN. Without the type and its permission Android 14 ends the voice, with an error, as soon as the screen goes off. */
   @Test fun theVoiceMayGoOnBehindAnotherApp() {
     val permissions = manifest.all("uses-permission").map { it.named() }
-    for (type in listOf("MICROPHONE", "MEDIA_PLAYBACK")) assertTrue(type, "android.permission.FOREGROUND_SERVICE_$type" in permissions)
+    for (type in listOf("", "_MICROPHONE", "_MEDIA_PLAYBACK")) assertTrue(type, "android.permission.FOREGROUND_SERVICE$type" in permissions)
     val service = manifest.all("service").single { it.named() == ".quaderno.playback.NotebookListeningService" }
     assertEquals("mediaPlayback", service.getAttributeNS(android, "foregroundServiceType"))
     assertEquals("false", service.getAttributeNS(android, "exported"))
