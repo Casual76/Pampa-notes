@@ -58,8 +58,8 @@ class LottoBOCutVoiceTest {
   }
 
   @Test fun aroundAWordNothingOfTheCutIsRead() {
-    // Close to the cut, in the cut, and close to the end.
-    val (first, last) = read(lesson(AudioAnchor("voce", 65_000L), AudioAnchor("voce", 20_000L), AudioAnchor("voce", 119_000L)))
+    // In the cut, close to it, and close to the end.
+    val (first, last) = read(lesson(AudioAnchor("voce", 20_000L), AudioAnchor("voce", 65_000L), AudioAnchor("voce", 119_000L)))
     assertEquals(AudioAnchor("voce", 60_000L, 75_000L), first.first)
     assertEquals(words.subList(12, 15).joinToString(""), first.second)
     assertEquals(AudioAnchor("voce", 109_000L, 120_000L), last.first)
