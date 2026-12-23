@@ -30,14 +30,19 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictDiffSummary
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.SideBySide
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -86,6 +91,36 @@ class LottoBLWaysOutTest {
 
     assertEquals(1, export(open, "vecchio.md").completed)
     until { shelf.files.getValue("vecchio.md").decodeToString() == "# Aperta\n\nOnde\n" }
+  }
+
+  /** Lotto BO · A voice of 1000,45 ms is said to last 1001, and a cut keeps that: the copy must ask its own file how long it is. */
+  @Test fun aCopySaysHowLongItsCutVoiceReallyIs() {
+    val shelf = Robolectric.buildContentProvider(Shelf::class.java).create(Shelf.AUTHORITY).get()
+    val store = NotebookStore(temp.newFolder())
+    val rate = 11_025
+    val samples = rate + 5
+    val voice = temp.newFile().apply {
+      writeBytes(ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".encodeToByteArray()).putInt(36 + samples * 2).put("WAVEfmt ".encodeToByteArray()).putInt(16).putShort(1).putShort(1)
+        .putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".encodeToByteArray()).putInt(samples * 2).array())
+    }
+    val asset = Asset(NotebookArchive.sha256(voice), voice.length(), "audio/wav")
+    val part = RecordingPart("voce", asset, 1_001L, trimStartMs = 125L)
+    val note = store.save(NotebookDocument(recordings = listOf(Recording(parts = listOf(part)))), mapOf(asset.sha256 to voice))
+    runBlocking {
+      NotebookFiles(app, store, NotebookMedia(app, store))
+        .export(ExportRequest(listOf(note.info.id), false, NotebookFormat.PN), shelf.uri("copia.pn"))
+    }
+    until { shelf.files["copia.pn"]?.isNotEmpty() == true }
+    val copy = temp.newFile().apply { writeBytes(shelf.files.getValue("copia.pn")) }
+    val (lasting, file) = ZipFile(copy).use { zip ->
+      val kept = NotebookArchive.readCurrent(copy).single().recordings.single().parts.single()
+      kept.durationMs to temp.newFile().apply {
+        zip.getInputStream(zip.entries().asSequence().single { it.name.endsWith(kept.asset.sha256) }).use { it.copyTo(outputStream()) }
+      }
+    }
+    assertEquals(CurrentAudio.lasting(file), lasting)
+    assertNotEquals("not simply what was asked for", part.effectiveDurationMs, lasting)
   }
 
   @Test fun twoQuickTapsOnExportAreOneAndTheNameIsOfTheRightNote() {

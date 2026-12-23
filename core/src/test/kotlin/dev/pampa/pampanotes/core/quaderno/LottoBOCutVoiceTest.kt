@@ -20,7 +20,7 @@ class LottoBOCutVoiceTest {
   private val words = List(24) { "p${it}_" }
 
   /** Two minutes, a word every five seconds, and only the second minute is kept. */
-  private fun lesson(vararg spoken: AudioAnchor): NotebookDocument {
+  private fun lesson(vararg spoken: AudioAnchor, until: Long? = null): NotebookDocument {
     val file = temp.newFile().apply { writeBytes(ByteArray(64) { it.toByte() }) }
     val asset = Asset(NotebookArchive.sha256(file), file.length(), "audio/mp4")
     var at = 0
@@ -33,7 +33,7 @@ class LottoBOCutVoiceTest {
         PenStroke(id = "s$i", audio = audio, points = InkPoints.Builder().apply { add(9f, 9f, 0); add(20f, 9f, 8) }.build())
       })),
       recordings = listOf(Recording(id = "r", title = "Lezione",
-        parts = listOf(RecordingPart("voce", asset, 120_000L, trimStartMs = 60_000L)),
+        parts = listOf(RecordingPart("voce", asset, 120_000L, trimStartMs = 60_000L, trimEndMs = until)),
         versions = listOf(RecordingVersion(id = "v", text = words.joinToString(""), anchors = anchors, model = "prova")),
         currentVersion = "v")),
     ), mapOf(asset.sha256 to file))
@@ -63,6 +63,29 @@ class LottoBOCutVoiceTest {
     assertEquals(AudioAnchor("voce", 60_000L, 75_000L), first.first)
     assertEquals(words.subList(12, 15).joinToString(""), first.second)
     assertEquals(AudioAnchor("voce", 109_000L, 120_000L), last.first)
+  }
+
+  @Test fun theEndIsCutTooAndNothingAfterItIsRead() {
+    val note = lesson(AudioAnchor("voce", 110_000L), AudioAnchor("voce", 98_000L), until = 100_000L)
+    assertEquals(40_000L, store.catalog().durations[note.info.id])
+    val (window, text) = read(note).single()
+    assertEquals(AudioAnchor("voce", 88_000L, 100_000L), window)
+    assertEquals(words.subList(18, 20).joinToString(""), text)
+    assertThrows(IllegalArgumentException::class.java) {
+      AriaContext.transcript(note, store.transcriptCandidates(NoteRevision(note.info.id, note.revision)) { true }.first().window
+        .copy(interval = AudioAnchor("voce", 90_000L, 100_001L)), 1_000) { true }
+    }
+    // Shorter than a window: it stops at the end which was kept.
+    assertEquals(AudioAnchor("voce", 60_000L, 75_000L), read(lesson(until = 75_000L)).single().first)
+  }
+
+  /** Two devices work out the same number by themselves. If a new version counted otherwise, they would refuse each other. */
+  @Test fun betweenDevicesTheWholeFileIsStillCounted() {
+    var index = ""
+    val sent = lesson().let { note -> note.copy(missingMedia = note.recordings.flatMap { it.parts }.mapTo(hashSetOf()) { it.asset.sha256 }) }
+    NotebookArchive.Plan(listOf(sent), NotebookArchive.Profile.PRIVATE, replica = true)
+      .writeReplica(null) { record, _ -> if (index.isEmpty()) index = record.decodeToString() }
+    assertTrue(index, "\"durationMs\":120000" in index)
   }
 
   @Test fun aWindowOverTheCutIsRefused() {

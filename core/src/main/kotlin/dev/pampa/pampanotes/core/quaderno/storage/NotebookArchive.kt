@@ -150,8 +150,14 @@ object NotebookArchive {
     if (remaining < 1) throw MetadataCapacity() // final LF in the index
   }
 
-  private fun NotebookDocument.audioDuration(): Long = recordings.fold(0L) { total, session ->
-    session.parts.fold(total) { elapsed, part -> Math.addExact(elapsed, part.effectiveDurationMs) }
+  /**
+   * What the library shows: only what is left of a cut. Between two devices the [whole] files are counted, as always: the
+   * number is part of an identity which both must reach by themselves, also with different versions of the app.
+   */
+  private fun NotebookDocument.audioDuration(whole: Boolean = false): Long = recordings.fold(0L) { total, session ->
+    session.parts.fold(total) { elapsed, part ->
+      Math.addExact(elapsed, if (whole) part.durationMs else part.effectiveDurationMs)
+    }
   }
 
   internal class Plan(
@@ -244,7 +250,7 @@ object NotebookArchive {
         if (replica) replicaBody = content
         val digest = hash(content)
         payloads[digest] = content.size.toLong() to { content.inputStream() }
-        val duration = if (profile == Profile.CURRENT) 0L else note.audioDuration()
+        val duration = if (profile == Profile.CURRENT) 0L else note.audioDuration(whole = replica)
         val index = Index(note.info, note.revision, digest, note.draft?.partId, duration, publication, received)
         val record = PampaNoteContainer.utf8(json.encodeToString(index) + "\n")
         require(record.size <= PampaNoteContainer.CHUNK_BYTES)

@@ -504,7 +504,8 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 
 ## Registrazioni ritagliate e in attesa del Lotto BO
 
-- [LottoBOCutVoiceTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/LottoBOCutVoiceTest.kt): quello che è stato tagliato non si conta in biblioteca e non si legge, nemmeno intorno a una parola vicina al taglio. Una copia esportata dichiara la durata del suo file, e nessun collegamento punta oltre la fine.
+- [LottoBOCutVoiceTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/LottoBOCutVoiceTest.kt): quello che è stato tagliato non si conta in biblioteca e non si legge, nemmeno intorno a una parola vicina al taglio. Una copia esportata dichiara la durata del suo file, e nessun collegamento punta oltre la fine. Fra due dispositivi si conta ancora il file intero, o due versioni diverse dell’app si rifiuterebbero.
+- [LottoBLWaysOutTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBLWaysOutTest.kt), `aCopySaysHowLongItsCutVoiceReallyIs`: la stessa cosa dall’esportazione vera dell’app.
 - [WaitingVoiceTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/WaitingVoiceTest.kt): una voce che aspetta spazio lascia libero il microfono, resta intera e torna nella nota appena c’è posto. La nota che la aspetta non è fra le destinazioni di «Sposta in un’altra nota».
 - **BO01.** [CurrentAudioDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/voiceexport/CurrentAudioDeviceTest.kt), `bo01AVoiceCutAgainAndAgainIsStillTheLengthOfItsFile`. Con il codificatore AAC di Android: quattro ritagli di fila, e ogni volta il file scritto passa il controllo di importazione.
 
