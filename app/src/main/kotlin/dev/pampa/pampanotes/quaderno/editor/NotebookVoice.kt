@@ -73,6 +73,10 @@ internal fun elapsedLabel(milliseconds: Long): String {
   return if (hours > 0) "$hours:$clock" else clock
 }
 
+/** The time which the player shows there: when the beginning is trimmed, every mark comes earlier. */
+internal fun RecordingPart.heardAt(milliseconds: Long): Long =
+  if (isTrimmed) milliseconds.coerceIn(effectiveStartMs, effectiveEndMs) - effectiveStartMs else milliseconds
+
 internal fun RecordingPart.playbackIssue(note: NotebookDocument): Int? = when {
   needsReview -> R.string.qn_part_check
   asset.sha256 in note.missingMedia -> R.string.qn_media_waiting
@@ -224,7 +228,7 @@ internal fun PlaybackBar(
         } else {
           FluidBarAction(if (status.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
             stringResource(if (status.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
-            player::toggle, id("toggle"), enabled = !status.loading)
+            if (status.playing) player::pause else player::resume, id("toggle"), enabled = !status.loading)
           FluidBarAction(FluidIcons.Replay, stringResource(R.string.qn_listen_earlier), {
             player.seek((time - 10_000).coerceAtLeast(minTime))
           }, id("back10"), enabled = !status.loading)
@@ -302,6 +306,8 @@ internal fun PlaybackBar(
           )
         }
       }
+      if (status.waiting) Text(stringResource(R.string.qlisten_waiting), color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
       if (status.speedUnavailable) {
         Text(if (status.speedUnconfirmed) stringResource(R.string.qn_speed_unconfirmed)
           else stringResource(R.string.qn_listen_speed_unavailable, speed),
@@ -338,6 +344,7 @@ internal fun VoicePanel(
   onAppendPart: ((String) -> Unit)? = null,
   onMoveRecording: ((String, String) -> Unit)? = null,
   moveCandidates: List<NoteInfo> = emptyList(),
+  moveFolders: Map<String, String> = emptyMap(),
   onShareAudio: ((recordingId: String, partId: String) -> Unit)? = null,
   onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
   loadWaveform: WaveformLoader? = null,
@@ -366,10 +373,12 @@ internal fun VoicePanel(
         session = session,
         player = player,
         correction = correction,
+        play = { onDismiss(); play(it) },
         playLinked = { onDismiss(); playLinked(it) },
         onAppendPart = onAppendPart?.let { append -> { onDismiss(); append(picked.id) } },
         onMoveRecording = onMoveRecording?.let { move -> { targetId -> onDismiss(); move(picked.id, targetId) } },
         moveCandidates = moveCandidates,
+        moveFolders = moveFolders,
         onShareAudio = onShareAudio?.let { share -> { partId -> onDismiss(); share(picked.id, partId) } },
         onShareTranscript = onShareTranscript?.let { share -> { vid, fmt -> onDismiss(); share(picked.id, vid, fmt) } },
         loadWaveform = loadWaveform,
@@ -436,11 +445,13 @@ internal fun VoicePanel(
             }
             recording.bookmarks.forEachIndexed { index, mark ->
               if (rowCount++ > 0) FluidListDivider()
-              val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
+              val part = recording.parts.firstOrNull { it.id == mark.audio.partId }
+              val issue = part?.playbackIssue(note)
               VoiceResultRow(
                 target = result?.takeIf { it.mark.bookmarkId == mark.id },
                 title = mark.label.ifBlank { stringResource(R.string.qn_record_mark_label, index + 1) },
-                subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
+                subtitle = if (issue == null) elapsedLabel(part?.heardAt(mark.audio.startMs) ?: mark.audio.startMs)
+                  else stringResource(issue),
                 leading = { Icon(FluidIcons.Star, null) },
                 onClick = if (issue != null) null else ({ onDismiss(); play(mark.audio) }),
               )
@@ -572,10 +583,12 @@ private fun VoiceDetails(
   session: NotebookSession,
   player: NotebookPlayer,
   correction: VoiceEditing,
+  play: (AudioAnchor) -> Unit,
   playLinked: (AudioAnchor) -> Unit,
   onAppendPart: (() -> Unit)? = null,
   onMoveRecording: ((String) -> Unit)? = null,
   moveCandidates: List<NoteInfo> = emptyList(),
+  moveFolders: Map<String, String> = emptyMap(),
   onShareAudio: ((partId: String) -> Unit)? = null,
   onShareTranscript: ((versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
   loadWaveform: WaveformLoader? = null,
@@ -625,35 +638,13 @@ private fun VoiceDetails(
           (!note.info.locked || candidate.locked)
       }
     }
-    FluidSheetScaffold(title = stringResource(R.string.qlottoc_voice_move_title)) {
-      if (allowedTargets.isEmpty()) {
-        Text(
-          stringResource(R.string.qlottoc_voice_move_empty),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
-        FluidListGroup {
-          allowedTargets.forEachIndexed { idx, target ->
-            if (idx > 0) FluidListDivider()
-            FluidListRow(
-              title = target.title.ifBlank { stringResource(R.string.note_untitled) },
-              subtitle = "",
-              leading = { Icon(FluidIcons.DriveFileMove, contentDescription = null) },
-              onClick = {
-                player.stop()
-                pickingMoveTarget = false
-                correction.nameDrafts.remove(recording.id)
-                close()
-                onMoveRecording?.invoke(target.id)
-              },
-              modifier = Modifier.testTag("qvoice:move-target:${target.id}"),
-            )
-          }
-        }
-      }
-      FluidButton(stringResource(R.string.qn_cancel), { pickingMoveTarget = false }, style = FluidButtonStyle.Plain, fillWidth = true)
-    }
+    MoveTargets(allowedTargets, moveFolders, pick = { target ->
+      player.stop()
+      pickingMoveTarget = false
+      correction.nameDrafts.remove(recording.id)
+      close()
+      onMoveRecording?.invoke(target.id)
+    }, cancel = { pickingMoveTarget = false })
     return
   }
   if (remove) {
@@ -772,7 +763,8 @@ private fun VoiceDetails(
           onClick = {
             val activePart = playback.partId?.let { pid -> recording.parts.firstOrNull { it.id == pid } }
             val targetPart = activePart ?: recording.parts.first()
-            val targetTime = if (activePart != null) playback.positionMs.coerceIn(0L, targetPart.durationMs) else 0L
+            val targetTime = if (activePart != null) playback.positionMs.coerceIn(0L, targetPart.durationMs)
+              else targetPart.effectiveStartMs
             session.addBookmark(recording.id, targetPart.id, targetTime, "")
           },
           style = FluidButtonStyle.Plain,
@@ -825,15 +817,17 @@ private fun VoiceDetails(
                   }
                 }
               } else {
-                val issue = recording.parts.firstOrNull { it.id == mark.audio.partId }?.playbackIssue(note)
+                val part = recording.parts.firstOrNull { it.id == mark.audio.partId }
+                val issue = part?.playbackIssue(note)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                   Box(Modifier.weight(1f)) {
                     FluidListRow(
                       title = bookmarkDisplayTitle,
-                      subtitle = if (issue == null) elapsedLabel(mark.audio.startMs) else stringResource(issue),
+                      subtitle = if (issue == null) elapsedLabel(part?.heardAt(mark.audio.startMs) ?: mark.audio.startMs)
+                        else stringResource(issue),
                       leading = { Icon(FluidIcons.Star, null) },
                       disclosure = false,
-                      onClick = if (issue == null) ({ playLinked(mark.audio) }) else null,
+                      onClick = if (issue == null) ({ play(mark.audio) }) else null,
                     )
                   }
                   if (note.draft == null) {
@@ -1217,7 +1211,8 @@ private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (Au
         FluidListRow(
           title = label, titleMaxLines = 2,
           subtitle = if (issue != null) stringResource(issue) else
-            stringResource(R.string.qn_listen_location, mark.page, elapsedLabel(mark.anchor.startMs)),
+            stringResource(R.string.qn_listen_location, mark.page,
+              elapsedLabel(part?.heardAt(mark.anchor.startMs) ?: mark.anchor.startMs)),
           leading = { if (issue == null) Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here))
             else Icon(FluidIcons.Info, null) },
           onClick = if (issue == null) ({ play(mark.anchor) }) else null,
@@ -1227,12 +1222,22 @@ private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (Au
   }
 }
 
+/** The moments which can still be heard. Two which were cut away begin at the same point: they are one choice. */
+internal fun NotebookDocument.reachable(moments: List<AudioAnchor>): List<AudioAnchor> {
+  if (moments.size < 2) return moments
+  val parts = recordings.flatMap { it.parts }.associateBy { it.id }
+  return moments.distinctBy { it.partId to (parts[it.partId]?.heardAt(it.startMs) ?: it.startMs) }
+}
+
 @Composable
 internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close: () -> Unit, play: (AudioAnchor) -> Unit) {
   if (hits.isEmpty()) return
   val title = stringResource(R.string.qn_listen_multiple)
-  val choices = remember(hits) { hits.distinctBy { it.partId to it.startMs } }
-  val coincident = remember(choices) { choices.groupingBy { it.partId to it.startMs / 1000 }.eachCount() }
+  val choices = remember(hits, note.recordings) { note.reachable(hits) }
+  val parts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
+  fun heard(anchor: AudioAnchor) = parts[anchor.partId]?.heardAt(anchor.startMs) ?: anchor.startMs
+  // Two moments which would show the same second, in the time of the kept part, also say the milliseconds.
+  val coincident = remember(choices, parts) { choices.groupingBy { it.partId to heard(it) / 1000 }.eachCount() }
   val destinations = remember(note.recordings) {
     buildMap {
       note.recordings.forEachIndexed { index, recording ->
@@ -1251,10 +1256,8 @@ internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close:
           val recording = note.recordings[index]
           val issue = recording.parts[part].playbackIssue(note)
           val label = recording.title.ifBlank { stringResource(R.string.qn_record_name, index + 1) }
-          val source = recording.parts[part]
-          val target = if (source.isTrimmed) anchor.startMs.coerceIn(source.effectiveStartMs, source.effectiveEndMs)
-            else anchor.startMs
-          val time = if (coincident.getValue(anchor.partId to anchor.startMs / 1000) > 1)
+          val target = heard(anchor)
+          val time = if (coincident.getValue(anchor.partId to target / 1000) > 1)
             elapsedLabel(target) + separator + (target % 1000).toString().padStart(3, '0')
           else elapsedLabel(target)
           FluidListRow(

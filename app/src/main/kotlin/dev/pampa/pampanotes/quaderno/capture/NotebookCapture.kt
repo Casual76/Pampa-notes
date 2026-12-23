@@ -54,8 +54,10 @@ internal object NotebookCapture {
 private fun Context.hasMicPermission() =
   ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-internal fun Context.canStartCapture(): Boolean {
-  if (!hasMicPermission()) return false
+internal fun Context.canStartCapture() = hasMicPermission() && onScreen()
+
+/** Somebody has the app in front: from the background Android starts neither a recording nor a player. */
+internal fun Context.onScreen(): Boolean {
   val process = ActivityManager.RunningAppProcessInfo()
   ActivityManager.getMyMemoryState(process)
   return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND

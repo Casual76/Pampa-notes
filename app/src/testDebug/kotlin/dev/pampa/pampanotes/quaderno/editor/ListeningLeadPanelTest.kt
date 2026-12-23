@@ -21,12 +21,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -57,7 +61,7 @@ class ListeningLeadPanelTest {
     val note = NotebookDocument(pages = listOf(NotePage(text = text, strokes = listOf(ink))),
       recordings = listOf(recording))
     val session = NotebookSession(note) { _, _ -> error("Changing playback must not save the note") }
-    val player = mockk<NotebookPlayer>()
+    val player = mockk<NotebookPlayer> { every { state } returns MutableStateFlow(Playback()) }
     rule.setContent {
       val input = LocalInputModeManager.current
       SideEffect { input.requestInputMode(InputMode.Keyboard) }
@@ -160,6 +164,17 @@ class ListeningLeadPanelTest {
     rule.runOnIdle {
       assertEquals(listOf(AudioAnchor("part", 0), word), exact)
       assertEquals(listOf(stroke, word), linked)
+    }
+  }
+
+  /** A mark is the moment somebody chose: it is the same moment in the list and in the details. */
+  @Test fun aMarkOpenedInTheDetailsStartsWhereItWasPut() {
+    show(LayoutDirection.Ltr)
+    rule.onNode(hasText(app.getString(R.string.qn_voice_options)) and hasClickAction()).performScrollTo().performClick()
+    rule.onNodeWithText("Luce").performScrollTo().performClick()
+    rule.runOnIdle {
+      assertEquals(listOf(word), exact)
+      assertEquals(emptyList<AudioAnchor>(), linked)
     }
   }
 }

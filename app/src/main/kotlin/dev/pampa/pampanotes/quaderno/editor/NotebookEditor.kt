@@ -67,8 +67,10 @@ import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
-import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.KeepListening
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
+import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
+import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.recordedSince
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
@@ -176,6 +178,7 @@ internal fun NotebookEditor(
   /** Q7 · Sposta una registrazione vocale completa verso un'altra nota compatibile. */
   onMoveRecording: ((String, String) -> Unit)? = null,
   moveRecordingCandidates: List<NoteInfo> = emptyList(),
+  moveRecordingFolders: Map<String, String> = emptyMap(),
   /** Q6 · Riprova in modo non distruttivo la conversione dal file `.sdocx` privato (se presente). */
   onRetrySamsungConversion: (() -> Unit)? = null,
   /** Lotto E · Azione rapida configurabile esposta nella ruota S Pen (`ESPERIENZA.md:65`). */
@@ -589,6 +592,11 @@ internal fun NotebookEditor(
     // A finger can lift just after the note closed: its voice would go on in the library or in the next note.
     if (session.closed) return
     val latest = session.state.value.document
+    // The microphone would record the old voice too.
+    if (latest.draft != null) {
+      onNotice(R.string.qlisten_recording)
+      return
+    }
     val part = latest.recordings.firstNotNullOfOrNull { voice -> voice.parts.find { it.id == anchor.partId } }
     val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(latest)
     if (issue != null) {
@@ -737,11 +745,14 @@ internal fun NotebookEditor(
   val reserveControls = fullScreen && (effectiveWidth < 1024.dp || page.pdf != null)
   FluidBackHandler(enabled = !ariaVisible, onBack = back)
   DisposableEffect(cache) { onDispose { cache.dispose() } }
+  KeepListening(player, allowed = !info.locked)
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     eyedropperActive = false
     canvas?.editor?.finishEditing()
-    reading.save(info.id, session.state.value.page.id, session.state.value.document.info.locked)
-    player.pause()
+    val covered = session.state.value.document.info.locked
+    reading.save(info.id, session.state.value.page.id, covered)
+    if (covered) NotebookListeningService.letGo(player)
+    if (!NotebookListeningService.keeps(player)) player.pause()
     if (latestTools != latestSavedTools) {
       settings.save(latestTools)
       lastSavedTools = latestTools
@@ -1208,7 +1219,8 @@ internal fun NotebookEditor(
                 sheet.setWetHost(wetHostRef[0])
                 sheet.listening.index = if (hasAudioAnchors) built?.second else null
                 sheet.listening.currentDocument = if (hasAudioAnchors) ({ session.state.value.document }) else null
-                sheet.listening.onJump = { choices ->
+                sheet.listening.onJump = { found ->
+                  val choices = session.state.value.document.reachable(found)
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = { follow = false }
@@ -1495,6 +1507,7 @@ internal fun NotebookEditor(
     onAppendPart = onAppendRecording,
     onMoveRecording = onMoveRecording,
     moveCandidates = moveRecordingCandidates,
+    moveFolders = moveRecordingFolders,
     onShareAudio = onShareAudio,
     onShareTranscript = onShareTranscript,
     loadWaveform = loadWaveform,

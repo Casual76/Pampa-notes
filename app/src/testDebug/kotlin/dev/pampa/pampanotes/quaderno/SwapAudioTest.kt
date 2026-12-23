@@ -1,11 +1,14 @@
 package dev.pampa.pampanotes.quaderno
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Process
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
@@ -20,10 +23,12 @@ import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.editor.SideBySide
 import dev.pampa.pampanotes.quaderno.playback.ListeningRoute
 import dev.pampa.pampanotes.quaderno.playback.LocalTrack
+import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import java.io.File
 import java.io.FileDescriptor
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -68,13 +74,16 @@ class SwapAudioTest {
     override fun close() { sounding = false }
   }
   private val tracks = CopyOnWriteArrayList<Track>()
+  private var turn = ListeningRoute.Turn.NOW
   private val silent = object : ListeningRoute {
-    override fun acquire(onLoss: () -> Unit) = true
-    override fun release() = Unit
+    override fun acquire(listener: ListeningRoute.Listener) = turn.also { phone = listener }
+    override fun release() { phone = null }
   }
+  @Volatile private var phone: ListeningRoute.Listener? = null
   private fun QuadernoViewModel.listenWithTheTestDecoder() {
     val mine = NotebookPlayer(store, { app().cacheDir }, { thread.asCoroutineDispatcher() }, Dispatchers.IO,
       { Track().also(tracks::add) }, {}, silent)
+    mine.permit = player.permit
     QuadernoViewModel::class.java.getDeclaredField("player").apply { isAccessible = true }.set(this, mine)
   }
   private fun app() = ApplicationProvider.getApplicationContext<Application>()
@@ -97,7 +106,8 @@ class SwapAudioTest {
       for (i in 0..10) add(300f + i * 4f, 900f, i * 8, .6f)
     }.build())
     lesson = model.store.save(NotebookDocument(info = NoteInfo(title = "Lezione", folderId = NoteInfo.ROOT),
-      recordings = listOf(Recording(id = "registrazione", parts = listOf(part))),
+      recordings = listOf(Recording(id = "registrazione", parts = listOf(part),
+        bookmarks = listOf(Bookmark("segno", "Teorema", AudioAnchor("voce", 30_000L))))),
       pages = listOf(NotePage(strokes = listOf(spoken))) + List(3) { NotePage(strokes = List(ink) { s ->
         PenStroke(points = InkPoints.Builder().apply {
           for (i in 0..119) add(60f + (s * 7 + i * 1.7f) % 900f, 60f + (s * 13 + i) % 300f, i * 4, .5f)
@@ -202,6 +212,153 @@ class SwapAudioTest {
     liftedOnceClosed({ model.swapWithReference(auth) }) { model.session?.noteId == exercises.info.id }
   @Test fun aFingerLiftedOnAMarkOnceTheLessonClosed() = liftedOnceClosed({ model.close() }) { model.session == null }
 
+  // ---------- Lotto BN: behind another app ----------
+
+  private fun SideBySide.behind() { rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED); heard() }
+  private fun inFront(front: Boolean = true) {
+    val process = ActivityManager.RunningAppProcessInfo().apply {
+      pid = Process.myPid()
+      importance = if (front) ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        else ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+    }
+    shadowOf(app().getSystemService(ActivityManager::class.java)).setProcesses(listOf(process))
+  }
+
+  @Test fun theLessonGoesOnWithTheScreenOff() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    assertTrue("the phone was asked while the app was in front", NotebookListeningService.keeps(model.player))
+    behind()
+    assertEquals("the screen is off", 1, sounding())
+    home()
+    assertEquals(1, sounding())
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    assertTrue(model.session!!.state.value.document.info.locked)
+    assertFalse("a protected note is not carried behind", NotebookListeningService.keeps(model.player))
+    assertEquals("in front of the app it still speaks", 1, sounding())
+    behind()
+    assertEquals("a covered note is silent", 0, sounding())
+  }
+
+  /** The editor of a covered note may already be gone: the voice is kept in front by who holds the note. */
+  @Test fun aProtectedVoiceDoesNotNeedTheEditorToStayInFront() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    assertEquals(1, sounding())
+    rule.runOnUiThread {
+      NotebookListeningService.keep(app, model.player)
+      assertTrue(NotebookListeningService.keeps(model.player))
+      model.onAppBackground()
+      assertFalse("the headphones no longer reach it", NotebookListeningService.keeps(model.player))
+    }
+    heard()
+    assertEquals(0, sounding())
+  }
+
+  @Test fun aVoiceWhichWaitsForTheEndOfACallIsCarriedToo() = desk.run {
+    inFront()
+    turn = ListeningRoute.Turn.LATER
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertTrue(model.player.state.value.waiting)
+    assertTrue(NotebookListeningService.keeps(model.player))
+    behind()
+    assertTrue("it still comes back by itself", model.player.state.value.waiting)
+    phone!!.returned(); heard()
+    assertEquals("the call is over, the screen is still off", 1, sounding())
+  }
+
+  /** The screen goes off in the same moment as the finger lifts: the player has not even begun. */
+  @Test fun theScreenGoesOffRightAfterTheTap() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    val busy = CountDownLatch(1)
+    thread.submit { busy.await() }
+    rule.runOnUiThread { model.player.play(model.session!!.state.value.document, "voce", 30_000) }
+    rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    assertNull("nothing is known of it yet", model.player.state.value.partId)
+    busy.countDown(); heard()
+    assertEquals(1, sounding())
+    assertTrue(NotebookListeningService.keeps(model.player))
+  }
+
+  /** A word is looked for in a long transcript, and found when the note is already covered. */
+  @Test fun aWordFoundLateDoesNotSpeakForACoveredNote() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; heard()
+    val protected = model.session!!.state.value.document
+    behind()
+    rule.runOnUiThread { model.player.play(protected, "voce", 30_000); model.player.resume() }; heard()
+    assertEquals(0, sounding())
+    assertFalse(NotebookListeningService.keeps(model.player))
+  }
+
+  @Test fun aWordTappedWhileItsRecordingLeavesTheNote() = desk.run {
+    lessonWithAVoice()
+    val archive = model.store.save(NotebookDocument(info = NoteInfo(title = "Archivio", folderId = NoteInfo.ROOT, locked = true)))
+    // The finger lifts while the phone asks for the fingerprint of the other note.
+    val tapping = NoteAuthenticator { _, _ ->
+      model.player.play(model.session!!.state.value.document, "voce", 30_000)
+      NoteAuthOutcome.SUCCESS
+    }
+    rule.runOnUiThread { model.moveRecording("registrazione", archive.info.id, tapping) }
+    until("the recording is in the other note") { model.store.load(archive.info.id).recordings.isNotEmpty() }
+    heard()
+    assertEquals(0, sounding())
+    assertNull(model.player.state.value.partId)
+  }
+
+  /** The same word in a note which is not protected: without its service it would speak with nothing to stop it. */
+  @Test fun aWordFoundLateDoesNotSpeakBehindWithoutItsService() = desk.run {
+    inFront(false)
+    lessonWithAVoice()
+    val lesson = model.session!!.state.value.document
+    behind()
+    rule.runOnUiThread { model.player.play(lesson, "voce", 30_000) }; heard()
+    assertEquals(0, sounding())
+    home()
+    rule.runOnUiThread { model.player.play(lesson, "voce", 30_000) }; heard()
+    assertEquals("in front it speaks", 1, sounding())
+  }
+
+  /** The disk fails while the note is being protected: nobody knows how it was left, so it is covered, and silent. */
+  @Test fun aNoteCoveredByAFailureIsSilentToo() = desk.run {
+    inFront()
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    val file = File(app.filesDir, "quaderno/${lesson.info.id}.pn")
+    val kept = file.readBytes()
+    val breaking = NoteAuthenticator { _, _ ->
+      assertTrue(file.delete() && file.mkdirs() && File(file, "x").createNewFile())
+      NoteAuthOutcome.SUCCESS
+    }
+    try {
+      rule.runOnUiThread { model.toggleActiveNoteLock(breaking) }
+      until("the note is covered") { model.relocked }
+      heard()
+      assertEquals(0, sounding())
+      assertFalse(NotebookListeningService.keeps(model.player))
+    } finally {
+      file.deleteRecursively(); file.writeBytes(kept)
+    }
+  }
+
+  @Test fun withoutTheServiceTheVoiceStopsWithTheApp() = desk.run {
+    inFront(false)
+    lessonWithAVoice()
+    Contacts().tap(spokenMark()); heard()
+    assertEquals(1, sounding())
+    assertFalse(NotebookListeningService.keeps(model.player))
+    behind()
+    assertEquals(0, sounding())
+  }
+
   // ---------- The preview of a cut ----------
 
   private fun previewOfACut(closing: Boolean) = desk.run {
@@ -238,6 +395,21 @@ class SwapAudioTest {
   @Test fun aFingerLiftedOnThePreviewOnceTheLessonClosed() = previewOfACut(closing = true)
 
   // ---------- The microphone ----------
+
+  @Test fun anOldVoiceIsNotPlayedIntoTheMicrophone() = desk.run {
+    lessonWithAVoice()
+    val session = model.session!!
+    assertTrue(session.reserveRecording(CaptureDraft(partId = "dal-vivo", title = "Lezione")))
+    waitForTheFile(); settle()
+    Contacts().tap(spokenMark()); heard()
+    assertQuiet("a word, while recording")
+    // The list of what is in the note stays open to who records: a mark of the old voice too.
+    command(R.string.qn6b_outline)
+    rule.onNodeWithTag("qnav:voice-bm:segno").performScrollTo().performClick(); heard()
+    assertEquals(app.getString(R.string.qlisten_recording), model.message)
+    rule.runOnUiThread { model.message = null }
+    assertQuiet("a mark of the old voice, while recording")
+  }
 
   @Test fun aLessonBeingRecordedStaysWhereItIs() = desk.run {
     openBoth()

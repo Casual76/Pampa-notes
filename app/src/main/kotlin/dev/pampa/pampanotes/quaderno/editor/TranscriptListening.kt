@@ -159,7 +159,7 @@ internal fun TranscriptText(
       val onPlay by rememberUpdatedState(play)
       LaunchedEffect(requested) {
         val offset = requested ?: return@LaunchedEffect
-        val choices = withContext(Dispatchers.Default) { sections.at(offset) }
+        val choices = note.reachable(withContext(Dispatchers.Default) { sections.at(offset) })
         requested = null
         if (!stillCurrent()) return@LaunchedEffect
         if (choices.size > 1) hits = choices

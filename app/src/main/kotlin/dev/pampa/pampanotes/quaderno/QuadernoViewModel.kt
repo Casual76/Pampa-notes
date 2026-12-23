@@ -104,6 +104,7 @@ import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
 import dev.pampa.pampanotes.quaderno.text.layoutFigures
@@ -416,7 +417,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var pendingSearchReading by mutableStateOf(false)
     private set
-  private var access by mutableStateOf(NoteAccess())
+  private var currentAccess by mutableStateOf(NoteAccess())
+  /** D54/D74 · Whatever covers the note, its voice stops there: the headphones and the end of a call find nobody. */
+  private var access
+    get() = currentAccess
+    set(value) {
+      currentAccess = value
+      if (value.covered) {
+        NotebookListeningService.letGo(player)
+        player.pause()
+      }
+    }
   private val unlockedNoteIds get() = access.grants
   private val backgroundGeneration get() = access.generation
   val activeLocked get() = access.protectedId != null
@@ -680,6 +691,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       failure?.let { throw it }
       showInkReport(ink)
     }
+    player.permit = ::mayListen
     viewModelScope.launch {
       NotebookCapture.state.collect { state ->
         val part = state.partId ?: return@collect
@@ -816,7 +828,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         refresh()
         val current = session ?: return@operation
         player.stop()
-        if (!recording.begin(current)) {
+        if (!recording.begin(current, quiet = player::stop)) {
           message = context.getString(R.string.qn_cannot_record)
           if (current.state.value.document.draft != null) whenReady { recoverRecording() }
         }
@@ -835,7 +847,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_cannot_record) {
       if (relocked || session !== current) return@operation
       player.stop()
-      if (!recording.begin(current, appendToRecordingId = appendId)) {
+      if (!recording.begin(current, appendToRecordingId = appendId, quiet = player::stop)) {
         message = context.getString(R.string.qn_cannot_record)
         if (current.state.value.document.draft != null) whenReady { recoverRecording() }
       }
@@ -919,6 +931,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(R.string.qn_wait)
         return@operation
       }
+      // A word tapped while the note was being saved: its recording is about to leave.
+      player.stop()
       stillUnlocked = !relocked && sourceId in unlockedNoteIds && backgroundGeneration == bgBefore
       clearReference()
       leaveEditor(active)
@@ -2294,6 +2308,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       access = access.beginChange(id)
       pdfSearch.revoke(id)
       if (target) {
+        NotebookListeningService.letGo(player)
         revokeClipboard(id)
         forgetOpenedTitle()
         aria.dismiss()
@@ -2315,6 +2330,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }) { store.inspect(id).info.locked }
       if (session !== active) return@operation
       access = access.settle(id, result.published)
+      if (activeLocked) NotebookListeningService.letGo(player)
       if (!activeLocked || relocked) revokeClipboard(id)
       if (relocked) clearSensitiveOverlaysAndCaches()
       if (activeLocked) {
@@ -2357,6 +2373,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     flushSearchIndexNowAsync()
     if (referenceDoc?.info?.locked == true) clearReference()
     clearSensitiveOverlaysAndCaches()
+  }
+
+  /** The player asks here for every voice, whoever wants it: a word found late must not speak once the note is covered. */
+  private fun mayListen(): Boolean {
+    if (activeLocked) return !relocked && foregroundGeneration.value != null
+    NotebookListeningService.keep(context, player)
+    // Behind another app without its service it would speak with no command to stop it.
+    return foregroundGeneration.value != null || NotebookListeningService.keeps(player)
   }
 
   fun onAppResume() {

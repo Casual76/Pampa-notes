@@ -1,0 +1,11 @@
+<resources>
+  <string name="qlisten_channel">Ascolto nel quaderno</string>
+  <string name="qlisten_title">Registrazione di una nota</string>
+  <string name="qlisten_playing">In ascolto</string>
+  <string name="qlisten_paused">Ascolto in pausa</string>
+  <string name="qlisten_waiting">In pausa per una chiamata o un altro suono: riparte da sola.</string>
+  <string name="qvoice_move_detail">La voce, i segnalibri e le trascrizioni passano nell’altra nota. Gli appunti restano qui, ma toccandoli non si riascolta più.</string>
+  <string name="qvoice_move_search">Cerca una nota o una cartella</string>
+  <string name="qvoice_move_none">Nessuna nota con queste parole.</string>
+  <string name="qlisten_recording">Concludi la registrazione per riascoltare la voce.</string>
+</resources>

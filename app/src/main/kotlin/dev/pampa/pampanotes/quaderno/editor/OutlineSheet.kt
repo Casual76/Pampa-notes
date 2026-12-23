@@ -46,6 +46,7 @@ internal fun OutlineSheet(
   val showPages = note.paginated && note.pages.size > 1
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
     val nav = remember(note.pages, note.recordings) { DocumentOutline.extractNavigator(note) }
+    val voiceParts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
     val showBookmarks = onJumpPage != null && nav.pageBookmarks.isNotEmpty()
     val showTapes = onJumpPage != null && nav.tapePages.isNotEmpty()
     val showVoice = onJumpVoice != null && nav.voiceBookmarks.isNotEmpty()
@@ -131,9 +132,10 @@ internal fun OutlineSheet(
         FluidListGroup {
           nav.voiceBookmarks.forEachIndexed { index, vb ->
             if (index > 0) FluidListDivider()
+            val time = elapsedLabel(voiceParts[vb.partId]?.heardAt(vb.timeMs) ?: vb.timeMs)
             FluidListRow(
-              title = vb.label.ifBlank { elapsedLabel(vb.timeMs) },
-              subtitle = "${vb.recordingTitle.ifBlank { stringResource(R.string.qn_voice) }} · ${elapsedLabel(vb.timeMs)}",
+              title = vb.label.ifBlank { time },
+              subtitle = "${vb.recordingTitle.ifBlank { stringResource(R.string.qn_voice) }} · $time",
               leading = { Icon(FluidIcons.Mic, contentDescription = null) },
               disclosure = false,
               modifier = Modifier.testTag("qnav:voice-bm:${vb.bookmarkId}"),
