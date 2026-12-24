@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.ink
 
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.voice.within
 
 /**
  * N1 · Copia, taglia e incolla di tratti e foto, anche fra note diverse. Si copia quello che è sul foglio, con il suo
@@ -48,14 +49,15 @@ object InkClip {
    * Il centro della selezione va in [center], fin dove la carta lo permette. `null` se la selezione è più larga o più
    * alta del foglio: rimpicciolirla di nascosto cambierebbe gli spessori.
    */
-  fun place(content: Content, page: NotePage, center: SheetPoint, voices: Set<String> = emptySet()): Placement? {
+  /** [voices] are the recordings of the page's note, with how long each of them is: a minute past the end of its voice is not one. */
+  fun place(content: Content, page: NotePage, center: SheetPoint, voices: Map<String, Long> = emptyMap()): Placement? {
     if (content.width > page.width || content.height > page.height) return null
     val left = (center.x - content.width / 2.0).coerceIn(0.0, (page.width - content.width).toDouble())
     val top = (center.y - content.height / 2.0).coerceIn(0.0, (page.height - content.height).toDouble())
     val dx = left - content.left
     val dy = top - content.top
     val strokes = content.strokes.map { stroke ->
-      stroke.copy(id = newId(), points = stroke.points.translated(dx, dy), audio = stroke.audio?.takeIf { it.partId in voices })
+      stroke.copy(id = newId(), points = stroke.points.translated(dx, dy), audio = stroke.audio?.let { time -> voices[time.partId]?.let(time::within) })
     }
     val images = content.images.map { image ->
       image.copy(id = newId(), left = (image.left + dx).toFloat(), top = (image.top + dy).toFloat(), locked = false)

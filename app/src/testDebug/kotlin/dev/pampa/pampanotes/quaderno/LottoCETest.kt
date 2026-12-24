@@ -14,12 +14,15 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.ink.InkClip
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.editor.InkPaster
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import java.io.File
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -58,15 +61,17 @@ class LottoCETest {
   @After fun clean() {
     forget()
     directory.deleteRecursively()
-    KeptCut.clear(app)
+    File(app.noBackupFilesDir, "quaderno-cut").deleteRecursively()
     for (name in listOf("quaderno.device", "quaderno.ink")) app.getSharedPreferences(name, Application.MODE_PRIVATE).edit().clear().commit()
   }
 
   /** What a new process knows of the clipboard: nothing. */
   private fun forget() {
     idle()
-    for (name in listOf("entry", "kept")) InkClipboard::class.java.getDeclaredField(name).apply { isAccessible = true }.set(InkClipboard, null)
+    InkClipboard::class.java.getDeclaredField("entry").apply { isAccessible = true }.set(InkClipboard, null)
   }
+  private fun kept(id: String = "a") = KeptCut.read(app, id)
+  private fun back() = rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.entry?.ready == true }
   private fun idle() = rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle }
   private fun text(id: Int, vararg values: Any) = app.getString(id, *values)
   private fun ready() {
@@ -123,57 +128,109 @@ class LottoCETest {
     idle()
   }
 
+  private fun paste(page: Int) {
+    rule.runOnIdle { model.session!!.showPage(page) }
+    ready()
+    rule.onNodeWithContentDescription(text(R.string.qn_insert)).performClick()
+    rule.onNodeWithText(text(R.string.qn_paste_ink)).performScrollTo().performClick()
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); store.load("a").pages[page].strokes.isNotEmpty() }
+  }
+
   @Test fun whatWasCutIsStillThereAfterAndroidClosedTheApp() {
     val image = lesson()
+    store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Chimica")))
     launch(open = "a")
     cut(image)
     assertTrue(store.load("a").pages.all { it.strokes.isEmpty() && it.images.isEmpty() })
     forget()
     File(app.cacheDir, "clipboard-originals").deleteRecursively()
-    launch(open = "a")
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.entry?.ready == true }
-    show()
-    rule.runOnIdle { model.session!!.showPage(1) }
+    // Another note does not even know of it.
+    launch(open = "b")
+    idle()
+    assertNull(InkClipboard.entry)
+    rule.runOnIdle { model.switchTo("a") }
     ready()
-    rule.onNodeWithContentDescription(text(R.string.qn_insert)).performClick()
-    rule.onNodeWithText(text(R.string.qn_paste_ink)).performScrollTo().performClick()
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); store.load("a").pages[1].strokes.isNotEmpty() }
+    back()
+    show()
+    paste(1)
     val page = store.load("a").pages[1]
     assertEquals("CD10: it is the minute in which it was written", minute, page.strokes.single().audio)
     assertEquals(image, page.images.single().asset)
     // From here on it is in the note, and only there.
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && KeptCut.read(app) == null }
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && kept() == null }
     assertNotNull("and it can still be pasted again, as before", InkClipboard.entry)
+    rule.runOnIdle { model.switchTo("b") }
+    ready()
+    assertNull("not elsewhere", InkClipboard.entry)
   }
 
-  @Test fun copyingSomethingElseTakesThePlaceOfTheCut() {
+  @Test fun theCutIsForgottenWhenItIsNotLostAnyMore() {
     val image = lesson()
     launch(open = "a")
     cut(image)
-    assertEquals(1, KeptCut.read(app)!!.content.strokes.size)
-    assertNull("not for ever", KeptCut.read(app, System.currentTimeMillis() + 8 * 24 * 3_600_000L))
-    cutAgain(image)
-    rule.runOnUiThread { InkClipboard.copiedText() }
+    assertEquals(1, kept()!!.content.strokes.size)
+    // An undo has put it back in its place: after a restart there is nothing to paste.
+    rule.runOnUiThread { model.session!!.undo() }
+    assertTrue(runBlocking { model.session!!.flush() })
+    forget()
+    launch(open = "a")
     idle()
-    assertNull(KeptCut.read(app))
-  }
-  private fun cutAgain(image: Asset) {
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && kept() == null }
+    assertNull(InkClipboard.entry)
+    // Older than a week, or of a note which has gone.
+    cut(image)
+    val week = 7 * 24 * 3_600_000L
+    KeptCut.sweep(app, System.currentTimeMillis() - 1_000) { true }
+    KeptCut.sweep(app, System.currentTimeMillis() + week - 60_000) { it == "a" }
+    assertNotNull(kept())
+    KeptCut.sweep(app, System.currentTimeMillis() + week + 60_000) { true }
+    assertNull(kept())
     rule.runOnUiThread { model.session!!.undo() }
     cut(image)
-    assertNotNull(KeptCut.read(app))
+    KeptCut.sweep(app) { it != "a" }
+    assertNull(kept())
+  }
+
+  /** The paste has been taken back before the note could be saved with it: the cut is still the only copy. */
+  @Test fun aPasteWhichWasUndoneAtOnceDoesNotForgetTheCut() {
+    val image = lesson()
+    launch(open = "a")
+    cut(image)
+    val entry = InkClipboard.entry!!
+    rule.runOnUiThread { model.session!!.showPage(1) }
+    val pasted = runBlocking { InkPaster(app.cacheDir).paste(entry, model.session!!, "p1", SheetPoint(400.0, 400.0)) } as InkPaster.Outcome.Pasted
+    assertEquals(2, pasted.ids.size)
+    assertEquals(minute, state.page.strokes.single().audio)
+    rule.runOnUiThread { model.session!!.undo() }
+    assertTrue(runBlocking { model.session!!.flush() })
+    assertNotNull(kept())
+    // An older one does not take away the one which came after it.
+    rule.runOnUiThread { model.session!!.undo(); model.session!!.showPage(0) }
+    cut(image)
+    rule.runOnUiThread { InkClipboard.placed(entry) }
+    idle()
+    assertNotNull(kept())
+    rule.runOnUiThread { InkClipboard.placed(InkClipboard.entry!!) }
+    idle()
+    assertNull(kept())
   }
 
   /** D54 · It comes back only inside of its note, and only when that can be seen. */
-  @Test fun theCutOfAProtectedNoteWaitsInsideOfIt() {
-    val image = lesson(locked = true)
+  @Test fun theCutOfANoteWhichIsProtectedWaitsInsideOfIt() {
+    val image = lesson()
     store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Chimica")))
     launch(open = "a")
-    cut(image, locked = true)
+    cut(image)
+    // Protected after the cut: the clipboard has it no more, and the note still does.
+    rule.runOnUiThread { model.toggleActiveNoteLock(authenticator) }
+    ready()
+    rule.runOnUiThread { model.dismissMessage() }
+    assertTrue(store.inspect("a").info.locked)
+    back()
+    assertTrue(InkClipboard.entry!!.own)
     rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
     idle()
     assertNull(InkClipboard.entry)
-    rule.runOnUiThread { model.close() }
-    ready()
     forget()
     launch(open = "b")
     idle()
@@ -182,28 +239,35 @@ class LottoCETest {
     ready()
     rule.runOnIdle { model.open("a", authenticator) }
     ready()
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.entry?.ready == true }
-    assertTrue(InkClipboard.entry!!.protectedNote)
+    back()
     rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
     idle()
     assertNull(InkClipboard.entry)
     rule.runOnUiThread { model.unlockActiveNote(authenticator) }
     ready()
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.entry?.ready == true }
+    back()
+    // And it is not lost either when the protection goes away.
+    rule.runOnUiThread { model.toggleActiveNoteLock(authenticator) }
+    ready()
+    rule.runOnUiThread { model.dismissMessage() }
+    assertFalse(store.inspect("a").info.locked)
+    back()
+    val refused = runBlocking { InkPaster(app.cacheDir).paste(InkClipboard.entry, dev.pampa.pampanotes.core.quaderno.editing.NotebookSession(store.load("b"), store::save), store.load("b").pages[0].id, SheetPoint(400.0, 400.0)) }
+    assertEquals(InkPaster.Outcome.Refused, refused)
   }
 
-  @Test fun aNoteWhichHasGoneTakesItsCutWithIt() {
+  @Test fun aNoteDeletedForGoodTakesItsCutWithIt() {
     val image = lesson()
     launch(open = "a")
     cut(image)
     rule.runOnUiThread { model.close() }
     ready()
-    forget()
-    File(directory, "a.pn").delete()
-    launch()
-    idle()
-    assertNull(InkClipboard.entry)
-    assertNull(KeptCut.read(app))
+    rule.runOnIdle { model.manage(listOf("a"), LibraryAction.Trash) }
+    ready()
+    assertNotNull("from the trash it can still come back", kept())
+    rule.runOnIdle { model.manage(listOf("a"), LibraryAction.Purge) }
+    ready()
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && kept() == null }
   }
 
   private val fruit = TextTable(id = "t", offset = 0, rows = listOf(listOf("mela", "rossa"), listOf("pera", "")))
@@ -232,6 +296,27 @@ class LottoCETest {
     assertEquals("pesca", store.load("a").pages.single().text.tables.single().rows[1][0])
     rule.runOnIdle { model.session!!.undo() }
     assertEquals("one step", fruit.rows, rows)
+  }
+
+  /** They do not fit in the page: they are not thrown away because the note has been covered. */
+  @Test fun cellsWhichCannotEnterAreAskedAboutAgain() {
+    val page = NotePage(id = "p", height = 900f, text = PageText("\n", tables = listOf(fruit)))
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Fisica", locked = true), paginated = true, pages = listOf(page)))
+    launch(open = "a")
+    show()
+    write()
+    rule.runOnUiThread { model.editorDrafts.table!!.let { it.change(it.rows + List(30) { i -> listOf("riga $i", "") }) } }
+    rule.waitForIdle()
+    rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    ready()
+    assertEquals("the note is as it was", fruit.rows, rows)
+    cell("pesca").assertDoesNotExist()
+    assertNull("and nothing of it is on the screen", model.editorDrafts.editingTable)
+    rule.runOnUiThread { model.unlockActiveNote(authenticator) }
+    ready()
+    cell("pesca").assertExists()
+    rule.onNodeWithTag("qtable:problem").assertExists()
+    assertEquals(32, model.editorDrafts.table!!.rows.size)
   }
 
   @Test fun inAnotherNoteTheSheetIsStillOpenAndNothingIsWrittenTwice() {
@@ -296,6 +381,25 @@ class LottoCETest {
     store.verifyAsset(back, image)
     assertEquals(setOf(back), restore(backup).noteIds)
     assertEquals("the same copy, not another one", 2, store.list().size)
+    // Thrown away, it is not this version come back.
+    store.save(store.load(back).let { it.copy(info = it.info.copy(trashedAt = 5L)) })
+    val again = restore(backup).noteIds.single()
+    assertNotEquals(back, again)
+    assertNull(store.load(again).info.trashedAt)
+  }
+
+  @Test fun aRestoreWhichStopsHalfwaySaysWhatHasArrived() {
+    for (id in listOf("a", "b", "c")) store.save(NotebookDocument(info = NoteInfo(id = id, title = id)))
+    val backup = folder.newFolder()
+    LocalBackupManager.captureToDirectory(backup, folder.newFolder(), store, LibraryPreferences(), pass.copyOf())
+    val other = NotebookStore(folder.newFolder())
+    val arrived = mutableListOf<String>()
+    assertThrows(java.util.concurrent.CancellationException::class.java) {
+      LocalBackupManager.restoreFromDirectory(backup, folder.newFolder(), other, pass.copyOf(), onArrival = arrived::add,
+        check = { if (arrived.size == 2) throw java.util.concurrent.CancellationException() }) { true }
+    }
+    assertEquals(listOf("a", "b"), arrived)
+    assertEquals(setOf("a", "b"), other.list().map { it.id }.toSet())
   }
 
   @Test fun whatComesBackSaysWhereItIsSoThatItsFolderCanBeShown() {

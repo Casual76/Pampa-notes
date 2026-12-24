@@ -199,7 +199,6 @@ internal fun TableEditSheet(
     var full by remember(draft) { mutableStateOf(false) }
     LaunchedEffect(draft, active.rows, active.headerRow) { draft.follow(active) }
     LaunchedEffect(draft, rows, headerRow) {
-      draft.problem = null
       full = false
     }
     val cols = rows.firstOrNull()?.size ?: 1

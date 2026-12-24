@@ -64,6 +64,10 @@ class PrintedHighlightTest {
     // Of a line which was white for the most part, the minute is the one of now. What is left of the old one keeps its own.
     val longer = PrintedHighlight.mark(PrintedHighlight.mark(NotePage(), listOf(line(100f, 200f)), yellow, then), listOf(line(150f, 500f)), green, now)
     assertEquals(listOf(100f to 150f to then, 150f to 500f to now), longer.strokes.map { it.reach to it.audio })
+    // In three pieces, and none of them is half of it.
+    val pieces = PrintedHighlight.mark(page, listOf(line(240f, 360f)), green, null)
+    assertEquals(3, pieces.strokes.size)
+    assertEquals(listOf(then), PrintedHighlight.mark(pieces, listOf(line(100f, 500f)), yellow, now).strokes.map { it.audio })
   }
 
   @Test fun itIsTakenAwayOnlyFromTheseWords() {

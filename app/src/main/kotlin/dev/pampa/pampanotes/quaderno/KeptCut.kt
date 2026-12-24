@@ -11,63 +11,78 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
-import java.util.UUID
 
 /**
- * What has been cut and is in no note yet. Closing the app must not take it away: it stays here, in the app's own space and out of every
- * backup, until it has been pasted or something else is copied. It is a small notebook of one page, with its photos.
+ * What has been cut and is in no note yet. Closing the app must not take it away: the last cut of each note stays here, in the app's own
+ * space and out of every backup, until it has been pasted. From here it goes back only to the note from which it was taken, so that a
+ * note which has been protected in the meantime keeps its own (D54). It is a small notebook of one page, with its photos.
  */
 internal object KeptCut {
-  class Cut(val noteId: String, val protectedNote: Boolean, val content: InkClip.Content, private val store: NotebookStore) {
-    fun copy(asset: Asset, file: File) = file.outputStream().use { store.copyAsset(ID, asset, it) }
+  class Cut(val name: String, val content: InkClip.Content, private val store: NotebookStore) {
+    val ids: Set<String> = buildSet { content.strokes.forEach { add(it.id) }; content.images.forEach { add(it.id) } }
+    fun copy(asset: Asset, file: File) = file.outputStream().use { store.copyAsset(NOTE, asset, it) }
   }
 
-  private const val ID = "cut"
+  private const val NOTE = "cut"
   private const val LASTS_MS = 7 * 24 * 3_600_000L
 
   private fun root(context: Context) = File(context.noBackupFilesDir, "quaderno-cut")
+  private fun folder(context: Context, noteId: String) = File(root(context), noteId)
 
   /** [files] has the photos by their digest. Those which are not there have stayed in their note. */
-  fun write(context: Context, noteId: String, protectedNote: Boolean, content: InkClip.Content, files: Map<String, File>) {
-    val directory = File(root(context), UUID.randomUUID().toString())
+  fun write(context: Context, noteId: String, name: String, content: InkClip.Content, files: Map<String, File>) {
+    val directory = File(folder(context, noteId), name)
     try {
       directory.mkdirs()
       val images = content.images.filter { it.asset.sha256 in files }
       // The voices belong to the note: here is written only where to find them.
       val voices = content.strokes.mapNotNull { stroke -> stroke.audio?.let { "${stroke.id} ${it.partId} ${it.startMs} ${it.endMs}" } }
       val page = NotePage(text = PageText(voices.joinToString("\n")), strokes = content.strokes.map { it.copy(audio = null) }, images = images)
-      NotebookStore(directory).save(NotebookDocument(info = NoteInfo(id = ID, title = noteId, locked = protectedNote), pages = listOf(page)),
+      NotebookStore(directory).save(NotebookDocument(info = NoteInfo(id = NOTE), pages = listOf(page)),
         images.associate { it.asset.sha256 to files.getValue(it.asset.sha256) })
-      root(context).listFiles()?.forEach { if (it != directory) it.deleteRecursively() }
+      folder(context, noteId).listFiles()?.forEach { if (it != directory) it.deleteRecursively() }
     } catch (failure: Exception) {
-      // It is still in the clipboard, as before.
-      Log.w("QuadernoKeptCut", "Not kept", failure)
+      // It is still in the clipboard, and one undo away. The message could have the name of a photo in it.
       directory.deleteRecursively()
+      Log.w("QuadernoKeptCut", "Not kept: ${failure.javaClass.simpleName}")
     }
   }
 
-  fun read(context: Context, now: Long = System.currentTimeMillis()): Cut? {
-    for (directory in root(context).listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
-      val found = runCatching {
+  /** A file which cannot be read now may be readable later: only its age takes it away. */
+  fun read(context: Context, noteId: String): Cut? {
+    for (directory in folder(context, noteId).listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
+      try {
         val store = NotebookStore(directory)
-        val note = store.load(ID)
-        if (now - note.info.createdAt !in 0..LASTS_MS) return@runCatching null
-        val page = note.pages.single()
+        val page = store.load(NOTE).pages.single()
         val voices = page.text.value.lineSequence().filter { it.isNotEmpty() }.associate { line ->
           val (stroke, part, start, end) = line.split(' ')
           stroke to AudioAnchor(part, start.toLong(), end.toLong())
         }
         val whole = page.copy(strokes = page.strokes.map { it.copy(audio = voices[it.id]) })
-        InkClip.capture(whole, buildSet { whole.strokes.forEach { add(it.id) }; whole.images.forEach { add(it.id) } })
-          ?.let { Cut(note.info.title, note.info.locked, it, store) }
-      }.getOrNull()
-      if (found != null) return found
-      directory.deleteRecursively()
+        val all = buildSet { whole.strokes.forEach { add(it.id) }; whole.images.forEach { add(it.id) } }
+        InkClip.capture(whole, all)?.let { return Cut(directory.name, it, store) }
+      } catch (failure: Exception) {
+        Log.w("QuadernoKeptCut", "Not read: ${failure.javaClass.simpleName}")
+      }
     }
     return null
   }
 
-  fun clear(context: Context) {
-    root(context).deleteRecursively()
+  /** All of [noteId], or only the one called [name]: a later one can have taken its place. */
+  fun clear(context: Context, noteId: String, name: String? = null) {
+    val folder = folder(context, noteId)
+    if (name != null) File(folder, name).deleteRecursively()
+    if (name == null || folder.listFiles().isNullOrEmpty()) folder.deleteRecursively()
+  }
+
+  /** At the start: what is older than a week, and what belongs to notes which are not there any more. */
+  fun sweep(context: Context, now: Long = System.currentTimeMillis(), exists: (String) -> Boolean) {
+    for (folder in root(context).listFiles().orEmpty()) {
+      if (!exists(folder.name)) folder.deleteRecursively()
+      else {
+        folder.listFiles().orEmpty().filter { now - it.lastModified() > LASTS_MS }.forEach { it.deleteRecursively() }
+        if (folder.listFiles().isNullOrEmpty()) folder.delete()
+      }
+    }
   }
 }

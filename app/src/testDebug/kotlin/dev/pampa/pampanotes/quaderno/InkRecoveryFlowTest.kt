@@ -204,8 +204,11 @@ class InkRecoveryFlowTest {
     ready(model)
     assertTrue(model.session!!.state.value.page.strokes.isEmpty())
     assertEquals("Voce recuperata", model.message)
-    rule.runOnUiThread { model.dismissMessage() }
+    // Whatever is said after it, it is still to be read.
+    rule.runOnUiThread { model.message = "Tag aggiornati"; model.dismissMessage() }
     assertEquals(app.getString(R.string.qn_ink_interrupted), model.message)
+    rule.runOnUiThread { model.dismissMessage() }
+    assertNull(model.message)
     assertFalse(model.store.waitingForInk(expected.info.id))
   }
 

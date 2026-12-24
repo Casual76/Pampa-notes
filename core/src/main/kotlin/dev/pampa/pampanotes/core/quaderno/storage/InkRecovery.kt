@@ -17,7 +17,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Aggregate only. Never expose a note title, an identifier, a location or the contents of a stroke. */
-data class InkRecoveryReport(val restoredStrokes: Int = 0, val interrupted: Int = 0, val unavailable: Boolean = false)
+data class InkRecoveryReport(
+  val restoredStrokes: Int = 0, val interrupted: Int = 0, val unavailable: Boolean = false,
+  /** Of the interrupted ones, those whose ink is whole and waits to be given a note of its own. */
+  val aside: Int = 0,
+)
 
 /** Bytes which can never be a run again, unlike a disk which does not answer now. */
 internal fun Exception.isDamagedInk() = this is IllegalArgumentException || this is java.io.EOFException ||

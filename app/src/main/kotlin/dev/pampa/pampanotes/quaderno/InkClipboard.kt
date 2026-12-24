@@ -43,8 +43,8 @@ internal object InkClipboard {
     val protectedNote: Boolean,
     internal val unavailable: Set<String>,
     internal val clipboard: ClipboardManager?,
+    internal val id: String = UUID.randomUUID().toString(),
   ) {
-    internal val id = UUID.randomUUID().toString()
     internal val originals = File(originalsDirectory(app), id)
     internal val png = File(directory(app), "selezione-$id.png")
     internal var uri: Uri? = null
@@ -52,9 +52,10 @@ internal object InkClipboard {
     internal var unconfirmed: Stamp? = null
     internal val jobs = SupervisorJob()
     internal val started = AtomicBoolean()
-    /** Taken away from its note: until it is pasted it is only here, and in [KeptCut]. */
+    /** Taken away from its page, and not only copied. */
     @Volatile internal var cut = false
-    internal var restored = false
+    /** It has come back from [KeptCut]: only the note from which it was taken can have it. */
+    internal var own = false
     internal val done = CompletableDeferred<Unit>()
     private val lost = ConcurrentHashMap.newKeySet<String>()
     private val copied = ConcurrentHashMap<String, File>()
@@ -101,8 +102,6 @@ internal object InkClipboard {
 
   @Volatile var entry: Entry? = null
     private set
-  /** The one which [KeptCut] has on the disk. A protected note, covered, takes it away from here and not from there. */
-  @Volatile private var kept: Entry? = null
 
   /** Anche un renderer di Condividi catturato prima della revoca deve fermarsi. */
   @Volatile var revocation = 0L
@@ -112,6 +111,9 @@ internal object InkClipboard {
   private val serial = Dispatchers.IO.limitedParallelism(1)
   @OptIn(ExperimentalCoroutinesApi::class)
   private val transfers = Dispatchers.IO.limitedParallelism(2)
+  /** In the order in which they are asked, and never behind the picture for the other apps. */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val cuts = Dispatchers.IO.limitedParallelism(1)
   private val pending = AtomicInteger()
   private val swept = AtomicBoolean(false)
   val idle: Boolean get() = pending.get() == 0
@@ -130,9 +132,16 @@ internal object InkClipboard {
     }
   }
 
-  private fun launch(owner: Entry? = null, transfer: Boolean = false, block: suspend () -> Unit) {
+  fun sweepCuts(context: Context, exists: (String) -> Boolean) {
+    val app = context.applicationContext as Application
+    launch(cuts) { KeptCut.sweep(app, exists = exists) }
+  }
+
+  private fun launch(owner: Entry? = null, transfer: Boolean = false, block: suspend () -> Unit) =
+    launch(if (transfer) transfers else serial, owner, block)
+
+  private fun launch(dispatcher: kotlinx.coroutines.CoroutineDispatcher, owner: Entry? = null, block: suspend () -> Unit) {
     pending.incrementAndGet()
-    val dispatcher = if (transfer) transfers else serial
     CoroutineScope(dispatcher + (owner?.jobs ?: SupervisorJob())).launch { block() }
       .invokeOnCompletion { pending.decrementAndGet() }
   }
@@ -154,7 +163,6 @@ internal object InkClipboard {
     } else null
     val next = Entry(app, noteId, content, protectedNote, unavailable.toSet(), clipboard)
     retire(async = true)
-    forgetCut(app)
     entry = next
     if (clipboard != null) try {
       write(next, clipboard, null)
@@ -188,7 +196,7 @@ internal object InkClipboard {
 
   private fun owns(entry: Entry): Boolean = try {
     // After a restart the mark is the one of a copy which nobody remembers: it is enough that nothing else has been copied since.
-    if (entry.restored) entry.clipboard?.primaryClipDescription?.extras?.getString(TOKEN) != null
+    if (entry.own) entry.clipboard?.primaryClipDescription?.extras?.getString(TOKEN) != null
     else entry.clipboard?.primaryClipDescription?.let { entry.stamp?.matches(it) } == true
   } catch (_: RuntimeException) {
     false
@@ -300,55 +308,57 @@ internal object InkClipboard {
 
   @Synchronized fun cutIfCurrent(entry: Entry, photos: Set<Asset> = emptySet(), cut: () -> Unit): Boolean {
     if (!entry.isCurrent || !entry.settled || !photos.all(entry::hasFile) || !owns(entry)) return false
-    cut()
     entry.cut = true
-    kept = entry
+    // On its way to the disk before the note is without it.
     val files = photos.associate { it.sha256 to entry.files.getValue(it.sha256) }
-    launch { if (kept === entry) KeptCut.write(entry.app, entry.noteId, entry.protectedNote, entry.content, files) }
+    launch(cuts) { KeptCut.write(entry.app, entry.noteId, entry.id, entry.content, files) }
+    cut()
     return true
   }
 
-  /** It is in a note again, and that note has been saved. */
-  @Synchronized fun placed(entry: Entry) {
-    if (kept === entry) forgetCut(entry.app)
-  }
+  /** It is in a note again, and that note has been saved with it. */
+  fun placed(entry: Entry) = launch(cuts) { KeptCut.clear(entry.app, entry.noteId, entry.id) }
 
-  private fun forgetCut(app: Application) {
-    if (kept == null) return
-    kept = null
-    launch { if (kept == null) KeptCut.clear(app) }
+  /** The note has been deleted for good, and what was taken from it with it. */
+  fun noteGone(context: Context, noteId: String) {
+    val app = context.applicationContext as Application
+    launch(cuts) { KeptCut.clear(app, noteId) }
   }
 
   /**
-   * What was cut before the app was closed, or before a protected note was covered, is there to be pasted again. [open] is the note which
-   * can be seen now: only there does the cut of a protected note come back. [locked] says of a note if it is, and null if it has gone.
+   * What was taken away from [noteId] and never put anywhere, because the app was closed or the note was covered, is there to be pasted in
+   * that note. [stillThere] says if it has gone back to its page by itself, with an undo. [allowed] is asked on the screen's thread at the
+   * very moment in which it comes back: the note is open, and can be seen.
    */
-  fun restore(context: Context, open: String?, locked: (String) -> Boolean?) {
+  fun restore(context: Context, noteId: String, stillThere: (Set<String>) -> Boolean, allowed: () -> Boolean) {
     val app = context.applicationContext as Application
-    val clipboard = try { app.getSystemService(ClipboardManager::class.java) } catch (_: RuntimeException) { null }
-    launch {
+    launch(cuts) {
       if (entry != null) return@launch
-      val cut = KeptCut.read(app) ?: return@launch
-      val now = locked(cut.noteId) ?: return@launch KeptCut.clear(app)
-      val protectedNote = now || cut.protectedNote
-      if (protectedNote && cut.noteId != open) return@launch
-      val next = Entry(app, cut.noteId, cut.content, protectedNote, emptySet(), clipboard)
-      next.cut = true
-      next.restored = true
-      synchronized(this@InkClipboard) {
-        if (entry != null) return@launch
-        entry = next
-        kept = next
+      val cut = KeptCut.read(app, noteId) ?: return@launch
+      if (stillThere(cut.ids)) return@launch KeptCut.clear(app, noteId, cut.name)
+      var next: Entry? = null
+      onMain {
+        synchronized(this@InkClipboard) {
+          if (entry != null || !allowed()) return@synchronized
+          val clipboard = try { app.getSystemService(ClipboardManager::class.java) } catch (_: RuntimeException) { null }
+          next = Entry(app, noteId, cut.content, true, emptySet(), clipboard, cut.name).also {
+            it.cut = true
+            it.own = true
+            entry = it
+          }
+        }
       }
-      fill(app, next) { asset, file -> cut.copy(asset, file) }
+      next?.let { fill(app, it) { asset, file -> cut.copy(asset, file) } }
     }
   }
 
-  /** Chiamato dal testo dopo una scrittura riuscita. Non tocca la nuova voce di sistema. */
-  @Synchronized fun copiedText() {
-    entry?.let { forgetCut(it.app) }
-    retire(async = true)
+  /** Who leaves the note leaves there what only that note can have. It is still on the disk. */
+  @Synchronized fun leave(noteId: String) {
+    if (entry?.own == true && entry?.noteId == noteId) retire(async = true)
   }
+
+  /** Chiamato dal testo dopo una scrittura riuscita. Non tocca la nuova voce di sistema. */
+  @Synchronized fun copiedText() = retire(async = true)
 
   fun clear(context: Context) = clear(context, async = false)
   fun clearAsync(context: Context) = clear(context, async = true)
@@ -358,7 +368,6 @@ internal object InkClipboard {
   @Synchronized private fun clear(context: Context, async: Boolean) {
     revocation++
     val last = entry
-    if (last != null && !last.protectedNote) forgetCut(last.app)
     retire(async)
     if (last != null) pendingClear = pendingClear + listOfNotNull(last.stamp, last.unconfirmed)
     retry(context)

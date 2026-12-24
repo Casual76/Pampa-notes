@@ -295,6 +295,7 @@ class NotebookStore internal constructor(
   ): InkRecoveryReport {
     var restored = 0
     var interrupted = 0
+    var aside = 0
     for (id in ids) {
       val lease = recovery.claim(id)
       if (lease == null) {
@@ -309,6 +310,7 @@ class NotebookStore internal constructor(
           result.saved?.let(::notifyChanged)
           restored += result.count
           if (result.interrupted) interrupted++
+          if (result.aside) aside++
           lease.retire()
           deferredInk.remove(id)
         }
@@ -322,11 +324,11 @@ class NotebookStore internal constructor(
         interrupted++
       }
     }
-    return InkRecoveryReport(restored, interrupted)
+    return InkRecoveryReport(restored, interrupted, aside = aside)
   }
 
   private class ReconciledInk(
-    val saved: NotebookDocument? = null, val count: Int = 0, val interrupted: Boolean = false,
+    val saved: NotebookDocument? = null, val count: Int = 0, val interrupted: Boolean = false, val aside: Boolean = false,
   )
 
   private fun recoverStrokes(
@@ -382,7 +384,7 @@ class NotebookStore internal constructor(
       if (divergent || bytes > inkRewriteBudget) {
         if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
         lease.setAside(InkRun(snapshot.base.session, prefix))
-        return ReconciledInk(interrupted = true)
+        return ReconciledInk(interrupted = true, aside = true)
       }
       val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false) {
         if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
@@ -392,7 +394,7 @@ class NotebookStore internal constructor(
       } catch (_: IllegalArgumentException) {
         // Beyond the limit of points, for instance. No later attempt can end otherwise, and waiting would close the note for good.
         lease.setAside(InkRun(snapshot.base.session, prefix))
-        return ReconciledInk(interrupted = true)
+        return ReconciledInk(interrupted = true, aside = true)
       }
       val writer = journal.start(snapshot.base)
       val through = snapshot.additions.last().command
@@ -1009,7 +1011,7 @@ class NotebookStore internal constructor(
   fun copyAsset(id: String, asset: Asset, output: OutputStream, check: () -> Unit = {}) =
     readAsset(id, asset, output, check)
 
-  fun verifyAsset(id: String, asset: Asset) = readAsset(id, asset, null)
+  fun verifyAsset(id: String, asset: Asset, check: () -> Unit = {}) = readAsset(id, asset, null, check)
 
   internal fun <T> readTranscriptionPart(input: TranscriptionPart, consume: (InputStream) -> T): T =
     pinRevision(input.id, input.revision).use { pin ->

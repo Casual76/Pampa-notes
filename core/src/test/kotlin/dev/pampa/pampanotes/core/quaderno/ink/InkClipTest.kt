@@ -58,10 +58,12 @@ class InkClipTest {
   /** Lotto CE · Moved to another page of its note it is still about the same minute. A voice which has been deleted is about nothing. */
   @Test fun whereItsVoiceIsAStrokeKeepsItsMinute() {
     val clip = requireNotNull(InkClip.capture(source, setOf("arrow")))
-    fun audio(vararg voices: String) = InkClip.place(clip, NotePage(), SheetPoint(300.0, 300.0), voices.toSet())!!.strokes.single().audio
-    assertEquals(AudioAnchor("part", 10, 20), audio("altra", "part"))
-    assertNull(audio("altra"))
+    fun audio(vararg voices: Pair<String, Long>) = InkClip.place(clip, NotePage(), SheetPoint(300.0, 300.0), voices.toMap())!!.strokes.single().audio
+    assertEquals(AudioAnchor("part", 10, 20), audio("altra" to 5, "part" to 1_000))
+    assertNull(audio("altra" to 1_000))
     assertNull(audio())
+    // The recording ended a moment before the clock under the pen.
+    assertEquals(AudioAnchor("part", 10, 15), audio("part" to 15))
   }
 
   @Test fun pastingNearAnEdgeStaysOnThePaperAndTooWideIsRefused() {
