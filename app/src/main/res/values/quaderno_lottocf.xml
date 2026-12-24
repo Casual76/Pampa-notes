@@ -3,7 +3,7 @@
   <string name="qlottocf_tags_same">Nelle note scelte non c’era niente da cambiare.</string>
   <string name="qlottocf_not_opened">La nota scelta non si apre. La copia salvata è rimasta intatta.</string>
   <plurals name="qlottocf_tags_failed">
-    <item quantity="one">Una nota non si è potuta cambiare: %2$s. Controlla lo spazio disponibile e riprova.</item>
-    <item quantity="other">%1$d note non si sono potute cambiare: %2$s. Controlla lo spazio disponibile e riprova.</item>
+    <item quantity="one">Una nota non si è potuta cambiare. Controlla lo spazio disponibile e riprova.</item>
+    <item quantity="other">%1$d note non si sono potute cambiare. Controlla lo spazio disponibile e riprova.</item>
   </plurals>
 </resources>

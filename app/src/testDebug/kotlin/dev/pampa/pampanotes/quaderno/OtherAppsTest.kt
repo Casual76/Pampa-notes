@@ -471,8 +471,7 @@ class OtherAppsTest {
     note("segreta", "Password")
     start(open = "segreta")
     rule.runOnIdle { model.toggleActiveNoteLock { _, _ -> NoteAuthOutcome.SUCCESS } }
-    ready(app.getString(R.string.qlock_locked_done))
-    rule.runOnIdle { model.dismissMessage() }
+    ready()
     awayAndBack()
     assertTrue(model.relocked)
     arrive(send("Da fuori"))

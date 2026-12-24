@@ -233,8 +233,8 @@ internal fun PageList(
   val editable = shownOpen && !shownReadingOnly
   /** While reading, pages can still be chosen to give them to somebody: nothing of the note changes. */
   val giving = shownOpen && shownReadingOnly && onShare != null
-  var selecting by rememberSaveable(session.noteId, editable) { mutableStateOf(false) }
-  var chosen by rememberSaveable(session.noteId, editable) { mutableStateOf(listOf<String>()) }
+  var selecting by rememberSaveable(session.noteId, editable, giving) { mutableStateOf(false) }
+  var chosen by rememberSaveable(session.noteId, editable, giving) { mutableStateOf(listOf<String>()) }
   SideEffect {
     // Closed and reopened, or locked and unlocked, before a frame: like the same change seen by a frame, the selection
     // starts over.
@@ -459,6 +459,7 @@ internal fun PageList(
         selecting = (editable || giving) && selecting,
         chosen = if (editable || giving) chosen else emptyList(),
         editable = editable,
+        choosable = editable || giving,
         commandKey = controls,
         onOpen = { at ->
           if (onGrid() && current(PageReach.Sheet)) {
@@ -476,7 +477,7 @@ internal fun PageList(
         },
         // Tenere premuto: comincia a scegliere, o aggiunge una pagina alla scelta (mai la sostituisce).
         onStartSelection = { id ->
-          if (active()) {
+          if (onGrid() && canChoose(PageReach.Sheet)) {
             work.cancel()
             if (!selecting) chosen = listOf(id) else if (id !in chosen) chosen = chosen + id
             selecting = true

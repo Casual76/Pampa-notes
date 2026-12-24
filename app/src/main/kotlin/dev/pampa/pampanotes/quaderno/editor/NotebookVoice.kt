@@ -1092,10 +1092,9 @@ private fun AudioPartTrimEditor(
           )
         }
       }
-      var previewing by remember(part.id) { mutableStateOf(false) }
       DisposableEffect(part.id) {
         // It was only a try: closing the cut ends it, and is not a lesson which goes on.
-        onDispose { if (previewing && player.state.value.partId == part.id) player.stop() }
+        onDispose { if (player.previewing == part.id) player.stop() }
       }
       FluidRangeSlider(
         value = range,
@@ -1128,8 +1127,7 @@ private fun AudioPartTrimEditor(
                 if (rec.id != recordingId) rec else rec.copy(parts = listOf(previewPart))
               },
             )
-            previewing = true
-            player.play(previewNote, part.id, startMs)
+            player.play(previewNote, part.id, startMs, preview = true)
           },
           style = FluidButtonStyle.Plain,
           grip = FluidPressGrip.YieldsToScroll,

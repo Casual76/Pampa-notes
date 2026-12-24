@@ -1927,7 +1927,8 @@ internal open class NotebookSheet(
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V && command) {
       // N1 · Se gli appunti di sistema hanno ancora i nostri tratti, si incollano quelli; altrimenti una foto, come prima.
       // Words go where the first letter which is typed would go.
-      if (event.repeatCount == 0 && !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto()) {
+      // With Shift only the words are wanted.
+      if (event.repeatCount == 0 && (event.isShiftPressed || !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto())) {
         val action = if (event.isShiftPressed) android.R.id.pasteAsPlainText else android.R.id.paste
         if (!editor.hasCopiedText || !editor.focusForTyping(false) || !editor.onTextContextMenuItem(action)) editor.clipboardError()
       }
@@ -2156,7 +2157,7 @@ internal open class NotebookSheet(
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
     }
     val checks = if (readingOnly) emptyList() else checklist()
-    offeredChecks = checks.map { it.first }
+    offeredChecks = checks.map { page.id to it }
     for ((index, item) in checks.withIndex()) {
       val label = context.getString(if (item.second) R.string.qn_uncheck_item else R.string.qn_check_item, item.third)
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(CHECK_ACTION + index, label))
@@ -2176,8 +2177,8 @@ internal open class NotebookSheet(
       row.joinToString("; ") { cell -> cell.ifBlank { context.getString(R.string.qlottobs_empty_cell) } })
   }
 
-  /** The boxes of the page which were offered last, by the beginning of their paragraph: each action is about what it said. */
-  private var offeredChecks = emptyList<Int>()
+  /** The boxes which were offered last, with their page: each action is about what it said, or about nothing. */
+  private var offeredChecks = emptyList<Pair<String, Triple<Int, Boolean, String>>>()
 
   /** N1 · Le caselle della pagina per TalkBack: inizio del paragrafo, spuntata, le sue prime parole. Le più vicine a quello che si vede. */
   private fun checklist(): List<Triple<Int, Boolean, String>> {
@@ -2191,22 +2192,22 @@ internal open class NotebookSheet(
         abs(editor.totalPaddingTop + (lines.getLineTop(line) + lines.getLineBottom(line)) / 2.0 - middle)
       }.take(CHECK_ACTIONS).sortedBy { it.start }
     }
-    val items = ArrayList<Triple<Int, Boolean, String>>()
-    for (paragraph in near) {
-      // Its own line only: the paragraphs below may have no style, and then they are not in the list.
-      val start = paragraph.start.coerceIn(0, text.value.length)
-      val words = text.value.substring(start).substringBefore('\n').trim().spokenLabel()
-      items += Triple(paragraph.start, paragraph.style.checked, words)
-    }
-    return items
+    return near.map { page.check(it) }
+  }
+
+  private fun NotePage.check(paragraph: ParagraphSpan): Triple<Int, Boolean, String> {
+    // Its own line only: the paragraphs below may have no style, and then they are not in the list.
+    val start = paragraph.start.coerceIn(0, text.value.length)
+    val end = text.value.indexOf('\n', start).let { if (it < 0) text.value.length else it }
+    return Triple(paragraph.start, paragraph.style.checked, text.value.substring(start, end).trim().spokenLabel())
   }
 
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
     if (action in CHECK_ACTION until CHECK_ACTION + CHECK_ACTIONS) {
       if (readingOnly) return false
-      val start = offeredChecks.getOrNull(action - CHECK_ACTION) ?: return false
-      if (page.text.paragraphs.none { it.start == start && it.style.list == ParagraphList.CHECKLIST }) return false
-      editor.toggleCheckbox(start)
+      val (pageId, item) = offeredChecks.getOrNull(action - CHECK_ACTION) ?: return false
+      if (pageId != page.id || page.text.paragraphs.none { it.start == item.first && it.style.list == ParagraphList.CHECKLIST && page.check(it) == item }) return false
+      editor.toggleCheckbox(item.first)
       return true
     }
     if (action in TABLE_ACTION until TABLE_ACTION + TextTable.MAX_TABLES_PER_PAGE) {

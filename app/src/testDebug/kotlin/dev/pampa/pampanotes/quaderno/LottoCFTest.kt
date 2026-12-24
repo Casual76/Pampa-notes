@@ -115,6 +115,11 @@ class LottoCFTest {
     repeat(8) { rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle() }
     assertNull(model.passing)
     assertFalse(exists(text(R.string.qlottoe_page_bookmark_removed_notice)))
+    // It is not said over the cover of a note, and neither after having left it.
+    rule.runOnUiThread { model.say(R.string.qlottoe_saved_now); model.onAppBackground(); model.onAppResume() }
+    ready()
+    assertNull(model.passing)
+    assertFalse(exists(text(R.string.qlottoe_saved_now)))
     // What did not succeed is still a message which stays.
     rule.runOnUiThread { model.say(R.string.qn_failed) }
     assertEquals(text(R.string.qn_failed), model.message)
@@ -136,6 +141,12 @@ class LottoCFTest {
     assertNull(model.message)
     assertEquals(listOf("a-0", "a-2"), written.single().pages.map { it.id })
     assertEquals(3, store.load("a").pages.size)
+    // Holding a page chooses it, as where they can be moved.
+    tap(text(R.string.qn_page, 1, 3))
+    rule.onNodeWithContentDescription(text(R.string.qlottoby_share)).assertDoesNotExist()
+    rule.onAllNodes(hasClickAction() and hasContentDescription(text(R.string.qn_page, 2, 3), substring = true)).onLast().performTouchInput { longClick() }
+    ready()
+    rule.onNodeWithContentDescription(text(R.string.qlottoby_share)).assertExists()
   }
 
   @Test fun copiedWordsGoOnTheSheetWithTheKeysAlone() {
@@ -154,6 +165,16 @@ class LottoCFTest {
     assertEquals("La forza è il prodotto", state.page.text.value)
     rule.runOnIdle { model.session!!.undo() }
     assertEquals("", state.page.text.value)
+    // With nothing in the clipboard the sheet stays the sheet.
+    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", ""))
+    rule.runOnUiThread {
+      sheet().editor.clearFocus()
+      sheet().requestFocus()
+      sheet().dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON))
+      assertFalse(sheet().editor.isFocused)
+    }
+    ready()
+    assertEquals(text(R.string.qn_clipboard_failed), model.message)
   }
 
   /** Twenty-five things to do, and TalkBack offers twenty actions: the ones around what is seen. */
@@ -177,7 +198,20 @@ class LottoCFTest {
       assertTrue(sheet().performAccessibilityAction(last.id, null))
     }
     ready()
-    assertEquals(listOf(59), state.page.text.paragraphs.indices.filter { state.page.text.paragraphs[it].style.checked })
+    val ticked = { state.page.text.paragraphs.indices.filter { state.page.text.paragraphs[it].style.checked } }
+    assertEquals(listOf(59), ticked())
+    // A line goes away above: at the same place there is another one, and what was said is about neither.
+    val first = offered().first()
+    rule.runOnIdle {
+      val page = state.page
+      val cut = page.text.value.indexOf('\n') + 1
+      model.session!!.edit(page.copy(text = PageText(page.text.value.substring(cut), paragraphs = page.text.paragraphs.drop(1).map { it.copy(start = it.start - cut) })))
+    }
+    ready()
+    val before = ticked()
+    rule.runOnUiThread { sheet().performAccessibilityAction(first.id, null) }
+    ready()
+    assertEquals(before, ticked())
   }
 
   @Test fun aNoteWhichDoesNotOpenLeavesYouWhereYouWere() {
@@ -198,6 +232,27 @@ class LottoCFTest {
     assertNull(model.message)
   }
 
+  /** D54 · Who has gone away while the other note was being looked for finds the protected one covered. */
+  @Test fun aProtectedNoteToWhichOneIsSentBackIsCoveredForWhoHasGoneAway() {
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Diario", locked = true)))
+    note("b", "Chimica")
+    launch()
+    val yes = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
+    for (away in listOf(false, true)) {
+      rule.runOnIdle { model.open("a", yes) }
+      ready()
+      assertFalse(model.relocked)
+      File(directory, "b.pn").delete()
+      rule.runOnUiThread { model.switchTo("b", yes); if (away) { model.onAppBackground(); model.onAppResume() } }
+      ready()
+      assertEquals("a", model.session?.noteId)
+      assertEquals(away, model.relocked)
+      rule.runOnUiThread { model.dismissMessage(); model.close() }
+      ready()
+      note("b", "Chimica")
+    }
+  }
+
   @Test fun aTagSaysWhichNotesDidNotTakeIt() {
     note("a", "Fisica")
     note("b", "Chimica", tags = setOf("Esame"))
@@ -208,7 +263,7 @@ class LottoCFTest {
     rule.runOnIdle { model.batchUpdateTags(listOf("a", "b", "c"), listOf("Esame"), emptyList()) }
     ready()
     assertEquals(app.resources.getQuantityString(R.plurals.qlottoe_batch_tags_updated, 1, 1) + "\n\n" +
-      app.resources.getQuantityString(R.plurals.qlottocf_tags_failed, 1, 1, "«Storia»"), model.message)
+      app.resources.getQuantityString(R.plurals.qlottocf_tags_failed, 1, 1) + "\n\n«Storia»", model.message)
     stuck.deleteRecursively()
     rule.runOnUiThread { model.dismissMessage(); model.batchUpdateTags(listOf("c"), listOf("Esame"), emptyList()) }
     ready()

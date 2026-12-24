@@ -1811,15 +1811,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** The first of these notes by name, as they are in the library now: a note which cannot be written may not be read either in a moment. */
-  private fun titled(ids: Set<String>) = catalog.notes.filter { it.id in ids }.take(3)
-    .joinToString(", ") { "«${it.title.ifBlank { context.getString(R.string.note_untitled) }}»" }
+  private fun titled(ids: Set<String>): String {
+    val named = catalog.notes.filter { it.id in ids && !it.locked }.take(3)
+    val lines = listOfNotNull(named.joinToString(", ") { "«${it.title.ifBlank { context.getString(R.string.note_untitled) }}»" }.takeIf { named.isNotEmpty() },
+      if (named.isEmpty() || named.size == ids.size) null else context.getString(R.string.qn_more_files, ids.size - named.size))
+    return lines.joinToString("\n")
+  }
 
   /** How it went: which notes have to be tried again, and not only how many have changed. */
   private fun tagged(done: Int, count: Int, failed: Int, names: String) {
     val said = if (count > 0) context.resources.getQuantityString(done, count, count) else context.getString(R.string.qlottocf_tags_same)
     if (failed == 0) passing = Passing(said)
-    else message = listOfNotNull(said.takeIf { count > 0 },
-      context.resources.getQuantityString(R.plurals.qlottocf_tags_failed, failed, failed, names)).joinToString("\n\n")
+    else message = listOfNotNull(said.takeIf { count > 0 }, context.resources.getQuantityString(R.plurals.qlottocf_tags_failed, failed, failed),
+      names.takeIf { it.isNotEmpty() }).joinToString("\n\n")
   }
 
   private suspend fun recoverBeforeTagChange(tag: String) {
@@ -2714,6 +2718,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onAppBackground() {
+    // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
+    passing = null
     keepTable()
     separateInk = null
     foregroundGeneration.value = null
@@ -3674,7 +3680,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
       val left = active.noteId
       val path = previousNotes
-      val seen = !relocked
+      // D54 · It can be seen again without asking only if it was protected and open, and nobody has gone away in the meantime.
+      val seen = backgroundGeneration.takeIf { activeLocked && !relocked }
       leaveEditor(active)
       val (target, returnTo) = if (next != null) {
         next to path.filter { it != left && it != next } + left
@@ -3702,7 +3709,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         // Who has asked for that note is told that it does not open, and stays in the one where they were writing.
         val back = if (next == null) null else try { prepareEditor(left) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
         if (back != null) {
-          if (seen && back.document.info.locked) access = access.grant(left)
+          if (seen == backgroundGeneration && foregroundGeneration.value != null && back.document.info.locked) access = access.grant(left)
           activate(back, returnTo = path)
           if (message == null) message = context.getString(R.string.qlottocf_not_opened)
         } else {
@@ -4157,6 +4164,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null
+    passing = null
     InkClipboard.leave(active.noteId)
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)

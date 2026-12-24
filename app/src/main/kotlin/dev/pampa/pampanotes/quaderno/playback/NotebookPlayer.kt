@@ -135,14 +135,19 @@ internal class NotebookPlayer internal constructor(
     }
   }
 
-  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L) =
-    playFrom(note, partId, positionMs, null)
+  /** The part of which a cut is being tried, from when it is asked until something else is. */
+  @Volatile var previewing: String? = null
+    private set
+
+  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L, preview: Boolean = false) =
+    playFrom(note, partId, positionMs, null, preview)
 
   fun playLinked(note: NotebookDocument, anchor: AudioAnchor, leadSeconds: Int) =
     playFrom(note, anchor.partId, anchor.startMs, leadSeconds)
 
-  private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?) {
+  private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?, preview: Boolean = false) {
     if (!permit()) return
+    previewing = partId.takeIf { preview }
     val asked = taken.get()
     val queued = commands.trySend {
       wish = asked
@@ -220,6 +225,7 @@ internal class NotebookPlayer internal constructor(
   }
 
   fun stop() {
+    previewing = null
     command { clear() }
   }
 

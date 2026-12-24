@@ -104,8 +104,9 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     return Result.DONE
   }
 
-  val hasText: Boolean get() = try {
-    manager?.primaryClipDescription?.hasMimeType("text/*") == true
+  /** There are words which [paste] would take. */
+  val hasText: Boolean get() = allowed && try {
+    manager?.primaryClip?.let { clip -> clip.itemCount == 1 && clip.getItemAt(0).run { intent == null && uri == null && !text.isNullOrEmpty() } } == true
   } catch (_: RuntimeException) {
     false
   }

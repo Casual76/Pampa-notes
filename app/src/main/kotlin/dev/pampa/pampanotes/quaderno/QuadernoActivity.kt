@@ -388,9 +388,14 @@ private fun PassingNotice(model: QuadernoViewModel, notices: FluidNotificationHo
   val said = model.passing ?: return
   LaunchedEffect(said) {
     // The last one takes the place of the one before, instead of waiting for its turn.
-    notices.showForResult(FluidNotification(id = "quaderno-said-${System.identityHashCode(said)}", title = "", message = said.text,
-      durationMillis = 3_000L, replaceGroup = "quaderno-said"))
-    model.forgetPassing(said)
+    val id = "quaderno-said-${System.identityHashCode(said)}"
+    try {
+      notices.showForResult(FluidNotification(id = id, title = "", message = said.text, durationMillis = 3_000L, replaceGroup = "quaderno-said"))
+    } finally {
+      // It goes with its note, and a rotation does not say it again.
+      notices.cancel(id)
+      model.forgetPassing(said)
+    }
   }
 }
 
