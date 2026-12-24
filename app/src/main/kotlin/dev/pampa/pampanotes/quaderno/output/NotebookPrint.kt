@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.PdfPages
 import dev.pampa.pampanotes.core.quaderno.output.JoinedPdf
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -78,7 +79,7 @@ class NotebookPrint internal constructor(
       val budget = pdfBudget()
       val groupSheets = mutableListOf<PrintPage>()
       var groupPages = 0
-      for (note in group) for (original in note.pages) {
+      for (note in group.map { it.withFlowingText(app) }) for (original in note.pages) {
         currentCoroutineContext().ensureActive()
         if (original.pdf != null) hasPdf = true
         budget.accept(original)
@@ -132,10 +133,12 @@ class NotebookPrint internal constructor(
       currentCoroutineContext().ensureActive()
       note.validate()
     }
+    // A text which is longer than its page would not be printed at all: it goes on the next ones, as in the note.
+    val laidOut = notes.map { it.withFlowingText(app) }
     val measure = pdfBudget()
     val planned = mutableListOf<PrintPage>()
     var count = 0
-    for (note in notes) for (original in note.pages) {
+    for (note in laidOut) for (original in note.pages) {
       currentCoroutineContext().ensureActive()
       measure.accept(original)
       val whole = note.printsWhole(original)

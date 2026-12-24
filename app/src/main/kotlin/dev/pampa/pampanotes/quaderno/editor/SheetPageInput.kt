@@ -3,7 +3,10 @@ package dev.pampa.pampanotes.quaderno.editor
 import androidx.compose.runtime.saveable.listSaver
 import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.text.FlowedText
+import dev.pampa.pampanotes.core.quaderno.text.TextCaret
 import dev.pampa.pampanotes.quaderno.ReadingPositions
+import dev.pampa.pampanotes.quaderno.text.textEnd
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 
 /** Page IDs and selection endpoints only. A second key can arrive before recomposition. */
@@ -133,4 +136,28 @@ internal fun NotebookSheet?.continueWriting(
     field.setSelection(start - at, end - at)
     pageCursor?.rememberSplit(after.page.id, field.selectionStart, field.selectionEnd)
   }
+}
+
+/**
+ * D78 · What was written on [pageId] goes on where it has room, and who writes goes with their words. Without a page the
+ * whole text of the one which is shown is laid out again. False when everything was in its place.
+ */
+internal fun NotebookSheet.flowText(session: NotebookSession, reading: ReadingPositions?, pageId: String?): Boolean =
+  moveText(session, reading) { caret -> session.flowText(pageId, caret) { page, at -> page.textEnd(context, at) } }
+
+internal fun NotebookSheet.eraseBetweenPages(session: NotebookSession, reading: ReadingPositions?, forward: Boolean): Boolean =
+  moveText(session, reading) { session.eraseBetweenPages(page.id, forward) { page, at -> page.textEnd(context, at) } }
+
+private fun NotebookSheet.moveText(
+  session: NotebookSession, reading: ReadingPositions?, move: (TextCaret) -> FlowedText?,
+): Boolean {
+  if (noteId != session.noteId || session.state.value.page.id != page.id) return false
+  val known = pages.mapTo(hashSetOf()) { it.id }
+  val moved = move(TextCaret(page.id, editor.selectionStart, editor.selectionEnd)) ?: return false
+  keepWriting { displayState(session.state.value, reading) }
+  val caret = moved.caret ?: return true
+  if (page.id != caret.page || maxOf(caret.start, caret.end) > editor.length()) return true
+  if (editor.selectionStart != caret.start || editor.selectionEnd != caret.end) editor.setSelection(caret.start, caret.end)
+  if (caret.page !in known) pageCursor?.rememberSplit(caret.page, caret.start, caret.end)
+  return true
 }

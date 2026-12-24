@@ -12,12 +12,22 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
-import dev.pampa.pampanotes.core.quaderno.text.slice
 import dev.pampa.pampanotes.core.quaderno.text.replaceWords
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.FlowedText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.TextCaret
+import dev.pampa.pampanotes.core.quaderno.text.TextJoint
+import dev.pampa.pampanotes.core.quaderno.text.blockAt
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.core.quaderno.text.cutAt
+import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
+import dev.pampa.pampanotes.core.quaderno.text.nextForText
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
+import dev.pampa.pampanotes.core.quaderno.text.takesText
+import dev.pampa.pampanotes.core.quaderno.text.textJoint
+import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureEnd
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
@@ -43,6 +53,8 @@ data class EditingState(
   val canRedo: Boolean = false,
   /** A page command may arrive after a round trip or Undo restored the very same page instances. */
   val pageVersion: Long = 0,
+  /** Every change to the note, but not going back and forth among them. */
+  val steps: Long = 0,
 ) {
   val page: NotePage get() = document.pages[index]
 }
@@ -1324,34 +1336,97 @@ class NotebookSession private constructor(
     val length = body.value.length
     if (!previous.document.paginated || offset !in 0..length || body.value.getOrNull(offset)?.isLowSurrogate() == true ||
       previous.document.pages.size == NotebookDocument.MAX_PAGES) return
-    val tail = if (offset == length) {
-      val last = body.paragraphsForLayout().lastOrNull() ?: return
-      // The bar of a quote is drawn, and printed, also on its empty line.
-      if (last.start != length || length == 0 || last.marker.isEmpty() && !last.span.style.quote) return
-      val item = last.span.copy(start = 0, numberStart = last.number.coerceAtLeast(1))
-      PageText(paragraphs = listOf(item))
-    } else body.slice(offset, length)
-    val cut = if (offset > 0 && body.value[offset - 1] == '\n' &&
-      body.figures.none { it.offset == offset - 1 } &&
-      body.tables.none { it.offset == offset - 1 }) offset - 1 else offset
+    // The bar of a quote is drawn, and printed, also on its empty line.
+    if (offset == length) body.paragraphsForLayout().lastOrNull()?.takeIf {
+      it.start == length && length != 0 && (it.marker.isNotEmpty() || it.span.style.quote)
+    } ?: return
+    val cut = body.cutAt(offset)
     val pages = previous.document.pages.toMutableList()
-    val moved = tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
+    val moved = cut.tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
     val (following, fixed) = original.images.partition { it.id in moved }
-    val head = body.slice(0, cut).let { part ->
-      // The final LF may belong to a photo, but the list marker after it belongs to the new page.
-      if (cut == length && part.paragraphs.lastOrNull()?.start == cut)
-        part.copy(paragraphs = part.paragraphs.dropLast(1)) else part
-    }
-    pages[previous.index] = position(original.copy(text = head, images = fixed), true, original)
+    pages[previous.index] = position(original.copy(text = cut.head, images = fixed), true, original)
     // NUCLEO §5.2 · Il testo che prosegue oltre il fondo conserva formato e orientamento della pagina corrente;
     // solo se neppure la prima riga/figura entra (`offset == 0`) si adotta l'altezza verticale di serie.
     val nextHeight = if (offset == 0) maxOf(original.height, pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = original.width).height)
     else original.height
     val next = NotePage(width = original.width, height = nextHeight,
-      paper = original.paper, text = tail, images = following).sameRuling(original)
+      paper = original.paper, text = cut.tail, images = following).sameRuling(original)
     if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
-    pages.add(previous.index + 1, position(next, true, original))
+    val joined = if (offset == 0) next else next.withTextJoint(TextJoint(original.id, cut.paragraph, own = true)) ?: next
+    pages.add(previous.index + 1, position(joined, true, original))
     replace(previous.document.copy(pages = pages), index = previous.index + 1)
+  }
+
+  /**
+   * D78 · What was written on [pageId] and has no more room goes on by itself on the next page, and what has room again
+   * comes back. It is part of the change which moved it: one Undo takes away both. Without [pageId] every page is looked at,
+   * and it is a step of its own. The answer says where the caret is now. Null when nothing had to move.
+   */
+  @Synchronized fun flowText(pageId: String?, caret: TextCaret?, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
+    val old = current.value
+    val at = if (pageId == null) old.index else old.document.pages.indexOfFirst { it.id == pageId }
+    if (finished || !old.document.paginated || at < 0) return null
+    return flow(old.document.pages, at, pageId, caret, sameStep = pageId != null, end)
+  }
+
+  /**
+   * Backspace at the beginning of a page whose text is the rest of the page before, or Delete at the end of that one ([forward]).
+   * The return between them goes away, or the character which is on the other side. Null when there is nothing to take away.
+   */
+  @Synchronized fun eraseBetweenPages(pageId: String, forward: Boolean, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
+    val pages = current.value.document.pages
+    val here = pages.indexOfFirst { it.id == pageId }
+    val below = if (forward) here + 1 else here
+    if (finished || !current.value.document.paginated || here < 0 || below !in 1..pages.lastIndex) return null
+    val above = pages[below - 1]
+    val next = pages[below].takeIf { it.continuesText(above) } ?: return null
+    val joint = next.textJoint ?: return null
+    val length = above.text.value.length
+    val caret = if (forward) TextCaret(above.id, length, length) else TextCaret(next.id, 0, 0)
+    val changed = pages.toMutableList()
+    if (joint.paragraph) changed[below] = next.withTextJoint(joint.copy(paragraph = false)) ?: return null
+    else {
+      val target = if (forward) next else above
+      val text = target.text.value
+      // A photo or a table does not go away with one key.
+      if (text.isEmpty() || target.text.blockAt(if (forward) 0 else length - 1)) return null
+      val letters = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT).apply { setText(text) }
+      val cut = if (forward) letters.following(0) else letters.preceding(length)
+      val editor = PageTextEditor(target.text)
+      if (forward) editor.replace(0, cut, "") else editor.replace(cut, length, "")
+      changed[if (forward) below else below - 1] = target.copy(text = editor.page)
+    }
+    return flow(changed, below - 1, above.id, caret, sameStep = false, end)
+      ?: FlowedText(changed, caret).also { replace(current.value.document.copy(pages = changed), index = changed.indexOfFirst { it.id == caret.page }) }
+  }
+
+  private fun flow(
+    pages: List<NotePage>, at: Int, edited: String?, caret: TextCaret?, sameStep: Boolean, end: (NotePage, caret: Int?) -> Int?,
+  ): FlowedText? {
+    val document = current.value.document
+    var from = at
+    // What is at the top of a page can have room on the one before. Looking at all of them, from the first one of the text.
+    while (from > 0 && pages[from].continuesText(pages[from - 1])) {
+      from--
+      if (edited != null) break
+    }
+    val flowed = try {
+      pages.flowText(from, edited, caret, { it.takesText(document.info.conversion != null) }, NotePage::nextForText, end)
+    } catch (_: IllegalArgumentException) {
+      // More than a page can hold, as many tables: it stays where it is.
+      null
+    } ?: return null
+    val before = document.pages.associateBy { it.id }
+    val placed = flowed.pages.map { page ->
+      if (page === before[page.id]) return@map page
+      val photo = page.text.figures.firstNotNullOfOrNull { it.imageId } ?: return@map page
+      // Where the photo was: it can have been put a little to the side of its line.
+      position(page, true, document.pages.firstOrNull { old -> old.images.any { it.id == photo } } ?: page)
+    }
+    val shown = flowed.caret?.page ?: current.value.page.id
+    val index = placed.indexOfFirst { it.id == shown }.let { if (it < 0) minOf(current.value.index, placed.lastIndex) else it }
+    replace(document.copy(pages = placed), index = index, sameAssets = true, amend = sameStep)
+    return FlowedText(placed, flowed.caret)
   }
 
   @Synchronized fun undo() = restore(undo, redo)
@@ -1414,20 +1489,24 @@ class NotebookSession private constructor(
     voice: String? = null,
     sameAssets: Boolean = false,
     append: NotePage? = null,
+    /** The rest of the change which is the last step already. */
+    amend: Boolean = false,
   ) {
     if (finished) return
     redo.clear()
-    if (group == null || group != lastGroup || now - editTime !in 0L..600L) {
-      rememberStep(next, voice)
+    if (!amend || undo.isEmpty()) {
+      if (group == null || group != lastGroup || now - editTime !in 0L..600L) {
+        rememberStep(next, voice)
+      }
+      lastGroup = group
+      editTime = now
     }
-    lastGroup = group
-    editTime = now
-    apply(Snapshot(next, index), sameAssets, append)
+    apply(Snapshot(next, index), sameAssets, append, step = true)
   }
 
   /** [aboutVoice]: the recording begins, gets a mark or ends. No stroke comes, goes or moves. */
   private fun apply(
-    snapshot: Snapshot, sameAssets: Boolean = false, append: NotePage? = null, aboutVoice: Boolean = false,
+    snapshot: Snapshot, sameAssets: Boolean = false, append: NotePage? = null, aboutVoice: Boolean = false, step: Boolean = false,
   ) {
     val old = current.value
     val info = snapshot.document.info.copy(updatedAt = System.currentTimeMillis())
@@ -1450,7 +1529,8 @@ class NotebookSession private constructor(
     if (status == SaveState.SAVING) inkRecorder?.accepted(writer, changes, document, append, lastPendingNs, aboutVoice)
     val moved = old.index != snapshot.index || old.document.pages !== document.pages
     current.value = EditingState(document.copy(originals = originals), snapshot.index,
-      status, undo.isNotEmpty(), redo.isNotEmpty(), if (moved) old.pageVersion + 1 else old.pageVersion)
+      status, undo.isNotEmpty(), redo.isNotEmpty(), if (moved) old.pageVersion + 1 else old.pageVersion,
+      if (step) old.steps + 1 else old.steps)
     if (status == SaveState.SAVING) schedule()
   }
 
@@ -1621,14 +1701,6 @@ class NotebookSession private constructor(
     const val MAX_HISTORY = 64
   }
 }
-
-/** La pagina nuova ha passo righe, modello carta e tinta di quella da cui nasce; gli altri attributi restano a lei. */
-private fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)
-  .withPaperTemplate(source.paperTemplate)
-  .withPaperTint(source.paperTint)
-  .let {
-    if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
-  }
 
 /** N1 · L'esito di [NotebookSession.paste]. */
 enum class PasteResult { PASTED, NO_PAGE, MISSING_FILES, LIMIT, INVALID }

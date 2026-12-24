@@ -74,11 +74,11 @@ class HistoryDispatchTest {
   private val restore by lazy { androidx.compose.ui.test.junit4.StateRestorationTester(rule) }
 
   private fun open(
-    crossPage: Boolean = false, initial: String = "a", height: Float = 1528f, restoring: Boolean = false,
+    crossPage: Boolean = false, initial: String = "a", height: Float = 1528f, restoring: Boolean = false, alone: Boolean = false,
   ) {
     val first = NotePage(id = "a", height = height, text = PageText(initial))
     val doc = NotebookDocument(info = NoteInfo(id = "n", title = "Lezione"), paginated = true,
-      pages = listOf(first, NotePage(id = "b")))
+      pages = listOfNotNull(first, NotePage(id = "b").takeUnless { alone }))
     val store = NotebookStore(File(app.filesDir, "quaderno"))
     if (crossPage) {
       val (part, wav) = lessonAudio(File(app.cacheDir, "cross-page"))
@@ -409,7 +409,7 @@ class HistoryDispatchTest {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
     open(initial = body, height = 240f)
     keyboard()
-    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qlottoch_flow))
       .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
     lateinit var split: List<String>
     rule.runOnIdle {
@@ -421,12 +421,13 @@ class HistoryDispatchTest {
       }
       assertTrue(action())
       split = requireNotNull(model.session).state.value.document.pages.map { it.text.value }
-      assertEquals(3, split.size)
+      // The empty page which was there is the next one.
+      assertEquals(2, split.size)
       assertTrue(split[1].endsWith("sei"))
       press(key)
     }
     ready()
-    assertEquals(listOf(split.first(), expected(split[1]), ""), onDisk().map { it.value })
+    assertEquals(listOf(split.first(), expected(split[1])), onDisk().map { it.value })
   }
 
   @Test @Config(sdk = [34])
@@ -520,7 +521,7 @@ class HistoryDispatchTest {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
     open(initial = body, height = 240f)
     keyboard()
-    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qlottoch_flow))
       .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
     rule.runOnIdle {
       val old = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
@@ -531,14 +532,14 @@ class HistoryDispatchTest {
       old.endBatchEdit()
     }
     ready()
-    assertEquals(listOf("nota uno\ndue\ntre", "quattro\ncinque\nsei", ""), onDisk().map { it.value })
+    assertEquals(listOf("nota uno\ndue\ntre", "quattro\ncinque\nsei"), onDisk().map { it.value })
   }
 
   @Test fun repeatingTheSplitPutsTheCaretBackAfterTheLastWord() {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
     open(initial = body, height = 240f)
     keyboard()
-    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+    val action = requireNotNull(rule.onNodeWithText(app.getString(R.string.qlottoch_flow))
       .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
     rule.runOnIdle {
       sheet().editor.setSelection(body.length)
@@ -548,7 +549,7 @@ class HistoryDispatchTest {
       press(KeyEvent.KEYCODE_X)
     }
     ready()
-    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nseix", ""), onDisk().map { it.value })
+    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nseix"), onDisk().map { it.value })
   }
 
   @Test @Config(sdk = [34])
@@ -599,7 +600,7 @@ class HistoryDispatchTest {
     assertEquals(1, onDisk().first().figures.single().offset)
   }
 
-  private fun continueAction() = requireNotNull(rule.onNodeWithText(app.getString(R.string.qn_continue_page))
+  private fun continueAction() = requireNotNull(rule.onNodeWithText(app.getString(R.string.qlottoch_flow))
     .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
 
   @Test fun repeatingATypedLetterIsNotAnotherPageSplit() {
@@ -628,30 +629,28 @@ class HistoryDispatchTest {
     assertEquals("quattro\ncinque\nseia", onDisk()[1].value.replace("x", ""))
   }
 
-  @Test fun afterTwoSplitsRepeatingTheFirstStillRestoresItsCaret() {
+  @Test fun repeatingASplitOverALongTextStillRestoresTheCaret() {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei\nsette\notto\nnove"
     open(initial = body, height = 240f)
     keyboard()
-    repeat(2) {
-      val split = continueAction()
-      rule.runOnIdle {
-        val field = sheet().editor
-        field.setSelection(field.length())
-        assertTrue(split())
-      }
-      ready()
-    }
+    val split = continueAction()
     rule.runOnIdle {
-      repeat(2) { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+      val field = sheet().editor
+      field.setSelection(field.length())
+      assertTrue(split())
+    }
+    ready()
+    rule.runOnIdle {
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
       press(KeyEvent.KEYCODE_Y, ctrl = true)
       press(KeyEvent.KEYCODE_X)
     }
-    assertEquals("quattro\ncinque\nsei\nsette\notto\nnovex", onDisk()[1].value)
+    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nsei\nsette\notto\nnovex"), onDisk().map { it.value })
   }
 
   @Test fun theSplitSelectionSurvivesRecreationBetweenUndoAndRedo() {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
-    open(initial = body, height = 240f, restoring = true)
+    open(initial = body, height = 240f, restoring = true, alone = true)
     keyboard()
     val split = continueAction()
     rule.runOnIdle {

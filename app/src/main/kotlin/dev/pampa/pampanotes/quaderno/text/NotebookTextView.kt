@@ -39,6 +39,9 @@ import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import kotlin.math.roundToInt
 
+/** Where a key would leave the text of a page. */
+internal enum class TextEdge { ERASE_BEFORE, ERASE_AFTER, ABOVE, BELOW, BEFORE, AFTER }
+
 @SuppressLint("AppCompatCustomView")
 class NotebookTextView(context: Context) : EditText(context) {
   var recordingTime: () -> dev.pampa.pampanotes.core.quaderno.model.AudioAnchor? = { null }
@@ -217,6 +220,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     val y = totalPaddingTop - scrollY
     return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.textBottom(line))
   }
+
+  /** Nothing is being written at this moment: no word which the keyboard still holds, no group of its changes. */
+  internal val settled get() = !changing && !batching && !updating && !edits.pending && !isComposingText
 
   internal var publishingComposition = false
     private set
@@ -515,8 +521,37 @@ class NotebookTextView(context: Context) : EditText(context) {
     return true
   }
 
+  /** D78 · A key at one of the two ends of the text, where it goes on in another page. True when it was for that page. */
+  internal var onTextEdge: ((TextEdge) -> Boolean)? = null
+
+  internal fun eraseBefore(): Boolean = eraseMarker() || atEdge(TextEdge.ERASE_BEFORE)
+
+  private fun atEdge(edge: TextEdge): Boolean {
+    val at = selectionEnd
+    val lines = layout ?: return false
+    if (!isEnabled || !settled || selectionStart != at || at !in 0..length()) return false
+    val there = when (edge) {
+      TextEdge.ERASE_BEFORE, TextEdge.BEFORE -> at == 0
+      TextEdge.ERASE_AFTER, TextEdge.AFTER -> at == length()
+      TextEdge.ABOVE -> lines.getLineForOffset(at) == 0
+      TextEdge.BELOW -> lines.getLineForOffset(at) == lines.lineCount - 1
+    }
+    return there && onTextEdge?.invoke(edge) == true
+  }
+
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
-    if (keyCode == KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && eraseMarker()) return true
+    if (event.hasNoModifiers()) {
+      if (keyCode == KeyEvent.KEYCODE_DEL && eraseBefore()) return true
+      val edge = when (keyCode) {
+        KeyEvent.KEYCODE_FORWARD_DEL -> TextEdge.ERASE_AFTER
+        KeyEvent.KEYCODE_DPAD_UP -> TextEdge.ABOVE
+        KeyEvent.KEYCODE_DPAD_DOWN -> TextEdge.BELOW
+        KeyEvent.KEYCODE_DPAD_LEFT -> TextEdge.BEFORE
+        KeyEvent.KEYCODE_DPAD_RIGHT -> TextEdge.AFTER
+        else -> null
+      }
+      if (edge != null && atEdge(edge)) return true
+    }
     if (keyCode == KeyEvent.KEYCODE_TAB && !event.isAltPressed && !event.isCtrlPressed &&
       !event.isMetaPressed && !isComposingText && formatting.paragraph.list != ParagraphList.NONE) {
       changeIndent(if (event.isShiftPressed) -1 else 1)

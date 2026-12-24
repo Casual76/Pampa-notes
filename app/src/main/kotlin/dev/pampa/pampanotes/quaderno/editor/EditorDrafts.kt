@@ -76,7 +76,9 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     (inputs[session]?.get()?.parent as? NotebookSheet)?.touched == true
 
   fun finishInput(session: NotebookSession) {
-    inputs[session]?.get()?.publishBeforeLeaving()
+    val field = inputs[session]?.get() ?: return
+    field.publishBeforeLeaving()
+    (field.parent as? NotebookSheet)?.flowText()
   }
 
   fun retrySave(session: NotebookSession) {

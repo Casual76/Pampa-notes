@@ -7,6 +7,8 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungChanges
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.samsungChanges
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.linkedAs
+import dev.pampa.pampanotes.core.quaderno.text.unflowed
 import java.io.Closeable
 import java.io.File
 import java.io.FilterInputStream
@@ -40,7 +42,9 @@ class SamsungTarget internal constructor(
    * may have reordered, duplicated or deleted pages since: they pair by ID (N2a review). Older multi-page imports
    * without a binding to the original share no page ID with it and cannot be compared. */
   fun compare(
-    incoming: PreparedSamsung, checkCancelled: () -> Unit = {}, allowed: (NoteInfo) -> Boolean,
+    incoming: PreparedSamsung, checkCancelled: () -> Unit = {},
+    /** Puts the typed text on the pages where it has room. */
+    layout: (NotebookDocument) -> NotebookDocument = { it }, allowed: (NoteInfo) -> Boolean,
   ): SamsungUpdate? {
     fun check() {
       checkCancelled()
@@ -77,7 +81,9 @@ class SamsungTarget internal constructor(
           local.pages.mapTo(hashSetOf()) { it.id }.let { ids -> old.document.pages.none { it.id in ids } } -> return null
           else -> old.document
         }
-        val changes = samsungChanges(base, local, selected, ::check).independentCopy()
+        // In the file of Samsung Notes the typed text is one, and says nothing about the pages: so does ours, for this.
+        val changes = samsungChanges(base, local.copy(pages = local.pages.unflowed()), selected, ::check)
+          .let { it.copy(merged = it.merged?.let(layout)) }.independentCopy()
         pin.deliver { check() }
         SamsungUpdate(store, this, changes, incoming, local.copy(originals = emptyList()).assets().toSet())
       }
@@ -100,7 +106,7 @@ internal fun SamsungChanges.independentCopy(): SamsungChanges {
   val independent = note.duplicateContent(note.info.title)
   val candidate = independent.copy(
     info = independent.info.copy(pinned = note.info.pinned), revision = 1,
-    pages = independent.pages.mapIndexed { i, page -> page.copy(id = note.pages[i].id) },
+    pages = independent.pages.mapIndexed { i, page -> page.copy(id = note.pages[i].id) }.linkedAs(note.pages),
   )
   return try {
     NotebookArchive.Plan(listOf(candidate), NotebookArchive.Profile.PRIVATE)

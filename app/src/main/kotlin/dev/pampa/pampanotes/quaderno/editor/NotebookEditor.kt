@@ -519,6 +519,7 @@ internal fun NotebookEditor(
     // D40: un pannello, un menu o una pagina stanno per comparire sopra il foglio.
     canvas?.settleInk()
     canvas?.editor?.finishEditing()
+    canvas?.flowText()
     wheel = null
     eyedropperActive = false
     canvas?.clearSelection()
@@ -1097,10 +1098,12 @@ internal fun NotebookEditor(
       if (at == 0 && page.height >= pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = page.width).height) {
         Text(stringResource(R.string.qn_figure_too_tall), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
-      } else FluidButton(stringResource(R.string.qn_continue_page), {
+      } else FluidButton(stringResource(if (at == 0) R.string.qn_continue_page else R.string.qlottoch_flow), {
         finish()
-        canvas?.measuredOverflow()?.let { split ->
-          canvas.continueWriting(session, reading, page.id, split)
+        canvas?.let { sheet ->
+          val split = sheet.measuredOverflow()
+          // A line which is taller than this page can have room on a taller one.
+          if (split != null && (split == 0 || !sheet.flowText(session, reading, null))) sheet.continueWriting(session, reading, page.id, split)
         }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
@@ -1241,6 +1244,8 @@ internal fun NotebookEditor(
                 sheet.recordedSince = { session.recordedSince(it) }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
+                sheet.onFlowText = { written -> sheet.flowText(session, reading, written) }
+                sheet.onEraseBetweenPages = { forward -> sheet.eraseBetweenPages(session, reading, forward) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
                     it[0] = zoom
@@ -1341,6 +1346,7 @@ internal fun NotebookEditor(
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
                   fromLibrary = visit != null,
                 )
+                sheet.followText(latest.steps)
                 // While a stroke is being saved it can wait. When a save has failed, what the file already has is still there.
                 val allowMediaLoad = latest.save == SaveState.SAVED || latest.save == SaveState.FAILED
                 val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]

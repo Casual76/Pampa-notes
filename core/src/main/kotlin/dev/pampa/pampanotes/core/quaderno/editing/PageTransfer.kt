@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.text.linkedAs
+import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
 import dev.pampa.pampanotes.core.importing.PampaNoteContainer
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
@@ -30,6 +32,9 @@ internal fun EditingState.prepareDuplicates(ids: List<String>): PageTransfer? {
   return document.copy(pages = pages).checkedTransfer(pages.indexOfFirst { it.id == originals.first().id } + 1)
 }
 
+/** These pages as other ones, with the text which goes through them. */
+internal fun List<NotePage>.duplicated(): List<NotePage> = map { it.duplicated() }.linkedAs(this)
+
 /** The same page as another one: nothing in it has the name of before, and the voice stays with the first. */
 internal fun NotePage.duplicated(): NotePage {
   val photos = images.associate { it.id to newId() }
@@ -40,7 +45,7 @@ internal fun NotePage.duplicated(): NotePage {
       tables = text.tables.map { it.copy(id = newId()) }),
     strokes = strokes.map { it.copy(id = newId(), audio = null) },
     images = images.map { it.copy(id = photos.getValue(it.id)) },
-  )
+  ).let { it.withTextJoint(null) ?: it }
 }
 
 internal fun EditingState.prepareSelection(

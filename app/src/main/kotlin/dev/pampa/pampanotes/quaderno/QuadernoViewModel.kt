@@ -104,6 +104,7 @@ import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PendingPrint
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.output.PrintPageLimit
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
@@ -1154,7 +1155,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         ImportPreview(
           directory = dir,
           folder = folder,
-          documents = listOf(converted.document),
+          documents = listOf(converted.document.withFlowingText(context)),
           files = converted.assets,
           kind = IncomingKind.SAMSUNG,
           samsungCheckFailed = false,
@@ -4459,7 +4460,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           store.samsungTargets(selected.folder, { task.ensureActive() }, permitted)
         } else samsungTargets
         val update = if (target == null) null else withContext(Dispatchers.IO) {
-          target.compare(input, { task.ensureActive() }, permitted) ?: throw StaleRevision()
+          target.compare(input, { task.ensureActive() }, { it.withFlowingText(context) }, permitted) ?: throw StaleRevision()
         }
         if (selected !== preview) return@operation
         context.notebookFolders().requireFolder(selected.folder)

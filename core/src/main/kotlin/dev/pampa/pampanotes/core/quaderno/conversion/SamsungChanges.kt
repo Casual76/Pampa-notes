@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungArea.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.linkedAs
 
 enum class SamsungArea { TITLE, PAPER, SIZE, TEXT, INK, IMAGES, PDF, AUDIO, PAGES, UNRESOLVED }
 
@@ -121,7 +122,7 @@ internal fun samsungChanges(
     changes.local.addAll(sheet.local)
     changes.conflicts.addAll(sheet.conflicts)
     page
-  }
+  }.linkedAs(local.pages)
   checkCancelled()
   changes.conflicts.addAll(sharedRemoval.intersect(differentDestinations))
   if (changes.conflicts.isNotEmpty()) return result()

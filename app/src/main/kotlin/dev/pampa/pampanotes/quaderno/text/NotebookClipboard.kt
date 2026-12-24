@@ -49,10 +49,10 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
-      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() || super.deleteSurroundingText(beforeLength, afterLength)
+      this in active && beforeLength == 1 && afterLength == 0 && view.eraseBefore() || super.deleteSurroundingText(beforeLength, afterLength)
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() ||
+      this in active && beforeLength == 1 && afterLength == 0 && view.eraseBefore() ||
         super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
 
     override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {

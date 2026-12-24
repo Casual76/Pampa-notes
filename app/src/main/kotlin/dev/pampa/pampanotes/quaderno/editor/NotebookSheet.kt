@@ -30,6 +30,7 @@ import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.quaderno.DroppedFiles
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.SharedContent
@@ -42,6 +43,7 @@ import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
+import dev.pampa.pampanotes.quaderno.text.TextEdge
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.text.textBottom
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -391,6 +393,85 @@ internal open class NotebookSheet(
   private var selectionEnd = 0
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private var overflow: Int? = null
+
+  /** D78 · Puts what has been written on a page where it has room, with the caret. False when nothing had to move. */
+  internal var onFlowText: ((page: String) -> Boolean)? = null
+  /** Backspace at the beginning of a page, or Delete at its end, where the text goes through both. False when it does not. */
+  internal var onEraseBetweenPages: ((forward: Boolean) -> Boolean)? = null
+  /** The page which was written last, until it is known that its text has room there. */
+  private var writtenPage: String? = null
+  /** What was written goes on by itself: the page changes under who writes, and the keyboard and the view stay. */
+  private var keepsWriting = false
+  private val flow = Runnable { flowText() }
+
+  /** Now, and not in a moment: the note is about to be closed, printed or shown somewhere else. */
+  internal fun flowText() {
+    removeCallbacks(flow)
+    val written = writtenPage ?: return
+    if (readingOnly || !paginated || onFlowText == null) {
+      writtenPage = null
+      return
+    }
+    // The word which the keyboard still holds is not in the note yet. It asks again when it is.
+    if (!editor.settled) return
+    writtenPage = null
+    if (onFlowText?.invoke(written) != true && page.id == written) {
+      // It stays where it is: its first line alone is taller than the page, or the note cannot have more of them.
+      val end = overflowStart()
+      if (end != overflow) {
+        overflow = end
+        onOverflow(end)
+      }
+    }
+  }
+
+  private fun textWritten(id: String) {
+    if (!paginated || onFlowText == null) return
+    if (writtenPage != null && writtenPage != id) flowText()
+    writtenPage = id
+    removeCallbacks(flow)
+    postDelayed(flow, FLOW_DELAY)
+  }
+
+  private var seenPage: NotePage? = null
+  private var seenSteps = 0L
+
+  /** Words can also come from a command, as a table or a photo between two lines, or have less room on a page which was turned. */
+  internal fun followText(steps: Long) {
+    val before = seenPage
+    val now = page
+    if (steps != seenSteps && before != null && before !== now && before.id == now.id && now.text.value.isNotEmpty() &&
+      (before.text != now.text || before.width != now.width || before.height != now.height)) textWritten(now.id)
+    seenPage = now
+    seenSteps = steps
+  }
+
+  internal fun keepWriting(change: () -> Unit) {
+    keepsWriting = true
+    try { change() } finally { keepsWriting = false }
+  }
+
+  /** The page before or after, with the caret where the key would have taken it in one text. */
+  internal fun crossPage(edge: TextEdge): Boolean {
+    val up = edge == TextEdge.ABOVE || edge == TextEdge.BEFORE
+    val target = activeIndex + if (up) -1 else 1
+    if (!paginated || readingOnly || target !in pages.indices) return false
+    val x = editor.layout?.getPrimaryHorizontal(editor.selectionEnd) ?: 0f
+    if (strip.continuous) { if (!activatePage(target, layoutTextNow = true)) return false }
+    else {
+      onActivePage(target)
+      if (activeIndex != target) return false
+    }
+    val lines = editor.layout
+    editor.setSelection(when {
+      edge == TextEdge.BEFORE -> editor.length()
+      edge == TextEdge.AFTER -> 0
+      lines == null || lines.text.length != editor.length() -> if (up) editor.length() else 0
+      else -> lines.getOffsetForHorizontal(if (up) lines.lineCount - 1 else 0, x)
+    })
+    return true
+  }
+
   var lastView: DoubleArray? = null
   var lastViewPageId: String = ""
   var savedSelection: IntArray? = null
@@ -452,13 +533,23 @@ internal open class NotebookSheet(
         // The provisional text is for the writer. Keep this view on the IME's
         // original page until Android confirms or changes the word.
         if (!readingOnly) commitPage?.invoke(page, page.copy(text = text))
-      } else if (text != page.text || editor.inputBatch?.reconciling == true) change(page.copy(text = text))
+      } else if (text != page.text || editor.inputBatch?.reconciling == true) {
+        val id = page.id
+        change(page.copy(text = text))
+        textWritten(id)
+      }
     }
     // Equal text can still move a photo that arrived during a delete + reinsert batch.
     editor.onUnchangedTextMoved = {
       if (commitPage != null) applyChange(page, commitPage, true, false)
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
+    editor.onTextEdge = { edge ->
+      if (readingOnly || !paginated) false else when (edge) {
+        TextEdge.ERASE_BEFORE, TextEdge.ERASE_AFTER -> onEraseBetweenPages?.invoke(edge == TextEdge.ERASE_AFTER) == true
+        else -> crossPage(edge)
+      }
+    }
     editor.tableProblem = { text, tables -> TextTableRenderer.problem(context, page.copy(text = text), tables, paginated) }
     editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
     editor.onFocusChangeListener = OnFocusChangeListener { _, focused -> pageCursor?.focused = focused }
@@ -822,9 +913,11 @@ internal open class NotebookSheet(
     val nextStrip = if (geometryChanged) {
       PageStrip(pages, paginated, continuousScroll = continuousScroll, activeIndex = safeIndex)
     } else oldStrip
-    val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null
+    val writingOn = keepsWriting && sameNote
+    val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null && !writingOn
+    val stays = replaced && writingOn && oldView != null && (nextStrip.continuous || oldStrip.continuous)
     // display() can populate an initially empty view before the first layout.
-    val restoring = replaced && !continuousJump && hasReadingPoint(page.id)
+    val restoring = replaced && !continuousJump && !writingOn && hasReadingPoint(page.id)
     // A history command may bind a different page before Compose has replaced its
     // saveable state. Never apply the previous page's highlighted range to this text.
     if (replaced) useCursor(page.id)
@@ -853,7 +946,8 @@ internal open class NotebookSheet(
     if (toolsChanged) invalidate()
     if (replaced) {
       overflow = null
-      if (!continuousJump) {
+      if (stays) Unit
+      else if (!continuousJump) {
         transform = null
         pageNeedsLayout = true
         resumeOnLayout = restoring
@@ -863,7 +957,8 @@ internal open class NotebookSheet(
       }
       clearSelection()
       editor.finishEditing()
-      editor.invalidatePageInput()
+      // The keys which are already on their way are for the same text, which is on this page now.
+      if (!writingOn) editor.invalidatePageInput()
     }
     val pagesIdentical = this.pages === pages ||
       (this.pages.size == pages.size && pages.indices.all { this.pages[it] === pages[it] })
@@ -917,6 +1012,10 @@ internal open class NotebookSheet(
     if (!replaced && geometryChanged && oldView != null && sameNote && (oldStrip.continuous || nextStrip.continuous)) {
       val anchored = anchorView(oldStrip, nextStrip, oldView, page.id)
       if (anchored != null && width > 0 && height > 0) display(anchored)
+    } else if (stays) {
+      // The paper does not move: the caret is on the page below, and is brought into sight if it is not.
+      val anchor = (if (pages.any { it.id == oldPage.id }) oldPage else page).id
+      if (width > 0 && height > 0) display(anchorView(oldStrip, nextStrip, oldView!!, anchor) ?: initialView(nextStrip.height))
     } else if (continuousJump) {
       if (width > 0 && height > 0) {
         jumpPending = null
@@ -932,11 +1031,13 @@ internal open class NotebookSheet(
       notifyVisiblePages()
     }
     if (!replaced) transform?.let(::writeLastView)
-    if (replaced && continuousJump) {
+    if (replaced && (continuousJump || stays)) {
       cursor?.let(::bringIntoText)
       editor.setSelection(cursor?.get(0) ?: 0, cursor?.get(1) ?: 0)
     }
-    if (switched || replaced) {
+    if (writingOn && replaced && !switched) {
+      if (editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
+    } else if (switched || replaced) {
       if (tools.selected == EditorTool.TEXT) {
         if (replaced && editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
         // La visita dalla biblioteca arriva dopo il bind. Non anticiparla aprendo la tastiera.
@@ -950,7 +1051,7 @@ internal open class NotebookSheet(
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
       }
     }
-    if (replaced && !fromLibrary) pageCursor?.resumeTyping(this, cursor)
+    if (replaced && !fromLibrary && !writingOn) pageCursor?.resumeTyping(this, cursor)
     // Rebinding a saved selection can request a cursor reveal as if it were user input.
     // Once the page is bound, a new tap, key or change of selection can request it again.
     if (restoring) revealCursor = false
@@ -1333,8 +1434,11 @@ internal open class NotebookSheet(
     val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
     val lastLine = lines.getLineForVertical(room)
     val start = lines.getLineStart(lastLine)
-    return if (lines.getLineBottom(lastLine) > room &&
-      (start < editor.length() || page.text.paragraphs.lastOrNull()?.start == start)) start else null
+    if (lines.getLineBottom(lastLine) <= room) return null
+    if (start < editor.length()) return start
+    // Of an empty line only the sign can be seen.
+    val item = page.text.paragraphsForLayout().lastOrNull()?.takeIf { it.start == start } ?: return null
+    return start.takeIf { item.marker.isNotEmpty() || item.style.quote }
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1371,7 +1475,13 @@ internal open class NotebookSheet(
       next = rebuiltForJump(strip, targetIndex, extent, next.viewport, next)
     }
     val textEnd = overflowStart()
-    if (overflow != textEnd) {
+    if (writtenPage != null && onFlowText != null) {
+      // Out of the page nobody sees what is written: it goes on at once. What has room again can wait for a pause.
+      if (paginated && writtenPage == page.id && editor.measuredHeight > page.height) {
+        removeCallbacks(flow)
+        post(flow)
+      }
+    } else if (overflow != textEnd) {
       overflow = textEnd
       post { onOverflow(overflow) }
     }
@@ -2298,6 +2408,8 @@ private const val SCROLL_ANNOUNCE_MS = 100L
 private const val MAX_CACHED_PAGE_INKS = 8
 private const val MAX_CACHED_PAGE_TEXTS = 6
 /** Le azioni delle caselle: un intervallo che non tocca quelle di Android (bit e `android.R.id`) né le risorse dell'app. */
+/** Words which have room again on the page before come back when who writes stops for a moment, and not at each letter. */
+private const val FLOW_DELAY = 400L
 private const val CHECK_ACTION = 0x51000000
 private const val CHECK_ACTIONS = 20
 private const val TABLE_ACTION = 0x52000000

@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
 import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
@@ -289,7 +290,7 @@ internal class NotebookFiles(
             if (knownSamsung != null) throw unknown
             true
           }
-          return ImportPreview(temp, folder, listOf(converted.document), converted.assets, IncomingKind.SAMSUNG,
+          return ImportPreview(temp, folder, listOf(converted.document.withFlowingText(context)), converted.assets, IncomingKind.SAMSUNG,
             samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
         if (NotebookArchive.isNativeVersionTwoOrNewer(source)) {

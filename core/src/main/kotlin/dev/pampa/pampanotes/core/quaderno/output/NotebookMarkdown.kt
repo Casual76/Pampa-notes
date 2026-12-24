@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.output
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.unflowed
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 import dev.pampa.pampanotes.core.quaderno.text.TextPreset
@@ -48,7 +49,8 @@ object NotebookMarkdown {
       sb.append("_").append(tags).append("_\n\n")
     }
 
-    note.pages.forEachIndexed { pageIndex, page ->
+    // Here there is no paper: a sentence which goes on in the next page is one sentence.
+    note.pages.unflowed().forEachIndexed { pageIndex, page ->
       if (pageIndex > 0 && note.paginated) {
         ensureBlankLine(sb)
         sb.append("---\n\n")
