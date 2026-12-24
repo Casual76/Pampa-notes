@@ -49,6 +49,9 @@ internal fun formattingDock(
 ): DockFace {
   val style = formatting.style
   val size = style.fontSize ?: NotebookTextView.BASE_SIZE
+  // The words chosen are not all of this size: some can still grow, and some can still shrink.
+  val mixedSize = TextAttribute.FONT_SIZE in formatting.mixed
+  val highlighted = style.highlight != null && TextAttribute.HIGHLIGHT !in formatting.mixed
   return DockFace(
     kind = DockKind.Formatting,
     label = stringResource(R.string.qn_format),
@@ -92,18 +95,18 @@ internal fun formattingDock(
         )
       }
       FluidCapsuleAction(FluidIcons.ExpandMore, stringResource(R.string.qn_smaller_text),
-        { editor?.setFontSize((size - 2).coerceAtLeast(8f)) }, enabled = size > 8, grip = grip)
-      dev.pampa.pampanotes.quaderno.text.FontSizeControl(editor, size, TextAttribute.FONT_SIZE in formatting.mixed)
+        { editor?.setFontSize((size - 2).coerceAtLeast(8f)) }, enabled = size > 8 || mixedSize, grip = grip)
+      dev.pampa.pampanotes.quaderno.text.FontSizeControl(editor, size, mixedSize)
       FluidCapsuleAction(FluidIcons.ExpandLess, stringResource(R.string.qn_bigger_text),
-        { editor?.setFontSize((size + 2).coerceAtMost(144f)) }, enabled = size < 144, grip = grip)
+        { editor?.setFontSize((size + 2).coerceAtMost(144f)) }, enabled = size < 144 || mixedSize, grip = grip)
       FluidColorWell(
         color = Color(visibleTextColor(style.color ?: android.graphics.Color.BLACK, dark)),
         onColorChange = { editor?.setInkColor(visibleTextColor(it.toArgb(), dark)) },
         label = stringResource(R.string.qn_text_color),
       )
       FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
-        { editor?.setHighlight(if (style.highlight == null) android.graphics.Color.YELLOW else null) },
-        selected = style.highlight != null, grip = grip)
+        { editor?.setHighlight(if (highlighted) null else android.graphics.Color.YELLOW) },
+        selected = highlighted, grip = grip)
       FluidCapsuleAction(FluidIcons.FormatListNumbered, stringResource(R.string.qtype_numbers),
         { editor?.toggleList(ParagraphList.NUMBERED) }, selected = list == ParagraphList.NUMBERED, grip = grip)
       FluidCapsuleAction(FluidIcons.FormatListBulleted, stringResource(R.string.qtype_bullets),

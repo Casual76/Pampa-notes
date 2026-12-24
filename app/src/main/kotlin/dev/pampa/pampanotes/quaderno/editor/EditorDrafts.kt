@@ -85,6 +85,8 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     inputs.remove(session)?.get()?.invalidatePageInput()
   }
 
+  /** The table which is open in its sheet, as page and table: the sheet comes back after a rotation, with its draft. */
+  var editingTable by mutableStateOf<Pair<String, String>?>(null)
   var tableKey: Any? = null
   var tableRows by mutableStateOf<List<List<String>>?>(null)
   var tableHeaderRow by mutableStateOf<Boolean?>(null)
@@ -119,6 +121,7 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   }
 
   fun clear() {
+    editingTable = null
     clearTable()
     clearFind()
   }

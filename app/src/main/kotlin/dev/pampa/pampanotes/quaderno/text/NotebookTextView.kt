@@ -526,9 +526,10 @@ class NotebookTextView(context: Context) : EditText(context) {
       KeyEvent.KEYCODE_C -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.copy)
       KeyEvent.KEYCODE_X -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.cut)
       KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.paste)
-      KeyEvent.KEYCODE_B -> toggleBold()
-      KeyEvent.KEYCODE_I -> toggleItalic()
-      KeyEvent.KEYCODE_U -> toggleUnderline()
+      // Held down, they would go on and off.
+      KeyEvent.KEYCODE_B -> if (event.repeatCount == 0) toggleBold()
+      KeyEvent.KEYCODE_I -> if (event.repeatCount == 0) toggleItalic()
+      KeyEvent.KEYCODE_U -> if (event.repeatCount == 0) toggleUnderline()
       KeyEvent.KEYCODE_Z -> history(false)
       KeyEvent.KEYCODE_Y -> history(true)
       else -> return false

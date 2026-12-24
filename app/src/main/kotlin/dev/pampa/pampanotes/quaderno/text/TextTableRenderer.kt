@@ -3,7 +3,6 @@ package dev.pampa.pampanotes.quaderno.text
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.res.Resources
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -40,14 +39,25 @@ internal object TextTableRenderer {
   private const val CELL_FONT_SCALE = 0.9f
   private const val BORDER_WIDTH = 1.5f
   private const val MAX_CACHED_TABLES = 48
+  private const val LINE_PADDING = 8
 
-  /** Apply the same page limit to creating, editing and pasting a table. */
-  fun fits(resources: Resources, page: NotePage, table: TextTable): Boolean {
+  /**
+   * Apply the same page limit to creating, editing and pasting a table, which is already in [page]. It hangs from the end
+   * of a line of text, and that line has to be on the page with it: a title takes more room than a word of the body.
+   */
+  fun fits(context: Context, page: NotePage, table: TextTable): Boolean {
+    val resources = context.resources
     val regular = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
     val bold = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
     val width = (page.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
     val height = (page.height - 2f * NotebookTextView.MARGIN).toInt()
-    return measure(table, width, regular, bold, dark = false).totalHeight <= height
+    val tall = measure(table, width, regular, bold, dark = false).totalHeight
+    if (tall > height) return false
+    // The words alone, without the room which the tables take under them.
+    val layout = page.text.copy(tables = emptyList()).paperLayout(context, page.width)
+    val line = layout.getLineForOffset(table.offset.coerceIn(0, page.text.value.length))
+    // The first line of a page also has the padding of its font.
+    return tall + layout.textBottom(line) - layout.getLineTop(line) + LINE_PADDING <= height
   }
 
   private data class CacheKey(val table: TextTable, val width: Int, val dark: Boolean)

@@ -114,6 +114,40 @@ class NotebookWorkspaceTest {
     rule.runOnIdle { assertTrue(sheet().readingMark.visible) }
   }
 
+  /** Lotto BS · The outline takes to a title with the pen in hand too, and again after the page has gone elsewhere. */
+  @Test fun theOutlineTakesToATitleWithEveryTool() {
+    open()
+    val title = TextStyle(bold = true, fontSize = 48f)
+    val words = "Introduzione\n" + "riga\n".repeat(120) + "Conclusione\n" + "riga\n".repeat(20)
+    val at = words.indexOf("Conclusione")
+    val content = PageText(words, spans = listOf(TextSpan(0, 12, title), TextSpan(at, at + 11, title)))
+    rule.runOnIdle { session.edit(session.state.value.page.copy(text = content, height = 9_000f)) }
+    ready()
+    fun jump() {
+      button(R.string.qn_options).performClick()
+      row(R.string.qn6b_outline).performScrollTo().performClick()
+      rule.onNodeWithText("Conclusione").performScrollTo().performClick()
+      rule.waitForIdle()
+      ready()
+    }
+    jump()
+    rule.runOnIdle {
+      assertEquals(EditorTool.PEN, sheet().tools.selected)
+      assertTrue("${sheet().visibleCenter()}", sheet().visibleCenter().y > 3_000)
+      assertTrue(sheet().readingMark.visible)
+    }
+    action(R.string.qtools_keyboard)
+    repeat(2) {
+      jump()
+      rule.runOnIdle {
+        assertTrue("time $it: ${sheet().visibleCenter()}", sheet().visibleCenter().y > 3_000)
+        sheet().scrollToPage(0)
+      }
+      rule.waitForIdle()
+      rule.runOnIdle { assertTrue(sheet().visibleCenter().y < 1_000) }
+    }
+  }
+
   private fun open(big: Boolean = false, transcript: Boolean = false, rtl: Boolean = big) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
     rule.setContent {

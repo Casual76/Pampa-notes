@@ -533,6 +533,12 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - **V01** ripete i controlli della penna su un emulatore. **BR01.** [LottoBRPenDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBRPenDeviceTest.kt), `br01TheNativeInkTakesAStrokeInWhichThePenRests`: l’inchiostro nativo di Android accetta un tratto in cui la penna si ferma o è quasi verticale. Rifiutato, si sarebbe visto con un’altra forma. Il disegno sullo schermo non è confrontato.
 - **Sul Tab S9.** Aprire le notifiche con un dito mentre la penna scrive, girare il tablet a metà di una riga, tenere il righello con due dita e tracciare lungo il bordo.
 
+## Tabelle e titoli del Lotto BS
+
+- [LottoBSTextTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/LottoBSTextTest.kt): sotto un titolo si torna a scrivere col corpo del testo. Un titolo su due righe resta tale se lo si sceglie di nuovo, e uno diviso a metà resta un titolo. Righe e colonne di una tabella si aggiungono, si spostano e si tolgono dove serve, senza uscire dai limiti.
+- [LottoBSTableTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBSTableTest.kt): i menu lavorano sulla cella scritta per ultima. Un testo troppo lungo per una cella lo si dice. La tabella aperta torna dopo una rotazione, con quello che si stava scrivendo. Una tabella accettata su una pagina ci sta sempre tutta, qualunque sia la riga da cui parte. TalkBack la apre, e in lettura la legge. Trascinando con il mouse il foglio resta fermo: la selezione è di Android e va vista sul tablet.
+- [NotebookWorkspaceTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/NotebookWorkspaceTest.kt), `theOutlineTakesToATitleWithEveryTool`: l’indice porta al titolo anche con la penna in mano, e di nuovo dopo aver scorso altrove.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

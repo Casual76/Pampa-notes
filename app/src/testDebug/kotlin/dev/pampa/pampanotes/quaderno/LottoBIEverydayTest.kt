@@ -107,9 +107,9 @@ class LottoBIEverydayTest {
     fun table() = session.state.value.document.pages.single().text.tables.single()
 
     val tall = List(6) { List(2) { "riga\n".repeat(40) } }
-    assertEquals(R.string.qn_table_too_tall, session.writeTable(app.resources, ids, tall, false))
+    assertEquals(R.string.qn_table_too_tall, session.writeTable(app, ids, tall, false))
     assertEquals(small, table())
-    assertNull(session.writeTable(app.resources, ids, listOf(listOf("e", "f")), true))
+    assertNull(session.writeTable(app, ids, listOf(listOf("e", "f")), true))
     assertEquals(listOf(listOf("e", "f")), table().rows)
   }
 

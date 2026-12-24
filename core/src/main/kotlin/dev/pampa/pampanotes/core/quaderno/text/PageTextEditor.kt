@@ -543,7 +543,19 @@ class PageTextEditor(initial: PageText = PageText()) {
     return odd
   }
 
-  private fun insertionStyle(offset: Int) = styleAt((offset - 1).coerceAtLeast(0))
+  private fun insertionStyle(offset: Int): TextStyle {
+    val before = styleAt((offset - 1).coerceAtLeast(0))
+    // A title is a line: what is written on the empty one below it is the body, as everywhere else.
+    return if (startsBelowTitle(offset, before)) before.copy(bold = false, fontSize = null) else before
+  }
+
+  private fun startsBelowTitle(offset: Int, before: TextStyle): Boolean {
+    val value = page.value
+    if (offset < 2 || value[offset - 1] != '\n' || value.getOrNull(offset).let { it != null && it != '\n' }) return false
+    return TextPreset.entries.any { it != TextPreset.BODY && it.size == before.fontSize && it.bold == before.bold } &&
+      // The line above has words, and all of them are the title: an empty one was made large on purpose.
+      value[offset - 2] != '\n' && styleAt(offset - 2) == before
+  }
 
   internal fun styleAt(offset: Int): TextStyle {
     val index = runs.binarySearch {

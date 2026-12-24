@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobs_row">Riga %1$d</string>
+  <string name="qlottobs_row_actions">Azioni sulla riga %1$d</string>
+  <string name="qlottobs_row_above">Inserisci una riga sopra</string>
+  <string name="qlottobs_row_below">Inserisci una riga sotto</string>
+  <string name="qlottobs_row_up">Sposta su</string>
+  <string name="qlottobs_row_down">Sposta giù</string>
+  <string name="qlottobs_row_remove">Elimina la riga</string>
+  <string name="qlottobs_column">Colonna %1$d</string>
+  <string name="qlottobs_column_actions">Azioni sulla colonna %1$d</string>
+  <string name="qlottobs_column_before">Inserisci una colonna prima</string>
+  <string name="qlottobs_column_after">Inserisci una colonna dopo</string>
+  <string name="qlottobs_column_back">Sposta indietro</string>
+  <string name="qlottobs_column_forth">Sposta avanti</string>
+  <string name="qlottobs_column_remove">Elimina la colonna</string>
+  <string name="qlottobs_cell_full">Questo testo è troppo lungo per la cella e non è stato aggiunto. Dividilo in più celle, oppure scrivilo sul foglio.</string>
+  <string name="qlottobs_open_table">Modifica la tabella %1$d: righe %2$d, colonne %3$d. %4$s</string>
+  <string name="qlottobs_read_table">Leggi la tabella %1$d: righe %2$d, colonne %3$d. %4$s</string>
+  <string name="qlottobs_table_row">Riga %1$d: %2$s</string>
+  <string name="qlottobs_empty_cell">vuota</string>
+</resources>
