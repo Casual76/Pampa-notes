@@ -58,7 +58,11 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
   }
 
-  enum class Result { DONE, FAILED, PHOTO, TABLE_TOO_TALL }
+  enum class Result {
+    DONE, FAILED, PHOTO,
+    /** A table has no room on the page. Why was already said. */
+    TABLE,
+  }
 
   fun copy(cut: Boolean): Result {
     if (!allowed) return Result.FAILED
@@ -113,11 +117,14 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     val content = item.text ?: return Result.FAILED
     if (content.isEmpty()) return Result.FAILED
     val fragment = if (plain) PageText(content.toString()) else BodyClipboard.decode(content)
+    val rejoin = !plain && lastCut?.matches(clip) == true
     if (fragment.tables.isNotEmpty()) {
       view.finishEditing()
-      if (fragment.tables.any { !view.acceptsTable(it) }) return Result.TABLE_TOO_TALL
+      view.pasteProblem(fragment, rejoin)?.let {
+        view.tableTooTall(it)
+        return Result.TABLE
+      }
     }
-    val rejoin = !plain && lastCut?.matches(clip) == true
     if (!allowed || !view.replaceSelection(fragment, rejoin)) return Result.FAILED
     lastCut = null
     return Result.DONE

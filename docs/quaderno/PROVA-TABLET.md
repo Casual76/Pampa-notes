@@ -48,6 +48,10 @@ Queste si possono fare quando si vuole, anche prima delle altre.
 
 19. Fai partire una registrazione di almeno dieci minuti e spegni lo schermo: la voce deve continuare. Metti in pausa e riparti dalla notifica, dalla schermata di blocco e dal tasto delle cuffie. Poi apri un’altra app e ripeti.
 20. Mentre ascolti fatti mandare un messaggio con la suoneria accesa, poi fatti chiamare. La voce deve fermarsi e ripartire da sola. Stacca le cuffie: deve fermarsi e restare ferma. Se hai una nota protetta, spegnendo lo schermo la sua voce deve tacere.
+21. Mentre tracci una riga lunga con la penna apri le notifiche con un dito, poi ripeti girando il tablet. Il tratto deve restare fin dove era arrivato.
+22. Tieni il righello con due dita e traccia lungo il bordo. Alza la penna e sposta il righello senza staccare le dita: la pagina deve restare ferma.
+23. Scrivi un titolo e premi Invio: la riga sotto deve essere testo normale. Crea una tabella, aggiungi una riga in mezzo e gira il tablet prima di **Applica**.
+24. Con la tastiera e il trackpad trascina su una frase: deve selezionarla, senza far scorrere la pagina.
 
 ## Una settimana vera
 

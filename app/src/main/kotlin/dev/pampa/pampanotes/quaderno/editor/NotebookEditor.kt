@@ -430,8 +430,10 @@ internal fun NotebookEditor(
   }
   var details by remember { mutableStateOf(false) }
   var confirmPrint by remember { mutableStateOf(false) }
-  var createTable by remember(info.id) { mutableStateOf(false) }
-  var editingTable by remember(info.id) { mutableStateOf<Pair<String, String>?>(null) }
+  var createTable by rememberSaveable(info.id) { mutableStateOf(false) }
+  // With its draft, which is not lost when the tablet is turned: the sheet opens again on it.
+  val tableDrafts = editorDrafts ?: remember(info.id) { EditorDrafts() }
+  var editingTable by tableDrafts::editingTable
   // Q9c (`SYNC.md:9`) · Avviso esplicito prima del primo tratto su pagina con sfondo PDF mancante.
   var missingPdfDrawPage by remember(info.id) { mutableStateOf<String?>(null) }
   var shareSheet by remember(info.id) { mutableStateOf(false) }
@@ -684,13 +686,17 @@ internal fun NotebookEditor(
         val cell = target.cell
         if (cell != null) current.readingMark.visitCell(target.pageId, target.source, cell.tableId, cell.row, cell.column,
           target.start, target.end, accent)
-        else if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent)
+        // With the pen in hand too: a title chosen in the outline is where the page goes.
+        else if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent, fromLibrary = true)
         else {
           current.editor.focusForTyping(false)
           // M3 · A table or the place of a photo lies inside these words. Selected, the first key would take it away: the
           // cursor stays before them and they are only marked.
           if (target.crossesBlock) {
             current.editor.setSelection(target.start, target.start)
+            current.readingMark.visit(target, accent, fromLibrary = true)
+          } else if (current.editor.selectionStart == target.start && current.editor.selectionEnd == target.end) {
+            // Already selected, but the page has gone elsewhere: no change of the cursor brings it back.
             current.readingMark.visit(target, accent, fromLibrary = true)
           } else current.editor.setSelection(target.start, target.end)
         }
@@ -1152,7 +1158,7 @@ internal fun NotebookEditor(
                 }
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 sheet.editor.cutIncludesPhoto = { onNotice(R.string.qn_cut_includes_photo) }
-                sheet.editor.tableTooTall = { onNotice(R.string.qn_table_too_tall) }
+                sheet.editor.tableTooTall = { onNotice(it) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
@@ -1884,9 +1890,10 @@ internal fun NotebookEditor(
         textEditor.select(offset, offset)
         val created = textEditor.insertTable(rows, cols, headerRow)
         // M10 · Su nota a pagine fisse verifica che la singola tabella entri fisicamente nella pagina.
-        if (currentDoc.paginated && !TextTableRenderer.fits(context.resources, currentPage, created)) {
+        val problem = TextTableRenderer.problem(context, currentPage.copy(text = textEditor.page), listOf(created), currentDoc.paginated)
+        if (problem != null) {
           createTable = false
-          onNotice(R.string.qn_table_too_tall)
+          onNotice(problem)
         } else {
           // M7 · Separa l'inserimento tabella dal gruppo Undo della digitazione precedente.
           session.endTypingGroup()
@@ -1916,8 +1923,8 @@ internal fun NotebookEditor(
   TableEditSheet(
     table = activeTableEdit?.second?.takeUnless { readingOnly },
     onDismiss = { editingTable = null },
-    drafts = editorDrafts,
-    onSave = { rows, headerRow -> editingTable?.let { ids -> session.writeTable(context.resources, ids, rows, headerRow) } },
+    drafts = tableDrafts,
+    onSave = { rows, headerRow -> editingTable?.let { ids -> session.writeTable(context, ids, rows, headerRow, activeTableEdit?.second) } },
     onDelete = {
       val ids = editingTable
       if (ids != null) {

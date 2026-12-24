@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.quaderno.NoteClipboardScope
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.SearchJump
@@ -85,9 +86,14 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     inputs.remove(session)?.get()?.invalidatePageInput()
   }
 
-  var tableKey: Any? = null
-  var tableRows by mutableStateOf<List<List<String>>?>(null)
-  var tableHeaderRow by mutableStateOf<Boolean?>(null)
+  /** The table which is open in its sheet, as page and table: the sheet comes back after a rotation, with its draft. */
+  var editingTable by mutableStateOf<Pair<String, String>?>(null)
+  var table: TableDraft? = null
+    private set
+
+  /** The same draft for the same table, wherever it has gone along the page. */
+  fun draftOf(table: TextTable): TableDraft =
+    this.table?.takeIf { it.id == table.id } ?: TableDraft(table).also { this.table = it }
 
   // Only for reconstructing the active sheet on rotation. No note text enters saved state.
   var libraryVisit: SearchJump? = null
@@ -101,9 +107,7 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   var lastAppliedInitialPdf: Boolean? = null
 
   fun clearTable() {
-    tableKey = null
-    tableRows = null
-    tableHeaderRow = null
+    table = null
   }
 
   fun clearFind() {
@@ -119,8 +123,48 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   }
 
   fun clear() {
+    editingTable = null
     clearTable()
     clearFind()
+  }
+}
+
+/**
+ * A table while it is being written. The sheet which shows it writes here and nowhere else: once [EditorDrafts] lets it go,
+ * at the end or when the note is covered, nothing brings it back.
+ */
+internal class TableDraft(table: TextTable) {
+  val id = table.id
+  var rows by mutableStateOf(table.rows)
+  var headerRow by mutableStateOf(table.headerRow)
+  /** The cell written last: rows and columns are added, moved and taken away around it. At first it is the last one. */
+  var cell by mutableStateOf(table.rows.lastIndex to table.rows.first().lastIndex)
+  /** The note changed under these cells, which had already been touched: applied, they would take the place of the new ones. */
+  var passed by mutableStateOf(false)
+    private set
+  private var began = table.rows to table.headerRow
+  private var followed = began
+
+  fun change(next: List<List<String>>, row: Int = cell.first, column: Int = cell.second) {
+    rows = next
+    cell = row.coerceIn(next.indices) to column.coerceIn(next.first().indices)
+  }
+
+  /** What the note has now, which can change under the sheet with an undo. Cells which nobody touched follow it. */
+  fun follow(table: TextTable) {
+    val note = table.rows to table.headerRow
+    if (note == followed) return
+    followed = note
+    val here = rows to headerRow
+    if (note != began && here != began && here != note) {
+      passed = true
+      return
+    }
+    passed = false
+    if (note == began) return
+    began = note
+    headerRow = note.second
+    change(note.first)
   }
 }
 

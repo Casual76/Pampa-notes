@@ -3,7 +3,6 @@ package dev.pampa.pampanotes.quaderno.text
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.res.Resources
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -19,12 +18,15 @@ import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.UpdateLayout
+import androidx.annotation.StringRes
 import androidx.core.graphics.withClip
 import androidx.core.net.toUri
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.text.BODY_SIZE
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
+import dev.pampa.pampanotes.core.quaderno.text.slice
 import kotlin.math.roundToInt
 
 /**
@@ -41,13 +43,42 @@ internal object TextTableRenderer {
   private const val BORDER_WIDTH = 1.5f
   private const val MAX_CACHED_TABLES = 48
 
-  /** Apply the same page limit to creating, editing and pasting a table. */
-  fun fits(resources: Resources, page: NotePage, table: TextTable): Boolean {
-    val regular = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
-    val bold = resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
-    val width = (page.width - 2f * NotebookTextView.MARGIN).toInt().coerceAtLeast(120)
-    val height = (page.height - 2f * NotebookTextView.MARGIN).toInt()
-    return measure(table, width, regular, bold, dark = false).totalHeight <= height
+  /**
+   * Why [tables], which are already in [page], cannot stay there: null when they can. Creating, editing and pasting ask
+   * here. A table hangs from the end of a line of text, and on a fixed page that line has to be there with it: a title
+   * takes more room than a word of the body. A table which does not grow, compared with [was], is never refused: it
+   * could not be made shorter either.
+   */
+  @StringRes
+  fun problem(context: Context, page: NotePage, tables: List<TextTable>, paginated: Boolean, was: TextTable? = null): Int? {
+    val width = page.width.roundToInt() - 2 * NotebookTextView.MARGIN
+    val height = page.height.toInt() - 2 * NotebookTextView.MARGIN
+    val regular = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
+    val bold = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
+    fun tall(table: TextTable) = measure(table, width, regular, bold).fullHeight
+    // The words alone, without the room which the tables take under them.
+    val words = page.text.copy(tables = emptyList())
+    val lines by lazy(LazyThreadSafetyMode.NONE) { words.paperLayout(context, page.width) }
+    for (table in tables) {
+      val tall = tall(table)
+      if (was != null && tall <= tall(was)) continue
+      // As narrow as its margins: the layout of the words does not exist at all there.
+      if (width <= 0) return R.string.qlottobs_table_no_room
+      if (tall > MAX_TABLE_HEIGHT) return R.string.qlottobs_table_too_long
+      if (!paginated) continue
+      if (tall > height) return R.string.qn_table_too_tall
+      val line = lines.getLineForOffset(table.offset)
+      val high = lines.textBottom(line) - lines.getLineTop(line)
+      val room = height - tall - high
+      if (room < 0) return R.string.qn_table_too_tall
+      // Taken to the top of the next page, a line gets the padding of its font, which it does not have here: less than its height.
+      if (line > 0 && room < high) {
+        val start = lines.getLineStart(line)
+        val next = words.slice(start, table.offset + 1).paperLayout(context, page.width)
+        if (tall + next.textBottom(next.getLineForOffset(table.offset - start)) > height) return R.string.qn_table_too_tall
+      }
+    }
+    return null
   }
 
   private data class CacheKey(val table: TextTable, val width: Int, val dark: Boolean)
@@ -96,7 +127,10 @@ internal object TextTableRenderer {
     val colWidths: IntArray,
     val rowHeights: IntArray,
     val layouts: List<List<StaticLayout>>,
-  )
+  ) {
+    /** Also of the rows which are past the most that a sheet can show. */
+    val fullHeight get() = rowHeights.sum() + 2 * OUTER_GAP
+  }
 
   fun measure(
     table: TextTable,

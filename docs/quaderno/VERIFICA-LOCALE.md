@@ -34,6 +34,7 @@ Dopo un'interruzione Quaderno avvisa se ha recuperato gli ultimi tratti. Se la n
 
 1. Scrivi una voce con una casella spuntata, inserisci una tabella e scrivi una frase sotto. Seleziona le righe con la tabella e scegli **Taglia**. Incolla in fondo a una nota di prova. Riaprila e modifica una cella.
 2. Incolla ancora e verifica che le due tabelle siano indipendenti. Con Ctrl o Cmd più Maiusc+V controlla che compaiano le celle come testo.
+3. Tocca una tabella e poi una cella. I tasti **Riga** e **Colonna** aggiungono, spostano ed eliminano attorno a quella cella. Gira il tablet prima di **Applica**: la tabella resta aperta con quello che hai scritto.
 3. Prova a tagliare un paragrafo con una foto che segue il testo. Il messaggio spiega perché la foto non può seguire il taglio. La frase, la foto e gli appunti precedenti devono restare intatti. Usa il lazo per copiare una foto come oggetto del foglio.
 
 ## Blocco della nota e appunti
