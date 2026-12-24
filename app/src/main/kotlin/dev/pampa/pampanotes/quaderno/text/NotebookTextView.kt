@@ -292,7 +292,10 @@ class NotebookTextView(context: Context) : EditText(context) {
     super.onDetachedFromWindow()
   }
 
-  internal fun invalidatePageInput() = clipboard.invalidatePageInput()
+  internal fun invalidatePageInput() {
+    editor.forgetErasedTitle()
+    clipboard.invalidatePageInput()
+  }
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     if (!isEnabled) return null

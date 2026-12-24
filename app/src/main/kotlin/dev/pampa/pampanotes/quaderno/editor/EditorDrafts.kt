@@ -143,6 +143,7 @@ internal class TableDraft(table: TextTable) {
   var passed by mutableStateOf(false)
     private set
   private var began = table.rows to table.headerRow
+  private var followed = began
 
   fun change(next: List<List<String>>, row: Int = cell.first, column: Int = cell.second) {
     rows = next
@@ -152,6 +153,8 @@ internal class TableDraft(table: TextTable) {
   /** What the note has now, which can change under the sheet with an undo. Cells which nobody touched follow it. */
   fun follow(table: TextTable) {
     val note = table.rows to table.headerRow
+    if (note == followed) return
+    followed = note
     val here = rows to headerRow
     if (note != began && here != began && here != note) {
       passed = true

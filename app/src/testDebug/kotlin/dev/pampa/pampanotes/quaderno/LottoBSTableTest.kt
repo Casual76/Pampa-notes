@@ -285,6 +285,10 @@ class LottoBSTableTest {
     rule.waitForIdle()
     cell("uva").assertExists()
     rule.onNodeWithText(text(R.string.qlottobs_table_changed)).assertExists()
+    // Also when the sheet is made again, as after a rotation.
+    rule.runOnIdle { drafts.table!!.follow(live) }
+    rule.waitForIdle()
+    cell("uva").assertExists()
     rule.runOnIdle { live = fruit }
     rule.waitForIdle()
     // Nobody touched the cells of this one: it shows what the note has, and the menus stay on a cell which is there.
@@ -379,6 +383,25 @@ class LottoBSTableTest {
     assertTrue(many.performAccessibilityAction(actions[20].id, null))
     assertTrue(many.performAccessibilityAction(actions.last().id, null))
     assertEquals(listOf("t20", "t${most - 1}"), asked)
+  }
+
+  @Test fun aTitleErasedOnAPageIsNotWrittenOnTheNextOne() {
+    fun write(leave: Boolean): PageText {
+      val sheet = NotebookSheet(app)
+      sheet.wet.surfaceFactory = { _, _ -> null }
+      val tools = NotebookTools(selected = EditorTool.TEXT)
+      sheet.bind(listOf(NotePage(id = "a", text = PageText("Ottica", spans = listOf(TextSpan(0, 6, title)))), NotePage(id = "b")), 0, tools, false, true)
+      sheet.editor.setSelection(6)
+      sheet.editor.editableText.delete(0, 6)
+      ShadowLooper.idleMainLooper()
+      assertEquals(PageText(), sheet.editor.pageText)
+      sheet.bind(listOf(NotePage(id = "a"), NotePage(id = "b")), if (leave) 1 else 0, tools, false, true)
+      sheet.editor.editableText.insert(0, "luce")
+      ShadowLooper.idleMainLooper()
+      return sheet.editor.pageText
+    }
+    assertEquals(PageText("luce", spans = listOf(TextSpan(0, 4, title))), write(leave = false))
+    assertEquals(PageText("luce"), write(leave = true))
   }
 
   @Test fun aFingerScrollsTheTextAndAMouseLeavesItToTheSelection() {

@@ -128,6 +128,12 @@ class LottoBSTextTest {
     val joined = PageText("Otticaluce", spans = listOf(TextSpan(0, 6, large)))
     assertEquals("Ottica", PageTextEditor(joined).apply { replace(6, 6, "\nLa ") }.large())
     assertEquals("Ottica", PageTextEditor(joined).apply { select(6, 6); paste(PageText("\nLa ")) }.large())
+    // Written together with the break or after it, they are as the word which they come before.
+    val slanted = PageText("Otticaluce", spans = listOf(TextSpan(0, 6, large), TextSpan(6, 10, TextStyle(italic = true))))
+    val once = PageTextEditor(slanted).apply { replace(6, 6, "\nLa ") }
+    val then = PageTextEditor(slanted).apply { replace(6, 6, "\n"); replace(7, 7, "La ") }
+    assertEquals(listOf(TextSpan(0, 6, large), TextSpan(7, 14, TextStyle(italic = true))), once.page.spans)
+    assertEquals(once.page, then.page)
     val go = PendingTextEdits().apply { record(6, 0, 4) }
     val between = PageTextEditor(joined).apply { select(6, 6) }
     assertTrue(go.commit(between, "Ottica\nLa luce"))
@@ -182,6 +188,26 @@ class LottoBSTextTest {
       assertEquals(TextPreset.BODY, editor.formatting.preset)
       assertEquals("", editor.large())
     }
+    // An Enter there leaves the line empty, and what comes under it is body: a key at a time, together, or pasted.
+    fun emptied() = PageTextEditor(under("", false)).apply { replace(0, 6, ""); assertEquals(TextPreset.TITLE, formatting.preset) }
+    assertEquals("", emptied().apply { type("\nluce") }.large())
+    assertEquals("", emptied().apply { assertTrue(paste(PageText("\nluce"))) }.large())
+    for (split in listOf(listOf(5), listOf(1, 4))) {
+      val editor = emptied()
+      val edits = PendingTextEdits()
+      var at = 0
+      for (count in split) { edits.record(at, 0, count); at += count }
+      assertTrue(edits.commit(editor, "\nluce\n"))
+      assertEquals("$split", "", editor.large())
+    }
+    // Another page with the same words is not the one where it was erased.
+    assertEquals(TextPreset.BODY, emptied().apply { forgetErasedTitle() }.formatting.preset)
+    assertEquals("chosen, it is kept", TextPreset.SUBTITLE,
+      emptied().apply { applyPreset(TextPreset.SUBTITLE); forgetErasedTitle() }.formatting.preset)
+    // A large initial does not make a title of a line.
+    val initial = PageTextEditor(PageText("Ottica e luce", spans = listOf(TextSpan(0, 1, large))))
+    initial.replace(0, 13, "")
+    assertEquals(TextPreset.BODY, initial.formatting.preset)
     // Erasing more than the title is starting again.
     val all = PageTextEditor(under("luce", false))
     all.replace(0, 11, "")
