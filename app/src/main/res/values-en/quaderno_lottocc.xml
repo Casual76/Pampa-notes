@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocc_add_pdf">Add a PDF</string>
+  <string name="qlottocc_pdf_where">Where should the PDF go?</string>
+  <string name="qlottocc_pdf_where_detail">In this note its pages go after page %1$d. Undo removes them all together.</string>
+  <string name="qlottocc_pdf_here">In this note</string>
+  <string name="qlottocc_pdf_new">In a new note</string>
+  <string name="qlottocc_favorite">Favourite: %1$s</string>
+  <plurals name="qlottocc_pdf_too_many">
+    <item quantity="one">There is no room in this note for another page.</item>
+    <item quantity="other">There is no room in this note for %1$d more pages.</item>
+  </plurals>
+</resources>

@@ -749,8 +749,8 @@ private fun NotebookPages(
                     onResolveConflict = model::openConflictResolution,
                     onBack = model::close,
                     onEditorInput = model::editorInput,
-                    onAddPdf = { scope.launch {
-                      if (model.expectPdf()) {
+                    onAddPdf = { here -> scope.launch {
+                      if (model.expectPdf(here)) {
                         try {
                           pdf.launch(arrayOf("application/pdf"))
                         } catch (_: android.content.ActivityNotFoundException) {

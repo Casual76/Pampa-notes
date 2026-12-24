@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocc_add_pdf">Aggiungi un PDF</string>
+  <string name="qlottocc_pdf_where">Dove metto il PDF?</string>
+  <string name="qlottocc_pdf_where_detail">In questa nota le sue pagine vanno dopo la pagina %1$d. Annulla le toglie tutte insieme.</string>
+  <string name="qlottocc_pdf_here">In questa nota</string>
+  <string name="qlottocc_pdf_new">In una nota nuova</string>
+  <string name="qlottocc_favorite">Preferito: %1$s</string>
+  <plurals name="qlottocc_pdf_too_many">
+    <item quantity="one">In questa nota non c’è posto per un’altra pagina.</item>
+    <item quantity="other">In questa nota non c’è posto per altre %1$d pagine.</item>
+  </plurals>
+</resources>

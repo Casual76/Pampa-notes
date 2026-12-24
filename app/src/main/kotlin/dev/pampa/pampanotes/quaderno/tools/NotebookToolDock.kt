@@ -76,6 +76,8 @@ internal fun toolDock(
   onEyedropper: (() -> Unit)? = null,
   /** Dove sono scorsi gli strumenti su un telefono: chi tiene la capsula lo ritrova dopo selezione e contagocce. */
   scroll: ScrollState = rememberScrollState(),
+  /** D32 · The first three favourites next to the pens, at one touch: only where nothing else has to scroll away for them. */
+  favorites: Boolean = false,
   wheelPosition: ((Float) -> Unit)? = null,
 ): DockFace {
   val namespace = rememberFluidGlassNamespace()
@@ -184,6 +186,7 @@ internal fun toolDock(
               else origin = tool
             }
           }
+          if (favorites && tool == EditorTool.HIGHLIGHTER) FavoriteDots(tools, dark) { onTools(tools.withPreset(it)) }
         }
       }
       ToolAnchor(Options.Guide, namespace) {
