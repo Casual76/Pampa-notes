@@ -249,6 +249,12 @@ internal class SheetBitmaps(
     }
   }
 
+  /** Something in view was asked for while it could not be read yet. */
+  private var putOff = false
+
+  /** Whether the sheet has to ask again, now that it can. */
+  fun takePutOff(): Boolean = putOff.also { putOff = false }
+
   fun get(sheet: NotebookSheet, asset: Asset, index: Int?, allowLoad: Boolean): Bitmap? {
     if (paused || sheet.transform == null || asset.sha256 in missingMedia) return null
     val edge = minOf(maxEdge, if (index == null) 1280 else 2048)
@@ -267,7 +273,9 @@ internal class SheetBitmaps(
     }
     // Se il lato aumenta aspettiamo il risultato: solo il nuovo disegno saprà se serve davvero ingrandire.
     if (index == null && asset in queuedPhotos) return fallback?.second
-    if (allowLoad && key.canStart() && key !in active && key !in failed) startLoad(sheet, key, isPrefetch = false)
+    if (key.canStart() && key !in active && key !in failed) {
+      if (allowLoad) startLoad(sheet, key, isPrefetch = false) else putOff = true
+    }
     return fallback?.second
   }
 

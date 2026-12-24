@@ -28,10 +28,14 @@ class LottoVPenDeviceTest : LongNoteDeviceBench() {
         checks.movementBetweenPointerTransitionsIsNotATap()
         checks.draggingTheRulerIgnoresASeparatePalm()
         checks.navigationSeparatesTapsAndReleasesBothRulerHandles()
+        checks.theSheetGoesAwayUnderThePen()
+        checks.theHandHoldsTheRulerWhileThePenDraws()
+        checks.theHandKeepsTheRulerThroughThePen()
+        checks.aLetterWhichComesBackUpMakesRoom()
         yield()
       }
       checks.stationaryReflowAtFractionalScale()
     }
-    report("phase=verified repeats=30 cases=17 widths=14")
+    report("phase=verified repeats=30 cases=21 widths=14")
   }
 }

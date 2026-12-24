@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.MotionEvent.*
 import android.view.View.MeasureSpec
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
+import dev.pampa.pampanotes.core.quaderno.input.SheetRuler
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -39,7 +40,17 @@ internal class PenContactChecks(context: Context) {
     now += 1_000
   }
 
-  private fun send(action: Int, vararg points: Tip, pressed: Boolean = false) {
+  /** One MOVE which carries all of [path]: the last one is where the pen is, the others are its history. */
+  private fun sweep(vararg path: Tip) {
+    val props = arrayOf(MotionEvent.PointerProperties().apply { id = pen.id; toolType = TOOL_TYPE_STYLUS })
+    fun at(tip: Tip) = arrayOf(MotionEvent.PointerCoords().apply { x = tip.x; y = tip.y; pressure = .6f; touchMajor = tip.size })
+    now += 10
+    val event = MotionEvent.obtain(down, now, ACTION_MOVE, 1, props, at(path.first()), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    for (tip in path.drop(1)) { now += 5; event.addBatch(now, at(tip), 0) }
+    try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  private fun send(action: Int, vararg points: Tip, pressed: Boolean = false, withdrawn: Boolean = false) {
     now += 10
     if (action == ACTION_DOWN) down = now
     val props = Array(points.size) { i -> MotionEvent.PointerProperties().apply {
@@ -54,7 +65,7 @@ internal class PenContactChecks(context: Context) {
     } }
     val source = if (points.any { it.id == pen.id }) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
     val event = MotionEvent.obtain(down, now, action, points.size, props, coords, 0,
-      if (pressed) BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, source, 0)
+      if (pressed) BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, source, if (withdrawn) FLAG_CANCELED else 0)
     try {
       if (action == ACTION_HOVER_MOVE || action == ACTION_HOVER_ENTER) sheet.dispatchGenericMotionEvent(event)
       else sheet.dispatchTouchEvent(event)
@@ -491,6 +502,246 @@ internal class PenContactChecks(context: Context) {
       send(ACTION_UP, first)
       assertEquals(ruler, sheet.ruler)
     } finally { sheet.rulerVisible = false }
+  }
+
+  /** Lotto BR · Another app, the notifications, a turn of the tablet: the stroke stays as far as it got. */
+  fun theSheetGoesAwayUnderThePen() {
+    for (hidden in listOf(false, true)) {
+      fun leave() {
+        for (back in listOf(false, true)) if (hidden) sheet.onVisibilityAggregated(back) else sheet.onWindowFocusChanged(back)
+      }
+      open()
+      send(ACTION_DOWN, pen)
+      send(ACTION_MOVE, pen.copy(x = 420f))
+      send(ACTION_MOVE, pen.copy(x = 520f, y = 380f))
+      leave()
+      val stroke = sheet.page.strokes.single()
+      assertEquals(3, stroke.points.size)
+      assertEquals(1, changes)
+      // What is left of that contact is nobody's.
+      send(ACTION_MOVE, pen.copy(x = 620f))
+      send(ACTION_UP, pen.copy(x = 620f))
+      assertSame(stroke, sheet.page.strokes.single())
+      freshDot(2)
+
+      // An accent, and a line which came back to where it began in a single delivery.
+      open()
+      send(ACTION_DOWN, pen)
+      send(ACTION_MOVE, pen.copy(x = pen.x + 6f * density))
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(1, sheet.page.strokes.size)
+      open()
+      send(ACTION_DOWN, pen)
+      sweep(pen.copy(x = 420f), pen.copy(x = 440f, y = 360f), pen.copy(x = 321f))
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(4, sheet.page.strokes.single().points.size)
+
+      // A pen which was only resting has not written.
+      open()
+      send(ACTION_DOWN, pen)
+      sweep(pen, pen.copy(x = pen.x + density))
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(0, changes)
+
+      // A finger in view may be the one which pulls down the notifications.
+      open(useFinger = true)
+      send(ACTION_DOWN, finger)
+      send(ACTION_MOVE, finger.copy(x = 560f))
+      leave()
+      send(ACTION_UP, finger.copy(x = 560f))
+      assertEquals(if (hidden) 1 else 0, sheet.page.strokes.size)
+
+      // The eraser gives up, and what it was crossing is whole.
+      open()
+      dot()
+      val written = sheet.page
+      sheet.bind(sheet.pages, 0, sheet.tools.copy(selected = EditorTool.ERASER), false, false)
+      send(ACTION_DOWN, pen.copy(x = 200f))
+      send(ACTION_MOVE, pen.copy(x = 420f))
+      assertTrue(sheet.displayedStrokes().isEmpty())
+      leave()
+      send(ACTION_UP, pen.copy(x = 420f))
+      assertSame(written, sheet.page)
+    }
+  }
+
+  /** Lotto BR · Two fingers hold the ruler, and the pen draws along it. */
+  fun theHandHoldsTheRulerWhileThePenDraws() {
+    open()
+    sheet.rulerVisible = true
+    try {
+      val first = finger.copy(x = 400f, y = 390f)
+      val second = finger.copy(x = 700f, y = 390f, id = 9)
+      val third = 2 shl ACTION_POINTER_INDEX_SHIFT
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
+      val held = requireNotNull(sheet.ruler)
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 450f))
+      send(ACTION_MOVE, first, second, tip.copy(x = 600f))
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 600f))
+      assertEquals(1, sheet.page.strokes.size)
+      assertTrue(sheet.page.strokes.single().points.size >= 3)
+      assertEquals(held, sheet.ruler)
+      // The line is done and the hand is still there: it moves the ruler, not the page.
+      val view = sheet.transform
+      send(ACTION_MOVE, first.copy(y = 400f), second.copy(x = 730f, y = 400f))
+      send(ACTION_MOVE, first.copy(y = 430f), second.copy(x = 760f, y = 430f))
+      assertEquals(view, sheet.transform)
+      val moved = requireNotNull(sheet.ruler)
+      assertTrue("$moved", moved.cy > held.cy + 30)
+      // A finger goes away while the pen draws again: the other one still holds it.
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 500f))
+      send(ACTION_POINTER_UP, first, second, tip.copy(x = 500f))
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), second, tip.copy(x = 500f))
+      assertEquals(2, sheet.page.strokes.size)
+      send(ACTION_MOVE, second.copy(y = 450f))
+      assertEquals(moved.cy + 60, requireNotNull(sheet.ruler).cy, 1.0)
+      send(ACTION_UP, second.copy(y = 450f))
+      assertEquals(view, sheet.transform)
+      // Both go away under the pen: nothing is left to hold, and the next touch is a touch like any other.
+      send(ACTION_DOWN, pen.copy(y = 120f))
+      send(ACTION_UP, pen.copy(y = 120f))
+      assertEquals(3, sheet.page.strokes.size)
+    } finally { sheet.rulerVisible = false }
+  }
+
+  /** Lotto BR · Whatever happens to the pen or lands beside it, the page does not move under the fingers on the ruler. */
+  fun theHandKeepsTheRulerThroughThePen() {
+    val first = finger.copy(x = 400f, y = 390f)
+    val second = finger.copy(x = 700f, y = 390f, id = 9)
+    val side = palm.copy(x = 900f, y = 700f, id = 7)
+    val next = 1 shl ACTION_POINTER_INDEX_SHIFT
+    val third = 2 shl ACTION_POINTER_INDEX_SHIFT
+    val fourth = 3 shl ACTION_POINTER_INDEX_SHIFT
+    fun round(what: String, pen: () -> Unit) {
+      open()
+      sheet.rulerVisible = true
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      try {
+        send(ACTION_DOWN, first)
+        send(ACTION_POINTER_DOWN or next, first, second)
+        pen()
+        val view = sheet.transform
+        val held = requireNotNull(sheet.ruler)
+        send(ACTION_MOVE, first, second.copy(x = 705f))
+        send(ACTION_MOVE, first.copy(y = 430f), second.copy(x = 730f, y = 430f))
+        assertEquals(what, view, sheet.transform)
+        assertTrue(what, requireNotNull(sheet.ruler).cy > held.cy + 30)
+        send(ACTION_POINTER_UP or next, first, second)
+        send(ACTION_UP, first)
+      } finally { sheet.rulerVisible = false }
+    }
+    round("the tip took the ruler and not its edge") {
+      val tip = pen.copy(x = 540f, y = 385f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_UP or third, first, second, tip)
+      assertTrue(sheet.page.strokes.isEmpty())
+    }
+    round("Android took the tip back") {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 420f))
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 420f), withdrawn = true)
+      assertTrue(sheet.page.strokes.isEmpty())
+    }
+    round("the side of the hand rests") {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_DOWN or fourth, first, second, tip, side)
+      send(ACTION_MOVE, first, second, tip.copy(x = 420f), side)
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 420f), side)
+      assertEquals(1, sheet.page.strokes.size)
+      send(ACTION_MOVE, first, second, side)
+      send(ACTION_POINTER_UP or third, first, second, side)
+    }
+    // The hand changes its hold while the pen draws: whoever held the ruler is gone, and the page stays where it is.
+    open()
+    sheet.rulerVisible = true
+    try {
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      val alone = first.copy(x = 540f)
+      val left = finger.copy(x = 400f, y = 390f, id = 5)
+      val tip = pen.copy(x = 300f, y = 200f)
+      val view = sheet.transform
+      send(ACTION_DOWN, alone)
+      send(ACTION_POINTER_DOWN or next, alone, tip)
+      send(ACTION_MOVE, alone, tip.copy(x = 420f))
+      send(ACTION_POINTER_DOWN or third, alone, tip.copy(x = 420f), left)
+      send(ACTION_POINTER_DOWN or fourth, alone, tip.copy(x = 420f), left, second)
+      send(ACTION_POINTER_UP, alone, tip.copy(x = 420f), left, second)
+      send(ACTION_POINTER_UP, tip.copy(x = 420f), left, second)
+      assertEquals(1, sheet.page.strokes.size)
+      send(ACTION_MOVE, left, second)
+      send(ACTION_MOVE, left, second.copy(x = 730f))
+      assertEquals(view, sheet.transform)
+      send(ACTION_POINTER_UP or next, left, second.copy(x = 730f))
+      send(ACTION_UP, left)
+      // A new gesture away from the ruler zooms as always.
+      val low = finger.copy(x = 400f, y = 600f, id = 5)
+      val wide = finger.copy(x = 700f, y = 600f, id = 9)
+      send(ACTION_DOWN, low)
+      send(ACTION_POINTER_DOWN or next, low, wide)
+      send(ACTION_MOVE, low, wide.copy(x = 760f))
+      send(ACTION_MOVE, low, wide.copy(x = 860f))
+      assertNotEquals(view, sheet.transform)
+      send(ACTION_POINTER_UP or next, low, wide.copy(x = 860f))
+      send(ACTION_UP, low)
+    } finally { sheet.rulerVisible = false }
+    // Letting the ruler go is not a second touch on its middle, after the one of the pen.
+    open()
+    sheet.rulerVisible = true
+    try {
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      val middle = first.copy(x = 515f)
+      val tip = pen.copy(x = 560f, y = 385f)
+      send(ACTION_DOWN, middle)
+      send(ACTION_POINTER_DOWN or next, middle, second)
+      send(ACTION_POINTER_DOWN or third, middle, second, tip)
+      send(ACTION_POINTER_UP or third, middle, second, tip)
+      send(ACTION_POINTER_UP or next, middle, second)
+      send(ACTION_UP, middle)
+      assertEquals(0, requireNotNull(sheet.ruler).displayDegrees)
+      now += 1_000
+      repeat(2) { send(ACTION_DOWN, first.copy(x = 540f)); send(ACTION_UP, first.copy(x = 540f)) }
+      assertEquals("two real touches still turn it", 45, requireNotNull(sheet.ruler).displayDegrees)
+    } finally { sheet.rulerVisible = false }
+    // A finger which left and another one far from the ruler, which Android gives the same number.
+    open()
+    sheet.rulerVisible = true
+    sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+    try {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or next, first, second)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_UP or next, first, second, tip)
+      send(ACTION_POINTER_DOWN or third, first, tip, second.copy(x = 200f, y = 700f))
+      send(ACTION_POINTER_UP or next, first, tip, second.copy(x = 200f, y = 700f))
+      val held = requireNotNull(sheet.ruler)
+      send(ACTION_MOVE, first, second.copy(x = 300f, y = 760f))
+      assertEquals(held, sheet.ruler)
+      send(ACTION_MOVE, first.copy(y = 420f), second.copy(x = 300f, y = 760f))
+      assertEquals(held.cy + 30, requireNotNull(sheet.ruler).cy, 1.0)
+      assertEquals(held.degrees, requireNotNull(sheet.ruler).degrees, .001)
+    } finally { sheet.rulerVisible = false }
+  }
+
+  /** Lotto BR · A «u» at the end of the sheet goes down and comes back up: there is room under it anyway. */
+  fun aLetterWhichComesBackUpMakesRoom() {
+    open()
+    sheet.bind(NotePage(height = 900f), sheet.tools, false, false)
+    size()
+    send(ACTION_DOWN, pen.copy(y = 400f))
+    send(ACTION_MOVE, pen.copy(x = 360f, y = 700f))
+    send(ACTION_UP, pen.copy(x = 400f, y = 400f))
+    assertEquals(1, sheet.page.strokes.size)
+    assertTrue("${sheet.page.height}", sheet.page.height > 900f)
   }
 
   private fun size(width: Int = 1080) {

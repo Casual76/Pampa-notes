@@ -99,6 +99,29 @@ class LottoBPHandoutsTest {
     assertEquals(after, open.state.value.page)
   }
 
+  /** Lotto BR · No room on the drive: the photos which the note already has can still be looked at. */
+  @Test fun afterASaveWhichFailedWhatIsOnTheDiskCanBeRead() {
+    val (photo, file) = asset("foto", "image/png")
+    val (fresh, other) = asset("nuova", "image/png")
+    val image = PageImage(id = "i", asset = photo, left = 100f, top = 100f, width = 300f, height = 200f)
+    val note = store.save(NotebookDocument(pages = listOf(NotePage(images = listOf(image)))), mapOf(photo.sha256 to file))
+    var full = true
+    val open = NotebookSession(note) { next, files -> if (full) throw java.io.IOException("full") else store.save(next, files) }
+    assertTrue(open.canRead(photo))
+    assertTrue(open.addImage(note.pages.single().id, image.copy(id = "n", asset = fresh), other))
+    assertFalse(kotlinx.coroutines.runBlocking { open.flush() })
+    assertTrue(open.canRead(photo))
+    assertFalse("this one is not there yet", open.canRead(fresh))
+    // The same picture chosen again waits too, but the one of before is where it was.
+    assertTrue(open.addImage(note.pages.single().id, image.copy(id = "again", top = 400f), file))
+    assertFalse(kotlinx.coroutines.runBlocking { open.flush() })
+    assertTrue(open.canRead(photo))
+    full = false
+    open.retry()
+    assertTrue(kotlinx.coroutines.runBlocking { open.flush() })
+    assertTrue(open.canRead(fresh))
+  }
+
   private fun session(paginated: Boolean, image: PageImage, file: File): NotebookSession {
     val note = store.save(NotebookDocument(pages = listOf(NotePage(height = 1_000f, images = listOf(image))), paginated = paginated),
       mapOf(image.asset.sha256 to file))

@@ -118,23 +118,24 @@ class NotebookInkRenderer internal constructor(
    * [uncovered] tells how far each tape is uncovered, from 0 to 1: its wash goes under the ink. [skip] names strokes
    * that another layer is showing (D40: the low-latency layer), [pieces] what stands in for a stroke while the eraser
    * is passing (D41): the snapshot, its index and its cached geometry stay those of the page, and the pieces of a tape
-   * take its uncovered fraction.
+   * take its uncovered fraction. [marker] is the highlighter still under the pen, over the others and under the ink: where
+   * it will be when it is lifted.
    */
   internal fun drawSnapshot(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean, deferTape: Boolean = false,
     uncovered: ((String) -> Float)? = null, skip: Set<String> = emptySet(),
     pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
-    viewport: InkViewport? = null,
+    viewport: InkViewport? = null, marker: PenStroke? = null,
   ) {
     drawLayer(canvas, strokes, toScreen, dark, if (deferTape) InkLayer.BEHIND_TEXT else InkLayer.ALL,
-      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces, lifted = lifted, viewport = viewport)
+      snapshot = true, uncovered = uncovered, skip = skip, pieces = pieces, lifted = lifted, viewport = viewport, live = marker)
   }
 
   internal fun drawLayer(
     canvas: Canvas, strokes: List<PenStroke>, toScreen: Matrix, dark: Boolean,
     layer: InkLayer, snapshot: Boolean = false, uncovered: ((String) -> Float)? = null,
     skip: Set<String> = emptySet(), pieces: ((PenStroke) -> List<PenStroke>?)? = null, lifted: Lifted? = null,
-    viewport: InkViewport? = null,
+    viewport: InkViewport? = null, live: PenStroke? = null,
   ) {
     val observer = index.stats
     onSheet(canvas, toScreen) {
@@ -188,6 +189,7 @@ class NotebookInkRenderer internal constructor(
         if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush == Brush.HIGHLIGHTER) {
           drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f, observer)
         }
+        if (live != null) render(canvas, live, listOf(0 until live.points.size), toScreen, dark, null, observer)
         index.visitPens(drawStroke)
         if (lifted != null) for (stroke in lifted.strokes) if (stroke.brush != Brush.HIGHLIGHTER && stroke.brush != Brush.TAPE) {
           drawLifted(canvas, stroke, lifted.matrix, toScreen, dark, 0f, 0f, observer)
@@ -628,12 +630,6 @@ class NotebookInkRenderer internal constructor(
       }
       if (liveNativeRejected) return false
       val inProgress = liveNativeStroke ?: return false
-      fun safeOrientation(raw: Float?): Float {
-        val rad = raw ?: return StrokeInput.NO_ORIENTATION
-        val wrapped = rad.mod(TWO_PI_F)
-        // H1 · libink.so impone strettamente [0, 2*pi): valori negativi minuscoli possono arrotondare a 2*pi in IEEE-754.
-        return if (!wrapped.isFinite() || wrapped < 0f || wrapped >= TWO_PI_F) 0f else wrapped
-      }
       liveRealBatch.clear()
       var lastX = liveNativeLastX
       var lastY = liveNativeLastY
@@ -715,7 +711,14 @@ class NotebookInkRenderer internal constructor(
     return false
   }
 
-  private fun nativeStroke(stroke: PenStroke, color: Int): Stroke? {
+  /** H1 · libink.so impone strettamente [0, 2*pi): valori negativi minuscoli possono arrotondare a 2*pi in IEEE-754. */
+  private fun safeOrientation(raw: Float?): Float {
+    val rad = raw ?: return StrokeInput.NO_ORIENTATION
+    val wrapped = rad.mod(TWO_PI_F)
+    return if (!wrapped.isFinite() || wrapped < 0f || wrapped >= TWO_PI_F) 0f else wrapped
+  }
+
+  internal fun nativeStroke(stroke: PenStroke, color: Int): Stroke? {
     val p = stroke.points
     val batch = MutableStrokeInputBatch()
     var moved = false
@@ -723,12 +726,14 @@ class NotebookInkRenderer internal constructor(
       if (i > 0) {
         if (p.timeMs(i) - p.timeMs(i - 1) > 1000) return null
         if (p.x(i) != p.x(i - 1) || p.y(i) != p.y(i - 1)) moved = true
+        // As under the pen: a sample which differs only in its pressure is refused, and the whole stroke with it.
+        else if (p.timeMs(i) == p.timeMs(i - 1)) continue
       }
       batch.add(
         InputToolType.STYLUS, p.x(i), p.y(i), p.timeMs(i).toLong(),
         pressure = p.pressure(i) ?: StrokeInput.NO_PRESSURE,
-        tiltRadians = p.tilt(i)?.coerceAtMost((PI / 2).toFloat()) ?: StrokeInput.NO_TILT,
-        orientationRadians = p.orientation(i)?.mod((2 * PI).toFloat()) ?: StrokeInput.NO_ORIENTATION,
+        tiltRadians = p.tilt(i)?.coerceIn(0f, HALF_PI_F) ?: StrokeInput.NO_TILT,
+        orientationRadians = safeOrientation(p.orientation(i)),
       )
     }
     if (!moved) return null
