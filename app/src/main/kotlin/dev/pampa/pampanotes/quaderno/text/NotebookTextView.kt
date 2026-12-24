@@ -249,6 +249,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val batch = batching
     if (composing) clearComposingText()
     batching = false
+    edgesAfterBatch.clear()
     settle()
     if (batch) {
       while (afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
@@ -266,9 +267,17 @@ class NotebookTextView(context: Context) : EditText(context) {
     batching = false
     settle()
     while (!batching && afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
-    val edge = edgeAfterBatch
-    edgeAfterBatch = null
-    if (edge != null) atEdge(edge)
+    if (batching || edgesAfterBatch.isEmpty()) return
+    val edges = edgesAfterBatch.toList()
+    edgesAfterBatch.clear()
+    for (edge in edges) {
+      // The first one has taken away what was between the two pages: the others are in the middle of the text now.
+      if (!atEdge(edge) && settled) when (edge) {
+        TextEdge.ERASE_BEFORE -> super.onKeyDown(KeyEvent.KEYCODE_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        TextEdge.ERASE_AFTER -> super.onKeyDown(KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL))
+        else -> Unit
+      }
+    }
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -536,15 +545,22 @@ class NotebookTextView(context: Context) : EditText(context) {
   /** D78 · A key at one of the two ends of the text, where it goes on in another page. True when it was for that page. */
   internal var onTextEdge: ((TextEdge) -> Boolean)? = null
 
-  internal fun eraseBefore(): Boolean = eraseMarker() || atEdge(TextEdge.ERASE_BEFORE)
+  internal fun eraseBefore(): Boolean =
+    // In the middle of a sentence there is no sign to take away, whatever its line looks like.
+    if (selectionStart == 0 && selectionEnd == 0 && comesFromAbove()) atEdge(TextEdge.ERASE_BEFORE)
+    else eraseMarker() || atEdge(TextEdge.ERASE_BEFORE)
   internal fun eraseAfter(): Boolean = atEdge(TextEdge.ERASE_AFTER)
 
   /** The return at the end of this text begins the next page: below it nothing can be seen. */
   internal var goesOn: () -> Boolean = { false }
+  /** What was written here is still to be put where it has room, and with it who writes. */
+  internal var goingOn: () -> Boolean = { false }
+  /** The first line of this text began on the page before. */
+  internal var comesFromAbove: () -> Boolean = { false }
   /** The end of what can be seen of the text. */
   internal val shownEnd get() = if (length() > 0 && text[length() - 1] == '\n' && goesOn()) length() - 1 else length()
 
-  private var edgeAfterBatch: TextEdge? = null
+  private val edgesAfterBatch = ArrayDeque<TextEdge>()
 
   private fun atEdge(edge: TextEdge): Boolean {
     val at = selectionEnd
@@ -560,7 +576,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     if (!there || onTextEdge == null) return false
     if (batching && !changing && !updating && !edits.pending && !isComposingText) {
       // The keyboard is in the middle of its commands: this one is done when it has finished.
-      edgeAfterBatch = edge
+      edgesAfterBatch.addLast(edge)
       return true
     }
     return settled && onTextEdge?.invoke(edge) == true
@@ -718,6 +734,11 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   private fun notifySelection() {
+    if (selectionStart == selectionEnd && selectionEnd == length() && shownEnd < length() && !goingOn()) {
+      // Under the last line of a page there is only the return which begins the next one: a finger put there means that line.
+      updating = true
+      try { setSelection(shownEnd) } finally { updating = false }
+    }
     val start = selectionStart
     val end = selectionEnd
     if (start !in 0..editor.page.value.length || end !in 0..editor.page.value.length) return

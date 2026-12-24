@@ -10,8 +10,9 @@ import dev.pampa.pampanotes.core.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView.Companion.MARGIN
 import kotlin.math.roundToInt
 
-/** More than a sheet of ordinary words: of a long text only the first part has to be laid out to know where its page ends. */
+/** More than a sheet of ordinary words, or of short lines: of a long text only the first part has to be laid out to know where its page ends. */
 private const val MEASURED = 3_000
+private const val MEASURED_LINES = 100
 
 /** From [offset] on there is something to see: a word, a photo, a table, the sign of a list, a line which is coloured. */
 internal fun PageText.showsFrom(offset: Int): Boolean =
@@ -30,8 +31,14 @@ internal fun NotePage.textEnd(context: Context, caret: Int? = null): Int? {
   if (length == 0 || width.roundToInt() <= 2 * MARGIN) return null
   val room = height.toInt() - 2 * MARGIN
   var measured = MEASURED
+  var lineCount = MEASURED_LINES
   while (true) {
     var take = minOf(length, measured)
+    var returns = 0
+    for (i in 0 until take) if (text.value[i] == '\n' && ++returns == lineCount) {
+      take = i + 1
+      break
+    }
     if (take < length && text.value[take].isLowSurrogate()) take++
     val whole = take == length
     val lines = (if (whole) text else text.slice(0, take)).paperLayout(context, width)
@@ -46,6 +53,7 @@ internal fun NotePage.textEnd(context: Context, caret: Int? = null): Int? {
       }
     } else if (whole) return null
     measured *= 3
+    lineCount *= 3
   }
 }
 

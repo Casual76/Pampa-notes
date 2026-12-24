@@ -31,7 +31,7 @@ class LottoCHTextDeviceTest : LongNoteDeviceBench() {
         noteId = note.info.id
         pageCursor = PageCursor()
         commitPage = { old, next -> session.editFrom(old, next, editor.inputBatch) }
-        onFlowText = { flowText(session, null, it) }
+        onFlowText = { written, _ -> flowText(session, null, written) }
         bind(note.pages, 0, NotebookTools(selected = EditorTool.TEXT), false, true)
         measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
         layout(0, 0, 1080, 780)

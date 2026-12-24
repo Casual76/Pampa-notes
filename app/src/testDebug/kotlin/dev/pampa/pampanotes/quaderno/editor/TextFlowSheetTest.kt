@@ -209,6 +209,18 @@ class TextFlowSheetTest {
     assertEquals(note.pages, store.load("s").pages)
   }
 
+  /** In Samsung Notes one goes down with the return key to write beside a page of a handout: those lines are not pages of their own. */
+  @Test fun emptyLinesDoNotMakePagesAndWordsGoOverAHandout() {
+    val pdf = Asset("d".repeat(64), 9, "application/pdf")
+    fun note(body: String) = NotebookDocument(info = NoteInfo(conversion = ConversionNotice()), paginated = true,
+      pages = listOf(page("a", body), page("b"), page("c")).mapIndexed { i, page -> page.copy(pdf = PdfBackground(pdf, i)) })
+    val empty = note("\n".repeat(400))
+    assertSame(empty, empty.withFlowingText(app))
+    val laid = note("uno" + "\n".repeat(4) + "due" + "\n".repeat(400)).withFlowingText(app)
+    assertEquals(listOf("a", "b", "c"), laid.pages.map { it.id })
+    assertEquals(listOf("uno", "due", ""), laid.pages.map { it.text.value.trim() })
+  }
+
   /** Not everything which is in the text was typed: a table, a photo, or a page which is turned. */
   @Test fun whatACommandPutsInTheTextGoesOnToo() {
     open(page("a", "uno\ndue\ntre"))
@@ -266,6 +278,30 @@ class TextFlowSheetTest {
     assertTrue(session.state.value.canRedo)
   }
 
+  /** Under the last line there is the margin: who touches it goes on with that line, and not with the first one of the next page. */
+  @Test fun theMarginAtTheBottomIsOfTheLastLine() {
+    open(page("a", "uno\ndue\ntre"))
+    rule.runOnIdle { sheet().editor.setSelection(11); connection().commitText("\nquattro", 1) }
+    pause()
+    rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    rule.runOnIdle {
+      val field = sheet().editor
+      assertEquals("uno\ndue\ntre\n", field.text.toString())
+      field.setSelection(field.length())
+      assertEquals(11, field.selectionEnd)
+      connection().commitText("!", 1)
+      // The lines are still where they were, and the page is not longer than its paper.
+      press(KeyEvent.KEYCODE_DPAD_DOWN)
+      assertNotEquals("a", sheet().page.id)
+      press(KeyEvent.KEYCODE_DPAD_UP)
+      assertEquals("a", sheet().page.id)
+      assertTrue(sheet().editor.selectionEnd in 8..12)
+    }
+    pause()
+    assertEquals(listOf("uno\ndue\ntre!", "quattro"), texts)
+  }
+
   /** A correction which counted on the page of before is not made on another word. */
   @Test fun aPlaceOfThePageBeforeIsNotAPlaceOfThisOne() {
     open(page("a", "a\nb\nc"))
@@ -274,15 +310,16 @@ class TextFlowSheetTest {
     rule.runOnIdle {
       sheet().flowText()
       assertEquals(listOf("a\nb\nc", "quattro"), texts)
-      ime.setSelection(0, 1)
-      ime.commitText("!", 1)
+      // «a» with its capital, on the page of before: here it would be another word, and it is not done at all.
+      assertFalse(ime.setSelection(0, 1))
+      assertFalse(ime.commitText("A", 1))
     }
     pause()
-    assertEquals(listOf("a\nb\nc", "quattro!"), texts)
+    assertEquals(listOf("a\nb\nc", "quattro"), texts)
     // The one which the keyboard is given afterwards can go where it wants.
     rule.runOnIdle { connection().run { setSelection(0, 1); commitText("Q", 1) } }
     pause()
-    assertEquals(listOf("a\nb\nc", "Quattro!"), texts)
+    assertEquals(listOf("a\nb\nc", "Quattro"), texts)
   }
 
   @Test fun theKeyboardErasesBetweenTwoPagesAlsoInTheMiddleOfItsCommands() {
@@ -376,5 +413,123 @@ class TextFlowSheetTest {
     rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
     ready()
     assertEquals(listOf(""), texts)
+  }
+
+  /** While a long text is being laid out one can go back, or go on writing: the answer of before is not for now. */
+  @Test fun whatWasBeingLaidOutDoesNotUndoAnUndo() {
+    val body = (1..2_500).joinToString("\n") { "riga $it" }
+    open(page("a", body))
+    rule.runOnIdle {
+      sheet().editor.setSelection(0)
+      connection().commitText("x", 1)
+      ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+    }
+    repeat(6) { pause() }
+    assertEquals(listOf(body), texts)
+    assertTrue(session.state.value.canRedo)
+    // The same when a word is still being composed: it is not cut in two places.
+    rule.runOnIdle {
+      sheet().editor.setSelection(sheet().editor.length())
+      connection().commitText("\nfine", 1)
+      ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+      connection().setComposingText(" della", 1)
+    }
+    repeat(4) { pause() }
+    assertEquals(1, texts.size)
+    rule.runOnIdle { connection().commitText(" della lezione", 1) }
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS); texts.size > 1 }
+    pause()
+    assertEquals("$body\nfine della lezione", session.state.value.document.pages.joinToString("") { it.text.value })
+    assertTrue(texts.last().endsWith("fine della lezione"))
+  }
+
+  /** Closed at once, a long text is on its pages when the note is opened again. */
+  @Test fun closingDoesNotLeaveTheLinesOutOfThePage() {
+    open(page("a"))
+    rule.runOnIdle {
+      connection().commitText((1..2_500).joinToString("\n") { "riga $it" }, 1)
+      ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+      model.close()
+    }
+    ready()
+    assertNull(model.session)
+    assertEquals(834, store.load("n").pages.size)
+  }
+
+  @Test fun aSentenceQuotedOnTwoPagesIsStillAQuotationAfterBackspace() {
+    open(page("a", "uno\ndue"))
+    val long = "parola".repeat(30)
+    rule.runOnIdle {
+      sheet().editor.setSelection(7)
+      connection().commitText("\n$long", 1)
+      sheet().editor.toggleQuote()
+    }
+    pause()
+    rule.runOnIdle { if (session.state.value.index == 0) sheet().selectPage(session, null, 1) }
+    ready()
+    rule.runOnIdle { sheet().editor.setSelection(0); connection().run { beginBatchEdit(); repeat(2) { deleteSurroundingText(1, 0) }; endBatchEdit() } }
+    pause()
+    val pages = session.state.value.document.pages
+    assertEquals(long.length - 2, pages.joinToString("") { it.text.value }.removePrefix("uno\ndue\n").length)
+    assertTrue(pages.all { page -> page.text.paragraphs.any { it.style.quote } })
+  }
+
+  /** A return in the middle of a word which goes on below: who writes goes there, although no letter has moved. */
+  @Test fun aReturnAtTheEndOfAFullPageGoesToTheNextOne() {
+    open(page("a", "uno\ndue"))
+    rule.runOnIdle { sheet().editor.setSelection(7); connection().commitText("\n" + "parola".repeat(30), 1) }
+    pause()
+    rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    val below = session.state.value.document.pages[1]
+    rule.runOnIdle { sheet().editor.setSelection(sheet().editor.length()); connection().commitText("\n", 1) }
+    pause()
+    assertEquals(below.text, session.state.value.document.pages[1].text)
+    assertEquals(Triple(below.id, 0, 0), rule.runOnIdle { caret() })
+  }
+
+  /** The paper stays as large as it was, one page under the other and one page at a time. */
+  @Test fun goingOnKeepsTheZoomAndTheCaretInSight() = zoomed(book = false)
+
+  @Test fun goingOnKeepsTheZoomInABookToo() = zoomed(book = true)
+
+  private fun zoomed(book: Boolean) {
+    val note = NotebookDocument(info = NoteInfo(id = "n"), paginated = true, pages = listOf(page("a", "uno\ndue\ntre")))
+    val session = dev.pampa.pampanotes.core.quaderno.editing.NotebookSession(note) { saved, _ -> saved.copy(revision = saved.revision + 1) }
+    val tools = dev.pampa.pampanotes.quaderno.tools.NotebookTools(selected = dev.pampa.pampanotes.quaderno.tools.EditorTool.TEXT)
+    val sheet = NotebookSheet(app).apply {
+      wet.surfaceFactory = { _, _ -> null }
+      noteId = "n"
+      pageCursor = PageCursor()
+      commitPage = { old, next -> session.editFrom(old, next, editor.inputBatch) }
+      onFlowText = { written, _ -> flowText(session, null, written) }
+      bind(note.pages, 0, tools, false, true, horizontalPaging = book)
+    }
+    fun layout() {
+      sheet.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
+      sheet.layout(0, 0, 1080, 300)
+      ShadowLooper.idleMainLooper()
+    }
+    layout()
+    sheet.zoomStep(2.0)
+    layout()
+    val zoom = sheet.transform!!.zoom
+    assertEquals(2.0, zoom, .01)
+    sheet.editor.requestFocus()
+    sheet.editor.setSelection(11)
+    layout()
+    val ime = requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo()))
+    for (word in listOf("\nquattro", "\ncinque", "\nsei", "\nsette")) {
+      ime.commitText(word, 1)
+      sheet.flowText()
+      layout()
+    }
+    assertEquals(3, session.state.value.document.pages.size)
+    assertEquals(zoom, sheet.transform!!.zoom, .01)
+    val view = sheet.transform!!
+    val slot = checkNotNull(sheet.strip.slotById(sheet.page.id))
+    val top = view.origin.y + (slot.top + sheet.editor.cursorRect()!!.top * slot.scale) * view.scale
+    assertTrue("$top", top in 0.0..300.0)
   }
 }

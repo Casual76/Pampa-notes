@@ -24,6 +24,8 @@ internal fun samsungChanges(
   base: NotebookDocument,
   local: NotebookDocument,
   incoming: NotebookDocument,
+  /** The pages of [local] on which there were words, before its text was put together. */
+  written: Set<String> = emptySet(),
   checkCancelled: () -> Unit = {},
 ): SamsungChanges {
   checkCancelled()
@@ -119,6 +121,8 @@ internal fun samsungChanges(
       }
       if (lost) sharedRemoval.add(area)
     }
+    // What was written over a handout is about that one, and not about the one which has taken its place.
+    if (edited.id in written && base.pages[index].pdf != incoming.pages[index].pdf) changes.conflicts.add(PDF)
     if (sheet.source.isNotEmpty()) changedPages.add(index)
     changes.source.addAll(sheet.source)
     changes.local.addAll(sheet.local)

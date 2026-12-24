@@ -37,7 +37,8 @@ internal fun NotebookSheet?.stepHistory(
       if (end <= editor.length()) editor.setSelection(end)
     }
     // The words which had gone on to this page are here again, and with them what was chosen of them.
-    if (redo && before.page.id != restored.page.id && restored.page.id == page.id) pageCursor?.redoSplit(this)
+    if (redo && before.page.id != restored.page.id && restored.page.id == page.id &&
+      before.document.pages.firstOrNull { it.id == page.id }?.text?.value != page.text.value) pageCursor?.redoSplit(this)
     if (continueTyping) editor.setSelection(editor.length())
   }
   return true

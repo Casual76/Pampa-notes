@@ -141,32 +141,37 @@ internal fun NotebookSheet?.continueWriting(
   }
 }
 
-/** A text which takes this many pages is laid out aside: the screen goes on in the meantime. */
-private const val LONG_TEXT = 20_000
+/** A text which takes several pages is laid out aside: the screen goes on in the meantime. */
+private const val LONG_TEXT = 8_000
 
 /**
- * D78 · What was written on [pageId] goes on where it has room, and who writes goes with their words. Without a page the
+ * D78 · What was written on these pages goes on where it has room, and who writes goes with their words. Without pages the
  * whole text of the one which is shown is laid out again. False when everything was in its place.
  */
 internal fun NotebookSheet.flowText(
-  session: NotebookSession, reading: ReadingPositions?, pageId: String?, aside: CoroutineScope? = null,
+  session: NotebookSession, reading: ReadingPositions?, written: Set<String>?, aside: CoroutineScope? = null,
 ): Boolean {
-  val document = session.state.value.document
-  val long = (document.pages.firstOrNull { it.id == (pageId ?: page.id) }?.text?.value?.length ?: 0) > LONG_TEXT
-  if (!long || aside == null) return moveText(session, reading) { caret -> session.flowText(pageId, caret) { page, at -> page.textEnd(context, at) } }
+  if (aside == null || session.state.value.document.pages.none { it.text.value.length > LONG_TEXT }) {
+    return moveText(session, reading) { caret -> session.flowText(written, caret) { page, at -> page.textEnd(context, at) } }
+  }
+  if (written != null) pagesAside += written
   if (flowingAside?.isActive == true) return true
   flowingAside = aside.launch {
     // Who goes on writing in the meantime is waited for, a few times.
     repeat(ASIDE) {
-      val caret = caret()
-      val done = session.flowTextAsync(pageId, caret) { page, at -> page.textEnd(context, at) }
-      if (done != null) {
-        moveText(session, reading, already = true) { now -> if (now == caret) done else done.copy(caret = null) }
+      val asked = caret()
+      val pages = pagesAside.toSet().ifEmpty { null }
+      val answer = session.flowTextAsync(pages, asked, { noteId == session.noteId && editor.settled && caret() == asked }) { page, at ->
+        page.textEnd(context, at)
+      }
+      if (answer.settled) {
+        pagesAside.clear()
+        answer.moved?.let { moved -> moveText(session, reading, already = true) { moved } }
         return@launch
       }
-      if (session.state.value.document.pages === document.pages) return@launch
       delay(FLOW_AGAIN)
     }
+    pagesAside.clear()
   }
   return true
 }
@@ -188,6 +193,7 @@ private fun NotebookSheet.moveText(
   val style = editor.formatting.style
   val moved = move(caret()) ?: return false
   keepWriting { displayState(session.state.value, reading) }
+  alreadyFollowed(session.state.value.steps)
   val caret = moved.caret ?: return true
   if (page.id != caret.page || maxOf(caret.start, caret.end) > editor.length()) return true
   if (editor.selectionStart != caret.start || editor.selectionEnd != caret.end) editor.setSelection(caret.start, caret.end)

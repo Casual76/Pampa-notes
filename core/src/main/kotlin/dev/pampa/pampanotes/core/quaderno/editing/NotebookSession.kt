@@ -23,6 +23,7 @@ import dev.pampa.pampanotes.core.quaderno.text.canBeKept
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
+import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.nextForText
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
@@ -1355,7 +1356,8 @@ class NotebookSession private constructor(
     if (offset == 0 && next.height <= original.height) return // Would only insert an empty page.
     val joined = if (offset == 0) next else next.withTextJoint(TextJoint(original.id, own = true)) ?: next
     pages.add(previous.index + 1, position(joined, true, original))
-    replace(previous.document.copy(pages = pages), index = previous.index + 1)
+    val divided = previous.document.copy(pages = pages)
+    if (divided.canBeKept()) replace(divided, index = previous.index + 1)
   }
 
   /**
@@ -1364,20 +1366,36 @@ class NotebookSession private constructor(
    * both. Without [pageId] it is the whole text of the page which is shown, and a step of its own. The answer says where
    * the caret is now. Null when nothing had to move.
    */
-  @Synchronized fun flowText(pageId: String?, caret: TextCaret?, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
-    val request = flowRequest(pageId, caret) ?: return null
+  @Synchronized fun flowText(pageId: String?, caret: TextCaret?, end: (NotePage, caret: Int?) -> Int?): FlowedText? =
+    flowText(pageId?.let(::setOf), caret, end)
+
+  @Synchronized fun flowText(written: Set<String>?, caret: TextCaret?, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
+    val request = flowRequest(written, caret) ?: return null
     return accept(request, request.answer(end))
   }
 
-  /** As [flowText], for a long text: laid out aside, and put in only if nobody has changed the note in the meantime. */
-  suspend fun flowTextAsync(pageId: String?, caret: TextCaret?, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
-    val request = flowRequest(pageId, caret) ?: return null
-    val answer = withContext(Dispatchers.Default) { request.answer(end) }
-    return synchronized(this) { if (changes == request.number) accept(request, answer) else null }
+  /**
+   * As [flowText], for a long text: laid out aside, and put in only if nobody has changed the note in the meantime and
+   * [still], asked in the same moment, says that who writes is where they were.
+   */
+  suspend fun flowTextAsync(
+    written: Set<String>?, caret: TextCaret?, still: () -> Boolean, end: (NotePage, caret: Int?) -> Int?,
+  ): FlowAside {
+    val request = flowRequest(written, caret) ?: return FlowAside(null, true)
+    val answer = withContext(Dispatchers.Default) {
+      val task = currentCoroutineContext()
+      request.answer { page, at -> task.ensureActive(); end(page, at) }
+    }
+    return synchronized(this) {
+      if (changes != request.number || !still()) FlowAside(null, false) else FlowAside(accept(request, answer), true)
+    }
   }
 
+  /** [moved] is what has changed place, if something had to. Not [settled]: somebody has gone on in the meantime, and it has to be asked again. */
+  class FlowAside(val moved: FlowedText?, val settled: Boolean)
+
   private inner class FlowRequest(
-    val document: NotebookDocument, val changed: List<String?>, val caret: TextCaret?, val amend: Boolean, val number: Long,
+    val document: NotebookDocument, val changed: List<String?>, val restyled: Set<String>, val caret: TextCaret?, val amend: Boolean, val number: Long,
   ) {
     fun answer(end: (NotePage, caret: Int?) -> Int?): FlowedText? {
       var pages = document.pages
@@ -1387,22 +1405,22 @@ class NotebookSession private constructor(
         if (at < 0) continue
         // What is at the top of a page can have room on the one before. Looking at all of them, from the first one of the text.
         var from = at
-        while (from > 0 && pages[from].continuesText(pages[from - 1])) {
+        while (from > 0 && pages[from].flowsFrom(pages[from - 1])) {
           from--
           if (id != null) break
         }
         try {
-          val written = if (id == null) pages else pages.withParagraphAsIn(at)
           // The paragraph can begin some pages before.
+          val written = if (id == null || id !in restyled) pages else pages.withParagraphAsIn(at)
           if (written !== pages) from = minOf(from, written.indices.first { written[it] !== pages[it] })
-          val flowed = written.flowText(from, id, caret, { it.takesText(document.info.conversion != null) }, NotePage::nextForText, end)
+          val flowed = written.flowText(from, id, caret, { here, next -> next.takesText(here, document.info.conversion != null) }, NotePage::nextForText, end)
           pages = flowed?.pages ?: written
           caret = flowed?.caret ?: caret
         } catch (_: IllegalArgumentException) {
           // More than a page or a note can hold: it stays where it is.
         }
       }
-      if (pages === document.pages) return null
+      if (pages === document.pages) return if (caret != this.caret) FlowedText(pages, caret) else null
       val before = document.pages.associateBy { it.id }
       val placed = pages.map { page ->
         if (page === before[page.id]) return@map page
@@ -1410,38 +1428,45 @@ class NotebookSession private constructor(
         // Where the photo was: it can have been put a little to the side of its line. The other thread has its own rule for it.
         PhotoPlacement(layout).position(page, true, document.pages.firstOrNull { old -> old.images.any { it.id == photo } } ?: page)
       }
-      val next = document.copy(pages = placed)
-      // It is asked only when the note has become much longer: at each line it would be a long way for nothing.
-      if (placed.pieces() > document.pages.pieces() + 1_000 && !next.canBeKept()) return null
-      return FlowedText(placed, caret)
+      return FlowedText(placed, caret).takeIf { document.copy(pages = placed).canBeKept() }
     }
   }
 
-  private fun List<NotePage>.pieces() = size * 4L + sumOf { it.text.spans.size.toLong() + it.text.anchors.size + it.text.paragraphs.size }
-
-  @Synchronized private fun flowRequest(pageId: String?, caret: TextCaret?): FlowRequest? {
+  @Synchronized private fun flowRequest(written: Set<String>?, caret: TextCaret?): FlowRequest? {
     val old = current.value
     val pages = old.document.pages
     if (finished || !old.document.paginated) return null
-    if (pageId == null) return FlowRequest(old.document, listOf(null), caret ?: TextCaret(old.page.id, 0, 0), amend = false, changes)
+    if (written == null) return FlowRequest(old.document, listOf(null), emptySet(), caret ?: TextCaret(old.page.id, 0, 0), amend = false, changes)
     val last = undo.lastOrNull()?.document?.pages
     // The pages of the last change, by their words and by the room they have.
-    val touched = if (last == null || last === pages) emptyList() else {
+    val touched = linkedSetOf<String>()
+    val restyled = hashSetOf<String>()
+    if (last != null && last !== pages) {
       val was = if (last.size == pages.size && last.indices.all { last[it].id == pages[it].id }) null else last.associateBy { it.id }
-      pages.filterIndexed { i, page ->
+      for ((i, page) in pages.withIndex()) {
         val before = if (was == null) last[i] else was[page.id]
-        before != null && before !== page && (before.text != page.text || before.width != page.width || before.height != page.height)
-      }.map { it.id }
+        if (before === page) continue
+        if (before == null) {
+          // Born with its words, from another app or from the clipboard.
+          if (page.text.value.isNotEmpty()) touched += page.id
+        } else if (before.text != page.text || before.width != page.width || before.height != page.height) {
+          touched += page.id
+          // Not when some words went away with the way they were: only when the same words are to be seen in another way.
+          if (before.text.value.substringBefore('\n') == page.text.value.substringBefore('\n')) restyled += page.id
+        }
+      }
     }
-    if (pages.none { it.id == pageId } && touched.isEmpty()) return null
-    return FlowRequest(old.document, (listOf(pageId) + touched).distinct(), caret, amend = pageId in touched, changes)
+    if (touched.isEmpty() && pages.none { it.id in written }) return null
+    return FlowRequest(old.document, (written + touched).toList(), restyled, caret, amend = written.any { it in touched }, changes)
   }
 
   private fun accept(request: FlowRequest, answer: FlowedText?): FlowedText? {
     if (answer == null || finished) return null
     val shown = answer.caret?.page ?: current.value.page.id
     val index = answer.pages.indexOfFirst { it.id == shown }.let { if (it < 0) minOf(current.value.index, answer.pages.lastIndex) else it }
-    replace(current.value.document.copy(pages = answer.pages), index = index, sameAssets = true, amend = request.amend)
+    // Who writes has only gone to the next line: nothing has changed.
+    if (answer.pages === request.document.pages) showPage(index)
+    else replace(current.value.document.copy(pages = answer.pages), index = index, sameAssets = true, amend = request.amend)
     return answer
   }
 

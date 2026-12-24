@@ -151,11 +151,17 @@ class SamsungUpdateTest {
     val local = store.save(store.import(archive("a\nb\nc\nd", keys = keys)).laidOut())
     assertEquals(2, local.pages.count { it.text.value.isNotEmpty() })
     store.save(local.copy(pages = local.pages.reversed()))
-    val review = requireNotNull(target.compare(archive("a\nb", keys = keys), layout = { it.laidOut() }) { true })
+    val review = requireNotNull(target.compare(archive("a\nb\n", keys = keys), layout = { it.laidOut() }) { true })
     assertFalse(review.canCombine)
     assertTrue(SamsungArea.TEXT in review.changes.conflicts)
-    // With the same words there is nothing to choose.
-    assertTrue(SamsungArea.TEXT !in requireNotNull(target.compare(archive("a\nb\nc\nd", keys = keys, title = "Altro")) { true }).changes.conflicts)
+    // With the same words there is nothing to choose, and the copy still knows that they are one text.
+    val retitled = requireNotNull(target.compare(archive("a\nb\nc\nd", keys = keys, title = "Altro")) { true })
+    assertTrue(retitled.canCombine)
+    val copy = retitled.commit { true }
+    assertTrue(root.resolve(local.info.id + ".pn").delete())
+    val again = requireNotNull(target.compare(archive("a\nb\n", keys = keys, title = "Altro"), layout = { it.laidOut() }) { true })
+    assertEquals(copy.info.id, again.target.info.id)
+    assertFalse(again.canCombine)
   }
 
   @Test fun pagesDuplicatedOrDeletedHereAreAlignedByIdentity() {

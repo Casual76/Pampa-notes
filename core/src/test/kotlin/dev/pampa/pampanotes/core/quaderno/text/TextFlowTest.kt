@@ -198,7 +198,7 @@ class TextFlowTest {
       figures = listOf(TextFigure(20, 40, "foto")))
     val first = page("a").copy(text = body, images = listOf(photo, pinned))
     val session = session(first)
-    val flowed = session.flowText(null, null, ::end)!!
+    val flowed = session.flowText(null as String?, null, ::end)!!
     assertEquals(listOf("uno\ndue\ntre", "quattro\n", "sei"), session.texts)
     assertEquals(4, flowed.pages[1].text.paragraphsForLayout().single().number)
     assertEquals(listOf("fissa"), flowed.pages[0].images.map { it.id })
@@ -231,9 +231,9 @@ class TextFlowTest {
   @Test fun aLineTallerThanThePageStaysAndTheOthersGoOn() {
     val low = page("a", "uno\ndue").copy(height = 50f)
     val session = session(low)
-    session.flowText(null, null, ::end)
+    session.flowText(null as String?, null, ::end)
     assertEquals(listOf("uno", "due"), session.texts)
-    assertNull(session.flowText(null, null, ::end))
+    assertNull(session.flowText(null as String?, null, ::end))
   }
 
   /** Whatever is cut, put back together is what it was. */
@@ -266,14 +266,14 @@ class TextFlowTest {
     val bold = TextStyle(bold = true)
     val text = PageText("a\nb\nc\nd", listOf(TextSpan(5, 6, bold)), listOf(TextAnchor(5, 6, AudioAnchor("p", 5))))
     val session = session(page("a").copy(text = text))
-    session.flowText(null, null, ::end)
+    session.flowText(null as String?, null, ::end)
     assertEquals(listOf("a\nb\nc", "d"), session.texts)
     assertEquals(text, session.state.value.document.pages.unflowed().single().text)
   }
 
   @Test fun theLookOfAParagraphIsTheSameOnAllItsPages() {
     val session = session(page("a", "a".repeat(30) + "b".repeat(30) + "c".repeat(5) + "\nfine"))
-    session.flowText(null, null, ::end)
+    session.flowText(null as String?, null, ::end)
     val pages = session.state.value.document.pages
     assertEquals(listOf("a".repeat(30), "b".repeat(30), "ccccc\nfine"), session.texts)
     val centre = ParagraphStyle(alignment = ParagraphAlignment.CENTER)
@@ -294,7 +294,7 @@ class TextFlowTest {
     val note = NotebookDocument(paginated = true, recordings = parts, pages = listOf(page("a").copy(text = PageText(body, anchors = anchors))))
     note.validate()
     val session = NotebookSession(note) { saved, _ -> saved }
-    assertNull(session.flowText(null, null, ::end))
+    assertNull(session.flowText(null as String?, null, ::end))
     assertSame(note, note.withFlowingText({ it }) { end(it, null) })
     // A page which has no place for the link is not used for the rest of the text.
     val full = page("b").copy(attributes = (1..32).associate { "x$it" to "1" })
@@ -364,5 +364,74 @@ class TextFlowTest {
     assertFalse(copy[1].continuesText(copy[0]))
     val near = listOf(pages[0], pages[2])
     assertTrue(near.map { it.copy(id = "n" + it.id) }.linkedAs(near)[1].continuesText(near[0].copy(id = "na")))
+  }
+
+  /** In Word each page has its lines, and none more which could make another page by itself. */
+  @Test fun aWordDocumentHasNoLineForTheReturnBetweenTwoPages() {
+    val pages = listOf(page("a", "uno\ndue\n"), page("b", "tre").withTextJoint(TextJoint("a", own = true))!!)
+    fun paragraphs(note: NotebookDocument): Int {
+      val out = java.io.ByteArrayOutputStream()
+      dev.pampa.pampanotes.core.quaderno.word.NotebookWord.write(note, out) { _, _, _, _ -> }
+      val zip = java.util.zip.ZipInputStream(out.toByteArray().inputStream())
+      while (true) if (checkNotNull(zip.nextEntry).name == "word/document.xml") break
+      return Regex("<w:p>").findAll(zip.readBytes().decodeToString()).count()
+    }
+    assertEquals(3, paragraphs(NotebookDocument(paginated = true, pages = pages)))
+    // On its own, the empty line at the end of a page is somebody's.
+    assertEquals(4, paragraphs(NotebookDocument(paginated = true, pages = listOf(pages[0], page("b", "tre")))))
+  }
+
+  /** Taking away the end of an item does not change the item. What was asked for its line, instead, is for all of it. */
+  @Test fun theWordsWhichGoAwayDoNotTakeTheSignOfTheLineWithThem() {
+    val item = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val text = "uno\ndue\nabcdefghijkl\nfine"
+    val session = session(page("a").copy(text = PageText(text, paragraphs = listOf(ParagraphSpan(8, item)))))
+    session.flowText(null as String?, null, ::end)
+    assertEquals(listOf("uno\ndue\nabcdefghij", "kl\nfine"), session.texts)
+    session.showPage(1)
+    val below = session.state.value.page
+    session.edit(below.copy(text = PageTextEditor(below.text).apply { replace(0, 3, "") }.page))
+    session.flowText(below.id, TextCaret(below.id, 0, 0), ::end)
+    assertEquals(item, session.state.value.document.pages[0].text.paragraphs.last().style)
+  }
+
+  /** Up to the cut is above, and from the cut on is below. */
+  @Test fun whatWasChosenUpToTheCutStaysChosen() {
+    val session = session(page("a", "a".repeat(35)))
+    val flowed = session.flowText(null as String?, TextCaret("a", 30, 25), ::end)!!
+    assertEquals(TextCaret("a", 30, 25), flowed.caret)
+    val other = session(page("a", "a".repeat(35)))
+    assertEquals(0, other.flowText(null as String?, TextCaret("a", 30, 30), ::end)!!.caret!!.start)
+    val across = session(page("a", "a".repeat(35))).flowText(null as String?, TextCaret("a", 20, 33), ::end)!!.caret!!
+    assertEquals(across.start, across.end)
+  }
+
+  /** Turned on its side a page has other lines, and its text goes on after it. */
+  @Test fun aPageWithAnotherWidthIsLaidOutByItself() {
+    val session = session(page("a", "1\n2\n3\n4\n5\n6"))
+    session.flowText(null as String?, null, ::end)
+    val low = session.state.value.document.pages[1].let { it.copy(width = 1528f, height = 200f) }
+    session.showPage(1)
+    session.edit(low)
+    session.flowText(low.id, null, ::end)
+    assertEquals(listOf("1\n2\n3", "4\n5", "6"), session.texts)
+    val printed = NotebookDocument(paginated = true, pages = listOf(session.state.value.document.pages[0], low)).withFlowingText({ it }) { end(it, null) }
+    assertEquals(listOf("1\n2\n3", "4\n5", "6"), printed.pages.seen)
+    // A lower page is not used for a text whose photos could have no room there.
+    val square = page("b").copy(height = 200f)
+    val other = session(page("a", "uno\ndue\ntre"), square)
+    other.type("\nquattro")
+    assertEquals(square, other.state.value.document.pages[2])
+  }
+
+  /** From another app, a page can be born with more words than it has room for. */
+  @Test fun aPageBornWithItsWordsIsLaidOut() {
+    val session = session(page("a", "uno"))
+    session.insertPage { it.copy(id = "nuova", text = PageText("1\n2\n3\n4")) }
+    session.flowText("nuova", null, ::end)
+    assertEquals(listOf("uno", "1\n2\n3", "4"), session.texts)
+    session.undo()
+    assertEquals(listOf("uno"), session.texts)
+    assertEquals(1, NotebookDocument(paginated = true, pages = listOf(page("a"), page("n").withTextJoint(TextJoint("a", own = true))!!, page("b"))).run { placeOfOriginal(0) + placeOfOriginal(1) - 1 })
   }
 }

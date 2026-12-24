@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="qlottoch_flow">Continue the text on the next pages</string>
+  <string name="qlottoch_no_room">This text cannot be split over more pages: the note would become too large to be saved.</string>
 </resources>

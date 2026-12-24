@@ -82,7 +82,8 @@ class SamsungTarget internal constructor(
           else -> old.document
         }
         // In the file of Samsung Notes the typed text is one, and says nothing about the pages: so does ours, for this.
-        val changes = samsungChanges(base, local.copy(pages = local.pages.unflowed()), selected, ::check)
+        val written = local.pages.filter { it.text.value.isNotBlank() }.mapTo(hashSetOf()) { it.id }
+        val changes = samsungChanges(base, local.copy(pages = local.pages.unflowed()), selected, written, ::check)
           .let { it.copy(merged = it.merged?.let(layout)) }.independentCopy()
         pin.deliver { check() }
         SamsungUpdate(store, this, changes, incoming, local.copy(originals = emptyList()).assets().toSet())

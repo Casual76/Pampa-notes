@@ -49,17 +49,32 @@ internal fun NotePage.withTextJoint(joint: TextJoint?): NotePage? {
 /** The text of this page is the rest of the text of [previous], which is right before it. */
 fun NotePage.continuesText(previous: NotePage): Boolean = textJoint?.from == previous.id
 
-/**
- * These are the pages of [old] with other names: a text which went through them still does, and the others are on their
- * own. [among] are all the pages which were there: two of them may not have been one after the other.
- */
-internal fun List<NotePage>.linkedAs(old: List<NotePage>, among: List<NotePage> = old): List<NotePage> {
-  val places = if (among === old) null else among.withIndex().associate { it.value.id to it.index }
+/** All the pages of [old] with other names: a text goes through them as before, and one whose pages have gone apart is still known as one. */
+internal fun List<NotePage>.linkedAs(old: List<NotePage>): List<NotePage> {
+  val names = old.indices.associate { old[it].id to this[it].id }
   return mapIndexed { i, page ->
-    val joined = i > 0 && old[i].continuesText(old[i - 1]) &&
-      (places == null || places[old[i].id] == places[old[i - 1].id]?.plus(1))
+    val joint = old[i].textJoint
+    page.withTextJoint(joint?.copy(from = names[joint.from] ?: joint.from)) ?: page
+  }
+}
+
+/** Only some of the pages, taken from [among]: a text goes through the ones which were one after the other, and the others are on their own. */
+internal fun List<NotePage>.linkedAs(old: List<NotePage>, among: List<NotePage>): List<NotePage> {
+  val places = among.withIndex().associate { it.value.id to it.index }
+  return mapIndexed { i, page ->
+    val joined = i > 0 && old[i].continuesText(old[i - 1]) && places[old[i].id] == places[old[i - 1].id]?.plus(1)
     page.withTextJoint(if (joined) old[i].textJoint?.copy(from = this[i - 1].id) else null) ?: page
   }
+}
+
+/** The text of the page before goes on here, on paper as wide as that: the lines of one page have room on the other. */
+internal fun NotePage.flowsFrom(previous: NotePage) = continuesText(previous) && width == previous.width
+
+/** Where the page which was the [number]th one in the file it comes from is now: the ones which were born for the text do not count. */
+fun NotebookDocument.placeOfOriginal(number: Int): Int {
+  var left = number
+  for ((i, page) in pages.withIndex()) if (page.textJoint?.own != true && left-- == 0) return i
+  return number.coerceAtMost(pages.lastIndex)
 }
 
 /** One text goes through both these pages. */
@@ -154,7 +169,8 @@ private fun NotePage.photosInWords(): List<PageImage> {
 
 /** More than one page may hold. No note which was laid out by this app gets there. */
 private fun PageText.canHold(tail: PageText) =
-  tables.size + tail.tables.size <= TextTable.MAX_TABLES_PER_PAGE && figures.size + tail.figures.size <= 10_000
+  tables.size + tail.tables.size <= TextTable.MAX_TABLES_PER_PAGE && figures.size + tail.figures.size <= 10_000 &&
+    (tail.figures.isEmpty() || figures.sumOf { it.height.toLong() } + tail.figures.sumOf { it.height.toLong() } <= 10_000_000L)
 
 /**
  * D78 · Lays out again the text which goes through the pages from [from] on: what has no more room goes to the next page,
@@ -167,7 +183,7 @@ internal fun List<NotePage>.flowText(
   from: Int,
   edited: String? = null,
   caret: TextCaret? = null,
-  adopts: (NotePage) -> Boolean = { false },
+  adopts: (here: NotePage, next: NotePage) -> Boolean = { _, _ -> false },
   newPage: (NotePage) -> NotePage? = { null },
   end: ((NotePage, caret: Int?) -> Int?)?,
 ): FlowedText? {
@@ -175,8 +191,7 @@ internal fun List<NotePage>.flowText(
   val run = ArrayList<FlowingPage>()
   run += this[from].let { FlowingPage(it, it.text, false) }
   var next = from + 1
-  // On a page which is narrower the photos of the text may have no room: the text ends before it.
-  while (next < size && this[next].continuesText(this[next - 1]) && (end == null || this[next].width == this[from].width)) {
+  while (next < size && if (end == null) this[next].continuesText(this[next - 1]) else this[next].flowsFrom(this[next - 1])) {
     val page = this[next++]
     run += FlowingPage(page, page.text, page.textJoint!!.own)
   }
@@ -222,7 +237,10 @@ internal fun List<NotePage>.flowText(
     if (i + 1 == run.size) {
       // Where it cannot be written that the text goes on, it would never come back.
       val joint = TextJoint(here.page.id, own = false)
-      val adopted = getOrNull(next)?.takeIf { it.text.nothing && it.width == here.page.width && adopts(it) && it.withTextJoint(joint) != null }
+      // On a lower page a photo or a table of the text could have no room.
+      val adopted = getOrNull(next)?.takeIf {
+        it.text.nothing && it.width == here.page.width && it.height >= here.page.height && adopts(here.page, it) && it.withTextJoint(joint) != null
+      }
       val page = adopted ?: if (room > 0) newPage(here.page) else null
       if (page == null) break
       if (adopted != null) next++ else room--
@@ -235,11 +253,12 @@ internal fun List<NotePage>.flowText(
     require(links <= most) { "Too many links with the voice for one note" }
     val gone = parts.tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
     when (at) {
-      i -> if (start >= cut && stop >= cut) {
+      // A caret on the cut is at the beginning of the line below. What was chosen up to there is above.
+      i -> if (minOf(start, stop) >= cut) {
         at = i + 1
         start -= cut
         stop -= cut
-      } else if (start >= cut || stop >= cut) {
+      } else if (maxOf(start, stop) > cut) {
         // What was chosen is now on two pages: a key must not take the place of only a part of it.
         at = i + 1
         start = 0
@@ -270,10 +289,12 @@ internal fun List<NotePage>.flowText(
     pages += if (n == 0) page else page.withTextJoint(TextJoint(kept[n - 1].page.id, it.own)) ?: page
   }
   for (n in next until size) pages += this[n]
-  if (pages.size == size && indices.all { this[it] === pages[it] || this[it] == pages[it] }) return null
-  return FlowedText(pages, caret?.let {
+  val moved = caret?.let {
     if (at < 0) it else run[at].let { page -> TextCaret(page.page.id, start.coerceIn(0, page.text.value.length), stop.coerceIn(0, page.text.value.length)) }
-  })
+  }
+  if (pages.size != size || !indices.all { this[it] === pages[it] || this[it] == pages[it] }) return FlowedText(pages, moved)
+  // The words were in their place already, and who writes has only gone below the last line.
+  return if (moved != caret) FlowedText(this, moved) else null
 }
 
 /** As many as fit in the pages of a long lesson, and far less than what a note cannot keep any more. */
@@ -314,6 +335,17 @@ internal fun List<NotePage>.unflowed(): List<NotePage> {
   return pages
 }
 
+/** Every page as it is seen, for who lays out again its lines: the return which only begins the next page is not a line of this one. */
+internal fun NotebookDocument.withoutPageReturns(): NotebookDocument {
+  if (pages.indices.none { i -> i > 0 && pages[i].continuesText(pages[i - 1]) }) return this
+  return copy(pages = pages.mapIndexed { i, page ->
+    val text = page.text
+    val end = text.value.length - 1
+    if (i == pages.lastIndex || !pages[i + 1].continuesText(page) || !text.value.endsWith('\n') || text.blockAt(end)) page
+    else page.copy(text = text.cutAt(end).head)
+  })
+}
+
 /**
  * A note which nobody is writing, with every text where it has room: just imported, or about to be printed.
  * [place] puts the photos which are in the words of a page back in their place.
@@ -323,9 +355,9 @@ fun NotebookDocument.withFlowingText(place: (NotePage) -> NotePage, end: (NotePa
   var pages = pages
   var i = 0
   while (i < pages.size) {
-    if (i == 0 || !pages[i].continuesText(pages[i - 1])) {
+    if (i == 0 || !pages[i].flowsFrom(pages[i - 1])) {
       try {
-        pages.flowText(i, adopts = { it.takesText(info.conversion != null) }, newPage = NotePage::nextForText) { page, _ -> end(page) }
+        pages.flowText(i, adopts = { here, next -> next.takesText(here, info.conversion != null) }, newPage = NotePage::nextForText) { page, _ -> end(page) }
           ?.let { flowed -> pages = flowed.pages }
       } catch (_: IllegalArgumentException) {
         // More than a page or a note can hold: it stays as it is.
@@ -338,16 +370,25 @@ fun NotebookDocument.withFlowingText(place: (NotePage) -> NotePage, end: (NotePa
   return copy(pages = pages.map { if (it in before) it else place(it) }).takeIf { it.canBeKept() } ?: this
 }
 
-/** A note with more pieces of text is a longer file, and there is one length which cannot be passed. */
-internal fun NotebookDocument.canBeKept(): Boolean = try {
-  NotebookArchive.checkTextReplacement(this)
-  true
-} catch (_: NotebookArchive.MetadataCapacity) {
-  false
+/** A note with more pieces of text is a longer file, and there is one length which cannot be passed. Most notes are far from it. */
+internal fun NotebookDocument.canBeKept(): Boolean {
+  val much = pages.sumOf { page ->
+    page.text.run { value.length * 3L + (spans.size + anchors.size + paragraphs.size + figures.size) * 400L + tables.size * 2_000L } + 1_000L
+  }
+  if (much < NotebookArchive.MAX_METADATA / 4) return true
+  return try {
+    NotebookArchive.checkTextReplacement(this)
+    true
+  } catch (_: NotebookArchive.MetadataCapacity) {
+    false
+  }
 }
 
-/** A page with nothing on it is there to be written. In a note of Samsung Notes the text goes through all the pages, over what is drawn or printed on them. */
-internal fun NotePage.takesText(converted: Boolean) = converted || bare
+/**
+ * A page with nothing on it is there to be written. In a note of Samsung Notes the text goes through all the pages, over
+ * what is drawn on them, and over the handout which was there: not over another one.
+ */
+internal fun NotePage.takesText(here: NotePage, converted: Boolean) = bare || converted && (pdf == null || pdf.asset == here.pdf?.asset)
 
 /** A page like this one, for the text which goes on. */
 internal fun NotePage.nextForText(): NotePage {

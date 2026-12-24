@@ -395,30 +395,44 @@ internal open class NotebookSheet(
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private var overflow: Int? = null
 
-  /** D78 · Puts what has been written on a page where it has room, with the caret. False when nothing had to move. */
-  internal var onFlowText: ((page: String) -> Boolean)? = null
+  /**
+   * D78 · Puts what has been written on these pages where it has room, with the caret: now, or also in a while if it is
+   * long. False when nothing had to move.
+   */
+  internal var onFlowText: ((written: Set<String>, now: Boolean) -> Boolean)? = null
   /** Backspace at the beginning of a page, or Delete at its end, where the text goes through both. False when it does not. */
   internal var onEraseBetweenPages: ((forward: Boolean) -> Boolean)? = null
-  /** The page which was written last, until it is known that its text has room there. */
-  private var writtenPage: String? = null
+  /** The pages which were written last, until it is known that their text has room there. */
+  private val writtenPages = linkedSetOf<String>()
+  /** The ones of a change before that: their lines still to be moved are not part of what is being written now. */
+  private val earlierPages = linkedSetOf<String>()
   /** What was written goes on by itself: the page changes under who writes, and the keyboard and the view stay. */
   private var keepsWriting = false
-  private val flow = Runnable { flowText() }
-  /** A long text which is being laid out while the screen goes on. */
+  private val flow = Runnable { flowText(now = false) }
+  /** A long text which is being laid out while the screen goes on, and its pages. */
   internal var flowingAside: kotlinx.coroutines.Job? = null
+  internal val pagesAside = linkedSetOf<String>()
 
-  /** Now, and not in a moment: the note is about to be closed, printed or shown somewhere else. */
-  internal fun flowText() {
+  /** [now]: not in a moment, because the note is about to be closed, printed or shown somewhere else. */
+  internal fun flowText(now: Boolean = true) {
     removeCallbacks(flow)
-    val written = writtenPage ?: return
+    if (now && flowingAside?.isActive == true) {
+      flowingAside?.cancel()
+      writtenPages += pagesAside
+    }
+    if (writtenPages.isEmpty() && earlierPages.isEmpty()) return
     if (readingOnly || !paginated || onFlowText == null) {
-      writtenPage = null
+      earlierPages.clear()
+      writtenPages.clear()
       return
     }
     // The word which the keyboard still holds is not in the note yet. It asks again when it is.
     if (!editor.settled) return
-    writtenPage = null
-    if (onFlowText?.invoke(written) != true && page.id == written) {
+    val groups = listOf(earlierPages.toSet(), writtenPages.toSet()).filter { it.isNotEmpty() }
+    earlierPages.clear()
+    writtenPages.clear()
+    val moved = groups.count { onFlowText?.invoke(it, now) == true }
+    if (moved == 0 && groups.any { page.id in it }) {
       // It stays where it is: its first line alone is taller than the page, or the note cannot have more of them.
       val end = overflowStart()
       if (end != overflow) {
@@ -428,10 +442,9 @@ internal open class NotebookSheet(
     }
   }
 
-  private fun textWritten(id: String) {
-    if (!paginated || onFlowText == null) return
-    if (writtenPage != null && writtenPage != id) flowText()
-    writtenPage = id
+  private fun textWritten(ids: Collection<String>) {
+    if (!paginated || onFlowText == null || ids.isEmpty()) return
+    writtenPages += ids
     removeCallbacks(flow)
     postDelayed(flow, FLOW_DELAY)
   }
@@ -476,17 +489,24 @@ internal open class NotebookSheet(
     seenSteps = steps
     if (!changed) return
     val was = if (before.size == now.size && now.indices.all { before[it].id == now[it].id }) null else before.associateBy { it.id }
-    val written = now.withIndex().firstOrNull { (i, page) ->
+    textWritten(now.withIndex().filter { (i, page) ->
       val old = if (was == null) before[i] else was[page.id]
-      old != null && old !== page && (old.text != page.text || page.text.value.isNotEmpty() && (old.width != page.width || old.height != page.height))
-    } ?: return
-    textWritten(written.value.id)
+      if (old == null) page.text.value.isNotEmpty()
+      else old !== page && (old.text != page.text || page.text.value.isNotEmpty() && (old.width != page.width || old.height != page.height))
+    }.map { it.value.id })
   }
 
   /** Going back to how the note was is not writing: nothing goes on by itself from there. */
   internal fun forgetWritten(steps: Long) {
     removeCallbacks(flow)
-    writtenPage = null
+    flowingAside?.cancel()
+    earlierPages.clear()
+    writtenPages.clear()
+    alreadyFollowed(steps)
+  }
+
+  /** The pages as they are now have nothing which has still to move. */
+  internal fun alreadyFollowed(steps: Long) {
     seenPages = pages
     seenSteps = steps
   }
@@ -560,7 +580,11 @@ internal open class NotebookSheet(
       } else if (text != page.text || editor.inputBatch?.reconciling == true) {
         val id = page.id
         change(page.copy(text = text))
-        textWritten(id)
+        if (writtenPages.isNotEmpty() && id !in writtenPages) {
+          earlierPages += writtenPages
+          writtenPages.clear()
+        }
+        textWritten(listOf(id))
       }
     }
     // Equal text can still move a photo that arrived during a delete + reinsert batch.
@@ -569,6 +593,11 @@ internal open class NotebookSheet(
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
     editor.goesOn = { paginated && pages.getOrNull(activeIndex + 1)?.continuesText(page) == true }
+    editor.goingOn = { page.id in writtenPages }
+    editor.comesFromAbove = {
+      val above = pages.getOrNull(activeIndex - 1)
+      paginated && above != null && page.continuesText(above) && above.text.value.isNotEmpty() && !above.text.value.endsWith('\n')
+    }
     editor.onTextEdge = { edge ->
       if (readingOnly || !paginated) false else when (edge) {
         TextEdge.ERASE_BEFORE, TextEdge.ERASE_AFTER -> onEraseBetweenPages?.invoke(edge == TextEdge.ERASE_AFTER) == true
@@ -940,7 +969,7 @@ internal open class NotebookSheet(
     } else oldStrip
     val writingOn = keepsWriting && sameNote
     val continuousJump = replaced && nextStrip.continuous && sameNote && oldView != null && !writingOn
-    val stays = replaced && writingOn && oldView != null && (nextStrip.continuous || oldStrip.continuous)
+    val stays = replaced && writingOn && oldView != null
     // display() can populate an initially empty view before the first layout.
     val restoring = replaced && !continuousJump && !writingOn && hasReadingPoint(page.id)
     // A history command may bind a different page before Compose has replaced its
@@ -1040,7 +1069,9 @@ internal open class NotebookSheet(
     } else if (stays) {
       // The paper does not move: the caret is on the page below, and is brought into sight if it is not.
       val anchor = (if (pages.any { it.id == oldPage.id }) oldPage else page).id
-      if (width > 0 && height > 0) display(anchorView(oldStrip, nextStrip, oldView!!, anchor) ?: initialView(nextStrip.height))
+      if (width > 0 && height > 0) display((if (nextStrip.continuous || oldStrip.continuous) anchorView(oldStrip, nextStrip, oldView!!, anchor) else null)
+        // A page at a time: the other one is at its top, as large as this one was.
+        ?: rebuiltForJump(nextStrip, safeIndex, if (nextStrip.continuous) nextStrip.height else shownHeight(), viewport(), oldView!!))
     } else if (continuousJump) {
       if (width > 0 && height > 0) {
         jumpPending = null
@@ -1512,9 +1543,9 @@ internal open class NotebookSheet(
       next = rebuiltForJump(strip, targetIndex, extent, next.viewport, next)
     }
     val textEnd = overflowStart()
-    if (writtenPage != null && onFlowText != null) {
+    if (writtenPages.isNotEmpty() && onFlowText != null) {
       // Out of the page nobody sees what is written: it goes on at once. What has room again can wait for a pause.
-      if (writtenPage == page.id && spills()) {
+      if (page.id in writtenPages && spills()) {
         removeCallbacks(flow)
         post(flow)
       }

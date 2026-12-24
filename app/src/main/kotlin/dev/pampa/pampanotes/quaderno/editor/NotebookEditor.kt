@@ -57,6 +57,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.text.placeOfOriginal
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.InkClipboard
@@ -1101,9 +1102,13 @@ internal fun NotebookEditor(
       } else FluidButton(stringResource(if (at == 0) R.string.qn_continue_page else R.string.qlottoch_flow), {
         finish()
         canvas?.let { sheet ->
-          val split = sheet.measuredOverflow()
-          // A line which is taller than this page can have room on a taller one.
-          if (split != null && (split == 0 || !sheet.flowText(session, reading, null, scope))) sheet.continueWriting(session, reading, page.id, split)
+          when (val split = sheet.measuredOverflow()) {
+            null -> Unit
+            // A line which is taller than this page can have room on a taller one.
+            0 -> sheet.continueWriting(session, reading, page.id, split)
+            // Refused, it would make a note which cannot be saved any more.
+            else -> if (!sheet.flowText(session, reading, null, scope)) onNotice(R.string.qlottoch_no_room)
+          }
         }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
@@ -1244,7 +1249,7 @@ internal fun NotebookEditor(
                 sheet.recordedSince = { session.recordedSince(it) }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
-                sheet.onFlowText = { written -> sheet.flowText(session, reading, written, scope) }
+                sheet.onFlowText = { written, now -> sheet.flowText(session, reading, written, scope.takeUnless { now }) }
                 sheet.onEraseBetweenPages = { forward -> sheet.eraseBetweenPages(session, reading, forward) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
@@ -1987,8 +1992,10 @@ internal fun NotebookEditor(
         finish()
         focus.clearFocus()
         follow = false
-        session.showPage(idx)
-        canvas?.scrollToPage(idx)
+        // Of the file it comes from: other pages can have been born for its text.
+        val place = session.state.value.document.placeOfOriginal(idx)
+        session.showPage(place)
+        canvas?.scrollToPage(place)
       },
       onRetryConversion = onRetrySamsungConversion,
       onAttachImage = ::addPhoto,
