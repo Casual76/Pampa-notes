@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocf_tags_same">There was nothing to change in the chosen notes.</string>
+  <string name="qlottocf_not_opened">The chosen note does not open. The saved copy has been left untouched.</string>
+  <plurals name="qlottocf_tags_failed">
+    <item quantity="one">One note could not be changed: %2$s. Check the free space and try again.</item>
+    <item quantity="other">%1$d notes could not be changed: %2$s. Check the free space and try again.</item>
+  </plurals>
+</resources>

@@ -363,6 +363,7 @@ internal fun QuadernoApp(
         FluidGlassModalHost(state = host, backdrop = backdrop)
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
+        PassingNotice(model, notices)
         SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator) else model.open(it, authenticator) }
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
@@ -379,6 +380,17 @@ private fun UndoNotice(model: QuadernoViewModel, notices: FluidNotificationHostS
     val notice = FluidNotification.undo(title = offer.title, seconds = UNDO_SECONDS, onUndo = { undone = true })
     notices.showForResult(notice)
     model.settleUndo(offer, undone)
+  }
+}
+
+@Composable
+private fun PassingNotice(model: QuadernoViewModel, notices: FluidNotificationHostState) {
+  val said = model.passing ?: return
+  LaunchedEffect(said) {
+    // The last one takes the place of the one before, instead of waiting for its turn.
+    notices.showForResult(FluidNotification(id = "quaderno-said-${System.identityHashCode(said)}", title = "", message = said.text,
+      durationMillis = 3_000L, replaceGroup = "quaderno-said"))
+    model.forgetPassing(said)
   }
 }
 
@@ -778,7 +790,7 @@ private fun NotebookPages(
                     },
                     onIncomingPhoto = model::receivePhoto,
                     onDroppedFiles = model::receiveShare,
-                    onNotice = { model.message = resources.getString(it) },
+                    onNotice = model::say,
                     onNoticeText = { model.message = it },
                     onExport = { model.startExport(listOf(session.state.value.document.info.id)) },
                     onPrint = model::preparePrint,
@@ -893,7 +905,7 @@ private fun NotebookPages(
                   leftHanded = model.device.leftHanded,
                   onSwap = { model.swapWithReference(authenticator) },
                   onClose = model::closeReference,
-                  onNotice = { model.message = resources.getString(it) },
+                  onNotice = model::say,
                   onOpenLink = onOpenLink,
                   onPickAnother = { pickingReference = true },
                 )

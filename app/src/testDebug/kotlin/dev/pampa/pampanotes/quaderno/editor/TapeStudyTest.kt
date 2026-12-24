@@ -176,6 +176,22 @@ class TapeStudyTest {
     assertEquals(0, changes)
   }
 
+  /** Lotto CF · The counter and its button are about this page. An answer left open on another one stays open. */
+  @Test fun coveringAPageLeavesTheOthersAsTheyWere() {
+    val next = original.copy(id = "seconda", strokes = listOf(second.copy(id = "altro")))
+    val pages = listOf(original, next)
+    fun show(index: Int) = sheet.bind(pages, index, settings, false, true)
+    show(0)
+    sheet.study.revealAll()
+    show(1)
+    sheet.study.revealAll()
+    assertTrue(sheet.study.isRevealed("altro"))
+    sheet.study.coverPage()
+    assertFalse(sheet.study.isRevealed("altro"))
+    show(0)
+    assertTrue(sheet.study.isRevealed(first.id))
+  }
+
   @Test fun tapeDrawsWithItsOwnColorAndWidthAndEraserOnlyTouchesTape() {
     val basis = first.copy(brush = Brush.MONOLINE, color = Color.BLACK, width = 3f)
     val page = original.copy(strokes = listOf(basis))

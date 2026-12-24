@@ -104,6 +104,12 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     return Result.DONE
   }
 
+  val hasText: Boolean get() = try {
+    manager?.primaryClipDescription?.hasMimeType("text/*") == true
+  } catch (_: RuntimeException) {
+    false
+  }
+
   fun paste(plain: Boolean = false, imageOnly: Boolean = false): Result {
     if (!allowed) return Result.FAILED
     val clip = try {

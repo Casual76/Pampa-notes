@@ -371,6 +371,9 @@ class SwapAudioTest {
     if (!closing) {
       button.performClick(); heard()
       assertEquals("the button speaks", 1, sounding())
+      // Lotto CF · It was a try of that part: it ends with the cut which was being tried.
+      rule.onNodeWithTag("qvoice:trim-toggle").performScrollTo().performClick(); settle()
+      assertEquals("and stops with it", 0, sounding())
       return@run
     }
     val place = button.fetchSemanticsNode().boundsInWindow.center

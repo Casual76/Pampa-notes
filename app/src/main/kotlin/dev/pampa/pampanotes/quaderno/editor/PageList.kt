@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import dev.pampa.pampanotes.core.quaderno.model.isTyped
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -230,6 +231,8 @@ internal fun PageList(
     }
   }
   val editable = shownOpen && !shownReadingOnly
+  /** While reading, pages can still be chosen to give them to somebody: nothing of the note changes. */
+  val giving = shownOpen && shownReadingOnly && onShare != null
   var selecting by rememberSaveable(session.noteId, editable) { mutableStateOf(false) }
   var chosen by rememberSaveable(session.noteId, editable) { mutableStateOf(listOf<String>()) }
   SideEffect {
@@ -268,6 +271,7 @@ internal fun PageList(
       now.document.pages === pages && now.index == state.index
   }
   fun canEdit(reach: PageReach = PageReach.Sheet) = editable && writable() && current(reach)
+  fun canChoose(reach: PageReach) = canEdit(reach) || giving && current(reach)
   fun onGrid() = !moving && !formats && !deleting
   fun active() = onGrid() && canEdit()
   fun leaveSelection() {
@@ -294,6 +298,27 @@ internal fun PageList(
     val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) {
       // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
+      if (giving && onShare != null) FluidGlassContainer(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally)) {
+          if (selecting) FluidBarAction(FluidIcons.Share, stringResource(R.string.qlottoby_share), {
+            if (onGrid() && canChoose(PageReach.Sheet) && chosen.isNotEmpty()) {
+              val pages = chosen.toSet()
+              dismiss()
+              onShare(pages)
+            }
+          }, id("give"), enabled = chosen.isNotEmpty())
+          FluidBarAction(if (selecting) FluidIcons.Check else FluidIcons.CheckCircle,
+            stringResource(if (selecting) R.string.qpage_done else R.string.qpage_select), {
+              if (onGrid() && canChoose(PageReach.Sheet)) {
+                if (selecting) leaveSelection() else {
+                  selecting = true
+                  chosen = listOf(state.page.id)
+                  visit.chose()
+                }
+              }
+            }, id("choose"))
+        }
+      }
       if (!readingOnly) FluidGlassContainer(Modifier.fillMaxWidth()) {
         // What these buttons were drawn for. A late press acts on this, or not at all.
         val many = selecting
@@ -431,8 +456,8 @@ internal fun PageList(
         pages = pages,
         current = state.index,
         thumbnails = pictures,
-        selecting = editable && selecting,
-        chosen = if (editable) chosen else emptyList(),
+        selecting = (editable || giving) && selecting,
+        chosen = if (editable || giving) chosen else emptyList(),
         editable = editable,
         commandKey = controls,
         onOpen = { at ->
@@ -443,7 +468,7 @@ internal fun PageList(
           }
         },
         onToggle = { id ->
-          if (canEdit(PageReach.Page) && selecting) {
+          if (canChoose(PageReach.Page) && selecting) {
             work.cancel()
             chosen = if (id in chosen) chosen - id else chosen + id
             visit.chose()

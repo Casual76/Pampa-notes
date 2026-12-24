@@ -2179,6 +2179,7 @@ class NotebookStore internal constructor(
     ids: Collection<String>,
     add: Collection<String> = emptyList(),
     remove: Collection<String> = emptyList(),
+    failed: MutableCollection<String>? = null,
     allowed: (NoteInfo) -> Boolean = { true },
   ): Int {
     val cleanAdd = add.mapNotNull(::normalizeTagCandidate)
@@ -2187,7 +2188,7 @@ class NotebookStore internal constructor(
     if (ids.isEmpty() || (cleanAdd.isEmpty() && cleanRemove.isEmpty())) return 0
     val targetIds = ids.distinct().filter(NotebookDocument::validId)
     return targetIds.count { id ->
-      retag(id, allowed) { tags ->
+      retag(id, allowed, failed) { tags ->
         val next = tags.toMutableSet()
         next.removeAll { existing -> cleanRemove.any { sameTag(existing, it) } }
         for (candidate in cleanAdd) {
@@ -2203,13 +2204,20 @@ class NotebookStore internal constructor(
     Normalizer.normalize(existing.trim(), Normalizer.Form.NFC).equals(normalized, ignoreCase = true)
 
   /** One note at a time, and only its card: a course has hundreds of notes, and none of them has to be in memory. */
-  private fun retag(id: String, allowed: (NoteInfo) -> Boolean, change: (Set<String>) -> Set<String>): Boolean = runCatching {
+  private fun retag(
+    id: String, allowed: (NoteInfo) -> Boolean,
+    /** Takes the notes which could not be written: they are not the ones where there was nothing to change. */
+    failed: MutableCollection<String>?, change: (Set<String>) -> Set<String>,
+  ): Boolean = runCatching {
     updateInfo(id) { info ->
       if (info.locked || info.trashedAt != null || !allowed(info)) return@updateInfo null
       val tags = change(info.tags)
       if (tags == info.tags) null else info.copy(tags = tags, updatedAt = System.currentTimeMillis())
     }
-  }.getOrDefault(false)
+  }.getOrElse {
+    failed?.add(id)
+    false
+  }
 
   /**
    * Lotto E · Rinomina un tag su tutte le note attive non bloccate e consentite da [allowed] (D54-safe),
@@ -2218,6 +2226,7 @@ class NotebookStore internal constructor(
   fun renameTagGlobally(
     from: String,
     to: String,
+    failed: MutableCollection<String>? = null,
     allowed: (NoteInfo) -> Boolean = { true },
   ): Int {
     val targetFrom = Normalizer.normalize(from.trim(), Normalizer.Form.NFC)
@@ -2229,7 +2238,7 @@ class NotebookStore internal constructor(
       }
     }
     return active.count { info ->
-      retag(info.id, allowed) { tags ->
+      retag(info.id, allowed, failed) { tags ->
         val (matched, others) = tags.partition { sameTag(it, targetFrom) }
         val next = others.toCollection(LinkedHashSet())
         if (matched.isNotEmpty() && next.none { sameTag(it, targetTo) } && next.size < 256) next += targetTo
@@ -2241,6 +2250,7 @@ class NotebookStore internal constructor(
   /** Lotto E · Rimuove un tag da tutte le note attive non bloccate e consentite da [allowed] (D54-safe). */
   fun deleteTagGlobally(
     tag: String,
+    failed: MutableCollection<String>? = null,
     allowed: (NoteInfo) -> Boolean = { true },
   ): Int {
     val norm = Normalizer.normalize(tag.trim(), Normalizer.Form.NFC)
@@ -2250,7 +2260,7 @@ class NotebookStore internal constructor(
         Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(norm, ignoreCase = true)
       }
     }.map { it.id }
-    return batchUpdateTags(activeIds, remove = listOf(norm), allowed = allowed)
+    return batchUpdateTags(activeIds, remove = listOf(norm), failed = failed, allowed = allowed)
   }
 
   /**

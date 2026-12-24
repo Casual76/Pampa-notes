@@ -303,6 +303,8 @@ class NotebookTextView(context: Context) : EditText(context) {
     return clipboard.connection(outAttrs, input)
   }
 
+  internal val hasCopiedText get() = clipboard.hasText
+
   internal fun pastePhoto(): Boolean = clipboard.paste(imageOnly = true) == NotebookClipboard.Result.DONE
 
   private fun reportClipboard(result: NotebookClipboard.Result) {

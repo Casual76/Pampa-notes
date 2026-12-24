@@ -152,7 +152,7 @@ internal fun TapeOptions(
       enabled = canReveal, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
     FluidButton(stringResource(R.string.qtools_tape_show_all), { study.revealAll(); close() },
       style = FluidButtonStyle.Tinted, enabled = canReveal, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
-    FluidButton(stringResource(R.string.qtools_tape_cover_all), { study.coverAll(); close() },
+    FluidButton(stringResource(R.string.qtools_tape_cover_all), { study.coverPage(); close() },
       style = FluidButtonStyle.Tinted, enabled = opened > 0, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
   }
   Text(stringResource(R.string.qtools_tape_privacy), style = MaterialTheme.typography.bodySmall,

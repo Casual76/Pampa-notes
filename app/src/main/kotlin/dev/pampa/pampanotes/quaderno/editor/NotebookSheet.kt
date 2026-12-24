@@ -1926,8 +1926,10 @@ internal open class NotebookSheet(
     }
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_V && command) {
       // N1 · Se gli appunti di sistema hanno ancora i nostri tratti, si incollano quelli; altrimenti una foto, come prima.
+      // Words go where the first letter which is typed would go.
       if (event.repeatCount == 0 && !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto()) {
-        editor.clipboardError()
+        val action = if (event.isShiftPressed) android.R.id.pasteAsPlainText else android.R.id.paste
+        if (!editor.hasCopiedText || !editor.focusForTyping(false) || !editor.onTextContextMenuItem(action)) editor.clipboardError()
       }
       return true
     }
@@ -2153,7 +2155,9 @@ internal open class NotebookSheet(
     if (selection.ids.isNotEmpty() && !readingOnly) for (action in SELECTION_ACTIONS) {
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
     }
-    if (!readingOnly) for ((index, item) in checklist().withIndex()) {
+    val checks = if (readingOnly) emptyList() else checklist()
+    offeredChecks = checks.map { it.first }
+    for ((index, item) in checks.withIndex()) {
       val label = context.getString(if (item.second) R.string.qn_uncheck_item else R.string.qn_check_item, item.third)
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(CHECK_ACTION + index, label))
     }
@@ -2172,18 +2176,27 @@ internal open class NotebookSheet(
       row.joinToString("; ") { cell -> cell.ifBlank { context.getString(R.string.qlottobs_empty_cell) } })
   }
 
-  /** N1 · Le caselle della pagina per TalkBack: inizio del paragrafo, spuntata, le sue prime parole. */
+  /** The boxes of the page which were offered last, by the beginning of their paragraph: each action is about what it said. */
+  private var offeredChecks = emptyList<Int>()
+
+  /** N1 · Le caselle della pagina per TalkBack: inizio del paragrafo, spuntata, le sue prime parole. Le più vicine a quello che si vede. */
   private fun checklist(): List<Triple<Int, Boolean, String>> {
     val text = page.text
-    val paragraphs = text.paragraphs
+    val all = text.paragraphs.filter { it.style.list == ParagraphList.CHECKLIST }
+    val lines = editor.layout
+    val near = if (all.size <= CHECK_ACTIONS || lines == null) all.take(CHECK_ACTIONS) else {
+      val middle = visibleCenter().y
+      all.sortedBy { item ->
+        val line = lines.getLineForOffset(item.start.coerceIn(0, lines.text.length))
+        abs(editor.totalPaddingTop + (lines.getLineTop(line) + lines.getLineBottom(line)) / 2.0 - middle)
+      }.take(CHECK_ACTIONS).sortedBy { it.start }
+    }
     val items = ArrayList<Triple<Int, Boolean, String>>()
-    for (paragraph in paragraphs) {
-      if (paragraph.style.list != ParagraphList.CHECKLIST) continue
+    for (paragraph in near) {
       // Its own line only: the paragraphs below may have no style, and then they are not in the list.
       val start = paragraph.start.coerceIn(0, text.value.length)
       val words = text.value.substring(start).substringBefore('\n').trim().spokenLabel()
       items += Triple(paragraph.start, paragraph.style.checked, words)
-      if (items.size == CHECK_ACTIONS) break
     }
     return items
   }
@@ -2191,8 +2204,9 @@ internal open class NotebookSheet(
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
     if (action in CHECK_ACTION until CHECK_ACTION + CHECK_ACTIONS) {
       if (readingOnly) return false
-      val item = checklist().getOrNull(action - CHECK_ACTION) ?: return false
-      editor.toggleCheckbox(item.first)
+      val start = offeredChecks.getOrNull(action - CHECK_ACTION) ?: return false
+      if (page.text.paragraphs.none { it.start == start && it.style.list == ParagraphList.CHECKLIST }) return false
+      editor.toggleCheckbox(start)
       return true
     }
     if (action in TABLE_ACTION until TABLE_ACTION + TextTable.MAX_TABLES_PER_PAGE) {
