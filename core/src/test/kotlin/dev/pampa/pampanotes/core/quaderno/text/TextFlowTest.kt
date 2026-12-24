@@ -547,6 +547,10 @@ class TextFlowTest {
     assertEquals("a list which begins above", listOf(listOf("1."), listOf("2.", "3.")), pages(PageText("alfa\n"), list("beta\ngamma")).after(list("alfa\n")))
     fun lines(vararg at: Int) = PageText("a\nb\nc\n", paragraphs = at.map { ParagraphSpan(it, number) })
     assertEquals("the same items on other lines", listOf(listOf("1.", "2."), listOf("1.")), pages(lines(0, 4), list("d", 2)).after(lines(0, 2)))
+    // Under the first item there are two others for a whole page: the list of before goes on after them.
+    val below = ParagraphStyle(list = ParagraphList.BULLET, indent = 1)
+    val deep = PageText("x\ny\n", paragraphs = listOf(ParagraphSpan(0, below), ParagraphSpan(2, below)))
+    assertEquals(listOf(listOf("1."), listOf("•", "•"), listOf("2.")), pages(list("uno\ndue\n"), deep, list("tre", 3)).after(list("due\n")).map { page -> page.map { if (it.endsWith(".")) it else "•" } })
     fun tables(text: PageText, count: Int) = PageText(text.value + "\n".repeat(count), paragraphs = text.paragraphs, tables = List(count) { TextTable("t$it${text.value.length}", text.value.length + it, listOf(listOf("x"))) })
     val many = pages(tables(list("uno\ndue"), 60), tables(list("tre", 3), 60))
     assertEquals(2, many.after(tables(list("uno"), 60)).size)

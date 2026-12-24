@@ -44,8 +44,8 @@ class CutWordsTest {
     fun open(text: PageText) = session(NotePage(id = "a", text = text), NotePage(id = "b", text = PageText("altro")))
     // Nothing has changed: exactly as it was.
     val still = open(editor.page)
-    val held = still.state.value.document.holds(cut.words)
-    assertEquals(0, held)
+    val held = still.state.value.document.held(cut)
+    assertEquals(Held(0, 0), held)
     assertTrue(still.putBack("a", cut, held))
     assertEquals(before, still.state.value.document.pages[0].text)
     assertFalse("only once", still.putBack("a", cut, held))
@@ -79,21 +79,33 @@ class CutWordsTest {
     val (cut, editor) = cut(before, 6, 24)
     val session = session(NotePage(id = "a", text = editor.page))
     session.removeRecording(voice.id)
-    assertTrue(session.putBack("a", cut, 0))
+    assertTrue(session.putBack("a", cut, Held(0, 0)))
     session.state.value.document.validate()
     assertEquals(before.copy(anchors = emptyList()), session.state.value.document.pages.single().text)
     // What was left is longer than what there was, because something else arrived in the same moment.
     assertEquals("b", CutWords(1, 2, PageText("abc"), PageText("a\nxyz e altro ancora")).words.value)
     val (small, left) = cut(PageText("a per b"), 2, 5)
     fun note(text: String) = session(NotePage(id = "a", text = PageText(text)))
-    assertEquals(0, note("a  b").state.value.document.holds(small.words))
+    assertEquals(0, note("a  b").state.value.document.held(small).words)
     val longer = note(left.page.value + "\noperazione")
-    assertTrue("«operazione» is not «per»", longer.putBack("a", small, 0))
+    assertTrue("«operazione» is not «per»", longer.putBack("a", small, Held(0, 0)))
     assertEquals("a per b\noperazione", longer.state.value.document.pages.single().text.value)
     // A piece of a word, given back by Undo, is there already.
     val (piece, _) = cut(PageText("operazione lunga"), 1, 4)
-    assertFalse(note("operazione lunga").putBack("a", piece, 0))
-    assertFalse("also with other words after it", note("operazione lunga e altro").putBack("a", piece, 0))
+    assertFalse(note("operazione lunga").putBack("a", piece, Held(0, 0)))
+    assertFalse("also with other words after it", note("operazione lunga e altro").putBack("a", piece, Held(0, 0)))
+  }
+
+  /** Two pages which say the same, and the same line twice: what was cut from one of them is missing there. */
+  @Test fun theSameWordsElsewhereDoNotHideTheOnesWhichAreMissing() {
+    val before = PageText("primo\nsecondo paragrafo\nterzo")
+    val (cut, editor) = cut(before, 6, 24)
+    val session = session(NotePage(id = "a", text = editor.page), NotePage(id = "b", text = before))
+    val held = session.state.value.document.held(cut)
+    assertEquals(Held(1, 2), held)
+    assertTrue(session.putBack("a", cut, held))
+    assertEquals(listOf(before, before), session.state.value.document.pages.map { it.text })
+    assertFalse(session.putBack("a", cut, held))
   }
 
   /** The ways which do not go through the pen: a photo between the words, and a word which is replaced. */
@@ -116,7 +128,7 @@ class CutWordsTest {
     val (cut, editor) = cut(before, 6, 7)
     assertTrue(editor.page.tables.isEmpty())
     val session = session(NotePage(id = "a", text = editor.page))
-    val held = session.state.value.document.holds(cut.words)
+    val held = session.state.value.document.held(cut)
     assertTrue(session.putBack("a", cut, held))
     assertEquals(before, session.state.value.document.pages.single().text)
     assertFalse(session.putBack("a", cut, held))

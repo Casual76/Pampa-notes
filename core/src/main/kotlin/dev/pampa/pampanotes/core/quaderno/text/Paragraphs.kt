@@ -142,6 +142,19 @@ fun PageText.paragraphsForLayout(): List<RenderedParagraph> {
   }
 }
 
+/** How far each list has come at the end of this text: the next line counts from here. */
+internal fun PageText.countersAtEnd(): List<Int> {
+  val counters = IntArray(ParagraphStyle.MAX_INDENT + 1)
+  var previousEnd = -1
+  for (line in paragraphsForLayout()) {
+    counters.fill(0, if (line.start == previousEnd) line.style.indent + 1 else 0)
+    counters[line.style.indent] = line.number
+    previousEnd = line.end
+  }
+  if (previousEnd != value.length) counters.fill(0)
+  return counters.asList()
+}
+
 fun String.isRtlParagraph(start: Int, end: Int): Boolean {
   var at = start
   while (at < end) {

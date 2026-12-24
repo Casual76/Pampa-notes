@@ -390,12 +390,12 @@ internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<
       }
       if (next.paragraphs != old.paragraphs) pages = pages.toMutableList().apply { this[at] = this[at].copy(text = this[at].text.copy(paragraphs = next.paragraphs)) }
     }
-    // A page with more lines says enough for the ones after it. One with a piece of a line does not say how that line is.
-    val lines = old.value.indexOf('\n').let { it >= 0 && it < old.value.lastIndex }
-    if (lines && next == old) break
-    was = if (lines) listOf(old) else was + old
-    now = if (lines) listOf(next) else now + next
+    was = was + old
+    now = now + next
     at++
+    // From here on every list goes on as before, at each depth, and so does the line which is cut by the end of the page.
+    val (one, other) = was.joined() to now.joined()
+    if (next == old && one.countersAtEnd() == other.countersAtEnd() && one.paragraphs.lastOrNull()?.style == other.paragraphs.lastOrNull()?.style) break
   }
   return pages
 }

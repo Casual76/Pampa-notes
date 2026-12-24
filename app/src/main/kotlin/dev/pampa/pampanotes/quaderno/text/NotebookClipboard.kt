@@ -12,13 +12,14 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputContentInfo
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.text.CutWords
+import dev.pampa.pampanotes.core.quaderno.text.Held
 import dev.pampa.pampanotes.core.quaderno.text.within
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import java.util.WeakHashMap
 
 /** The last words which were cut from a note, for as long as they are only in the clipboard. [page] and [held]: where they were, and how many times the note has them. */
-internal class KeptWords(val noteId: String, val page: String, val receipt: NoteTextClipboard.Receipt, val cut: CutWords, val held: Int)
+internal class KeptWords(val noteId: String, val page: String, val receipt: NoteTextClipboard.Receipt, val cut: CutWords, val held: Held)
 
 /** Where the open note keeps them. It lasts more than the view, which goes away with a rotation. */
 internal class CutShelf(val voices: () -> Map<String, Long>, private val kept: (NoteTextClipboard.Receipt, CutWords) -> KeptWords, private val read: () -> KeptWords?, private val write: (KeptWords?) -> Unit) {

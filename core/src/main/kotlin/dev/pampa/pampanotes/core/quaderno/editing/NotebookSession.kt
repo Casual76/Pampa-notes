@@ -26,8 +26,8 @@ import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
-import dev.pampa.pampanotes.core.quaderno.text.hasBack
-import dev.pampa.pampanotes.core.quaderno.text.holds
+import dev.pampa.pampanotes.core.quaderno.text.Held
+import dev.pampa.pampanotes.core.quaderno.text.held
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.joined
 import dev.pampa.pampanotes.core.quaderno.text.nextForText
@@ -1323,12 +1323,12 @@ class NotebookSession private constructor(
   }
 
   /**
-   * Words which were cut from the page [pageId] and cannot be pasted any more go back into the note. Not if they are in it more than
-   * the [held] times of when they were cut: they have been pasted, or the cut has been undone.
+   * Words which were cut from the page [pageId] and cannot be pasted any more go back into the note. Not if they are in it more
+   * times than when they were cut, which is [held]: they have been pasted, or the cut has been undone.
    */
-  @Synchronized fun putBack(pageId: String, cut: CutWords, held: Int): Boolean {
+  @Synchronized fun putBack(pageId: String, cut: CutWords, held: Held): Boolean {
     val old = current.value
-    if (finished || old.document.hasBack(cut) || old.document.holds(cut.words) > held) return false
+    if (finished || old.document.held(cut).let { it.words > held.words || it.around > held.around }) return false
     val page = old.document.pages[old.document.pageFor(cut, pageId, old.index)]
     val whole = page.withWordsBack(cut, old.document.voiceLengths()) ?: return false
     endTypingGroup()

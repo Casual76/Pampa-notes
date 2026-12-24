@@ -117,9 +117,11 @@ class LottoCJTest {
     rule.runOnUiThread { model.onAppBackground() }
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); store.load("n").pages.single().text == before }
     assertNull("nothing of it is kept under the cover", model.editorDrafts.cutWords)
+    assertNull("nothing is said over the cover", model.message)
     rule.runOnUiThread { model.onAppResume(); model.unlockActiveNote(yes) }
     ready()
     assertEquals(before, text)
+    assertEquals(app.getString(R.string.qlottocj_words_back), model.message)
     rule.runOnUiThread { model.dismissMessage() }
     select(6, 24)
     press(KeyEvent.KEYCODE_X)

@@ -57,7 +57,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
-import dev.pampa.pampanotes.core.quaderno.text.holds
+import dev.pampa.pampanotes.core.quaderno.text.held
 import dev.pampa.pampanotes.core.quaderno.text.placeOfOriginal
 import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
@@ -1304,7 +1304,7 @@ internal fun NotebookEditor(
                 sheet.editor.clipboardNoteId = session.noteId
                 sheet.editor.keptCut = editorDrafts?.let { drafts ->
                   CutShelf({ session.state.value.document.voiceLengths() },
-                    { receipt, cut -> session.state.value.let { KeptWords(session.noteId, it.page.id, receipt, cut, it.document.holds(cut.words)) } },
+                    { receipt, cut -> session.state.value.let { KeptWords(session.noteId, it.page.id, receipt, cut, it.document.held(cut)) } },
                     { drafts.cutWords?.takeIf { it.noteId == session.noteId } }, { drafts.cutWords = it })
                 }
                 sheet.editor.clipboardProtected = { !acceptsClipboard(false) }

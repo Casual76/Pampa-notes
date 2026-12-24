@@ -40,29 +40,37 @@ private fun NotebookDocument.wholeText() = buildString {
   }
 }
 
-/** How many times these words are in the note, in its title and in its tables too: as words, and not as a part of a longer one. */
-fun NotebookDocument.holds(words: PageText): Int {
-  val value = words.value.trim()
-  fun String.times(): Int {
-    var n = 0
-    var at = if (value.isEmpty()) -1 else indexOf(value)
-    while (at >= 0) {
-      val end = at + value.length
-      val inside = at > 0 && value.first().isLetterOrDigit() && this[at - 1].isLetterOrDigit() ||
-        end < length && value.last().isLetterOrDigit() && this[end].isLetterOrDigit()
-      if (!inside) n++
-      at = indexOf(value, if (inside) at + 1 else end)
-    }
-    return n
-  }
-  return info.title.times() + wholeText().times() +
-    pages.sumOf { page -> page.text.tables.sumOf { table -> table.rows.sumOf { row -> row.sumOf { it.times() } } } } +
-    words.tables.sumOf { table -> pages.sumOf { page -> page.text.tables.count { it.rows == table.rows } } }
+/** How many times some words are in a note, and how many times with the same ones around. */
+data class Held(val words: Int, val around: Int)
+
+/** Asked right after the cut and later again: more than before, the words are back, because they were pasted or the cut was undone. */
+fun NotebookDocument.held(cut: CutWords): Held {
+  val whole = wholeText()
+  val around = if ((cut.above + cut.below).isBlank() || cut.words.value.isBlank()) 0 else whole.countOf(cut.above + cut.words.value + cut.below, asWords = false)
+  return Held(holds(cut.words, whole), pages.count { it.text == cut.before } + around)
 }
 
-/** The cut has been undone: the page is as it was, or the words are between the same ones. */
-internal fun NotebookDocument.hasBack(cut: CutWords): Boolean = pages.any { it.text == cut.before } ||
-  (cut.above + cut.below).isNotBlank() && cut.words.value.isNotBlank() && cut.above + cut.words.value + cut.below in wholeText()
+private fun String.countOf(value: String, asWords: Boolean): Int {
+  var n = 0
+  var at = if (value.isEmpty()) -1 else indexOf(value)
+  while (at >= 0) {
+    val end = at + value.length
+    // «per» is not in «operazione».
+    val inside = asWords && (at > 0 && value.first().isLetterOrDigit() && this[at - 1].isLetterOrDigit() ||
+      end < length && value.last().isLetterOrDigit() && this[end].isLetterOrDigit())
+    if (!inside) n++
+    at = indexOf(value, if (inside) at + 1 else end)
+  }
+  return n
+}
+
+/** In the text, in the title and in the tables too: what was cut can be pasted there as well. */
+private fun NotebookDocument.holds(words: PageText, whole: String): Int {
+  val value = words.value.trim()
+  return info.title.countOf(value, asWords = true) + whole.countOf(value, asWords = true) +
+    pages.sumOf { page -> page.text.tables.sumOf { table -> table.rows.sumOf { row -> row.sumOf { it.countOf(value, asWords = true) } } } } +
+    words.tables.sumOf { table -> pages.sumOf { page -> page.text.tables.count { it.rows == table.rows } } }
+}
 
 /** Which page has the words around [cut] now: a text goes through its pages, also in the meantime. */
 internal fun NotebookDocument.pageFor(cut: CutWords, id: String, shown: Int): Int {

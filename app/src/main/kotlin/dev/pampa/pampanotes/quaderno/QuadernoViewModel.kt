@@ -2608,6 +2608,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (session === active && activeLocked) {
           access = access.grant(info.id)
           restoreCut()
+      if (wordsAreBack) {
+        wordsAreBack = false
+        message = context.getString(R.string.qlottocj_words_back)
+      }
           bringTableBack(active)
           uncovered(active)
         }
@@ -2697,13 +2701,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** The words of a protected note do not stay in the clipboard when it is covered or closed: the ones which were cut and never pasted go back into it. */
-  private fun putWordsBack(active: NotebookSession): Boolean {
+  private fun putWordsBack(active: NotebookSession, covering: Boolean = false): Boolean {
     val kept = editorDrafts.cutWords?.takeIf { it.noteId == active.noteId } ?: return false
+    // The word which the keyboard still holds is part of the page where they go.
+    editorDrafts.finishInput(active)
     editorDrafts.cutWords = null
     if (!active.putBack(kept.page, kept.cut, kept.held)) return false
-    message = context.getString(R.string.qlottocj_words_back)
+    // Nothing is said over the cover of a note.
+    if (covering) wordsAreBack = true else message = context.getString(R.string.qlottocj_words_back)
     return true
   }
+  private var wordsAreBack = false
 
   private fun revokeClipboard(id: String) {
     // First of all: from here on they would be nowhere.
@@ -2745,7 +2753,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     passing = null
     keepTable()
     // Android can close the app from here on, and coming back the clipboard is empty.
-    if (activeLocked && !relocked) session?.let(::putWordsBack)
+    if (activeLocked && !relocked) session?.let { putWordsBack(it, covering = true) }
     separateInk = null
     foregroundGeneration.value = null
     access = access.stopped()
@@ -3852,10 +3860,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val active = session ?: return@operation
       val noteId = active.noteId
       editorDrafts.finishInput(active)
-      if (activeLocked) putWordsBack(active)
-      val local = active.localChanges() ?: return@operation
       val disk = withContext(Dispatchers.IO) { store.inspect(noteId) }
       if (session !== active || relocked) return@operation
+      // Protected here, or by who has written it in the meantime: once it is saved the clipboard is emptied.
+      if (activeLocked || disk.info.locked) putWordsBack(active)
+      val local = active.localChanges() ?: return@operation
       // Una revisione protetta da un altro scrittore richiede conferma prima di sostituirla.
       val prompt = disk.info.locked && noteId !in unlockedNoteIds
       if (prompt && !authenticateLock(authenticator, R.string.qlock_prompt_open, disk.info.title, noteId)) return@operation
@@ -4223,6 +4232,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (wasLocked) revokeClipboard(active.noteId)
     // From here on they are only in the clipboard: another note, or another app, can have taken them.
     editorDrafts.cutWords = null
+    wordsAreBack = false
     closingLocked = closingLocked || wasLocked
     access = access.close(active.noteId)
     pendingSearchJump = null
