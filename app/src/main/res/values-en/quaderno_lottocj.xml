@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocj_words_back">The text you cut and did not paste is back in the note: it is protected, and its words do not stay on the clipboard.</string>
+  <string name="qlottocj_voice_too">The recording they lead to is there too, and it stays here as well.</string>
+</resources>

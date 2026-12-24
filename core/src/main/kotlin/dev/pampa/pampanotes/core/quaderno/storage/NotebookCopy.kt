@@ -12,22 +12,7 @@ internal fun NotebookDocument.duplicateContent(
   val parts = recordings.flatMap { it.parts }.associate { it.id to id() }
   fun audio(anchor: AudioAnchor) = anchor.copy(partId = parts.getValue(anchor.partId))
   fun range(span: TextAnchor) = span.copy(audio = audio(span.audio))
-  val sessions = recordings.map { recording ->
-    val ids = recording.versions.associate { it.id to id() }
-    recording.copy(
-      id = id(),
-      currentVersion = recording.currentVersion?.let(ids::getValue),
-      parts = recording.parts.map { it.copy(id = parts.getValue(it.id)) },
-      versions = recording.versions.map { version ->
-        version.copy(
-          id = ids.getValue(version.id),
-          anchors = version.anchors.map(::range),
-          voices = version.voices.map { it.copy(partId = parts.getValue(it.partId)) },
-        )
-      },
-      bookmarks = recording.bookmarks.map { it.copy(id = id(), audio = audio(it.audio)) },
-    )
-  }
+  val sessions = recordings.map { it.duplicated(parts, id) }
   val sheets = pages.map { page ->
     val photos = page.images.associate { it.id to id() }
     page.copy(
@@ -40,6 +25,51 @@ internal fun NotebookDocument.duplicateContent(
     )
   }
   return copy(info = newInfo, revision = 0, pages = sheets.linkedAs(pages), recordings = sessions)
+}
+
+/** The same voice as another one, with [parts] as the new names of its files. */
+private fun Recording.duplicated(parts: Map<String, String>, id: () -> String): Recording {
+  fun audio(anchor: AudioAnchor) = anchor.copy(partId = parts.getValue(anchor.partId))
+  val ids = versions.associate { it.id to id() }
+  return copy(
+    id = id(),
+    currentVersion = currentVersion?.let(ids::getValue),
+    parts = this.parts.map { it.copy(id = parts.getValue(it.id)) },
+    versions = versions.map { version ->
+      version.copy(
+        id = ids.getValue(version.id),
+        anchors = version.anchors.map { it.copy(audio = audio(it.audio)) },
+        voices = version.voices.map { it.copy(partId = parts.getValue(it.partId)) },
+      )
+    },
+    bookmarks = bookmarks.map { it.copy(id = id(), audio = audio(it.audio)) },
+  )
+}
+
+/** The voices which some pages take with them to another note. [added]: the ones which were not there yet. [names]: how each file is called there. */
+internal class VoicesAlong(val added: List<Recording>, val names: Map<String, String>)
+
+/**
+ * What was written on [pages] while listening leads to these voices of this note. A voice which is already in the other note, because
+ * other pages of the same lesson have gone there, is not taken twice.
+ */
+internal fun NotebookDocument.voicesOf(pages: List<NotePage>, present: List<Recording>): VoicesAlong {
+  val used = pages.flatMapTo(hashSetOf()) { page -> page.text.anchors.map { it.audio.partId } + page.strokes.mapNotNull { it.audio?.partId } }
+  val names = hashMapOf<String, String>()
+  val added = mutableListOf<Recording>()
+  // Also if it has been cut there in the meantime: it is the same file, and the minutes are counted from its beginning.
+  fun Recording.files() = parts.map { it.asset.sha256 to it.durationMs }
+  for (recording in recordings) {
+    if (recording.parts.none { it.id in used }) continue
+    val there = present.firstOrNull { it.files() == recording.files() }
+    if (there != null) recording.parts.zip(there.parts) { mine, other -> names[mine.id] = other.id }
+    else {
+      recording.parts.forEach { names[it.id] = newId() }
+      // A transcription which is still on its way is for the note which has asked for it.
+      added += recording.copy(deferred = emptyList()).duplicated(names, ::newId)
+    }
+  }
+  return VoicesAlong(added, names)
 }
 
 /** Whether [other] holds the same pages and recordings, as a copy of this one does: every id in it is new. */

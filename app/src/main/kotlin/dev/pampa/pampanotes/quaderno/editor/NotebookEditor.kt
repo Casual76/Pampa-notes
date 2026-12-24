@@ -57,7 +57,9 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.text.holds
 import dev.pampa.pampanotes.core.quaderno.text.placeOfOriginal
+import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.InkClipboard
@@ -77,6 +79,8 @@ import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.recordedSince
 import dev.pampa.pampanotes.quaderno.recordingTime
+import dev.pampa.pampanotes.quaderno.text.CutShelf
+import dev.pampa.pampanotes.quaderno.text.KeptWords
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.text.openExternalLink
@@ -1298,6 +1302,11 @@ internal fun NotebookEditor(
                 sheet.onPictureNotice = onNotice
                 sheet.editor.sensitiveClipboard = !sheet.offersPicture
                 sheet.editor.clipboardNoteId = session.noteId
+                sheet.editor.keptCut = editorDrafts?.let { drafts ->
+                  CutShelf({ session.state.value.document.voiceLengths() },
+                    { receipt, cut -> session.state.value.let { KeptWords(session.noteId, it.page.id, receipt, cut, it.document.holds(cut.words)) } },
+                    { drafts.cutWords?.takeIf { it.noteId == session.noteId } }, { drafts.cutWords = it })
+                }
                 sheet.editor.clipboardProtected = { !acceptsClipboard(false) }
                 sheet.editor.clipboardAllowed = { acceptsClipboard(latest.document.info.locked) }
                 if (latest.page.id != page.id) return@AndroidView

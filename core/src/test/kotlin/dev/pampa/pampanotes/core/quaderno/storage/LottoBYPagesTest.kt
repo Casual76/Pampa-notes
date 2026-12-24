@@ -77,6 +77,25 @@ class LottoBYPagesTest {
     assertEquals("a photo which is not here is still waited for", setOf(lost.first.sha256), note.missingMedia)
   }
 
+  /** Lotto CJ · A page which is moved goes on speaking there, and the pages which follow it later find the same voice. */
+  @Test fun movedPagesTakeTheirVoiceOnce() {
+    val lesson = lesson()
+    val first = store.copyPages("a", at("a"), setOf("due"), "nuova", NoteInfo(id = "nuova", title = "Fisica (2)"), voices = true)
+    val there = first.recordings.single()
+    assertEquals(listOf("Voce", listOf(voice.first)), listOf(there.title, there.parts.map { it.asset }))
+    assertEquals(AudioAnchor(there.parts.single().id, 100L), first.pages.single().strokes.single().audio)
+    assertTrue(voice.first.sha256 in blobs("nuova"))
+    // The names are of the other note, where the voice may have been cut in the meantime.
+    assertNotEquals("parte", there.parts.single().id)
+    store.save(first.copy(recordings = listOf(there.copy(parts = there.parts.map { it.copy(trimStartMs = 50L) }))))
+    val both = store.copyPages("a", at("a"), setOf("tre"), "nuova", voices = true)
+    assertEquals(50L, both.recordings.single().parts.single().trimStartMs)
+    assertEquals(there.parts.single().id, both.pages.last().text.anchors.single().audio.partId)
+    // A page without a voice does not bring one, and the lesson has all of its own.
+    assertTrue(store.copyPages("a", at("a"), setOf("uno"), "altra", NoteInfo(id = "altra"), voices = true).recordings.isEmpty())
+    assertEquals(lesson, store.load("a"))
+  }
+
   @Test fun pagesGoAtTheEndOfAnotherNote() {
     lesson()
     val rest = store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Ripasso", updatedAt = 1L),

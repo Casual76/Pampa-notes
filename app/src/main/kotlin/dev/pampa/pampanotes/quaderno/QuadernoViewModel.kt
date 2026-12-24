@@ -2054,6 +2054,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 · What is still shown or kept of [id] outside of its file. Before it is protected. */
   private fun letGoOf(id: String) {
+    session?.takeIf { it.noteId == id }?.let(::putWordsBack)
     revokeClipboard(id)
     forgetOpenedTitle()
     aria.dismiss()
@@ -2694,6 +2695,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     InkClipboard.restore(context, active.noteId, stillThere = { ids ->
       active.state.value.document.pages.any { page -> page.strokes.any { it.id in ids } || page.images.any { it.id in ids } }
     }) { session === active && !relocked }
+  }
+
+  /** The words of a protected note do not stay in the clipboard when it is closed: the ones which were cut and never pasted go back into it. */
+  private fun putWordsBack(active: NotebookSession): Boolean {
+    val kept = editorDrafts.cutWords?.takeIf { it.noteId == active.noteId } ?: return false
+    editorDrafts.cutWords = null
+    if (!active.putBack(kept.page, kept.cut, kept.held)) return false
+    message = context.getString(R.string.qlottocj_words_back)
+    return true
   }
 
   private fun revokeClipboard(id: String) {
@@ -3623,6 +3633,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     fun publish() {
       editorDrafts.finishInk(active)
       editorDrafts.finishInput(active)
+      if (activeLocked) putWordsBack(active)
       val pages = active.state.value.document.pages
       if (titled === pages) return
       titled = pages
@@ -3647,6 +3658,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun NotebookSession.finishEditorIfSaved(revision: Long, leaveDraft: Boolean = false): Boolean {
     if (editorDrafts.marking(this)) return false
     editorDrafts.finishInput(this)
+    // With them the note has something to save: who asked waits for it, as for any other change.
+    if (activeLocked) putWordsBack(this)
     return finishIfSaved(revision, leaveDraft)
   }
 
@@ -5505,7 +5518,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   // ── Pages from a note to another ─────────────────────────────────────────────────────────────────────────
 
   /** Where some pages have gone, to say it and to go there. */
-  class SentPages(val count: Int, val title: String, val noteId: String, val moved: Boolean)
+  class SentPages(val count: Int, val title: String, val noteId: String, val moved: Boolean, val voice: Boolean = false)
   var sentPages by mutableStateOf<SentPages?>(null)
     private set
   fun forgetSentPages(sent: SentPages) { if (sentPages === sent) sentPages = null }
@@ -5539,7 +5552,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val fresh = if (target != null) null else NoteInfo(id = newId(), title = pagesTitle(note, ids), folderId = note.info.folderId)
     val saved = try {
       withContext(Dispatchers.IO) {
-        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh) { info ->
+        // Moved, they take their voice with them: here it would stay without the page which leads to it.
+        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh, voices = move) { info ->
           !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
         }
       }
@@ -5566,7 +5580,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val kept = active.flush()
     refresh()
     if (referenceDoc?.info?.id == saved.info.id && !saved.info.locked) showReference(saved)
-    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept)
+    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept,
+      voice = move && chosen.any { page -> page.text.anchors.isNotEmpty() || page.strokes.any { it.audio != null } })
     if (move && !left) message = context.getString(R.string.qlottoby_only_copied)
     else if (!kept) message = context.getString(R.string.qn_failed)
   }

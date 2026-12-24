@@ -14,6 +14,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.replaceWords
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.CutWords
 import dev.pampa.pampanotes.core.quaderno.text.FlowedText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextCaret
@@ -25,15 +26,19 @@ import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
+import dev.pampa.pampanotes.core.quaderno.text.holds
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.joined
 import dev.pampa.pampanotes.core.quaderno.text.nextForText
+import dev.pampa.pampanotes.core.quaderno.text.pageFor
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.takesText
+import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.text.withLineBegun
 import dev.pampa.pampanotes.core.quaderno.text.withNumbersBelow
 import dev.pampa.pampanotes.core.quaderno.text.withParagraphAsIn
 import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
+import dev.pampa.pampanotes.core.quaderno.text.withWordsBack
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureEnd
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
@@ -349,8 +354,12 @@ class NotebookSession private constructor(
     val input = if (original == null) resume ?: before else publication.input ?: before
     val result = if (input === before) edited else input.copy(text = edited.text)
     val updatedPage = old.document.applyPageChange(source, input, result, commands).reconcilePhotos(source, input)
-    val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
-      else position(updatedPage, old.document.paginated, source)
+    val page = (if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
+      else position(updatedPage, old.document.paginated, source)).let {
+      // Also in a note which is not made of pages, as the ones which came from another app with a handout of one page: the PDF
+      // fills its paper, and on a longer one it would be drawn away from what has been written on it.
+      if (it.pdf != null && it.pdf == previous.pdf && it.width == previous.width && it.height > previous.height && !old.document.paginated) it.copy(height = previous.height) else it
+    }
     val unchanged = page == previous
     if (publication != null) {
       publication.source = source.takeIf { resume == null }
@@ -1262,7 +1271,7 @@ class NotebookSession private constructor(
 
     if (movedStrokeIndices.isEmpty() && movedImageIndices.isEmpty()) {
       // Su foglio continuo consenti comunque di aggiungere spazio bianco in fondo quando deltaY > 0.
-      if (previous.document.paginated || deltaY <= 0f) return false
+      if (previous.document.paginated || page.pdf != null || deltaY <= 0f) return false
       val grown = (page.height + deltaY).coerceAtMost(10_000_000f)
       if (grown <= page.height) return false
       val updated = pages.toMutableList().apply { this[pageIndex] = page.copy(height = grown) }
@@ -1270,7 +1279,7 @@ class NotebookSession private constructor(
       return true
     }
 
-    val maxHeightLimit = if (previous.document.paginated) page.height else 10_000_000f
+    val maxHeightLimit = if (previous.document.paginated || page.pdf != null) page.height else 10_000_000f
     val effectiveDelta = if (deltaY < 0f) {
       val minAllowedShift = (cutoff - minMovedTop).coerceAtMost(0f)
       deltaY.coerceAtLeast(minAllowedShift)
@@ -1286,7 +1295,7 @@ class NotebookSession private constructor(
     val nextImages = page.images.mapIndexed { idx, img ->
       if (idx in movedImageIndices) img.copy(top = img.top + effectiveDelta) else img
     }
-    val nextHeight = if (!previous.document.paginated) {
+    val nextHeight = if (!previous.document.paginated && page.pdf == null) {
       maxOf(page.height, (maxMovedBottom + effectiveDelta + 320f).coerceAtMost(maxHeightLimit))
     } else page.height
 
@@ -1307,6 +1316,21 @@ class NotebookSession private constructor(
     val shown = old.page.id
     replace(old.document.copy(pages = pages), index = pages.indexOfFirst { it.id == shown })
     return true
+  }
+
+  /**
+   * Words which were cut from the page [pageId] and cannot be pasted any more go back into the note. Not if they are in it more than
+   * the [held] times of when they were cut: they have been pasted, or the cut has been undone.
+   */
+  @Synchronized fun putBack(pageId: String, cut: CutWords, held: Int): Boolean {
+    val old = current.value
+    if (finished || old.document.holds(cut.words) > held) return false
+    val page = old.document.pages[old.document.pageFor(cut, pageId, old.index)]
+    val whole = page.withWordsBack(cut, old.document.voiceLengths()) ?: return false
+    endTypingGroup()
+    val written = editFrom(page, whole)
+    endTypingGroup()
+    return written != null
   }
 
   /** N2a · Elimina più pagine insieme, mai tutte. Si resta sulla pagina che prende il posto di quella mostrata. */

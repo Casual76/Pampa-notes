@@ -362,8 +362,13 @@ class PageTextEditor(initial: PageText = PageText()) {
   fun pasteClipboard(clip: PageText, recordedAt: AudioAnchor? = null): Boolean =
     clip.figures.isEmpty() && paste(clip, recordedAt)
 
+  /** Words of this same note, which only change place: they keep the minute in which they were written, or none at all. */
+  fun pasteMoved(clip: PageText): Boolean = clip.figures.isEmpty() && paste(clip, null, moved = true)
+
   /** Explicit text replacement ignores foreign photo references, even at matching line breaks. */
-  fun paste(clip: PageText, recordedAt: AudioAnchor? = null): Boolean {
+  fun paste(clip: PageText, recordedAt: AudioAnchor? = null): Boolean = paste(clip, recordedAt, moved = false)
+
+  private fun paste(clip: PageText, recordedAt: AudioAnchor?, moved: Boolean): Boolean {
     val inserted = clip.value
     if (inserted.isEmpty() || !inserted.isValidUtf16() || clip.spans.any {
         it.start !in 0 until it.end || it.end > inserted.length ||
@@ -385,7 +390,8 @@ class PageTextEditor(initial: PageText = PageText()) {
       ?: if (start < end) styleAt(start) else insertionStyle(start)
     val next = page.value.replaceRange(start, end, inserted)
     val below = below(end, inherited)
-    val anchors = timedReplacement(start, end, inserted.length, recordedAt)
+    val anchors = if (!moved || clip.anchors.isEmpty()) timedReplacement(start, end, inserted.length, recordedAt)
+      else (remapAnchors(start, end, inserted.length) + clip.anchors.map { it.copy(start = start + it.start, end = start + it.end) }).sortedBy { it.start }
     val paragraphs = pastedParagraphs(clip, start, end)
     rewrite(start, end, inserted.length) {
       if (clip.spans.isEmpty() && clip.paragraphs.isEmpty() && clip.tables.isEmpty()) {
