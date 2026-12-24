@@ -9,7 +9,13 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.content.IntentCompat
@@ -17,6 +23,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -24,9 +35,12 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.output.ContinuousSheetInfo
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
+import dev.pampa.pampanotes.quaderno.output.PdfPaginationPreviewSheet
 import dev.pampa.pampanotes.quaderno.output.printSlices
 import dev.pampa.pampanotes.quaderno.output.printsWhole
+import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
@@ -334,6 +348,32 @@ class LottoBYPagesAppTest {
     assertEquals(text(R.string.qlock_action_blocked), model.message)
     assertEquals("nothing is left of the one which could go", files, File(app.cacheDir, "quaderno-share").listFiles()!!.toSet())
     assertEquals(1, shared.size)
+  }
+
+  /** Heard one after the other, no two buttons of the two rolls are the same. */
+  @Test fun theCutsOfTwoRollsSayWhoseTheyAre() {
+    val rolls = listOf(1, 4).map { number ->
+      ContinuousSheetInfo(noteId = "a", noteTitle = "Fisica", pageId = "p$number", pageWidth = 1080f, pageHeight = 3_600f, a4Capacity = 1_528f,
+        autoBreaks = listOf(1_500f), slices = printSlices(NotePage(height = 3_600f), paginated = false), number = number)
+    }
+    rule.setContent {
+      PampaTheme(EngineSettings()) {
+        val host = rememberFluidGlassModalHostState()
+        val backdrop = rememberGlassBackdrop()
+        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+          Box(Modifier.fillMaxSize()) {
+            PdfPaginationPreviewSheet(sheets = rolls, manualBreaks = emptyMap(), onUpdateBreaks = { _, _ -> }, onResetBreaks = {}, onDone = {})
+            FluidGlassModalHost(state = host, backdrop = backdrop)
+          }
+        }
+      }
+    }
+    rule.waitForIdle()
+    val names = rule.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { node ->
+      (node.config.getOrNull(SemanticsProperties.ContentDescription) ?: node.config.getOrNull(SemanticsProperties.Text)?.map { it.text }).orEmpty().joinToString()
+    }.filter { it.isNotEmpty() }
+    assertTrue("$names", names.count { "pagina 1" in it } >= 5 && names.count { "pagina 4" in it } >= 5)
+    assertEquals("$names", names.size, names.distinct().size)
   }
 
   @Test fun pagesAreCountedLikePeopleDo() {
