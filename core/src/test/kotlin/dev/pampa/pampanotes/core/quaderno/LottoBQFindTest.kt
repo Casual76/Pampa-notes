@@ -26,6 +26,18 @@ class LottoBQFindTest {
     assertEquals(2, lines.findTyped("sole luce").matches.size)
   }
 
+  @Test fun whatIsWrittenAsAskedIsNotHiddenByWhatResemblesIt() {
+    // «àna» comes first and touches it, but «ana» is the word which was typed.
+    val found = note(PageText("ànana e ànana")).findTyped("ana").matches
+    assertEquals(listOf("ana", "ana"), found.map { it.word() })
+    assertEquals(listOf(2, 10), found.map { it.start })
+    assertTrue(found.all { it.exact })
+    val many = note(PageText("papà papa ".repeat(4)))
+    assertEquals(8, many.findTyped("papa").matches.size)
+    assertTrue(many.findTyped("papa", limit = 7).truncated)
+    assertEquals(listOf(false, true, false), many.findTyped("papa", limit = 3).matches.map { it.exact })
+  }
+
   private val table = TextTable(id = "t", offset = 6, rows = listOf(listOf("Fase", "Mitosi"), listOf("meiosi e mitosi", "mitòsi")))
 
   @Test fun theWordsOfATableAreFoundWhereTheTableIs() {

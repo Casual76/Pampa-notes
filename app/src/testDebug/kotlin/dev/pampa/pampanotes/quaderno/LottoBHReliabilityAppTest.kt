@@ -309,11 +309,34 @@ class LottoBHReliabilityAppTest {
     check(fresh)
     val sheet = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Lavagna"), paginated = false))
     check(model.shareThree(sheet.info, create = false))
+    model.session!!.undo()
+    assertEquals("they came together", emptyList<PageImage>(), model.session!!.state.value.page.images)
     // On a page there is no room below: none is hidden exactly behind another.
     val page = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Quaderno"), paginated = true))
     val piled = model.shareThree(page.info, create = false)
-    assertEquals(3, piled.map { it.top }.distinct().size)
+    for ((above, below) in piled.zipWithNext()) assertTrue("a strip of each is in view: $piled", below.top - above.top > 40f)
     assertTrue(piled.all { it.top >= 0f && it.top + it.height <= model.session!!.state.value.page.height })
+  }
+
+  /** Lotto BP · The sheet has no room for another photo in its text: it is said, and the photo can go elsewhere. */
+  @Test fun aPhotoWhichTheNoteDoesNotTakeIsOfferedAgain() {
+    val spaces = PageText("\n".repeat(10_000), figures = List(10_000) { TextFigure(it, 1, null) })
+    val note = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Piena"), pages = listOf(NotePage(text = spaces)),
+      paginated = false))
+    val model = freshModel()
+    val batch = temp.newFolder()
+    val png = writeSamplePng(File(batch, "foto.png"))
+    model.receive(IncomingPhotoShare(batch, listOf(png), text = PageText("Compiti"), openNote = null, targets = listOf(note.info)))
+    model.applyIncomingShareToNote(note.info.id)
+    pumpUntil { !model.busy && model.message != null }
+    assertEquals(app.getString(R.string.qn_photo_failed), model.message)
+    val page = model.session!!.state.value.page
+    assertTrue(page.images.isEmpty())
+    assertTrue(page.text.value.endsWith("Compiti"))
+    val again = model.incomingShare!!
+    assertEquals(listOf(png), again.files)
+    assertNull("the text is already in", again.text)
+    assertTrue(png.isFile)
   }
 
   /** Lotto BP · Two pages are in view and the photo falls on the one which was not written last. */

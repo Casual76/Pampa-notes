@@ -676,11 +676,12 @@ internal fun NotebookEditor(
         else if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent)
         else {
           current.editor.focusForTyping(false)
-          // M3 · Se il salto punta al `\n` ancora di una tabella, collassa il cursore così il primo tasto non elimina la tabella.
-          val isTableAnchor = target.end == target.start + 1 &&
-            current.page.text.tables.any { it.offset == target.start }
-          if (isTableAnchor) current.editor.setSelection(target.start, target.start)
-          else current.editor.setSelection(target.start, target.end)
+          // M3 · A table or the place of a photo lies inside these words. Selected, the first key would take it away: the
+          // cursor stays before them and they are only marked.
+          if (target.crossesBlock) {
+            current.editor.setSelection(target.start, target.start)
+            current.readingMark.visit(target, accent, fromLibrary = true)
+          } else current.editor.setSelection(target.start, target.end)
         }
       }
       destination = null

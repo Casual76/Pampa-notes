@@ -71,10 +71,16 @@ fun NotePage.isPaperBackgroundPhoto(image: PageImage): Boolean =
 /** A continuous sheet always reaches below its photos: what lies past its end is neither seen nor printed. */
 internal fun NotePage.reaching(image: PageImage, paginated: Boolean): NotePage {
   if (paginated) return this
-  val turn = Math.toRadians(image.rotation.toDouble())
-  val half = (abs(image.width * sin(turn)) + abs(image.height * cos(turn))) / 2
-  val bottom = image.top + image.height / 2.0 + half
-  return if (bottom <= height) this else copy(height = (bottom + 120).coerceAtMost(10_000_000.0).toFloat())
+  val bottom = image.top + image.height / 2.0 + image.halfReach()
+  return if (bottom <= height) this else copy(height = (bottom + 120).coerceAtMost(MAX_SHEET).toFloat())
+}
+
+internal const val MAX_SHEET = 10_000_000.0
+
+/** From the middle of the photo to its lowest corner. */
+internal fun PageImage.halfReach(): Double {
+  val turn = Math.toRadians(rotation.toDouble())
+  return (abs(width * sin(turn)) + abs(height * cos(turn))) / 2
 }
 
 internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePage? {

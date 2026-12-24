@@ -154,6 +154,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private val searchIndexDispatcher = Dispatchers.IO.limitedParallelism(1)
   private var searchFlushJob: Job? = null
 
+  /** What the last saves still have to write in the index. A sync waits for them, or one of them could undo it. */
+  private val indexWork: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+  /** In order, one at a time. [block] never needs the main thread: who waits for it may be holding it. */
+  private fun changeIndex(block: suspend () -> Unit) {
+    val work = viewModelScope.launch(searchIndexDispatcher, start = CoroutineStart.LAZY) { block() }
+    indexWork += work
+    work.invokeOnCompletion { indexWork -= work }
+    work.start()
+  }
+
   private fun scheduleSearchFlush() {
     searchFlushJob?.cancel()
     searchFlushJob = viewModelScope.launch(searchIndexDispatcher) {
@@ -180,10 +191,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
-      viewModelScope.launch(searchIndexDispatcher) {
-        // A note being unlocked was never in there, and refresh() puts it in when it is done: taking it out now could
-        // come after that, and nobody would find the note until the next change.
-        if (!doc.info.locked && doc.info.id == access.protectedId) return@launch
+      changeIndex {
         val folders = context.notebookFolders()
         val allowed = DocumentKind.isSupported(doc.info.kind) && doc.info.trashedAt == null && !doc.info.locked &&
           doc.info.id != access.protectedId && folders.classified(doc.info.folderId) && !folders.inTrash(doc.info.folderId)
@@ -194,17 +202,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         } else {
           searchFlushJob?.cancel()
           idx.remove(doc.info.id, persist = true, minRevision = doc.revision)
-          withContext(Dispatchers.Main.immediate) { pdfSearch.revoke(doc.info.id) }
         }
-        withContext(Dispatchers.Main.immediate) { searchRevision++ }
+        viewModelScope.launch(Dispatchers.Main.immediate) {
+          if (!allowed) pdfSearch.revoke(doc.info.id)
+          searchRevision++
+        }
       }
     }
     store.onNotePurged = { id ->
       viewModelScope.launch(Dispatchers.Main.immediate) { pdfSearch.revoke(id) }
-      viewModelScope.launch(searchIndexDispatcher) {
+      changeIndex {
         searchFlushJob?.cancel()
         idx.remove(id, persist = true, minRevision = Long.MAX_VALUE)
-        withContext(Dispatchers.Main.immediate) { searchRevision++ }
+        viewModelScope.launch(Dispatchers.Main.immediate) { searchRevision++ }
       }
     }
     store.onBatchPublished = { _ ->
@@ -1193,6 +1203,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           DocumentKind.isSupported(info.kind) && info.id !in catalog.unsupported &&
             info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
         }
+        indexWork.toList().joinAll()
         val report = searchIndex.sync(store, allowedInfo) { ensureActive() }
         lastSyncUnreadable = report.unreadable
         syncedCatalogVersion = targetVersion
@@ -1571,6 +1582,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val unreadable: Int
       if (needsSync) {
         val targetVersion = catalogVersion
+        indexWork.toList().joinAll()
         val report = searchIndex.sync(store, allowedInfo) { task.ensureActive() }
         lastSyncUnreadable = report.unreadable
         syncedCatalogVersion = targetVersion
@@ -2345,6 +2357,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           pendingScanChoice = null
           clearScanCachesAsync()
         }
+        // D54 · Its words leave the index before the note is protected on the disk: if the app dies in between, nothing
+        // of a protected note is left behind. If the lock fails, refresh() puts them back.
+        withContext(searchIndexDispatcher) {
+          searchFlushJob?.cancel()
+          searchIndex.remove(id, persist = true, minRevision = active.state.value.document.revision)
+        }
+        if (session !== active) return@operation
       }
       val result = active.changeLock(target, matches = { expected ->
         store.inspect(id).revision == expected.revision && store.load(id) == expected
@@ -2564,7 +2583,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!keepIncomingShare) dismissIncomingShare()
   }
 
-  /** The last note born from the shortcut, as it was: while it is open and still so, there is no need for another. */
+  /** The note born from the shortcut and still open, as it was: until it changes there is no need for another. */
   private var bornFromShortcut: NotebookDocument? = null
 
   /** N4b · Scorciatoia «Nuova nota» sull'icona dell'app: crea e apre una nota nell'ultima cartella visibile. */
@@ -2577,6 +2596,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       dismissCompetingModals()
       closeSettings()
       closeUnsupported()
+      // What is still under the pen or in the keyboard counts: the note is no longer empty.
+      session?.let { editorDrafts.finishInk(it); editorDrafts.finishInput(it) }
       val open = session?.state?.value?.document
       if (open != null && open == bornFromShortcut) return@operation
       if (session != null && !flushAndCloseActive()) return@operation
@@ -3112,9 +3133,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorPlace.arrival = state.page.textMatchAt(state.index, start, end)
   }
 
-  /** One below the other. A continuous sheet grows with them; on a page which is full each shows a strip of its own. */
   private suspend fun stagePlacements(page: NotePage, staged: List<File>, paginated: Boolean): List<Pair<PageImage, File>> =
-    stagePlacementsFrom(page, staged, SheetPoint(page.width / 2.0, 240.0), paginated).first
+    stagePlacementsFrom(page, staged, SheetPoint(page.width / 2.0, 240.0), paginated)
 
   /**
    * H2 · Trasferisce la proprietà dei file accettati a `NotebookSession.addImage` (`onSaved` cancella il file e la
@@ -3134,6 +3154,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     var waiting = emptyList<File>()
     var added = 0
     var blockedByLock = false
+    var refused = false
     try {
       // H2-b / Lotto BH · Ricontrolla CONFLICT e autorizzazione D54 subito prima di mutare e dopo ogni sospensione.
       fun canMutate(): Boolean = bgBefore == null || canApplyShareTo(active, bgBefore)
@@ -3143,39 +3164,51 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         waiting = placed.map { it.second }
         return
       }
-      for ((image, file) in placed) {
+      fun saved(file: File) {
+        file.delete()
+        batchDir.delete()
+      }
+      // By themselves they are one change: one Undo takes them all away.
+      if (!afterText && placed.isNotEmpty()) {
+        if (active.addImages(active.state.value.page.id, placed, ::saved)) {
+          placed.mapTo(ownedBySession) { it.second }
+          added = placed.size
+        } else refused = true
+      } else for ((image, file) in placed) {
         if (active.state.value.save == SaveState.CONFLICT || !canMutate()) {
           blockedByLock = active.state.value.document.info.locked && !canMutate()
           break
         }
         val page = active.state.value.page
-        val saved = {
-          file.delete()
-          batchDir.delete()
-          Unit
-        }
         // Next to a text the photo follows it, instead of lying on top.
         val end = page.text.value.length
-        val fitted = if (!afterText) null else withContext(Dispatchers.Default) {
+        val fitted = withContext(Dispatchers.Default) {
           runCatching { page.fitTextPhoto(context, image, end, active.state.value.document.paginated) }.getOrNull()
         }
         if (active.state.value.save == SaveState.CONFLICT || !canMutate()) {
           blockedByLock = active.state.value.document.info.locked && !canMutate()
           break
         }
-        val taken = if (fitted == null) active.addImage(page.id, image, file, saved)
-          else active.addTextPhoto(page.id, fitted, file, PhotoCursor(page.text.value, end), saved)
+        val taken = try {
+          if (fitted == null) active.addImage(page.id, image, file) { saved(file) }
+          else active.addTextPhoto(page.id, fitted, file, PhotoCursor(page.text.value, end)) { saved(file) }
+        } catch (_: IllegalArgumentException) {
+          false
+        }
         if (taken) {
           ownedBySession += file
           added++
-        }
+        } else refused = true
       }
-      if (blockedByLock || active.state.value.save == SaveState.CONFLICT) waiting = placed.map { it.second } - ownedBySession
+      // What the note does not take is offered again, for another note. The text is already in.
+      if (refused || blockedByLock || active.state.value.save == SaveState.CONFLICT) waiting = placed.map { it.second } - ownedBySession
       if (blockedByLock) {
         if (message == null) message = context.getString(R.string.qlock_action_blocked)
         if (added > 0 && !active.flush()) message = context.getString(R.string.qn_failed)
       } else if (!active.flush()) {
         message = context.getString(R.string.qn_failed)
+      } else if (refused) {
+        message = context.getString(R.string.qn_photo_failed)
       } else if (added > 0 && message == null) {
         message = context.resources.getQuantityString(R.plurals.qnav_share_added, added, added)
       }
@@ -3752,6 +3785,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
+    bornFromShortcut = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
     pageObserver?.cancel()
@@ -4520,9 +4554,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
               val owned = hashSetOf<File>()
               try {
-                val (placed, neededHeight) = withContext(Dispatchers.IO) {
-                  stagePlacementsFrom(page, copies, target.center, paginated)
-                }
+                val placed = withContext(Dispatchers.IO) { stagePlacementsFrom(page, copies, target.center, paginated) }
                 if (active.state.value.document.info.locked && (relocked || active.noteId !in unlockedNoteIds)) {
                   throw LockedNoteActionBlocked()
                 }
@@ -4532,18 +4564,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 }
                 val pageIndex = active.state.value.document.pages.indexOfFirst { it.id == page.id }
                 if (pageIndex >= 0) active.showPage(pageIndex)
-                // M8 · Su nota continua con più foto scansionate, estende il foglio così non si sovrappongono al bordo inferiore.
-                val livePage = active.state.value.document.pages.firstOrNull { it.id == page.id } ?: page
-                if (!paginated && neededHeight > livePage.height) {
-                  active.editFrom(livePage, livePage.copy(height = neededHeight.coerceAtMost(10_000_000f)))
-                }
-                for ((img, copy) in placed) {
-                  val latest = active.state.value
-                  if (latest.save == SaveState.CONFLICT ||
-                    (latest.document.info.locked && (relocked || active.noteId !in unlockedNoteIds))
-                  ) break
-                  if (active.addImage(page.id, img, copy) { copy.delete() }) owned += copy
-                }
+                // M8 · One change: the continuous sheet grows with them, and one Undo takes them all away.
+                if (active.addImages(page.id, placed) { it.delete() }) owned += copies
                 if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
                 if (!active.flush()) message = context.getString(R.string.qn_failed)
                 refresh()
@@ -4627,25 +4649,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
               val owned = hashSetOf<File>()
               try {
-                val (placed, neededHeight) = withContext(Dispatchers.IO) {
+                val placed = withContext(Dispatchers.IO) {
                   stagePlacementsFrom(template, copies, SheetPoint(template.width / 2.0, 240.0), paginated = false)
                 }
-                val sizedTemplate = if (neededHeight > template.height) {
-                  template.copy(height = neededHeight.coerceAtMost(10_000_000f))
-                } else template
                 val note = NotebookDocument(
                   info = NoteInfo(title = scanTitle, folderId = target.folderId),
-                  pages = listOf(sizedTemplate),
+                  pages = listOf(template),
                   paginated = false,
                 )
                 val savedDoc = withContext(Dispatchers.IO) { store.save(note) }
                 activate(savedDoc)
                 val active = requireNotNull(session)
                 val targetPageId = active.state.value.page.id
-                for ((img, copy) in placed) {
-                  if (active.state.value.save == SaveState.CONFLICT) break
-                  if (active.addImage(targetPageId, img, copy) { copy.delete() }) owned += copy
-                }
+                if (active.state.value.save != SaveState.CONFLICT &&
+                  active.addImages(targetPageId, placed) { it.delete() }) owned += copies
                 if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
                 if (!active.flush()) message = context.getString(R.string.qn_failed)
                 refresh()
@@ -4737,17 +4754,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** One below the other. A continuous sheet grows with them; on a page where they do not fit each shows a strip of its own. */
   private suspend fun stagePlacementsFrom(
     page: NotePage,
     staged: List<File>,
     firstCenter: SheetPoint,
     paginated: Boolean,
-  ): Pair<List<Pair<PageImage, File>>, Float> {
+  ): List<Pair<PageImage, File>> {
     val out = mutableListOf<Pair<PageImage, File>>()
     var workingPage = page
     var nextTop = 0.0
-    var maxBottom = page.height
-    var stacked = 0
+    var crowded = false
     for ((index, file) in staged.withIndex()) {
       val probe = media.placeImage(file, workingPage, firstCenter)
       val placed = if (index == 0) {
@@ -4763,8 +4780,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           workingPage = workingPage.copy(height = needed.coerceAtMost(10_000_000f))
         }
         val clampedTop = if (paginated) {
-          val lowest = (workingPage.height - probe.height).coerceAtLeast(0f)
-          if (targetTop <= lowest) targetTop.coerceAtLeast(0f) else (lowest - 48f * stacked++).coerceAtLeast(0f)
+          if (targetTop + probe.height > workingPage.height) crowded = true
+          targetTop.coerceIn(0f, (workingPage.height - probe.height).coerceAtLeast(0f))
         } else {
           targetTop.coerceIn(0f, (10_000_000f - probe.height).coerceAtLeast(0f))
         }
@@ -4772,9 +4789,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       out += placed to file
       nextTop = (placed.top + placed.height + 40f).toDouble()
-      maxBottom = maxOf(maxBottom, placed.top + placed.height + 120f)
     }
-    return out to maxBottom
+    if (!crowded) return out
+    // Each one a little further down than the one before, as far as the tallest still fits.
+    val lowest = out.minOf { (image, _) -> page.height - image.height }.coerceAtLeast(0f)
+    val from = minOf(out.first().first.top, lowest / 2)
+    val step = (lowest - from) / (out.size - 1)
+    return out.mapIndexed { index, (image, file) -> image.copy(top = from + step * index) to file }
   }
 
   // ── N6 · Condivisione verso altre app (`ACTION_SEND`, sempre in chiaro, mai su note bloccate D54) ───────

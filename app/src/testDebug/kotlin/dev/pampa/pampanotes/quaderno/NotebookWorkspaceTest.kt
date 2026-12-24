@@ -77,6 +77,43 @@ class NotebookWorkspaceTest {
     assertTrue("a choice made here stays", dark())
   }
 
+  /** Lotto BQ · A table lies between two of the words which were found: showing them must not put it under the next key. */
+  @Test fun whatIsShownOnTheSheetNeverTakesATableAway() {
+    open()
+    val table = TextTable(id = "t", offset = 4, rows = listOf(listOf("Fase", "sole luce")))
+    rule.runOnIdle { session.edit(session.state.value.page.copy(text = PageText("sole\nluce e sole luce", tables = listOf(table)))) }
+    action(R.string.qtools_keyboard)
+    fun find(results: Int, type: Boolean) {
+      button(R.string.qn_options).performClick()
+      row(R.string.qn_find).performScrollTo().performClick()
+      // The panel remembers the words for as long as the note is open.
+      if (type) rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("sole luce")
+      val count = context.getString(R.string.qn_find_count, 1, results, 1)
+      rule.waitUntil(20_000) { rule.onAllNodesWithText(count).fetchSemanticsNodes().isNotEmpty() }
+    }
+    find(3, type = true)
+    row(R.string.qn_find_show).performScrollTo().performClick()
+    rule.waitForIdle()
+    rule.runOnIdle {
+      val sheet = sheet()
+      assertTrue(sheet.readingMark.visible)
+      assertEquals(sheet.editor.selectionStart, sheet.editor.selectionEnd)
+      requireNotNull(sheet.editor.onCreateInputConnection(EditorInfo())).commitText("X", 1)
+    }
+    rule.waitForIdle()
+    rule.runOnIdle {
+      val text = session.state.value.page.text
+      assertEquals("Xsole\nluce e sole luce", text.value)
+      assertEquals(table.rows, text.tables.single().rows)
+    }
+    // The next one is in the table: its cell is marked.
+    find(3, type = false)
+    button(R.string.qn_find_next).performScrollTo().performClick()
+    row(R.string.qn_find_show).performScrollTo().performClick()
+    rule.waitForIdle()
+    rule.runOnIdle { assertTrue(sheet().readingMark.visible) }
+  }
+
   private fun open(big: Boolean = false, transcript: Boolean = false, rtl: Boolean = big) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
     rule.setContent {

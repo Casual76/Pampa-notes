@@ -116,13 +116,28 @@ private fun String.occurrences(
     } else cursor = start + 1
   }
   if (term == null) return found
+  val apart = found.map { it.first }.notTouching()
   var count = 0
   SearchText.scanMatches(this, term, checkCancelled) { start, end ->
-    found += (start until end) to false
-    ++count < limit
+    val range = start until end
+    if (apart(range)) {
+      found += range to false
+      count++
+    }
+    count < limit
   }
-  // The same word found twice is the exact one.
-  found.sortWith(compareBy({ it.first.first }, { !it.second }))
-  var reached = 0
-  return found.filter { (range, _) -> (range.first >= reached).also { if (it) reached = range.last + 1 } }.take(limit)
+  found.sortBy { it.first.first }
+  return found.take(limit)
+}
+
+/**
+ * For ranges which arrive in order of position: true when one touches none of these, also in order. What is written as it
+ * was asked comes before what resembles it: «ana» in «ànana» is the second one, not «àna».
+ */
+fun List<IntRange>.notTouching(): (IntRange) -> Boolean {
+  var next = 0
+  return { range ->
+    while (next < size && this[next].last < range.first) next++
+    next == size || this[next].first > range.last
+  }
 }

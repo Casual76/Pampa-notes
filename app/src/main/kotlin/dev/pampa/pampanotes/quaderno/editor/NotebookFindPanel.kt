@@ -120,13 +120,11 @@ internal fun NotebookFindPanel(
       }
     }
     val found = result?.matches.orEmpty()
-    // «Papa» also shows «papà», but it is not what somebody asked to replace. A cell is changed from its table.
-    val alike = remember(found) {
-      val words = found.filter { it.cell == null }
-      words.filter { it.exact }.ifEmpty { words }
-    }
+    // «Papa» also shows «papà», but it is not what somebody asked to replace: that one is changed by itself, looking at
+    // it. A cell is changed from its table.
+    val alike = remember(found) { found.filter { it.exact && it.cell == null } }
     val someInTables = remember(found) { found.any { it.cell != null } }
-    val includesBlock = remember(alike) { alike.any { it.crossesBlock } }
+    val includesBlock = remember(found) { found.any { it.cell == null && it.crossesBlock } }
     val index = selected.coerceAtMost(found.lastIndex)
     val hit = found.getOrNull(index)
     val focus = remember { FocusRequester() }
@@ -201,14 +199,15 @@ internal fun NotebookFindPanel(
           val reason = when {
             hit.cell != null -> R.string.qlottobq_find_cell
             blocked -> R.string.qn_find_block
-            includesBlock -> R.string.qn_find_block_all
+            includesBlock && alike.size > 1 -> R.string.qn_find_block_all
             someInTables && alike.size > 1 -> R.string.qlottobq_find_cells
             else -> null
           }
           if (reason != null) Text(stringResource(reason), style = MaterialTheme.typography.bodySmall)
-          if (result?.truncated == true) {
-            Text(stringResource(R.string.qn_find_more), style = MaterialTheme.typography.bodySmall)
-          }
+        }
+        if (result?.truncated == true) {
+          Text(stringResource(if (readingOnly) R.string.qlottobq_find_more else R.string.qn_find_more),
+            style = MaterialTheme.typography.bodySmall)
         }
       }
       if (onSearchAllNotes != null) {

@@ -8,7 +8,9 @@ import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.R
@@ -73,6 +75,52 @@ class LottoBQBeginTest {
     assertNotEquals(first, model.session!!.noteId)
     assertEquals(2, notes().size)
     assertEquals("Appunti", store.load(first).pages.single().text.value)
+  }
+
+  @Test fun aNoteClosedAndOpenedAgainIsNotASecondTouch() {
+    model.createFromShortcut(); model.settle()
+    val first = model.session!!.noteId
+    model.close(); model.settle()
+    model.open(first); model.settle()
+    model.createFromShortcut(); model.settle()
+    assertNotEquals("another one was asked for", first, model.session!!.noteId)
+    assertEquals(2, notes().size)
+  }
+
+  private fun QuadernoViewModel.indexed(word: String) = runBlocking { searchDetailed(word) }.noteHits.map { it.noteId }
+
+  /** D54 · If the app dies between the note on the disk and the news of it, nothing of the note is left in the index. */
+  @Test fun aNoteLeavesTheIndexBeforeItIsProtected() {
+    val note = store.save(NotebookDocument(info = NoteInfo(title = "Diario"), pages = listOf(NotePage(text = PageText("segretissima"))))).info.id
+    val index = File(app.noBackupFilesDir, "quaderno-search")
+    val yes = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
+    model.open(note); model.settle()
+    until("found") { model.indexed("segretissima") == listOf(note) }
+    model.searchIndex.flush()
+    fun kept() = NotebookSearchIndex(File(app.cacheDir, "copia-${System.nanoTime()}").also { index.copyRecursively(it) }).use {
+      it.search("segretissima", { true }).noteHits.size
+    }
+    assertEquals(1, kept())
+    val news = model.store.onNoteChanged!!
+    val seen = mutableListOf<Int>()
+    model.store.onNoteChanged = { doc -> if (doc.info.locked) seen += kept(); news(doc) }
+    model.toggleActiveNoteLock(yes); model.settle()
+    assertTrue(model.session!!.state.value.document.info.locked)
+    assertEquals("nothing of it is there when the lock is written", listOf(0), seen.distinct())
+    model.toggleActiveNoteLock(yes); model.settle()
+    until("found again") { model.indexed("segretissima") == listOf(note) }
+  }
+
+  @Test fun aNoteBroughtBackWithItsFolderIsFoundAgain() {
+    runBlocking { app.libraryPreferences.updateData { LibraryPreferences().put("storia", LibraryFolder("Storia")) } }
+    fun save(folder: String, word: String) = store.save(NotebookDocument(info = NoteInfo(title = word, folderId = folder),
+      pages = listOf(NotePage(text = PageText("$word antica"))))).info.id
+    save(NoteInfo.ROOT, "Filosofia"); val roma = save("storia", "Roma")
+    until("both") { model.indexed("antica").size == 2 }
+    model.deleteFolder("storia"); model.settle()
+    until("one") { model.indexed("antica").size == 1 }
+    model.manage(listOf(roma), LibraryAction.Restore); model.settle()
+    assertEquals(2, model.indexed("antica").size)
   }
 
   @Test fun theDetailsOfANoteDoNotCoverTheNextOne() {

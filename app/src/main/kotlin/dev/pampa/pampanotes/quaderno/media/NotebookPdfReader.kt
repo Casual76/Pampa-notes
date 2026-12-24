@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutlineItem
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
+import dev.pampa.pampanotes.core.quaderno.editing.notTouching
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
@@ -370,6 +371,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
   // M9 · Senza accenti e con le legature dei PDF scomposte (es. «gravita» -> «gravità», «fisica» -> «ﬁsica»).
   val normTerm = SearchText.normalizeQuery(term)
   if (normTerm.length >= 2) {
+    val apart = ranges.toList().notTouching()
     val normalized = SearchText.normalizeWithMap(flat)
     val normVal = normalized.value
     var normCursor = 0
@@ -380,7 +382,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
       if (hit < 0) break
       val from = normalized.starts[hit]
       val to = normalized.ends[hit + normTerm.length - 1]
-      if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to)) {
+      if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to) && apart(from until to)) {
         ranges += from until to
         count++
       }
@@ -388,13 +390,10 @@ private suspend fun FluidPageTextLayout.findOnPage(
     }
   }
   val found = mutableListOf<PdfMatch>()
-  var end = 0
   for (range in ranges.sortedBy { it.first }) {
     if (found.size == limit) break
     task.ensureActive()
-    // The same word, found twice.
-    if (range.first < end) continue
-    end = range.last + 1
+    val end = range.last + 1
     val left = (range.first - 32).coerceAtLeast(0)
     val right = minOf(end + 48, flat.length)
     val snippet = flat.substring(

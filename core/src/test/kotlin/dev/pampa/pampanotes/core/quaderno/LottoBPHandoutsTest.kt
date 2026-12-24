@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.CurrentCopy
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.PdfProjection
@@ -35,6 +36,7 @@ class LottoBPHandoutsTest {
       indices.forEach { page -> writer.page(300, 400, 1, 1) { _, pixels -> pixels[0] = 0xFF000000.toInt() or page } }
     })
     assertEquals((0 until 600).toList(), drawn.flatten())
+    assertEquals(listOf(256, 256, 88), drawn.map { it.size })
     val clean = NotebookArchive.readCurrent(copy).single()
     assertEquals(601, clean.pages.size)
     assertEquals(drawn.size, clean.assets().size)
@@ -45,6 +47,46 @@ class LottoBPHandoutsTest {
       assertEquals(PdfBackground(files[part], at), page.pdf)
     }
     assertEquals("and it comes back in", 601, store.importCurrent(copy).single().pages.size)
+  }
+
+  @Test fun heavyPagesGoInMoreFiles() {
+    val (book, _) = asset("%PDF-1.7\nscansioni\n%%EOF\n", "application/pdf")
+    val note = NotebookDocument(pages = List(9) { NotePage(pdf = PdfBackground(book, it)) }, paginated = true)
+    val noise = java.util.Random(7)
+    val renderer = PdfProjection { _, indices, writer ->
+      // About 3,000 bytes each: noise does not get smaller.
+      indices.forEach { _ -> writer.page(300, 400, 40, 25) { _, pixels -> for (i in pixels.indices) pixels[i] = 0xFF000000.toInt() or noise.nextInt(1 shl 24) } }
+    }
+    fun copy(limit: Long): CurrentCopy {
+      val scratch = temp.newFolder()
+      return CurrentCopy(scratch, null, renderer, null, limit) { _, _, out -> out.write("%PDF-1.7".toByteArray()) }
+    }
+    val clean = copy(8_000).prepare(note)
+    assertEquals(9, clean.pages.size)
+    val files = clean.pages.groupBy { it.pdf!!.asset }
+    assertEquals("two fit in each", 5, files.size)
+    assertTrue(files.keys.all { it.bytes <= 8_000 })
+    assertEquals(listOf(0, 1, 0, 1, 0, 1, 0, 1, 0), clean.pages.map { it.pdf!!.index })
+    assertThrows("not even one fits", IllegalArgumentException::class.java) { copy(1_000).prepare(note) }
+  }
+
+  @Test fun photosWhichArriveTogetherGoAwayTogether() {
+    val (photo, file) = asset("foto", "image/png")
+    val image = PageImage(id = "i", asset = photo, left = 100f, top = 780f, width = 300f, height = 200f)
+    val open = session(paginated = false, image, file)
+    val before = open.state.value.page
+    val three = List(3) { image.copy(id = "n$it", top = 1_000f + it * 240f) to file }
+    assertTrue(open.addImages(before.id, three))
+    val after = open.state.value.page
+    assertEquals(listOf("i", "n0", "n1", "n2"), after.images.map { it.id })
+    assertTrue(after.height >= 1_680f)
+    open.undo()
+    assertEquals(before, open.state.value.page)
+    open.redo()
+    assertEquals(after, open.state.value.page)
+    // One which cannot stay on a sheet keeps out all the others, and nothing changes.
+    assertFalse(open.addImages(before.id, listOf(image.copy(id = "a") to file, image.copy(id = "b", left = 200_000f) to file)))
+    assertEquals(after, open.state.value.page)
   }
 
   private fun session(paginated: Boolean, image: PageImage, file: File): NotebookSession {
@@ -74,6 +116,17 @@ class LottoBPHandoutsTest {
     assertTrue(side.duplicatePicture(side.state.value.page.id, turned))
     val shown = side.state.value.page
     assertTrue("${shown.height}", shown.height >= shown.images.last().let { it.top + it.height / 2 + it.width / 2 })
+
+    // At the end of the longest sheet there is, the copy goes up instead of falling off.
+    val last = image.copy(top = 9_998_500f, height = 1_500f)
+    val long = NotebookSession(store.save(NotebookDocument(pages = listOf(NotePage(height = 10_000_000f, images = listOf(last))),
+      paginated = false), mapOf(photo.sha256 to file)), store::save)
+    assertTrue(long.duplicatePicture(long.state.value.page.id, last))
+    assertTrue(long.state.value.page.images.last().let { it.top + it.height } <= 10_000_000f)
+    val sideways = image.copy(left = 200f, top = 500f, width = 600f, height = 100f, rotation = 90f)
+    val fixedSide = session(paginated = true, sideways, file)
+    assertTrue(fixedSide.duplicatePicture(fixedSide.state.value.page.id, sideways.copy(top = 640f)))
+    assertEquals("its lowest corner is on the page", 650f, fixedSide.state.value.page.images.last().top)
 
     // On a page which has its own size the copy stays inside.
     val fixed = session(paginated = true, image, file)

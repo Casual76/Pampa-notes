@@ -41,7 +41,7 @@ class NotebookFindBlocksTest {
     val store = NotebookStore(directory)
     val table = TextTable("t", 4, listOf(listOf("570", "nm")))
     val blocked = NotePage(text = PageText("sole\nluce", tables = listOf(table)))
-    val plain = NotePage(text = PageText("sole  luce"))
+    val plain = NotePage(text = PageText("sole luce e sole luce"))
     val note = store.save(NotebookDocument(pages = listOf(blocked, plain), paginated = true))
     val session = NotebookSession(note, store::save)
     val reader = NotebookPdfReader(note.info.id, NotebookMedia(app, store))
@@ -77,14 +77,14 @@ class NotebookFindBlocksTest {
       rule.onNodeWithText(replaceAll).assertIsNotEnabled()
       rule.onAllNodes(hasSetTextAction()).onLast().performScrollTo().performTextReplacement("stella")
       rule.onNodeWithText(replace).performScrollTo().performClick()
-      rule.waitUntil(20_000) { session.state.value.document.pages.last().text.value == "stella" }
+      rule.waitUntil(20_000) { session.state.value.document.pages.last().text.value == "stella e sole luce" }
       runBlocking {
         assertTrue(session.flush())
         assertTrue(session.finishIfSaved(session.state.value.document.revision))
       }
       val saved = NotebookStore(directory).load(note.info.id)
       assertEquals(blocked, saved.pages.first())
-      assertEquals("stella", saved.pages.last().text.value)
+      assertEquals("stella e sole luce", saved.pages.last().text.value)
     } finally { runBlocking { reader.dispose() } }
   }
 
@@ -194,5 +194,44 @@ class NotebookFindBlocksTest {
     } finally {
       runBlocking { reader.dispose(); session.flush(); session.finishIfSaved(session.state.value.document.revision) }
     }
+  }
+
+  private fun panel(text: String, query: String, readingOnly: Boolean = false, block: () -> Unit) {
+    val note = NotebookDocument(pages = listOf(NotePage(text = PageText(text))))
+    val session = NotebookSession(note) { item, _ -> item }
+    val reader = NotebookPdfReader(note.info.id, NotebookMedia(app, NotebookStore(folder.newFolder())))
+    try {
+      rule.setContent {
+        PampaTheme(EngineSettings()) {
+          val host = rememberFluidGlassModalHostState()
+          val backdrop = rememberGlassBackdrop()
+          CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+            Box(Modifier.fillMaxSize()) {
+              NotebookFindPanel(note, session, true, {}, reader, { fail() }, readingOnly = readingOnly, initialQuery = query) {}
+              FluidGlassModalHost(state = host, backdrop = backdrop)
+            }
+          }
+        }
+      }
+      block()
+      assertEquals(text, session.state.value.page.text.value)
+      assertFalse(session.state.value.canUndo)
+    } finally {
+      runBlocking { reader.dispose(); session.flush(); session.finishIfSaved(session.state.value.document.revision) }
+    }
+  }
+
+  /** Lotto BQ · Two words, and both with an accent: they are shown, but nobody asked to change those. */
+  @Test fun wordsWhichOnlyResembleAreNotReplacedTogether() = panel("papà e papà", "papa") {
+    val count = app.getString(R.string.qn_find_count, 1, 2, 1)
+    rule.waitUntil(20_000) { rule.onAllNodesWithText(count).fetchSemanticsNodes().isNotEmpty() }
+    rule.onNodeWithText(app.getString(R.string.qn_find_replace)).assertIsEnabled()
+    for (n in 0..2) rule.onNodeWithText(app.getString(R.string.qn_find_replace_all, n)).assertDoesNotExist()
+  }
+
+  @Test fun readingAlsoSaysThatThereAreMoreResults() = panel("luce ".repeat(501), "luce", readingOnly = true) {
+    val more = app.getString(R.string.qlottobq_find_more)
+    rule.waitUntil(20_000) { rule.onAllNodesWithText(more).fetchSemanticsNodes().isNotEmpty() }
+    rule.onNodeWithText(app.getString(R.string.qn_find_replace)).assertDoesNotExist()
   }
 }
