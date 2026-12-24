@@ -433,6 +433,7 @@ class NotebookStore internal constructor(
 
   internal fun catalog(checkCancelled: () -> Unit): NotebookCatalog = synchronized(monitor) {
     checkCancelled()
+    checkClock()
     val transcriptionReady = resumePublications()
     val recordings = mutableSetOf<String>()
     val durations = mutableMapOf<String, Long>()
@@ -506,8 +507,11 @@ class NotebookStore internal constructor(
     }
   }
 
-  /** What a newer version of the app was writing when it was interrupted is still there: only that version can finish it. */
-  private fun waitsForNewer(file: File) = LEFTOVERS.any { File(file.path + it).exists() }
+  /**
+   * A newer version of the app was putting a generation in its place when it was interrupted: only that version can finish it.
+   * A copy which was still being prepared is not this. Nobody was told that it was saved, and that version too would drop it.
+   */
+  private fun waitsForNewer(file: File) = listOf(".pending", ".rollback").any { File(file.path + it).exists() }
 
   /** The note as it can be written: never over a generation which this version does not know. */
   private fun writable(id: String): File = source(id).also { file ->
@@ -517,22 +521,35 @@ class NotebookStore internal constructor(
     throw UnsupportedDocument(entry.info, entry.containerVersion)
   }
 
-  /** What the library shows of a file, for as long as it is still that file. */
-  private class Card(val file: FileState, val entry: NotebookArchive.PrivateEntry, val durationMs: Long, val recording: Boolean)
+  /** What the library shows of a file, for as long as it is still that file. Only a [settled] one can be shown without asking. */
+  private class Card(
+    val file: FileState, val entry: NotebookArchive.PrivateEntry, val durationMs: Long, val recording: Boolean,
+    val since: Long, val settled: Boolean,
+  )
   private val cards = HashMap<String, Card>()
   /** How many files were opened for the catalog, for the tests: the others were still the same. */
   var cardsRead = 0
     private set
   internal var clock: () -> Long = System::currentTimeMillis
+  /** Milliseconds which only go forward. */
+  internal var ticks: () -> Long = { System.nanoTime() / 1_000_000L }
+  internal var settleMs = SETTLED_MS
+  private var clockAhead = Long.MIN_VALUE
+
+  /** With the clock put back, a change can have the time of one of before: what was known has to be asked again. */
+  private fun checkClock() {
+    val ahead = clock() - ticks()
+    if (clockAhead != Long.MIN_VALUE && ahead < clockAhead - 1_000L) cards.clear()
+    clockAhead = ahead
+  }
 
   /** Opening a thousand files takes seconds, and asking whether they are still the same does not. */
   private fun card(file: File, checkCancelled: () -> Unit): Card {
     val now = clock()
+    val tick = ticks()
     val state = FileState.of(file)
-    cards[file.name]?.let {
-      if (it.file == state) return it
-      cards.remove(file.name)
-    }
+    val known = cards.remove(file.name)?.takeIf { it.file == state }
+    if (known?.settled == true) return known.also { cards[file.name] = it }
     var durationMs = 0L
     var recording = false
     cardsRead++
@@ -540,12 +557,13 @@ class NotebookStore internal constructor(
       NotebookArchive.privateIndexEntry(zip, { _, ms -> durationMs = ms }, onDraft = { recording = true }, checkCancelled = checkCancelled)
     }
     require(entry.info.id == file.nameWithoutExtension)
-    val card = Card(state, entry.copy(indexRecord = null), durationMs, recording)
     // Two writes in the same instant leave the same times: a file which has just changed is read again the next time. The
-    // first of the two can be any time, a copy brings its own, and where the second is not known nothing can be trusted.
-    fun settled(time: FileTime) = time.toMillis() < now - SETTLED_MS
-    if (settled(state.modified) && (state.changed as? FileTime)?.let(::settled) == true) cards[file.name] = card
-    return card
+    // first time can be any, a copy brings its own, and where the second is not known nothing can be trusted. A file from a
+    // day when the clock was wrong is the same one if it was already so a while ago.
+    val since = known?.since ?: tick
+    val settled = state.changed is FileTime && (tick - since > settleMs ||
+      listOf(state.modified, state.changed).all { it.toMillis() < now - settleMs })
+    return Card(state, entry.copy(indexRecord = null), durationMs, recording, since, settled).also { cards[file.name] = it }
   }
 
   /**

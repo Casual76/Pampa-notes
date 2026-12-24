@@ -32,7 +32,8 @@ import org.robolectric.annotation.GraphicsMode
 class ThumbnailGenerationTest {
   @get:Rule val folder = TemporaryFolder()
   private val app = ApplicationProvider.getApplicationContext<Context>()
-  private val store by lazy { NotebookStore(folder.newFolder()) }
+  private val home by lazy { folder.newFolder() }
+  private val store by lazy { NotebookStore(home) }
   private val entered = CompletableDeferred<Unit>()
   private val resume = CompletableDeferred<Unit>()
   private var draws = 0
@@ -56,14 +57,15 @@ class ThumbnailGenerationTest {
     }
   }
 
+  private fun pdf() = folder.newFile().apply { writeText("%PDF-1.6\n%%EOF") }
   private fun save(): NotebookDocument {
-    val source = folder.newFile().apply { writeText("%PDF-1.6\n%%EOF") }
+    val source = pdf()
     val asset = Asset(NotebookArchive.sha256(source), source.length(), "application/pdf")
     val page = NotePage(pdf = PdfBackground(asset, 0), text = PageText("Prima"))
     return store.save(NotebookDocument(pages = listOf(page)), mapOf(asset.sha256 to source))
   }
   private suspend fun render(note: NotebookDocument, limit: Long = 1L shl 20): Unit {
-    renderThumbnail(app, note.info, note.revision, store, media, allowed = { approved }, maxReadBytes = limit) {
+    renderThumbnail(app, note.info, note.revision, store, media, allowed = { approved }, maxReadBytes = limit) { it, _ ->
       published = true
       it.recycle()
     }
@@ -95,6 +97,22 @@ class ThumbnailGenerationTest {
     assertNotNull(pending.await())
     assertFalse(published)
     assertTrue(closed)
+  }
+
+  /** D54 · Not with a save, which would change the revision: another copy of the note, with a lock. */
+  @Test fun aProtectedCopyDuringTheMediaReadIsNotShown() = runBlocking {
+    val note = save()
+    val pending = async { runCatching { render(note) }.exceptionOrNull() }
+    withTimeout(5_000) { entered.await() }
+    val elsewhere = folder.newFolder()
+    val copy = NotebookStore(elsewhere).save(note.copy(info = note.info.copy(locked = true), revision = 0L),
+      mapOf(note.pages.single().pdf!!.asset.sha256 to pdf()))
+    assertEquals(note.revision, copy.revision)
+    val name = "${note.info.id}.pn"
+    java.io.File(elsewhere, name).copyTo(java.io.File(home, name), overwrite = true)
+    resume.complete(Unit)
+    assertTrue(pending.await() is SecurityException)
+    assertFalse(published)
   }
 
   @Test fun lossOfAccessDoesNotRevealTheImage() = runBlocking {

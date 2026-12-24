@@ -415,24 +415,32 @@ internal fun NoteThumbnail(
     )
     return
   }
+  val allowed: suspend () -> Boolean = {
+    info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
+  }
   val thumbnail by key(info, revision) {
     produceState<Bitmap?>(null) {
       try {
         // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54),
         // and with the same pages.
+        // Asked last, and with nobody who can change it before the picture is there.
         ThumbnailCache[info, revision]?.let { drawn ->
-          if (withContext(Dispatchers.IO) { store.inspect(info.id) }.let {
-              it.supported && it.info == info && it.revision == revision && it.content == drawn.content
-            } &&
-            (info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId))) {
-            value = drawn.image
-            return@produceState
+          val same = allowed() && withContext(Dispatchers.IO) {
+            var shown = false
+            runCatching {
+              store.deliver(mapOf(info.id to revision), { it == info }) {
+                if (store.inspect(info.id).content == drawn.content) { value = drawn.image; shown = true }
+              }
+            }
+            shown
           }
+          if (same) return@produceState
           ThumbnailCache.forget(info.id)
         }
-        renderThumbnail(context, info, revision, store, media, allowed = {
-          info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
-        }) { value = it }
+        renderThumbnail(context, info, revision, store, media, allowed) { image, content ->
+          ThumbnailCache.put(info, revision, content, image)
+          value = image
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -448,12 +456,13 @@ internal fun NoteThumbnail(
   }
 }
 
-/** Publication runs under the final revision check, and there the picture is also kept. The callback must only assign it. */
+/** Publication runs under the final check of the note, of its revision and of its lock (D54). The callback must only assign or keep
+ * the new bitmap, with the pages it was drawn from. */
 internal suspend fun renderThumbnail(
   context: Context, info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia,
   allowed: suspend () -> Boolean,
   maxReadBytes: Long = 64L shl 20,
-  publish: (Bitmap) -> Unit,
+  publish: (image: Bitmap, content: String) -> Unit,
 ) = withContext(Dispatchers.IO) {
   // Taken and given back off the screen's thread: a card which leaves halfway must not keep the only slot until
   // its screen runs again, or the other cards would wait for it.
@@ -521,10 +530,10 @@ internal suspend fun renderThumbnail(
       }
       ink.foreground(canvas, matrix, false)
       if (!allowed()) throw SecurityException()
-      store.deliver(expected) {
+      store.deliver(expected, { it == info }) {
         task.ensureActive()
-        ThumbnailCache.put(info, revision, preview.content, rendered)
-        publish(rendered)
+        if (store.inspect(info.id).content != preview.content) throw StaleRevision()
+        publish(rendered, preview.content)
         result = null
       }
     } finally {

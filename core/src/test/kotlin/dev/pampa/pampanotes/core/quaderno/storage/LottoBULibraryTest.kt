@@ -18,12 +18,12 @@ import org.junit.rules.TemporaryFolder
 class LottoBULibraryTest {
   @get:Rule val folder = TemporaryFolder()
   private val directory by lazy { folder.newFolder() }
-  private var ahead = 0L
-  private val store by lazy { NotebookStore(directory).also { it.clock = { System.currentTimeMillis() + ahead } } }
+  // However slow the machine, what the test writes is still recent.
+  private val store by lazy { NotebookStore(directory).also { it.settleMs = 3_600_000L } }
 
   private fun file(id: String) = File(directory, "$id.pn")
-  /** The catalog of a minute later: what was written until now has settled. */
-  private fun settle(): NotebookCatalog { ahead = 60_000L; return store.catalog().also { ahead = 0L } }
+  /** The catalog of later: what was written until now has settled. */
+  private fun settle(): NotebookCatalog { store.settleMs = -1L; return store.catalog().also { store.settleMs = 3_600_000L } }
   private fun stroke(id: String, x: Float) = PenStroke(id = id, points = InkPoints.Builder(2).apply { add(x, 10f, 0, .5f); add(x + 5, 20f, 4, .6f) }.build())
   private fun reads(block: () -> Unit): Int { val before = store.cardsRead; block(); return store.cardsRead - before }
   private fun blobs(id: String) = ZipFile(file(id)).use { zip ->
@@ -190,6 +190,28 @@ class LottoBULibraryTest {
     assertEquals(0, reads { store.catalog() })
   }
 
+  /** Restored when the phone believed it was next year: no file will ever be old, but one which stays as it is can be trusted. */
+  @Test fun filesFromAWrongClockSettleToo() {
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Aperta")))
+    var passed = 0L
+    store.settleMs = 2_000L
+    val lastYear = System.currentTimeMillis() - 365L * 86_400_000L
+    store.clock = { lastYear + passed }
+    store.ticks = { passed }
+    assertEquals(2, reads { repeat(2) { store.catalog() } })
+    passed = 1_500L
+    assertEquals(1, reads { store.catalog() })
+    passed = 2_500L
+    assertEquals("the same for two seconds: read once more, and known", 1, reads { store.catalog() })
+    assertEquals(0, reads { store.catalog() })
+    // The phone sleeps, and the other clock does not count it.
+    store.clock = { lastYear + passed + 9_000L }
+    assertEquals(0, reads { store.catalog() })
+    // Put back, the time of a new change can be the one of a change of before.
+    store.clock = { lastYear + passed + 5_000L }
+    assertEquals(1, reads { store.catalog() })
+  }
+
   /** What stays on the disk when a newer version stops right before it puts its generation in the place of the note. */
   private fun stopNewer(id: String, generation: Map<String, ByteArray>) {
     fun mine() = directory.listFiles()!!.filter { it.name.startsWith("$id.pn") }
@@ -236,6 +258,20 @@ class LottoBULibraryTest {
     assertEquals(before, files())
   }
 
+  /** Stopped before it had anything to put in its place: that version too would throw the copy away. */
+  @Test fun aCopyANewerVersionWasPreparingDoesNotCloseTheNote() {
+    val note = store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Prima")))
+    stopNewer("a", newer(file("a")))
+    assertTrue(File(directory, "a.pn.pending").delete())
+    assertTrue(store.catalog().unsupported.isEmpty())
+    assertTrue(store.inspect("a").supported)
+    assertEquals(note, store.replicaState("a") { true }!!.note)
+    assertEquals(note, store.loadForEditing("a", { true }))
+    val saved = store.save(note.copy(info = note.info.copy(title = "Seconda")))
+    assertEquals(saved, NotebookStore(directory).load("a"))
+    assertEquals(setOf("a.pn"), files().keys)
+  }
+
   @Test fun aRecordingIsNotCopiedToTheNoteItCannotLeave() {
     val from = lesson("a")
     val to = store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Arrivo")))
@@ -262,7 +298,7 @@ class LottoBULibraryTest {
     assertThrows(java.io.IOException::class.java) { store.applyRemotePurge("a", null, PurgedNote("a", 5L, 9L)) { true } }
     assertTrue(store.purged().isEmpty())
     assertEquals(before, files())
-    // Stopped earlier, nobody had promised anything yet.
+    // Stopped while it was still preparing it, nobody had been told that it was saved.
     assertTrue(File(directory, "a.pn.pending").delete())
     assertEquals(0, store.catalog().unreadable)
     assertEquals(setOf("b"), store.backupRevisions().keys)
