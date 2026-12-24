@@ -33,9 +33,10 @@ internal fun LibraryPreferences.folderPaths(): Map<String, String> = folders.key
 /** From this many notes on, they can be looked for. */
 internal const val FEW_NOTES = 8
 
-/** [notes] whose title or folder has the words of [query], as they are written in the list. */
+/** [notes] whose title or folder has the words of [query], as they are written in the list. With [open] the protected ones are not looked
+ * for: D54, as in the search of the library. */
 @Composable
-internal fun rememberFoundNotes(notes: List<NoteInfo>, folders: Map<String, String>, query: String): List<NoteInfo> {
+internal fun rememberFoundNotes(notes: List<NoteInfo>, folders: Map<String, String>, query: String, open: Boolean = false): List<NoteInfo> {
   val untitled = stringResource(R.string.note_untitled)
   val root = stringResource(R.string.qlibrary_root)
   // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question.
@@ -44,7 +45,7 @@ internal fun rememberFoundNotes(notes: List<NoteInfo>, folders: Map<String, Stri
   }
   return remember(notes, words, query) {
     val term = SearchText.normalizeQuery(query)
-    if (term.isEmpty()) notes else notes.filterIndexed { i, _ -> words.value[i].any { term in it } }
+    if (term.isEmpty()) notes else notes.filterIndexed { i, note -> !(open && note.locked) && words.value[i].any { term in it } }
   }
 }
 

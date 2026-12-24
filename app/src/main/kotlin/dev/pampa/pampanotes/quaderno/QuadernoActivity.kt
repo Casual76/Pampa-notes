@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -457,11 +458,18 @@ private fun NotebookPages(
   var switching by rememberSaveable { mutableStateOf(false) }
   var pickingReference by rememberSaveable { mutableStateOf(false) }
   // The pages which wait for a note to go to, and whether they leave this one.
-  var sendingPages by remember(id) { mutableStateOf<Pair<Set<String>, Boolean>?>(null) }
+  var sendingPages by rememberSaveable(id, stateSaver = PagesToSend) { mutableStateOf<Pair<Set<String>, Boolean>?>(null) }
   // M9 / H7 / MEDIUM-4 · Chiude i selettori ⇄ e Affianca al cambio nota, riblocco o restringimento sotto 720 dp.
+  // Not at a rotation, which draws all of this again for the same note.
+  var pickingFor by rememberSaveable { mutableStateOf("") }
   LaunchedEffect(id, model.relocked, splitAllowed) {
-    switching = false
-    pickingReference = false
+    val now = "$id ${model.relocked}"
+    if (pickingFor != now) {
+      switching = false
+      pickingReference = false
+      pickingFor = now
+    }
+    if (!splitAllowed) pickingReference = false
   }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
   PageFormatDialog(visible = model.pagedRequest != null && id == null && unsupported == null, current = null,
@@ -472,16 +480,12 @@ private fun NotebookPages(
     onPick = model::chooseTemplate,
     onDismiss = model::dismissTemplate,
   )
-  val library by LocalContext.current.libraryPreferences.data.collectAsStateWithLifecycle(
-    initialValue = dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences(),
-  )
-  val paths = remember(library) { library.folderPaths() }
   RecentNotesSheet(
     visible = switching && id != null && !model.relocked,
     load = model::recentNotes,
     loadFolder = model::folderNotes,
     loadAll = model::allNotes,
-    folders = paths,
+    loadFolders = model::folderNames,
     activeNoteId = id,
     onPick = { picked ->
       switching = false
@@ -494,7 +498,7 @@ private fun NotebookPages(
     load = model::referenceRecentNotes,
     loadFolder = model::referenceFolderNotes,
     loadAll = model::referenceAllNotes,
-    folders = paths,
+    loadFolders = model::folderNames,
     activeNoteId = id,
     title = stringResource(R.string.qlotto6_split_picker_title),
     onPick = { picked ->
@@ -509,7 +513,7 @@ private fun NotebookPages(
     load = model::recentPageTargets,
     loadFolder = model::folderPageTargets,
     loadAll = model::allPageTargets,
-    folders = paths,
+    loadFolders = model::folderNames,
     activeNoteId = id,
     title = pluralStringResource(if (sending?.second == true) R.plurals.qlottoby_move_title else R.plurals.qlottoby_copy_title,
       sending?.first?.size ?: 1, sending?.first?.size ?: 1),
@@ -920,6 +924,11 @@ internal fun conversionMessage(notice: ConversionNotice, hasSource: Boolean): St
   if (notice.uncertainTiming) lines += stringResource(R.string.qn_times_unconfirmed)
   return lines.joinToString("\n\n")
 }
+
+private val PagesToSend = Saver<Pair<Set<String>, Boolean>?, ArrayList<String>>(
+  save = { it?.let { (pages, move) -> ArrayList(listOf(move.toString()) + pages) } },
+  restore = { it.drop(1).toSet() to it.first().toBoolean() },
+)
 
 @Composable
 private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthenticator) {

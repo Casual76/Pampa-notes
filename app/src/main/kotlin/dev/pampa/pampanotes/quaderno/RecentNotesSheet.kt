@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -50,7 +51,7 @@ internal fun RecentNotesSheet(
   loadFolder: (suspend () -> List<NoteInfo>)? = null,
   /** Every note, and where each folder is: «Lezione 3» is in more than one. */
   loadAll: (suspend () -> List<NoteInfo>)? = null,
-  folders: Map<String, String> = emptyMap(),
+  loadFolders: suspend () -> Map<String, String> = { emptyMap() },
   activeNoteId: String? = null,
   title: String = stringResource(R.string.qnav_switch),
   /** A note which is not there yet, before the others. */
@@ -71,67 +72,72 @@ internal fun RecentNotesSheet(
         }?.invoke() ?: load()
       }
     }
+    val folders by produceState<Map<String, String>?>(null, visible, activeTab, loadFolders) {
+      if (visible && activeTab == SwitchTab.All) value = loadFolders()
+    }
     val untitled = stringResource(R.string.qlibrary_untitled)
     val locale = fluidFormatLocale()
     val format = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
+    val root = stringResource(R.string.qlibrary_root)
+    var query by rememberSaveable(visible, activeNoteId) { mutableStateOf("") }
+    val everywhere = activeTab == SwitchTab.All
+    val names = folders.orEmpty()
+    val shown = notes.takeIf { !everywhere || folders != null }
+    val found = if (everywhere) rememberFoundNotes(shown.orEmpty(), names, query, open = true) else shown.orEmpty()
+    val list = key(activeNoteId, activeTab) { rememberLazyListState() }
     FluidSheetScaffold(title = title, scrollable = false) {
-      if (tabs.size > 1) {
-        // L4 · FlowRow evita tagli orizzontali con testo al 200% su telefoni stretti.
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-          verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
-        ) {
-          for (one in tabs) FluidChip(
-            label = stringResource(when (one) {
-              SwitchTab.Recent -> R.string.qnav_switch_recent
-              SwitchTab.Folder -> R.string.qnav_switch_folder
-              SwitchTab.All -> R.string.qlottocb_all
+      // Everything scrolls together: with large text and the keyboard open, what stood above would leave no room for the notes.
+      LazyColumn(state = list) {
+        val gap = Modifier.padding(bottom = FluidSheetScaffoldDefaults.BodyGap)
+        if (tabs.size > 1) item(key = "tabs") {
+          // L4 · FlowRow evita tagli orizzontali con testo al 200% su telefoni stretti.
+          FlowRow(
+            gap,
+            horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+            verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
+          ) {
+            for (one in tabs) FluidChip(
+              label = stringResource(when (one) {
+                SwitchTab.Recent -> R.string.qnav_switch_recent
+                SwitchTab.Folder -> R.string.qnav_switch_folder
+                SwitchTab.All -> R.string.qlottocb_all
+              }),
+              selected = activeTab == one,
+              onClick = { tab = one },
+            )
+          }
+        }
+        if (onNew != null) item(key = "new") {
+          FluidListGroup(gap) {
+            FluidListRow(title = stringResource(R.string.qlibrary_new_note), subtitle = stringResource(R.string.qlottoby_new_detail), onClick = onNew)
+          }
+        }
+        if (shown == null) return@LazyColumn
+        if (everywhere && shown.size > FEW_NOTES) item(key = "search") {
+          FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it }, modifier = gap.fillMaxWidth(), autoFocus = false,
+            placeholder = stringResource(R.string.qvoice_move_search))
+        }
+        if (found.isEmpty()) item(key = "none") {
+          Text(
+            stringResource(when {
+              shown.isNotEmpty() -> R.string.qvoice_move_none
+              activeTab == SwitchTab.Recent -> R.string.qnav_switch_empty
+              activeTab == SwitchTab.Folder -> R.string.qnav_switch_folder_empty
+              else -> R.string.qlottocb_all_empty
             }),
-            selected = activeTab == one,
-            onClick = { tab = one },
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
           )
         }
-      }
-      if (onNew != null) FluidListGroup {
-        FluidListRow(title = stringResource(R.string.qlibrary_new_note), subtitle = stringResource(R.string.qlottoby_new_detail), onClick = onNew)
-      }
-      val shown = notes ?: return@FluidSheetScaffold
-      if (shown.isEmpty()) {
-        val emptyRes = when (activeTab) {
-          SwitchTab.Recent -> R.string.qnav_switch_empty
-          SwitchTab.Folder -> R.string.qnav_switch_folder_empty
-          SwitchTab.All -> R.string.qlottocb_all_empty
-        }
-        Text(stringResource(emptyRes), style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-      } else {
-        key(activeNoteId, activeTab) {
-          var query by rememberSaveable { mutableStateOf("") }
-          val everywhere = activeTab == SwitchTab.All
-          val found = if (everywhere) rememberFoundNotes(shown, folders, query) else shown
-          val root = stringResource(R.string.qlibrary_root)
-          // The search goes up with the notes: with large text and the keyboard open there would be no room for them.
-          LazyColumn {
-            if (everywhere && shown.size > FEW_NOTES) item(key = "search") {
-              FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = FluidSheetScaffoldDefaults.BodyGap), autoFocus = false,
-                placeholder = stringResource(R.string.qvoice_move_search))
-            }
-            if (found.isEmpty()) item(key = "none") {
-              Text(stringResource(R.string.qvoice_move_none), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
-            fluidGroupedItems(found.size, key = { found[it].id }, animateItems = false) { index ->
-              val note = found[index]
-              val date = format.format(Date(if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt))
-              FluidListRow(
-                title = note.title.ifBlank { untitled },
-                titleMaxLines = if (everywhere) 2 else 1,
-                subtitle = if (everywhere) folders.nameOf(note, root) + " · " + date else date,
-                onClick = { onPick(note.id) },
-              )
-            }
-          }
+        fluidGroupedItems(found.size, key = { found[it].id }, animateItems = false) { index ->
+          val note = found[index]
+          val date = format.format(Date(if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt))
+          FluidListRow(
+            title = note.title.ifBlank { untitled },
+            titleMaxLines = if (everywhere) 2 else 1,
+            subtitle = if (everywhere) names.nameOf(note, root) + " · " + date else date,
+            onClick = { onPick(note.id) },
+          )
         }
       }
     }
