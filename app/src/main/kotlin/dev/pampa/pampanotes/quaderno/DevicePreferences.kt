@@ -14,6 +14,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
+import dev.pampa.pampanotes.quaderno.editor.PRINTED_HIGHLIGHTS
 
 /** N4b · Scelta del tema su questo dispositivo (Sistema di serie, Chiaro o Scuro). */
 internal enum class ThemeChoice {
@@ -127,6 +128,16 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     if (textHighlight == color) return
     textHighlight = color
     preferences.edit { putInt(TEXT_HIGHLIGHT, color) }
+  }
+
+  /** The colour of the last words which were highlighted on a PDF. */
+  var printedHighlight by mutableIntStateOf(preferences.getInt(PRINTED_HIGHLIGHT, PRINTED_HIGHLIGHTS.first().first))
+    private set
+
+  fun choosePrintedHighlight(color: Int) {
+    if (printedHighlight == color) return
+    printedHighlight = color
+    preferences.edit { putInt(PRINTED_HIGHLIGHT, color) }
   }
 
   /** N4b · Cartelle con sottocartelle ripiegate nel cassetto/barra laterale. */
@@ -379,6 +390,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val VIEW_SORT = "view_sort"
     const val VIEW_SORT_REVERSED = "view_sort_reversed"
     const val TEXT_HIGHLIGHT = "text_highlight"
+    const val PRINTED_HIGHLIGHT = "printed_highlight"
     const val LAYOUT = "layout"
     const val COLLAPSED_FOLDERS = "collapsed_folders"
     const val DEFAULT_PAPER = "default_paper"

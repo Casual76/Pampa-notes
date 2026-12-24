@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoca_chosen">Parole scelte sul PDF</string>
+  <string name="qlottoca_copy">Copia le parole scelte</string>
+  <string name="qlottoca_highlight">Evidenzia le parole scelte</string>
+  <string name="qlottoca_unhighlight">Togli l’evidenziatore dalle parole scelte</string>
+  <string name="qlottoca_search">Cerca le parole scelte nella nota</string>
+  <string name="qlottoca_all">Scegli tutta la pagina</string>
+  <string name="qlottoca_refused">La pagina è cambiata. Scegli di nuovo le parole.</string>
+</resources>

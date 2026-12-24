@@ -79,7 +79,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidNotificationAvoidance
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import kotlinx.coroutines.delay
 
-internal enum class DockKind { Tools, Formatting, Selection, Eyedropper, Reading }
+internal enum class DockKind { Tools, Formatting, Selection, Printed, Eyedropper, Reading }
 
 /** Quello che la capsula in fondo al foglio porta adesso. Due volti dello stesso [kind] sono lo stesso, aggiornato. */
 internal class DockFace(

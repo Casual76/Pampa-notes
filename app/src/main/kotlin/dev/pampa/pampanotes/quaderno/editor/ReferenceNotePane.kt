@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.os.Build
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -8,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -40,10 +43,12 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
 import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.text.openExternalLink
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlinx.coroutines.awaitCancellation
@@ -69,6 +74,7 @@ internal fun ReferenceNotePane(
   onPickAnother: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   clipboardAllowed: () -> Boolean = { true },
+  words: BesideWords = remember { BesideWords() },
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -97,8 +103,24 @@ internal fun ReferenceNotePane(
   SideEffect { place.value = page.id to info.locked }
   DisposableEffect(reading, place) { onDispose { place.value.let { (page, locked) -> reading.save(info.id, page, locked) } } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) { reading.save(info.id, page.id, info.locked) }
+  val shown by rememberUpdatedState(document)
+  val readPrinted = remember(cache) { scope.printedReader(cache.pdf) { shown } }
   var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
+
+  fun copyWords() {
+    val printed = canvas?.printed ?: return
+    val chosen = printed.chosen ?: return
+    when {
+      !clipboardAllowed() -> printed.clear()
+      NoteTextClipboard.copy(context, info.id, chosen.text, info.locked) -> {
+        printed.clear()
+        if (Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
+      }
+      else -> onNotice(R.string.qn_clipboard_failed)
+    }
+  }
+  SideEffect { words.copy = ::copyWords }
 
   LifecycleStartEffect(cache) {
     cache.resume()
@@ -120,6 +142,18 @@ internal fun ReferenceNotePane(
       .background(MaterialTheme.colorScheme.background)
       .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Top))
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+      .onPreviewKeyEvent { key ->
+        val event = key.nativeKeyEvent
+        val printed = canvas?.printed?.takeIf { it.chosen != null }
+        val command = event.isCtrlPressed || event.isMetaPressed
+        when {
+          printed == null || event.action != KeyEvent.ACTION_DOWN || event.isAltPressed -> false
+          event.keyCode == KeyEvent.KEYCODE_ESCAPE && !command -> { printed.clear(); true }
+          event.keyCode == KeyEvent.KEYCODE_C && command -> { copyWords(); true }
+          event.keyCode == KeyEvent.KEYCODE_A && command -> { printed.everything(); true }
+          else -> false
+        }
+      }
       .testTag("qsplit:pane"),
   ) {
     Row(
@@ -254,6 +288,7 @@ internal fun ReferenceNotePane(
           factory = { ctx ->
             NotebookSheet(ctx).also { sheet ->
               canvas = sheet
+              words.printed = sheet.printed
               sheet.focusForReading = false
               sheet.readingOnly = true
               sheet.wet.enabled = false
@@ -263,6 +298,8 @@ internal fun ReferenceNotePane(
             sheet.contentDescription = paneDesc
             cache.onFailure = { loadError = true }
             sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
+            sheet.readPrinted = readPrinted
+            sheet.onCopyPrinted = ::copyWords
             sheet.onActivePage = ::showPage
             sheet.onReadingView = { pageId, zoom, x, y ->
               reading.view(info.id, pageId).also {
@@ -309,9 +346,18 @@ internal fun ReferenceNotePane(
           onReset = null,
           onRelease = {
             it.editor.finishEditing()
+            if (words.printed === it.printed) {
+              words.printed = null
+              words.copy = {}
+            }
             canvas = null
           },
         )
+      }
+      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+        canvas?.printed?.let { printed ->
+          printed.chosen?.let { printedDock(it, ::copyWords, everything = printed::everything, dismiss = printed::clear) }
+        }
       }
       if (document.paginated) {
         Box(modifier = Modifier.align(Alignment.TopCenter)) {

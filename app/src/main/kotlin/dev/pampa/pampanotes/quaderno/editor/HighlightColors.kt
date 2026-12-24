@@ -36,6 +36,18 @@ internal val HIGHLIGHTS = listOf(
   0xffd9c4ff.toInt() to R.string.qlottobw_violet,
 )
 
+/** The same names over the words of a PDF, where the colour lies on the black and not behind it: stronger, and thin enough
+ * to leave the words dark. */
+internal const val PRINTED_ALPHA = 0x60 shl 24
+internal val PRINTED_HIGHLIGHTS = listOf(
+  0xffffda27.toInt() to R.string.qlottobw_yellow,
+  0xff58d858.toInt() to R.string.qlottobw_green,
+  0xff45b8ff.toInt() to R.string.qlottobw_blue,
+  0xffff70b0.toInt() to R.string.qlottobw_pink,
+  0xffff9d2e.toInt() to R.string.qlottobw_orange,
+  0xffa98bff.toInt() to R.string.qlottobw_violet,
+)
+
 /** The button they come out of. */
 internal object HighlightAnchor
 
@@ -43,7 +55,8 @@ internal object HighlightAnchor
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HighlightColors(
-  visible: Boolean, namespace: FluidGlassNamespace, current: Int?, highlighted: Boolean, dark: Boolean, onDismiss: () -> Unit, onColor: (Int?) -> Unit,
+  visible: Boolean, namespace: FluidGlassNamespace, current: Int?, highlighted: Boolean, dark: Boolean, onDismiss: () -> Unit,
+  colors: List<Pair<Int, Int>> = HIGHLIGHTS, onColor: (Int?) -> Unit,
 ) {
   val title = stringResource(R.string.qlottobw_highlight_colors)
   val source = remember(namespace) { FluidTransitionSource(HighlightAnchor, namespace) }
@@ -62,7 +75,7 @@ internal fun HighlightColors(
       val border = MaterialTheme.colorScheme.outline
       FlowRow(Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.Center) {
-        for ((color, name) in HIGHLIGHTS) FluidColorDot(
+        for ((color, name) in colors) FluidColorDot(
           color = Color(visibleTextColor(color, dark)),
           selected = current == color,
           label = stringResource(name),

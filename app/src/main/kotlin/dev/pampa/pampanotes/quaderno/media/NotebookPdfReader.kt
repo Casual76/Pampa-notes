@@ -12,6 +12,8 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
+import dev.pampa.pampanotes.core.quaderno.text.PrintedText
+import dev.pampa.pampanotes.quaderno.editor.PrintedWords
 import android.icu.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -266,6 +268,31 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       result(false)
     }
 
+  /** The last pages whose words were asked for: a second choice on the same page is immediate. */
+  private val lately = ArrayDeque<PrintedWords>()
+
+  /** The words printed on a page and where they are. Null when the page has none to choose, as in a scan. */
+  suspend fun words(note: NotebookDocument, pageId: String): PrintedWords? = reading { ticket ->
+    val page = references(note).firstOrNull { it.id == pageId } ?: return@reading null
+    if (!page.matches(note)) return@reading null
+    val source = page.source
+    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source } }
+    // Who asks twice in a row waits for the first answer.
+    val words = kept() ?: read(ticket) { reader ->
+      kept() ?: reader.read(id, source.asset, source.index) { pdf ->
+        checkCurrent(ticket)
+        val paper = note.pages[page.index]
+        PrintedWords(source, (pdf as? FluidPageText)?.pageText(source.index) ?: FluidPageTextLayout.Empty, paper.width / paper.height)
+      }.also {
+        synchronized(lately) {
+          lately.addFirst(it)
+          while (lately.size > 3) lately.removeLast()
+        }
+      }
+    }
+    words.takeIf { it.everything != null }
+  }
+
   suspend fun inspect(note: NotebookDocument, pageId: String): PdfTextPage = reading { ticket ->
     val pages = references(note)
     val page = pages.single { it.id == pageId }
@@ -343,10 +370,13 @@ private suspend fun FluidPageTextLayout.findOnPage(
   if (isBlank) return emptyList()
   val positions = IntArray(text.length + 1)
   val task = currentCoroutineContext()
+  var after = 0
   val flat = buildString(text.length) {
     text.forEachIndexed { index, c ->
       if (index % 2048 == 0) task.ensureActive()
-      if (c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
+      // A word divided at the end of a line is looked for whole.
+      if (index >= after) after = PrintedText.secondHalf(text, index)
+      if (index < after || PrintedText.isSign(c) || c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
       positions[length] = index
       append(if (c.isWhitespace()) ' ' else c)
     }
@@ -404,7 +434,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
       if (boundaries.isBoundary(left)) left else boundaries.following(left),
       if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
     ).trim()
-    found.add(PdfMatch(page, snippet, boxes(positions[range.first] until positions[end])))
+    found.add(PdfMatch(page, snippet, boxes(positions[range.first]..positions[end - 1])))
   }
   return found
 }
