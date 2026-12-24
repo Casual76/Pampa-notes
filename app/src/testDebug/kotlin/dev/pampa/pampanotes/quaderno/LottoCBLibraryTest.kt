@@ -3,6 +3,9 @@ package dev.pampa.pampanotes.quaderno
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.editor.rememberFoundNotes
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.File
@@ -255,10 +259,29 @@ class LottoCBLibraryTest {
     rule.runOnIdle { model.open("a") }
     ready()
     assertTrue(runBlocking { model.referenceAllNotes() }.map { it.id }.let { "a" !in it && "n7" in it && "segreta" in it })
-    assertTrue("a protected note does not receive pages", runBlocking { model.allPageTargets() }.none { it.locked || it.id == "a" })
+    assertEquals("a protected note does not receive pages", (2..12).map { "n$it" }.toSet(), runBlocking { model.allPageTargets() }.map { it.id }.toSet())
     rule.runOnIdle { model.openReference("n7") }
     ready()
     assertTrue("nor the one which is already there", runBlocking { model.referenceAllNotes() }.none { it.id == "n7" })
+  }
+
+  /** The first letter reads all the titles, on the thread of the screen. */
+  @Test fun aThousandTitlesAreReadInAMoment() {
+    val notes = List(1_000) { NoteInfo(id = "n$it", title = "Lezione $it · Perché la luce è un’onda", folderId = "c${it % 40}") }
+    val folders = (0 until 40).associate { "c$it" to "Università › Secondo anno › Corso $it" }
+    var query by mutableStateOf("")
+    var found = emptyList<NoteInfo>()
+    rule.setContent { found = rememberFoundNotes(notes, folders, query, open = true) }
+    rule.waitForIdle()
+    val start = System.nanoTime()
+    query = "perche"
+    rule.waitForIdle()
+    val ms = (System.nanoTime() - start) / 1_000_000
+    println("MILLE TITOLI $ms ms")
+    assertEquals(1_000, found.size)
+    query = "corso 7"
+    rule.waitForIdle()
+    assertEquals(25, found.size)
   }
 
   @Test fun theChoiceStaysOpenWhenTheWindowIsDrawnAgain() {

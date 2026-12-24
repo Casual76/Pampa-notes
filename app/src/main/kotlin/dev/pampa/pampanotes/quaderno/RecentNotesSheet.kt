@@ -83,7 +83,8 @@ internal fun RecentNotesSheet(
     val everywhere = activeTab == SwitchTab.All
     val names = folders.orEmpty()
     val shown = notes.takeIf { !everywhere || folders != null }
-    val found = if (everywhere) rememberFoundNotes(shown.orEmpty(), names, query, open = true) else shown.orEmpty()
+    val searchable = everywhere && shown.orEmpty().size > FEW_NOTES
+    val found = if (searchable) rememberFoundNotes(shown.orEmpty(), names, query, open = true) else shown.orEmpty()
     val list = key(activeNoteId, activeTab) { rememberLazyListState() }
     FluidSheetScaffold(title = title, scrollable = false) {
       // Everything scrolls together: with large text and the keyboard open, what stood above would leave no room for the notes.
@@ -113,7 +114,7 @@ internal fun RecentNotesSheet(
           }
         }
         if (shown == null) return@LazyColumn
-        if (everywhere && shown.size > FEW_NOTES) item(key = "search") {
+        if (searchable) item(key = "search") {
           FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it }, modifier = gap.fillMaxWidth(), autoFocus = false,
             placeholder = stringResource(R.string.qvoice_move_search))
         }
@@ -129,7 +130,7 @@ internal fun RecentNotesSheet(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
           )
         }
-        fluidGroupedItems(found.size, key = { found[it].id }, animateItems = false) { index ->
+        fluidGroupedItems(found.size, key = { "note:" + found[it].id }, animateItems = false) { index ->
           val note = found[index]
           val date = format.format(Date(if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt))
           FluidListRow(

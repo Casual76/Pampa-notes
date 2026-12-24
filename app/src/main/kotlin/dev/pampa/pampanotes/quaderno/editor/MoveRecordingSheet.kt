@@ -39,9 +39,15 @@ internal const val FEW_NOTES = 8
 internal fun rememberFoundNotes(notes: List<NoteInfo>, folders: Map<String, String>, query: String, open: Boolean = false): List<NoteInfo> {
   val untitled = stringResource(R.string.note_untitled)
   val root = stringResource(R.string.qlibrary_root)
-  // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question.
+  // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question. A folder is read once.
   val words = remember(notes, folders, untitled, root) {
-    lazy { notes.map { note -> listOf(note.title.ifBlank { untitled }, folders.nameOf(note, root)).map { SearchText.normalizeWithMap(it).value } } }
+    lazy {
+      val places = HashMap<String, String>()
+      notes.map { note ->
+        listOf(SearchText.normalizeWithMap(note.title.ifBlank { untitled }).value,
+          places.getOrPut(note.folderId) { SearchText.normalizeWithMap(folders.nameOf(note, root)).value })
+      }
+    }
   }
   return remember(notes, words, query) {
     val term = SearchText.normalizeQuery(query)

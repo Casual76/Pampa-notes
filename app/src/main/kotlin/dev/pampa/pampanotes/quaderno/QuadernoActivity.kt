@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.catch
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -467,6 +468,7 @@ private fun NotebookPages(
     if (pickingFor != now) {
       switching = false
       pickingReference = false
+      if (pickingFor.isNotEmpty()) sendingPages = null
       pickingFor = now
     }
     if (!splitAllowed) pickingReference = false
@@ -509,7 +511,7 @@ private fun NotebookPages(
   )
   val sending = sendingPages
   RecentNotesSheet(
-    visible = sending != null && !model.relocked,
+    visible = sending != null && id != null && !model.relocked,
     load = model::recentPageTargets,
     loadFolder = model::folderPageTargets,
     loadAll = model::allPageTargets,
@@ -688,7 +690,12 @@ private fun NotebookPages(
           ThemeChoice.LIGHT -> false
           ThemeChoice.DARK -> true
         }
-        val foldersState by LocalContext.current.libraryPreferences.data.collectAsStateWithLifecycle(
+        // A file which cannot be read leaves only the first level, as everywhere else: see notebookFolders().
+        val stored = LocalContext.current.libraryPreferences.data
+        val readable = remember(stored) {
+          stored.catch { if (it is java.io.IOException) emit(dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences()) else throw it }
+        }
+        val foldersState by readable.collectAsStateWithLifecycle(
           initialValue = dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences(),
         )
         val folderPaths = remember(foldersState) { foldersState.folderPaths() }

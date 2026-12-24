@@ -1834,7 +1834,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val folders = context.notebookFolders()
     if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
     val voices = arrayListOf<NoteInfo>()
-    val (failed, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
+    val (refused, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
       var failures = 0
       var lockedHits = 0
       var unsupportedHits = 0
@@ -1899,6 +1899,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       Triple(failures, lockedHits, unsupportedHits)
     }
     refresh()
+    // Of the protection it is said what the files say now, also when a writing has not known how it ended.
+    val failed = if (action !is LibraryAction.Protect) refused
+      else selected.size - catalog.notes.count { it.id in selected && it.locked == action.locked }
     when (action) {
       // Una nota ripristinata torna nella sua cartella, anche se la cartella era nel cestino.
       LibraryAction.Restore -> {
@@ -1923,7 +1926,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         lockedBlocked == failed -> context.getString(R.string.qlock_action_blocked)
         unsupportedBlocked == failed -> context.getString(R.string.qmulti_unsupported_action)
         // Who believes that these are protected must know how many are not.
-        action is LibraryAction.Protect && failed > voices.size && voices.isNotEmpty() ->
+        action is LibraryAction.Protect && failed > 1 && voices.isNotEmpty() ->
           context.getString(R.string.qn_manage_failed, failed, selected.size) + "\n" + waitingVoice(voices.first())
         // Also among other reasons: trying again says the next one.
         voices.isNotEmpty() -> waitingVoice(voices.first())
@@ -1948,9 +1951,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 · Its words leave the index before the note is protected on the disk: if the app dies in between, nothing of a protected note
    * is left behind. False when the disk does not even let them be deleted: then the note stays as it was. */
-  private suspend fun forgetWords(id: String, revision: Long): Boolean = withContext(searchIndexDispatcher) {
+  private suspend fun forgetWords(id: String, revision: () -> Long): Boolean = withContext(searchIndexDispatcher) {
     searchFlushJob?.cancel()
-    searchIndex.forget(id, revision)
+    searchIndex.forget(id, revision())
   }
 
   /**
@@ -1962,15 +1965,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val document = store.load(id)
     verify(document.info)
     if (document.info.locked == locked) return
-    if (seen != null && document.revision != seen) throw IOException("Another note than the one confirmed")
+    if (document.revision != seen) throw IOException("Another note than the one confirmed")
     if (document.draft != null) throw RecordingToRecover(document.info)
-    withContext(Dispatchers.Main.immediate) {
-      access = access.beginChange(id)
-      pdfSearch.revoke(id)
-      if (locked) letGoOf(id)
-    }
     try {
-      if (locked && !forgetWords(id, document.revision)) throw IOException("The search still has it")
+      withContext(Dispatchers.Main.immediate) {
+        access = access.beginChange(id)
+        pdfSearch.revoke(id)
+        if (locked) letGoOf(id)
+      }
+      if (locked) {
+        // Here nobody waits for the screen: what was shared goes before, and not a little after.
+        NotebookShare.clearAll(context)
+        if (!forgetWords(id) { document.revision }) throw IOException("The search still has it")
+      }
       val problem = try {
         store.save(document.copy(info = document.info.copy(locked = locked)))
         null
@@ -1980,7 +1987,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         error
       }
       val now = runCatching { store.inspect(id) }.getOrNull()
-      if (now?.info?.locked != false) {
+      // The next ones can take long: this card must not go on showing its page. When nobody knows, it is protected.
+      val card = now?.info ?: document.info.copy(locked = true)
+      withContext(Dispatchers.Main.immediate) {
+        catalog = catalog.copy(notes = catalog.notes.map { if (it.id == id) card else it })
+        if (card.locked) reading.protect(setOf(id), emptySet())
+      }
+      if (card.locked) {
         WaveformCache.forget(document.audioDigests())
         ThumbnailCache.forget(id)
         withContext(searchIndexDispatcher) {
@@ -1988,9 +2001,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           searchIndex.remove(id, persist = true, minRevision = now?.revision ?: document.revision + 1)
         }
       }
-      // The next ones can take long: this card must not go on showing its page.
-      val cards = store.catalog()
-      withContext(Dispatchers.Main.immediate) { catalog = cards }
+      // One note at a time in memory: also the ones which the search is still reading.
+      synchronized(indexWork) { indexWork.toList() }.joinAll()
       if (now?.info?.locked != locked) throw problem ?: IOException("The protection has not changed")
     } finally {
       withContext(NonCancellable + Dispatchers.Main.immediate) { access = access.close(id) }
@@ -2513,7 +2525,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           clearScanCachesAsync()
         }
         // If the lock fails, refresh() puts them back.
-        val gone = forgetWords(id, active.state.value.document.revision)
+        val gone = forgetWords(id) { active.state.value.document.revision }
         if (session !== active) return@operation
         if (!gone) {
           // The disk does not even let them be deleted: the note stays as it was, instead of looking protected.
