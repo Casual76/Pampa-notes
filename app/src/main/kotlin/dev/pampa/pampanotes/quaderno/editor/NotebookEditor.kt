@@ -520,7 +520,7 @@ internal fun NotebookEditor(
     // D40: un pannello, un menu o una pagina stanno per comparire sopra il foglio.
     canvas?.settleInk()
     canvas?.editor?.finishEditing()
-    canvas?.flowText()
+    canvas?.flowText(now = false)
     wheel = null
     eyedropperActive = false
     canvas?.clearSelection()
@@ -1107,7 +1107,10 @@ internal fun NotebookEditor(
             // A line which is taller than this page can have room on a taller one.
             0 -> sheet.continueWriting(session, reading, page.id, split)
             // Refused, it would make a note which cannot be saved any more.
-            else -> if (!sheet.flowText(session, reading, null, scope)) onNotice(R.string.qlottoch_no_room)
+            else -> {
+              val refused = { onNotice(R.string.qlottoch_no_room) }
+              if (!sheet.flowText(session, reading, setOf(sheet.page.id), scope, refused)) refused()
+            }
           }
         }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))

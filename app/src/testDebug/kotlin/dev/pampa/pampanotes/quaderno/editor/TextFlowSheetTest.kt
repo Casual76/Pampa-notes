@@ -263,7 +263,7 @@ class TextFlowSheetTest {
   /** Two Undo in one breath, before the screen has seen the letter between them. */
   @Test fun goingBackTwiceDoesNotBeginAgain() {
     open(page("a", "a\nb\nc\nd"))
-    rule.runOnIdle { assertTrue(sheet().flowText(session, null, null)) }
+    rule.runOnIdle { assertTrue(sheet().flowText(session, null, setOf("a"))) }
     pause()
     assertEquals(listOf("a\nb\nc", "d"), texts)
     rule.runOnIdle {
@@ -313,13 +313,15 @@ class TextFlowSheetTest {
       // «a» with its capital, on the page of before: here it would be another word, and it is not done at all.
       assertFalse(ime.setSelection(0, 1))
       assertFalse(ime.commitText("A", 1))
+      // The letter after it is only a letter.
+      assertTrue(ime.commitText("!", 1))
     }
     pause()
-    assertEquals(listOf("a\nb\nc", "quattro"), texts)
+    assertEquals(listOf("a\nb\nc", "quattro!"), texts)
     // The one which the keyboard is given afterwards can go where it wants.
     rule.runOnIdle { connection().run { setSelection(0, 1); commitText("Q", 1) } }
     pause()
-    assertEquals(listOf("a\nb\nc", "Quattro"), texts)
+    assertEquals(listOf("a\nb\nc", "Quattro!"), texts)
   }
 
   @Test fun theKeyboardErasesBetweenTwoPagesAlsoInTheMiddleOfItsCommands() {
@@ -341,6 +343,40 @@ class TextFlowSheetTest {
     rule.runOnIdle { sheet().editor.setSelection(11); assertTrue(connection().deleteSurroundingText(0, 1)) }
     pause()
     assertEquals(listOf("uno\ndue\ntrequattro"), texts)
+  }
+
+  /** The keyboard takes a letter away and writes another one in one breath: they are done in their order. */
+  @Test fun backspaceAndALetterTogetherAreDoneInTheirOrder() {
+    open(page("a", "uno\ndue\ntre"))
+    rule.runOnIdle { sheet().editor.setSelection(11); connection().commitText("\nquattro", 1) }
+    pause()
+    rule.runOnIdle {
+      sheet().editor.setSelection(0)
+      connection().run { beginBatchEdit(); deleteSurroundingText(1, 0); commitText("X", 1); endBatchEdit() }
+    }
+    pause()
+    assertEquals(listOf("uno\ndue\ntreXquattro"), texts)
+    assertEquals(Triple("a", 12, 12), rule.runOnIdle { caret() })
+  }
+
+  /** The last page of a text can have room left: an empty line there is a line, also with a page after it. */
+  @Test fun anEmptyLineWithRoomForItIsALine() {
+    open(page("a", "a\nb\nc\nd"), page("b"))
+    rule.runOnIdle { assertTrue(sheet().flowText(session, null, setOf("a"))) }
+    pause()
+    assertEquals(listOf("a\nb\nc", "d"), texts)
+    rule.runOnIdle {
+      sheet().selectPage(session, null, 0)
+      sheet().editor.setSelection(2, 6)
+      connection().commitText("", 1)
+    }
+    pause()
+    assertEquals(listOf("a\nd", ""), texts)
+    rule.runOnIdle { sheet().editor.setSelection(3); connection().commitText("\n", 1) }
+    pause()
+    rule.runOnIdle { sheet().editor.toggleBold(); connection().commitText("X", 1) }
+    pause()
+    assertEquals("a\nd\nX", texts.first())
   }
 
   /** A sentence in a list which goes on in the next page has no sign there which could be taken away. */

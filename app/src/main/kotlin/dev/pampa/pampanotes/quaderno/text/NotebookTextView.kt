@@ -270,9 +270,11 @@ class NotebookTextView(context: Context) : EditText(context) {
     if (batching || edgesAfterBatch.isEmpty()) return
     val edges = edgesAfterBatch.toList()
     edgesAfterBatch.clear()
-    for (edge in edges) {
+    val writtenAfter = selectionEnd != 0 && selectionEnd != length()
+    for ((i, edge) in edges.withIndex()) {
+      if (i == 0 && writtenAfter && settled) onTextEdge?.invoke(edge)
       // The first one has taken away what was between the two pages: the others are in the middle of the text now.
-      if (!atEdge(edge) && settled) when (edge) {
+      else if (!atEdge(edge) && settled && !writtenAfter) when (edge) {
         TextEdge.ERASE_BEFORE -> super.onKeyDown(KeyEvent.KEYCODE_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
         TextEdge.ERASE_AFTER -> super.onKeyDown(KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL))
         else -> Unit
@@ -561,6 +563,8 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal val shownEnd get() = if (length() > 0 && text[length() - 1] == '\n' && goesOn()) length() - 1 else length()
 
   private val edgesAfterBatch = ArrayDeque<TextEdge>()
+  /** Whether there is another page of this text on that side. */
+  internal var hasTextBeyond: (TextEdge) -> Boolean = { false }
 
   private fun atEdge(edge: TextEdge): Boolean {
     val at = selectionEnd
@@ -575,6 +579,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
     if (!there || onTextEdge == null) return false
     if (batching && !changing && !updating && !edits.pending && !isComposingText) {
+      if (!hasTextBeyond(edge)) return false
       // The keyboard is in the middle of its commands: this one is done when it has finished.
       edgesAfterBatch.addLast(edge)
       return true

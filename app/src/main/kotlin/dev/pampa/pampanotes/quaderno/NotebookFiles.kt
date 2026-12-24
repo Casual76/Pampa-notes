@@ -290,7 +290,7 @@ internal class NotebookFiles(
             if (knownSamsung != null) throw unknown
             true
           }
-          return ImportPreview(temp, folder, listOf(converted.document.withFlowingText(context)), converted.assets, IncomingKind.SAMSUNG,
+          return ImportPreview(temp, folder, listOf(converted.document.withFlowingText(context, imported = true)), converted.assets, IncomingKind.SAMSUNG,
             samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
         if (NotebookArchive.isNativeVersionTwoOrNewer(source)) {

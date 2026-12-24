@@ -357,7 +357,10 @@ class NotebookSession private constructor(
       provisional = if (publication.commands == null) null else WeakReference(publication)
     }
     if (unchanged) return previous
-    val updated = old.document.copy(pages = old.document.pages.toMutableList().apply { set(index, page) })
+    val pages = old.document.pages.toMutableList().apply { set(index, page) }
+    // The same words to be seen in another way: a paragraph which began on the pages before is all like that.
+    val restyled = page.text.value == previous.text.value && page.text.paragraphs != previous.text.paragraphs
+    val updated = old.document.copy(pages = if (restyled) pages.withParagraphAsIn(index) else pages)
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
       return page
@@ -1395,7 +1398,7 @@ class NotebookSession private constructor(
   class FlowAside(val moved: FlowedText?, val settled: Boolean)
 
   private inner class FlowRequest(
-    val document: NotebookDocument, val changed: List<String?>, val restyled: Set<String>, val caret: TextCaret?, val amend: Boolean, val number: Long,
+    val document: NotebookDocument, val changed: List<String?>, val caret: TextCaret?, val amend: Boolean, val number: Long,
   ) {
     fun answer(end: (NotePage, caret: Int?) -> Int?): FlowedText? {
       var pages = document.pages
@@ -1410,11 +1413,8 @@ class NotebookSession private constructor(
           if (id != null) break
         }
         try {
-          // The paragraph can begin some pages before.
-          val written = if (id == null || id !in restyled) pages else pages.withParagraphAsIn(at)
-          if (written !== pages) from = minOf(from, written.indices.first { written[it] !== pages[it] })
-          val flowed = written.flowText(from, id, caret, { here, next -> next.takesText(here, document.info.conversion != null) }, NotePage::nextForText, end)
-          pages = flowed?.pages ?: written
+          val flowed = pages.flowText(from, id, caret, { here, next -> next.takesText(here, document.info.conversion != null) }, NotePage::nextForText, end)
+          pages = flowed?.pages ?: pages
           caret = flowed?.caret ?: caret
         } catch (_: IllegalArgumentException) {
           // More than a page or a note can hold: it stays where it is.
@@ -1436,11 +1436,10 @@ class NotebookSession private constructor(
     val old = current.value
     val pages = old.document.pages
     if (finished || !old.document.paginated) return null
-    if (written == null) return FlowRequest(old.document, listOf(null), emptySet(), caret ?: TextCaret(old.page.id, 0, 0), amend = false, changes)
+    if (written == null) return FlowRequest(old.document, listOf(null), caret ?: TextCaret(old.page.id, 0, 0), amend = false, changes)
     val last = undo.lastOrNull()?.document?.pages
     // The pages of the last change, by their words and by the room they have.
     val touched = linkedSetOf<String>()
-    val restyled = hashSetOf<String>()
     if (last != null && last !== pages) {
       val was = if (last.size == pages.size && last.indices.all { last[it].id == pages[it].id }) null else last.associateBy { it.id }
       for ((i, page) in pages.withIndex()) {
@@ -1451,13 +1450,11 @@ class NotebookSession private constructor(
           if (page.text.value.isNotEmpty()) touched += page.id
         } else if (before.text != page.text || before.width != page.width || before.height != page.height) {
           touched += page.id
-          // Not when some words went away with the way they were: only when the same words are to be seen in another way.
-          if (before.text.value.substringBefore('\n') == page.text.value.substringBefore('\n')) restyled += page.id
         }
       }
     }
     if (touched.isEmpty() && pages.none { it.id in written }) return null
-    return FlowRequest(old.document, (written + touched).toList(), restyled, caret, amend = written.any { it in touched }, changes)
+    return FlowRequest(old.document, (written + touched).toList(), caret, amend = written.any { it in touched }, changes)
   }
 
   private fun accept(request: FlowRequest, answer: FlowedText?): FlowedText? {
@@ -1472,9 +1469,11 @@ class NotebookSession private constructor(
 
   /**
    * Backspace at the beginning of a page whose text is the rest of the page before, or Delete at the end of that one ([forward]).
-   * The return between the two goes away, or the letter which is on the other side. Null when there is nothing to take away.
+   * The return between the two goes away, or the letter which is on the other side. [written] is where the caret has gone since. Null when there is nothing to take away.
    */
-  @Synchronized fun eraseBetweenPages(pageId: String, forward: Boolean, end: (NotePage, caret: Int?) -> Int?): FlowedText? {
+  @Synchronized fun eraseBetweenPages(
+    pageId: String, forward: Boolean, written: TextCaret? = null, end: (NotePage, caret: Int?) -> Int?,
+  ): FlowedText? {
     val document = current.value.document
     val pages = document.pages
     val here = pages.indexOfFirst { it.id == pageId }
@@ -1490,7 +1489,8 @@ class NotebookSession private constructor(
     if (forward) editor.replace(0, letters.following(0), "") else editor.replace(letters.preceding(text.length), text.length, "")
     val changed = pages.toMutableList().apply { this[at] = target.copy(text = editor.page) }
     val length = changed[below - 1].text.value.length
-    val caret = if (forward) TextCaret(pageId, length, length) else TextCaret(pageId, 0, 0)
+    // With other letters written in the meantime, the caret is after them.
+    val caret = written ?: if (forward) TextCaret(pageId, length, length) else TextCaret(pageId, 0, 0)
     lastGroup = null
     replace(document.copy(pages = changed), index = here, sameAssets = true)
     lastGroup = null

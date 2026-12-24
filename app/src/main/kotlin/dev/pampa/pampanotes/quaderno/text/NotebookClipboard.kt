@@ -52,7 +52,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
   // A stale IME may keep issuing edits and queries after the same EditText moves to another page.
   private inner class PageConnection(input: InputConnection) : InputConnectionWrapper(input, true) {
     var moved = false
-    /** It has asked for a place of the page before, to change what is there: nothing of that is for this page. */
+    /** It has asked for a place of the page before, to change what is there: what it writes in that place is not for this page. */
     private var lost = false
 
     private fun outOfPlace(): Boolean {
@@ -69,7 +69,16 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
 
     override fun setComposingRegion(start: Int, end: Int): Boolean = !outOfPlace() && super.setComposingRegion(start, end)
 
-    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = !lost && super.commitText(text, newCursorPosition)
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      // The correction ends here. The next letters are written where the caret is, as always.
+      if (lost) { lost = false; return false }
+      return super.commitText(text, newCursorPosition)
+    }
+
+    override fun finishComposingText(): Boolean {
+      lost = false
+      return super.finishComposingText()
+    }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = !lost && super.setComposingText(text, newCursorPosition)
 

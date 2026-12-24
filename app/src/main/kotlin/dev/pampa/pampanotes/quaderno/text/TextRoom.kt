@@ -58,5 +58,5 @@ internal fun NotePage.textEnd(context: Context, caret: Int? = null): Int? {
 }
 
 /** Each line of a note which nobody is writing on a page where it has room. */
-internal fun NotebookDocument.withFlowingText(context: Context): NotebookDocument =
-  withFlowingText({ it.layoutFigures(context, paginated = true) }) { it.textEnd(context) }
+internal fun NotebookDocument.withFlowingText(context: Context, imported: Boolean = false): NotebookDocument =
+  withFlowingText({ it.layoutFigures(context, paginated = true) }, imported) { it.textEnd(context) }

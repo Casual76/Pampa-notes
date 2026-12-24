@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.text.listOfSigns
 import dev.pampa.pampanotes.core.quaderno.text.sameText
@@ -36,9 +37,10 @@ internal fun NotebookSheet?.stepHistory(
       val end = if (now == old) now.length else now.length - now.substring(prefix).commonSuffixWith(old.substring(prefix)).length
       if (end <= editor.length()) editor.setSelection(end)
     }
-    // The words which had gone on to this page are here again, and with them what was chosen of them.
-    if (redo && before.page.id != restored.page.id && restored.page.id == page.id &&
-      before.document.pages.firstOrNull { it.id == page.id }?.text?.value != page.text.value) pageCursor?.redoSplit(this)
+    // The words which had gone on from the other page to this one are here again, and with them what was chosen of them.
+    fun EditingState.words(id: String) = document.pages.firstOrNull { it.id == id }?.text?.value
+    if (redo && before.page.id != restored.page.id && restored.page.id == page.id && before.words(page.id) != restored.words(page.id) &&
+      before.words(before.page.id) != restored.words(before.page.id)) pageCursor?.redoSplit(this)
     if (continueTyping) editor.setSelection(editor.length())
   }
   return true

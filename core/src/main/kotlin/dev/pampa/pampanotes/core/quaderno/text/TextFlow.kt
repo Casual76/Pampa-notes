@@ -199,7 +199,7 @@ internal fun List<NotePage>.flowText(
   // Each link with the voice which goes through a cut becomes two of them.
   var links = run.sumOf { it.text.anchors.size.toLong() + it.text.spans.size }
   val most = links + MORE_LINKS
-  val sure = if (edited == null) Int.MAX_VALUE else run.indexOfFirst { it.page.id == edited }.coerceAtLeast(0)
+  var sure = if (edited == null) Int.MAX_VALUE else run.indexOfFirst { it.page.id == edited }.coerceAtLeast(0)
   var at = run.indexOfFirst { it.page.id == caret?.page }
   var start = caret?.start ?: 0
   var stop = caret?.end ?: 0
@@ -229,6 +229,30 @@ internal fun List<NotePage>.flowText(
       taken++
     }
     if (cut == null) break
+    if (cut == 0 && textBefore.nothing && i + 1 < run.size) {
+      // What comes back begins with a photo or a table which has room below, and not here: it stays there.
+      val below = run[i + 1]
+      below.text = here.text
+      below.following = here.following
+      here.text = textBefore
+      here.following = emptyList()
+      if (at == i) at = i + 1
+      i++
+      continue
+    }
+    if (cut == 0 && i > 0 && here.page.height < run[i - 1].page.height) {
+      // On the page above it had room: another one as high goes before this one.
+      val page = if (room > 0) newPage(run[i - 1].page) else null
+      if (page != null) {
+        room--
+        run.add(i, FlowingPage(page, here.text, own = true, born = true).also { it.following = here.following })
+        here.text = PageText()
+        here.following = emptyList()
+        if (at > i) at++
+        if (sure != Int.MAX_VALUE) sure++
+        continue
+      }
+    }
     if (cut == 0) {
       // Its first line alone is taller than the page. It stays, and what comes after it goes on.
       cut = here.text.value.indexOf('\n').let { if (it < 0) here.text.value.length else it + 1 }
@@ -342,22 +366,28 @@ internal fun NotebookDocument.withoutPageReturns(): NotebookDocument {
     val text = page.text
     val end = text.value.length - 1
     if (i == pages.lastIndex || !pages[i + 1].continuesText(page) || !text.value.endsWith('\n') || text.blockAt(end)) page
-    else page.copy(text = text.cutAt(end).head)
+    else {
+      val shown = text.slice(0, end)
+      // The last line can be an item with nothing in it but its sign.
+      val item = text.paragraphAt(end)?.takeIf { shown.paragraphs.lastOrNull()?.start != end }
+      page.copy(text = if (item == null) shown else shown.copy(paragraphs = shown.paragraphs + item))
+    }
   })
 }
 
 /**
  * A note which nobody is writing, with every text where it has room: just imported, or about to be printed.
- * [place] puts the photos which are in the words of a page back in their place.
+ * [place] puts the photos which are in the words of a page back in their place. [imported]: all its pages are the ones of
+ * the file it comes from, and its text went through them.
  */
-fun NotebookDocument.withFlowingText(place: (NotePage) -> NotePage, end: (NotePage) -> Int?): NotebookDocument {
+fun NotebookDocument.withFlowingText(place: (NotePage) -> NotePage, imported: Boolean = false, end: (NotePage) -> Int?): NotebookDocument {
   if (!paginated) return this
   var pages = pages
   var i = 0
   while (i < pages.size) {
     if (i == 0 || !pages[i].flowsFrom(pages[i - 1])) {
       try {
-        pages.flowText(i, adopts = { here, next -> next.takesText(here, info.conversion != null) }, newPage = NotePage::nextForText) { page, _ -> end(page) }
+        pages.flowText(i, adopts = { here, next -> imported || next.takesText(here, info.conversion != null) }, newPage = NotePage::nextForText) { page, _ -> end(page) }
           ?.let { flowed -> pages = flowed.pages }
       } catch (_: IllegalArgumentException) {
         // More than a page or a note can hold: it stays as it is.
@@ -375,7 +405,8 @@ internal fun NotebookDocument.canBeKept(): Boolean {
   val much = pages.sumOf { page ->
     page.text.run { value.length * 3L + (spans.size + anchors.size + paragraphs.size + figures.size) * 400L + tables.size * 2_000L } + 1_000L
   }
-  if (much < NotebookArchive.MAX_METADATA / 4) return true
+  val voice = recordings.sumOf { recording -> recording.versions.sumOf { it.text.length * 3L + (it.anchors.size + it.voices.size) * 400L } }
+  if (much + voice < NotebookArchive.MAX_METADATA / 4) return true
   return try {
     NotebookArchive.checkTextReplacement(this)
     true

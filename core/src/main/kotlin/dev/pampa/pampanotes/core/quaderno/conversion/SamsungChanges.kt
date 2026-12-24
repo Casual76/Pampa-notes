@@ -88,6 +88,7 @@ internal fun samsungChanges(
   }
   val sharedRemoval = mutableSetOf<SamsungArea>()
   val differentDestinations = mutableSetOf<SamsungArea>()
+  var underWords = false
   val pages = local.pages.map { edited ->
     checkCancelled()
     val mine = positions[edited.id]?.let { edited.unturned(base.pages[it]) } ?: edited
@@ -121,8 +122,7 @@ internal fun samsungChanges(
       }
       if (lost) sharedRemoval.add(area)
     }
-    // What was written over a handout is about that one, and not about the one which has taken its place.
-    if (edited.id in written && base.pages[index].pdf != incoming.pages[index].pdf) changes.conflicts.add(PDF)
+    if (edited.id in written && base.pages[index].pdf != incoming.pages[index].pdf) underWords = true
     if (sheet.source.isNotEmpty()) changedPages.add(index)
     changes.source.addAll(sheet.source)
     changes.local.addAll(sheet.local)
@@ -135,6 +135,8 @@ internal fun samsungChanges(
     page.text.value.isNotEmpty() && page.textJoint != null && (i == 0 || !page.continuesText(local.pages[i - 1]))
   }
   if (apart && TEXT in changes.source) changes.conflicts.add(TEXT)
+  // What was written here over a handout is about that one, and not about the one which has taken its place.
+  if (underWords && TEXT in changes.local) changes.conflicts.add(PDF)
   changes.conflicts.addAll(sharedRemoval.intersect(differentDestinations))
   if (changes.conflicts.isNotEmpty()) return result()
   val copy = incoming.copy(

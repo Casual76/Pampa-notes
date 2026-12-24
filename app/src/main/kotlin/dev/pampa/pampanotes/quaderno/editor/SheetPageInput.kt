@@ -145,32 +145,40 @@ internal fun NotebookSheet?.continueWriting(
 private const val LONG_TEXT = 8_000
 
 /**
- * D78 · What was written on these pages goes on where it has room, and who writes goes with their words. Without pages the
- * whole text of the one which is shown is laid out again. False when everything was in its place.
+ * D78 · What was written on these pages goes on where it has room, and who writes goes with their words. False when
+ * everything was in its place. A long text is laid out aside, and [refused] is told if in the end nothing could move.
  */
 internal fun NotebookSheet.flowText(
-  session: NotebookSession, reading: ReadingPositions?, written: Set<String>?, aside: CoroutineScope? = null,
+  session: NotebookSession, reading: ReadingPositions?, written: Set<String>, aside: CoroutineScope? = null, refused: () -> Unit = {},
 ): Boolean {
   if (aside == null || session.state.value.document.pages.none { it.text.value.length > LONG_TEXT }) {
     return moveText(session, reading) { caret -> session.flowText(written, caret) { page, at -> page.textEnd(context, at) } }
   }
-  if (written != null) pagesAside += written
+  pagesAside += written
   if (flowingAside?.isActive == true) return true
   flowingAside = aside.launch {
     // Who goes on writing in the meantime is waited for, a few times.
-    repeat(ASIDE) {
+    var tries = 0
+    while (tries < ASIDE) {
+      if (!editor.settled) {
+        // A word is still in the hands of the keyboard: until it is written there is nothing to measure.
+        delay(FLOW_AGAIN)
+        continue
+      }
+      tries++
       val asked = caret()
-      val pages = pagesAside.toSet().ifEmpty { null }
-      val answer = session.flowTextAsync(pages, asked, { noteId == session.noteId && editor.settled && caret() == asked }) { page, at ->
+      val answer = session.flowTextAsync(pagesAside.toSet(), asked, { noteId == session.noteId && editor.settled && caret() == asked }) { page, at ->
         page.textEnd(context, at)
       }
       if (answer.settled) {
         pagesAside.clear()
-        answer.moved?.let { moved -> moveText(session, reading, already = true) { moved } }
+        val moved = answer.moved
+        if (moved == null) refused() else moveText(session, reading, already = true) { moved }
         return@launch
       }
       delay(FLOW_AGAIN)
     }
+    flowLater(pagesAside)
     pagesAside.clear()
   }
   return true
@@ -180,7 +188,7 @@ private const val ASIDE = 20
 private const val FLOW_AGAIN = 500L
 
 internal fun NotebookSheet.eraseBetweenPages(session: NotebookSession, reading: ReadingPositions?, forward: Boolean): Boolean =
-  moveText(session, reading) { session.eraseBetweenPages(page.id, forward) { page, at -> page.textEnd(context, at) } }
+  moveText(session, reading) { caret -> session.eraseBetweenPages(page.id, forward, caret) { page, at -> page.textEnd(context, at) } }
 
 private fun NotebookSheet.caret() = TextCaret(page.id, editor.selectionStart, editor.selectionEnd)
 

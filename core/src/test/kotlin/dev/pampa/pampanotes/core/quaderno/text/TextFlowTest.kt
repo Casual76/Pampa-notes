@@ -109,7 +109,7 @@ class TextFlowTest {
     val session = session(page("a", "uno\ndue\ntre"))
     session.type("\nquattro")
     val below = session.state.value.page.id
-    val flowed = session.eraseBetweenPages(below, forward = false, ::end)!!
+    val flowed = session.eraseBetweenPages(below, forward = false, end = ::end)!!
     assertEquals(listOf("uno\ndue\ntrequattro"), session.texts)
     assertEquals(TextCaret("a", 11, 11), flowed.caret)
     session.undo()
@@ -118,15 +118,15 @@ class TextFlowTest {
     val word = session(page("a", "uno\ndue"))
     word.type("\nabcdefghijkl")
     assertEquals(listOf("uno\ndue\nabcdefghij", "kl"), word.texts)
-    val other = word.eraseBetweenPages(word.state.value.page.id, forward = false, ::end)!!
+    val other = word.eraseBetweenPages(word.state.value.page.id, forward = false, end = ::end)!!
     assertEquals(listOf("uno\ndue\nabcdefghik", "l"), word.texts)
     assertEquals("the line has room for one more letter", TextCaret("a", 17, 17), other.caret)
     // Delete, at the end of the page above, takes the letter which is below.
-    word.eraseBetweenPages("a", forward = true, ::end)
+    word.eraseBetweenPages("a", forward = true, end = ::end)
     assertEquals(listOf("uno\ndue\nabcdefghik"), word.texts)
     // Two pages which have nothing to do with each other stay as they are.
     val apart = session(page("a", "uno"), page("b", "due"))
-    assertNull(apart.eraseBetweenPages("b", forward = false, ::end))
+    assertNull(apart.eraseBetweenPages("b", forward = false, end = ::end))
   }
 
   @Test fun aPageWithSomethingElseOnItStays() {
@@ -377,6 +377,10 @@ class TextFlowTest {
       return Regex("<w:p>").findAll(zip.readBytes().decodeToString()).count()
     }
     assertEquals(3, paragraphs(NotebookDocument(paginated = true, pages = pages)))
+    // An item which is still empty keeps its box.
+    val box = ParagraphStyle(list = ParagraphList.CHECKLIST)
+    val list = pages[0].copy(text = PageText("uno\n\n", paragraphs = listOf(ParagraphSpan(4, box))))
+    assertEquals(listOf(ParagraphSpan(4, box)), NotebookDocument(paginated = true, pages = listOf(list, pages[1])).withoutPageReturns().pages[0].text.paragraphs)
     // On its own, the empty line at the end of a page is somebody's.
     assertEquals(4, paragraphs(NotebookDocument(paginated = true, pages = listOf(pages[0], page("b", "tre")))))
   }
@@ -433,5 +437,26 @@ class TextFlowTest {
     session.undo()
     assertEquals(listOf("uno"), session.texts)
     assertEquals(1, NotebookDocument(paginated = true, pages = listOf(page("a"), page("n").withTextJoint(TextJoint("a", own = true))!!, page("b"))).run { placeOfOriginal(0) + placeOfOriginal(1) - 1 })
+  }
+
+  /** A photo which had room on a high page does not go back, or on, to a lower one where it has not. */
+  @Test fun aPhotoIsNotPutWhereItIsTallerThanThePage() {
+    // The line of the photo takes two lines, and on the low page there is one.
+    val low = page("a", "").copy(height = 100f)
+    val photo = PageImage(id = "foto", asset = Asset("a".repeat(64), 100, "image/png"), left = 0f, top = 0f, width = 10f, height = 10f)
+    val high = page("b").copy(text = PageText("Foto\nsotto", figures = listOf(TextFigure(4, 40, "foto"))), images = listOf(photo))
+      .withTextJoint(TextJoint("a", own = false))!!
+    val session = session(low, high)
+    session.edit(low.copy(text = PageText("x")))
+    session.edit(low.copy(text = PageText()))
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("", "Foto\nsotto"), session.texts)
+    assertEquals(listOf("foto"), session.state.value.document.pages[1].images.map { it.id })
+    val note = NotebookDocument(paginated = true, pages = listOf(
+      page("a").copy(text = PageText("1\n2\n3\nFoto\nsotto", figures = listOf(TextFigure(10, 40, "foto"))), images = listOf(photo)),
+      page("c").copy(height = 100f).withTextJoint(TextJoint("a", own = false))!!))
+    val laid = note.withFlowingText({ it }) { end(it, null) }
+    assertEquals(listOf("1\n2\n3", "Foto\nsotto", ""), laid.pages.seen)
+    assertEquals(listOf(emptyList(), listOf("foto"), emptyList()), laid.pages.map { page -> page.images.map { it.id } })
   }
 }

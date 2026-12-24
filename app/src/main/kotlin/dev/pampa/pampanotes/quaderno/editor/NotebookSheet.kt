@@ -419,6 +419,7 @@ internal open class NotebookSheet(
     if (now && flowingAside?.isActive == true) {
       flowingAside?.cancel()
       writtenPages += pagesAside
+      pagesAside.clear()
     }
     if (writtenPages.isEmpty() && earlierPages.isEmpty()) return
     if (readingOnly || !paginated || onFlowText == null) {
@@ -441,6 +442,9 @@ internal open class NotebookSheet(
       }
     }
   }
+
+  /** It could not be done yet: with the next change, or when the note is left. */
+  internal fun flowLater(ids: Collection<String>) { earlierPages += ids }
 
   private fun textWritten(ids: Collection<String>) {
     if (!paginated || onFlowText == null || ids.isEmpty()) return
@@ -500,6 +504,7 @@ internal open class NotebookSheet(
   internal fun forgetWritten(steps: Long) {
     removeCallbacks(flow)
     flowingAside?.cancel()
+    pagesAside.clear()
     earlierPages.clear()
     writtenPages.clear()
     alreadyFollowed(steps)
@@ -592,8 +597,17 @@ internal open class NotebookSheet(
       if (commitPage != null) applyChange(page, commitPage, true, false)
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
-    editor.goesOn = { paginated && pages.getOrNull(activeIndex + 1)?.continuesText(page) == true }
+    editor.goesOn = {
+      paginated && pages.getOrNull(activeIndex + 1)?.continuesText(page) == true && editor.layout?.let { lines ->
+        // Where there is still room for it, the line after the return is a line like the others.
+        lines.getLineBottom(lines.lineCount - 1) > page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom
+      } != false
+    }
     editor.goingOn = { page.id in writtenPages }
+    editor.hasTextBeyond = { edge ->
+      paginated && if (edge == TextEdge.ERASE_BEFORE) pages.getOrNull(activeIndex - 1)?.let(page::continuesText) == true
+      else pages.getOrNull(activeIndex + 1)?.continuesText(page) == true
+    }
     editor.comesFromAbove = {
       val above = pages.getOrNull(activeIndex - 1)
       paginated && above != null && page.continuesText(above) && above.text.value.isNotEmpty() && !above.text.value.endsWith('\n')
