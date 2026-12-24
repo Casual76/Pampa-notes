@@ -34,8 +34,6 @@ import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.editing.textMatchAt
 import dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
-import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
-import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
@@ -1162,15 +1160,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is ImportAwaitingConfirmation -> R.string.qn_import_already_saved
           error is SamsungAlreadyImported -> if (group) R.string.qn_samsung_conflict else R.string.qn_samsung_known
           error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
-          error is UnsupportedVoice -> R.string.qn_voice_unsupported
-          error is ImportTextTooLong -> R.string.qlottobl_text_too_long
-          error is LockedPdf -> R.string.qlottobq_pdf_password
+          importProblem(error) != null -> requireNotNull(importProblem(error))
           error is ChangedTranscriptionReview -> R.string.qn_orders_changed
           error is ChangedTranscriptionRoute -> if (failure == R.string.qn_transcription_failed)
             R.string.qn_orders_changed else R.string.qn_import_route_changed
-          error is IncompleteLegacyAudio -> R.string.qn_import_incomplete
-          error is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           error is NoImportSpace -> R.string.qn_import_space
+          (failure == R.string.qn_import_failed || failure == R.string.qn_samsung_mismatch) && error.isNoSpace() -> R.string.qn_import_space
           error is NoRecordingSpace -> R.string.qn_record_space
           error is UnavailableAudio -> R.string.qn_save_error_audio
           error is StaleRevision && failure == R.string.qn_samsung_mismatch -> failure
@@ -1181,7 +1176,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = context.getString(label)
       } finally {
         busy = false
-        while (isActive && !busy && deferredActions.isNotEmpty()) deferredActions.removeFirst().invoke()
+        // Whoever cancels this work still wants what came in the meantime, now and not on top of the next thing.
+        while (viewModelScope.isActive && !busy && deferredActions.isNotEmpty()) deferredActions.removeFirst().invoke()
       }
     }
   }
@@ -2689,21 +2685,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     whenReady {
       operation(R.string.qn_import_failed) {
-        coroutineScope {
-          // Another app can be slow, or never answer. After a moment its progress is shown, with «Annulla».
-          preparing = coroutineContext[Job]
-          val notice = launch {
-            delay(SLOW_SHARE_MS)
-            if (importProgress == null) importProgress = 1 to selected.size.coerceAtLeast(1)
-          }
-          try {
-            receiveShared(shared, selected, shared.refused + given.size - selected.size)
-          } finally {
-            shared.release()
-            notice.cancel()
-            preparing = null
-            importProgress = null
-          }
+        noticed(selected.size.coerceAtLeast(1)) {
+          try { receiveShared(shared, selected, shared.refused + given.size - selected.size) } finally { shared.release() }
         }
       }
     }
@@ -3952,12 +3935,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       choose(selected.single())
       return
     }
+    if (selected.size > MAX_IMPORTED) {
+      message = context.getString(R.string.qlottobt_too_many)
+      return
+    }
     val folder = importFolder
     whenReady {
-      operation(R.string.qn_import_failed) {
-        check(session == null && batch == null && preview == null)
-        importMany(selected, folder)
-      }
+      // As for a single file: meanwhile something else was opened, and it stays.
+      if (session != null || batch != null || preview != null) return@whenReady
+      operation(R.string.qn_import_failed) { importMany(selected, folder) }
     }
   }
 
@@ -3980,6 +3966,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       preparing = null
       importProgress = null
       result?.let { withContext(NonCancellable + Dispatchers.IO) { it.pending.close() } }
+    }
+  }
+
+  /** Another app can be slow or never answer, and a file can be heavy. After a moment its progress is shown, with «Annulla». */
+  private suspend fun noticed(count: Int, block: suspend () -> Unit) = coroutineScope {
+    preparing = coroutineContext[Job]
+    val notice = launch {
+      delay(SLOW_SHARE_MS)
+      if (importProgress == null) importProgress = 1 to count
+    }
+    try {
+      block()
+    } finally {
+      notice.cancel()
+      preparing = null
+      importProgress = null
     }
   }
 
@@ -4015,7 +4017,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun choose(uri: Uri?) = whenReady {
     if (uri == null || session != null || preview != null || batch != null) return@whenReady
-    operation(R.string.qn_import_failed) { importOne(uri, importFolder) }
+    operation(R.string.qn_import_failed) { noticed(1) { importOne(uri, importFolder) } }
+  }
+
+  /** It was already in the library when «Annulla» came: there it has to be seen, or it would be imported again. */
+  private fun showImported() {
+    viewModelScope.launch {
+      try {
+        refresh()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // The next read of the library shows it.
+      }
+    }
   }
 
   /** As [importMany], for a single file. */
@@ -4026,10 +4041,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     try {
       detached {
         val ready = files.prepare(uri, folder, reviewVoice)
-        if (isActive) prepared = ready else ready.directory.deleteRecursively()
+        if (isActive) prepared = ready else {
+          ready.directory.deleteRecursively()
+          if (ready.published) showImported()
+        }
       }
       val incoming = requireNotNull(prepared)
-      if (incoming.published) refresh()
+      if (incoming.published) try {
+        refresh()
+      } catch (cancelled: CancellationException) {
+        showImported()
+        throw cancelled
+      }
       if (!enter()) return
       if (incoming.published) {
         incoming.documents.singleOrNull()?.let(::activate)

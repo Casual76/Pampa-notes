@@ -26,6 +26,13 @@ class NotebookBatch internal constructor(
     }
   }
 
+  /** Takes away what a file which stays out had already brought here. Only the notes of [ids] go on. */
+  @Synchronized fun keepOnly(ids: Set<String>) {
+    check(!closed)
+    val kept = ids.mapTo(hashSetOf()) { "$it.pn" }
+    location.listFiles()?.forEach { if (it.name !in kept) it.deleteRecursively() }
+  }
+
   @Synchronized override fun close() {
     if (!closed) {
       closed = true

@@ -3,8 +3,6 @@ package dev.pampa.pampanotes.quaderno
 import android.content.Context
 import android.net.Uri
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
-import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookBatch
@@ -12,7 +10,6 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
-import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import kotlinx.coroutines.CancellationException
@@ -39,9 +36,10 @@ internal suspend fun prepareBatch(
   store: NotebookStore,
   folder: String,
   uris: List<Uri>,
+  most: Int = MAX_IMPORTED,
   progress: suspend (Int) -> Unit,
 ): BatchReview {
-  require(uris.size in 2..1000)
+  require(uris.size in 2..MAX_IMPORTED)
   val batch = store.beginBatch()
   try {
     val files = NotebookFiles(context, batch.store, NotebookMedia(context, batch.store))
@@ -58,45 +56,43 @@ internal suspend fun prepareBatch(
     for ((index, uri) in uris.withIndex()) {
       job.ensureActive()
       progress(index + 1)
-      val item = try {
-        files.prepare(uri, folder, knownSamsung = { hash ->
-          !staged.add(hash) || hash in previous && store.samsungSources(setOf(hash)).isNotEmpty()
+      var item: ImportPreview? = null
+      try {
+        val ready = files.prepare(uri, folder, knownSamsung = { hash ->
+          hash in staged || hash in previous && store.samsungSources(setOf(hash)).isNotEmpty()
         })
+        item = ready
+        if (notes.size + ready.documents.size > most) throw ImportTooMany()
+        val published = if (ready.published) ready.documents else files.confirm(ready, staging = true)
+        check(published.none { it.info.id in revisions } && published.map { it.info.id }.toSet().size == published.size)
+        // From here on nothing can fail: a file is in with all its notes, or it is not.
+        for (note in published) {
+          notes.add(note.info)
+          revisions[note.info.id] = note.revision
+          recordingCount += note.recordings.count { it.canTranscribe }
+          if (note.info.locked) lockedAudioDigests.addAll(note.audioDigests())
+          if (note.recordings.any { it.parts.any { part -> part.needsReview } }) unverified.add(note.info.id)
+          note.originals.filter { it.mime == "application/sdocx" }.mapTo(staged) { it.sha256 }
+        }
+        warnings.addAll(ready.legacyWarnings)
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (space: NoImportSpace) {
-        throw space
       } catch (error: Exception) {
+        // Without room the others would not come in either.
+        if (error.isNoSpace()) throw NoImportSpace()
+        batch.keepOnly(revisions.keys)
         val name = runCatching { files.title(uri) }.getOrNull()?.ifBlank { null }
           ?: context.getString(R.string.qn_batch_file, index + 1)
         val reason = when (error) {
           is SamsungAlreadyImported -> R.string.qn_samsung_known
           is SamsungCheckUnavailable -> R.string.qn_samsung_check_skipped
           is UnsupportedDocument -> R.string.qmulti_unsupported_import
-          is UnsupportedVoice -> R.string.qn_voice_unsupported
-          is ImportTextTooLong -> R.string.qlottobl_text_too_long
-          is LockedPdf -> R.string.qlottobq_pdf_password
-          is IncompleteLegacyAudio -> R.string.qn_import_incomplete
-          is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           is SecurityException -> R.string.qn_import_secure
-          else -> R.string.qn_import_failed
+          else -> importProblem(error) ?: R.string.qn_import_failed
         }
         failures.add(ImportFailure(name, reason))
-        continue
-      }
-      try {
-        require(notes.size + item.documents.size <= 1000)
-        val published = if (item.published) item.documents else files.confirm(item, staging = true)
-        warnings.addAll(item.legacyWarnings)
-        for (note in published) {
-          notes.add(note.info)
-          check(revisions.put(note.info.id, note.revision) == null)
-          recordingCount += note.recordings.count { it.canTranscribe }
-          if (note.info.locked) lockedAudioDigests.addAll(note.audioDigests())
-          if (note.recordings.any { it.parts.any { part -> part.needsReview } }) unverified.add(note.info.id)
-        }
       } finally {
-        item.directory.deleteRecursively()
+        item?.directory?.deleteRecursively()
       }
     }
     return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size,

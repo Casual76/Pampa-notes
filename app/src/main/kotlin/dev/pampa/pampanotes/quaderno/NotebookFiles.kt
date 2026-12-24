@@ -10,9 +10,14 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.importing.PlainTextExtractor
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
+import dev.pampa.pampanotes.core.quaderno.samsung.SdocxFailure
+import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReadException
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
+import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
@@ -43,6 +48,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import android.system.ErrnoException
+import android.system.OsConstants
 
 internal enum class IncomingKind { PUBLISHED, SAMSUNG, LEGACY, PORTABLE, VOICE }
 
@@ -88,6 +95,40 @@ internal data class ExportRequest(
 internal data class Delivery(val completed: Int, val failures: Map<String, Int>)
 
 internal class NoImportSpace : IOException()
+/** One selection cannot bring more notes than this: what goes beyond is left out by itself, with its name. */
+internal class ImportTooMany : IOException()
+internal const val MAX_IMPORTED = 1000
+
+/**
+ * The disk filled up while something was being written, whoever was writing it. Android says it with a number. Without it
+ * only the end of the message counts, which is the reason: before it there is the name of a file, and it can say anything.
+ */
+internal fun Throwable.isNoSpace(): Boolean {
+  val causes = generateSequence(this) { it.cause }.take(8).toList()
+  if (causes.any { it is NoImportSpace }) return true
+  causes.firstNotNullOfOrNull { it as? ErrnoException }?.let { return it.errno == OsConstants.ENOSPC }
+  return causes.any { it is IOException && NO_SPACE.containsMatchIn(it.message.orEmpty()) }
+}
+/** Alone, after a colon, or in brackets which a space keeps away from what comes before: never the end of a path. */
+private val NO_SPACE = Regex("(^|: ?)No space left on device$|(^| )(ENOSPC )?\\(No space left on device\\)$")
+
+/** What to say of a file which did not come in, when there is something better than «it cannot be read». */
+internal fun importProblem(error: Throwable): Int? = when (error) {
+  is UnsupportedVoice -> R.string.qn_voice_unsupported
+  is ImportTextTooLong -> R.string.qlottobl_text_too_long
+  is ImportTooMany -> R.string.qlottobt_batch_full
+  is LockedPdf -> R.string.qlottobq_pdf_password
+  is IncompleteLegacyAudio -> R.string.qn_import_incomplete
+  is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
+  is SdocxReadException -> when (error.reason) {
+    SdocxFailure.UNSUPPORTED_VERSION -> R.string.qlottobt_samsung_version
+    SdocxFailure.UNSUPPORTED_LAYOUT -> R.string.qlottobt_samsung_layout
+    SdocxFailure.LIMIT -> R.string.qlottobt_samsung_limit
+    SdocxFailure.INTEGRITY -> R.string.qlottobt_samsung_broken
+    SdocxFailure.FORMAT -> R.string.qlottobt_samsung_format
+  }
+  else -> null
+}
 /** More text than a note takes. It is refused as a whole: a note which stops in the middle would look like all of it. */
 internal class ImportTextTooLong : IOException()
 private const val MAX_TEXT_BYTES = 8L shl 20
@@ -124,12 +165,14 @@ internal class NotebookFiles(
           count += read
           if (count >= checkAt) {
             val available = target.usableSpace
-            if (available in 1 until (32L shl 20)) throw NoImportSpace()
+            if (available < (32L shl 20)) throw NoImportSpace()
             checkAt = count + (8L shl 20)
           }
           require(count <= max) { "Document too large" }
           output.write(buffer, 0, read)
         }
+        // The last answer can take a long time too.
+        task.ensureActive()
         require(count > 0)
       }
     }
@@ -219,6 +262,11 @@ internal class NotebookFiles(
   ): ImportPreview {
     val task = currentCoroutineContext()
     val temp = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-import-").toFile()
+    /** «Annulla» still counts while the note is being written: until it is in the library. */
+    fun publish(note: NotebookDocument, assets: Map<String, File> = emptyMap()): ImportPreview {
+      task.ensureActive()
+      return ImportPreview(temp, folder, listOf(store.saveNew(note, assets) { task.ensureActive() }), emptyMap(), IncomingKind.PUBLISHED)
+    }
     try {
       val source = File(temp, "selected")
       receive(uri, source, 256L shl 30)
@@ -252,7 +300,7 @@ internal class NotebookFiles(
           val review = ImportPreview(temp, folder, prepared.documents, emptyMap(), IncomingKind.PORTABLE, portable = prepared)
           if (review.unverifiedRecordings > 0 ||
             reviewVoice && prepared.documents.any { it.recordings.any { voice -> voice.canTranscribe } }) return review
-          return ImportPreview(temp, folder, prepared.commit(store, folder), emptyMap(), IncomingKind.PUBLISHED)
+          return ImportPreview(temp, folder, prepared.commit(store, folder) { task.ensureActive() }, emptyMap(), IncomingKind.PUBLISHED)
         }
         val legacy = LegacyNotebookImport.prepare(source, scratch, folder) { task.ensureActive() }
         return ImportPreview(temp, folder, legacy.documents, legacy.assets, IncomingKind.LEGACY, legacy.warnings)
@@ -269,8 +317,7 @@ internal class NotebookFiles(
       val pdf = prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())
       val words = if (pdf) null else textOf(uri, source)
       if (words != null && !looksMarkdown(uri)) {
-        val imported = store.save(plainNote(words.first, title(uri), folder))
-        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+        return publish(plainNote(words.first, title(uri), folder))
       }
       if (words != null) {
         val (markdownText, rawBytes) = words
@@ -288,8 +335,7 @@ internal class NotebookFiles(
           val rawFile = File(temp, "original.md").apply { writeBytes(origBytes) }
           mapOf(origAsset.sha256 to rawFile)
         } else emptyMap()
-        val imported = store.save(prepared.document, assets)
-        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+        return publish(prepared.document, assets)
       }
       val page = if (pdf) {
         media.pdfNote(source, title(uri), folder)
@@ -297,8 +343,7 @@ internal class NotebookFiles(
         media.imageNote(source, title(uri), folder)
       }
       val asset = page.assets().single()
-      val imported = store.save(page, mapOf(asset.sha256 to source))
-      return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+      return publish(page, mapOf(asset.sha256 to source))
     } catch (failure: Throwable) {
       temp.deleteRecursively()
       throw failure
@@ -318,7 +363,7 @@ internal class NotebookFiles(
       return listOf(store.importSamsung(preview.documents.single(), preview.folder, transcribe, route,
         preview.samsungCheckFailed, open))
     }
-    return store.importCopies(preview.documents, preview.folder, transcribe, route, open)
+    return store.importCopies(preview.documents, preview.folder, transcribe, route, open = open)
   }
 
   fun fileName(info: NoteInfo?, format: NotebookFormat): String {
