@@ -85,6 +85,7 @@ import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoSelfCheck
 import dev.pampa.pampanotes.quaderno.diagnostics.SearchIndexRebuildResult
 import dev.pampa.pampanotes.quaderno.diagnostics.SelfCheckReport
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.media.NotebookImages
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
@@ -1145,6 +1146,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is SamsungCheckUnavailable -> if (group) R.string.qn_samsung_retry else R.string.qn_source_unknown
           error is UnsupportedVoice -> R.string.qn_voice_unsupported
           error is ImportTextTooLong -> R.string.qlottobl_text_too_long
+          error is LockedPdf -> R.string.qlottobq_pdf_password
           error is ChangedTranscriptionReview -> R.string.qn_orders_changed
           error is ChangedTranscriptionRoute -> if (failure == R.string.qn_transcription_failed)
             R.string.qn_orders_changed else R.string.qn_import_route_changed
@@ -2790,6 +2792,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (stagedPdfs.isNotEmpty()) {
         // D33 / M6 · PDF condivisi: nuove note a pagine; un PDF danneggiato non distrugge gli altri né le foto.
         var lastImported: NotebookDocument? = null
+        var password = false
         withContext(Dispatchers.IO) {
           for ((pdfFile, pdfTitle) in stagedPdfs) {
             ensureActive()
@@ -2799,7 +2802,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               lastImported = store.save(fresh, mapOf(fresh.assets().single().sha256 to pdfFile))
             } catch (cancelled: CancellationException) {
               throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+              if (error is LockedPdf) password = true
               skipped++
             } finally {
               pdfFile.delete()
@@ -2810,7 +2814,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (opened != null) refresh()
         if (stagedPhotos.isEmpty() && words == null) {
           if (opened == null) {
-            message = context.getString(R.string.qn_import_failed)
+            message = context.getString(if (password) R.string.qlottobq_pdf_password else R.string.qn_import_failed)
             return
           }
           // H3 · Chiude eventuali vecchi sheet/modali prima di aprire il PDF.

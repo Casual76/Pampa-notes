@@ -2,4 +2,5 @@
 <resources>
   <string name="qlottobq_find_cell">Questa parola è in una tabella: si cambia aprendo la tabella.</string>
   <string name="qlottobq_find_cells">«Sostituisci tutti» lascia le tabelle come sono.</string>
+  <string name="qlottobq_pdf_password">Questo PDF si apre solo con la password. Salvane una copia senza password e importa quella.</string>
 </resources>

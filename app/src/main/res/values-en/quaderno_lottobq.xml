@@ -2,4 +2,5 @@
 <resources>
   <string name="qlottobq_find_cell">This word is in a table: open the table to change it.</string>
   <string name="qlottobq_find_cells">“Replace all” leaves the tables as they are.</string>
+  <string name="qlottobq_pdf_password">This PDF opens only with its password. Save a copy without the password and import that one.</string>
 </resources>

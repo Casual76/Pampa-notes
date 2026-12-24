@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungAlreadyImported
 import dev.pampa.pampanotes.core.quaderno.storage.SamsungCheckUnavailable
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
+import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import kotlinx.coroutines.CancellationException
@@ -74,6 +75,7 @@ internal suspend fun prepareBatch(
           is UnsupportedDocument -> R.string.qmulti_unsupported_import
           is UnsupportedVoice -> R.string.qn_voice_unsupported
           is ImportTextTooLong -> R.string.qlottobl_text_too_long
+          is LockedPdf -> R.string.qlottobq_pdf_password
           is IncompleteLegacyAudio -> R.string.qn_import_incomplete
           is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
           is SecurityException -> R.string.qn_import_secure

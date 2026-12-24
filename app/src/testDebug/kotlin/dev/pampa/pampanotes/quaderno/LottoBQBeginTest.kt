@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
+import android.net.Uri
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
@@ -8,6 +10,8 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
+import dev.pampa.pampanotes.R
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -79,6 +83,28 @@ class LottoBQBeginTest {
       model.action(); model.settle()
       assertNull(model.noteDetails)
     }
+  }
+
+  @Test fun aPdfWithAPasswordSaysSo() {
+    val pdf = File(app.cacheDir, "Dispensa.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    val model = QuadernoViewModel(app, SavedStateHandle(), openPdf = { _, _ ->
+      object : NotebookPdf {
+        override val count = 1
+        override val locked = true
+        override suspend fun size(index: Int): IntSize = error("closed")
+        override suspend fun render(index: Int, target: IntSize) = error("closed")
+        override fun close() = Unit
+      }
+    }).also { it.settle() }
+    val reason = app.getString(R.string.qlottobq_pdf_password)
+    model.create(NoteInfo.ROOT, Paper.PLAIN); model.settle()
+    assertTrue(runBlocking { model.expectPdf() })
+    model.addPdf(Uri.fromFile(pdf)); model.settle()
+    assertEquals(reason, model.message)
+    assertEquals("the note which was open is still there", 1, notes().size)
+    model.dismissMessage(); model.close(); model.settle()
+    model.choose(Uri.fromFile(pdf)); model.settle()
+    assertEquals(reason, model.message)
   }
 
   @Test fun aFolderRemembersPlainPaperWhenTheSettingsSayOtherwise() {

@@ -377,7 +377,7 @@ class NotebookMedia internal constructor(
   }
 
   private fun NotebookPdf.checkDocument() {
-    require(!locked) { "PDF protetto da password" }
+    if (locked) throw LockedPdf()
     require(count in 1..NotebookDocument.MAX_PAGES) { "Numero di pagine PDF non valido" }
   }
 
@@ -420,6 +420,9 @@ internal interface PdfPages : Closeable {
     noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit = {}, block: suspend (NotebookPdf) -> T,
   ): T
 }
+
+/** It opens only with its password: whoever has it can hand over a copy without one. */
+internal class LockedPdf : IllegalArgumentException("PDF protetto da password")
 
 internal interface NotebookPdf : FluidPageSource, Closeable {
   val locked: Boolean
