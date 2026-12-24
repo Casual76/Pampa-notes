@@ -788,7 +788,8 @@ internal fun NotebookEditor(
           current.editor.focusForTyping(false)
           // M3 · A table or the place of a photo lies inside these words. Selected, the first key would take it away: the
           // cursor stays before them and they are only marked.
-          if (target.crossesBlock) {
+          // And of words which end on the next page only a part is here.
+          if (target.crossesBlock || target.rests.isNotEmpty()) {
             current.editor.setSelection(target.start, target.start)
             current.readingMark.visit(target, accent, fromLibrary = true)
           } else if (current.editor.selectionStart == target.start && current.editor.selectionEnd == target.end) {

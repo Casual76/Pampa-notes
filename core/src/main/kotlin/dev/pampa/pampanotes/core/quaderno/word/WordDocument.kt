@@ -2,6 +2,10 @@ package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.text.canBeOne
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.core.quaderno.text.joined
+import dev.pampa.pampanotes.core.quaderno.text.withoutPageReturn
 import java.io.Writer
 import kotlin.math.roundToInt
 
@@ -41,20 +45,56 @@ internal fun Writer.styles() {
   write("</w:style></w:styles>")
 }
 
+/** [count] pages from [first] on with one text: [page] has all of it, and each one begins at one of the [starts]. */
+internal class WordPages(val first: Int, val count: Int, val page: NotePage, val starts: List<Int>)
+
+/** A sentence which goes on in the next page is one sentence in Word too, as long as the paper is the same. */
+internal fun NotebookDocument.wordTexts(): List<WordPages> = buildList {
+  var first = 0
+  while (first < pages.size) {
+    checkpoint()
+    val paper = pages[first]
+    val parts = mutableListOf(paper.text)
+    val starts = mutableListOf(0)
+    var length = paper.text.value.length
+    var next = first + 1
+    while (paginated && next < pages.size) {
+      checkpoint()
+      val below = pages[next]
+      if (!below.continuesText(pages[next - 1]) || below.width != paper.width || below.height != paper.height ||
+        length == 0 || below.text.value.isEmpty()) break
+      parts += below.text
+      if (!parts.canBeOne()) {
+        parts.removeAt(parts.lastIndex)
+        break
+      }
+      starts += length
+      length += below.text.value.length
+      next++
+    }
+    var page = paper.copy(text = parts.joined())
+    // Where it goes on in another section, the return at the end would be a line more on this page.
+    if (next < pages.size && pages[next].continuesText(pages[next - 1])) page = page.copy(text = page.text.withoutPageReturn())
+    add(WordPages(first, next - first, page, starts))
+    first = next
+  }
+}
+
 internal fun Writer.document(
   note: NotebookDocument,
   regions: List<WordSheet>,
   hyperlinks: Map<String, String> = emptyMap(),
+  texts: List<WordPages> = note.wordTexts(),
 ) {
   write("""<w:document xmlns:w="$W" xmlns:r="$REL" xmlns:wp="$WP" xmlns:a="$DRAWING" xmlns:pic="$PICTURE">""")
   write("""<w:background w:color="FFFFFF"/><w:body>""")
-  note.pages.forEachIndexed { index, page ->
+  for (sheet in texts) {
     checkpoint()
-    val fixed = note.paginated || page.pdf != null
-    val paper = WordPaper(page, fixed)
-    val slices = if (fixed) regions.subList(index, index + 1) else regions
-    val last = index == note.pages.lastIndex
-    pageText(page, paper, slices, last, hyperlinks)
+    val fixed = note.paginated || sheet.page.pdf != null
+    val paper = WordPaper(sheet.page, fixed)
+    val slices = if (fixed) regions.subList(sheet.first, sheet.first + sheet.count) else regions
+    val last = sheet === texts.last()
+    pageText(sheet.page, paper, slices, last, hyperlinks, sheet.starts.takeIf { sheet.count > 1 })
     if (last) paper.section(this)
   }
   write("</w:body></w:document>")

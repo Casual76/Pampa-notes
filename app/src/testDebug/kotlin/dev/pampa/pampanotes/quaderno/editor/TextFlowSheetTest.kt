@@ -376,7 +376,54 @@ class TextFlowSheetTest {
     pause()
     rule.runOnIdle { sheet().editor.toggleBold(); connection().commitText("X", 1) }
     pause()
+    pause()
     assertEquals("a\nd\nX", texts.first())
+  }
+
+  /** «una frase» with «una» at the end of a page and «frase» on the next: it is found, only marked, and replaced as in one text. */
+  @Test fun wordsWhichEndOnTheNextPageAreFoundAndReplaced() {
+    val sentence = (1..60).joinToString(" ") { "parola$it" }
+    open(page("a", "uno\ndue\n$sentence"))
+    rule.runOnIdle { assertTrue(sheet().flowText(session, null, setOf("a"))) }
+    pause()
+    val before = session.state.value.document.pages.map { it.text.value }
+    assertTrue(before.size > 1)
+    val last = before[0].trimEnd().substringAfterLast(' ')
+    val first = before[1].substringBefore(' ')
+    fun find(query: String?, count: String) {
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_options)).performClick()
+      rule.onNodeWithText(app.getString(R.string.qn_find)).performScrollTo().performClick()
+      if (query != null) rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement(query)
+      rule.waitUntil(20_000) { rule.onAllNodesWithText(count).fetchSemanticsNodes().isNotEmpty() }
+    }
+    val one = app.getString(R.string.qn_find_count, 1, 1, 1)
+    find("$last $first", one)
+    rule.onNodeWithText(app.getString(R.string.qn_find_show)).performScrollTo().performClick()
+    ready()
+    rule.runOnIdle {
+      val start = before[0].lastIndexOf(last)
+      assertEquals(Triple("a", start, start), caret())
+      assertTrue(sheet().readingMark.visible)
+      // What the next key writes goes before them.
+      connection().commitText("X", 1)
+    }
+    pause()
+    assertEquals(before.joinToString("").replaceFirst("$last $first", "X$last $first"), texts.joinToString(""))
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    pause()
+    assertEquals(before, session.state.value.document.pages.map { it.text.value })
+    find(null, one)
+    rule.onAllNodes(hasSetTextAction()).onLast().performScrollTo().performTextReplacement("ponte")
+    rule.onNodeWithText(app.getString(R.string.qn_find_replace)).performScrollTo().performClick()
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); "ponte" in texts.joinToString("") }
+    // The sheet is told of the change first, and then its lines go where they have room.
+    pause()
+    pause()
+    val now = session.state.value.document.pages
+    assertEquals(before.joinToString("").replaceFirst("$last $first", "ponte"), now.joinToString("") { it.text.value })
+    // And every page is full again: the words of the next one have come back where there is room.
+    now.zipWithNext().forEach { (above, below) -> assertTrue(below.continuesText(above)) }
+    assertEquals(now.map { it.text.value }, session.state.value.document.withFlowingText(app).pages.map { it.text.value })
   }
 
   /** A sentence in a list which goes on in the next page has no sign there which could be taken away. */

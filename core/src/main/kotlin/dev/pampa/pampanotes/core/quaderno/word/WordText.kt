@@ -30,6 +30,8 @@ internal fun Writer.pageText(
   slices: List<WordSheet>,
   lastSection: Boolean,
   hyperlinks: Map<String, String> = emptyMap(),
+  /** Where each sheet begins, when the pages have already said it. */
+  pageStarts: List<Int>? = null,
 ) {
   val text = page.text.value
   for (span in page.text.spans) {
@@ -39,7 +41,7 @@ internal fun Writer.pageText(
     span.style.fontSize?.let { require(it in 1f..512f) }
   }
   val spans = PageTextEditor(page.text).runs
-  val links = if (hyperlinks.isEmpty()) emptyList() else TextLinks.find(text)
+  val links = if (hyperlinks.isEmpty()) emptyList() else TextLinks.find(text, TextLinks.MAX_LINKS_PER_PAGE * (pageStarts?.size ?: 1))
   val paragraphs = page.text.paragraphsForLayout().associateBy { it.start }
   val tablesByBreak = page.text.tables.associateBy { it.offset + 1 }
   // Both LF and CRLF end just after the figure's LF. Pinning only removes the image link.
@@ -49,7 +51,7 @@ internal fun Writer.pageText(
   }
   val width = (page.width - 2 * MARGIN).coerceAtLeast(page.width / 2)
   val lastPicture = slices.indexOfLast { it.hasGraphics }
-  val starts = if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
+  val starts = if (pageStarts != null) pageStarts.map { SliceStart(it) } else if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
     estimateStarts(page, spans, paragraphs, gaps, width, slices, lastPicture)
   } else listOf(SliceStart(0))
   var slice = 0
@@ -127,8 +129,8 @@ internal fun Writer.pageText(
       end++
     }
     // A tall figure can fill entire intermediate sheets without any editable text.
-    while (starts.getOrNull(slice + 1)?.offset == cursor) graphicsOnly()
-    val start = starts.getOrNull(slice)?.takeIf { it.offset == cursor }
+    while (starts.getOrNull(slice + 1)?.let { it.offset <= cursor } == true) graphicsOnly()
+    val start = starts.getOrNull(slice)?.takeIf { it.offset <= cursor }
     val nextParagraph = if (end < text.length) text.afterBreak(end) else null
     // Only LF starts a new notebook paragraph. Word also starts a paragraph
     // at a bare CR or U+2029. Inherit styling there without numbering it twice.
@@ -176,7 +178,11 @@ internal fun Writer.pageText(
       }
       cursor = limit
     }
-    if (cursor == starts.getOrNull(slice)?.offset && text.getOrNull(cursor - 1) == '\u000C') draw()
+    // The next page begins with the end of this line: under it there is only what follows.
+    if (cursor == starts.getOrNull(slice)?.offset) {
+      if (text.getOrNull(cursor - 1) != '\u000C') write("""<w:r><w:br w:type="page"/></w:r>""")
+      draw()
+    }
     write("</w:p>")
     if (nextParagraph != null) {
       tablesByBreak[nextParagraph]?.let { table -> writeWordTable(table, paper) }

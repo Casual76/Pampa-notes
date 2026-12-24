@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.media
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Looper
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLinks
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageRead
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageSource
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.viewer.FluidViewerException
@@ -206,12 +208,12 @@ class NotebookMedia internal constructor(
         require(maxEdge > 0) { "Dimensione di resa non valida" }
         return read(noteId, asset, index, onRead) { pdf ->
           val target = pdf.checkedSize(index).fit(minOf(maxEdge, MAX_EDGE))
-          val rendered = pdf.render(index, target).asAndroidBitmap()
-          rendered.checkSize(target)
-          currentCoroutineContext().ensureActive()
-          checkNotNull(rendered.copy(Bitmap.Config.ARGB_8888, true)) {
-            "Impossibile copiare la pagina PDF"
-          }.also { result = it }
+          pdf.whileRead(index, target) { rendered ->
+            currentCoroutineContext().ensureActive()
+            checkNotNull(rendered.copy(Bitmap.Config.ARGB_8888, true)) {
+              "Impossibile copiare la pagina PDF"
+            }.also { result = it }
+          }
         }
       } catch (failure: Throwable) {
         result?.recycle()
@@ -332,17 +334,31 @@ class NotebookMedia internal constructor(
             task.ensureActive()
             val size = pdf.checkedSize(index)
             val target = size.fit(MAX_EDGE)
-            val bitmap = pdf.render(index, target).asAndroidBitmap()
-            bitmap.checkSize(target)
-            require(bitmap.width * bitmap.height >= minOf(384_000, target.width * target.height)) {
-              "Resa del fondale insufficiente"
-            }
-            writer.page(size.width, size.height, bitmap.width, bitmap.height) { row, pixels ->
-              if (row % 64 == 0) task.ensureActive()
-              bitmap.getPixels(pixels, 0, pixels.size, 0, row, pixels.size, 1)
+            pdf.whileRead(index, target) { bitmap ->
+              require(bitmap.width * bitmap.height >= minOf(384_000, target.width * target.height)) {
+                "Resa del fondale insufficiente"
+              }
+              writer.page(size.width, size.height, bitmap.width, bitmap.height) { row, pixels ->
+                if (row % 64 == 0) task.ensureActive()
+                bitmap.getPixels(pixels, 0, pixels.size, 0, row, pixels.size, 1)
+              }
             }
           }
         }
+      }
+    }
+
+  /**
+   * A page of the PDF, only for as long as [use] looks at it. Without saying when it is over, the engine counts its memory
+   * until the collector passes: after a few pages the next ones come smaller and smaller, and a long handout is not printed.
+   */
+  @SuppressLint("RestrictedApi")
+  private suspend fun <T> NotebookPdf.whileRead(index: Int, target: IntSize, use: suspend (Bitmap) -> T): T =
+    FluidPageRead().use { reader ->
+      withContext(reader) {
+        val rendered = render(index, target).asAndroidBitmap()
+        rendered.checkSize(target)
+        use(rendered)
       }
     }
 

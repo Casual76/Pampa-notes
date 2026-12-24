@@ -5,6 +5,7 @@ import android.view.View.MeasureSpec
 import android.view.inputmethod.EditorInfo
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.io.File
@@ -65,6 +66,9 @@ internal suspend fun pageTypingLesson(context: Context, directory: File, main: s
       assertTrue(fresh.commitText("e", 1))
       assertArrayEquals(intArrayOf(4, 4), sheet.savedSelection)
     }
-    assertEquals(listOf("alpha", "xbeta", "line"), reopen().map { it.text.value })
+    // One text on two pages: the return between them is still written at the end of the first one.
+    val pages = reopen()
+    assertEquals(listOf("alpha", "xbeta\n", "line"), pages.map { it.text.value })
+    assertTrue(pages[2].continuesText(pages[1]))
   } finally { session.releaseInk() }
 }

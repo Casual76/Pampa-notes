@@ -9,6 +9,9 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
+import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import dev.pampa.pampanotes.core.quaderno.model.pageSize
@@ -115,33 +118,49 @@ internal fun PageText.cutAt(offset: Int): TextCut {
 internal fun PageText.joined(tail: PageText): PageText {
   if (tail.nothing) return this
   if (nothing) return tail
-  val at = value.length
-  val sameLine = at > 0 && !value.endsWith('\n')
-  val spans = spans.toMutableList()
-  for (span in tail.spans) {
-    val last = spans.lastOrNull()
-    if (span.start == 0 && last != null && last.end == at && last.style == span.style) spans[spans.lastIndex] = last.copy(end = at + span.end)
-    else spans += span.copy(start = at + span.start, end = at + span.end)
+  val whole = listOf(this, tail).joined()
+  return whole.copy(paragraphs = whole.paragraphs.withoutUselessNumbers(value.length, whole.value))
+}
+
+/** All of these texts in one go, as [joined] does with two. An item which was cut from its list still says its number. */
+internal fun List<PageText>.joined(): PageText {
+  filterNot { it.nothing }.let { if (it.size < 2) return it.firstOrNull() ?: PageText() }
+  val value = StringBuilder(sumOf { it.value.length })
+  val spans = ArrayList<TextSpan>()
+  val anchors = ArrayList<TextAnchor>()
+  val paragraphs = ArrayList<ParagraphSpan>()
+  val figures = ArrayList<TextFigure>()
+  val tables = ArrayList<TextTable>()
+  // The links with the voice which reach the end of what is here.
+  var open = emptyList<Int>()
+  for (text in this) {
+    if (text.nothing) continue
+    val at = value.length
+    val sameLine = at > 0 && value[at - 1] != '\n'
+    for (span in text.spans) {
+      val last = spans.lastOrNull()
+      if (span.start == 0 && last != null && last.end == at && last.style == span.style) spans[spans.lastIndex] = last.copy(end = at + span.end)
+      else spans += span.copy(start = at + span.start, end = at + span.end)
+    }
+    // The pieces of the ones which were cut are in the same order on both sides, also when they are about the same minute.
+    val cut = open.groupByTo(hashMapOf()) { anchors[it].audio }.mapValues { ArrayDeque(it.value) }
+    val end = at + text.value.length
+    val next = if (end == at) open.toMutableList() else mutableListOf()
+    for (anchor in text.anchors) {
+      val before = if (anchor.start == 0) cut[anchor.audio]?.removeFirstOrNull() else null
+      if (before != null) anchors[before] = anchors[before].copy(end = at + anchor.end)
+      else anchors += anchor.copy(start = at + anchor.start, end = at + anchor.end)
+      if (at + anchor.end == end) next += before ?: anchors.lastIndex
+    }
+    open = next.sorted()
+    val below = text.paragraphs.filter { !sameLine || it.start > 0 }
+    if (below.firstOrNull()?.start == 0) while (paragraphs.lastOrNull()?.start == at) paragraphs.removeAt(paragraphs.lastIndex)
+    below.mapTo(paragraphs) { it.copy(start = at + it.start) }
+    text.figures.mapTo(figures) { it.copy(offset = at + it.offset) }
+    text.tables.mapTo(tables) { it.copy(offset = at + it.offset) }
+    value.append(text.value)
   }
-  val anchors = anchors.toMutableList()
-  // The pieces of the ones which were cut are in the same order on both sides, also when they are about the same minute.
-  val open = anchors.indices.filter { anchors[it].end == at }.groupByTo(hashMapOf()) { anchors[it].audio }.mapValues { ArrayDeque(it.value) }
-  for (anchor in tail.anchors) {
-    val before = if (anchor.start == 0) open[anchor.audio]?.removeFirstOrNull() else null
-    if (before != null) anchors[before] = anchors[before].copy(end = at + anchor.end)
-    else anchors += anchor.copy(start = at + anchor.start, end = at + anchor.end)
-  }
-  val below = tail.paragraphs.filter { !sameLine || it.start > 0 }.map { it.copy(start = at + it.start) }
-  val above = if (below.firstOrNull()?.start == at) paragraphs.filterNot { it.start == at } else paragraphs
-  val whole = value + tail.value
-  return PageText(
-    value = whole,
-    spans = spans,
-    anchors = anchors,
-    paragraphs = (above + below).withoutUselessNumbers(at, whole),
-    figures = figures + tail.figures.map { it.copy(offset = at + it.offset) },
-    tables = tables + tail.tables.map { it.copy(offset = at + it.offset) },
-  )
+  return PageText(value.toString(), spans, anchors, paragraphs, figures, tables)
 }
 
 /** Cut from its list, an item says its number by itself. Back in the list, it is the list which counts. */
@@ -168,9 +187,10 @@ private fun NotePage.photosInWords(): List<PageImage> {
 }
 
 /** More than one page may hold. No note which was laid out by this app gets there. */
-private fun PageText.canHold(tail: PageText) =
-  tables.size + tail.tables.size <= TextTable.MAX_TABLES_PER_PAGE && figures.size + tail.figures.size <= 10_000 &&
-    (tail.figures.isEmpty() || figures.sumOf { it.height.toLong() } + tail.figures.sumOf { it.height.toLong() } <= 10_000_000L)
+internal fun PageText.canHold(tail: PageText) = listOf(this, tail).canBeOne()
+
+internal fun List<PageText>.canBeOne() = sumOf { it.tables.size } <= TextTable.MAX_TABLES_PER_PAGE &&
+  sumOf { it.figures.size } <= 10_000 && sumOf { text -> text.figures.sumOf { it.height.toLong() } } <= 10_000_000L
 
 /**
  * D78 · Lays out again the text which goes through the pages from [from] on: what has no more room goes to the next page,
@@ -324,6 +344,25 @@ internal fun List<NotePage>.flowText(
 /** As many as fit in the pages of a long lesson, and far less than what a note cannot keep any more. */
 private const val MORE_LINKS = 20_000L
 
+/**
+ * [page] was [before], and its last line went on in the next one. When nothing of that line is left here, it begins there,
+ * with the look and the sign it had here: the rest of a line has none of its own.
+ */
+internal fun List<NotePage>.withLineBegun(page: Int, before: PageText): List<NotePage> {
+  val here = this[page].text
+  fun goesOn(text: PageText) = text.value.isNotEmpty() && !text.value.endsWith('\n')
+  if (!goesOn(before) || goesOn(here)) return this
+  // A page with nothing on it can be in between.
+  var at = page + 1
+  while (getOrNull(at + 1)?.continuesText(this[at]) == true && this[at].text.value.isEmpty() && this[at].continuesText(this[at - 1])) at++
+  val below = getOrNull(at)?.takeIf { it.continuesText(this[at - 1]) } ?: return this
+  // An item with nothing any more is here, with its sign.
+  val item = if (below.text.value.isEmpty()) null else here.paragraphsForLayout().lastOrNull()?.takeIf { it.start == here.value.length }
+  val paragraphs = listOfNotNull(item?.span?.copy(start = 0, numberStart = item.number.coerceAtLeast(1))) + below.text.paragraphs.filter { it.start > 0 }
+  if (paragraphs == below.text.paragraphs) return this
+  return toMutableList().apply { this[at] = below.copy(text = below.text.copy(paragraphs = paragraphs)) }
+}
+
 /** [page] was changed: how the paragraph at its top is, is also how its beginning is, on the pages before. */
 internal fun List<NotePage>.withParagraphAsIn(page: Int): List<NotePage> {
   val style = this[page].text.paragraphAt(0)?.style ?: ParagraphStyle()
@@ -359,20 +398,14 @@ internal fun List<NotePage>.unflowed(): List<NotePage> {
   return pages
 }
 
-/** Every page as it is seen, for who lays out again its lines: the return which only begins the next page is not a line of this one. */
-internal fun NotebookDocument.withoutPageReturns(): NotebookDocument {
-  if (pages.indices.none { i -> i > 0 && pages[i].continuesText(pages[i - 1]) }) return this
-  return copy(pages = pages.mapIndexed { i, page ->
-    val text = page.text
-    val end = text.value.length - 1
-    if (i == pages.lastIndex || !pages[i + 1].continuesText(page) || !text.value.endsWith('\n') || text.blockAt(end)) page
-    else {
-      val shown = text.slice(0, end)
-      // The last line can be an item with nothing in it but its sign.
-      val item = text.paragraphAt(end)?.takeIf { shown.paragraphs.lastOrNull()?.start != end }
-      page.copy(text = if (item == null) shown else shown.copy(paragraphs = shown.paragraphs + item))
-    }
-  })
+/** As a page is seen, for who lays out again its lines: the return which only begins the next page is not a line of this one. */
+internal fun PageText.withoutPageReturn(): PageText {
+  val end = value.length - 1
+  if (!value.endsWith('\n') || blockAt(end)) return this
+  val shown = slice(0, end)
+  // The last line can be an item with nothing in it but its sign.
+  val item = paragraphAt(end)?.takeIf { shown.paragraphs.lastOrNull()?.start != end }
+  return if (item == null) shown else shown.copy(paragraphs = shown.paragraphs + item)
 }
 
 /**

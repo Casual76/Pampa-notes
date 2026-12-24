@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
@@ -282,7 +283,9 @@ class InkRecoveryFlowTest {
     ready(model)
     rule.onNodeWithText(app.getString(R.string.qn_ink_copy_save)).performClick()
     ready(model)
-    assertEquals(app.getString(R.string.qn_ink_copy_done), model.message)
+    // A confirmation: it is said, and nobody has to answer it.
+    assertNull(model.message)
+    rule.waitUntil(15_000L) { rule.onAllNodesWithText(app.getString(R.string.qn_ink_copy_done)).fetchSemanticsNodes().isNotEmpty() }
     assertTrue(model.store.notesWithWaitingInk().isEmpty())
     assertNull(model.separateInk)
     assertEquals(other, model.session!!.state.value.document)
