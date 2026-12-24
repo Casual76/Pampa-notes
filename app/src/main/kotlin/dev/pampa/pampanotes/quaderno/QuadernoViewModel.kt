@@ -536,7 +536,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["imageNote"] = current.document.info.id
   }
 
-  private data class PdfRequest(val source: String, val folder: String, val revision: Long, val uri: Uri)
+  /** [after] is the page of the open note which the PDF goes after. Null: it is a note of its own. */
+  private data class PdfRequest(val source: String, val folder: String, val revision: Long, val uri: Uri, val after: String? = null)
   private var pdfRetry: PdfRequest? = null
   val canRetryPdf get() = pdfRetry != null
   private var inputSequence = 0L
@@ -550,7 +551,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   fun clearPdfNotice(id: String) { if (addedPdf == id) addedPdf = null }
 
-  suspend fun expectPdf(): Boolean {
+  /** With [here], the pages will go in the open note after the one which is shown now, and not in a new note. */
+  suspend fun expectPdf(here: Boolean = false): Boolean {
     val active = session ?: return false
     if (busy || saved.get<String>("pdfNote") != null) return false
     // The external picker can outlive our process. Do not leave unsaved edits behind.
@@ -564,6 +566,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["pdfNote"] = active.noteId
     saved["pdfFolder"] = active.state.value.document.info.folderId
     saved["pdfRevision"] = active.state.value.document.revision
+    if (here && active.state.value.document.paginated) saved["pdfAfter"] = active.state.value.page.id else saved.remove<String>("pdfAfter")
     return true
   }
 
@@ -571,8 +574,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val noteId = saved.remove<String>("pdfNote") ?: return@whenReady
     val folder = saved.remove<String>("pdfFolder") ?: return@whenReady
     val revision = saved.remove<Long>("pdfRevision") ?: return@whenReady
+    val after = saved.remove<String>("pdfAfter")
     uri ?: return@whenReady
-    importPdf(PdfRequest(noteId, folder, revision, uri))
+    importPdf(PdfRequest(noteId, folder, revision, uri, after))
   }
 
   fun retryPdf() {
@@ -582,6 +586,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun importPdf(request: PdfRequest) {
+    if (request.after != null) return whenUncovered { insertPdf(request, request.after) }
     val (noteId, folder, sourceRevision, uri) = request
     val input = inputSequence
     operation(R.string.qn_import_failed) {
@@ -625,6 +630,46 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // L1 · Il PDF nasce dalla nota aperta: Indietro ci torna.
       activate(imported, returnTo = path + noteId)
     }
+  }
+
+  /** The pages of a PDF inside the open note: a step like the others, also while a lesson is recorded. */
+  private fun insertPdf(request: PdfRequest, after: String) = operation(R.string.qn_import_failed) {
+    val active = requireNotNull(session)
+    check(active.noteId == request.source)
+    // Here until the note on the disk has it. If the app dies before, the next opening of the note has neither the pages nor this.
+    val file = withContext(Dispatchers.IO) { File.createTempFile("qn-pdf-import-", ".tmp", context.cacheDir) }
+    var kept = false
+    try {
+      val pages = withContext(Dispatchers.IO) {
+        files.receive(request.uri, file, 512L shl 20)
+        media.pdfNote(file, "", request.folder).pages
+      }
+      check(session === active && !relocked)
+      kept = active.insertPdf(after, pages, file) { CoroutineScope(Dispatchers.IO).launch { file.delete() } }
+      if (!kept) message = context.resources.getQuantityString(R.plurals.qlottocc_pdf_too_many, pages.size, pages.size)
+      // Its words are read from the note on the disk: what opens now must find them there.
+      else if (!active.flush()) message = context.getString(R.string.qn_failed)
+    } catch (failure: FluidViewerException) {
+      if (failure.failure != FluidViewerFailure.Unsupported || failure.cause != null || failure.notice != null) throw failure
+      pdfRetry = request
+      message = context.getString(R.string.qn_pdf_service_wait)
+    } finally {
+      if (!kept) withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+    }
+  }
+
+  /** What was chosen for a protected note, which the system's picker has covered meanwhile. It goes in when the note is opened again. */
+  private var chosenBefore: Pair<NotebookSession, () -> Unit>? = null
+
+  private fun whenUncovered(action: () -> Unit) {
+    val active = session
+    if (active != null && relocked) chosenBefore = active to action else action()
+  }
+
+  private fun uncovered(active: NotebookSession) {
+    val (owner, action) = chosenBefore ?: return
+    chosenBefore = null
+    if (owner === active) whenReady { if (session === active) whenUncovered(action) }
   }
 
   private fun whenReady(action: () -> Unit) {
@@ -2488,7 +2533,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!activeLocked || !relocked || authenticating) return
     viewModelScope.launch {
       if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title, targetNoteId = info.id)) {
-        if (session === active && activeLocked) access = access.grant(info.id)
+        if (session === active && activeLocked) {
+          access = access.grant(info.id)
+          uncovered(active)
+        }
       }
     }
   }
@@ -3989,6 +4037,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun leaveEditor(active: NotebookSession) {
     editorDrafts.retireInput(active)
     separateInk = null
+    chosenBefore = null
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
@@ -4411,17 +4460,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val pageId = saved.remove<String>("imagePage")
     val noteId = saved.remove<String>("imageNote")
     uri ?: return@whenReady
-    operation(R.string.qn_photo_failed) {
-      val active = requireNotNull(session)
-      val state = active.state.value
-      check(state.document.info.id == noteId)
-      val index = state.document.pages.indexOfFirst { it.id == pageId }
-      require(index >= 0)
-      active.showPage(index)
-      val page = state.document.pages[index]
-      val center = if (point?.size == 2) SheetPoint(point[0], point[1])
-        else SheetPoint(page.width / 2.0, page.height / 2.0)
-      placePhoto(active, page, center, IncomingPhoto(uri))
+    whenUncovered {
+      operation(R.string.qn_photo_failed) {
+        val active = requireNotNull(session)
+        val state = active.state.value
+        check(state.document.info.id == noteId)
+        val index = state.document.pages.indexOfFirst { it.id == pageId }
+        require(index >= 0)
+        active.showPage(index)
+        val page = state.document.pages[index]
+        val center = if (point?.size == 2) SheetPoint(point[0], point[1])
+          else SheetPoint(page.width / 2.0, page.height / 2.0)
+        placePhoto(active, page, center, IncomingPhoto(uri))
+      }
     }
   }
 

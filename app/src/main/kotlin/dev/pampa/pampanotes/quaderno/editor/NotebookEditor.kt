@@ -117,7 +117,8 @@ internal fun NotebookEditor(
   onBack: () -> Unit,
   onPaper: (Paper) -> Unit,
   onEditorInput: () -> Unit,
-  onAddPdf: () -> Unit,
+  /** True: its pages go in this note, after the one which is shown. */
+  onAddPdf: (Boolean) -> Unit,
   onImage: (SheetPoint) -> Unit,
   onIncomingPhoto: (String, SheetPoint, IncomingPhoto) -> Boolean,
   /** What falls on the sheet and is neither one photo nor words. */
@@ -280,6 +281,7 @@ internal fun NotebookEditor(
   /** The page whose words are waiting for a colour: listening can turn it in the meantime. */
   var choosingHighlight by remember(info.id) { mutableStateOf<String?>(null) }
   var choosingPrinted by remember(info.id) { mutableStateOf(false) }
+  var placingPdf by rememberSaveable(info.id) { mutableStateOf(false) }
   @OptIn(ExperimentalLayoutApi::class)
   val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
@@ -549,6 +551,15 @@ internal fun NotebookEditor(
     canvas?.clearSelection()
     // From Android 13 the system says it by itself.
     if (android.os.Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
+  }
+
+  /** D33 · On a sheet which goes on a PDF is always a note of its own. Among pages it can be either, and it is asked each time. */
+  fun addPdf() {
+    if (!note.paginated) onAddPdf(false) else {
+      finish()
+      focus.clearFocus()
+      placingPdf = true
+    }
   }
 
   fun startEyedropper() {
@@ -1576,7 +1587,9 @@ internal fun NotebookEditor(
                     canvas?.settleInk()
                     rulerVisible = !rulerVisible
                   },
-                  onEyedropper = ::startEyedropper, scroll = toolScroll)
+                  onEyedropper = ::startEyedropper, scroll = toolScroll,
+                  // Beside another note the width is known only once it has been measured.
+                  favorites = effectiveWidth >= FAVORITES_WIDTH && (editorWidthPx > 0 || !referenceVisible))
                 // Gli strumenti restano composti: il pannello da cui si è scelto il contagocce deve potersi richiudere.
                 if (eyedropperActive) eyedropperDock { eyedropperActive = false } else tool
               }
@@ -1675,7 +1688,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn_paste_photo, FluidIcons.ContentCopy) {
           if (canvas?.editor?.pastePhoto() != true) onNotice(R.string.qn_paste_photo_hint)
         })
-        add(NoteCommand(R.string.qn_add_pdf_note, FluidIcons.PictureAsPdf, onAddPdf))
+        add(NoteCommand(if (note.paginated) R.string.qlottocc_add_pdf else R.string.qn_add_pdf_note, FluidIcons.PictureAsPdf, ::addPdf))
         if (page.pdf == null) add(NoteCommand(R.string.qlottoe_insert_space, FluidIcons.UnfoldMore) {
           finish()
           focus.clearFocus()
@@ -1959,7 +1972,7 @@ internal fun NotebookEditor(
       },
       onRetryConversion = onRetrySamsungConversion,
       onAttachImage = ::addPhoto,
-      onAttachPdf = onAddPdf,
+      onAttachPdf = { onAddPdf(false) },
       onDismiss = { details = false },
     )
   }
@@ -2089,6 +2102,19 @@ internal fun NotebookEditor(
     choosingPrinted = false
     if (color != null) onPrintedHighlight(color)
     highlightPrinted(color)
+  }
+  if (placingPdf) {
+    fun place(here: Boolean) { placingPdf = false; onAddPdf(here) }
+    FluidAlert(
+      onDismissRequest = { placingPdf = false },
+      title = stringResource(R.string.qlottocc_pdf_where),
+      message = stringResource(R.string.qlottocc_pdf_where_detail, state.index + 1),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.qlottocc_pdf_here), emphasis = FluidAlertAction.Emphasis.Preferred, onClick = { place(true) }),
+        FluidAlertAction(stringResource(R.string.qlottocc_pdf_new), onClick = { place(false) }),
+        FluidAlertAction(stringResource(R.string.qn_cancel), onClick = { placingPdf = false }),
+      ),
+    )
   }
   missingPdfDrawPage?.let { pendingPageId ->
     FluidAlert(

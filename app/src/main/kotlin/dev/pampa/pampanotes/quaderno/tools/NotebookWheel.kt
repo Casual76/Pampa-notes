@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.tools
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,8 +21,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -78,6 +82,7 @@ import dev.pampa.pampanotes.quaderno.ink.InkPaths
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private enum class WheelPage(val title: Int) {
   Main(R.string.qtools_wheel),
@@ -438,6 +443,46 @@ private class FavoritePens(private val settings: ToolPreferences) : ViewModel() 
     if (pen !in presets && presets.size >= 6) return
     presets = if (pen in presets) presets - pen else presets + pen
     settings.saveFavorites(presets)
+  }
+}
+
+/** From this width of the note on, the whole bar has room for the three dots too. */
+internal val FAVORITES_WIDTH = 900.dp
+
+/** The first three favourites: a round one for a pen, as wide as it writes, and a flat one for the highlighter. */
+@Composable
+internal fun FavoriteDots(tools: NotebookTools, dark: Boolean, onSelect: (PenPreset) -> Unit) {
+  val context = LocalContext.current
+  val favorites = viewModel { FavoritePens(ToolPreferences(context)) }
+  val scheme = MaterialTheme.colorScheme
+  for (preset in favorites.presets.take(3)) {
+    val marker = preset.brush == Brush.HIGHLIGHTER
+    val chosen = tools.selected == (if (marker) EditorTool.HIGHLIGHTER else EditorTool.PEN) && preset == tools.activePen
+    val color = preset.displayColor(dark)
+    val label = stringResource(R.string.qlottocc_favorite, preset.description(dark))
+    val used = stringResource(R.string.qlottocc_favorite_used)
+    Box(
+      Modifier.size(FluidMetrics.TouchTarget)
+        // The chosen one of the group is the tool. This says which pen it has.
+        .semantics { contentDescription = label; if (chosen) stateDescription = used }
+        .fluidPressable(onClick = { onSelect(preset) }, role = Role.Button, focusShape = FluidCapsuleShape, grip = FluidPressGrip.YieldsToScroll)
+        .drawBehind {
+          val ring = 13.dp.toPx()
+          if (chosen) drawCircle(scheme.primaryContainer, 20.dp.toPx())
+          if (marker) {
+            val box = Size(22.dp.toPx(), 12.dp.toPx())
+            val at = Offset(center.x - box.width / 2, center.y - box.height / 2)
+            drawRoundRect(color.copy(alpha = 1f), at, box, CornerRadius(3.dp.toPx()))
+            drawRoundRect(scheme.outline, at, box, CornerRadius(3.dp.toPx()), Stroke(1.dp.toPx()))
+          } else {
+            // A fine pen and a thick one of the same colour are not the same dot.
+            val radius = (4 + 6 * sqrt((preset.width / FluidInkDefaults.PenWidths.last().value).coerceIn(0f, 1f))).dp.toPx()
+            drawCircle(color, radius)
+            drawCircle(scheme.outline, radius, style = Stroke(1.dp.toPx()))
+          }
+          if (chosen) drawCircle(scheme.primary, ring, style = Stroke(2.dp.toPx()))
+        },
+    )
   }
 }
 

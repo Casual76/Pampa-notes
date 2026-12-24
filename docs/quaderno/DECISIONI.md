@@ -82,6 +82,9 @@
 | D72 | **Annulla e Ripeti sono immediati** anche appena sollevata la penna. Ignorare gli appoggi larghi e i contatti ritirati da Android. | Alessio, 19/12 · [AS01](PROVE.md#palmo-e-gesti-del-lotto-as) |
 | D73 | **Dopo una chiamata la registrazione riprende da sola e lo dice**, appena il microfono è libero. Mai se l’ha messa in pausa l’utente. Quando la voce si ferma senza che nessuno l’abbia chiesto basta la riga nella barra: **niente vibrazione**. Niente indicatore del livello della voce. | Alessio, 20/12 · [Lotto BA](PROVE.md#riprendere-da-sola-dopo-una-chiamata-del-lotto-ba) |
 | D74 | **L’ascolto continua a schermo spento e dietro un’altra app**, con i comandi nella notifica e dalle cuffie. Per un messaggio o una chiamata si ferma e riparte da solo, come la registrazione (D73). Una nota protetta invece tace quando si copre (D54). | Scelta del progetto, 23/12, in linea con D47. Alessio può cambiarla · [Lotto BN](PROVE.md#ascoltare-a-schermo-spento-del-lotto-bn) |
+| D75 | **Tre preferiti a un tocco nella barra**, accanto alle penne, solo dove c’è posto. Sul telefono la barra resta com’è. Precisa D32, che teneva la barra essenziale. | Alessio, 24/12 · Lotto CC |
+| D76 | **Un PDF inserito in una nota a pagine già aperta si chiede ogni volta dove va**: in questa nota, dopo la pagina che si guarda, o in una nota nuova. Sul foglio continuo vale ancora D33. | Alessio, 24/12 · Lotto CC |
+| D77 | **Il mouse segue la regola del dito.** Trascinato scorre, e scrive solo con «Disegna col dito» acceso. La rotellina scorre sempre. | Alessio, 24/12 · Lotto CC |
 
 ## Scelte affidate al progetto
 

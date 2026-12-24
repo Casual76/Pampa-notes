@@ -391,6 +391,29 @@ class NotebookSession private constructor(
     return true
   }
 
+  /**
+   * The pages of a PDF after the page [after], or after the one which is shown if that has gone: all of them or none, in one step of Undo.
+   * [source] is their file until the note on the disk has it, and then [onSaved] is called. Only among pages: a sheet which goes on has none.
+   */
+  @Synchronized fun insertPdf(after: String, pages: List<NotePage>, source: File, onSaved: () -> Unit = {}): Boolean {
+    val old = current.value
+    val asset = pages.firstOrNull()?.pdf?.asset ?: return false
+    if (finished || !old.document.paginated || pages.any { it.pdf?.asset != asset } || source.length() != asset.bytes) return false
+    val place = old.document.pages.indexOfFirst { it.id == after }.let { if (it >= 0) it else old.index } + 1
+    val next = old.document.copy(pages = old.document.pages.toMutableList().apply { addAll(place, pages) })
+    try {
+      next.validate()
+    } catch (_: IllegalArgumentException) {
+      return false
+    }
+    pendingFiles[asset.sha256] = source
+    pendingCleanup[pages.first().id] = onSaved
+    retained[asset.sha256] = asset
+    lastGroup = null
+    replace(next, index = place)
+    return true
+  }
+
   /** A copy a little further down, whole: on a continuous sheet the paper follows it. */
   @Synchronized fun duplicatePicture(pageId: String, source: PageImage): Boolean {
     val document = current.value.document
