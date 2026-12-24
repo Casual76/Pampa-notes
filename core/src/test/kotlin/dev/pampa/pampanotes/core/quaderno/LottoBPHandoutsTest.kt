@@ -127,6 +127,14 @@ class LottoBPHandoutsTest {
     val shown = side.state.value.page
     assertTrue("${shown.height}", shown.height >= shown.images.last().let { it.top + it.height / 2 + it.width / 2 })
 
+    // A line a hair thick would become too thin for the note to be saved again: it is turned down, and nothing changes.
+    val hair = image.copy(left = 100f, top = 50f, width = 800f, height = .0667f, rotation = 90f)
+    val low = NotebookSession(store.save(NotebookDocument(pages = listOf(NotePage(width = 1_000f, height = 100f, images = listOf(hair))),
+      paginated = true), mapOf(photo.sha256 to file)), store::save)
+    val still = low.state.value
+    assertFalse(low.duplicatePicture(still.page.id, hair))
+    assertSame(still, low.state.value)
+
     // At the end of the longest sheet there is, the copy goes up instead of falling off.
     val last = image.copy(top = 9_998_500f, height = 1_500f)
     val long = NotebookSession(store.save(NotebookDocument(pages = listOf(NotePage(height = 10_000_000f, images = listOf(last))),

@@ -396,6 +396,8 @@ class NotebookSession private constructor(
     val paper = if (document.paginated) page.height.toDouble() else MAX_SHEET
     val fit = minOf(1.0, page.width / 2.0 / source.halfReach(across = true), paper / 2.0 / source.halfReach())
     val whole = if (fit == 1.0) source else source.copy(width = (source.width * fit).toFloat(), height = (source.height * fit).toFloat())
+    // Thinner than this the note could no longer be saved, with all that is written after it.
+    if (whole.width < MIN_PHOTO_SIDE || whole.height < MIN_PHOTO_SIDE) return false
     fun moved(from: Float, size: Float, reach: Double, room: Double): Float {
       val least = reach - size / 2.0
       val most = room - reach - size / 2.0

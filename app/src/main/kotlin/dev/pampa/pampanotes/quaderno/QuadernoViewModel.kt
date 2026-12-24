@@ -2866,11 +2866,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             addedPdf = opened.info.id
           }
           // Another message does not hide the reason of the PDF which stayed out.
-          if (skipped > 0 && (message == null || password)) message = listOfNotNull(
-            message,
-            context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped),
-            if (password) context.getString(R.string.qlottobq_pdf_password) else null,
-          ).joinToString("\n")
+          if (skipped > 0 && (message == null || password)) message = listOfNotNull(message, leftOut(skipped, password)).joinToString("\n")
           return
         }
         if (opened != null) addedPdf = opened.info.id
@@ -2887,7 +2883,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       } catch (_: SharedTextTooLong) {
         // As when a text is too long by itself: the photos which came with it have their place all the same.
         message = context.getString(R.string.qnav_share_text_long)
-        if (stagedPhotos.isEmpty()) return
+        if (stagedPhotos.isEmpty()) {
+          if (skipped > 0) message += "\n" + leftOut(skipped, password)
+          return
+        }
         waiting?.text
       }
       // From the first photo which moves to the new choice nothing can stop it in between.
@@ -2910,6 +2909,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (!keepBatch) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(batchDir) }
     }
   }
+
+  /** How many files stayed out, and the reason which can be put right. */
+  private fun leftOut(skipped: Int, password: Boolean): String = listOfNotNull(
+    context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped),
+    if (password) context.getString(R.string.qlottobq_pdf_password) else null,
+  ).joinToString("\n")
 
   /** H3 / H8 · La nota aperta solo se classificata, non nel cestino, non in conflitto e non bloccata/coperta, poi le altre. */
   private fun shareDestinations(folders: LibraryPreferences): Pair<NoteInfo?, List<NoteInfo>> {

@@ -921,6 +921,21 @@ class OtherAppsTest {
     assertEquals(1, page.images.size)
   }
 
+  @Test fun aPdfWithAPasswordIsExplainedAlsoWhenTheTextsAreTooLongTogether() {
+    note("aperta", "Appunti")
+    start(open = "aperta")
+    QuadernoViewModel::class.java.getDeclaredField("media").apply { isAccessible = true }
+      .set(model, NotebookMedia(app, model.store, { _, _ -> object : NotebookPdf by TwoPages() { override val locked = true } }))
+    arrive(send("a".repeat(60_000)))
+    val first = model.incomingShare!!
+    val pdf = other.offer("Protetta.pdf", "application/pdf", "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".encodeToByteArray())
+    rule.runOnUiThread { controller.newIntent(send("b".repeat(50_000), pdf, type = "*/*")) }
+    until { !model.busy && model.message != null }
+    assertTrue(model.message!!, app.getString(R.string.qnav_share_text_long) in model.message!!)
+    assertTrue(model.message!!, app.getString(R.string.qlottobq_pdf_password) in model.message!!)
+    assertEquals("the first text is still there", first, model.incomingShare)
+  }
+
   private class TwoPages : NotebookPdf {
     override val count = 2
     override val locked = false

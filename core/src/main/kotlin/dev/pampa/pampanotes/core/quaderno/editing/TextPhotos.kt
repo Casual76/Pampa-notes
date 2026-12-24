@@ -77,6 +77,9 @@ internal fun NotePage.reaching(image: PageImage, paginated: Boolean): NotePage {
 
 internal const val MAX_SHEET = 10_000_000.0
 
+/** What a PN accepts for the side of a photo. */
+internal const val MIN_PHOTO_SIDE = 0.01f
+
 /** From the middle of the photo to its lowest corner, or [across] to the one furthest aside. */
 internal fun PageImage.halfReach(across: Boolean = false): Double {
   // Most photos are turned by a quarter: exactly, without what is left over from the cosine.
