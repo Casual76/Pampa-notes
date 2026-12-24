@@ -39,6 +39,16 @@ internal class PenContactChecks(context: Context) {
     now += 1_000
   }
 
+  /** One MOVE which carries all of [path]: the last one is where the pen is, the others are its history. */
+  private fun sweep(vararg path: Tip) {
+    val props = arrayOf(MotionEvent.PointerProperties().apply { id = pen.id; toolType = TOOL_TYPE_STYLUS })
+    fun at(tip: Tip) = arrayOf(MotionEvent.PointerCoords().apply { x = tip.x; y = tip.y; pressure = .6f; touchMajor = tip.size })
+    now += 10
+    val event = MotionEvent.obtain(down, now, ACTION_MOVE, 1, props, at(path.first()), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    for (tip in path.drop(1)) { now += 5; event.addBatch(now, at(tip), 0) }
+    try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
   private fun send(action: Int, vararg points: Tip, pressed: Boolean = false) {
     now += 10
     if (action == ACTION_DOWN) down = now
@@ -513,9 +523,24 @@ internal class PenContactChecks(context: Context) {
       assertSame(stroke, sheet.page.strokes.single())
       freshDot(2)
 
+      // An accent, and a line which came back to where it began in a single delivery.
+      open()
+      send(ACTION_DOWN, pen)
+      send(ACTION_MOVE, pen.copy(x = pen.x + 6f * density))
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(1, sheet.page.strokes.size)
+      open()
+      send(ACTION_DOWN, pen)
+      sweep(pen.copy(x = 420f), pen.copy(x = 440f, y = 360f), pen.copy(x = 321f))
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(4, sheet.page.strokes.single().points.size)
+
       // A pen which was only resting has not written.
       open()
       send(ACTION_DOWN, pen)
+      sweep(pen, pen.copy(x = pen.x + density))
       leave()
       send(ACTION_UP, pen)
       assertEquals(0, changes)
@@ -558,11 +583,30 @@ internal class PenContactChecks(context: Context) {
       send(ACTION_MOVE, first, second, tip.copy(x = 450f))
       send(ACTION_MOVE, first, second, tip.copy(x = 600f))
       send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 600f))
-      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
-      send(ACTION_UP, first)
       assertEquals(1, sheet.page.strokes.size)
       assertTrue(sheet.page.strokes.single().points.size >= 3)
       assertEquals(held, sheet.ruler)
+      // The line is done and the hand is still there: it moves the ruler, not the page.
+      val view = sheet.transform
+      send(ACTION_MOVE, first.copy(y = 400f), second.copy(x = 730f, y = 400f))
+      send(ACTION_MOVE, first.copy(y = 430f), second.copy(x = 760f, y = 430f))
+      assertEquals(view, sheet.transform)
+      val moved = requireNotNull(sheet.ruler)
+      assertTrue("$moved", moved.cy > held.cy + 30)
+      // A finger goes away while the pen draws again: the other one still holds it.
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 500f))
+      send(ACTION_POINTER_UP, first, second, tip.copy(x = 500f))
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), second, tip.copy(x = 500f))
+      assertEquals(2, sheet.page.strokes.size)
+      send(ACTION_MOVE, second.copy(y = 450f))
+      assertEquals(moved.cy + 60, requireNotNull(sheet.ruler).cy, 1.0)
+      send(ACTION_UP, second.copy(y = 450f))
+      assertEquals(view, sheet.transform)
+      // Both go away under the pen: nothing is left to hold, and the next touch is a touch like any other.
+      send(ACTION_DOWN, pen.copy(y = 120f))
+      send(ACTION_UP, pen.copy(y = 120f))
+      assertEquals(3, sheet.page.strokes.size)
     } finally { sheet.rulerVisible = false }
   }
 

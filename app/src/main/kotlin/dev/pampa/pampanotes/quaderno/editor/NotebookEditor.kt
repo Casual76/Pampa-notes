@@ -440,6 +440,17 @@ internal fun NotebookEditor(
   LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
+  // Without room on the drive not even a photo which is already there can be prepared. Once the note is saved there is some.
+  var saveHadFailed by remember(session) { mutableStateOf(false) }
+  LaunchedEffect(state.save) {
+    if (state.save == SaveState.FAILED) saveHadFailed = true
+    else if (state.save == SaveState.SAVED && saveHadFailed) {
+      saveHadFailed = false
+      cache.retry()
+      loadError = false
+      canvas?.invalidate()
+    }
+  }
   val dock = remember { DockHeight() }
   val toolScroll = rememberScrollState()
   var returnToText by rememberSaveable { mutableStateOf(false) }
@@ -1222,7 +1233,7 @@ internal fun NotebookEditor(
                 cache.bindVisible(visibleNow, sheet.prefetchPages(), latest.document.missingMedia, sheet,
                   allowPrefetch = allowMediaLoad)
                 // Only for what is missing: drawing a whole handout again after each stroke would slow the next one down.
-                if (mediaBecameAllowed && cache.takePutOff()) sheet.invalidate()
+                if ((mediaBecameAllowed || latest.save == SaveState.SAVED) && cache.takePutOff()) sheet.invalidate()
                 sheet.setWetHost(wetHostRef[0])
                 sheet.listening.index = if (hasAudioAnchors) built?.second else null
                 sheet.listening.currentDocument = if (hasAudioAnchors) ({ session.state.value.document }) else null

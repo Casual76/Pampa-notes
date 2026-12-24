@@ -718,7 +718,7 @@ class NotebookInkRenderer internal constructor(
     return if (!wrapped.isFinite() || wrapped < 0f || wrapped >= TWO_PI_F) 0f else wrapped
   }
 
-  private fun nativeStroke(stroke: PenStroke, color: Int): Stroke? {
+  internal fun nativeStroke(stroke: PenStroke, color: Int): Stroke? {
     val p = stroke.points
     val batch = MutableStrokeInputBatch()
     var moved = false

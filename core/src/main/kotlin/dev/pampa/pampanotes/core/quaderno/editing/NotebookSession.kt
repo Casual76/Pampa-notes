@@ -105,6 +105,8 @@ class NotebookSession private constructor(
   private val redo = ArrayDeque<Snapshot>()
   private val pendingFiles = mutableMapOf<String, File>()
   private val pendingCleanup = mutableMapOf<String, () -> Unit>()
+  /** What the file of the note has for certain. */
+  private val confirmed = initial.assets().mapTo(hashSetOf()) { it.sha256 }.apply { removeAll(initial.missingMedia) }
   private val retained = initial.assets().associateByTo(linkedMapOf()) { it.sha256 }
   private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var lastGroup: String? = null
@@ -469,11 +471,11 @@ class NotebookSession private constructor(
 
   /**
    * The note on the disk has [asset] and can be read now. While a stroke is being saved it waits. After a save which did
-   * not succeed only what was arriving with it is not there.
+   * not succeed only what it had before is there.
    */
   fun canRead(asset: Asset): Boolean = when (current.value.save) {
     SaveState.SAVED -> true
-    SaveState.FAILED -> synchronized(this) { asset.sha256 !in pendingFiles }
+    SaveState.FAILED -> synchronized(this) { asset.sha256 in confirmed }
     SaveState.SAVING, SaveState.CONFLICT -> false
   }
 
@@ -1500,6 +1502,7 @@ class NotebookSession private constructor(
             unconfirmed = null
             committed.forEach { (id, cleanup) -> pendingCleanup.remove(id, cleanup) }
             files.forEach { (digest, source) -> pendingFiles.remove(digest, source) }
+            confirmed += files.keys
             val latest = current.value
             val completed = pendingLock?.takeIf { it.sequence <= number }
             if (completed != null) pendingLock = null

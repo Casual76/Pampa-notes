@@ -112,6 +112,10 @@ class LottoBPHandoutsTest {
     assertFalse(kotlinx.coroutines.runBlocking { open.flush() })
     assertTrue(open.canRead(photo))
     assertFalse("this one is not there yet", open.canRead(fresh))
+    // The same picture chosen again waits too, but the one of before is where it was.
+    assertTrue(open.addImage(note.pages.single().id, image.copy(id = "again", top = 400f), file))
+    assertFalse(kotlinx.coroutines.runBlocking { open.flush() })
+    assertTrue(open.canRead(photo))
     full = false
     open.retry()
     assertTrue(kotlinx.coroutines.runBlocking { open.flush() })

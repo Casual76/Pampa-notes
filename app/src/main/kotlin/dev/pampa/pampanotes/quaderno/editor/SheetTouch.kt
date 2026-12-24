@@ -127,6 +127,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var rulerSheetDirX = 0.0
   private var rulerSheetDirY = 0.0
   private var rulerDragTravelled = 0.0
+  /** The fingers which were holding the ruler when the pen came down. */
+  private var rulerHolders = emptyList<Int>()
+  private var rulerHeldAs = RulerMode.NONE
   private var lastRulerBadgeTapMs = 0L
   private var eyedropping = false
   private var eyedropperPoint: ScreenPoint? = null
@@ -519,6 +522,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         clearHover()
+        rulerHolders = emptyList()
         val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE &&
           !isPalm(event, index, MULTI_CONTACT_DP)
         val downPt = event.screen(index)
@@ -564,12 +568,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           if (touchesRuler) {
             clearMultiTap()
             stopGesture(notify = false)
-            rulerMode = RulerMode.TWO_FINGER
-            rulerTwoId0 = event.getPointerId(0)
-            rulerTwoId1 = event.getPointerId(1)
-            rulerTwoFocus = ScreenPoint((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
-            rulerTwoAngle = SheetRuler.angleBetween(p0, p1)
-            rulerRawAngle = activeRuler.normalizedDegrees
+            holdRuler(event, 0, 1, activeRuler)
             sheet.updateInteracting()
             sheet.invalidate()
             return true
@@ -577,8 +576,16 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
         trackTap(event, index)
         if (stylus) return true
+        val holding = when {
+          !event.isStylus(index) -> emptyList()
+          rulerMode == RulerMode.TWO_FINGER -> listOf(rulerTwoId0, rulerTwoId1)
+          rulerMode != RulerMode.NONE -> listOf(pointer)
+          else -> emptyList()
+        }
+        rulerHeldAs = rulerMode
         stopGesture(notify = false)
         if (event.isStylus(index)) begin(event, index, stoppedFling = false) else pinch(event)
+        rulerHolders = holding
       }
       MotionEvent.ACTION_MOVE -> {
         if (rulerMode == RulerMode.TWO_FINGER) {
@@ -677,6 +684,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             else end(event, index)
           }
           focus = null
+          if (wasStylus && !stylus) takeRulerBack(event, index)
           if (!wasStylus && !stylus && event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
             val next = if (index == 0) 1 else 0
             if (!event.isStylus(next)) {
@@ -1686,6 +1694,44 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       abs(sin(angle) * relativeX + cos(angle) * relativeY) <= height / 2
   }
 
+  private fun holdRuler(event: MotionEvent, first: Int, second: Int, ruler: SheetRuler) {
+    val p0 = event.screen(first)
+    val p1 = event.screen(second)
+    rulerMode = RulerMode.TWO_FINGER
+    rulerTwoId0 = event.getPointerId(first)
+    rulerTwoId1 = event.getPointerId(second)
+    rulerTwoFocus = ScreenPoint((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
+    rulerTwoAngle = SheetRuler.angleBetween(p0, p1)
+    rulerRawAngle = ruler.normalizedDegrees
+  }
+
+  /**
+   * The pen has drawn its line and the hand is still on the ruler: it moves it again from where the fingers are now. What
+   * is left of a hold which cannot go on does nothing until the next touch, instead of zooming the page.
+   */
+  private fun takeRulerBack(event: MotionEvent, lifted: Int) {
+    val holders = rulerHolders
+    rulerHolders = emptyList()
+    if (holders.isEmpty() || event.actionMasked != MotionEvent.ACTION_POINTER_UP) return
+    val ruler = sheet.effectiveRuler
+    val still = holders.map(event::findPointerIndex).filter { it >= 0 && it != lifted && !isPalm(event, it) }
+    when {
+      ruler != null && still.size == 2 -> holdRuler(event, still[0], still[1], ruler)
+      ruler != null && still.size == 1 -> {
+        val at = event.screen(still[0])
+        rulerMode = if (rulerHeldAs == RulerMode.ROTATE_HANDLE) RulerMode.ROTATE_HANDLE else RulerMode.DRAG
+        rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(ruler.cx, ruler.cy), at)
+        rulerRawAngle = ruler.normalizedDegrees
+        // Not a touch on the badge in the middle.
+        rulerDragTravelled = slop + 1.0
+        pointer = event.getPointerId(still[0])
+        last = at
+      }
+      else -> awaitingContact = true
+    }
+    sheet.invalidate()
+  }
+
   private fun moveRulerSingle(event: MotionEvent, index: Int) {
     val active = sheet.effectiveRuler ?: return
     val pt = event.screen(index)
@@ -1957,10 +2003,21 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   /**
    * Another app, the notifications or a turn of the tablet take the sheet away from under the pen: the stroke stays as far
    * as it got. A pass of the eraser and a selection being moved are given up, and nothing is lost with them. While the
-   * sheet is still in view only the pen counts: a finger may be the one pulling down the notifications.
+   * sheet is still in view only the pen counts: a finger may be the one pulling down the notifications. An accent is
+   * enough for the pen, but not a tip which only rests.
    */
   fun keepStroke(inView: Boolean) {
-    if (drawing != null && erasing == null && !manipulating && travelled > slop && (stylus || !inView)) closeMark(leaving = true)
+    if (drawing == null || erasing != null || manipulating) return
+    if (if (stylus) wentAnywhere() else !inView && travelled > slop) closeMark(leaving = true)
+  }
+
+  /** Looks at the stroke and not at where the pen is now: it may have come back to where it began. */
+  private fun wentAnywhere(): Boolean {
+    val points = drawing?.snapshot() ?: return false
+    if (points.size < 2) return false
+    fun at(i: Int) = sheet.pageToScreen(SheetPoint(points.x(i).toDouble(), points.y(i).toDouble()))
+    val start = at(0)
+    return (1 until points.size).any { i -> at(i).let { hypot(it.x - start.x, it.y - start.y) } > gripSlop() }
   }
 
   fun cancelFingerDrawing() {
@@ -2189,6 +2246,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun cancel() {
     fingers.clear()
+    rulerHolders = emptyList()
     awaitingContact = true
     sheet.listening.cancelTap()
     sheet.writing.cancel()
