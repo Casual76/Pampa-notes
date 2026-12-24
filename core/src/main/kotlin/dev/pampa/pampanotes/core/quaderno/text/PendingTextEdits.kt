@@ -59,6 +59,10 @@ class PendingTextEdits {
 
   val pending get() = edits.isNotEmpty()
 
+  /** The only thing written since the page last changed: where, and how long. Null when something else changed with it. */
+  class Insertion(val start: Int, val count: Int)
+  val insertion: Insertion? get() = edits.singleOrNull()?.takeIf { it.before == 0 && it.count > 0 }?.let { Insertion(it.start, it.count) }
+
   fun record(start: Int, before: Int, count: Int) {
     if (before == 0 && count == 0) return
     publication?.later?.record(start, before, count)

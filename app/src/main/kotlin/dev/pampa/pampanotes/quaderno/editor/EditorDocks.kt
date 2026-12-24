@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,9 +118,10 @@ internal fun formattingDock(
         label = stringResource(R.string.qn_text_color),
       )
       val colors = stringResource(R.string.qlottobw_highlight_colors)
+      val next = HIGHLIGHTS.find { it.first == highlight }?.let { stringResource(it.second) }
       ToolAnchor(HighlightAnchor, namespace) { FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
         { editor?.setHighlight(if (highlighted) null else highlight) },
-        modifier = Modifier.semantics { customActions = listOf(CustomAccessibilityAction(colors) { onHighlight(); true }) }
+        modifier = Modifier.semantics { if (next != null) stateDescription = next; customActions = listOf(CustomAccessibilityAction(colors) { onHighlight(); true }) }
           .drawWithContent {
             drawContent()
             // The colour which a touch will give, as under the pens.

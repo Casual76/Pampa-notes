@@ -43,7 +43,7 @@ internal object HighlightAnchor
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HighlightColors(
-  visible: Boolean, namespace: FluidGlassNamespace, current: Int?, dark: Boolean, onDismiss: () -> Unit, onColor: (Int?) -> Unit,
+  visible: Boolean, namespace: FluidGlassNamespace, current: Int?, highlighted: Boolean, dark: Boolean, onDismiss: () -> Unit, onColor: (Int?) -> Unit,
 ) {
   val title = stringResource(R.string.qlottobw_highlight_colors)
   val source = remember(namespace) { FluidTransitionSource(HighlightAnchor, namespace) }
@@ -57,7 +57,7 @@ internal fun HighlightColors(
     paneTitle = title,
   ) {
     FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(onDismiss), insetBottom = false, actions = {
-      FluidButton(stringResource(R.string.qlottobw_highlight_none), { onColor(null) }, style = FluidButtonStyle.Plain, enabled = current != null, fillWidth = true)
+      FluidButton(stringResource(R.string.qlottobw_highlight_none), { onColor(null) }, style = FluidButtonStyle.Plain, enabled = highlighted, fillWidth = true)
     }) {
       val border = MaterialTheme.colorScheme.outline
       FlowRow(Modifier.fillMaxWidth().selectableGroup(),

@@ -15,7 +15,7 @@ class LottoBWListTest {
     val editor = PageTextEditor(before)
     editor.select(at)
     editor.replace(at, at, " ")
-    return editor.takeIf { it.startTypedList(before.value) }
+    return editor.takeIf { it.startTypedList() }
   }
   private fun PageTextEditor.list(at: Int = selectionEnd) = page.paragraphAt(page.value.lineStart(at))?.style?.list ?: ParagraphList.NONE
 
@@ -43,11 +43,37 @@ class LottoBWListTest {
     val list = listOf(ParagraphSpan(0, ParagraphStyle(list = ParagraphList.CHECKLIST)))
     assertNull("already a list", typed(PageText("-", paragraphs = list)))
     assertNull("a quote", typed(PageText("-", paragraphs = listOf(ParagraphSpan(0, ParagraphStyle(quote = true))))))
-    // Pasted together, or a space elsewhere.
-    val pasted = PageTextEditor(PageText("")).apply { replace(0, 0, "- ") }
-    assertFalse(pasted.startTypedList(""))
-    val elsewhere = PageTextEditor(PageText("- Pane")).apply { replace(6, 6, " "); select(2) }
-    assertFalse(elsewhere.startTypedList("- Pane"))
+    val elsewhere = PageTextEditor(PageText("- Pane")).apply { select(0, 2) }
+    assertFalse("words which are chosen", elsewhere.startTypedList())
+  }
+
+  /** One key at a time, or a word which the keyboard was still holding: one place, and how much. */
+  @Test fun onlyWhatIsWrittenInOnePlaceIsAnInsertion() {
+    fun written(vararg changes: Triple<Int, Int, Int>) = PendingTextEdits().apply { changes.forEach { record(it.first, it.second, it.third) } }
+      .insertion?.let { it.start to it.count }
+    assertNull(written())
+    assertEquals(3 to 1, written(Triple(3, 0, 1)))
+    assertEquals("a sign, then the same with its space", 0 to 2, written(Triple(0, 0, 1), Triple(0, 1, 2)))
+    assertNull("a letter in the place of another", written(Triple(3, 1, 1)))
+    assertNull("two places", written(Triple(0, 0, 1), Triple(5, 0, 1)))
+    assertNull("erased", written(Triple(3, 1, 0)))
+  }
+
+  /** Chosen before the signs, bold is for the words of the list. */
+  @Test fun theStyleOfTheNextWordsStays() {
+    val editor = PageTextEditor(PageText(""))
+    editor.toggleBold()
+    editor.replace(0, 0, "-"); editor.replace(1, 1, " ")
+    assertTrue(editor.startTypedList())
+    assertTrue(editor.formatting.style.bold)
+    editor.replace(0, 0, "Pane")
+    assertTrue(editor.page.spans.single().let { it.start == 0 && it.end == 4 && it.style.bold })
+    val before = PageText("", paragraphs = listOf(item(0)))
+    val out = PageTextEditor(before)
+    out.toggleItalic()
+    out.replace(0, 0, "\n")
+    assertTrue(out.endEmptyItem(before, 0))
+    assertTrue(out.formatting.style.italic)
   }
 
   private fun item(start: Int, list: ParagraphList = ParagraphList.BULLET, indent: Int = 0) = ParagraphSpan(start, ParagraphStyle(list = list, indent = indent))
@@ -61,7 +87,7 @@ class LottoBWListTest {
   @Test fun aReturnOnAnEmptyItemEndsTheList() {
     val before = PageText("Pane\n", paragraphs = listOf(item(0), item(5)))
     val editor = returned(before)
-    assertTrue(editor.endEmptyItem(before))
+    assertTrue(editor.endEmptyItem(before, 5))
     assertEquals("Pane\n", editor.page.value)
     assertEquals(5 to 5, editor.selectionStart to editor.selectionEnd)
     assertEquals(listOf(item(0)), editor.page.paragraphs)
@@ -69,38 +95,42 @@ class LottoBWListTest {
     val inner = PageText("Pane\n\nDopo", paragraphs = listOf(item(0),
       ParagraphSpan(5, ParagraphStyle(list = ParagraphList.CHECKLIST, checked = true, indent = 1)), item(6)))
     val outer = returned(inner, at = 5)
-    assertTrue(outer.endEmptyItem(inner))
+    assertTrue(outer.endEmptyItem(inner, 5))
     assertEquals("Pane\n\nDopo", outer.page.value)
     assertEquals(listOf(item(0), item(5, ParagraphList.CHECKLIST), item(6)), outer.page.paragraphs)
     val quote = PageText("", paragraphs = listOf(ParagraphSpan(0, ParagraphStyle(quote = true))))
     val out = returned(quote)
-    assertTrue(out.endEmptyItem(quote))
+    assertTrue(out.endEmptyItem(quote, 0))
     assertEquals(PageText(""), out.page)
   }
 
   @Test fun aReturnAfterWordsAddsAnItem() {
     val before = PageText("Pane\nLatte", paragraphs = listOf(item(0), item(5)))
-    for (at in listOf(4, 7, 10, 5)) assertFalse("$at", returned(before, at).endEmptyItem(before))
+    for (at in listOf(4, 7, 10, 5)) assertFalse("$at", returned(before, at).endEmptyItem(before, at))
     val plain = PageText("Pane\n")
-    assertFalse(returned(plain).endEmptyItem(plain))
+    assertFalse(returned(plain).endEmptyItem(plain, 5))
     val table = PageText("\n", paragraphs = listOf(item(0)), tables = listOf(TextTable(offset = 0, headerRow = false, rows = listOf(listOf("a", "b")))))
-    assertFalse(returned(table, 0).endEmptyItem(table))
+    assertFalse(returned(table, 0).endEmptyItem(table, 0))
+    // In front of a table, with the cursor sent after it: the break after the empty line is the one of the table.
+    val cells = PageText("\n", paragraphs = listOf(item(1)), tables = listOf(TextTable(offset = 0, headerRow = false, rows = listOf(listOf("a", "b")))))
+    val moved = returned(cells, 0).apply { select(2) }
+    assertFalse(moved.endEmptyItem(cells, 0))
+    assertFalse(moved.endEmptyItem(cells, 1))
+    assertEquals(cells.tables.single().copy(offset = 1), moved.page.tables.single())
   }
 
   @Test fun aBackspaceTakesAwayTheSignBeforeTheLine() {
     val editor = PageTextEditor(PageText("Pane\nLatte", paragraphs = listOf(item(0), item(5, ParagraphList.NUMBERED, indent = 1))))
     assertTrue(editor.hasMarkerBefore(5) && editor.hasMarkerBefore(0))
     assertFalse(editor.hasMarkerBefore(6) || editor.hasMarkerBefore(4) || editor.hasMarkerBefore(-1) || editor.hasMarkerBefore(11))
-    editor.select(5)
-    editor.eraseMarker()
+    editor.eraseMarker(5)
     assertEquals(listOf(item(0), ParagraphSpan(5, ParagraphStyle(indent = 1))), editor.page.paragraphs)
-    editor.eraseMarker()
+    editor.eraseMarker(5)
     assertEquals(listOf(item(0)), editor.page.paragraphs)
     assertFalse(editor.hasMarkerBefore(5))
-    editor.eraseMarker()
+    editor.eraseMarker(5)
+    editor.eraseMarker(3)
+    assertEquals(listOf(item(0)), editor.page.paragraphs)
     assertEquals("Pane\nLatte", editor.page.value)
-    editor.select(0, 4)
-    editor.eraseMarker()
-    assertEquals("words which are chosen are erased instead", listOf(item(0)), editor.page.paragraphs)
   }
 }

@@ -15,6 +15,14 @@ enum class ParagraphAttribute(val read: (ParagraphStyle) -> Any) {
 private val plain = ParagraphStyle()
 private const val INDENT = 42
 
+/** The list which these signs begin, with the space after them. */
+fun listOfSigns(signs: String): ParagraphList? = when (signs) {
+  "- ", "* ", "• " -> ParagraphList.BULLET
+  "1. ", "1) " -> ParagraphList.NUMBERED
+  "[] ", "[ ] " -> ParagraphList.CHECKLIST
+  else -> null
+}
+
 internal fun String.lineStart(at: Int) = lastIndexOf('\n', at - 1) + 1
 
 internal fun PageText.paragraphAt(start: Int): ParagraphSpan? =

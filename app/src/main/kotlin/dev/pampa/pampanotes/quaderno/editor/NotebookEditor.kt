@@ -266,7 +266,8 @@ internal fun NotebookEditor(
   val keyboard = WindowInsets.ime
   // A floating keyboard is open too, but it takes no room.
   val keyboardBelow by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
-  var choosingHighlight by remember(info.id) { mutableStateOf(false) }
+  /** The page whose words are waiting for a colour: listening can turn it in the meantime. */
+  var choosingHighlight by remember(info.id) { mutableStateOf<String?>(null) }
   @OptIn(ExperimentalLayoutApi::class)
   val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
@@ -1372,7 +1373,7 @@ internal fun NotebookEditor(
             if (stack) formattingDock(
               canvas?.editor, formatting, dark && page.paperFollowsTheme,
               { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true,
-                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = true }, namespace = namespace)
+                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = page.id }, namespace = namespace)
             else null
           },
           overSheet = {
@@ -1477,7 +1478,7 @@ internal fun NotebookEditor(
               typing && !stack && !eyedropperActive -> formattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,
                 { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo,
-                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = true }, namespace = namespace)
+                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = page.id }, namespace = namespace)
               else -> {
                 val tool = toolDock(
                   tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
@@ -1982,16 +1983,19 @@ internal fun NotebookEditor(
     },
   )
   HighlightColors(
-    visible = choosingHighlight && !readingOnly,
+    visible = choosingHighlight == page.id && !readingOnly,
     namespace = namespace,
     current = formatting.style.highlight?.takeUnless { TextAttribute.HIGHLIGHT in formatting.mixed },
+    highlighted = formatting.style.highlight != null || TextAttribute.HIGHLIGHT in formatting.mixed,
     dark = dark && page.paperFollowsTheme,
-    onDismiss = { choosingHighlight = false },
+    onDismiss = { choosingHighlight = null },
   ) { color ->
-    choosingHighlight = false
+    val chosen = choosingHighlight
+    choosingHighlight = null
     if (color != null) onTextHighlight(color)
-    canvas?.editor?.setHighlight(color)
+    if (canvas?.page?.id == chosen && session.state.value.page.id == chosen) canvas?.editor?.setHighlight(color)
   }
+  LaunchedEffect(page.id) { choosingHighlight = null }
   missingPdfDrawPage?.let { pendingPageId ->
     FluidAlert(
       onDismissRequest = { missingPdfDrawPage = null },

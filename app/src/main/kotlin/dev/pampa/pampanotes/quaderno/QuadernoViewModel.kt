@@ -1510,13 +1510,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (incompatibleSelection(listOf(id))) return@operation
       recoverBeforeChanges(listOf(id))
       val folders = context.notebookFolders()
-      withContext(Dispatchers.IO) {
-        store.updateInfo(id) { info ->
-          folders.requireFolder(info.folderId)
-          if (info.locked) throw LockedNoteActionBlocked()
-          check(info.trashedAt == null)
-          if (info.title == name) null else info.copy(title = name, updatedAt = now())
+      try {
+        withContext(Dispatchers.IO) {
+          store.updateInfo(id) { info ->
+            folders.requireFolder(info.folderId)
+            if (info.locked) throw LockedNoteActionBlocked()
+            check(info.trashedAt == null)
+            if (info.title == name) null else info.copy(title = name, updatedAt = now())
+          }
         }
+      } catch (waiting: RecordingToRecover) {
+        message = waitingVoice(waiting.info)
       }
       refresh()
     }

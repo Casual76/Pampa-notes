@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.text.listOfSigns
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 
@@ -19,7 +20,8 @@ internal fun NotebookSheet?.stepHistory(
   if (this != null && noteId == session.noteId) {
     // An empty editable has no cursor context for a diff. Redo of the first word
     // on this same page should let the next keystroke extend that word.
-    val continueTyping = redo && (tools.selected == EditorTool.TEXT || editor.hasFocus()) && page.id == restored.page.id &&
+    // So does Undo when it gives back the signs of a list, for whoever wanted just those.
+    val continueTyping = (redo || listOfSigns(restored.page.text.value) != null) && (tools.selected == EditorTool.TEXT || editor.hasFocus()) && page.id == restored.page.id &&
       page.text.value.isEmpty() && restored.page.text.value.isNotEmpty()
     displayState(restored, reading)
     // A redo of typing on an existing page can also change the active page.

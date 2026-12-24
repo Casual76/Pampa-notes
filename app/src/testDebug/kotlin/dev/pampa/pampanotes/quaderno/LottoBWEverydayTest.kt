@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.editor.HIGHLIGHTS
 import dev.pampa.pampanotes.quaderno.library.LibraryView
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
@@ -99,11 +100,12 @@ class LottoBWEverydayTest {
     launch()
     fun created(from: String): NoteInfo {
       tap(from)
+      rule.onAllNodes(hasText(from) and isSelected()).onFirst().assertExists()
       tap(R.string.qlibrary_new_note)
       val info = checkNotNull(model.session).state.value.document.info
       rule.runOnIdle { model.close() }
       ready()
-      assertTrue("still in the same place", rule.onAllNodes(hasContentDescription(text(R.string.qlibrary_new_note))).fetchSemanticsNodes().isNotEmpty())
+      rule.onAllNodes(hasText(from) and isSelected()).onFirst().assertExists()
       return store.inspect(info.id).info
     }
     val plain = created(text(R.string.qnav_all))
@@ -162,8 +164,13 @@ class LottoBWEverydayTest {
     // D54 · The name of a protected note is changed only inside of it.
     rule.runOnIdle { model.renameNote("b", "Aperta") }
     ready(message = true)
-    assertNotNull(model.message)
+    assertEquals(text(R.string.qlock_action_blocked), model.message)
     assertEquals("Segreta", store.inspect("b").info.title)
+    // The voice of a note which waits to be recovered comes first, and it says so.
+    store.save(NotebookDocument(info = NoteInfo(id = "c", title = "Chimica"), draft = CaptureDraft(partId = "voce")))
+    rule.runOnIdle { model.dismissMessage(); model.renameNote("c", "Altro") }
+    ready(message = true)
+    assertEquals(app.getString(R.string.qn_record_first, "Chimica"), model.message)
   }
 
   private fun words(): NotebookTextView {
@@ -189,6 +196,7 @@ class LottoBWEverydayTest {
     rule.waitForIdle()
     val (yellow, green) = HIGHLIGHTS.map { it.first }
     assertEquals(listOf(Triple(0, 7, yellow)), colours())
+    button.assert(hasStateDescription(text(R.string.qlottobw_yellow)))
     // Held, it asks which: the words are still the ones which were chosen.
     button.performTouchInput { longClick() }
     ready()
@@ -198,6 +206,7 @@ class LottoBWEverydayTest {
     ready()
     assertEquals(listOf(Triple(0, 7, green)), colours())
     assertEquals(green, kept().textHighlight)
+    button.assert(hasStateDescription(text(R.string.qlottobw_green)))
     choose(8, 10)
     button.performScrollTo().performClick()
     rule.waitForIdle()
@@ -205,12 +214,33 @@ class LottoBWEverydayTest {
     button.performClick()
     rule.waitForIdle()
     assertEquals("a second touch takes it away", listOf(Triple(0, 7, green)), colours())
-    choose(0, 7)
+    rule.runOnUiThread { words().setSelection(8, 10); words().setHighlight(yellow) }
+    // Two colours at once, and they go away together.
+    choose(0, 10)
     button.performSemanticsAction(SemanticsActions.OnLongClick)
     ready()
     tap(R.string.qlottobw_highlight_none)
     assertTrue(colours().isEmpty())
     assertEquals("the next one is still green", green, model.device.textHighlight)
+  }
+
+  /** While one listens, the page can turn under the colours: they do not follow it. */
+  @Test fun theColoursDoNotGoToAnotherPage() {
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Libro"), paginated = true,
+      pages = List(2) { NotePage(id = "p$it", text = PageText("Pagina numero $it")) }))
+    launch()
+    rule.runOnIdle { model.open("a") }
+    ready()
+    tap(R.string.qtools_keyboard)
+    rule.runOnUiThread { words().setSelection(0, 6) }
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(text(R.string.qn_highlight)).performScrollTo().performTouchInput { longClick() }
+    ready()
+    assertTrue(exists(text(R.string.qlottobw_highlight_colors)))
+    rule.runOnIdle { model.session!!.showPage(1) }
+    ready()
+    assertFalse(exists(text(R.string.qlottobw_highlight_colors)))
+    assertTrue(model.session!!.state.value.document.pages.all { page -> page.text.spans.none { it.style.highlight != null } })
   }
 
   @Test fun aListBeginsFromItsSigns() {
@@ -219,13 +249,29 @@ class LottoBWEverydayTest {
     rule.runOnIdle { model.open("a") }
     ready()
     tap(R.string.qtools_keyboard)
-    fun type(vararg pieces: String) {
-      for (piece in pieces) {
-        rule.runOnUiThread { checkNotNull(words().onCreateInputConnection(EditorInfo())).commitText(piece, 1) }
-        rule.waitForIdle()
-      }
-    }
     fun page() = model.session!!.state.value.page.text
+    val ime = rule.runOnUiThread { checkNotNull(words().onCreateInputConnection(EditorInfo())) }
+    fun type(vararg pieces: String) {
+      for (piece in pieces) { rule.runOnUiThread { ime.commitText(piece, 1) }; rule.waitForIdle() }
+    }
+    // Signs which the keyboard is still holding, and on the empty page Undo leaves the cursor after them.
+    rule.runOnUiThread { ime.setComposingText("1.", 1); ime.commitText("1. ", 1) }
+    rule.waitForIdle()
+    assertEquals("", page().value)
+    assertEquals(ParagraphList.NUMBERED, page().paragraphs.single().style.list)
+    rule.onNodeWithContentDescription(text(R.string.qtools_undo)).performClick()
+    rule.waitForIdle()
+    assertEquals("1. ", page().value)
+    type("kg")
+    assertEquals("1. kg", page().value)
+    // Pasted together they are words.
+    rule.runOnUiThread { ime.setSelection(0, 5); ime.commitText("- ", 1) }
+    rule.waitForIdle()
+    assertEquals("- ", page().value)
+    assertTrue(page().paragraphs.isEmpty())
+    rule.runOnUiThread { ime.deleteSurroundingText(2, 0) }
+    rule.waitForIdle()
+    assertEquals("", page().value)
     fun last() = page().paragraphs.find { it.start == page().value.lastIndexOf('\n') + 1 }?.style?.list
     type("-", " ")
     assertEquals("", page().value)
@@ -247,11 +293,13 @@ class LottoBWEverydayTest {
     assertEquals("Pane\nLatte\n1. kg ", page().value)
     // Backspace at the beginning of a line: first its sign goes, then the line joins the one above.
     fun erase() {
-      rule.runOnUiThread { checkNotNull(words().onCreateInputConnection(EditorInfo())).run { beginBatchEdit(); deleteSurroundingText(1, 0); endBatchEdit() } }
+      rule.runOnUiThread { ime.beginBatchEdit(); ime.deleteSurroundingText(1, 0); ime.endBatchEdit() }
       rule.waitForIdle()
     }
     rule.runOnUiThread { words().setSelection(5) }
-    erase()
+    // The cursor goes somewhere else in the same breath: it is still the sign of that line.
+    rule.runOnUiThread { ime.beginBatchEdit(); ime.deleteSurroundingText(1, 0); ime.setSelection(0, 0); ime.endBatchEdit(); words().setSelection(5) }
+    rule.waitForIdle()
     assertEquals("Pane\nLatte\n1. kg ", page().value)
     assertEquals(listOf(0), page().paragraphs.map { it.start })
     erase()
