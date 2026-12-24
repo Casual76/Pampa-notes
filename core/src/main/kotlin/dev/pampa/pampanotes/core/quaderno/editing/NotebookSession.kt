@@ -31,6 +31,7 @@ import dev.pampa.pampanotes.core.quaderno.text.nextForText
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.takesText
 import dev.pampa.pampanotes.core.quaderno.text.withLineBegun
+import dev.pampa.pampanotes.core.quaderno.text.withNumbersBelow
 import dev.pampa.pampanotes.core.quaderno.text.withParagraphAsIn
 import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
@@ -363,7 +364,7 @@ class NotebookSession private constructor(
     val pages = old.document.pages.toMutableList().apply { set(index, page) }
     // The same words to be seen in another way: a paragraph which began on the pages before is all like that.
     val restyled = page.text.value == previous.text.value && page.text.paragraphs != previous.text.paragraphs
-    val updated = old.document.copy(pages = if (restyled) pages.withParagraphAsIn(index) else pages.withLineBegun(index, previous.text))
+    val updated = old.document.copy(pages = (if (restyled) pages.withParagraphAsIn(index) else pages.withLineBegun(index, previous.text)).withNumbersBelow(index, previous.text))
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
       return page
@@ -979,7 +980,10 @@ class NotebookSession private constructor(
       if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page)
     }
     // From the last one: a line can lose its beginning on more pages, and the first of them says how it is.
-    val pages = touched.asReversed().fold(renewed.toList()) { all, index -> all.withLineBegun(index, uncut[index] ?: document.pages[index].text) }
+    val pages = touched.asReversed().fold(renewed.toList()) { all, index ->
+      val before = uncut[index] ?: document.pages[index].text
+      all.withLineBegun(index, before).withNumbersBelow(index, before)
+    }
     if (document.pages == pages) return PreparedText(Replacement.APPLIED)
     checkCancelled()
     // Paragraphs and even a few long recording identifiers can exhaust the

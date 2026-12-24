@@ -345,6 +345,45 @@ internal fun List<NotePage>.flowText(
 private const val MORE_LINKS = 20_000L
 
 /**
+ * [page] was [before], and a list went on from it in the next one, where its items say their number by themselves. They
+ * count from what is above now: without the first item of a list the second one is the first.
+ */
+internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<NotePage> {
+  val here = this[page].text
+  fun PageText.items() = paragraphs.map { it.copy(start = 0) }
+  fun PageText.returns() = value.count { it == '\n' }
+  if (here.items() == before.items() && here.returns() == before.returns()) return this
+  var pages = this
+  val between = mutableListOf<PageText>()
+  var at = page + 1
+  while (pages.getOrNull(at)?.continuesText(pages[at - 1]) == true) {
+    val below = pages[at].text
+    if (below.paragraphs.any { it.numberStart != 1 }) {
+      // As it was when nobody had written a number there: the count was the same.
+      val counted = below.copy(paragraphs = below.paragraphs.map { if (it.numberStart == 1) it else it.copy(numberStart = 1) })
+      fun numbers(above: PageText, tail: PageText): Map<Int, Int> {
+        val whole = (listOf(above) + between + tail).joined()
+        val from = whole.value.length - tail.value.length
+        return whole.paragraphsForLayout().filter { it.start >= from }.associate { it.start - from to it.number }
+      }
+      val asked = numbers(before, below)
+      val alone = numbers(before, counted)
+      val now = numbers(here, counted)
+      val paragraphs = below.paragraphs.map { span ->
+        val number = now[span.start]
+        if (span.numberStart == 1 || number == null || asked[span.start] != alone[span.start]) span else span.copy(numberStart = number.coerceAtLeast(1))
+      }
+      if (paragraphs != below.paragraphs) pages = pages.toMutableList().apply { this[at] = this[at].copy(text = below.copy(paragraphs = paragraphs)) }
+    }
+    // The pages after one with more lines count from those lines.
+    if (below.value.indexOf('\n').let { it >= 0 && it < below.value.lastIndex }) break
+    between += below
+    at++
+  }
+  return pages
+}
+
+/**
  * [page] was [before], and its last line went on in the next one. When nothing of that line is left here, it begins there,
  * with the look and the sign it had here: the rest of a line has none of its own.
  */

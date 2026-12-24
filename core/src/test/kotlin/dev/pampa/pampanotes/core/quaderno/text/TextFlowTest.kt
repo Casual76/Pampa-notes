@@ -488,8 +488,7 @@ class TextFlowTest {
       val single = whole.replaced(query, with).pages.single().text
       val joined = cut.replaced(query, with).pages.map { it.text }.joined()
       assertEquals("$label → «$with»", single.value, joined.value)
-      // When the first item of a list goes, the ones on the next page still count from it.
-      fun PageText.lines() = paragraphsForLayout().map { Triple(it.start, it.marker.takeIf { sign -> sign.isEmpty() || sign == "•" } ?: "1.", it.style) }
+      fun PageText.lines() = paragraphsForLayout().map { Triple(it.start, it.marker, it.style) }
       assertEquals("$label → «$with»", single.lines(), joined.lines())
       fun PageText.bold() = value.indices.filter { i -> spans.any { i in it.start until it.end } }
       assertEquals("$label → «$with»", single.bold(), joined.bold())
@@ -511,6 +510,24 @@ class TextFlowTest {
     val text = session.state.value.document.pages.map { it.text }.joined()
     assertEquals("uno\nbbbbbb", text.value)
     assertEquals(listOf("1.", "2."), text.paragraphsForLayout().map { it.marker })
+  }
+
+  /** Without the first item of a list, the second one, which is on the next page, is the first. A number which was asked for stays. */
+  @Test fun theItemsOfTheNextPageCountFromWhatIsAbove() {
+    val number = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val session = session(page("a", "alfa\nbeta\ngamma\ndelta\nepsilon"))
+    session.edit(session.state.value.page.let { it.copy(text = it.text.formatParagraphs(5, it.text.value.length) { number }) })
+    session.flowText(null as String?, null, ::end)
+    fun markers() = session.state.value.document.pages.map { page -> page.text.paragraphsForLayout().map { it.marker } }
+    assertEquals(listOf(listOf("1.", "2."), listOf("3.", "4.")), markers())
+    session.showPage(0)
+    val page = session.state.value.page
+    session.edit(page.copy(text = PageTextEditor(page.text).apply { replace(4, 15, "") }.page))
+    assertEquals("both of them have gone", listOf(listOf(), listOf("1.", "2.")), markers())
+    session.flowText("a", TextCaret("a", 4, 4), ::end)
+    assertEquals(listOf(listOf("1.", "2.")), markers())
+    val asked = pages(PageText("uno"), PageText("due", paragraphs = listOf(ParagraphSpan(0, number, numberStart = 5))))
+    assertEquals(5, asked.replaced("uno", "x\ny").pages[1].text.paragraphs.single().numberStart)
   }
 
   /** From the review: overlaps after a cut, an accent far from it, a page with one word, and the sign of an item which has gone. */
