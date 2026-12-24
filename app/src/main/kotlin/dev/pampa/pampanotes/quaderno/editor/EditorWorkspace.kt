@@ -5,6 +5,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.compose.foundation.text.BasicTextField
@@ -128,7 +129,6 @@ internal fun NoteHeader(
       } else {
         val interactions = remember { MutableInteractionSource() }
         val writing by interactions.collectIsFocusedAsState()
-        LaunchedEffect(writing) { onRenaming(writing) }
         DisposableEffect(Unit) { onDispose { onRenaming(false) } }
         var typed by remember { mutableStateOf(TextFieldValue(info.title)) }
         var last by remember(info.title) { mutableStateOf(info.title) }
@@ -143,7 +143,8 @@ internal fun NoteHeader(
               rename(it.text.replace('\n', ' '))
             }
           },
-          modifier = baseField.semantics { contentDescription = title }, singleLine = true,
+          // At once: the keyboard comes right after, and in landscape this bar would go away with the field in it.
+          modifier = baseField.onFocusChanged { onRenaming(it.isFocused) }.semantics { contentDescription = title }, singleLine = true,
           cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style, interactionSource = interactions,
           decorationBox = { content ->
             if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),

@@ -136,6 +136,8 @@ internal fun NotebookEditor(
   /** Chosen here it is chosen for the next notes too. */
   onDrawWithFinger: (Boolean) -> Unit = {},
   onFingerScrolls: () -> Unit = {},
+  /** A real pen touched the sheet, or came close to it. */
+  onPen: () -> Unit = {},
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
   canVisitSearchJump: (SearchJump) -> Boolean = { true },
@@ -257,8 +259,11 @@ internal fun NotebookEditor(
   val narrow = effectiveWidth < 400.dp
   val low = with(density) { windowSize.height.toDp() } < LOW_WINDOW
   var renaming by remember { mutableStateOf(false) }
+  val keyboard = WindowInsets.ime
+  // A floating keyboard is open too, but it takes no room.
+  val keyboardBelow by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
   @OptIn(ExperimentalLayoutApi::class)
-  val typingLow = low && WindowInsets.isImeVisible && !renaming
+  val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
   // Only a choice made here is kept: without one the sheet follows the phone, also when the evening theme comes on.
@@ -288,7 +293,12 @@ internal fun NotebookEditor(
   }
   // From the notice which explains it, or from another window: the note which is open follows.
   LaunchedEffect(defaultDrawWithFinger) {
-    if (tools.drawWithFinger != defaultDrawWithFinger) tools = tools.copy(drawWithFinger = defaultDrawWithFinger)
+    if (tools.drawWithFinger != defaultDrawWithFinger) {
+      val next = tools.copy(drawWithFinger = defaultDrawWithFinger)
+      // It is kept elsewhere: with the pens there is nothing new to save.
+      if (tools == lastSavedTools) lastSavedTools = next
+      tools = next
+    }
   }
   val latestTools by rememberUpdatedState(tools)
   val latestSavedTools by rememberUpdatedState(lastSavedTools)
@@ -986,7 +996,7 @@ internal fun NotebookEditor(
       }),
       bookmarks = allBookmarks,
       onJumpBookmark = { anchor -> playAt(anchor) },
-      compact = low,
+      compact = low && playbackFitsOneRow(effectiveWidth, density.fontScale),
     )
     val keepStepperInFullScreen = note.pages.size > 1 && pageScrollMode == PageScrollMode.HORIZONTAL
     if (note.paginated && !typingLow && (!fullScreen || keepStepperInFullScreen)) {
@@ -1178,6 +1188,7 @@ internal fun NotebookEditor(
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
                 sheet.onFingerScrolls = onFingerScrolls
+                sheet.onPen = onPen
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)

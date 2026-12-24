@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -43,6 +44,7 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.OutlineSheet
 import dev.pampa.pampanotes.quaderno.editor.PlaybackBar
 import dev.pampa.pampanotes.quaderno.editor.WritingSheet
+import dev.pampa.pampanotes.quaderno.editor.playbackFitsOneRow
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
@@ -69,6 +71,7 @@ private const val LANDSCAPE = "it-w740dp-h360dp-land-mdpi"
 @Config(sdk = [32], application = Application::class, qualifiers = PORTRAIT)
 class LottoBVPhoneTest {
   @get:Rule val rule = createComposeRule()
+  private val restore = StateRestorationTester(rule)
   private val context = ApplicationProvider.getApplicationContext<Application>()
   private lateinit var model: QuadernoViewModel
   @Before fun receivers() {
@@ -86,7 +89,7 @@ class LottoBVPhoneTest {
 
   private fun open(pages: Int = 0, fontScale: Float = 1f) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
-    rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) { QuadernoApp(model) } }
+    restore.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) { QuadernoApp(model) } }
     ready()
     another(pages)
   }
@@ -106,26 +109,30 @@ class LottoBVPhoneTest {
     return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView))
   }
 
-  private fun insets(keyboard: Int) {
+  private fun insets(keyboard: Int, floating: Boolean = false) {
     rule.runOnUiThread {
       var view: View = sheet()
       while (view !is ComposeView) view = view.parent as View
       view.dispatchApplyWindowInsets(WindowInsetsCompat.Builder()
         .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
         .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
-        .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0).build().toWindowInsets())
+        .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0 || floating).build().toWindowInsets())
     }
     rule.waitForIdle()
   }
 
-  /** What one finger does on the sheet, up by two hundred. */
-  private fun swipe() {
+  /** What one finger does on the sheet, up by two hundred. Or a pen, or a mouse. */
+  private fun swipe(tool: Int = MotionEvent.TOOL_TYPE_FINGER) {
     rule.runOnUiThread {
       val sheet = sheet()
       fun send(action: Int, y: Float, at: Long) {
-        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
         val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 160f; this.y = y; pressure = 1f; size = .05f })
-        val event = MotionEvent.obtain(1_000, at, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        val event = MotionEvent.obtain(1_000, at, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, when (tool) {
+          MotionEvent.TOOL_TYPE_STYLUS -> InputDevice.SOURCE_STYLUS
+          MotionEvent.TOOL_TYPE_MOUSE -> InputDevice.SOURCE_MOUSE
+          else -> InputDevice.SOURCE_TOUCHSCREEN
+        }, 0)
         try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
       }
       send(MotionEvent.ACTION_DOWN, 320f, 1_000)
@@ -169,6 +176,9 @@ class LottoBVPhoneTest {
     swipe()
     rule.waitUntil(5_000) { rule.onAllNodesWithText(hint).fetchSemanticsNodes().isNotEmpty() }
     shot("dito-avviso")
+    // Turned around while it is there, the phone still says it.
+    restore.emulateSavedInstanceStateRestore()
+    rule.waitUntil(5_000) { rule.onAllNodesWithText(hint).fetchSemanticsNodes().isNotEmpty() }
     rule.onNodeWithText(text(R.string.qtools_draw_with_finger)).performClick()
     rule.waitForIdle()
     assertTrue(rule.runOnIdle { sheet().tools.drawWithFinger })
@@ -182,6 +192,36 @@ class LottoBVPhoneTest {
     swipe()
     rule.mainClock.advanceTimeBy(1_000)
     rule.onNodeWithText(hint).assertDoesNotExist()
+  }
+
+  private fun assertNobodyIsTold() {
+    swipe()
+    rule.mainClock.advanceTimeBy(1_000)
+    rule.waitForIdle()
+    rule.onNodeWithText(text(R.string.qlottobv_finger_hint)).assertDoesNotExist()
+  }
+
+  @Test fun whoHasAPenKnowsHowToWrite() {
+    open()
+    val before = model.session!!.state.value.page.strokes.size
+    swipe(MotionEvent.TOOL_TYPE_STYLUS)
+    assertEquals(before + 1, model.session!!.state.value.page.strokes.size)
+    assertNobodyIsTold()
+  }
+
+  @Test fun whoHasTurnedItOffIsNotAskedAgain() {
+    open()
+    rule.runOnIdle { model.device.chooseDrawWithFinger(true); model.device.chooseDrawWithFinger(false) }
+    rule.waitForIdle()
+    assertNobodyIsTold()
+  }
+
+  @Test fun aMouseIsNotAFinger() {
+    open()
+    swipe(MotionEvent.TOOL_TYPE_MOUSE)
+    rule.mainClock.advanceTimeBy(1_000)
+    rule.waitForIdle()
+    rule.onNodeWithText(text(R.string.qlottobv_finger_hint)).assertDoesNotExist()
   }
 
   @Test fun theTitleHasRoomOnANarrowPhone() {
@@ -221,6 +261,22 @@ class LottoBVPhoneTest {
     button(R.string.qn_title).assertIsFocused()
   }
 
+  /** The keyboard of a tablet can float: it is open, and it takes nothing away. */
+  @Config(qualifiers = LANDSCAPE)
+  @Test fun aFloatingKeyboardLeavesEverythingInItsPlace() {
+    open(pages = 3)
+    button(R.string.qtools_keyboard).performScrollTo().performClick()
+    insets(keyboard = 0, floating = true)
+    button(R.string.qn_title).assertExists()
+    button(R.string.qn_next).assertExists()
+  }
+
+  @Test fun listeningTakesOneRowOnlyWhereItFits() {
+    assertTrue(playbackFitsOneRow(740.dp, 1f) && playbackFitsOneRow(740.dp, 2f) && playbackFitsOneRow(560.dp, 1f))
+    // Half of a phone in portrait, and a small tablet with the largest words.
+    assertFalse(playbackFitsOneRow(360.dp, 1f) || playbackFitsOneRow(411.dp, 1f) || playbackFitsOneRow(600.dp, 2f))
+  }
+
   @Test fun inPortraitTheKeyboardTakesNothingElseAway() {
     open(pages = 3)
     button(R.string.qtools_keyboard).performScrollTo().performClick()
@@ -244,8 +300,8 @@ class LottoBVPhoneTest {
     row(R.string.qlotto6_split_open).performScrollTo().assertExists()
   }
 
-  private fun show(content: @Composable () -> Unit) = rule.setContent {
-    CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+  private fun show(fontScale: Float = 1f, content: @Composable () -> Unit) = rule.setContent {
+    CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
@@ -260,22 +316,31 @@ class LottoBVPhoneTest {
   }
 
   @Config(qualifiers = LANDSCAPE)
-  @Test fun listeningTakesOneRowInLandscape() {
+  @Test fun listeningTakesOneRowInLandscape() = listening(740.dp, 1f, slider = 200.dp)
+
+  @Config(qualifiers = LANDSCAPE)
+  @Test fun listeningKeepsItsCursorWithLargeWords() = listening(740.dp, 2f, slider = 120.dp)
+
+  @Config(qualifiers = LANDSCAPE)
+  @Test fun listeningKeepsItsCursorWhereItJustFits() = listening(560.dp, 1f, slider = 120.dp)
+
+  private fun listening(width: Dp, fontScale: Float, slider: Dp) {
     val player = mockk<NotebookPlayer>(relaxUnitFun = true)
     val marks = listOf(Bookmark("b1", "Onde", AudioAnchor("p", 5_000)), Bookmark("b2", "Luce", AudioAnchor("p", 40_000)))
     val added = mutableListOf<Long>()
     val jumps = mutableListOf<Long>()
-    show {
-      Box(Modifier.width(740.dp)) {
+    show(fontScale) {
+      Box(Modifier.width(width)) {
         PlaybackBar(player, Playback("p", 12_000, 60_000, playing = true, wanted = true), follow = false, onFollow = {},
           onAddBookmark = { _, at -> added += at }, bookmarks = marks, onJumpBookmark = { jumps += it.startMs }, compact = true)
       }
     }
-    shot("ascolto-orizzontale")
+    shot("ascolto-orizzontale-${width.value.toInt()}-$fontScale")
     val row = rule.onNodeWithContentDescription(text(R.string.qn_listen_position)).assertIsDisplayed().getUnclippedBoundsInRoot()
-    assertTrue("$row", row.bottom <= 56.dp && row.width >= 200.dp)
+    assertTrue("$row", row.bottom <= 60.dp && row.width >= slider)
     for (label in listOf(R.string.qn_listen_pause, R.string.qn_listen_earlier, R.string.qn_listen_follow, R.string.qn_listen_stop)) {
-      assertTrue(button(label).assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= 60.dp)
+      val bounds = button(label).assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("$bounds", bounds.bottom <= 60.dp && bounds.right <= width)
     }
     fun more(what: SemanticsMatcher) {
       rule.onNodeWithTag("qvoice:playback-more").performClick()
@@ -304,6 +369,22 @@ class LottoBVPhoneTest {
     val field = rule.onNode(hasSetTextAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
     assertTrue("$field", field.height >= 40.dp && field.bottom <= 170.dp)
     rule.onNodeWithText("Annulla").performScrollTo().assertIsDisplayed()
+  }
+
+  /** Without the keyboard there is the bar of the system under a low sheet too. */
+  @Test fun theLastButtonOfALowSheetIsNotUnderTheSystemBar() {
+    writing(height = 300.dp)
+    rule.runOnUiThread {
+      val root = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView
+      fun find(view: View): ComposeView? = view as? ComposeView ?: (view as? ViewGroup)?.let { group ->
+        (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) }
+      }
+      checkNotNull(find(root)).dispatchApplyWindowInsets(WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48)).build().toWindowInsets())
+    }
+    rule.waitForIdle()
+    val last = rule.onNodeWithText("Annulla").performScrollTo().getUnclippedBoundsInRoot()
+    assertTrue("$last", last.bottom <= (300 - 48).dp)
   }
 
   @Test fun theButtonsOfATallSheetStayAtTheBottom() {

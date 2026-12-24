@@ -31,6 +31,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -265,7 +267,7 @@ internal fun PlaybackBar(
           }, id("forward10").testTag("qvoice:playback-forward10"), enabled = !status.loading)
           Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
             if (low) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
-            else Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
+            else Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge, maxLines = 1)
           if (low) slider(Modifier.weight(1f))
           FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
             stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
@@ -1294,3 +1296,6 @@ internal fun JumpToAudio(note: NotebookDocument, hits: List<AudioAnchor>, close:
     }
   }
 }
+
+/** One row with everything in it: six buttons, the time, and a cursor which can still be taken. Larger words want a larger row. */
+internal fun playbackFitsOneRow(width: Dp, fontScale: Float) = width >= 560.dp * fontScale.coerceIn(1f, 1.3f)

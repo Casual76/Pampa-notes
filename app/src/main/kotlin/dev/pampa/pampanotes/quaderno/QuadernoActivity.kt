@@ -294,7 +294,7 @@ internal fun QuadernoApp(
   PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode(), reducedMotion = model.device.reducedMotion)) {
     val host = rememberFluidGlassModalHostState()
     val notices = rememberFluidNotificationHostState()
-    var fingerNotice by remember { mutableStateOf(false) }
+    var fingerNotice by rememberSaveable { mutableStateOf(false) }
     val backdrop = rememberGlassBackdrop()
     CompositionLocalProvider(
       LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
@@ -729,6 +729,7 @@ private fun NotebookPages(
                     defaultDrawWithFinger = model.device.defaultDrawWithFinger,
                     onDrawWithFinger = model.device::chooseDrawWithFinger,
                     onFingerScrolls = onFingerScrolls,
+                    onPen = model.device::fingerExplained,
                     searchJump = model.pendingSearchJump,
                     canVisitSearchJump = { model.canVisit(session, it) },
                     onConsumeSearchJump = model::consumeSearchJump,

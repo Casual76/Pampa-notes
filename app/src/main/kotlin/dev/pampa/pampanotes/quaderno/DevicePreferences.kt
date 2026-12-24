@@ -204,15 +204,25 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   }
 
   fun chooseDrawWithFinger(enabled: Boolean) {
+    fingerExplained()
     if (defaultDrawWithFinger == enabled) return
     defaultDrawWithFinger = enabled
     preferences.edit { putBoolean(FINGER_DEFAULT, enabled) }
   }
 
-  /** True once on this device, and never to who already draws with a finger. */
-  fun offerFingerDrawing(): Boolean {
-    if (defaultDrawWithFinger || preferences.getBoolean(FINGER_OFFERED, false)) return false
+  private var fingerOffered = preferences.getBoolean(FINGER_OFFERED, false)
+
+  /** Whoever has a pen in hand, or has already chosen, does not need to be told how a finger writes. */
+  fun fingerExplained() {
+    if (fingerOffered) return
+    fingerOffered = true
     preferences.edit { putBoolean(FINGER_OFFERED, true) }
+  }
+
+  /** A finger went over the sheet and the sheet scrolled. True once, the first time that somebody could have wanted to write. */
+  fun offerFingerDrawing(): Boolean {
+    if (defaultDrawWithFinger || fingerOffered) return false
+    fingerExplained()
     return true
   }
 

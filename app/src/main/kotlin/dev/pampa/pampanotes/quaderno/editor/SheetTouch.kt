@@ -308,6 +308,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         if (stationaryEdge && !fromWindow && hoverPointer == event.getPointerId(index) && lastHover == nextPoint) return true
         stationaryEdge = fromWindow
         lastHover = nextPoint
+        if (prev == null && event.isStylus(index)) sheet.onPen()
         val minStep = resourcesPx(HOVER_MIN_STEP_DP).toDouble()
         hoverPointer = event.getPointerId(index)
         hoverDevice = event.deviceId
@@ -724,6 +725,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     live = null
     pointer = event.getPointerId(index)
     stylus = event.isStylus(index)
+    if (stylus) sheet.onPen()
     palm = isPalm(event, index)
     last = event.screen(index)
     down = last!!
@@ -1302,7 +1304,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)), notify = false)
       sheet.selection.finish()
     } else if (!suppressed && panning && !pinched && travelled > slop) {
-      if (!stylus && !sheet.readingOnly && current.selected != EditorTool.TEXT) sheet.onFingerScrolls()
+      if (event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER && !sheet.readingOnly && current.selected != EditorTool.TEXT) sheet.onFingerScrolls()
       fingers.commitPull()
       lastTapTime = 0L
       val vx: Float

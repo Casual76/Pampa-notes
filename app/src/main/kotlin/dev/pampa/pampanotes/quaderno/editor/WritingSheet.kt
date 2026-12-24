@@ -5,8 +5,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -28,12 +33,16 @@ internal fun WritingSheet(
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
   val short = maxHeight < LOW_SHEET * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
   val gap = FluidSheetScaffoldDefaults.BodyGap
+  val density = LocalDensity.current
+  val ime = WindowInsets.ime
+  val keyboard by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
   FluidSheetScaffold(
     title = title,
     modifier = modifier,
     message = message,
-    contentPadding = if (short) PaddingValues(horizontal = gap) else FluidSheetScaffoldDefaults.ContentPadding,
-    insetBottom = insetBottom && !short,
+    contentPadding = if (short) PaddingValues(start = gap, end = gap, bottom = gap) else FluidSheetScaffoldDefaults.ContentPadding,
+    // Over the keyboard there is no bar of the system to stay away from.
+    insetBottom = insetBottom && !(short && keyboard),
     actions = if (short) null else actions,
   ) {
     content()

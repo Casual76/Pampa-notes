@@ -106,6 +106,7 @@ internal open class NotebookSheet(
   var onOverflow: (Int?) -> Unit = {}
   /** A finger moved the sheet while a pen, the eraser or the lasso was chosen. */
   var onFingerScrolls: () -> Unit = {}
+  var onPen: () -> Unit = {}
   /** N1 · Col lazo, tenendo fermo sulla carta con qualcosa negli appunti: dove offrire «Incolla». */
   var onPasteHere: (SheetPoint, ScreenPoint) -> Unit = { _, _ -> }
   /** N1 · Ctrl+V con i tratti negli appunti: incollali al centro di quello che si vede. `false` se non si può. */
