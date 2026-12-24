@@ -124,6 +124,18 @@ class TapeStudyTest {
     assertEquals(1, changes)
   }
 
+  /** Lotto BR · The notifications come down on a touch which was uncovering a tape: it is not a second tape. */
+  @Test fun aTouchOnATapeWhichIsCutShortDoesNotLeaveAnotherOne() {
+    send(MotionEvent.ACTION_DOWN, 140f, 85f, pen = true)
+    send(MotionEvent.ACTION_MOVE, 146f, 85f, pen = true)
+    assertTrue(sheet.study.pending)
+    sheet.onWindowFocusChanged(false)
+    sheet.onWindowFocusChanged(true)
+    send(MotionEvent.ACTION_UP, 146f, 85f, pen = true)
+    assertEquals(0, changes)
+    assertFalse(sheet.study.isRevealed("a"))
+  }
+
   @Test fun releaseBeyondSlopOrCancellationCannotRevealATape() {
     send(MotionEvent.ACTION_DOWN, 120f, 85f)
     send(MotionEvent.ACTION_MOVE, 190f, 85f)

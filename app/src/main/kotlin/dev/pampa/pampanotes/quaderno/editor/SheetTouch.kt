@@ -509,6 +509,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) pinched = true
     tracker.addMovement(event)
+    if (stylus && rulerHolders.isNotEmpty()) rulerHolders = rulerHolders.filter { id ->
+      // A finger which left does not come back with its number, and a hand is not a finger any more.
+      val at = event.findPointerIndex(id)
+      at >= 0 && !isPalm(event, at) && !(at == index && event.actionMasked == MotionEvent.ACTION_POINTER_UP)
+    }
     // Android also reports the pen's position in the transition events of other
     // pointers. Connect the real bends instead of cutting straight across them.
     if (stylus && event.getPointerId(index) != pointer &&
@@ -653,10 +658,13 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
               }
             }
             if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.UP, event.pressed())
+            val wasStylus = stylus
             cancelRuler()
             pointer = -1
             last = null
             stylus = false
+            // The tip had missed the edge and taken the ruler itself.
+            if (wasStylus) takeRulerBack(event, index)
             sheet.updateInteracting()
             sheet.invalidate()
           }
@@ -680,8 +688,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         } else {
           val wasStylus = stylus
           if (event.getPointerId(index) == pointer) {
-            if (event.flags and MotionEvent.FLAG_CANCELED != 0) cancel()
-            else end(event, index)
+            if (event.flags and MotionEvent.FLAG_CANCELED != 0) {
+              // Only this contact is withdrawn: who holds the ruler is still there.
+              val holders = rulerHolders
+              cancel()
+              rulerHolders = holders
+            } else end(event, index)
           }
           focus = null
           if (wasStylus && !stylus) takeRulerBack(event, index)
@@ -1715,21 +1727,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (holders.isEmpty() || event.actionMasked != MotionEvent.ACTION_POINTER_UP) return
     val ruler = sheet.effectiveRuler
     val still = holders.map(event::findPointerIndex).filter { it >= 0 && it != lifted && !isPalm(event, it) }
-    when {
-      ruler != null && still.size == 2 -> holdRuler(event, still[0], still[1], ruler)
-      ruler != null && still.size == 1 -> {
-        val at = event.screen(still[0])
-        rulerMode = if (rulerHeldAs == RulerMode.ROTATE_HANDLE) RulerMode.ROTATE_HANDLE else RulerMode.DRAG
-        rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(ruler.cx, ruler.cy), at)
-        rulerRawAngle = ruler.normalizedDegrees
-        // Not a touch on the badge in the middle.
-        rulerDragTravelled = slop + 1.0
-        pointer = event.getPointerId(still[0])
-        last = at
-      }
-      else -> awaitingContact = true
-    }
+    awaitingContact = ruler == null || still.isEmpty()
+    if (ruler != null && still.size == 2) holdRuler(event, still[0], still[1], ruler)
+    else if (ruler != null && still.size == 1) holdRuler(event, still[0], ruler, rulerHeldAs)
     sheet.invalidate()
+  }
+
+  /** A single finger: it goes on turning the handle it had, or carries the ruler. */
+  private fun holdRuler(event: MotionEvent, index: Int, ruler: SheetRuler, before: RulerMode) {
+    val at = event.screen(index)
+    rulerMode = if (before == RulerMode.ROTATE_HANDLE) RulerMode.ROTATE_HANDLE else RulerMode.DRAG
+    rulerTwoId0 = -1
+    rulerTwoId1 = -1
+    rulerRotateStartPointerAngle = SheetRuler.angleBetween(ScreenPoint(ruler.cx, ruler.cy), at)
+    rulerRawAngle = ruler.normalizedDegrees
+    // Not a touch on the badge in the middle.
+    rulerDragTravelled = slop + 1.0
+    pointer = event.getPointerId(index)
+    last = at
   }
 
   private fun moveRulerSingle(event: MotionEvent, index: Int) {
@@ -2213,6 +2228,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (!hand && action == MotionEvent.ACTION_UP) fingers.accept()
     if (!hand && (drawing == null || event.pointerCount < 2)) return false
+    if (rulerMode == RulerMode.TWO_FINGER) {
+      // The side of the hand which comes to rest does not take the ruler from the fingers which hold it.
+      val good = listOf(rulerTwoId0, rulerTwoId1).map(event::findPointerIndex)
+        .filter { it >= 0 && ignoredHands and (1 shl event.getPointerId(it)) == 0 }
+      val ruler = sheet.effectiveRuler
+      // A holder which is lifting is seen off below, with its own rules.
+      if (good.size == 2 || good.size == 1 && action == MotionEvent.ACTION_POINTER_UP) return false
+      if (good.size == 1 && ruler != null) {
+        holdRuler(event, good[0], ruler, RulerMode.DRAG)
+        return false
+      }
+    }
     val owner = event.findPointerIndex(pointer)
     if (owner >= 0 && action != MotionEvent.ACTION_DOWN && ignoredHands and (1 shl pointer) == 0) {
       if (rulerMode == RulerMode.DRAG || rulerMode == RulerMode.ROTATE_HANDLE) return false

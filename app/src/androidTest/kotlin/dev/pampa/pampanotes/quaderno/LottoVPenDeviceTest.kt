@@ -30,11 +30,12 @@ class LottoVPenDeviceTest : LongNoteDeviceBench() {
         checks.navigationSeparatesTapsAndReleasesBothRulerHandles()
         checks.theSheetGoesAwayUnderThePen()
         checks.theHandHoldsTheRulerWhileThePenDraws()
+        checks.theHandKeepsTheRulerThroughThePen()
         checks.aLetterWhichComesBackUpMakesRoom()
         yield()
       }
       checks.stationaryReflowAtFractionalScale()
     }
-    report("phase=verified repeats=30 cases=20 widths=14")
+    report("phase=verified repeats=30 cases=21 widths=14")
   }
 }

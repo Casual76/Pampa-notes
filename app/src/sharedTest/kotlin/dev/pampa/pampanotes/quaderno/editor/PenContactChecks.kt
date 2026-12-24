@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.MotionEvent.*
 import android.view.View.MeasureSpec
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
+import dev.pampa.pampanotes.core.quaderno.input.SheetRuler
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -49,7 +50,7 @@ internal class PenContactChecks(context: Context) {
     try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
   }
 
-  private fun send(action: Int, vararg points: Tip, pressed: Boolean = false) {
+  private fun send(action: Int, vararg points: Tip, pressed: Boolean = false, withdrawn: Boolean = false) {
     now += 10
     if (action == ACTION_DOWN) down = now
     val props = Array(points.size) { i -> MotionEvent.PointerProperties().apply {
@@ -64,7 +65,7 @@ internal class PenContactChecks(context: Context) {
     } }
     val source = if (points.any { it.id == pen.id }) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
     val event = MotionEvent.obtain(down, now, action, points.size, props, coords, 0,
-      if (pressed) BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, source, 0)
+      if (pressed) BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, source, if (withdrawn) FLAG_CANCELED else 0)
     try {
       if (action == ACTION_HOVER_MOVE || action == ACTION_HOVER_ENTER) sheet.dispatchGenericMotionEvent(event)
       else sheet.dispatchTouchEvent(event)
@@ -607,6 +608,76 @@ internal class PenContactChecks(context: Context) {
       send(ACTION_DOWN, pen.copy(y = 120f))
       send(ACTION_UP, pen.copy(y = 120f))
       assertEquals(3, sheet.page.strokes.size)
+    } finally { sheet.rulerVisible = false }
+  }
+
+  /** Lotto BR · Whatever happens to the pen or lands beside it, the page does not move under the fingers on the ruler. */
+  fun theHandKeepsTheRulerThroughThePen() {
+    val first = finger.copy(x = 400f, y = 390f)
+    val second = finger.copy(x = 700f, y = 390f, id = 9)
+    val side = palm.copy(x = 900f, y = 700f, id = 7)
+    val next = 1 shl ACTION_POINTER_INDEX_SHIFT
+    val third = 2 shl ACTION_POINTER_INDEX_SHIFT
+    val fourth = 3 shl ACTION_POINTER_INDEX_SHIFT
+    fun round(what: String, pen: () -> Unit) {
+      open()
+      sheet.rulerVisible = true
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      try {
+        send(ACTION_DOWN, first)
+        send(ACTION_POINTER_DOWN or next, first, second)
+        pen()
+        val view = sheet.transform
+        val held = requireNotNull(sheet.ruler)
+        send(ACTION_MOVE, first, second.copy(x = 705f))
+        send(ACTION_MOVE, first.copy(y = 430f), second.copy(x = 730f, y = 430f))
+        assertEquals(what, view, sheet.transform)
+        assertTrue(what, requireNotNull(sheet.ruler).cy > held.cy + 30)
+        send(ACTION_POINTER_UP or next, first, second)
+        send(ACTION_UP, first)
+      } finally { sheet.rulerVisible = false }
+    }
+    round("the tip took the ruler and not its edge") {
+      val tip = pen.copy(x = 540f, y = 385f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_UP or third, first, second, tip)
+      assertTrue(sheet.page.strokes.isEmpty())
+    }
+    round("Android took the tip back") {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 420f))
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 420f), withdrawn = true)
+      assertTrue(sheet.page.strokes.isEmpty())
+    }
+    round("the side of the hand rests") {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_DOWN or fourth, first, second, tip, side)
+      send(ACTION_MOVE, first, second, tip.copy(x = 420f), side)
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 420f), side)
+      assertEquals(1, sheet.page.strokes.size)
+      send(ACTION_MOVE, first, second, side)
+      send(ACTION_POINTER_UP or third, first, second, side)
+    }
+    // A finger which left and another one far from the ruler, which Android gives the same number.
+    open()
+    sheet.rulerVisible = true
+    sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+    try {
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or next, first, second)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_POINTER_UP or next, first, second, tip)
+      send(ACTION_POINTER_DOWN or third, first, tip, second.copy(x = 200f, y = 700f))
+      send(ACTION_POINTER_UP or next, first, tip, second.copy(x = 200f, y = 700f))
+      val held = requireNotNull(sheet.ruler)
+      send(ACTION_MOVE, first, second.copy(x = 300f, y = 760f))
+      assertEquals(held, sheet.ruler)
+      send(ACTION_MOVE, first.copy(y = 420f), second.copy(x = 300f, y = 760f))
+      assertEquals(held.cy + 30, requireNotNull(sheet.ruler).cy, 1.0)
+      assertEquals(held.degrees, requireNotNull(sheet.ruler).degrees, .001)
     } finally { sheet.rulerVisible = false }
   }
 

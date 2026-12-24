@@ -31,6 +31,7 @@ class PenContactTest {
   @Test fun navigationSeparatesTapsAndReleasesBothRulerHandles() = checks.navigationSeparatesTapsAndReleasesBothRulerHandles()
   @Test fun aStrokeStaysWhenTheSheetGoesAwayUnderThePen() = checks.theSheetGoesAwayUnderThePen()
   @Test fun thePenDrawsWhileTwoFingersHoldTheRuler() = checks.theHandHoldsTheRulerWhileThePenDraws()
+  @Test fun thePageDoesNotMoveUnderTheFingersOnTheRuler() = checks.theHandKeepsTheRulerThroughThePen()
   @Test fun aLetterWhichComesBackUpMakesRoom() = checks.aLetterWhichComesBackUpMakesRoom()
   @Test fun anIndependentPalmDoesNotReleaseTheRulerHandle() = checks.draggingTheRulerIgnoresASeparatePalm()
 }

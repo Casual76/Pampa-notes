@@ -1859,7 +1859,7 @@ internal fun NotebookEditor(
         image = null
       },
       onDuplicate = { sourceImg ->
-        if (!session.duplicatePicture(targetPage.id, sourceImg)) onNotice(R.string.qn_photo_changed)
+        if (!session.duplicatePicture(targetPage.id, sourceImg)) onNotice(R.string.qn_photo_failed)
         image = null
       },
     )

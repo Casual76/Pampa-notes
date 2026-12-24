@@ -1986,8 +1986,9 @@ internal open class NotebookSheet(
     if (!hasWindowFocus) {
       scroll.reset()
       cancelTextContact()
-      study.cancel()
+      // First: a touch on a tape which was about to uncover it is not a new tape.
       keepStroke(inView = true)
+      study.cancel()
       touch.cancel()
       wet.handoff()
     } else wet.resume()
