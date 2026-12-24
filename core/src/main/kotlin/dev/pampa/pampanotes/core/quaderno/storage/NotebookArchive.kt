@@ -175,13 +175,11 @@ object NotebookArchive {
     private val media = linkedMapOf<String, Asset>()
     private val absent = hashSetOf<String>()
     val blocks = mutableMapOf<String, Block>()
-    val payloadDigests: Set<String> get() = payloads.keys
     private var replicaBody: ByteArray? = null
     internal val replicaInk by lazy { check(replica); blocks.values.associateBy { it.digest } }
     internal fun replicaContent() = checkNotNull(replicaBody)
     internal val replicaMetadataBytes get() = records.single().size + replicaContent().size
-    /** [trusted] were already read whole in this very file: a stroke more does not read again the ink of three hundred pages. */
-    fun retained(zip: ZipFile, trusted: Set<String> = emptySet()): Set<String> = buildSet {
+    fun retained(zip: ZipFile): Set<String> = buildSet {
       fun carry(digest: String, size: Long, verify: Boolean) {
         val name = blob(digest)
         val entry = zip.getEntry(name) ?: return
@@ -192,7 +190,7 @@ object NotebookArchive {
         add(name)
       }
       require(absent.none { zip.getEntry(blob(it)) != null }) { "A missing remote resource cannot remove local data" }
-      payloads.forEach { (digest, content) -> carry(digest, content.first, verify = digest !in trusted) }
+      payloads.forEach { (digest, content) -> carry(digest, content.first, verify = true) }
       media.forEach { (digest, asset) -> carry(digest, asset.bytes, verify = false) }
     }
 

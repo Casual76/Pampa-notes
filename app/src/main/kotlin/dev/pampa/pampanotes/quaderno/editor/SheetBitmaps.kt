@@ -361,7 +361,8 @@ internal fun NotePage.previewText(): NotePage {
 
 private val previewSlots = Semaphore(1)
 
-/** Going back to the library, or scrolling up again, shows the same notes. A protected one (D54) is never here. */
+/** Going back to the library, or scrolling up again, shows the same notes. A protected one (D54) is never here, and what is here is
+ * shown only after the file has said that it is still that note. */
 internal object ThumbnailCache {
   private const val BYTES = 24 shl 20
   private val images = object : LruCache<Pair<String, Long>, Bitmap>(BYTES) {
@@ -412,9 +413,17 @@ internal fun NoteThumbnail(
     return
   }
   val thumbnail by key(info, revision) {
-    produceState(ThumbnailCache[info, revision]) {
-      if (value != null) return@produceState
+    produceState<Bitmap?>(null) {
       try {
+        // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54).
+        ThumbnailCache[info, revision]?.let { drawn ->
+          if (withContext(Dispatchers.IO) { store.inspect(info.id) }.let { it.supported && it.info == info && it.revision == revision } &&
+            (info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId))) {
+            value = drawn
+            return@produceState
+          }
+          ThumbnailCache.forget(info.id)
+        }
         renderThumbnail(context, info, revision, store, media, allowed = {
           info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
         }) {

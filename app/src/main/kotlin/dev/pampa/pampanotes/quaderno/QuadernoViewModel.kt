@@ -217,6 +217,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // A note which went to the trash, or in a folder which is not shown, leaves the search at once. For the others the
     // words are the same: the sync which follows every one of these actions reads the new card.
     store.onInfoChanged = { info, revision ->
+      if (info.trashedAt != null) ThumbnailCache.forget(info.id)
       changeIndex {
         val folders = context.notebookFolders()
         if (info.trashedAt != null || !folders.classified(info.folderId) || folders.inTrash(info.folderId)) {
@@ -1112,6 +1113,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     store.onNoteChanged = null
     store.onNotePurged = null
+    store.onInfoChanged = null
     store.onBatchPublished = null
     // HIGH-2 / MEDIUM-2 · Flush e close dell'indice sempre sul dispatcher seriale I/O (mai sul main thread, zero race su searchFlushJob).
     // Whoever opens the app again waits for it: an index written late would bring back a note protected in the meantime.
@@ -2030,7 +2032,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   ) {
     val folders = context.notebookFolders()
     val moment = now()
-    var purged = 0
     val (failed, unreadable) = withContext(Dispatchers.IO) {
       val listed = store.catalog()
       listed.notes.count { info ->
@@ -2041,7 +2042,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         ensureActive()
         try {
           store.purge(info.id, listed.revisions.getValue(info.id), moment) { !it.locked && folders.classified(it.folderId) }
-          purged++
           false
         } catch (cancelled: CancellationException) {
           throw cancelled
@@ -2050,8 +2050,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
       } to listed.unreadable
     }
-    // At every start: the library was read a moment ago, and in most of them nothing has expired.
-    if (manual || purged > 0 || failed > 0) refresh()
+    refresh()
     // M2 · Una nota che adesso non si legge non è nell'elenco: la sua cartella eliminata non si toglie dall'albero.
     if (unreadable == 0 && catalog.unreadable == 0) {
       updateFolders { it.purgeFolders(catalog.notes, folderExpired) }

@@ -2,6 +2,8 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -80,7 +82,7 @@ class LottoBULibraryAppTest {
     assertFalse(File(directory, "onde.pn").exists())
   }
 
-  @Test fun aCardWhichComesBackOnTheScreenHasItsPictureAlready() {
+  @Test fun aCardWhichComesBackOnTheScreenShowsThePictureItHad() {
     val note = note("onde", "Interferenza")
     val media = NotebookMedia(app, store)
     var shown by mutableStateOf(true)
@@ -90,12 +92,26 @@ class LottoBULibraryAppTest {
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[note.info, note.revision] != null }
     rule.waitForIdle()
     rule.onNodeWithContentDescription("onde").assertWidthIsAtLeast(150.dp)
-    rule.runOnIdle { shown = false }
-    // Nothing is read: the file is not even there.
-    assertTrue(File(directory, "onde.pn").delete())
-    rule.runOnIdle { shown = true }
-    rule.waitForIdle()
-    assertTrue(rule.onNodeWithContentDescription("onde").getUnclippedBoundsInRoot().width > 150.dp)
+    fun again(): Boolean {
+      rule.runOnIdle { shown = false }
+      rule.waitForIdle()
+      rule.runOnIdle { shown = true }
+      repeat(200) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
+      rule.waitForIdle()
+      return rule.onNodeWithContentDescription("onde").getUnclippedBoundsInRoot().width > 150.dp
+    }
+    // Another picture in its place says which one is shown: the one which was kept, and not one drawn again.
+    ThumbnailCache.put(note.info, note.revision, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
+    assertTrue(again())
+    val pixel = rule.runOnIdle {
+      val view = rule.activity.window.decorView
+      Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }.getPixel(100, 100)
+    }
+    assertEquals(Color.RED, pixel)
+    // D54 · Protected by somebody else, with the library still showing the list of before: the picture does not come back.
+    store.save(note.copy(info = note.info.copy(locked = true)))
+    assertFalse(again())
+    assertNull(ThumbnailCache[note.info, note.revision])
   }
 
   @Test fun aPictureIsOnlyOfItsRevisionAndNeverOfAProtectedNote() {

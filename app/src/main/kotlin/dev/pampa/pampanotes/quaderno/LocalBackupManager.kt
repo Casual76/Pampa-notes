@@ -482,7 +482,7 @@ internal object LocalBackupManager {
         if (!entry.isFile) continue
         val limit = when (entryName) {
           "size" -> SIZE_FILE_BYTES
-          manifestName -> MAX_OBJECT_BYTES
+          manifestName -> BackupObjects.MAX_MANIFEST_FILE
           else -> continue
         }
         val outFile = safeChild(snapDir, snapCanonical, entryName)
@@ -517,6 +517,7 @@ internal object LocalBackupManager {
         if (!entry.isFile) continue
         val limit = when {
           entryName == "size" -> SIZE_FILE_BYTES
+          entryName == "$snapUuid.obj" -> BackupObjects.MAX_MANIFEST_FILE
           entryName.endsWith(".obj") && isCanonicalUuid(entryName.removeSuffix(".obj")) -> MAX_OBJECT_BYTES
           else -> continue
         }

@@ -2,8 +2,13 @@ package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.importing.PampaNoteContainer
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -86,7 +91,8 @@ class LottoBULibraryTest {
     val before = blobs("a")
     val told = mutableListOf<Pair<NoteInfo, Long>>()
     store.onInfoChanged = { info, revision -> told += info to revision }
-    store.onNoteChanged = { fail("the pages are the same") }
+    var pages = 0
+    store.onNoteChanged = { pages++ }
     for ((step, change) in listOf<(NoteInfo) -> NoteInfo>(
       { it.copy(pinned = true) }, { it.copy(trashedAt = 9L) }, { it.copy(trashedAt = null, folderId = "altra") },
       { it.copy(tags = (1..40).mapTo(linkedSetOf()) { n -> "corso di fisica numero $n" }) },
@@ -98,6 +104,7 @@ class LottoBULibraryTest {
       assertEquals(before, blobs("a"))
       assertEquals(now.info to now.revision, told.last())
     }
+    assertEquals("the pages are the same", 0, pages)
     // An editor which opens it now goes on from there.
     val saved = store.also { it.onNoteChanged = null }.save(store.load("a").let { it.copy(info = it.info.copy(title = "Dopo")) })
     assertEquals("Dopo", NotebookStore(directory).load("a").info.title)
@@ -120,11 +127,13 @@ class LottoBULibraryTest {
     assertEquals(lesson, store.load("a"))
     store.save(NotebookDocument(info = NoteInfo(id = "b"), draft = CaptureDraft("rec", "part", startedAt = 1L)))
     assertThrows(RecordingToRecover::class.java) { store.updateInfo("b") { it.copy(pinned = true) } }
+    assertThrows("also when there is nothing to change", RecordingToRecover::class.java) { store.updateInfo("b") { it.copy() } }
   }
 
   @Test fun tagsChangeOnManyNotesWithoutTheirPages() {
     val ids = List(6) { lesson("n$it").info.id }
-    store.onNoteChanged = { fail("no page has to be read") }
+    var pages = 0
+    store.onNoteChanged = { pages++ }
     val before = ids.associateWith(::blobs)
     assertEquals(6, store.renameTagGlobally("fisica", "Fisica 2"))
     assertEquals(6, store.batchUpdateTags(ids, add = listOf("esame"), remove = emptyList()))
@@ -132,6 +141,7 @@ class LottoBULibraryTest {
     assertEquals(6, store.deleteTagGlobally("FISICA 2"))
     for (id in ids) assertEquals(setOf("esame"), store.load(id).info.tags)
     assertEquals(before, ids.associateWith(::blobs))
+    assertEquals("no page has to be read", 0, pages)
   }
 
   /** The body and the card share a limit, and past it the note could not be opened any more. */
@@ -150,24 +160,74 @@ class LottoBULibraryTest {
     assertEquals(full.pages, NotebookStore(directory).load("a").pages)
   }
 
-  @Test fun theInkOfTheOtherPagesIsReadOnceAndADamagedOneIsStillFound() {
-    var note = lesson("a")
-    val untouched = NotebookArchive.Plan(listOf(note), NotebookArchive.Profile.PRIVATE).payloadDigests
-    fun edit(text: String) = note.copy(pages = note.pages.toMutableList().also { it[2] = it[2].copy(text = PageText(text)) })
-    note = store.save(edit("uno"))
-    // The same file, damaged on the disk where nobody writes any more: its time says that it is another one.
-    val name = ZipFile(file("a")).use { zip -> zip.entries().asSequence().first { it.name.removePrefix("blobs/") in untouched && it.size < 400 }.name }
-    val bytes = file("a").readBytes()
-    val at = ZipFile(file("a")).use { zip -> zip.getInputStream(zip.getEntry(name)).readBytes() }.let { content ->
-      val packed = java.io.ByteArrayOutputStream().also { out -> java.util.zip.DeflaterOutputStream(out, java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)).use { it.write(content) } }.toByteArray()
-      bytes.indices.first { i -> i + packed.size <= bytes.size && packed.indices.all { bytes[i + it] == packed[it] } } + packed.size / 2
+  /** A copy put in its place keeps its size and its time, but it is another file. */
+  @Test fun aFileReplacedWithTheSameTimeAndSizeIsReadAgain() {
+    val free = store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Aperta")))
+    settle("a")
+    store.catalog()
+    assertEquals(0, reads { store.catalog() })
+    val other = NotebookStore(folder.newFolder("altrove"))
+    other.save(free.copy(info = free.info.copy(title = "Chiusa", locked = true), revision = 0L))
+    val copy = File(folder.root, "altrove/a.pn").readBytes()
+    val before = file("a")
+    val time = Files.getLastModifiedTime(before.toPath())
+    // As long as the first: the comment of a ZIP is free.
+    val size = maxOf(before.length().toInt(), copy.size)
+    fun padded(bytes: ByteArray) = bytes.copyOf(size).also { out ->
+      val gap = size - bytes.size
+      out[bytes.size - 2] = gap.toByte(); out[bytes.size - 1] = (gap shr 8).toByte()
     }
-    val damaged = bytes.copyOf().also { it[at] = (it[at] + 1).toByte() }
-    Thread.sleep(20)
-    file("a").writeBytes(damaged)
-    assertTrue(runCatching { store.save(edit("due")) }.isFailure)
-    file("a").writeBytes(bytes)
-    assertEquals("due", store.save(edit("due")).pages[2].text.value)
-    assertEquals(store.load("a"), NotebookStore(directory).load("a"))
+    before.writeBytes(padded(before.readBytes()))
+    Files.setLastModifiedTime(before.toPath(), time)
+    assertFalse(store.catalog().notes.single().locked)
+    RandomAccessFile(before, "rw").use { it.write(padded(copy)) }
+    Files.setLastModifiedTime(before.toPath(), time)
+    assertTrue(store.catalog().notes.single().locked)
+  }
+
+  /** A newer version was writing when it was interrupted: its generation is the good one, and this version must not lose it. */
+  @Test fun whatANewerVersionWasWritingIsLeftToIt() {
+    val note = store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Prima", trashedAt = 1L)))
+    val next = file("a").readBytes().let { bytes ->
+      File(directory, "a.pn.next").also { out ->
+        ZipFile(file("a")).use { zip ->
+          ZipOutputStream(out.outputStream()).use { copy ->
+            for (entry in zip.entries()) {
+              var content = zip.getInputStream(entry).readBytes()
+              if (entry.name == PampaNoteContainer.HEADER) content = content.decodeToString().replace("\"version\":2", "\"version\":3").encodeToByteArray()
+              if (entry.name == PampaNoteContainer.chunk(0)) content = content.decodeToString().replace("Prima", "Dopo!").replace("\"revision\":1", "\"revision\":2").encodeToByteArray()
+              copy.putNextEntry(ZipEntry(entry.name)); copy.write(content); copy.closeEntry()
+            }
+          }
+        }
+        File(directory, "a.pn.pending").writeBytes(bytes.copyOf(16))
+      }
+    }
+    fun files() = directory.listFiles()!!.associate { it.name to it.readBytes().toList() }
+    val before = files()
+    assertEquals(setOf("a"), store.catalog().unsupported)
+    assertFalse(store.inspect("a").supported)
+    assertThrows(UnsupportedDocument::class.java) { store.updateInfo("a") { it.copy(pinned = true) } }
+    assertThrows(UnsupportedDocument::class.java) { store.save(note.copy(info = note.info.copy(title = "Sopra"))) }
+    assertThrows(UnsupportedDocument::class.java) { store.purge("a", note.revision) }
+    assertTrue(next.exists())
+    assertEquals(before, files())
+  }
+
+  /** Three blocks of ink with a stroke each take more words than one with all of them. */
+  @Test fun aFullNoteStillGoesToTheTrash() {
+    val strokes = List(257) { stroke("s$it", it.toFloat()) }
+    fun page(size: Int, ink: List<PenStroke>) = listOf(NotePage(id = "p", text = PageText("x".repeat(size)), strokes = ink))
+    val note = store.save(NotebookDocument(info = NoteInfo(id = "a", createdAt = 1L, updatedAt = 1L), pages = page(10, strokes)))
+    val kept = listOf(strokes[0], strokes[128], strokes[256])
+    var low = NotebookArchive.MAX_METADATA / 2
+    var high = NotebookArchive.MAX_METADATA
+    fun saves(size: Int) = runCatching { NotebookArchive.Plan(listOf(note.copy(pages = page(size, kept), revision = 9L)), NotebookArchive.Profile.PRIVATE) }.isSuccess
+    while (high - low > 1) { val middle = (low + high) / 2; if (saves(middle)) low = middle else high = middle }
+    val full = store.save(note.copy(pages = page(low - 40, kept)))
+    assertTrue(NotebookStore(directory).updateInfo("a") { it.copy(trashedAt = 1L) })
+    val trashed = NotebookStore(directory).load("a")
+    assertEquals(full.pages, trashed.pages)
+    assertEquals(1L, trashed.info.trashedAt)
   }
 }
