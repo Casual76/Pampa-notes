@@ -1587,7 +1587,9 @@ internal fun NotebookEditor(
                     canvas?.settleInk()
                     rulerVisible = !rulerVisible
                   },
-                  onEyedropper = ::startEyedropper, scroll = toolScroll, favorites = effectiveWidth >= FAVORITES_WIDTH)
+                  onEyedropper = ::startEyedropper, scroll = toolScroll, 
+                  // Beside another note the width is known only once it has been measured.
+                  favorites = effectiveWidth >= FAVORITES_WIDTH && (editorWidthPx > 0 || !referenceVisible))
                 // Gli strumenti restano composti: il pannello da cui si è scelto il contagocce deve potersi richiudere.
                 if (eyedropperActive) eyedropperDock { eyedropperActive = false } else tool
               }
@@ -1970,7 +1972,7 @@ internal fun NotebookEditor(
       },
       onRetryConversion = onRetrySamsungConversion,
       onAttachImage = ::addPhoto,
-      onAttachPdf = ::addPdf,
+      onAttachPdf = { onAddPdf(false) },
       onDismiss = { details = false },
     )
   }

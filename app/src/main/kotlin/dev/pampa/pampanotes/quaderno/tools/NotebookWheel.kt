@@ -460,10 +460,12 @@ internal fun FavoriteDots(tools: NotebookTools, dark: Boolean, onSelect: (PenPre
     val chosen = tools.selected == (if (marker) EditorTool.HIGHLIGHTER else EditorTool.PEN) && preset == tools.activePen
     val color = preset.displayColor(dark)
     val label = stringResource(R.string.qlottocc_favorite, preset.description(dark))
+    val used = stringResource(R.string.qlottocc_favorite_used)
     Box(
       Modifier.size(FluidMetrics.TouchTarget)
-        .semantics { contentDescription = label; selected = chosen }
-        .fluidPressable(onClick = { onSelect(preset) }, role = Role.RadioButton, focusShape = FluidCapsuleShape, grip = FluidPressGrip.YieldsToScroll)
+        // The chosen one of the group is the tool. This says which pen it has.
+        .semantics { contentDescription = label; if (chosen) stateDescription = used }
+        .fluidPressable(onClick = { onSelect(preset) }, role = Role.Button, focusShape = FluidCapsuleShape, grip = FluidPressGrip.YieldsToScroll)
         .drawBehind {
           val ring = 13.dp.toPx()
           if (chosen) drawCircle(scheme.primaryContainer, 20.dp.toPx())
