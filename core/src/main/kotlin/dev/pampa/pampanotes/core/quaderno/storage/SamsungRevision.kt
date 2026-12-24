@@ -60,7 +60,7 @@ class SamsungTarget internal constructor(
       store.beginBatch().use { temp ->
         val snapshot = File(temp.location, "previous.sdocx")
         val budget = NotebookArchive.ReadBudget()
-        val local = store.samsungSnapshot(info, revision, allowed).use { zip ->
+        val kept = store.samsungSnapshot(info, revision, allowed).use { zip ->
           require(NotebookArchive.samsungSource(zip, info.id, ::check) == original)
           snapshot.outputStream().use { NotebookArchive.copyAsset(zip, original, it, ::check) }
           val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, false, budget, ::check).single()
@@ -68,6 +68,8 @@ class SamsungTarget internal constructor(
             note.draft != null || note.missingMedia.isNotEmpty()) return null
           note
         }
+        // A handout of one page was kept as a roll by the versions before. It is a page, as it is converted now.
+        val local = if (!kept.paginated && kept.pages.single().pdf != null) kept.copy(paginated = true) else kept
         check()
         val remaining = budget.ink.points + NotebookDocument.editablePoints -
           selected.pages.sumOf { page -> page.strokes.sumOf { it.points.size } }
@@ -77,7 +79,7 @@ class SamsungTarget internal constructor(
         if (old.pageKeys != pages || old.document.paginated != local.paginated) return null
         val base = when {
           // The single continuous sheet has no reorder, insert or delete-page operations.
-          !local.paginated -> old.document.copy(pages = listOf(old.document.pages.single().copy(id = local.pages.single().id)))
+          !kept.paginated -> old.document.copy(pages = listOf(old.document.pages.single().copy(id = local.pages.single().id)))
           local.pages.mapTo(hashSetOf()) { it.id }.let { ids -> old.document.pages.none { it.id in ids } } -> return null
           else -> old.document
         }
