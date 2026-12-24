@@ -431,7 +431,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** N6 · Destinazione attiva dello scanner documenti (`engine-scan`). */
   sealed interface ScanTarget {
-    data class IntoOpenNote(val noteId: String, val pageId: String, val center: SheetPoint) : ScanTarget
+    /** [photo]: one picture as it is seen, instead of sheets to be cut out. */
+    data class IntoOpenNote(val noteId: String, val pageId: String, val center: SheetPoint, val photo: Boolean = false) : ScanTarget
     data class NewNoteInFolder(val folderId: String) : ScanTarget
   }
   var scanTarget by mutableStateOf<ScanTarget?>(null)
@@ -4621,7 +4622,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   // ── N6 · Fotocamera e scanner documenti (`engine-scan`) ────────────────────────────────────────────────
 
-  fun startScanInEditor(center: SheetPoint) {
+  /** While a lesson is recorded only pictures can enter: a PDF is a note of its own, and this one would have to close. */
+  fun scansOnlyPhotos(): Boolean = scanTarget is ScanTarget.IntoOpenNote && session?.state?.value?.document?.draft != null
+
+  /** The blackboard, in the middle of a lesson too: the camera is a page of this window, and the recording goes on. */
+  fun takePhoto(center: SheetPoint) = startScanInEditor(center, photo = true)
+
+  fun startScanInEditor(center: SheetPoint) = startScanInEditor(center, photo = false)
+
+  private fun startScanInEditor(center: SheetPoint, photo: Boolean) {
     if (busy) {
       message = context.getString(R.string.qn_wait)
       return
@@ -4632,11 +4641,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(R.string.qn_failed)
       return
     }
-    if (state.document.draft != null) {
-      message = recordingBlock()
-      return
-    }
-    scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center)
+    scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center, photo)
   }
 
   fun startScanInFolder(folderId: String) {
@@ -4679,41 +4684,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       try {
         when (target) {
           is ScanTarget.IntoOpenNote -> when (format) {
-            QuadernoScanFormat.PHOTOS -> {
-              val active = session ?: return@operation
-              val state = active.state.value
-              check(active.noteId == target.noteId && state.save != SaveState.CONFLICT && state.document.draft == null)
-              val info = state.document.info
-              if (info.locked && (relocked || info.id !in unlockedNoteIds)) throw LockedNoteActionBlocked()
-              val page = state.document.pages.firstOrNull { it.id == target.pageId } ?: state.page
-              val paginated = state.document.paginated
-              val copies = withContext(Dispatchers.IO) { stageScanImages(result) }
-              if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
+            QuadernoScanFormat.PHOTOS -> placeInNote(target) { copies ->
+              withContext(NonCancellable + Dispatchers.IO) { copies += stageScanImages(result) }
               // H2 · Libera subito i file sorgente di `engine-scan` una volta copiati in staging privato.
               onClearScanner()
               withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
-              val owned = hashSetOf<File>()
-              try {
-                val placed = withContext(Dispatchers.IO) { stagePlacementsFrom(page, copies, target.center, paginated) }
-                if (active.state.value.document.info.locked && (relocked || active.noteId !in unlockedNoteIds)) {
-                  throw LockedNoteActionBlocked()
-                }
-                if (session !== active || active.state.value.save == SaveState.CONFLICT) {
-                  message = context.getString(R.string.qn_failed)
-                  return@operation
-                }
-                val pageIndex = active.state.value.document.pages.indexOfFirst { it.id == page.id }
-                if (pageIndex >= 0) active.showPage(pageIndex)
-                // M8 · One change: the continuous sheet grows with them, and one Undo takes them all away.
-                if (active.take(page.id, placed)) owned += copies
-                if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
-                if (!active.flush()) message = context.getString(R.string.qn_failed)
-                refresh()
-              } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                  copies.forEach { if (it !in owned) it.delete() }
-                }
-              }
             }
             QuadernoScanFormat.PDF -> {
               val active = session ?: return@operation
@@ -4819,6 +4794,85 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         pendingScanChoice = null
         scanTarget = null
       }
+    }
+  }
+
+  /**
+   * The picture of the camera, owned from here on. If the voice is ending, or another change is being saved, it waits: a
+   * blackboard does not come back.
+   */
+  fun photoTaken(shot: Bitmap) {
+    val target = scanTarget as? ScanTarget.IntoOpenNote
+    if (target?.photo != true) {
+      shot.recycle()
+      return
+    }
+    whenReady {
+      if (scanTarget !== target) shot.recycle()
+      else operation(R.string.qn_photo_failed) {
+        // What the voice had to say while the picture waited is still to be read.
+        val before = message
+        try {
+          placeInNote(target) { copies -> withContext(NonCancellable + Dispatchers.IO) { copies += writeShot(shot) } }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (problem: Throwable) {
+          if (before == null && problem is Exception) throw problem
+          message = listOfNotNull(before, context.getString(R.string.qn_photo_failed)).joinToString("\n")
+        } finally {
+          scanTarget = null
+        }
+      }
+    }
+  }
+
+  private fun writeShot(shot: Bitmap): File = try {
+    // What is left here by an app which was stopped halfway, the next start cleans.
+    val copy = File.createTempFile("qn-camera-", ".tmp", File(context.cacheDir, SCAN_STAGING_DIR).apply { mkdirs() })
+    try {
+      copy.outputStream().use { check(shot.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+      copy
+    } catch (error: Throwable) {
+      copy.delete()
+      throw error
+    }
+  } finally {
+    shot.recycle()
+  }
+
+  /** The files which [stage] adds are deleted here if they do not enter the note, also when the window goes away in the meantime. */
+  private suspend fun placeInNote(target: ScanTarget.IntoOpenNote, stage: suspend (MutableList<File>) -> Unit) {
+    val active = session ?: return
+    val state = active.state.value
+    check(active.noteId == target.noteId && state.save != SaveState.CONFLICT)
+    fun checkUnlocked() {
+      val info = active.state.value.document.info
+      if (info.locked && (relocked || info.id !in unlockedNoteIds)) throw LockedNoteActionBlocked()
+    }
+    checkUnlocked()
+    val page = state.document.pages.firstOrNull { it.id == target.pageId } ?: state.page
+    val paginated = state.document.paginated
+    val copies = mutableListOf<File>()
+    val owned = hashSetOf<File>()
+    try {
+      stage(copies)
+      if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
+      checkUnlocked()
+      val placed = withContext(Dispatchers.IO) { stagePlacementsFrom(page, copies, target.center, paginated) }
+      checkUnlocked()
+      if (session !== active || active.state.value.save == SaveState.CONFLICT) {
+        message = context.getString(R.string.qn_failed)
+        return
+      }
+      val pageIndex = active.state.value.document.pages.indexOfFirst { it.id == page.id }
+      if (pageIndex >= 0) active.showPage(pageIndex)
+      // M8 · One change: the continuous sheet grows with them, and one Undo takes them all away.
+      if (active.take(page.id, placed)) owned += copies
+      if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
+      if (!active.flush()) message = context.getString(R.string.qn_failed)
+      refresh()
+    } finally {
+      withContext(NonCancellable + Dispatchers.IO) { copies.forEach { if (it !in owned) it.delete() } }
     }
   }
 

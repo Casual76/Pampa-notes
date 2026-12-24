@@ -562,6 +562,11 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - Su un sistema vero, [LottoBWLibraryAndListsDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBWLibraryAndListsDeviceTest.kt). **BU01**: la seconda lettura di quaranta note non apre nessun file, e un file riscritto con la stessa data si rilegge. **BW01**: gli elenchi scritti con i comandi di una tastiera, compresi i segni riconfermati insieme allo spazio.
 - Con una tastiera vera provare «- », Invio due volte e Backspace, sia sulla tastiera a schermo di Samsung sia su una fisica, e Annulla subito dopo.
 
+## Durante la lezione, Lotto BX
+
+- [LottoBXLessonTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBXLessonTest.kt): con una registrazione aperta nella nota, «Scatta una foto» apre la fotocamera dentro la finestra, la foto intera entra nella nota e la bozza della registrazione resta. Se lo scatto non riesce, anche per mancanza di memoria, lo dice e si può riprovare. Una foto scattata mentre si salva altro aspetta il suo turno, e una per una nota già chiusa non lascia file. Più pagine scansionate entrano come foto anche con la registrazione aperta. Senza permesso la pagina dice cosa manca. Una foto toccata con il dito si sceglie e il dito la sposta, un tocco altrove la lascia, due tocchi ingrandiscono come prima, anche se era già scelta, e la penna ci scrive sopra.
+- La fotocamera è finta e il microfono non gira: si guarda la bozza, non la voce. Su un dispositivo vero provare lo scatto in verticale e in orizzontale, con la luce, durante una registrazione lunga, e controllare che la voce non abbia buchi.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

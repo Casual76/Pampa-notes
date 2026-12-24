@@ -94,6 +94,8 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   private val corners = FloatArray(8)
 
   val active: Boolean get() = grip != null
+  /** Chosen with a touch of a finger, which can then move it. */
+  var byFinger = false
 
   fun live(): Live? = live
 
@@ -101,6 +103,7 @@ internal class SheetSelection(private val sheet: NotebookSheet) {
   fun select(ids: Set<String>, page: NotePage = sheet.page) {
     if (active) return
     sheet.commands.cancelCut()
+    byFinger = false
     this.ids = ids
     measure(page)
     if (page.images.isNotEmpty()) sheet.onPhotoTransformChanged()

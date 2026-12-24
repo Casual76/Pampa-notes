@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.media
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,21 @@ import dev.pampa.pampanotes.quaderno.MAX_SHARED_FILES
 
 internal enum class QuadernoScanFormat { PHOTOS, PDF }
 
+internal sealed interface ScanFormat {
+  data class Enter(val format: QuadernoScanFormat) : ScanFormat
+  data object Ask : ScanFormat
+  data object Nothing : ScanFormat
+}
+
+/** One sheet is a picture where it was asked for. More of them are pictures or a PDF, as one likes; not during a lesson, when a PDF,
+ * which is a note of its own, would have nowhere to open. */
+internal fun scanFormat(images: Int, pdf: Boolean, photosOnly: Boolean): ScanFormat = when {
+  images > 1 && pdf && !photosOnly -> ScanFormat.Ask
+  images > 0 -> ScanFormat.Enter(QuadernoScanFormat.PHOTOS)
+  pdf && !photosOnly -> ScanFormat.Enter(QuadernoScanFormat.PDF)
+  else -> ScanFormat.Nothing
+}
+
 /**
  * N6 · Scanner documenti e fotocamera di Quaderno: riusa direttamente `FluidDocumentScanner` di `engine-scan`
  * (senza dipendere dal database della release) e restituisce pagine ritagliate come foto o PDF.
@@ -42,9 +58,17 @@ internal fun QuadernoScanOverlay(
   onCancel: () -> Unit,
   onAccept: (FluidScanResult, QuadernoScanFormat, () -> Unit) -> Unit,
   camera: FluidScanCamera? = null,
+  /** One picture instead of sheets. */
+  photo: Boolean = false,
+  onPhoto: (Bitmap) -> Unit = { it.recycle() },
+  photosOnly: () -> Boolean = { false },
 ) {
   if (!visible) return
   val activeCamera = camera ?: rememberFluidCameraXScanCamera()
+  if (photo) {
+    QuadernoCamera(activeCamera, busy, onCancel, onPhoto)
+    return
+  }
   val options = remember { FluidScanOptions(output = FluidScanOutput.PdfAndImages, maxPages = MAX_SHARED_FILES) }
   val state = rememberFluidScanState(options)
   val scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
@@ -62,16 +86,13 @@ internal fun QuadernoScanOverlay(
         if (busy) return@FluidDocumentScanner
         val imageCount = maxOf(result.imageFiles.size, result.images.size)
         val hasPdf = result.pdfFile != null || result.pdf != null
-        when {
-          // 1 sola pagina scansionata: entra subito come foto ritagliata nel punto scelto (N6 accettazione).
-          imageCount == 1 -> finishWith(result, QuadernoScanFormat.PHOTOS)
-          imageCount > 1 && hasPdf -> onOfferChoice(result)
-          imageCount > 0 -> finishWith(result, QuadernoScanFormat.PHOTOS)
-          hasPdf -> finishWith(result, QuadernoScanFormat.PDF)
-          else -> {
+        when (val format = scanFormat(imageCount, hasPdf, photosOnly())) {
+          ScanFormat.Ask -> onOfferChoice(result)
+          ScanFormat.Nothing -> {
             state.clear()
             onCancel()
           }
+          is ScanFormat.Enter -> finishWith(result, format.format)
         }
       },
       onCancel = {
