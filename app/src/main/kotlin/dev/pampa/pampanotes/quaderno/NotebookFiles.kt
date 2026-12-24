@@ -99,10 +99,15 @@ internal class NoImportSpace : IOException()
 internal class ImportTooMany : IOException()
 internal const val MAX_IMPORTED = 1000
 
-/** The disk filled up while something was being written, whoever was writing it. */
-internal fun Throwable.isNoSpace(): Boolean = generateSequence(this) { it.cause }.take(8).any {
-  it is NoImportSpace || it is ErrnoException && it.errno == OsConstants.ENOSPC ||
-    it is IOException && it.message.orEmpty().let { said -> "ENOSPC" in said || said.contains("No space left", ignoreCase = true) }
+/**
+ * The disk filled up while something was being written, whoever was writing it. Android says it with a number. Without it
+ * only the end of the message counts, which is the reason: before it there is the name of a file, and it can say anything.
+ */
+internal fun Throwable.isNoSpace(): Boolean {
+  val causes = generateSequence(this) { it.cause }.take(8).toList()
+  if (causes.any { it is NoImportSpace }) return true
+  causes.firstNotNullOfOrNull { it as? ErrnoException }?.let { return it.errno == OsConstants.ENOSPC }
+  return causes.any { it is IOException && it.message.orEmpty().trimEnd(')').endsWith("No space left on device") }
 }
 
 /** What to say of a file which did not come in, when there is something better than «it cannot be read». */
@@ -114,7 +119,8 @@ internal fun importProblem(error: Throwable): Int? = when (error) {
   is IncompleteLegacyAudio -> R.string.qn_import_incomplete
   is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
   is SdocxReadException -> when (error.reason) {
-    SdocxFailure.UNSUPPORTED_VERSION, SdocxFailure.UNSUPPORTED_LAYOUT -> R.string.qlottobt_samsung_version
+    SdocxFailure.UNSUPPORTED_VERSION -> R.string.qlottobt_samsung_version
+    SdocxFailure.UNSUPPORTED_LAYOUT -> R.string.qlottobt_samsung_layout
     SdocxFailure.LIMIT -> R.string.qlottobt_samsung_limit
     SdocxFailure.INTEGRITY -> R.string.qlottobt_samsung_broken
     SdocxFailure.FORMAT -> R.string.qlottobt_samsung_format
@@ -163,6 +169,8 @@ internal class NotebookFiles(
           require(count <= max) { "Document too large" }
           output.write(buffer, 0, read)
         }
+        // The last answer can take a long time too.
+        task.ensureActive()
         require(count > 0)
       }
     }
@@ -252,6 +260,11 @@ internal class NotebookFiles(
   ): ImportPreview {
     val task = currentCoroutineContext()
     val temp = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-import-").toFile()
+    /** The last moment for «Annulla»: after this the note is in the library. */
+    fun publish(note: NotebookDocument, assets: Map<String, File> = emptyMap()): ImportPreview {
+      task.ensureActive()
+      return ImportPreview(temp, folder, listOf(store.save(note, assets)), emptyMap(), IncomingKind.PUBLISHED)
+    }
     try {
       val source = File(temp, "selected")
       receive(uri, source, 256L shl 30)
@@ -302,8 +315,7 @@ internal class NotebookFiles(
       val pdf = prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())
       val words = if (pdf) null else textOf(uri, source)
       if (words != null && !looksMarkdown(uri)) {
-        val imported = store.save(plainNote(words.first, title(uri), folder))
-        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+        return publish(plainNote(words.first, title(uri), folder))
       }
       if (words != null) {
         val (markdownText, rawBytes) = words
@@ -321,8 +333,7 @@ internal class NotebookFiles(
           val rawFile = File(temp, "original.md").apply { writeBytes(origBytes) }
           mapOf(origAsset.sha256 to rawFile)
         } else emptyMap()
-        val imported = store.save(prepared.document, assets)
-        return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+        return publish(prepared.document, assets)
       }
       val page = if (pdf) {
         media.pdfNote(source, title(uri), folder)
@@ -330,8 +341,7 @@ internal class NotebookFiles(
         media.imageNote(source, title(uri), folder)
       }
       val asset = page.assets().single()
-      val imported = store.save(page, mapOf(asset.sha256 to source))
-      return ImportPreview(temp, folder, listOf(imported), emptyMap(), IncomingKind.PUBLISHED)
+      return publish(page, mapOf(asset.sha256 to source))
     } catch (failure: Throwable) {
       temp.deleteRecursively()
       throw failure

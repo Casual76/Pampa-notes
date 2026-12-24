@@ -3,6 +3,7 @@
   <string name="qlottobt_too_many">Puoi importare al massimo 1.000 file per volta. Selezionane di meno e ripeti con gli altri.</string>
   <string name="qlottobt_batch_full">In una volta si importano al massimo 1.000 note. Importa questo file da solo.</string>
   <string name="qlottobt_samsung_version">Viene da una versione di Samsung Notes che questa app non conosce ancora. In Samsung Notes esporta la nota in PDF e importa quello.</string>
+  <string name="qlottobt_samsung_layout">Questa nota di Samsung Notes contiene una parte che l’app non sa ancora leggere. In Samsung Notes esportala in PDF e importa quello.</string>
   <string name="qlottobt_samsung_limit">Questa nota di Samsung Notes è troppo grande. Dividila in più note, esportale e importale una alla volta.</string>
   <string name="qlottobt_samsung_broken">Questo file di Samsung Notes è incompleto o rovinato. Esportalo di nuovo e riprova.</string>
   <string name="qlottobt_samsung_format">Questo file di Samsung Notes non si può leggere. Se la nota è bloccata, togli il blocco in Samsung Notes ed esportala di nuovo.</string>

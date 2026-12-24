@@ -9,11 +9,15 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.samsung.SdocxFailure
 import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReadException
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -49,7 +53,8 @@ class LottoBTImportTest {
     val ids = titles.map { sources.save(NotebookDocument(info = NoteInfo(title = it))).info.id }
     return Uri.fromFile(File(temp.root, "$name.pn").also { sources.export(ids, it) })
   }
-  private fun offered(name: String, stream: () -> InputStream): Uri = Uri.parse("content://example.quaderno/import/$name").also {
+  private fun offered(name: String, stream: () -> InputStream): Uri = (if (name.endsWith(".txt")) Uri.fromFile(File(temp.root, name))
+    else Uri.parse("content://example.quaderno/import/$name")).also {
     shadowOf(app.contentResolver).registerInputStreamSupplier(it) { stream() }
   }
 
@@ -95,7 +100,16 @@ class LottoBTImportTest {
     model.choose(full); model.settle()
     assertEquals(app.getString(R.string.qn_import_space), model.message)
     assertTrue(IOException(IOException("No space left on device")).isNoSpace())
+    assertTrue(IOException("write failed", ErrnoException("write", OsConstants.ENOSPC)).isNoSpace())
     assertFalse(IOException("Unreadable document").isNoSpace())
+    // The name of a file is not a reason, whatever it says.
+    assertFalse(FileNotFoundException("/a/No space left.txt: open failed: ENOENT (No such file or directory)").isNoSpace())
+    assertFalse(IOException("ENOSPC (No space left on device)", ErrnoException("open", OsConstants.ENOENT)).isNoSpace())
+    model.dismissMessage()
+    val gone = offered("No%20space%20left") { throw FileNotFoundException("/a/No space left.txt: open failed: ENOENT (No such file or directory)") }
+    model.chooseMany(listOf(archive("terza", "Tre"), gone, archive("quarta", "Quattro"))); model.settle()
+    assertEquals(listOf("Tre", "Quattro"), model.batch!!.notes.map { it.title })
+    assertEquals(1, model.batch!!.failures.size)
   }
 
   @Test fun whatCameDuringACancelledImportIsDoneAtOnce() {
@@ -133,6 +147,52 @@ class LottoBTImportTest {
     } finally { go.countDown() }
   }
 
+  @Test fun aTextGivenUpAtItsLastByteStaysOutOfTheLibrary() {
+    val asked = CountDownLatch(1); val go = CountDownLatch(1); val given = CountDownLatch(1)
+    val slow = offered("testo.txt") { object : InputStream() {
+      private var first = true
+      override fun read(): Int = throw AssertionError()
+      override fun read(into: ByteArray, from: Int, count: Int): Int {
+        if (first) { first = false; into[from] = 'a'.code.toByte(); return 1 }
+        asked.countDown(); go.await(20, TimeUnit.SECONDS)
+        return -1
+      }
+      override fun close() = given.countDown()
+    } }
+    model.choose(slow)
+    until("waiting for the end") { asked.count == 0L }
+    model.stopPreparing()
+    model.settle()
+    go.countDown()
+    assertTrue(given.await(20, TimeUnit.SECONDS))
+    Thread.sleep(300)
+    assertEquals(emptyList<String>(), store.catalog().notes.map { it.title })
+  }
+
+  @Test fun whatIsAlreadyInTheLibraryIsSeenAlsoAfterAnnulla() {
+    val old = store.save(NotebookDocument(info = NoteInfo(title = "Vecchia", trashedAt = 1L)))
+    val held = CountDownLatch(1); val release = CountDownLatch(1)
+    val indexed = model.store.onNoteChanged
+    // As soon as the note is written somebody else is reading the library, and its list has to wait.
+    model.store.onNoteChanged = { doc ->
+      indexed?.invoke(doc)
+      if (held.count > 0) {
+        thread {
+          runCatching { model.store.purge(old.info.id, old.revision, allowed = { held.countDown(); release.await(20, TimeUnit.SECONDS); false }) }
+        }
+        held.await(20, TimeUnit.SECONDS)
+      }
+    }
+    try {
+      model.choose(offered("Onde.txt") { "Onde e luce".byteInputStream() })
+      until("written") { held.count == 0L }
+      repeat(100) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(3) }
+      model.stopPreparing()
+    } finally { release.countDown() }
+    until("the list shows it") { !model.busy && model.catalog.notes.count { it.trashedAt == null } == 1 }
+    assertNull("nothing opens after «Annulla»", model.session)
+  }
+
   @Test fun aNoteOpenedMeanwhileStaysAndNothingIsSaid() {
     val files = listOf(archive("a", "Uno"), archive("b", "Due"))
     model.createFromShortcut(); model.settle()
@@ -148,7 +208,8 @@ class LottoBTImportTest {
     assertEquals(R.string.qlottobt_samsung_version, reason(SdocxFailure.UNSUPPORTED_VERSION))
     assertEquals(R.string.qlottobt_samsung_broken, reason(SdocxFailure.INTEGRITY))
     assertEquals(R.string.qlottobt_samsung_limit, reason(SdocxFailure.LIMIT))
+    assertEquals(R.string.qlottobt_samsung_layout, reason(SdocxFailure.UNSUPPORTED_LAYOUT))
+    assertEquals(R.string.qlottobt_samsung_format, reason(SdocxFailure.FORMAT))
     assertNull(importProblem(IOException()))
-    assertEquals("every reason has its words", 4, SdocxFailure.entries.map(::reason).distinct().size)
   }
 }

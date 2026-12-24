@@ -4020,6 +4020,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qn_import_failed) { noticed(1) { importOne(uri, importFolder) } }
   }
 
+  /** It was already in the library when «Annulla» came: there it has to be seen, or it would be imported again. */
+  private fun showImported() {
+    viewModelScope.launch {
+      try {
+        refresh()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // The next read of the library shows it.
+      }
+    }
+  }
+
   /** As [importMany], for a single file. */
   private suspend fun importOne(uri: Uri, folder: String, enter: suspend () -> Boolean = { true }) {
     context.notebookFolders().requireFolder(folder)
@@ -4030,12 +4043,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val ready = files.prepare(uri, folder, reviewVoice)
         if (isActive) prepared = ready else {
           ready.directory.deleteRecursively()
-          // It was already in the library when «Annulla» came: there it has to be seen.
-          if (ready.published) viewModelScope.launch { refresh() }
+          if (ready.published) showImported()
         }
       }
       val incoming = requireNotNull(prepared)
-      if (incoming.published) refresh()
+      if (incoming.published) try {
+        refresh()
+      } catch (cancelled: CancellationException) {
+        showImported()
+        throw cancelled
+      }
       if (!enter()) return
       if (incoming.published) {
         incoming.documents.singleOrNull()?.let(::activate)
