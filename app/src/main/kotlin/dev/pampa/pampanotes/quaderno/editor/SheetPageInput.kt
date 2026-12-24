@@ -8,6 +8,9 @@ import dev.pampa.pampanotes.core.quaderno.text.TextCaret
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.text.textEnd
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Page IDs and selection endpoints only. A second key can arrive before recomposition. */
 internal class PageCursor(
@@ -18,12 +21,13 @@ internal class PageCursor(
   var focused = false
   val page: String get() = id
   fun ends() = offsets[0] to offsets[1]
-  // The destination is newly allocated for each split. Its address remains unique
-  // even when several consecutive splits of the same lesson are undone together.
+  // By the page where the words have gone. The page can be used again for others: the words themselves, as a number,
+  // tell whether these are the ones.
   private val splits = linkedMapOf<String, IntArray>()
 
-  fun rememberSplit(pageId: String, start: Int, end: Int) {
-    splits[pageId] = intArrayOf(start, end)
+  fun rememberSplit(pageId: String, start: Int, end: Int, words: Int) {
+    splits.remove(pageId)
+    splits[pageId] = intArrayOf(start, end, words)
     if (splits.size > MAX_SPLITS) splits.remove(splits.keys.first())
   }
 
@@ -34,8 +38,8 @@ internal class PageCursor(
   }
 
   fun redoSplit(sheet: NotebookSheet) {
-    val split = splits[sheet.page.id] ?: return
-    if (split.all { it in 0..sheet.editor.length() }) sheet.editor.setSelection(split[0], split[1])
+    val split = splits[sheet.page.id]?.takeIf { it[2] == sheet.page.text.value.hashCode() } ?: return
+    if (split[0] in 0..sheet.editor.length() && split[1] in 0..sheet.editor.length()) sheet.editor.setSelection(split[0], split[1])
   }
 
   /** ArrowKeyMovementMethod can move a zero caret to the end on focus gain.
@@ -79,14 +83,13 @@ internal class PageCursor(
           add(state.focused)
           for ((pageId, range) in state.splits) {
             add(pageId)
-            add(range[0])
-            add(range[1])
+            range.forEach(::add)
           }
         }
       },
       restore = { data ->
         PageCursor(data[0] as String, intArrayOf(data[1] as Int, data[2] as Int), data[3] as Boolean).also {
-          for (i in 4 until data.size step 3) it.rememberSplit(data[i] as String, data[i + 1] as Int, data[i + 2] as Int)
+          for (i in 4 until data.size step 4) it.rememberSplit(data[i] as String, data[i + 1] as Int, data[i + 2] as Int, data[i + 3] as Int)
         }
       },
     )
@@ -134,30 +137,63 @@ internal fun NotebookSheet?.continueWriting(
   val accepted = at..(at + field.length())
   if (start in accepted && end in accepted) {
     field.setSelection(start - at, end - at)
-    pageCursor?.rememberSplit(after.page.id, field.selectionStart, field.selectionEnd)
+    pageCursor?.rememberSplit(after.page.id, field.selectionStart, field.selectionEnd, after.page.text.value.hashCode())
   }
 }
+
+/** A text which takes this many pages is laid out aside: the screen goes on in the meantime. */
+private const val LONG_TEXT = 20_000
 
 /**
  * D78 · What was written on [pageId] goes on where it has room, and who writes goes with their words. Without a page the
  * whole text of the one which is shown is laid out again. False when everything was in its place.
  */
-internal fun NotebookSheet.flowText(session: NotebookSession, reading: ReadingPositions?, pageId: String?): Boolean =
-  moveText(session, reading) { caret -> session.flowText(pageId, caret) { page, at -> page.textEnd(context, at) } }
+internal fun NotebookSheet.flowText(
+  session: NotebookSession, reading: ReadingPositions?, pageId: String?, aside: CoroutineScope? = null,
+): Boolean {
+  val document = session.state.value.document
+  val long = (document.pages.firstOrNull { it.id == (pageId ?: page.id) }?.text?.value?.length ?: 0) > LONG_TEXT
+  if (!long || aside == null) return moveText(session, reading) { caret -> session.flowText(pageId, caret) { page, at -> page.textEnd(context, at) } }
+  if (flowingAside?.isActive == true) return true
+  flowingAside = aside.launch {
+    // Who goes on writing in the meantime is waited for, a few times.
+    repeat(ASIDE) {
+      val caret = caret()
+      val done = session.flowTextAsync(pageId, caret) { page, at -> page.textEnd(context, at) }
+      if (done != null) {
+        moveText(session, reading, already = true) { now -> if (now == caret) done else done.copy(caret = null) }
+        return@launch
+      }
+      if (session.state.value.document.pages === document.pages) return@launch
+      delay(FLOW_AGAIN)
+    }
+  }
+  return true
+}
+
+private const val ASIDE = 20
+private const val FLOW_AGAIN = 500L
 
 internal fun NotebookSheet.eraseBetweenPages(session: NotebookSession, reading: ReadingPositions?, forward: Boolean): Boolean =
   moveText(session, reading) { session.eraseBetweenPages(page.id, forward) { page, at -> page.textEnd(context, at) } }
 
+private fun NotebookSheet.caret() = TextCaret(page.id, editor.selectionStart, editor.selectionEnd)
+
 private fun NotebookSheet.moveText(
-  session: NotebookSession, reading: ReadingPositions?, move: (TextCaret) -> FlowedText?,
+  session: NotebookSession, reading: ReadingPositions?, already: Boolean = false, move: (TextCaret) -> FlowedText?,
 ): Boolean {
-  if (noteId != session.noteId || session.state.value.page.id != page.id) return false
-  val known = pages.mapTo(hashSetOf()) { it.id }
-  val moved = move(TextCaret(page.id, editor.selectionStart, editor.selectionEnd)) ?: return false
+  if (noteId != session.noteId || !already && session.state.value.page.id != page.id) return false
+  val from = page.id
+  // Where there is no letter yet, the way in which one writes is known only by the field.
+  val style = editor.formatting.style
+  val moved = move(caret()) ?: return false
   keepWriting { displayState(session.state.value, reading) }
   val caret = moved.caret ?: return true
   if (page.id != caret.page || maxOf(caret.start, caret.end) > editor.length()) return true
   if (editor.selectionStart != caret.start || editor.selectionEnd != caret.end) editor.setSelection(caret.start, caret.end)
-  if (caret.page !in known) pageCursor?.rememberSplit(caret.page, caret.start, caret.end)
+  if (caret.page != from) {
+    pageCursor?.rememberSplit(caret.page, caret.start, caret.end, page.text.value.hashCode())
+    if (caret.start == 0 && caret.end == 0) editor.writeLike(style)
+  }
   return true
 }

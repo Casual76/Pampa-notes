@@ -175,7 +175,7 @@ class NotebookSessionTest {
     session.continueText(4)
     val pages = session.state.value.document.pages
     assertEquals(2, pages.size)
-    assertEquals("Uno", pages.first().text.value)
+    assertEquals("Uno\n", pages.first().text.value)
     assertEquals("", pages.last().text.value)
     assertEquals(2, pages.last().text.paragraphs.single().numberStart)
     session.undo()

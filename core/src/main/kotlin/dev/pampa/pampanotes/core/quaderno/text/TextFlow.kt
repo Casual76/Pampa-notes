@@ -6,48 +6,60 @@ import dev.pampa.pampanotes.core.quaderno.model.PageFormat
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
 import dev.pampa.pampanotes.core.quaderno.model.PageOrientation
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import dev.pampa.pampanotes.core.quaderno.model.pageSize
 import dev.pampa.pampanotes.core.quaderno.model.sameRuling
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 
 /**
- * D78 · How the text of a page goes on from the page before it. [from]: that page, so that a page which has been moved
- * is on its own again. [paragraph]: the text above ended with a return, which is not written on either page. [own]: the
+ * D78 · The text of a page is the rest of the text of the page [from], as long as that one is right before it: a page
+ * which has been moved is on its own. One after the other the two texts are the whole one, letter by letter. [own]: the
  * page was born for this text, and goes away when the text does not need it any more.
  */
-internal data class TextJoint(val from: String, val paragraph: Boolean, val own: Boolean) {
+internal data class TextJoint(val from: String, val own: Boolean) {
   companion object {
     const val ATTRIBUTE = "text.flow"
 
     fun read(value: String): TextJoint? {
-      val parts = value.split(' ', limit = 3)
-      if (parts.size != 3 || parts[0] !in setOf("line", "word") || parts[1] !in setOf("own", "page")) return null
-      return TextJoint(parts[2].takeIf(NotebookDocument::validId) ?: return null, parts[0] == "line", parts[1] == "own")
+      val parts = value.split(' ', limit = 2)
+      if (parts.size != 2 || parts[0] !in setOf("own", "page")) return null
+      return TextJoint(parts[1].takeIf(NotebookDocument::validId) ?: return null, parts[0] == "own")
     }
   }
 
-  fun write() = "${if (paragraph) "line" else "word"} ${if (own) "own" else "page"} $from"
+  fun write() = "${if (own) "own" else "page"} $from"
 }
 
 internal val NotePage.textJoint: TextJoint? get() = attributes[TextJoint.ATTRIBUTE]?.let(TextJoint::read)
 
-/** Null when the page has no place for one more attribute. */
+/** Null when it cannot be written: there is no place for one more attribute, or there is one which this version does not know. */
 internal fun NotePage.withTextJoint(joint: TextJoint?): NotePage? {
-  if (joint == textJoint && (joint != null || TextJoint.ATTRIBUTE !in attributes)) return this
+  val old = attributes[TextJoint.ATTRIBUTE]
+  if (old != null && textJoint == null) return this.takeIf { joint == null }
+  if (joint == textJoint) return this
   val next = LinkedHashMap(attributes)
   if (joint == null) next.remove(TextJoint.ATTRIBUTE) else next[TextJoint.ATTRIBUTE] = joint.write()
   return if (next.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) null else copy(attributes = next)
 }
 
 /** The text of this page is the rest of the text of [previous], which is right before it. */
-fun NotePage.continuesText(previous: NotePage): Boolean = pdf == null && textJoint?.from == previous.id
+fun NotePage.continuesText(previous: NotePage): Boolean = textJoint?.from == previous.id
 
-/** These are the pages of [old] with other names: a text which went through them still does, and the others are on their own. */
-internal fun List<NotePage>.linkedAs(old: List<NotePage>): List<NotePage> = mapIndexed { i, page ->
-  val joint = if (i > 0 && old[i].continuesText(old[i - 1])) old[i].textJoint?.copy(from = this[i - 1].id) else null
-  page.withTextJoint(joint) ?: page
+/**
+ * These are the pages of [old] with other names: a text which went through them still does, and the others are on their
+ * own. [among] are all the pages which were there: two of them may not have been one after the other.
+ */
+internal fun List<NotePage>.linkedAs(old: List<NotePage>, among: List<NotePage> = old): List<NotePage> {
+  val places = if (among === old) null else among.withIndex().associate { it.value.id to it.index }
+  return mapIndexed { i, page ->
+    val joined = i > 0 && old[i].continuesText(old[i - 1]) &&
+      (places == null || places[old[i].id] == places[old[i - 1].id]?.plus(1))
+    page.withTextJoint(if (joined) old[i].textJoint?.copy(from = this[i - 1].id) else null) ?: page
+  }
 }
 
 /** One text goes through both these pages. */
@@ -61,86 +73,65 @@ data class TextCaret(val page: String, val start: Int, val end: Int)
 
 data class FlowedText(val pages: List<NotePage>, val caret: TextCaret?)
 
-internal class TextCut(val head: PageText, val tail: PageText, val paragraph: Boolean)
+internal class TextCut(val head: PageText, val tail: PageText)
 
 private val PageText.nothing get() = value.isEmpty() && paragraphs.isEmpty()
 
 /** The return at [offset] has a photo or a table under it. */
 internal fun PageText.blockAt(offset: Int) = figures.any { it.offset == offset } || tables.any { it.offset == offset }
 
-/** The first [offset] characters, and the others. A return between the two is on neither, unless a photo or a table hangs from it. */
+/**
+ * The first [offset] characters, and the others. The return between two lines stays at the end of the first part, with
+ * its look and its minute: below it there is nothing to see.
+ */
 internal fun PageText.cutAt(offset: Int): TextCut {
   val length = value.length
   val tail = if (offset < length) slice(offset, length) else {
-    // An item of a list which has only its marker.
+    // The last line can have only the sign of its list.
     val item = paragraphsForLayout().lastOrNull()?.takeIf { it.start == length }
     PageText(paragraphs = listOfNotNull(item?.span?.copy(start = 0, numberStart = item.number.coerceAtLeast(1))))
   }
-  val paragraph = offset > 0 && value[offset - 1] == '\n' && !blockAt(offset - 1)
-  val end = if (paragraph) offset - 1 else offset
-  val head = slice(0, end).let { part ->
-    // The marker after the last return belongs to the other part.
-    val empty = if (paragraph) paragraphAt(end) else null
-    when {
-      offset == length && end == length && part.paragraphs.lastOrNull()?.start == end -> part.copy(paragraphs = part.paragraphs.dropLast(1))
-      // An item with nothing in it yet, at the end of the first part, is still an item.
-      empty != null && part.paragraphs.lastOrNull()?.start != end -> part.copy(paragraphs = part.paragraphs + empty)
-      else -> part
-    }
-  }
-  return TextCut(head, tail, paragraph)
+  val head = slice(0, offset)
+  val last = head.paragraphs.lastOrNull()
+  return TextCut(if (last != null && last.start == offset && offset > 0) head.copy(paragraphs = head.paragraphs.dropLast(1)) else head, tail)
 }
 
-/** The opposite of [cutAt]. Of a paragraph which was cut in two the first part says how it is, or the other if [tailRules]. */
-internal fun PageText.joined(tail: PageText, paragraph: Boolean, tailRules: Boolean = false): PageText {
-  if (!paragraph && tail.nothing) return this
-  if (!paragraph && nothing) return tail
-  val length = value.length
-  val at = length + if (paragraph) 1 else 0
-  val sameLine = !paragraph && !value.endsWith('\n') && length > 0
+/** The opposite of [cutAt]. Of a paragraph which was cut in two the first part says how it is. */
+internal fun PageText.joined(tail: PageText): PageText {
+  if (tail.nothing) return this
+  if (nothing) return tail
+  val at = value.length
+  val sameLine = at > 0 && !value.endsWith('\n')
   val spans = spans.toMutableList()
-  for ((i, span) in tail.spans.withIndex()) {
+  for (span in tail.spans) {
     val last = spans.lastOrNull()
-    // The return between them had the look of both.
-    if (i == 0 && span.start == 0 && last != null && last.end == length && last.style == span.style) {
-      spans[spans.lastIndex] = last.copy(end = at + span.end)
-    } else spans += span.copy(start = at + span.start, end = at + span.end)
+    if (span.start == 0 && last != null && last.end == at && last.style == span.style) spans[spans.lastIndex] = last.copy(end = at + span.end)
+    else spans += span.copy(start = at + span.start, end = at + span.end)
   }
   val anchors = anchors.toMutableList()
-  val open = anchors.withIndex().filter { it.value.end == length }.associate { it.value.audio to it.index }
+  // The pieces of the ones which were cut are in the same order on both sides, also when they are about the same minute.
+  val open = anchors.indices.filter { anchors[it].end == at }.groupByTo(hashMapOf()) { anchors[it].audio }.mapValues { ArrayDeque(it.value) }
   for (anchor in tail.anchors) {
-    val before = if (anchor.start == 0) open[anchor.audio] else null
+    val before = if (anchor.start == 0) open[anchor.audio]?.removeFirstOrNull() else null
     if (before != null) anchors[before] = anchors[before].copy(end = at + anchor.end)
     else anchors += anchor.copy(start = at + anchor.start, end = at + anchor.end)
   }
   val below = tail.paragraphs.filter { !sameLine || it.start > 0 }.map { it.copy(start = at + it.start) }
-  var above = paragraphs.filterNot { it.start == at && below.firstOrNull()?.start == at }
-  if (sameLine && tailRules) above = above.withLastLine(value.lineStart(length), tail.paragraphAt(0)?.style ?: ParagraphStyle())
+  val above = if (below.firstOrNull()?.start == at) paragraphs.filterNot { it.start == at } else paragraphs
+  val whole = value + tail.value
   return PageText(
-    value = if (paragraph) "$value\n${tail.value}" else value + tail.value,
+    value = whole,
     spans = spans,
     anchors = anchors,
-    paragraphs = (above + below).withoutUselessNumbers(at, value, tail.value, paragraph),
+    paragraphs = (above + below).withoutUselessNumbers(at, whole),
     figures = figures + tail.figures.map { it.copy(offset = at + it.offset) },
     tables = tables + tail.tables.map { it.copy(offset = at + it.offset) },
   )
 }
 
-private fun List<ParagraphSpan>.withLastLine(start: Int, style: ParagraphStyle): List<ParagraphSpan> {
-  val old = lastOrNull()?.takeIf { it.start == start }
-  if ((old?.style ?: ParagraphStyle()) == style) return this
-  val changed = when {
-    old != null && old.style.list == style.list -> old.copy(style = style)
-    style == ParagraphStyle() -> null
-    else -> ParagraphSpan(start, style)
-  }
-  return (if (old == null) this else dropLast(1)) + listOfNotNull(changed)
-}
-
 /** Cut from its list, an item says its number by itself. Back in the list, it is the list which counts. */
-private fun List<ParagraphSpan>.withoutUselessNumbers(from: Int, head: String, tail: String, paragraph: Boolean): List<ParagraphSpan> {
+private fun List<ParagraphSpan>.withoutUselessNumbers(from: Int, value: String): List<ParagraphSpan> {
   if (none { it.start >= from && it.numberStart != 1 }) return this
-  val value = if (paragraph) "$head\n$tail" else head + tail
   val counted = map { if (it.start >= from) it.copy(numberStart = 1) else it }
   val asked = PageText(value, paragraphs = this).paragraphsForLayout()
   val alone = PageText(value, paragraphs = counted).paragraphsForLayout()
@@ -150,9 +141,7 @@ private fun List<ParagraphSpan>.withoutUselessNumbers(from: Int, head: String, t
 /** There is nothing on it but text. */
 private val NotePage.bare get() = strokes.isEmpty() && images.isEmpty() && pdf == null && !isBookmarked
 
-private class FlowingPage(
-  var page: NotePage, var text: PageText, var paragraph: Boolean, var own: Boolean, var born: Boolean = false,
-) {
+private class FlowingPage(var page: NotePage, var text: PageText, var own: Boolean, val born: Boolean = false) {
   /** The photos which are in the words go where the words go. */
   var following: List<PageImage> = page.photosInWords()
 }
@@ -163,58 +152,65 @@ private fun NotePage.photosInWords(): List<PageImage> {
   return images.filter { it.id in ids }
 }
 
+/** More than one page may hold. No note which was laid out by this app gets there. */
+private fun PageText.canHold(tail: PageText) =
+  tables.size + tail.tables.size <= TextTable.MAX_TABLES_PER_PAGE && figures.size + tail.figures.size <= 10_000
+
 /**
  * D78 · Lays out again the text which goes through the pages from [from] on: what has no more room goes to the next page,
  * what has room again comes back. [end] is the offset of the first line which does not fit on a page, or null.
  * The next page is one whose text is the rest of this one, one which [adopts] accepts, or a new one like this.
  * The handwriting never moves (D04). [edited]: the only page which has changed since the last time, or null to look at
- * all of them. Null when everything was already where it should be.
+ * all of them. [end] null puts the whole text on its first page. Null when everything was already where it should be.
  */
 internal fun List<NotePage>.flowText(
   from: Int,
   edited: String? = null,
   caret: TextCaret? = null,
   adopts: (NotePage) -> Boolean = { false },
-  newPage: (NotePage) -> NotePage?,
-  end: (NotePage, caret: Int?) -> Int?,
+  newPage: (NotePage) -> NotePage? = { null },
+  end: ((NotePage, caret: Int?) -> Int?)?,
 ): FlowedText? {
   if (from !in indices) return null
   val run = ArrayList<FlowingPage>()
-  run += this[from].let { FlowingPage(it, it.text, false, false) }
+  run += this[from].let { FlowingPage(it, it.text, false) }
   var next = from + 1
-  while (next < size && this[next].continuesText(this[next - 1])) {
+  // On a page which is narrower the photos of the text may have no room: the text ends before it.
+  while (next < size && this[next].continuesText(this[next - 1]) && (end == null || this[next].width == this[from].width)) {
     val page = this[next++]
-    val joint = page.textJoint!!
-    run += FlowingPage(page, page.text, joint.paragraph, joint.own)
+    run += FlowingPage(page, page.text, page.textJoint!!.own)
   }
   var room = NotebookDocument.MAX_PAGES - size
+  // Each link with the voice which goes through a cut becomes two of them.
+  var links = run.sumOf { it.text.anchors.size.toLong() + it.text.spans.size }
+  val most = links + MORE_LINKS
+  val sure = if (edited == null) Int.MAX_VALUE else run.indexOfFirst { it.page.id == edited }.coerceAtLeast(0)
   var at = run.indexOfFirst { it.page.id == caret?.page }
   var start = caret?.start ?: 0
   var stop = caret?.end ?: 0
-  val sure = if (edited == null) Int.MAX_VALUE else run.indexOfFirst { it.page.id == edited }.coerceAtLeast(0)
   var i = 0
   while (i < run.size) {
     val here = run[i]
     val textBefore = here.text
-    fun full() = end(here.page.copy(text = here.text), stop.takeIf { at == i })
+    fun full() = end?.invoke(here.page.copy(text = here.text), maxOf(start, stop).takeIf { at == i })
     var cut = full()
     var taken = i + 1
     while (cut == null && taken < run.size) {
       val below = run[taken]
-      if (at == taken) {
-        val shift = here.text.value.length + if (below.paragraph) 1 else 0
+      if (!here.text.canHold(below.text)) break
+      val caretComes = at == taken
+      if (caretComes) {
+        start += here.text.value.length
+        stop += here.text.value.length
         at = i
-        start += shift
-        stop += shift
       }
-      if (below.paragraph || !below.text.nothing) {
-        here.text = here.text.joined(below.text, below.paragraph, tailRules = below.page.id == edited)
+      if (!below.text.nothing) {
+        here.text = here.text.joined(below.text)
         here.following += below.following
         below.text = PageText()
         below.following = emptyList()
-        below.paragraph = false
         cut = full()
-      }
+      } else if (caretComes) cut = full()
       taken++
     }
     if (cut == null) break
@@ -224,16 +220,20 @@ internal fun List<NotePage>.flowText(
       if (cut >= here.text.value.length) break
     }
     if (i + 1 == run.size) {
-      val adopted = getOrNull(next)?.takeIf { it.pdf == null && it.text.nothing && adopts(it) }
+      // Where it cannot be written that the text goes on, it would never come back.
+      val joint = TextJoint(here.page.id, own = false)
+      val adopted = getOrNull(next)?.takeIf { it.text.nothing && it.width == here.page.width && adopts(it) && it.withTextJoint(joint) != null }
       val page = adopted ?: if (room > 0) newPage(here.page) else null
       if (page == null) break
       if (adopted != null) next++ else room--
-      run += FlowingPage(page, PageText(), false, adopted == null, born = adopted == null)
+      run += FlowingPage(page, PageText(), own = adopted == null, born = adopted == null)
     }
     val below = run[i + 1]
     val parts = here.text.cutAt(cut)
+    links += parts.head.anchors.size + parts.head.spans.size + parts.tail.anchors.size + parts.tail.spans.size -
+      here.text.anchors.size - here.text.spans.size
+    require(links <= most) { "Too many links with the voice for one note" }
     val gone = parts.tail.figures.mapNotNullTo(hashSetOf()) { it.imageId }
-    val shift = parts.tail.value.length + if (below.paragraph) 1 else 0
     when (at) {
       i -> if (start >= cut && stop >= cut) {
         at = i + 1
@@ -246,32 +246,28 @@ internal fun List<NotePage>.flowText(
         stop = 0
       }
       i + 1 -> {
-        start += shift
-        stop += shift
+        start += parts.tail.value.length
+        stop += parts.tail.value.length
       }
     }
-    below.text = parts.tail.joined(below.text, below.paragraph, tailRules = below.page.id == edited)
-    below.paragraph = parts.paragraph
+    below.text = parts.tail.joined(below.text)
     below.following = here.following.filter { it.id in gone } + below.following
     here.text = parts.head
     here.following = here.following.filter { it.id !in gone }
     // From here on nothing has changed: what follows is already in its place.
-    if (i >= sure && here.text == textBefore && !below.born && below.text == below.page.text &&
-      below.paragraph == below.page.textJoint?.paragraph) break
+    if (i >= sure && here.text == textBefore && !below.born && below.text == below.page.text) break
     i++
   }
-  // An empty page which was only there for the text goes with it. The one where a line has just begun has its return.
-  val kept = run.filterIndexed { n, it -> n == 0 || n == at || !it.own || !it.page.bare || it.paragraph || !it.text.nothing }
+  // An empty page which was only there for the text goes with it, but not from under who is writing.
+  val kept = run.filterIndexed { n, it -> n == 0 || n == at || !it.own || !it.page.bare || !it.text.nothing }
   val pages = ArrayList<NotePage>(size + 1)
   for (n in 0 until from) pages += this[n]
   for ((n, it) in kept.withIndex()) {
     val before = it.page
-    val fixed = before.photosInWords().let { words -> if (words.isEmpty()) before.images else before.images - words.toSet() }
-    val images = if (before.photosInWords() == it.following) before.images else fixed + it.following
+    val words = before.photosInWords()
+    val images = if (words == it.following) before.images else before.images - words.toSet() + it.following
     val page = if (before.text == it.text && before.images === images) before else before.copy(text = it.text, images = images)
-    pages += if (n == 0) page else page.withTextJoint(TextJoint(kept[n - 1].page.id, it.paragraph, it.own))
-      // Without a place where to write that it goes on, it would never come back: a page like any other.
-      ?: page
+    pages += if (n == 0) page else page.withTextJoint(TextJoint(kept[n - 1].page.id, it.own)) ?: page
   }
   for (n in next until size) pages += this[n]
   if (pages.size == size && indices.all { this[it] === pages[it] || this[it] == pages[it] }) return null
@@ -280,13 +276,38 @@ internal fun List<NotePage>.flowText(
   })
 }
 
-/** The same pages with each text all on its first page, however long: what does not depend on how it was laid out. */
+/** As many as fit in the pages of a long lesson, and far less than what a note cannot keep any more. */
+private const val MORE_LINKS = 20_000L
+
+/** [page] was changed: how the paragraph at its top is, is also how its beginning is, on the pages before. */
+internal fun List<NotePage>.withParagraphAsIn(page: Int): List<NotePage> {
+  val style = this[page].text.paragraphAt(0)?.style ?: ParagraphStyle()
+  if (this[page].text.value.isEmpty()) return this
+  var pages = this
+  var n = page
+  while (n > 0 && pages[n].continuesText(pages[n - 1])) {
+    val above = pages[n - 1]
+    val text = above.text
+    if (text.value.isEmpty() || text.value.endsWith('\n')) break
+    val line = text.value.lineStart(text.value.length)
+    val was = text.paragraphAt(line)?.style ?: ParagraphStyle()
+    // The box of an item is ticked where it is seen.
+    val asBelow = style.copy(checked = was.checked && style.list == ParagraphList.CHECKLIST)
+    if (was == asBelow) break
+    pages = pages.toMutableList().apply { this[n - 1] = above.copy(text = text.formatParagraphs(line, line) { asBelow }) }
+    if (line > 0) break
+    n--
+  }
+  return pages
+}
+
+/** The same pages with each text on its first page, however long: what does not depend on how it was laid out. */
 internal fun List<NotePage>.unflowed(): List<NotePage> {
   var pages = this
   var i = 0
   while (i < pages.size) {
-    if (i == 0 || !pages[i].continuesText(pages[i - 1])) {
-      pages.flowText(i, newPage = { null }) { _, _ -> null }?.let { pages = it.pages }
+    if (!pages[i].text.nothing || i + 1 < pages.size && pages[i + 1].continuesText(pages[i])) {
+      pages.flowText(i, end = null)?.let { pages = it.pages }
     }
     i++
   }
@@ -307,17 +328,25 @@ fun NotebookDocument.withFlowingText(place: (NotePage) -> NotePage, end: (NotePa
         pages.flowText(i, adopts = { it.takesText(info.conversion != null) }, newPage = NotePage::nextForText) { page, _ -> end(page) }
           ?.let { flowed -> pages = flowed.pages }
       } catch (_: IllegalArgumentException) {
-        // More than a page of a note can hold: it stays as it is.
+        // More than a page or a note can hold: it stays as it is.
       }
     }
     i++
   }
   if (pages === this.pages) return this
   val before = this.pages.toHashSet()
-  return copy(pages = pages.map { if (it in before) it else place(it) })
+  return copy(pages = pages.map { if (it in before) it else place(it) }).takeIf { it.canBeKept() } ?: this
 }
 
-/** A page with nothing on it is there to be written. In a note of Samsung Notes the text goes through all the pages, over what is drawn on them. */
+/** A note with more pieces of text is a longer file, and there is one length which cannot be passed. */
+internal fun NotebookDocument.canBeKept(): Boolean = try {
+  NotebookArchive.checkTextReplacement(this)
+  true
+} catch (_: NotebookArchive.MetadataCapacity) {
+  false
+}
+
+/** A page with nothing on it is there to be written. In a note of Samsung Notes the text goes through all the pages, over what is drawn or printed on them. */
 internal fun NotePage.takesText(converted: Boolean) = converted || bare
 
 /** A page like this one, for the text which goes on. */

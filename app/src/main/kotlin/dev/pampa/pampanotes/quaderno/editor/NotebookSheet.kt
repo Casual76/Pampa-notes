@@ -30,7 +30,7 @@ import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
-import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.quaderno.DroppedFiles
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.SharedContent
@@ -44,6 +44,7 @@ import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextEdge
+import dev.pampa.pampanotes.quaderno.text.showsFrom
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.text.textBottom
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -403,6 +404,8 @@ internal open class NotebookSheet(
   /** What was written goes on by itself: the page changes under who writes, and the keyboard and the view stay. */
   private var keepsWriting = false
   private val flow = Runnable { flowText() }
+  /** A long text which is being laid out while the screen goes on. */
+  internal var flowingAside: kotlinx.coroutines.Job? = null
 
   /** Now, and not in a moment: the note is about to be closed, printed or shown somewhere else. */
   internal fun flowText() {
@@ -433,43 +436,64 @@ internal open class NotebookSheet(
     postDelayed(flow, FLOW_DELAY)
   }
 
-  private var seenPage: NotePage? = null
+  /** The page before or after, with the caret where the key would have taken it in one text. */
+  internal fun crossPage(edge: TextEdge): Boolean {
+    val up = edge == TextEdge.ABOVE || edge == TextEdge.BEFORE
+    val id = pages.getOrNull(activeIndex + if (up) -1 else 1)?.id
+    if (!paginated || readingOnly || id == null) return false
+    val x = editor.layout?.getPrimaryHorizontal(editor.selectionEnd) ?: 0f
+    // Before leaving, what was written has gone where it goes: the page is found by its name.
+    flowText()
+    val target = pages.indexOfFirst { it.id == id }
+    if (target < 0) return true
+    if (target != activeIndex) {
+      if (strip.continuous) { if (!activatePage(target, layoutTextNow = true)) return false }
+      else {
+        onActivePage(target)
+        if (page.id != id) return false
+      }
+    }
+    val lines = editor.layout
+    val last = editor.shownEnd
+    editor.setSelection(when {
+      edge == TextEdge.BEFORE -> last
+      edge == TextEdge.AFTER -> 0
+      lines == null || lines.text.length != editor.length() -> if (up) last else 0
+      else -> lines.getOffsetForHorizontal(if (up) lines.getLineForOffset(last) else 0, x).coerceAtMost(last)
+    })
+    return true
+  }
+
+  private var seenPages: List<NotePage> = emptyList()
   private var seenSteps = 0L
 
   /** Words can also come from a command, as a table or a photo between two lines, or have less room on a page which was turned. */
   internal fun followText(steps: Long) {
-    val before = seenPage
-    val now = page
-    if (steps != seenSteps && before != null && before !== now && before.id == now.id && now.text.value.isNotEmpty() &&
-      (before.text != now.text || before.width != now.width || before.height != now.height)) textWritten(now.id)
-    seenPage = now
+    val before = seenPages
+    val now = pages
+    val changed = steps != seenSteps && before !== now && before.isNotEmpty() && paginated
+    seenPages = now
+    seenSteps = steps
+    if (!changed) return
+    val was = if (before.size == now.size && now.indices.all { before[it].id == now[it].id }) null else before.associateBy { it.id }
+    val written = now.withIndex().firstOrNull { (i, page) ->
+      val old = if (was == null) before[i] else was[page.id]
+      old != null && old !== page && (old.text != page.text || page.text.value.isNotEmpty() && (old.width != page.width || old.height != page.height))
+    } ?: return
+    textWritten(written.value.id)
+  }
+
+  /** Going back to how the note was is not writing: nothing goes on by itself from there. */
+  internal fun forgetWritten(steps: Long) {
+    removeCallbacks(flow)
+    writtenPage = null
+    seenPages = pages
     seenSteps = steps
   }
 
   internal fun keepWriting(change: () -> Unit) {
     keepsWriting = true
     try { change() } finally { keepsWriting = false }
-  }
-
-  /** The page before or after, with the caret where the key would have taken it in one text. */
-  internal fun crossPage(edge: TextEdge): Boolean {
-    val up = edge == TextEdge.ABOVE || edge == TextEdge.BEFORE
-    val target = activeIndex + if (up) -1 else 1
-    if (!paginated || readingOnly || target !in pages.indices) return false
-    val x = editor.layout?.getPrimaryHorizontal(editor.selectionEnd) ?: 0f
-    if (strip.continuous) { if (!activatePage(target, layoutTextNow = true)) return false }
-    else {
-      onActivePage(target)
-      if (activeIndex != target) return false
-    }
-    val lines = editor.layout
-    editor.setSelection(when {
-      edge == TextEdge.BEFORE -> editor.length()
-      edge == TextEdge.AFTER -> 0
-      lines == null || lines.text.length != editor.length() -> if (up) editor.length() else 0
-      else -> lines.getOffsetForHorizontal(if (up) lines.lineCount - 1 else 0, x)
-    })
-    return true
   }
 
   var lastView: DoubleArray? = null
@@ -544,6 +568,7 @@ internal open class NotebookSheet(
       if (commitPage != null) applyChange(page, commitPage, true, false)
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
+    editor.goesOn = { paginated && pages.getOrNull(activeIndex + 1)?.continuesText(page) == true }
     editor.onTextEdge = { edge ->
       if (readingOnly || !paginated) false else when (edge) {
         TextEdge.ERASE_BEFORE, TextEdge.ERASE_AFTER -> onEraseBetweenPages?.invoke(edge == TextEdge.ERASE_AFTER) == true
@@ -958,7 +983,7 @@ internal open class NotebookSheet(
       clearSelection()
       editor.finishEditing()
       // The keys which are already on their way are for the same text, which is on this page now.
-      if (!writingOn) editor.invalidatePageInput()
+      if (writingOn) editor.movePageInput() else editor.invalidatePageInput()
     }
     val pagesIdentical = this.pages === pages ||
       (this.pages.size == pages.size && pages.indices.all { this.pages[it] === pages[it] })
@@ -1035,6 +1060,10 @@ internal open class NotebookSheet(
       cursor?.let(::bringIntoText)
       editor.setSelection(cursor?.get(0) ?: 0, cursor?.get(1) ?: 0)
     }
+    if (writingOn && !replaced && page.text != oldPage.text) {
+      editor.movePageInput()
+      if (editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
+    }
     if (writingOn && replaced && !switched) {
       if (editor.isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
     } else if (switched || replaced) {
@@ -1061,7 +1090,7 @@ internal open class NotebookSheet(
   private fun anchorView(oldStrip: PageStrip, nextStrip: PageStrip, oldView: SheetTransform, activeId: String): SheetTransform? {
     val anchored = nextStrip.anchorFrom(oldStrip, oldView, activeId) ?: return null
     if (nextStrip.continuous) return anchored
-    val extent = max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    val extent = shownHeight()
     return if (extent == anchored.sheetHeight) anchored
       else SheetTransform(nextStrip.width, extent, anchored.viewport, anchored.maxZoom, anchored.zoom, anchored.readingPoint)
   }
@@ -1144,7 +1173,7 @@ internal open class NotebookSheet(
     val view = transform
     if (width > 0 && height > 0 && view != null) {
       jumpPending = null
-      val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+      val extent = if (strip.continuous) strip.height else shownHeight()
       display(rebuiltForJump(strip, safe, extent, view.viewport, view))
     } else {
       jumpPending = safe
@@ -1294,7 +1323,7 @@ internal open class NotebookSheet(
   fun restore(point: SheetPoint, zoom: Double) {
     scroll.reset()
     if (width <= 0 || height <= 0) return
-    val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    val extent = if (strip.continuous) strip.height else shownHeight()
     display(SheetTransform(strip.width, extent, viewport(), zoom = zoom, readingPoint = activeSlot().toStrip(point)))
   }
 
@@ -1428,17 +1457,25 @@ internal open class NotebookSheet(
     return overflowStart()
   }
 
-  private fun overflowStart(): Int? {
+  /** The paper, with what comes out of it below if there is something to see: not for the return which begins the next page. */
+  private fun shownHeight(): Double =
+    if (editor.measuredHeight <= page.height || paginated && !spills()) page.height.toDouble() else editor.measuredHeight.toDouble()
+
+  /** Some words are out of the page, or who writes is. */
+  private fun spills(): Boolean {
+    if (!paginated || editor.measuredHeight <= page.height) return false
+    val start = firstLineOut() ?: return false
+    return page.text.showsFrom(start) || editor.hasFocus() && editor.selectionEnd >= start && !(editor.goesOn() && editor.selectionEnd == editor.length())
+  }
+
+  private fun overflowStart(): Int? = firstLineOut()?.takeIf { page.text.showsFrom(it) }
+
+  private fun firstLineOut(): Int? {
     if (!paginated || editor.measuredHeight <= page.height || editor.length() == 0) return null
     val lines = editor.layout ?: return null
     val room = (page.height.toInt() - editor.totalPaddingTop - editor.totalPaddingBottom).coerceAtLeast(0)
     val lastLine = lines.getLineForVertical(room)
-    val start = lines.getLineStart(lastLine)
-    if (lines.getLineBottom(lastLine) <= room) return null
-    if (start < editor.length()) return start
-    // Of an empty line only the sign can be seen.
-    val item = page.text.paragraphsForLayout().lastOrNull()?.takeIf { it.start == start } ?: return null
-    return start.takeIf { item.marker.isNotEmpty() || item.style.quote }
+    return if (lines.getLineBottom(lastLine) <= room) null else lines.getLineStart(lastLine)
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1447,7 +1484,7 @@ internal open class NotebookSheet(
     if (width <= 0 || height <= 0) return
     editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
     wetView?.takeIf { it.parent === this }?.layout(0, 0, width, height)
-    val extent = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+    val extent = if (strip.continuous) strip.height else shownHeight()
     // The true height of overflowing text is only known at this point. Applying the old
     // nominal bottom first would overwrite the user's saved reading point.
     val resuming = pageNeedsLayout && resumeOnLayout
@@ -1477,7 +1514,7 @@ internal open class NotebookSheet(
     val textEnd = overflowStart()
     if (writtenPage != null && onFlowText != null) {
       // Out of the page nobody sees what is written: it goes on at once. What has room again can wait for a pause.
-      if (paginated && writtenPage == page.id && editor.measuredHeight > page.height) {
+      if (writtenPage == page.id && spills()) {
         removeCallbacks(flow)
         post(flow)
       }
@@ -1520,7 +1557,7 @@ internal open class NotebookSheet(
     val cut = movesPaper(next) || touch.isErasing && transform?.viewport != next.viewport
     if (resized && transform != null && cut && closeMark(leaving = false)) {
       // The mark can lengthen the page. Measure the longer paper in the pass after this one.
-      val paper = if (strip.continuous) strip.height else max(page.height.toDouble(), editor.measuredHeight.toDouble())
+      val paper = if (strip.continuous) strip.height else shownHeight()
       if (next.sheetHeight != paper) {
         next = next.withSheetHeight(paper)
         post { requestLayout() }

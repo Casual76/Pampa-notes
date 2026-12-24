@@ -532,7 +532,7 @@ class HistoryDispatchTest {
       old.endBatchEdit()
     }
     ready()
-    assertEquals(listOf("nota uno\ndue\ntre", "quattro\ncinque\nsei"), onDisk().map { it.value })
+    assertEquals(listOf("nota uno\ndue\ntre\n", "quattro\ncinque\nsei"), onDisk().map { it.value })
   }
 
   @Test fun repeatingTheSplitPutsTheCaretBackAfterTheLastWord() {
@@ -549,7 +549,7 @@ class HistoryDispatchTest {
       press(KeyEvent.KEYCODE_X)
     }
     ready()
-    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nseix"), onDisk().map { it.value })
+    assertEquals(listOf("uno\ndue\ntre\n", "quattro\ncinque\nseix"), onDisk().map { it.value })
   }
 
   @Test @Config(sdk = [34])
@@ -645,12 +645,16 @@ class HistoryDispatchTest {
       press(KeyEvent.KEYCODE_Y, ctrl = true)
       press(KeyEvent.KEYCODE_X)
     }
-    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nsei\nsette\notto\nnovex"), onDisk().map { it.value })
+    assertEquals(listOf("uno\ndue\ntre\n", "quattro\ncinque\nsei\nsette\notto\nnovex"), onDisk().map { it.value })
   }
 
-  @Test fun theSplitSelectionSurvivesRecreationBetweenUndoAndRedo() {
+  @Test fun theSplitSelectionSurvivesRecreationBetweenUndoAndRedo() = splitSelection(alone = true)
+
+  @Test fun theSplitSelectionComesBackAlsoOnAPageWhichWasThere() = splitSelection(alone = false)
+
+  private fun splitSelection(alone: Boolean) {
     val body = "uno\ndue\ntre\nquattro\ncinque\nsei"
-    open(initial = body, height = 240f, restoring = true, alone = true)
+    open(initial = body, height = 240f, restoring = true, alone = alone)
     keyboard()
     val split = continueAction()
     rule.runOnIdle {

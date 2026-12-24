@@ -32,8 +32,8 @@ internal fun EditingState.prepareDuplicates(ids: List<String>): PageTransfer? {
   return document.copy(pages = pages).checkedTransfer(pages.indexOfFirst { it.id == originals.first().id } + 1)
 }
 
-/** These pages as other ones, with the text which goes through them. */
-internal fun List<NotePage>.duplicated(): List<NotePage> = map { it.duplicated() }.linkedAs(this)
+/** These pages, taken from [among], as other ones: with the text which goes through them, if they were one after the other. */
+internal fun List<NotePage>.duplicated(among: List<NotePage> = this): List<NotePage> = map { it.duplicated() }.linkedAs(this, among)
 
 /** The same page as another one: nothing in it has the name of before, and the voice stays with the first. */
 internal fun NotePage.duplicated(): NotePage {

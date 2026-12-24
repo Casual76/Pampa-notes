@@ -28,6 +28,7 @@ internal fun NotebookSheet?.stepHistory(
     val sameText = before.page.id != restored.page.id && page.id == before.page.id && (tools.selected == EditorTool.TEXT || editor.hasFocus()) &&
       (before.document.sameText(before.page.id, restored.page.id) || restored.document.sameText(before.page.id, restored.page.id))
     if (sameText) keepWriting { displayState(restored, reading) } else displayState(restored, reading)
+    forgetWritten(restored.steps)
     if (sameText && page.id == restored.page.id) {
       val now = restored.page.text.value
       val old = before.document.pages.firstOrNull { it.id == page.id }?.text?.value ?: now
@@ -35,11 +36,8 @@ internal fun NotebookSheet?.stepHistory(
       val end = if (now == old) now.length else now.length - now.substring(prefix).commonSuffixWith(old.substring(prefix)).length
       if (end <= editor.length()) editor.setSelection(end)
     }
-    // A redo of typing on an existing page can also change the active page.
-    // Only re-creating the missing page may bring back its original selection.
-    if (redo && restored.document.pages.size == before.document.pages.size + 1 &&
-      restored.page.id == page.id && before.document.pages.none { it.id == page.id }
-    ) pageCursor?.redoSplit(this)
+    // The words which had gone on to this page are here again, and with them what was chosen of them.
+    if (redo && before.page.id != restored.page.id && restored.page.id == page.id) pageCursor?.redoSplit(this)
     if (continueTyping) editor.setSelection(editor.length())
   }
   return true

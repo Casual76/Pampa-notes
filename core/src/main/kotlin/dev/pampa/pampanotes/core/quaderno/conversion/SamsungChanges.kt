@@ -2,7 +2,9 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungArea.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.linkedAs
+import dev.pampa.pampanotes.core.quaderno.text.textJoint
 
 enum class SamsungArea { TITLE, PAPER, SIZE, TEXT, INK, IMAGES, PDF, AUDIO, PAGES, UNRESOLVED }
 
@@ -124,6 +126,11 @@ internal fun samsungChanges(
     page
   }.linkedAs(local.pages)
   checkCancelled()
+  // One text of the file is in pieces here, and the pages where they are have gone apart: nobody can say which piece has changed there.
+  val apart = local.pages.withIndex().any { (i, page) ->
+    page.text.value.isNotEmpty() && page.textJoint != null && (i == 0 || !page.continuesText(local.pages[i - 1]))
+  }
+  if (apart && TEXT in changes.source) changes.conflicts.add(TEXT)
   changes.conflicts.addAll(sharedRemoval.intersect(differentDestinations))
   if (changes.conflicts.isNotEmpty()) return result()
   val copy = incoming.copy(

@@ -1480,7 +1480,7 @@ class NotebookStore internal constructor(
           check(from.info.trashedAt == null && card.trashedAt == null)
           if (to?.draft != null) throw RecordingToRecover(card)
           if (!allowed(from.info) || !allowed(card) || from.info.locked && !card.locked) throw SecurityException("Note not available")
-          val pages = from.pages.filter { it.id in pageIds }.duplicated()
+          val pages = from.pages.filter { it.id in pageIds }.duplicated(among = from.pages)
           require(pages.size == pageIds.size) { "A page is not there any more" }
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()

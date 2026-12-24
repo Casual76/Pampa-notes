@@ -122,24 +122,40 @@ class SamsungUpdateTest {
     val keys = listOf(pageKey, another)
     // Two lines for each page.
     fun NotebookDocument.laidOut() = withFlowingText({ it }) { page ->
-      page.text.value.indexOf('\n').let { first -> if (first < 0) -1 else page.text.value.indexOf('\n', first + 1) }.takeIf { it >= 0 }?.plus(1)
+      page.text.value.indexOf('\n').let { first -> if (first < 0) -1 else page.text.value.indexOf('\n', first + 1) }.takeIf { it in 0 until page.text.value.lastIndex }?.plus(1)
     }
     val first = archive("a\nb\nc\nd\ne", keys = keys)
     val old = store.import(first)
     val local = store.save(old.laidOut())
-    assertEquals(listOf("a\nb", "c\nd", "e"), local.pages.map { it.text.value })
+    assertEquals(listOf("a\nb\n", "c\nd\n", "e"), local.pages.map { it.text.value })
     store.save(local.copy(pages = local.pages.mapIndexed { i, page -> if (i == 1) page.copy(strokes = listOf(ink)) else page }))
     val review = requireNotNull(target.compare(archive("a\nb\nc\nd\ne\nf\ng", keys = keys), layout = { it.laidOut() }) { true })
     assertEquals(setOf(SamsungArea.TEXT), review.changes.source)
     assertEquals(setOf(SamsungArea.INK), review.changes.local)
     val merged = review.commit { true }
-    assertEquals(listOf("a\nb", "c\nd", "e\nf", "g"), merged.pages.map { it.text.value })
+    assertEquals(listOf("a\nb\n", "c\nd\n", "e\nf\n", "g"), merged.pages.map { it.text.value })
     assertEquals(listOf(0, 1, 0, 0), merged.pages.map { it.strokes.size })
     assertTrue((1..3).all { merged.pages[it].continuesText(merged.pages[it - 1]) })
     // A note which is duplicated keeps its text joined too.
     val copy = merged.duplicateContent("copia")
     assertTrue((1..3).all { copy.pages[it].continuesText(copy.pages[it - 1]) })
     assertTrue(copy.hasTheContentOf(merged))
+  }
+
+  /** The pages were put in another order here: which of the pieces has changed over there cannot be said. */
+  @Test fun aTextWhosePagesWentApartIsNotCombined() {
+    val keys = listOf(pageKey, another)
+    fun NotebookDocument.laidOut() = withFlowingText({ it }) { page ->
+      page.text.value.indexOf('\n').let { first -> if (first < 0) -1 else page.text.value.indexOf('\n', first + 1) }.takeIf { it in 0 until page.text.value.lastIndex }?.plus(1)
+    }
+    val local = store.save(store.import(archive("a\nb\nc\nd", keys = keys)).laidOut())
+    assertEquals(2, local.pages.count { it.text.value.isNotEmpty() })
+    store.save(local.copy(pages = local.pages.reversed()))
+    val review = requireNotNull(target.compare(archive("a\nb", keys = keys), layout = { it.laidOut() }) { true })
+    assertFalse(review.canCombine)
+    assertTrue(SamsungArea.TEXT in review.changes.conflicts)
+    // With the same words there is nothing to choose.
+    assertTrue(SamsungArea.TEXT !in requireNotNull(target.compare(archive("a\nb\nc\nd", keys = keys, title = "Altro")) { true }).changes.conflicts)
   }
 
   @Test fun pagesDuplicatedOrDeletedHereAreAlignedByIdentity() {

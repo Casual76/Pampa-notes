@@ -81,7 +81,11 @@ class TextFlowSheetTest {
     ready()
   }
   private val session get() = requireNotNull(model.session)
-  private val texts get() = session.state.value.document.pages.map { it.text.value }
+  /** As they are seen: the return which begins the next page has nothing under it. */
+  private val List<NotePage>.seen get() = mapIndexed { i, page ->
+    if (getOrNull(i + 1)?.continuesText(page) == true) page.text.value.removeSuffix("\n") else page.text.value
+  }
+  private val texts get() = session.state.value.document.pages.seen
   private fun connection(): InputConnection = requireNotNull(sheet().editor.onCreateInputConnection(EditorInfo()))
   private fun press(code: Int, ctrl: Boolean = false) {
     val meta = if (ctrl) KeyEvent.META_CTRL_ON else 0
@@ -92,7 +96,6 @@ class TextFlowSheetTest {
   @Test fun theLineWhichHasNoRoomGoesOnTheNextPageWithTheKeysWhichAreOnTheirWay() {
     open(page("a", "uno\ndue\ntre"), page("z", "altro"))
     val ime = rule.runOnIdle { connection().also { sheet().editor.setSelection(sheet().editor.length()) } }
-    val before = rule.runOnIdle { sheet().visiblePages() }
     rule.runOnIdle { assertTrue(ime.commitText("\nquat", 1)) }
     ready()
     assertEquals(listOf("uno\ndue\ntre", "quat", "altro"), texts)
@@ -106,13 +109,15 @@ class TextFlowSheetTest {
     }
     pause()
     assertEquals(listOf("uno\ndue\ntre", "quattro", "altro"), texts)
-    assertTrue(before.isNotEmpty())
     // One Undo for what was typed after, one for the line which had gone on.
     rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
     ready()
-    rule.runOnIdle { while (session.state.value.canUndo) press(KeyEvent.KEYCODE_Z, ctrl = true) }
-    ready()
+    assertEquals(listOf("uno\ndue\ntre", "quat", "altro"), texts)
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    pause()
     assertEquals(listOf("uno\ndue\ntre", "altro"), texts)
+    assertFalse(session.state.value.canUndo)
+    assertTrue(session.state.value.canRedo)
     assertEquals("who writes is where they were", Triple("a", 11, 11), rule.runOnIdle { caret() })
     rule.runOnIdle { press(KeyEvent.KEYCODE_X) }
     pause()
@@ -195,7 +200,7 @@ class TextFlowSheetTest {
     val note = NotebookDocument(info = NoteInfo(id = "s", conversion = ConversionNotice()), paginated = true,
       pages = listOf(page("a", body), page("b", strokes = listOf(ink))))
     val laid = note.withFlowingText(app)
-    assertEquals(listOf("riga 1\nriga 2\nriga 3", "riga 4\nriga 5\nriga 6", "riga 7\nriga 8"), laid.pages.map { it.text.value })
+    assertEquals(listOf("riga 1\nriga 2\nriga 3", "riga 4\nriga 5\nriga 6", "riga 7\nriga 8"), laid.pages.seen)
     assertEquals(listOf(ink), laid.pages[1].strokes)
     assertTrue(laid.pages.all { it.textEnd(app) == null })
     // One which was imported before is not changed by printing it, and comes out whole.
@@ -214,10 +219,16 @@ class TextFlowSheetTest {
     }
     pause()
     assertEquals(listOf("uno\nX\nY", "due\ntre"), texts)
-    // Undo is one step more, because the command was one: and nothing starts again by itself.
-    rule.runOnIdle { while (session.state.value.canUndo) press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    // The command was one, and so is its Undo: from there nothing starts again by itself.
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
     pause()
     assertEquals(listOf("uno\ndue\ntre"), texts)
+    assertTrue(session.state.value.canRedo)
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Y, ctrl = true) }
+    pause()
+    assertEquals(listOf("uno\nX\nY", "due\ntre"), texts)
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    pause()
     rule.runOnIdle { assertTrue(session.rotatePage()) }
     pause()
     assertEquals("uno\ndue\ntre", texts.joinToString("\n"))
@@ -232,6 +243,136 @@ class TextFlowSheetTest {
     assertEquals(14, texts.size)
     assertEquals(body, texts.joinToString("\n"))
     assertEquals(13, session.state.value.index)
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    ready()
+    assertEquals(listOf(""), texts)
+  }
+
+  /** Two Undo in one breath, before the screen has seen the letter between them. */
+  @Test fun goingBackTwiceDoesNotBeginAgain() {
+    open(page("a", "a\nb\nc\nd"))
+    rule.runOnIdle { assertTrue(sheet().flowText(session, null, null)) }
+    pause()
+    assertEquals(listOf("a\nb\nc", "d"), texts)
+    rule.runOnIdle {
+      sheet().selectPage(session, null, 0)
+      sheet().editor.setSelection(0)
+      connection().commitText("x", 1)
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+      press(KeyEvent.KEYCODE_Z, ctrl = true)
+    }
+    pause()
+    assertEquals(listOf("a\nb\nc\nd"), texts)
+    assertTrue(session.state.value.canRedo)
+  }
+
+  /** A correction which counted on the page of before is not made on another word. */
+  @Test fun aPlaceOfThePageBeforeIsNotAPlaceOfThisOne() {
+    open(page("a", "a\nb\nc"))
+    val ime = rule.runOnIdle { connection().also { sheet().editor.setSelection(5) } }
+    rule.runOnIdle { ime.commitText("\nquattro", 1) }
+    rule.runOnIdle {
+      sheet().flowText()
+      assertEquals(listOf("a\nb\nc", "quattro"), texts)
+      ime.setSelection(0, 1)
+      ime.commitText("!", 1)
+    }
+    pause()
+    assertEquals(listOf("a\nb\nc", "quattro!"), texts)
+    // The one which the keyboard is given afterwards can go where it wants.
+    rule.runOnIdle { connection().run { setSelection(0, 1); commitText("Q", 1) } }
+    pause()
+    assertEquals(listOf("a\nb\nc", "Quattro!"), texts)
+  }
+
+  @Test fun theKeyboardErasesBetweenTwoPagesAlsoInTheMiddleOfItsCommands() {
+    open(page("a", "uno\ndue\ntre"))
+    rule.runOnIdle { sheet().editor.setSelection(11); connection().commitText("\nquattro", 1) }
+    pause()
+    rule.runOnIdle {
+      sheet().editor.setSelection(0)
+      connection().run { beginBatchEdit(); deleteSurroundingText(1, 0); endBatchEdit() }
+    }
+    ready()
+    assertEquals(listOf("uno\ndue\ntrequattro"), texts)
+    rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
+    ready()
+    assertEquals(listOf("uno\ndue\ntre", "quattro"), texts)
+    // Forward, from the end of what is seen of the page above: its return is the letter which goes.
+    rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    rule.runOnIdle { sheet().editor.setSelection(11); assertTrue(connection().deleteSurroundingText(0, 1)) }
+    pause()
+    assertEquals(listOf("uno\ndue\ntrequattro"), texts)
+  }
+
+  /** A sentence in a list which goes on in the next page has no sign there which could be taken away. */
+  @Test fun backspaceInTheMiddleOfAnItemTakesALetter() {
+    open(page("a", "uno\ndue"))
+    val long = "parola".repeat(30)
+    rule.runOnIdle {
+      sheet().editor.setSelection(7)
+      connection().commitText("\n$long", 1)
+      sheet().editor.toggleList(ParagraphList.NUMBERED)
+    }
+    pause()
+    assertEquals(2, texts.size)
+    assertEquals(long, texts.joinToString("").removePrefix("uno\ndue\n"))
+    val last = session.state.value.document.pages.last().id
+    rule.runOnIdle { if (sheet().page.id != last) sheet().selectPage(session, null, 1) }
+    ready()
+    rule.runOnIdle { sheet().editor.setSelection(0); press(KeyEvent.KEYCODE_DEL) }
+    pause()
+    val now = session.state.value.document.pages
+    assertEquals(long.length - 1, texts.joinToString("").removePrefix("uno\ndue\n").length)
+    assertTrue(now.all { page -> page.text.paragraphs.any { it.style.list == ParagraphList.NUMBERED } })
+  }
+
+  /** Who writes in bold goes on in bold on the page which has just begun. */
+  @Test fun theNextPageBeginsAsOneWasWriting() {
+    open(page("a", "uno\ndue\ntre"))
+    rule.runOnIdle {
+      sheet().editor.setSelection(11)
+      sheet().editor.toggleBold()
+      connection().commitText("!", 1)
+      connection().commitText("\n", 1)
+    }
+    ready()
+    assertEquals(listOf("uno\ndue\ntre!", ""), texts)
+    rule.runOnIdle { connection().commitText("q", 1) }
+    pause()
+    assertEquals(listOf(TextSpan(0, 1, TextStyle(bold = true))), session.state.value.page.text.spans)
+  }
+
+  /** The table which is being filled goes to the next page with its line, and its sheet stays open. */
+  @Test fun anOpenTableCanChangePage() {
+    val table = TextTable(id = "conti", offset = 6, rows = listOf(listOf("42")))
+    open(page("a").copy(text = PageText("Totale\n", tables = listOf(table))))
+    rule.runOnIdle { sheet().onEditTable("a", "conti") }
+    ready()
+    val title = app.getString(R.string.qn6_table_edit_title)
+    rule.onNodeWithText(title).assertExists()
+    rule.runOnIdle {
+      val page = session.state.value.page
+      session.edit(page.copy(text = dev.pampa.pampanotes.core.quaderno.text.PageTextEditor(page.text).apply { replace(0, 0, "uno\ndue\n") }.page))
+    }
+    pause()
+    val pages = session.state.value.document.pages
+    assertEquals(listOf(emptyList(), listOf("conti")), pages.map { page -> page.text.tables.map { it.id } })
+    rule.onNodeWithText(title).assertExists()
+    assertNull(model.message)
+  }
+
+  @Test fun aVeryLongTextIsLaidOutAside() {
+    open(page("a"))
+    val body = (1..2_500).joinToString("\n") { "riga $it" }
+    assertTrue(body.length > 20_000)
+    rule.runOnIdle { connection().commitText(body, 1) }
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(50, TimeUnit.MILLISECONDS); texts.size > 1 }
+    ready()
+    assertEquals(834, texts.size)
+    assertEquals(body, session.state.value.document.pages.joinToString("") { it.text.value })
+    assertEquals(833, session.state.value.index)
     rule.runOnIdle { press(KeyEvent.KEYCODE_Z, ctrl = true) }
     ready()
     assertEquals(listOf(""), texts)

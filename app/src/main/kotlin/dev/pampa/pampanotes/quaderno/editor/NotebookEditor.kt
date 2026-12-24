@@ -1103,7 +1103,7 @@ internal fun NotebookEditor(
         canvas?.let { sheet ->
           val split = sheet.measuredOverflow()
           // A line which is taller than this page can have room on a taller one.
-          if (split != null && (split == 0 || !sheet.flowText(session, reading, null))) sheet.continueWriting(session, reading, page.id, split)
+          if (split != null && (split == 0 || !sheet.flowText(session, reading, null, scope))) sheet.continueWriting(session, reading, page.id, split)
         }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
@@ -1244,7 +1244,7 @@ internal fun NotebookEditor(
                 sheet.recordedSince = { session.recordedSince(it) }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
-                sheet.onFlowText = { written -> sheet.flowText(session, reading, written) }
+                sheet.onFlowText = { written -> sheet.flowText(session, reading, written, scope) }
                 sheet.onEraseBetweenPages = { forward -> sheet.eraseBetweenPages(session, reading, forward) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
@@ -2055,17 +2055,20 @@ internal fun NotebookEditor(
       }
     },
   )
-  val activeTableEdit = editingTable?.let { (pid, tid) ->
-    val targetPage = note.pages.firstOrNull { it.id == pid } ?: return@let null
-    val targetTable = targetPage.text.tables.firstOrNull { it.id == tid } ?: return@let null
-    targetPage to targetTable
+  // With its line a table can go to another page, also while it is open.
+  val activeTableEdit = editingTable?.let { (_, tid) ->
+    note.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == tid }?.let { page to it } }
   }
   // M5 / MEDIUM-5 · Pulisce `editingTable` e la bozza tabella in memoria se sparisce (Undo/conflitto) o in sola lettura.
   LaunchedEffect(activeTableEdit, readingOnly) {
     val ids = editingTable ?: return@LaunchedEffect
-    val kept = session.state.value.document.pages.any { p -> p.id == ids.first && p.text.tables.any { it.id == ids.second } }
+    val place = session.state.value.document.pages.firstOrNull { p -> p.text.tables.any { it.id == ids.second } }?.id
+    val kept = place != null
     // A table which was created a moment ago can reach the session before this composition.
-    if (kept && !readingOnly) return@LaunchedEffect
+    if (kept && !readingOnly) {
+      if (place != ids.first) editingTable = place!! to ids.second
+      return@LaunchedEffect
+    }
     if (!kept) onNotice(R.string.qlottobk_table_gone)
     editingTable = null
     editorDrafts?.clearTable()
@@ -2078,7 +2081,7 @@ internal fun NotebookEditor(
     onDelete = {
       val ids = editingTable
       if (ids != null) {
-        val livePage = session.state.value.document.pages.firstOrNull { it.id == ids.first }
+        val livePage = session.state.value.document.pages.firstOrNull { p -> p.text.tables.any { it.id == ids.second } }
         if (livePage != null) {
           val textEditor = PageTextEditor(livePage.text)
           if (textEditor.deleteTable(ids.second)) {

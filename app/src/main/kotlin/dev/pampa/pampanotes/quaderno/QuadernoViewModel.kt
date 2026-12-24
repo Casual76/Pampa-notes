@@ -2709,7 +2709,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun bringTableBack(active: NotebookSession) {
     val (ids, draft) = heldTables.remove(active.noteId) ?: return
-    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    val table = active.state.value.document.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == ids.second } } ?: return
     draft.follow(table)
     editorDrafts.bringBack(ids, draft)
   }
@@ -2719,7 +2719,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val active = session?.takeUnless { relocked } ?: return
     val ids = editorDrafts.editingTable ?: return
     val draft = editorDrafts.table?.takeIf { it.id == ids.second && it.touched } ?: return
-    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    val table = active.state.value.document.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == ids.second } } ?: return
     draft.follow(table)
     val problem = if (draft.passed) null else active.writeTable(context, ids, sanitizeTableRows(draft.rows), draft.headerRow)
     if (!draft.passed && problem == null) return

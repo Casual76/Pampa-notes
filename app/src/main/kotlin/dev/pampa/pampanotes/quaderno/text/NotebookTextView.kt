@@ -266,6 +266,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     batching = false
     settle()
     while (!batching && afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
+    val edge = edgeAfterBatch
+    edgeAfterBatch = null
+    if (edge != null) atEdge(edge)
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -296,6 +299,15 @@ class NotebookTextView(context: Context) : EditText(context) {
     finishEditing()
     invalidatePageInput()
     super.onDetachedFromWindow()
+  }
+
+  internal fun movePageInput() = clipboard.movePageInput()
+
+  /** Who has chosen how to write goes on like that where the caret has gone, if there is no letter there which says it. */
+  internal fun writeLike(style: dev.pampa.pampanotes.core.quaderno.model.TextStyle) {
+    if (!settled || selectionStart != selectionEnd || editor.formatting.style == style) return
+    editor.format { style }
+    notifySelection()
   }
 
   internal fun invalidatePageInput() {
@@ -525,18 +537,33 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var onTextEdge: ((TextEdge) -> Boolean)? = null
 
   internal fun eraseBefore(): Boolean = eraseMarker() || atEdge(TextEdge.ERASE_BEFORE)
+  internal fun eraseAfter(): Boolean = atEdge(TextEdge.ERASE_AFTER)
+
+  /** The return at the end of this text begins the next page: below it nothing can be seen. */
+  internal var goesOn: () -> Boolean = { false }
+  /** The end of what can be seen of the text. */
+  internal val shownEnd get() = if (length() > 0 && text[length() - 1] == '\n' && goesOn()) length() - 1 else length()
+
+  private var edgeAfterBatch: TextEdge? = null
 
   private fun atEdge(edge: TextEdge): Boolean {
     val at = selectionEnd
-    val lines = layout ?: return false
-    if (!isEnabled || !settled || selectionStart != at || at !in 0..length()) return false
+    if (!isEnabled || selectionStart != at || at !in 0..length()) return false
     val there = when (edge) {
       TextEdge.ERASE_BEFORE, TextEdge.BEFORE -> at == 0
-      TextEdge.ERASE_AFTER, TextEdge.AFTER -> at == length()
-      TextEdge.ABOVE -> lines.getLineForOffset(at) == 0
-      TextEdge.BELOW -> lines.getLineForOffset(at) == lines.lineCount - 1
+      // Before the return which nobody sees, Delete takes that away as any other letter.
+      TextEdge.ERASE_AFTER -> at == length()
+      TextEdge.AFTER -> at >= shownEnd
+      TextEdge.ABOVE -> layout?.getLineForOffset(at) == 0
+      TextEdge.BELOW -> layout?.let { it.getLineForOffset(at) >= it.getLineForOffset(shownEnd) } == true
     }
-    return there && onTextEdge?.invoke(edge) == true
+    if (!there || onTextEdge == null) return false
+    if (batching && !changing && !updating && !edits.pending && !isComposingText) {
+      // The keyboard is in the middle of its commands: this one is done when it has finished.
+      edgeAfterBatch = edge
+      return true
+    }
+    return settled && onTextEdge?.invoke(edge) == true
   }
 
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {

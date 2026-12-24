@@ -6,7 +6,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
-import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.PageCursor
 import dev.pampa.pampanotes.quaderno.editor.flowText
@@ -18,10 +17,7 @@ import org.junit.Test
 
 /** Lotto CH · The lines of this Android, of the field where one writes and of the paper: a text goes through its pages and nothing is lost. */
 class LottoCHTextDeviceTest : LongNoteDeviceBench() {
-  private val List<NotePage>.oneText get() = withIndex().joinToString("") { (i, page) ->
-    val line = i > 0 && page.continuesText(this[i - 1]) && page.attributes.getValue("text.flow").startsWith("line")
-    (if (line) "\n" else "") + page.text.value
-  }
+  private val List<NotePage>.oneText get() = joinToString("") { it.text.value }
 
   @Test fun ch01TypedWordsGoThroughTheirPages() = probe("CH01", generate = false) {
     val store = NotebookStore(library)
