@@ -106,6 +106,11 @@ class LottoBSTextTest {
     val dictated = PendingTextEdits().apply { record(4, 0, 11) }
     assertTrue(dictated.commit(chosen, "abc\nOttica\nluce"))
     assertEquals("Ottica", chosen.large())
+    // Pasted without its formatting, the first line is the title and the others are what comes under it.
+    val pasted = PageTextEditor(PageText())
+    pasted.applyPreset(TextPreset.TITLE)
+    assertTrue(pasted.paste(PageText("Ottica\nluce\nva")))
+    assertEquals("Ottica", pasted.large())
     // Chosen at the end of ordinary words, it is for the next line.
     val next = PageTextEditor(PageText("abc"))
     next.select(3, 3)
