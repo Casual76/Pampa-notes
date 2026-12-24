@@ -12,11 +12,14 @@ import kotlinx.coroutines.*
 internal object ClosingNotebooks {
   private val jobs = mutableMapOf<File, MutableSet<Job>>()
 
-  fun release(library: File, editor: NotebookSession) {
-    val task = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.LAZY) {
-      editor.flush()
-      editor.releaseInk()
-    }
+  fun release(library: File, editor: NotebookSession) = release(library) {
+    editor.flush()
+    editor.releaseInk()
+  }
+
+  /** [work] writes something which the successor will read or write again. */
+  fun release(library: File, work: suspend () -> Unit) {
+    val task = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.LAZY) { work() }
     synchronized(jobs) { jobs.getOrPut(library) { mutableSetOf() }.add(task) }
     task.invokeOnCompletion {
       synchronized(jobs) {

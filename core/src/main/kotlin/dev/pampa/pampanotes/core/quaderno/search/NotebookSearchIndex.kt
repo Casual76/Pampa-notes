@@ -224,6 +224,16 @@ class NotebookSearchIndex private constructor(
     }
   }
 
+  /**
+   * D54 · As [remove], and tells whether nothing of the note is left on the disk either: the files are written again
+   * without it, or are gone. False when the disk refuses both: whoever protects the note must know it first.
+   */
+  fun forget(noteId: String, revision: Long): Boolean = synchronized(lock) {
+    if (closed) return false
+    remove(noteId, persist = true, minRevision = revision)
+    (!dirty || !indexFile.exists()) && (!pdfDirty || !pdfFile.exists())
+  }
+
   /** A reservation is valid for one page and one revision, even when two notes share an asset. */
   fun waitingForPdf(page: PendingPdfPage): Boolean = synchronized(lock) {
     val doc = entries[page.noteId]?.doc

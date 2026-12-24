@@ -248,6 +248,31 @@ class N6TextScanShareTest {
     assertTrue("Deve contenere il testo della cella", docXml.contains("Materia"))
   }
 
+  /** Lotto BP · At the end of the longest sheet there is, three scans are still one below the other, and go away together. */
+  @Test fun scansAtTheVeryEndGoUpTogether() {
+    val model = newModel()
+    awaitIdle(model)
+    val note = model.store.save(NotebookDocument(info = NoteInfo(title = "Lunghissima"), pages = listOf(NotePage(height = 10_000_000f)),
+      paginated = false))
+    rule.runOnUiThread { model.open(note.info.id) }
+    awaitIdle(model)
+    val scans = List(3) { writeJpeg("n6-end-$it.jpg", 864, 744 - it) }
+    try {
+      rule.runOnUiThread {
+        model.startScanInEditor(SheetPoint(540.0, 9_999_600.0))
+        model.applyScanResult(FluidScanResult(pdf = null, images = emptyList(), pageCount = 3, title = "Lavagna", pdfFile = null,
+          imageFiles = scans), QuadernoScanFormat.PHOTOS)
+      }
+      awaitIdle(model)
+      val images = model.session!!.state.value.page.images
+      assertEquals(3, images.size)
+      for ((above, below) in images.zipWithNext()) assertTrue("$images", below.top >= above.top + above.height)
+      assertTrue(images.last().let { it.top + it.height } <= 10_000_000f)
+      rule.runOnUiThread { model.session!!.undo() }
+      assertTrue(model.session!!.state.value.page.images.isEmpty())
+    } finally { scans.forEach { it.delete() } }
+  }
+
   @Test fun scannedPageEntersAtChosenPointAndFolderScanCreatesNote() {
     val model = newModel()
     awaitIdle(model)

@@ -118,6 +118,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class QuadernoViewModel @JvmOverloads constructor(
@@ -155,13 +157,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private var searchFlushJob: Job? = null
 
   /** What the last saves still have to write in the index. A sync waits for them, or one of them could undo it. */
-  private val indexWork: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+  private val indexWork = hashSetOf<Job>()
+
+  /** One sync at a time, from the folders it reads to what it writes: an old answer never comes after a new one. */
+  private val indexSync = Mutex()
 
   /** In order, one at a time. [block] never needs the main thread: who waits for it may be holding it. */
   private fun changeIndex(block: suspend () -> Unit) {
     val work = viewModelScope.launch(searchIndexDispatcher, start = CoroutineStart.LAZY) { block() }
-    indexWork += work
-    work.invokeOnCompletion { indexWork -= work }
+    synchronized(indexWork) { indexWork += work }
+    work.invokeOnCompletion { synchronized(indexWork) { indexWork -= work } }
     work.start()
   }
 
@@ -1086,12 +1091,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     store.onNotePurged = null
     store.onBatchPublished = null
     // HIGH-2 / MEDIUM-2 · Flush e close dell'indice sempre sul dispatcher seriale I/O (mai sul main thread, zero race su searchFlushJob).
+    // Whoever opens the app again waits for it: an index written late would bring back a note protected in the meantime.
     val idx = searchIndex
-    CoroutineScope(searchIndexDispatcher).launch {
-      searchFlushJob?.cancel()
-      searchFlushJob = null
-      idx.flush()
-      idx.close()
+    ClosingNotebooks.release(libraryDirectory) {
+      withContext(searchIndexDispatcher) {
+        searchFlushJob?.cancel()
+        searchFlushJob = null
+        idx.flush()
+        idx.close()
+      }
     }
     editorDrafts.clear()
     voiceEdits.clearSensitiveDrafts()
@@ -1194,26 +1202,36 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** H13 · Mantiene l'indice locale allineato al catalogo in background senza mai rileggere tutti gli ZIP a ogni tasto. */
   private fun syncSearchIndexAsync() {
-    val targetVersion = catalogVersion
     indexSyncJob?.cancel()
     indexSyncJob = viewModelScope.launch(Dispatchers.IO) {
       try {
-        val folders = context.notebookFolders()
-        val allowedInfo: (NoteInfo) -> Boolean = { info ->
-          DocumentKind.isSupported(info.kind) && info.id !in catalog.unsupported &&
-            info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
-        }
-        indexWork.toList().joinAll()
-        val report = searchIndex.sync(store, allowedInfo) { ensureActive() }
-        lastSyncUnreadable = report.unreadable
-        syncedCatalogVersion = targetVersion
-        pdfSearch.offer(report.pendingPdfPages)
+        syncSearchIndex()
         withContext(Dispatchers.Main.immediate) { searchRevision++ }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         // Alla prossima ricerca `searchDetailed` sincronizzerà se necessario.
       }
+    }
+  }
+
+  private suspend fun syncSearchIndex() = indexSync.withLock {
+    val version = catalogVersion
+    synchronized(indexWork) { indexWork.toList() }.joinAll()
+    val task = currentCoroutineContext()
+    val report = searchIndex.sync(store, searchable(context.notebookFolders())) { task.ensureActive() }
+    lastSyncUnreadable = report.unreadable
+    syncedCatalogVersion = version
+    pdfSearch.offer(report.pendingPdfPages)
+    report
+  }
+
+  /** What the search may know: never a protected note (D54), nor what is in the trash. */
+  private fun searchable(folders: LibraryPreferences): (NoteInfo) -> Boolean {
+    val unsupported = catalog.unsupported
+    return { info ->
+      info.id !in unsupported && DocumentKind.isSupported(info.kind) && info.trashedAt == null && !info.locked &&
+        info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
     }
   }
 
@@ -1571,26 +1589,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     withContext(Dispatchers.IO) {
       val task = currentCoroutineContext()
       if (query.isBlank()) return@withContext SearchResponse()
-      val folders = context.notebookFolders()
-      val unsupportedIds = catalog.unsupported
-      val allowedInfo: (NoteInfo) -> Boolean = { info ->
-        info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
-          info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
-      }
       val needsSync = syncedCatalogVersion != catalogVersion || searchIndex.indexedCount() == 0 && catalog.notes.isNotEmpty()
       val eligibleIds: Set<String>
       val unreadable: Int
       if (needsSync) {
-        val targetVersion = catalogVersion
-        indexWork.toList().joinAll()
-        val report = searchIndex.sync(store, allowedInfo) { task.ensureActive() }
-        lastSyncUnreadable = report.unreadable
-        syncedCatalogVersion = targetVersion
-        pdfSearch.offer(report.pendingPdfPages)
+        val report = syncSearchIndex()
         eligibleIds = report.eligibleIds
         unreadable = report.unreadable
       } else {
-        eligibleIds = catalog.notes.asSequence().filter(allowedInfo).mapTo(hashSetOf()) { it.id }
+        eligibleIds = catalog.notes.asSequence().filter(searchable(context.notebookFolders())).mapTo(hashSetOf()) { it.id }
         unreadable = maxOf(lastSyncUnreadable, catalog.unreadable)
       }
       searchIndex.search(
@@ -2359,11 +2366,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         // D54 · Its words leave the index before the note is protected on the disk: if the app dies in between, nothing
         // of a protected note is left behind. If the lock fails, refresh() puts them back.
-        withContext(searchIndexDispatcher) {
+        val gone = withContext(searchIndexDispatcher) {
           searchFlushJob?.cancel()
-          searchIndex.remove(id, persist = true, minRevision = active.state.value.document.revision)
+          searchIndex.forget(id, active.state.value.document.revision)
         }
         if (session !== active) return@operation
+        if (!gone) {
+          // The disk does not even let them be deleted: the note stays as it was, instead of looking protected.
+          access = access.settle(id, published = false)
+          refresh()
+          message = context.getString(R.string.qn_write_failed)
+          return@operation
+        }
       }
       val result = active.changeLock(target, matches = { expected ->
         store.inspect(id).revision == expected.revision && store.load(id) == expected
@@ -2810,10 +2824,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         return
       }
       var skipped = refused + selected.size - stagedPdfs.size - stagedPhotos.size - textFiles
+      var password = false
       if (stagedPdfs.isNotEmpty()) {
         // D33 / M6 · PDF condivisi: nuove note a pagine; un PDF danneggiato non distrugge gli altri né le foto.
         var lastImported: NotebookDocument? = null
-        var password = false
         withContext(Dispatchers.IO) {
           for ((pdfFile, pdfTitle) in stagedPdfs) {
             ensureActive()
@@ -2852,27 +2866,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             addedPdf = opened.info.id
           }
           if (skipped > 0 && message == null) {
-            message = context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped)
+            message = context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped) +
+              if (password) "\n" + context.getString(R.string.qlottobq_pdf_password) else ""
           }
           return
         }
         if (opened != null) addedPdf = opened.info.id
       }
-      // H3 / H8 · Foto e testo: espone `openNote` solo se classificata, non nel cestino, non in conflitto e non bloccata/coperta.
-      val activeState = session?.state?.value
-      val openInfo = activeState?.document?.info?.takeIf { info ->
-        activeState.save != SaveState.CONFLICT &&
-          info.trashedAt == null &&
-          (!info.locked || (!relocked && info.id in unlockedNoteIds)) &&
-          folders.classified(info.folderId) &&
-          !folders.inTrash(info.folderId)
-      }
-      val readable = catalog.notes.filter {
-        it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) &&
-          it.trashedAt == null && !it.locked && it.id != session?.noteId &&
-          folders.classified(it.folderId) && !folders.inTrash(it.folderId)
-      }
-      val targets = LibraryOrder.byLastOpened(readable, device.opened.at).take(MAX_SHARE_TARGETS)
+      val (openInfo, targets) = shareDestinations(folders)
       // Something shared before is still waiting for its note: nothing of it is lost, the two go together. The very same
       // thing again is only somebody who thought that it had not arrived.
       val previous = incomingShare
@@ -2896,15 +2897,34 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         // Its sheet can still be sent away meanwhile: then only what has just arrived asks for a note.
         val before = waiting?.takeIf { incomingShare === it }
-        incomingShare = if (before == null) IncomingPhotoShare(batchDir, stagedPhotos.toList(), openInfo, targets, words, title, skipped)
+        incomingShare = if (before == null) IncomingPhotoShare(batchDir, stagedPhotos.toList(), openInfo, targets, words, title, skipped,
+            password = password)
           else IncomingPhotoShare(batchDir, photos + stagedPhotos, openInfo, targets, together, before.title.ifEmpty { title },
-            skipped + before.skipped + before.files.size - photos.size, together = true)
+            skipped + before.skipped + before.files.size - photos.size, together = true, password = password || before.password)
         keepBatch = true
         if (previous != null) withContext(Dispatchers.IO) { deleteShareTree(previous.batchDir) }
       }
     } finally {
       if (!keepBatch) withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(batchDir) }
     }
+  }
+
+  /** H3 / H8 · La nota aperta solo se classificata, non nel cestino, non in conflitto e non bloccata/coperta, poi le altre. */
+  private fun shareDestinations(folders: LibraryPreferences): Pair<NoteInfo?, List<NoteInfo>> {
+    val activeState = session?.state?.value
+    val open = activeState?.document?.info?.takeIf { info ->
+      activeState.save != SaveState.CONFLICT &&
+        info.trashedAt == null &&
+        (!info.locked || (!relocked && info.id in unlockedNoteIds)) &&
+        folders.classified(info.folderId) &&
+        !folders.inTrash(info.folderId)
+    }
+    val readable = catalog.notes.filter {
+      it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) &&
+        it.trashedAt == null && !it.locked && it.id != session?.noteId &&
+        folders.classified(it.folderId) && !folders.inTrash(it.folderId)
+    }
+    return open to LibraryOrder.byLastOpened(readable, device.opened.at).take(MAX_SHARE_TARGETS)
   }
 
   /**
@@ -2925,6 +2945,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!flushAndCloseActive()) return false
     previousNotes = emptyList()
     return true
+  }
+
+  /** Photos which a note has taken and is still writing: no cleaning removes them, or a save to repeat would not find them. */
+  private val taken: MutableSet<File> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+  private fun deleteShareTree(file: File) = deleteTree(file, taken)
+
+  /** The note on the disk has it, or will never have it. */
+  private fun letGo(file: File) {
+    taken -= file
+    file.delete()
+    file.parentFile?.delete()
+  }
+
+  /** All or none, in one step of Undo. From here on the files are of the note. */
+  private fun NotebookSession.take(pageId: String, photos: List<Pair<PageImage, File>>): Boolean {
+    val files = photos.map { it.second }
+    taken += files
+    return addImages(pageId, photos, ::letGo).also { if (!it) taken -= files.toSet() }
   }
 
   fun dismissIncomingShare() {
@@ -3164,13 +3203,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         waiting = placed.map { it.second }
         return
       }
-      fun saved(file: File) {
-        file.delete()
-        batchDir.delete()
-      }
       // By themselves they are one change: one Undo takes them all away.
       if (!afterText && placed.isNotEmpty()) {
-        if (active.addImages(active.state.value.page.id, placed, ::saved)) {
+        if (active.take(active.state.value.page.id, placed)) {
           placed.mapTo(ownedBySession) { it.second }
           added = placed.size
         } else refused = true
@@ -3189,13 +3224,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           blockedByLock = active.state.value.document.info.locked && !canMutate()
           break
         }
-        val taken = try {
-          if (fitted == null) active.addImage(page.id, image, file) { saved(file) }
-          else active.addTextPhoto(page.id, fitted, file, PhotoCursor(page.text.value, end)) { saved(file) }
-        } catch (_: IllegalArgumentException) {
-          false
+        val accepted = if (fitted == null) active.take(page.id, listOf(image to file)) else {
+          taken += file
+          try {
+            active.addTextPhoto(page.id, fitted, file, PhotoCursor(page.text.value, end)) { letGo(file) }
+          } catch (_: IllegalArgumentException) {
+            false
+          }.also { if (!it) taken -= file }
         }
-        if (taken) {
+        if (accepted) {
           ownedBySession += file
           added++
         } else refused = true
@@ -3217,7 +3254,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         batchDir.listFiles()?.forEach { f -> if (f !in ownedBySession && f !in waiting) deleteShareTree(f) }
         batchDir.delete()
       }
-      if (waiting.isNotEmpty()) incomingShare = share.copy(files = waiting, text = null, skipped = 0, together = false)
+      if (waiting.isNotEmpty()) withContext(NonCancellable) {
+        // Meanwhile another note may have been opened.
+        val (open, others) = shareDestinations(context.notebookFolders())
+        incomingShare = share.copy(files = waiting, openNote = open, targets = others, text = null, skipped = 0, together = false,
+          password = false)
+      }
     }
   }
 
@@ -4565,7 +4607,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 val pageIndex = active.state.value.document.pages.indexOfFirst { it.id == page.id }
                 if (pageIndex >= 0) active.showPage(pageIndex)
                 // M8 · One change: the continuous sheet grows with them, and one Undo takes them all away.
-                if (active.addImages(page.id, placed) { it.delete() }) owned += copies
+                if (active.take(page.id, placed)) owned += copies
                 if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
                 if (!active.flush()) message = context.getString(R.string.qn_failed)
                 refresh()
@@ -4662,7 +4704,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                 val active = requireNotNull(session)
                 val targetPageId = active.state.value.page.id
                 if (active.state.value.save != SaveState.CONFLICT &&
-                  active.addImages(targetPageId, placed) { it.delete() }) owned += copies
+                  active.take(targetPageId, placed)) owned += copies
                 if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
                 if (!active.flush()) message = context.getString(R.string.qn_failed)
                 refresh()
@@ -4777,18 +4819,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val targetTop = nextTop.toFloat()
         val needed = targetTop + probe.height + 120f
         if (!paginated && needed > workingPage.height) {
-          workingPage = workingPage.copy(height = needed.coerceAtMost(10_000_000f))
+          workingPage = workingPage.copy(height = needed.coerceAtMost(LONGEST_SHEET))
         }
         val clampedTop = if (paginated) {
           if (targetTop + probe.height > workingPage.height) crowded = true
           targetTop.coerceIn(0f, (workingPage.height - probe.height).coerceAtLeast(0f))
-        } else {
-          targetTop.coerceIn(0f, (10_000_000f - probe.height).coerceAtLeast(0f))
-        }
+        } else targetTop
         probe.copy(left = (workingPage.width - probe.width) / 2f, top = clampedTop)
       }
       out += placed to file
       nextTop = (placed.top + placed.height + 40f).toDouble()
+    }
+    if (!paginated) {
+      // The longest sheet there is ends here: they go up all together, still one below the other.
+      val beyond = out.maxOfOrNull { (image, _) -> image.top + image.height - LONGEST_SHEET } ?: 0f
+      return if (beyond <= 0f) out else out.map { (image, file) -> image.copy(top = (image.top - beyond).coerceAtLeast(0f)) to file }
     }
     if (!crowded) return out
     // Each one a little further down than the one before, as far as the tallest still fits.
@@ -5089,6 +5134,7 @@ private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20
 private const val MAX_SHARE_PDF_BYTES = 512L shl 20
 private const val MAX_SHARE_TOTAL_BYTES = 512L shl 20
 private const val SHARE_DIR = "incoming-share"
+private const val LONGEST_SHEET = 10_000_000f
 private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
 private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
@@ -5114,10 +5160,11 @@ private fun isPdfFile(file: File): Boolean {
     head[3] == 'F'.code.toByte() && head[4] == '-'.code.toByte()
 }
 
-private fun deleteShareTree(file: File) {
-  if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return
+/** Everything but what is [kept]: a folder which holds some of it stays too. */
+private fun deleteTree(file: File, kept: Set<File>) {
+  if (file in kept || !file.exists() && !Files.isSymbolicLink(file.toPath())) return
   if (!Files.isSymbolicLink(file.toPath())) {
-    file.listFiles()?.forEach(::deleteShareTree)
+    file.listFiles()?.forEach { deleteTree(it, kept) }
   }
   file.delete()
 }

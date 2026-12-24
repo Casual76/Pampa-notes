@@ -118,13 +118,9 @@ private fun String.occurrences(
   if (term == null) return found
   val apart = found.map { it.first }.notTouching()
   var count = 0
-  SearchText.scanMatches(this, term, checkCancelled) { start, end ->
-    val range = start until end
-    if (apart(range)) {
-      found += range to false
-      count++
-    }
-    count < limit
+  SearchText.scanMatches(this, term, checkCancelled, taken = { start, end -> !apart(start until end) }) { start, end ->
+    found += (start until end) to false
+    ++count < limit
   }
   found.sortBy { it.first.first }
   return found.take(limit)

@@ -111,6 +111,28 @@ class LottoBQBeginTest {
     until("found again") { model.indexed("segretissima") == listOf(note) }
   }
 
+  /** D54 · The disk refuses to forget the words: better a note which says it is not protected than one which only looks so. */
+  @Test fun withoutCleaningTheIndexANoteIsNotProtected() {
+    val note = store.save(NotebookDocument(info = NoteInfo(title = "Diario"), pages = listOf(NotePage(text = PageText("segretissima"))))).info.id
+    val index = File(app.noBackupFilesDir, "quaderno-search")
+    val yes = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
+    model.open(note); model.settle()
+    until("found") { model.indexed("segretissima") == listOf(note) }
+    model.searchIndex.flush()
+    assertTrue(index.setWritable(false))
+    try {
+      model.toggleActiveNoteLock(yes); model.settle()
+      assertFalse(model.session!!.state.value.document.info.locked)
+      assertFalse(store.load(note).info.locked)
+      assertEquals(app.getString(R.string.qn_write_failed), model.message)
+      assertFalse(model.relocked)
+    } finally { assertTrue(index.setWritable(true)) }
+    until("found again") { model.indexed("segretissima") == listOf(note) }
+    model.dismissMessage()
+    model.toggleActiveNoteLock(yes); model.settle()
+    assertTrue(store.load(note).info.locked)
+  }
+
   @Test fun aNoteBroughtBackWithItsFolderIsFoundAgain() {
     runBlocking { app.libraryPreferences.updateData { LibraryPreferences().put("storia", LibraryFolder("Storia")) } }
     fun save(folder: String, word: String) = store.save(NotebookDocument(info = NoteInfo(title = word, folderId = folder),

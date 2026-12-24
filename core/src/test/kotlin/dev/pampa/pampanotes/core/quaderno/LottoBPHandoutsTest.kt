@@ -2,6 +2,8 @@ package dev.pampa.pampanotes.core.quaderno
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.output.RasterPdf
+import dev.pampa.pampanotes.core.quaderno.output.RasterPdfFull
 import dev.pampa.pampanotes.core.quaderno.storage.CurrentCopy
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -52,11 +54,12 @@ class LottoBPHandoutsTest {
   @Test fun heavyPagesGoInMoreFiles() {
     val (book, _) = asset("%PDF-1.7\nscansioni\n%%EOF\n", "application/pdf")
     val note = NotebookDocument(pages = List(9) { NotePage(pdf = PdfBackground(book, it)) }, paginated = true)
-    val noise = java.util.Random(7)
-    val renderer = PdfProjection { _, indices, writer ->
-      // About 3,000 bytes each: noise does not get smaller.
-      indices.forEach { _ -> writer.page(300, 400, 40, 25) { _, pixels -> for (i in pixels.indices) pixels[i] = 0xFF000000.toInt() or noise.nextInt(1 shl 24) } }
+    // About 3,000 bytes each: noise does not get smaller. The same page always has the same one.
+    fun draw(writer: RasterPdf, page: Int) {
+      val noise = java.util.Random(page.toLong())
+      writer.page(300, 400, 40, 25) { _, pixels -> for (i in pixels.indices) pixels[i] = 0xFF000000.toInt() or noise.nextInt(1 shl 24) }
     }
+    val renderer = PdfProjection { _, indices, writer -> indices.forEach { draw(writer, it) } }
     fun copy(limit: Long): CurrentCopy {
       val scratch = temp.newFolder()
       return CurrentCopy(scratch, null, renderer, null, limit) { _, _, out -> out.write("%PDF-1.7".toByteArray()) }
@@ -67,7 +70,14 @@ class LottoBPHandoutsTest {
     assertEquals("two fit in each", 5, files.size)
     assertTrue(files.keys.all { it.bytes <= 8_000 })
     assertEquals(listOf(0, 1, 0, 1, 0, 1, 0, 1, 0), clean.pages.map { it.pdf!!.index })
-    assertThrows("not even one fits", IllegalArgumentException::class.java) { copy(1_000).prepare(note) }
+    for ((asset, pages) in files) {
+      val expected = temp.newFile()
+      expected.outputStream().use { out ->
+        RasterPdf(out, pages.size).run { pages.forEach { draw(this, clean.pages.indexOf(it)) }; finish() }
+      }
+      assertEquals("each file has its own pages, in order", NotebookArchive.sha256(expected), asset.sha256)
+    }
+    assertThrows("not even one fits", RasterPdfFull::class.java) { copy(1_000).prepare(note) }
   }
 
   @Test fun photosWhichArriveTogetherGoAwayTogether() {
@@ -123,10 +133,15 @@ class LottoBPHandoutsTest {
       paginated = false), mapOf(photo.sha256 to file)), store::save)
     assertTrue(long.duplicatePicture(long.state.value.page.id, last))
     assertTrue(long.state.value.page.images.last().let { it.top + it.height } <= 10_000_000f)
-    val sideways = image.copy(left = 200f, top = 500f, width = 600f, height = 100f, rotation = 90f)
-    val fixedSide = session(paginated = true, sideways, file)
-    assertTrue(fixedSide.duplicatePicture(fixedSide.state.value.page.id, sideways.copy(top = 640f)))
-    assertEquals("its lowest corner is on the page", 650f, fixedSide.state.value.page.images.last().top)
+    // Turned, what counts is what is seen of it: here from 100 to 900 and from side to side of the page.
+    val sideways = image.copy(left = 350f, top = -200f, width = 800f, height = 1_400f, rotation = 90f)
+    val wide = NotebookSession(store.save(NotebookDocument(pages = listOf(NotePage(width = 1_500f, height = 1_000f, images = listOf(sideways))),
+      paginated = true), mapOf(photo.sha256 to file)), store::save)
+    assertTrue(wide.duplicatePicture(wide.state.value.page.id, sideways))
+    val beside = wide.state.value.page.images.last()
+    assertEquals(listOf(382f, -168f), listOf(beside.left, beside.top))
+    assertTrue(wide.duplicatePicture(wide.state.value.page.id, beside.copy(top = -120f)))
+    assertEquals("its lowest corner is on the page", -100f, wide.state.value.page.images.last().top)
 
     // On a page which has its own size the copy stays inside.
     val fixed = session(paginated = true, image, file)

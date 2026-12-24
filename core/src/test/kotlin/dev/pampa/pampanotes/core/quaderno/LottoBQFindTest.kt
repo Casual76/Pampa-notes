@@ -32,6 +32,9 @@ class LottoBQFindTest {
     assertEquals(listOf("ana", "ana"), found.map { it.word() })
     assertEquals(listOf(2, 10), found.map { it.start })
     assertTrue(found.all { it.exact })
+    // What is turned down because it touches the asked one does not hide the next.
+    val row = note(PageText("àaaaà")).findTyped("aa").matches
+    assertEquals(listOf(1 to true, 3 to false), row.map { it.start to it.exact })
     val many = note(PageText("papà papa ".repeat(4)))
     assertEquals(8, many.findTyped("papa").matches.size)
     assertTrue(many.findTyped("papa", limit = 7).truncated)

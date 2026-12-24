@@ -392,13 +392,16 @@ class NotebookSession private constructor(
     val document = current.value.document
     val page = document.pages.firstOrNull { it.id == pageId } ?: return false
     if (finished || page.images.size >= 10_000) return false
-    // Turned, a photo reaches further down than its own height.
-    val lowest = if (document.paginated) page.height.toDouble() else MAX_SHEET
-    val maxTop = (lowest - source.halfReach() - source.height / 2.0).coerceAtLeast(0.0).toFloat()
+    // Turned, a photo takes a room of its own: what counts is what is seen of it. One larger than the paper stays there.
+    fun moved(from: Float, size: Float, reach: Double, paper: Double): Float {
+      val least = reach - size / 2.0
+      val most = paper - reach - size / 2.0
+      return if (least > most) from else (from + 32.0).coerceIn(least, most).toFloat()
+    }
     val copy = source.copy(
       id = java.util.UUID.randomUUID().toString(),
-      left = (source.left + 32f).coerceIn(0f, (page.width - source.width).coerceAtLeast(0f)),
-      top = (source.top + 32f).coerceIn(0f, maxTop),
+      left = moved(source.left, source.width, source.halfReach(across = true), page.width.toDouble()),
+      top = moved(source.top, source.height, source.halfReach(), if (document.paginated) page.height.toDouble() else MAX_SHEET),
       locked = false,
     )
     val sheet = page.reaching(copy, document.paginated)

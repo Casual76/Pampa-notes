@@ -77,10 +77,11 @@ internal fun NotePage.reaching(image: PageImage, paginated: Boolean): NotePage {
 
 internal const val MAX_SHEET = 10_000_000.0
 
-/** From the middle of the photo to its lowest corner. */
-internal fun PageImage.halfReach(): Double {
+/** From the middle of the photo to its lowest corner, or [across] to the one furthest aside. */
+internal fun PageImage.halfReach(across: Boolean = false): Double {
   val turn = Math.toRadians(rotation.toDouble())
-  return (abs(width * sin(turn)) + abs(height * cos(turn))) / 2
+  return if (across) (abs(width * cos(turn)) + abs(height * sin(turn))) / 2
+    else (abs(width * sin(turn)) + abs(height * cos(turn))) / 2
 }
 
 internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePage? {

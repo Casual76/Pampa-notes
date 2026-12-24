@@ -376,17 +376,21 @@ private suspend fun FluidPageTextLayout.findOnPage(
     val normVal = normalized.value
     var normCursor = 0
     var count = 0
+    var reached = 0
     while (normCursor < normVal.length && count < limit) {
       task.ensureActive()
       val hit = normVal.indexOf(normTerm, normCursor)
       if (hit < 0) break
       val from = normalized.starts[hit]
       val to = normalized.ends[hit + normTerm.length - 1]
-      if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to) && apart(from until to)) {
+      // Two matches side by side in the plain letters can share a joined one of the page.
+      if (from in reached until to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to) &&
+        apart(from until to)) {
         ranges += from until to
+        reached = to
         count++
-      }
-      normCursor = hit + normTerm.length
+        normCursor = hit + normTerm.length
+      } else normCursor = hit + 1
     }
   }
   val found = mutableListOf<PdfMatch>()

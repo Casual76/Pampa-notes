@@ -907,6 +907,20 @@ class OtherAppsTest {
     assertTrue(store.load("aperta").pages.single().text.value.startsWith("Appunti\nDa leggere"))
   }
 
+  /** Lotto BQ · Together with a photo a PDF with a password stays out, and it is said why. */
+  @Test fun aPdfWithAPasswordAmongOtherFilesSaysSo() {
+    note("aperta", "Appunti")
+    start(open = "aperta")
+    QuadernoViewModel::class.java.getDeclaredField("media").apply { isAccessible = true }
+      .set(model, NotebookMedia(app, model.store, { _, _ -> object : NotebookPdf by TwoPages() { override val locked = true } }))
+    val pdf = other.offer("Protetta.pdf", "application/pdf", "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".encodeToByteArray())
+    arrive(send(null, pdf, other.offer("sole.png", "image/png", photo()), type = "*/*"))
+    assertTrue(model.incomingShare!!.password)
+    rule.onNodeWithText(app.getString(R.string.qlottobq_pdf_password), substring = true).assertExists()
+    openNote(addedPhoto)
+    assertEquals(1, page.images.size)
+  }
+
   private class TwoPages : NotebookPdf {
     override val count = 2
     override val locked = false
