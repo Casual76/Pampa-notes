@@ -351,10 +351,11 @@ private suspend fun FluidPageTextLayout.findOnPage(
     }
     positions[length] = text.length
   }
-  val found = mutableListOf<PdfMatch>()
+  // As it is written, and without accents or joined letters: one page can have the same word in both ways.
+  val ranges = mutableListOf<IntRange>()
   var start = 0
   val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).also { it.setText(flat) } }
-  while (start < flat.length && found.size < limit) {
+  while (start < flat.length && ranges.size < limit) {
     task.ensureActive()
     val from = flat.indexOf(term, start, ignoreCase = true)
     if (from < 0) break
@@ -363,40 +364,44 @@ private suspend fun FluidPageTextLayout.findOnPage(
       start = from + 1
       continue
     }
-    val left = (from - 32).coerceAtLeast(0)
-    val right = minOf(to + 48, flat.length)
+    ranges += from until to
+    start = to
+  }
+  // M9 · Senza accenti e con le legature dei PDF scomposte (es. «gravita» -> «gravità», «fisica» -> «ﬁsica»).
+  val normTerm = SearchText.normalizeQuery(term)
+  if (normTerm.length >= 2) {
+    val normalized = SearchText.normalizeWithMap(flat)
+    val normVal = normalized.value
+    var normCursor = 0
+    var count = 0
+    while (normCursor < normVal.length && count < limit) {
+      task.ensureActive()
+      val hit = normVal.indexOf(normTerm, normCursor)
+      if (hit < 0) break
+      val from = normalized.starts[hit]
+      val to = normalized.ends[hit + normTerm.length - 1]
+      if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to)) {
+        ranges += from until to
+        count++
+      }
+      normCursor = hit + normTerm.length
+    }
+  }
+  val found = mutableListOf<PdfMatch>()
+  var end = 0
+  for (range in ranges.sortedBy { it.first }) {
+    if (found.size == limit) break
+    task.ensureActive()
+    // The same word, found twice.
+    if (range.first < end) continue
+    end = range.last + 1
+    val left = (range.first - 32).coerceAtLeast(0)
+    val right = minOf(end + 48, flat.length)
     val snippet = flat.substring(
       if (boundaries.isBoundary(left)) left else boundaries.following(left),
       if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
     ).trim()
-    val boxes = boxes(positions[from] until positions[to])
-    found.add(PdfMatch(page, snippet, boxes))
-    start = to
-  }
-  if (found.isNotEmpty()) return found
-  // M9 · Ripiego senza accenti e con scomposizione delle legature PDF (es. «gravita» -> «gravità», «fisica» -> «ﬁsica»).
-  val normTerm = SearchText.normalizeQuery(term)
-  if (normTerm.length < 2) return found
-  val normalized = SearchText.normalizeWithMap(flat)
-  val normVal = normalized.value
-  var normCursor = 0
-  while (normCursor < normVal.length && found.size < limit) {
-    task.ensureActive()
-    val hit = normVal.indexOf(normTerm, normCursor)
-    if (hit < 0) break
-    val from = normalized.starts[hit]
-    val to = normalized.ends[hit + normTerm.length - 1]
-    if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to)) {
-      val left = (from - 32).coerceAtLeast(0)
-      val right = minOf(to + 48, flat.length)
-      val snippet = flat.substring(
-        if (boundaries.isBoundary(left)) left else boundaries.following(left),
-        if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
-      ).trim()
-      val boxes = boxes(positions[from] until positions[to])
-      found.add(PdfMatch(page, snippet, boxes))
-    }
-    normCursor = hit + normTerm.length
+    found.add(PdfMatch(page, snippet, boxes(positions[range.first] until positions[end])))
   }
   return found
 }

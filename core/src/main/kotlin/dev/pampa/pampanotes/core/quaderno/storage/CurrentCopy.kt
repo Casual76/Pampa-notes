@@ -37,17 +37,20 @@ internal class CurrentCopy(
     val pages = mutableMapOf<PdfBackground, PdfBackground>()
     for ((asset, refs) in backgrounds) {
       val renderer = requireNotNull(pdf) { "A PDF background requires a clean page projection" }
-      val prepared = File.createTempFile("pages", ".pdf", scratch)
       original(id, asset) { source ->
-        prepared.outputStream().buffered().use { output ->
-          val writer = RasterPdf(output, refs.size)
-          renderer.writePages(source, refs.map { it.index }, writer)
-          writer.finish()
+        // A whole book does not fit in one file of drawn pages: the copy holds as many as it takes.
+        for (part in refs.chunked(PAGES_IN_A_FILE)) {
+          val prepared = File.createTempFile("pages", ".pdf", scratch)
+          prepared.outputStream().buffered().use { output ->
+            val writer = RasterPdf(output, part.size)
+            renderer.writePages(source, part.map { it.index }, writer)
+            writer.finish()
+          }
+          prepared.requireSignature("%PDF-".encodeToByteArray())
+          val clean = include(prepared, "application/pdf")
+          part.forEachIndexed { index, ref -> pages[ref] = PdfBackground(clean, index) }
         }
       }
-      prepared.requireSignature("%PDF-".encodeToByteArray())
-      val clean = include(prepared, "application/pdf")
-      refs.forEachIndexed { index, ref -> pages[ref] = PdfBackground(clean, index) }
     }
     val cleaned = note.recordings.flatMap { it.parts }.associate { it.id to cleanAudio(id, it) }
     val trimmedParts = note.recordings.flatMap { it.parts }.filter { it.isTrimmed }
@@ -105,6 +108,10 @@ internal class CurrentCopy(
         )
       },
     )
+  }
+
+  private companion object {
+    const val PAGES_IN_A_FILE = 256
   }
 
   /** A part before the cut, and how long what is kept of it lasts in the new file. */

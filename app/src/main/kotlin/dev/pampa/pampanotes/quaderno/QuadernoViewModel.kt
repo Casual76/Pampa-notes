@@ -2908,7 +2908,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTint(folders.tint(folder))
         .withPaperTemplate(folders.template(folder))
       // H2 · Convalida e dispone tutte le foto PRIMA di creare la nota, così non resta mai una nota vuota orfana.
-      val placed = withContext(Dispatchers.IO) { stagePlacements(template, share.files) }
+      val placed = withContext(Dispatchers.IO) { stagePlacements(template, share.files, paginated = false) }
       if (incomingShare !== share) return@operation
       if (placed.isEmpty() && share.text == null) {
         incomingShare = null
@@ -2989,7 +2989,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         // Lotto BH · Calcola la geometria delle foto sulla vera pagina di destinazione (`last()` se precede testo).
         val geometryPage = if (share.text != null) state.document.pages.last() else state.page
-        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files) }
+        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files, state.document.paginated) }
         // The sheet stays open while the photos are read. Sent away meanwhile, its files are already gone.
         if (incomingShare !== share) return@operation
         // Lotto BH · Ricontrolla sessione e autorizzazione D54 dopo la sospensione IO (es. app in background -> relock).
@@ -3019,7 +3019,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         // Without a text the photos go where the note opens, which is the page read last.
         val geometryPage = if (share.text != null) doc.pages.last()
           else reading.lastPage(doc).let { shown -> doc.pages.firstOrNull { it.id == shown } } ?: doc.pages.first()
-        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files) }
+        val placed = withContext(Dispatchers.IO) { stagePlacements(geometryPage, share.files, doc.paginated) }
         if (incomingShare !== share) return@operation
         incomingShare = null
         var handedOff = false
@@ -3085,17 +3085,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorPlace.arrival = state.page.textMatchAt(state.index, start, end)
   }
 
-  private suspend fun stagePlacements(page: NotePage, staged: List<File>): List<Pair<PageImage, File>> {
-    var offsetY = 240.0
-    val out = mutableListOf<Pair<PageImage, File>>()
-    for (file in staged) {
-      val center = SheetPoint(page.width / 2.0, offsetY.coerceAtMost(page.height - 120.0).coerceAtLeast(120.0))
-      val image = media.placeImage(file, page, center)
-      out += image to file
-      offsetY += image.height + 40.0
-    }
-    return out
-  }
+  /** One below the other. A continuous sheet grows with them; on a page which is full each shows a strip of its own. */
+  private suspend fun stagePlacements(page: NotePage, staged: List<File>, paginated: Boolean): List<Pair<PageImage, File>> =
+    stagePlacementsFrom(page, staged, SheetPoint(page.width / 2.0, 240.0), paginated).first
 
   /**
    * H2 · Trasferisce la proprietà dei file accettati a `NotebookSession.addImage` (`onSaved` cancella il file e la
@@ -4127,9 +4119,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun receivePhoto(pageId: String, center: SheetPoint, incoming: IncomingPhoto): Boolean {
     val active = session ?: return false
-    val page = active.state.value.page
-    if (busy || relocked || !viewModelScope.isActive || page.id != pageId ||
+    val state = active.state.value
+    val index = state.document.pages.indexOfFirst { it.id == pageId }
+    if (busy || relocked || !viewModelScope.isActive || index < 0 || incoming.paste && index != state.index ||
       aria.state.value != null || !incoming.destinationAvailable()) return false
+    // Dropped on another of the pages in view: it is the page it falls on, not the one written last.
+    active.showPage(index)
+    val page = active.state.value.page
     operation(R.string.qn_photo_failed) { placePhoto(active, page, center, incoming) }
     return true
   }
@@ -4724,6 +4720,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     var workingPage = page
     var nextTop = 0.0
     var maxBottom = page.height
+    var stacked = 0
     for ((index, file) in staged.withIndex()) {
       val probe = media.placeImage(file, workingPage, firstCenter)
       val placed = if (index == 0) {
@@ -4739,7 +4736,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           workingPage = workingPage.copy(height = needed.coerceAtMost(10_000_000f))
         }
         val clampedTop = if (paginated) {
-          targetTop.coerceIn(0f, (workingPage.height - probe.height).coerceAtLeast(0f))
+          val lowest = (workingPage.height - probe.height).coerceAtLeast(0f)
+          if (targetTop <= lowest) targetTop.coerceAtLeast(0f) else (lowest - 48f * stacked++).coerceAtLeast(0f)
         } else {
           targetTop.coerceIn(0f, (10_000_000f - probe.height).coerceAtLeast(0f))
         }

@@ -15,6 +15,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -300,6 +301,23 @@ class NotebookPdfReaderTest {
       val match = reader.findOnPage(note, 0, "caffe", expected = requireNotNull(position)).matches.first()
       assertEquals(0f, match.bounds.first().left, .001f)
       assertEquals(listOf(2), requests)
+    } finally { reader.dispose() }
+  }
+
+  /** Lotto BP · A handout has the title in capitals and the text with joined letters: both are the same word. */
+  @Test fun theSameWordIsFoundInEveryWayItIsWrittenOnThePage() = runBlocking {
+    val note = save()
+    val reader = NotebookPdfReader(note.info.id, media)
+    val value = "FISICA 1. La \uFB01sica studia. Universita di Pisa, universit\u00E0 di Roma, fisica"
+    supply = { layout(if (it == 2) value else "") }
+    try {
+      val places = reader.find(note, "fisica").matches.filter { it.page.index == 0 }.map { (it.bounds.first().left * 100).roundToInt() }
+      assertEquals(listOf(value.indexOf("FISICA"), value.indexOf('\uFB01'), value.lastIndexOf("fisica")), places)
+      val cities = reader.find(note, "universita").matches.filter { it.page.index == 0 }
+      assertEquals(2, cities.size)
+      assertTrue(cities[1].snippet.contains("Roma"))
+      // Written with its accent it finds both too, once each.
+      assertEquals(2, reader.find(note, "universit\u00E0").matches.count { it.page.index == 0 })
     } finally { reader.dispose() }
   }
 

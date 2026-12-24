@@ -369,8 +369,25 @@ class NotebookSession private constructor(
     pendingFiles[image.asset.sha256] = source
     pendingCleanup[image.id] = onSaved
     retained[image.asset.sha256] = image.asset
-    editFrom(page, page.copy(images = page.images + image))
+    val sheet = page.reaching(image, current.value.document.paginated)
+    editFrom(page, sheet.copy(images = sheet.images + image))
     return true
+  }
+
+  /** A copy a little further down, whole: on a continuous sheet the paper follows it. */
+  @Synchronized fun duplicatePicture(pageId: String, source: PageImage): Boolean {
+    val document = current.value.document
+    val page = document.pages.firstOrNull { it.id == pageId } ?: return false
+    if (finished || page.images.size >= 10_000) return false
+    val maxTop = if (document.paginated) (page.height - source.height).coerceAtLeast(0f) else 9_999_000f
+    val copy = source.copy(
+      id = java.util.UUID.randomUUID().toString(),
+      left = (source.left + 32f).coerceIn(0f, (page.width - source.width).coerceAtLeast(0f)),
+      top = (source.top + 32f).coerceIn(0f, maxTop),
+      locked = false,
+    )
+    val sheet = page.reaching(copy, document.paginated)
+    return editFrom(page, sheet.copy(images = sheet.images + copy)) != null
   }
 
   /**
