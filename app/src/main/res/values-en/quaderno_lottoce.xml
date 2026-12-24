@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoce_locked">protected note</string>
+  <plurals name="qlottoce_backup_ink">
+    <item quantity="one">The recovered strokes of one note (“%2$s”) are not in the backup: open it, save them and back up again.</item>
+    <item quantity="other">The recovered strokes of %1$d notes (the first is “%2$s”) are not in the backup: open them, save the strokes and back up again.</item>
+  </plurals>
+</resources>

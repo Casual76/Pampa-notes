@@ -146,8 +146,12 @@ internal class TableDraft(table: TextTable) {
   /** The note changed under these cells, which had already been touched: applied, they would take the place of the new ones. */
   var passed by mutableStateOf(false)
     private set
+  /** Why it could not be saved. */
+  var problem by mutableStateOf<Int?>(null)
   private var began = table.rows to table.headerRow
   private var followed = began
+  /** Something has been written which the note does not have. */
+  val touched get() = rows to headerRow != began
 
   fun change(next: List<List<String>>, row: Int = cell.first, column: Int = cell.second) {
     rows = next

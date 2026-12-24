@@ -234,6 +234,9 @@ class NotebookStore internal constructor(
 
   fun separateInk(document: NotebookDocument): SeparateInk? = inkRecovery?.offer(document)
 
+  /** Ink which is only on this device, out of the notes: a backup does not have it. */
+  fun notesWithWaitingInk(): Set<String> = inkRecovery?.waiting().orEmpty() + deferredInk
+
   /** The existing note is read only. The new note contains just the ordered strokes on plain paper. */
   fun keepInk(offer: SeparateInk, title: String, allowed: (NoteInfo) -> Boolean): NotebookDocument {
     val library = inkRecovery?.takeIf { it === offer.library } ?: throw StaleRevision()

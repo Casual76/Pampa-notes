@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoce_locked">nota protetta</string>
+  <plurals name="qlottoce_backup_ink">
+    <item quantity="one">I tratti recuperati di una nota («%2$s») non sono nel backup: aprila, salvali e rifai il backup.</item>
+    <item quantity="other">I tratti recuperati di %1$d note (la prima è «%2$s») non sono nel backup: aprile, salvali e rifai il backup.</item>
+  </plurals>
+</resources>

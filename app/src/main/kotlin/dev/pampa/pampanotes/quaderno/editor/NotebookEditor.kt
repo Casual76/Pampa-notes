@@ -679,7 +679,7 @@ internal fun NotebookEditor(
             val plural = if (outcome.ids.isEmpty()) R.plurals.qn_paste_ink_photos_lost
               else R.plurals.qn_paste_ink_partial
             onNoticeText(resources.getQuantityString(plural, outcome.missingPhotos, outcome.missingPhotos))
-          }
+          } else if (session.flush()) InkClipboard.placed(entry)
         }
       }
     }

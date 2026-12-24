@@ -45,6 +45,9 @@ internal class InkRecovery private constructor(
     if (items.peek() == run && items.remove(run)) items.add(run)
   }
 
+  /** The notes with ink which was not put back into them, and waits to be given a note of its own. */
+  fun waiting(): Set<String> = separate.filterValues { it.isNotEmpty() }.keys.toSet()
+
   fun offer(document: NotebookDocument): SeparateInk? {
     if (!document.canJournalInk() || document.draft != null) return null
     val id = document.info.id

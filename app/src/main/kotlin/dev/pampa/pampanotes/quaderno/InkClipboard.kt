@@ -52,6 +52,9 @@ internal object InkClipboard {
     internal var unconfirmed: Stamp? = null
     internal val jobs = SupervisorJob()
     internal val started = AtomicBoolean()
+    /** Taken away from its note: until it is pasted it is only here, and in [KeptCut]. */
+    @Volatile internal var cut = false
+    internal var restored = false
     internal val done = CompletableDeferred<Unit>()
     private val lost = ConcurrentHashMap.newKeySet<String>()
     private val copied = ConcurrentHashMap<String, File>()
@@ -98,6 +101,8 @@ internal object InkClipboard {
 
   @Volatile var entry: Entry? = null
     private set
+  /** The one which [KeptCut] has on the disk. A protected note, covered, takes it away from here and not from there. */
+  @Volatile private var kept: Entry? = null
 
   /** Anche un renderer di Condividi catturato prima della revoca deve fermarsi. */
   @Volatile var revocation = 0L
@@ -149,6 +154,7 @@ internal object InkClipboard {
     } else null
     val next = Entry(app, noteId, content, protectedNote, unavailable.toSet(), clipboard)
     retire(async = true)
+    forgetCut(app)
     entry = next
     if (clipboard != null) try {
       write(next, clipboard, null)
@@ -181,7 +187,9 @@ internal object InkClipboard {
   }
 
   private fun owns(entry: Entry): Boolean = try {
-    entry.clipboard?.primaryClipDescription?.let { entry.stamp?.matches(it) } == true
+    // After a restart the mark is the one of a copy which nobody remembers: it is enough that nothing else has been copied since.
+    if (entry.restored) entry.clipboard?.primaryClipDescription?.extras?.getString(TOKEN) != null
+    else entry.clipboard?.primaryClipDescription?.let { entry.stamp?.matches(it) } == true
   } catch (_: RuntimeException) {
     false
   }
@@ -293,11 +301,54 @@ internal object InkClipboard {
   @Synchronized fun cutIfCurrent(entry: Entry, photos: Set<Asset> = emptySet(), cut: () -> Unit): Boolean {
     if (!entry.isCurrent || !entry.settled || !photos.all(entry::hasFile) || !owns(entry)) return false
     cut()
+    entry.cut = true
+    kept = entry
+    val files = photos.associate { it.sha256 to entry.files.getValue(it.sha256) }
+    launch { if (kept === entry) KeptCut.write(entry.app, entry.noteId, entry.protectedNote, entry.content, files) }
     return true
   }
 
+  /** It is in a note again, and that note has been saved. */
+  @Synchronized fun placed(entry: Entry) {
+    if (kept === entry) forgetCut(entry.app)
+  }
+
+  private fun forgetCut(app: Application) {
+    if (kept == null) return
+    kept = null
+    launch { if (kept == null) KeptCut.clear(app) }
+  }
+
+  /**
+   * What was cut before the app was closed, or before a protected note was covered, is there to be pasted again. [open] is the note which
+   * can be seen now: only there does the cut of a protected note come back. [locked] says of a note if it is, and null if it has gone.
+   */
+  fun restore(context: Context, open: String?, locked: (String) -> Boolean?) {
+    val app = context.applicationContext as Application
+    val clipboard = try { app.getSystemService(ClipboardManager::class.java) } catch (_: RuntimeException) { null }
+    launch {
+      if (entry != null) return@launch
+      val cut = KeptCut.read(app) ?: return@launch
+      val now = locked(cut.noteId) ?: return@launch KeptCut.clear(app)
+      val protectedNote = now || cut.protectedNote
+      if (protectedNote && cut.noteId != open) return@launch
+      val next = Entry(app, cut.noteId, cut.content, protectedNote, emptySet(), clipboard)
+      next.cut = true
+      next.restored = true
+      synchronized(this@InkClipboard) {
+        if (entry != null) return@launch
+        entry = next
+        kept = next
+      }
+      fill(app, next) { asset, file -> cut.copy(asset, file) }
+    }
+  }
+
   /** Chiamato dal testo dopo una scrittura riuscita. Non tocca la nuova voce di sistema. */
-  @Synchronized fun copiedText() = retire(async = true)
+  @Synchronized fun copiedText() {
+    entry?.let { forgetCut(it.app) }
+    retire(async = true)
+  }
 
   fun clear(context: Context) = clear(context, async = false)
   fun clearAsync(context: Context) = clear(context, async = true)
@@ -307,6 +358,7 @@ internal object InkClipboard {
   @Synchronized private fun clear(context: Context, async: Boolean) {
     revocation++
     val last = entry
+    if (last != null && !last.protectedNote) forgetCut(last.app)
     retire(async)
     if (last != null) pendingClear = pendingClear + listOfNotNull(last.stamp, last.unconfirmed)
     retry(context)

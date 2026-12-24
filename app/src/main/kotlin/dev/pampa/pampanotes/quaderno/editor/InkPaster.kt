@@ -96,7 +96,11 @@ internal class InkPaster(private val cacheDir: File) {
       }
       if (!available() || session.state.value.page !== page) return Outcome.Refused
       if (group == null) return Outcome.Pasted(emptySet(), missing)
-      val placed = InkClip.place(group, page, at) ?: return Outcome.TooLarge
+      // What was cut here only changes place, and keeps the minute in which it was written.
+      val voices = if (!entry.cut || entry.noteId != session.noteId) emptySet() else session.state.value.document.let { note ->
+        note.recordings.flatMapTo(hashSetOf()) { voice -> voice.parts.map { it.id } }.apply { note.draft?.let { add(it.partId) } }
+      }
+      val placed = InkClip.place(group, page, at, voices) ?: return Outcome.TooLarge
       val cleanup = folder
       val onSaved: () -> Unit = if (files.isNotEmpty()) ({ cleanup?.deleteRecursively() }) else ({})
       val result = synchronized(session) {
