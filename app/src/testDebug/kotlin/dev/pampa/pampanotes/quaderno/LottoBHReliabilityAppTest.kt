@@ -287,6 +287,58 @@ class LottoBHReliabilityAppTest {
 
   // ── Fix 3: `applyIncomingShareToNote` (geometria pagina destinazione + non distruzione su errore) ───
 
+  private fun QuadernoViewModel.shareThree(target: NoteInfo?, create: Boolean): List<PageImage> {
+    val batch = temp.newFolder()
+    val files = List(3) { writeSamplePng(File(batch, "foto$it.png"), width = 600 + it * 10, height = 700) }
+    receive(IncomingPhotoShare(batch, files, openNote = null, targets = listOfNotNull(target)))
+    if (create) applyIncomingShareToNewNote() else applyIncomingShareToNote(target!!.id)
+    pumpUntil { !busy && incomingShare == null }
+    return session!!.state.value.page.images
+  }
+
+  /** Lotto BP · Three pages of a blackboard sent together from the gallery. */
+  @Test fun photosSharedTogetherAreOneBelowTheOther() {
+    val model = freshModel()
+    val fresh = model.shareThree(null, create = true)
+    fun check(images: List<PageImage>) {
+      assertEquals(3, images.size)
+      for ((above, below) in images.zipWithNext()) assertTrue("$images", below.top >= above.top + above.height)
+      val page = model.session!!.state.value.page
+      assertTrue("the sheet holds them all", page.height >= images.last().let { it.top + it.height })
+    }
+    check(fresh)
+    val sheet = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Lavagna"), paginated = false))
+    check(model.shareThree(sheet.info, create = false))
+    // On a page there is no room below: none is hidden exactly behind another.
+    val page = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Quaderno"), paginated = true))
+    val piled = model.shareThree(page.info, create = false)
+    assertEquals(3, piled.map { it.top }.distinct().size)
+    assertTrue(piled.all { it.top >= 0f && it.top + it.height <= model.session!!.state.value.page.height })
+  }
+
+  /** Lotto BP · Two pages are in view and the photo falls on the one which was not written last. */
+  @Test fun aPhotoGoesOnThePageItFallsOn() {
+    val note = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Dispensa"), paginated = true,
+      pages = List(3) { NotePage(text = PageText("Pagina $it")) }))
+    val model = freshModel()
+    model.open(note.info.id)
+    pumpUntil { !model.busy && model.session?.noteId == note.info.id }
+    assertEquals(0, model.session!!.state.value.index)
+    val png = writeSamplePng(temp.newFile("trascinata.png"))
+    val uri = android.net.Uri.parse("content://example.quaderno/foto/1")
+    org.robolectric.Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { png.inputStream() }
+    fun drop(page: String) = dev.pampa.pampanotes.quaderno.media.IncomingPhoto(uri).offer {
+      model.receivePhoto(page, dev.pampa.pampanotes.core.quaderno.input.SheetPoint(400.0, 500.0), it)
+    }
+    assertTrue(drop(note.pages[1].id))
+    pumpUntil { !model.busy }
+    val state = model.session!!.state.value
+    assertNull(model.message)
+    assertEquals(listOf(0, 1, 0), state.document.pages.map { it.images.size })
+    assertEquals("and there it goes on", 1, state.index)
+    assertFalse("a page which is gone", drop("altra"))
+  }
+
   @Test fun incomingShareUsesDestinationPageGeometryAndPreservesFilesWhenAppendFails() {
     val store = NotebookStore(appQuadernoDir)
     val portrait = NotePage(width = 500f, height = 800f, text = PageText("Pagina 1 stretta"))

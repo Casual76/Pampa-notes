@@ -181,6 +181,33 @@ class LottoBIEverydayTest {
     }
   }
 
+  /** Lotto BP · Its file is on another device: it cannot be cut, but it must be possible to free it and take it away. */
+  @Test fun aLockedPhotoWhichIsMissingCanBeFreedAndTakenAway() {
+    val photo = PageImage(id = "i", asset = Asset("c".repeat(64), 10, "image/png"), left = 10f, top = 10f, width = 100f,
+      height = 50f, locked = true)
+    val session = NotebookSession(NotebookDocument(pages = listOf(NotePage(images = listOf(photo))), missingMedia = setOf(photo.asset.sha256))) { note, _ -> note }
+    val page = session.state.value.page.id
+    val media = NotebookMedia(app, NotebookStore(temp.newFolder()))
+    var shown by mutableStateOf<PageImage?>(photo)
+    show {
+      shown?.let { image ->
+        ImageEditorDialog(image, "nota", media, following = false, waiting = true, onDismiss = {}, apply = { next, pin ->
+          assertTrue(session.reframePicture(page, image, next, pin)); shown = null
+        })
+      }
+    }
+    rule.onNodeWithText(text(R.string.qn_apply)).assertIsNotEnabled()
+    rule.onNodeWithContentDescription(text(R.string.qlottoe_image_rotate_right)).assertDoesNotExist()
+    rule.onNodeWithContentDescription(text(R.string.qlottoe_image_unlock)).performScrollTo().performClick()
+    rule.onNodeWithText(text(R.string.qn_apply)).assertIsEnabled().performClick()
+    rule.waitForIdle()
+    val free = session.state.value.page.images.single()
+    assertEquals(photo.copy(locked = false), free)
+    rule.runOnIdle { shown = free }
+    rule.onNodeWithContentDescription(text(R.string.qn_delete)).performScrollTo().assertIsEnabled().performClick()
+    rule.runOnIdle { assertTrue(session.state.value.page.images.isEmpty()) }
+  }
+
   // ---------- Tools ----------
 
   @Test fun aThicknessChosenWhileTypingChangesThePenAndLeavesTheText() {

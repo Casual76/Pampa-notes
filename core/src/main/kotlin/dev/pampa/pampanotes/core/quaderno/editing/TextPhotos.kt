@@ -7,6 +7,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
+
 /** A photo is copied asynchronously. Never use the cursor of a different page on completion. */
 class PhotoCursor(private val original: String, private val offset: Int) {
   init {
@@ -66,6 +67,15 @@ fun NotePage.isPaperBackgroundPhoto(image: PageImage): Boolean =
   images.firstOrNull() == image &&
     image.locked && image.left == 0f && image.top == 0f &&
     image.width == width && image.height == height && image.rotation == 0f
+
+/** A continuous sheet always reaches below its photos: what lies past its end is neither seen nor printed. */
+internal fun NotePage.reaching(image: PageImage, paginated: Boolean): NotePage {
+  if (paginated) return this
+  val turn = Math.toRadians(image.rotation.toDouble())
+  val half = (abs(image.width * sin(turn)) + abs(image.height * cos(turn))) / 2
+  val bottom = image.top + image.height / 2.0 + half
+  return if (bottom <= height) this else copy(height = (bottom + 120).coerceAtMost(10_000_000.0).toFloat())
+}
 
 internal fun NotePage.changePhoto(expected: PageImage, next: PageImage?): NotePage? {
   val index = images.indexOfFirst { it.id == expected.id }

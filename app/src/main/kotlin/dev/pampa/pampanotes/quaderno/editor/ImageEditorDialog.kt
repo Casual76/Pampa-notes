@@ -114,7 +114,9 @@ internal fun ImageEditorDialog(
       title = label,
       modifier = Modifier.dismissPageSheetOnEscape(onDismiss).focusRequester(focus).focusable(),
       actions = {
-        val canApply = !waiting && result != null && (bitmap != null || unreadable) && (!image.locked || !locked)
+        // A photo which is not here yet cannot be cut or turned, but it can be freed: then it can also be taken away.
+        val ready = if (waiting) locked != image.locked else bitmap != null || unreadable
+        val canApply = ready && result != null && (!image.locked || !locked)
         FluidButton(stringResource(R.string.qn_apply), { apply(result, false) },
           enabled = canApply, fillWidth = true)
         FluidButton(stringResource(R.string.qn_cancel), onDismiss, style = FluidButtonStyle.Plain, fillWidth = true)
@@ -160,13 +162,15 @@ internal fun ImageEditorDialog(
           FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_image_rotate_right), {
             rotation = (rotation + 90f) % 360f
           }, enabled = !locked, grip = FluidPressGrip.YieldsToScroll)
-          FluidCapsuleAction(
-            if (locked) FluidIcons.Lock else FluidIcons.LockOpen,
-            stringResource(if (locked) R.string.qlottoe_image_unlock else R.string.qlottoe_image_lock),
-            { locked = !locked },
-            selected = locked,
-            grip = FluidPressGrip.YieldsToScroll,
-          )
+        }
+        FluidCapsuleAction(
+          if (locked) FluidIcons.Lock else FluidIcons.LockOpen,
+          stringResource(if (locked) R.string.qlottoe_image_unlock else R.string.qlottoe_image_lock),
+          { locked = !locked },
+          selected = locked,
+          grip = FluidPressGrip.YieldsToScroll,
+        )
+        if (!waiting) {
           if (onDuplicate != null && result != null) {
             FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoe_image_duplicate), {
               onDuplicate(result)

@@ -1840,25 +1840,7 @@ internal fun NotebookEditor(
         image = null
       },
       onDuplicate = { sourceImg ->
-        val latestDoc = session.state.value.document
-        val latestPage = latestDoc.pages.firstOrNull { it.id == targetPage.id }
-        if (latestPage != null) {
-          if (latestPage.images.size >= 10_000) {
-            onNotice(R.string.qn_photo_changed)
-          } else {
-            val maxLeft = (latestPage.width - sourceImg.width).coerceAtLeast(0f)
-            val maxTop = if (latestDoc.paginated) {
-              (latestPage.height - sourceImg.height).coerceAtLeast(0f)
-            } else 9_999_000f
-            val copyImg = sourceImg.copy(
-              id = java.util.UUID.randomUUID().toString(),
-              left = (sourceImg.left + 32f).coerceIn(0f, maxLeft),
-              top = (sourceImg.top + 32f).coerceIn(0f, maxTop),
-              locked = false,
-            )
-            session.editFrom(latestPage, latestPage.copy(images = latestPage.images + copyImg))
-          }
-        }
+        if (!session.duplicatePicture(targetPage.id, sourceImg)) onNotice(R.string.qn_photo_changed)
         image = null
       },
     )
