@@ -10,9 +10,14 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.importing.PlainTextExtractor
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyAudio
+import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
+import dev.pampa.pampanotes.core.quaderno.samsung.SdocxFailure
+import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReadException
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
+import dev.pampa.pampanotes.quaderno.media.LockedPdf
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
@@ -43,6 +48,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import android.system.ErrnoException
+import android.system.OsConstants
 
 internal enum class IncomingKind { PUBLISHED, SAMSUNG, LEGACY, PORTABLE, VOICE }
 
@@ -88,6 +95,32 @@ internal data class ExportRequest(
 internal data class Delivery(val completed: Int, val failures: Map<String, Int>)
 
 internal class NoImportSpace : IOException()
+/** One selection cannot bring more notes than this: what goes beyond is left out by itself, with its name. */
+internal class ImportTooMany : IOException()
+internal const val MAX_IMPORTED = 1000
+
+/** The disk filled up while something was being written, whoever was writing it. */
+internal fun Throwable.isNoSpace(): Boolean = generateSequence(this) { it.cause }.take(8).any {
+  it is NoImportSpace || it is ErrnoException && it.errno == OsConstants.ENOSPC ||
+    it is IOException && it.message.orEmpty().let { said -> "ENOSPC" in said || said.contains("No space left", ignoreCase = true) }
+}
+
+/** What to say of a file which did not come in, when there is something better than «it cannot be read». */
+internal fun importProblem(error: Throwable): Int? = when (error) {
+  is UnsupportedVoice -> R.string.qn_voice_unsupported
+  is ImportTextTooLong -> R.string.qlottobl_text_too_long
+  is ImportTooMany -> R.string.qlottobt_batch_full
+  is LockedPdf -> R.string.qlottobq_pdf_password
+  is IncompleteLegacyAudio -> R.string.qn_import_incomplete
+  is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
+  is SdocxReadException -> when (error.reason) {
+    SdocxFailure.UNSUPPORTED_VERSION, SdocxFailure.UNSUPPORTED_LAYOUT -> R.string.qlottobt_samsung_version
+    SdocxFailure.LIMIT -> R.string.qlottobt_samsung_limit
+    SdocxFailure.INTEGRITY -> R.string.qlottobt_samsung_broken
+    SdocxFailure.FORMAT -> R.string.qlottobt_samsung_format
+  }
+  else -> null
+}
 /** More text than a note takes. It is refused as a whole: a note which stops in the middle would look like all of it. */
 internal class ImportTextTooLong : IOException()
 private const val MAX_TEXT_BYTES = 8L shl 20
@@ -124,7 +157,7 @@ internal class NotebookFiles(
           count += read
           if (count >= checkAt) {
             val available = target.usableSpace
-            if (available in 1 until (32L shl 20)) throw NoImportSpace()
+            if (available < (32L shl 20)) throw NoImportSpace()
             checkAt = count + (8L shl 20)
           }
           require(count <= max) { "Document too large" }
