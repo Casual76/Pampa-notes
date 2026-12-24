@@ -610,10 +610,13 @@ class PageTextEditor(initial: PageText = PageText()) {
     return styleAt(offset).takeUnless { it.sameHeading(style) }
   }
 
-  /** The title which these letters are, all of them: a large initial does not make one. */
+  /** The title which these letters are, all of them: a large initial does not make one. The spaces after them say nothing. */
   private fun titleIn(start: Int, end: Int): TextStyle? {
     val first = styleAt(start).takeIf { it.isHeading() } ?: return null
-    forEachStyle(start, end) { _, _, style -> if (!style.sameHeading(first)) return null }
+    var last = end
+    while (last > start && page.value[last - 1].isWhitespace()) last--
+    if (last == start) return null
+    forEachStyle(start, last) { _, _, style -> if (!style.sameHeading(first)) return null }
     return first
   }
 

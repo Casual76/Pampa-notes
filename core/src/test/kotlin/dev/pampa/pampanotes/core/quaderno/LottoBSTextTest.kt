@@ -208,6 +208,10 @@ class LottoBSTextTest {
     val initial = PageTextEditor(PageText("Ottica e luce", spans = listOf(TextSpan(0, 1, large))))
     initial.replace(0, 13, "")
     assertEquals(TextPreset.BODY, initial.formatting.preset)
+    // A space at the end is not a letter of the body, erased together or before the others.
+    val spaced = PageText("Ottica ", spans = listOf(TextSpan(0, 6, large)))
+    assertEquals(TextPreset.TITLE, PageTextEditor(spaced).apply { replace(0, 7, "") }.formatting.preset)
+    assertEquals(TextPreset.TITLE, PageTextEditor(spaced).apply { replace(6, 7, ""); replace(0, 6, "") }.formatting.preset)
     // Erasing more than the title is starting again.
     val all = PageTextEditor(under("luce", false))
     all.replace(0, 11, "")
