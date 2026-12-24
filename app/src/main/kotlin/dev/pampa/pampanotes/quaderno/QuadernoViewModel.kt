@@ -180,6 +180,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       viewModelScope.launch(searchIndexDispatcher) {
+        // A note being unlocked was never in there, and refresh() puts it in when it is done: taking it out now could
+        // come after that, and nobody would find the note until the next change.
+        if (!doc.info.locked && doc.info.id == access.protectedId) return@launch
         val folders = context.notebookFolders()
         val allowed = DocumentKind.isSupported(doc.info.kind) && doc.info.trashedAt == null && !doc.info.locked &&
           doc.info.id != access.protectedId && folders.classified(doc.info.folderId) && !folders.inTrash(doc.info.folderId)
@@ -1452,7 +1455,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var templateFolder by mutableStateOf<String?>(null)
     private set
 
+  /** The library still takes taps while a note opens, and while it leaves the screen: only the first one counts. */
+  private var arriving = false
+  private val leftLibrary get() = arriving || session != null || unsupportedOpen != null
+
+  private fun fromLibrary(failure: Int, block: suspend () -> Unit) {
+    if (leftLibrary) return
+    arriving = !busy
+    operation(failure) { try { block() } finally { arriving = false } }
+  }
+
   fun requestPaged(folder: String, paper: Paper) {
+    if (leftLibrary) return
     pagedRequest = folder to paper
   }
 
@@ -1463,6 +1477,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun requestTemplate(folder: String) {
+    if (leftLibrary) return
     templateFolder = folder
   }
 
@@ -1481,7 +1496,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun createFromTemplate(folder: String, templateId: NoteTemplateId) =
-    operation(R.string.qn_write_failed) {
+    fromLibrary(R.string.qn_write_failed) {
       check(session == null)
       val folders = context.notebookFolders()
       folders.requireFolder(folder)
@@ -1494,7 +1509,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
 
   private fun newNote(folder: String, paper: Paper, paginated: Boolean, size: PageSize?) =
-    operation(R.string.qn_write_failed) {
+    fromLibrary(R.string.qn_write_failed) {
       val folders = context.notebookFolders()
       folders.requireFolder(folder)
       // N2a / M8 · Il passo delle righe ricordato per la cartella (o quello di serie dalle Impostazioni).
@@ -1783,6 +1798,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       LibraryAction.Restore -> {
         reviveFolders(selected)
         // Until now its folder was in the trash too, and the search had left the note out.
+        catalogVersion++
         syncSearchIndexAsync()
       }
       LibraryAction.Trash -> {
@@ -2029,7 +2045,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     authenticator: NoteAuthenticator? = null,
     restorePage: String? = null,
     jump: SearchJump? = null,
-  ) = operation(R.string.qn_open_failed) {
+  ) = fromLibrary(R.string.qn_open_failed) {
     openWithinOperation(id, authenticator, restorePage, jump)
   }
 
@@ -2536,6 +2552,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     aria.dismiss()
     cancelImport()
     cancelBatch()
+    noteDetails = null
     transcriptionReview = null
     savingIds = null
     pagedRequest = null
@@ -2544,6 +2561,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pendingScanChoice = null
     if (!keepIncomingShare) dismissIncomingShare()
   }
+
+  /** The last note born from the shortcut, as it was: while it is open and still so, there is no need for another. */
+  private var bornFromShortcut: NotebookDocument? = null
 
   /** N4b · Scorciatoia «Nuova nota» sull'icona dell'app: crea e apre una nota nell'ultima cartella visibile. */
   fun createFromShortcut() = whenReady {
@@ -2555,6 +2575,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       dismissCompetingModals()
       closeSettings()
       closeUnsupported()
+      val open = session?.state?.value?.document
+      if (open != null && open == bornFromShortcut) return@operation
       if (session != null && !flushAndCloseActive()) return@operation
       val folders = context.notebookFolders().forDisplay()
       val folder = folders.currentId
@@ -2567,6 +2589,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
       activate(withContext(Dispatchers.IO) { store.save(note) })
+      bornFromShortcut = session?.state?.value?.document
       refresh()
     }
   }
@@ -3779,7 +3802,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val current = active.state.value
     active.edit(current.page.copy(paper = paper).withPaperTemplate(PaperTemplate.STANDARD))
     viewModelScope.launch {
-      if (!rememberNotebookPaper(context, current.document.info.folderId, paper)) {
+      if (!rememberNotebookPaper(context, current.document.info.folderId, paper, device.defaultPaper)) {
         message = context.getString(R.string.qn_write_failed)
       }
     }
@@ -3792,7 +3815,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     active.edit(current.page.withPaperSpacing(spacing))
     viewModelScope.launch {
       try {
-        context.libraryPreferences.updateData { it.withSpacing(current.document.info.folderId, spacing) }
+        context.libraryPreferences.updateData { it.withSpacing(current.document.info.folderId, spacing, device.defaultSpacing) }
       } catch (_: java.io.IOException) {
         message = context.getString(R.string.qn_write_failed)
       }

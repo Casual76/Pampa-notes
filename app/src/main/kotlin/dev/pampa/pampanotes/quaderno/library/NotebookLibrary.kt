@@ -638,6 +638,8 @@ internal fun LibraryBrowser(
     searching = true
     searchScope = LibrarySearchScope.ALL
     searchFilters = LibrarySearchFilters()
+    // From the widget one looks among the notes, not in a kind of document which has none yet.
+    if (!type.creates) typeKey = null
     extras.onConsumeInitialSearch?.invoke()
   }
   val pageBackdrop = rememberGlassBackdrop()

@@ -43,6 +43,7 @@ class SelectionRefreshTest {
   private var shared: String? = null
   private var jump: SearchJump? = null
   private var started = false
+  private var pending by mutableStateOf<String?>(null)
 
   private fun settle() {
     rule.mainClock.advanceTimeBy(850)
@@ -59,7 +60,7 @@ class SelectionRefreshTest {
   private fun start(query: String? = "Luce") {
     val tree = LibraryPreferences().put("lab", LibraryFolder("Lab")).put("arc", LibraryFolder("Archive")).visit("lab")
     val storage = LibraryStorage(tree, false, false, {}, { error("Unexpected navigation") })
-    var pending by mutableStateOf(query)
+    pending = query
     rule.setContent {
       PampaTheme(remember { EngineSettings() }) {
         val input = androidx.compose.ui.platform.LocalInputModeManager.current
@@ -67,7 +68,7 @@ class SelectionRefreshTest {
         val notes = rows
         val catalog = NotebookCatalog(notes, unreadable = 0)
         val extras = LibraryExtras(initialSearchQuery = pending, onConsumeInitialSearch = { pending = null },
-          layout = LibraryLayout.LIST, searchRevision = revision,
+          types = DocumentTypes.available(notes = notes), layout = LibraryLayout.LIST, searchRevision = revision,
           unsupported = unsupported, onShare = { shared = it }, onOpenSearchHit = { jump = it },
           onBatchUpdateTags = { ids, _, _ -> tagged += ids },
           searchDetailed = { term, _ ->
@@ -90,6 +91,19 @@ class SelectionRefreshTest {
       }
     }
     settle()
+  }
+
+  /** Lotto BQ · Looking from the widget finds the notes also when the library was on the spreadsheets. */
+  @Test fun aSearchFromOutsideLooksAmongTheNotes() {
+    rows = rows + NoteInfo(id = "s", folderId = "lab", title = "Conti", kind = dev.pampa.pampanotes.core.quaderno.model.DocumentKind.SHEET)
+    start(null)
+    tap("Fogli")
+    rule.onNodeWithText("Luce A").assertDoesNotExist()
+    rule.runOnIdle { pending = "Luce" }
+    settle()
+    assertNull(pending)
+    // Both in its title and in its recording.
+    rule.onAllNodesWithText("Luce A").onFirst().assertExists()
   }
 
   private fun all() {

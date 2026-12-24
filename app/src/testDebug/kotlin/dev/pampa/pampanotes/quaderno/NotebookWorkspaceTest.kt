@@ -4,6 +4,8 @@ import android.app.Application
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ComposeView
@@ -56,12 +58,35 @@ class NotebookWorkspaceTest {
     assertNull(model.message)
   }
 
+  private var night by androidx.compose.runtime.mutableStateOf(false)
+
+  /** Lotto BQ · The evening theme of the phone comes on while the note is open. */
+  @Test fun theOpenSheetFollowsThePhoneUntilSomebodyChooses() {
+    open()
+    fun dark() = rule.runOnIdle { sheet().dark }
+    assertFalse(dark())
+    rule.runOnIdle { night = true }
+    assertTrue("the bars are dark, and so is the sheet", dark())
+    rule.runOnIdle { night = false }
+    assertFalse(dark())
+    button(R.string.qn_options).performClick()
+    row(R.string.qn_dark).performScrollTo().performClick()
+    assertTrue(dark())
+    rule.runOnIdle { night = true }
+    rule.runOnIdle { night = false }
+    assertTrue("a choice made here stays", dark())
+  }
+
   private fun open(big: Boolean = false, transcript: Boolean = false, rtl: Boolean = big) {
     rule.runOnUiThread { model = QuadernoViewModel(context, SavedStateHandle()) }
     rule.setContent {
       CompositionLocalProvider(
         LocalDensity provides Density(1f, if (big) 2f else 1f),
         LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        androidx.compose.ui.platform.LocalConfiguration provides android.content.res.Configuration(context.resources.configuration).apply {
+          uiMode = uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv() or
+            if (night) android.content.res.Configuration.UI_MODE_NIGHT_YES else android.content.res.Configuration.UI_MODE_NIGHT_NO
+        },
       ) { QuadernoApp(model) }
     }
     ready()

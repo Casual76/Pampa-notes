@@ -425,7 +425,7 @@ private fun NotebookPages(
     pickingReference = false
   }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
-  PageFormatDialog(visible = model.pagedRequest != null, current = null,
+  PageFormatDialog(visible = model.pagedRequest != null && id == null && unsupported == null, current = null,
     onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
   // Lotto 5 · Galleria dei modelli pronti di nota (da biblioteca o widget).
   NoteTemplateSheet(

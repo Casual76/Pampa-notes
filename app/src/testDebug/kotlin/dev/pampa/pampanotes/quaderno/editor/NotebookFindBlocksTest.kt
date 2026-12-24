@@ -151,4 +151,48 @@ class NotebookFindBlocksTest {
       }
     }
   }
+
+  /** Lotto BQ · «Papa» also shows «papà» and the cell of a table, and changes only what was asked. */
+  @Test fun aTableIsShownAndOnlyTheSameWordIsReplaced() {
+    val table = TextTable(id = "t", offset = 5, rows = listOf(listOf("Nome", "il papa")))
+    val note = NotebookDocument(pages = listOf(NotePage(text = PageText("papà \npapa e papa", tables = listOf(table)))))
+    val session = NotebookSession(note) { item, _ -> item }
+    val reader = NotebookPdfReader(note.info.id, NotebookMedia(app, NotebookStore(folder.newFolder())))
+    var shown: TextMatch? = null
+    fun label(id: Int, vararg args: Any) = app.getString(id, *args)
+    try {
+      rule.setContent {
+        PampaTheme(EngineSettings()) {
+          val host = rememberFluidGlassModalHostState()
+          val backdrop = rememberGlassBackdrop()
+          CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+            Box(Modifier.fillMaxSize()) {
+              NotebookFindPanel(note, session, true, {}, reader, { fail() }, initialQuery = "papa") { shown = it }
+              FluidGlassModalHost(state = host, backdrop = backdrop)
+            }
+          }
+        }
+      }
+      val count = label(R.string.qn_find_count, 1, 4, 1)
+      rule.waitUntil(20_000) { rule.onAllNodesWithText(count).fetchSemanticsNodes().isNotEmpty() }
+      rule.onNodeWithText(count).assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion))
+      rule.onNodeWithContentDescription(label(R.string.qn_find_next)).performScrollTo().performClick()
+      rule.onNodeWithText(label(R.string.qn6_table_cell_label, 1, 2)).assertExists()
+      rule.onNodeWithText(label(R.string.qlottobq_find_cell)).assertExists()
+      rule.onNodeWithText(label(R.string.qn_find_replace)).assertIsNotEnabled()
+      rule.onNodeWithText(label(R.string.qn_find_show)).performScrollTo().performClick()
+      rule.runOnIdle { assertEquals(TextMatch.Cell("t", 0, 1), shown!!.cell) }
+      // Two on the sheet are written so. «papà» and the table are not what was asked to change.
+      rule.onNodeWithContentDescription(label(R.string.qn_find_next)).performScrollTo().performClick()
+      rule.onNodeWithText(label(R.string.qlottobq_find_cells)).assertExists()
+      rule.onAllNodes(hasSetTextAction()).onLast().performScrollTo().performTextReplacement("babbo")
+      rule.onNodeWithText(label(R.string.qn_find_replace_all, 2)).performScrollTo().performClick()
+      rule.waitUntil(20_000) { "babbo e babbo" in session.state.value.page.text.value }
+      val text = session.state.value.page.text
+      assertEquals("papà \nbabbo e babbo", text.value)
+      assertEquals("il papa", text.tables.single().rows[0][1])
+    } finally {
+      runBlocking { reader.dispose(); session.flush(); session.finishIfSaved(session.state.value.document.revision) }
+    }
+  }
 }

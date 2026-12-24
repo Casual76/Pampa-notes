@@ -253,7 +253,9 @@ internal fun NotebookEditor(
   val wide = effectiveWidth >= 600.dp
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
-  var dark by rememberSaveable(info.id, initialDark) { mutableStateOf(initialDark ?: systemDark) }
+  // Only a choice made here is kept: without one the sheet follows the phone, also when the evening theme comes on.
+  var chosenDark by rememberSaveable(info.id, initialDark) { mutableStateOf<Boolean?>(null) }
+  val dark = chosenDark ?: initialDark ?: systemDark
   val context = LocalContext.current
   val resources = LocalResources.current
   val modals = LocalFluidGlassModalHostState.current
@@ -668,7 +670,10 @@ internal fun NotebookEditor(
     if (target.pageId == page.id && target.source == page.text) {
       withFrameNanos { }
       if (current.page.id == target.pageId && current.editor.pageText == target.source) {
-        if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent)
+        val cell = target.cell
+        if (cell != null) current.readingMark.visitCell(target.pageId, target.source, cell.tableId, cell.row, cell.column,
+          target.start, target.end, accent)
+        else if (readingOnly || tools.selected != EditorTool.TEXT) current.readingMark.visit(target, accent)
         else {
           current.editor.focusForTyping(false)
           // M3 · Se il salto punta al `\n` ancora di una tabella, collassa il cursore così il primo tasto non elimina la tabella.
@@ -1479,7 +1484,8 @@ internal fun NotebookEditor(
       return@NotebookFindPanel
     }
     session.showPage(hit.index)
-    if (!readingOnly) setTools(tools.copy(selected = EditorTool.TEXT))
+    // A cell is written from its table: here it is only shown.
+    if (!readingOnly && hit.cell == null) setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
   if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
@@ -1659,7 +1665,7 @@ internal fun NotebookEditor(
             onPageScrollMode(if (horizontal) PageScrollMode.CONTINUOUS else PageScrollMode.HORIZONTAL)
           })
         }
-        add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { dark = !dark })
+        add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { chosenDark = !dark })
         if (!readingOnly) add(NoteCommand(
           if (tools.drawWithFinger) R.string.qn_finger_off else R.string.qn_finger_on, FluidIcons.Fingerprint) {
           setTools(tools.copy(drawWithFinger = !tools.drawWithFinger))
