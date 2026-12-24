@@ -448,7 +448,7 @@ internal open class NotebookSheet(
       if (commitPage != null) applyChange(page, commitPage, true, false)
     }
     editor.onOpenLink = { url -> onOpenLink(url) }
-    editor.acceptsTable = { !paginated || TextTableRenderer.fits(context, page.copy(text = PageText("\n", tables = listOf(it.copy(offset = 0)))), it.copy(offset = 0)) }
+    editor.tableProblem = { text, tables -> TextTableRenderer.problem(context, page.copy(text = text), tables, paginated) }
     editor.onEditTable = { table -> if (!readingOnly) onEditTable(page.id, table.id) }
     editor.onFocusChangeListener = OnFocusChangeListener { _, focused -> pageCursor?.focused = focused }
     editor.onCursorChange = { start, end ->
@@ -2133,8 +2133,8 @@ internal open class NotebookSheet(
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(CHECK_ACTION + index, label))
     }
     // A table is drawn over the page and nothing else says that it is there: here it is opened, or read aloud.
-    for ((index, table) in page.text.tables.take(TABLE_ACTIONS).withIndex()) {
-      val words = table.rows.first().filter { it.isNotBlank() }.joinToString(", ").take(CHECK_LABEL)
+    for ((index, table) in page.text.tables.withIndex()) {
+      val words = table.rows.first().filter { it.isNotBlank() }.joinToString(", ").spokenLabel()
       val label = context.getString(if (readingOnly) R.string.qlottobs_read_table else R.string.qlottobs_open_table,
         index + 1, table.rows.size, table.rows.first().size, words)
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(TABLE_ACTION + index, label.trim().trimEnd('.', ':')))
@@ -2156,7 +2156,7 @@ internal open class NotebookSheet(
       if (paragraph.style.list != ParagraphList.CHECKLIST) continue
       // Its own line only: the paragraphs below may have no style, and then they are not in the list.
       val start = paragraph.start.coerceIn(0, text.value.length)
-      val words = text.value.substring(start).substringBefore('\n').trim().take(CHECK_LABEL)
+      val words = text.value.substring(start).substringBefore('\n').trim().spokenLabel()
       items += Triple(paragraph.start, paragraph.style.checked, words)
       if (items.size == CHECK_ACTIONS) break
     }
@@ -2170,7 +2170,7 @@ internal open class NotebookSheet(
       editor.toggleCheckbox(item.first)
       return true
     }
-    if (action in TABLE_ACTION until TABLE_ACTION + TABLE_ACTIONS) {
+    if (action in TABLE_ACTION until TABLE_ACTION + TextTable.MAX_TABLES_PER_PAGE) {
       val table = page.text.tables.getOrNull(action - TABLE_ACTION) ?: return false
       if (readingOnly) announceForAccessibility(spoken(table)) else onEditTable(page.id, table.id)
       return true
@@ -2264,13 +2264,15 @@ private const val MAX_CACHED_PAGE_TEXTS = 6
 private const val CHECK_ACTION = 0x51000000
 private const val CHECK_ACTIONS = 20
 private const val TABLE_ACTION = 0x52000000
-private const val TABLE_ACTIONS = 20
 private const val CHECK_LABEL = 40
 private const val ENLARGE = 1.1f
 private const val DEFAULT_LIGHT_ACCENT = 0xff2563eb.toInt()
 private const val DEFAULT_DARK_ACCENT = 0xff7cb3ff.toInt()
 private val SELECTION_ACTIONS = intArrayOf(R.string.qn_selection_enlarge, R.string.qn_selection_shrink,
   R.string.qn_selection_turn, R.string.qn_copy_selection, R.string.qn_cut_selection)
+
+/** The first words of a line, never cut in the middle of a character which takes two places. */
+private fun String.spokenLabel() = take(CHECK_LABEL).trimEnd { it.isHighSurrogate() }
 
 internal fun MotionEvent.isStylus(index: Int) =
   getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER

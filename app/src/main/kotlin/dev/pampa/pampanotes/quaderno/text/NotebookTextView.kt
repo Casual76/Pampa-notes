@@ -56,8 +56,9 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var endTypingGroup: () -> Unit = {}
   internal var clipboardError: () -> Unit = {}
   internal var cutIncludesPhoto: () -> Unit = { clipboardError() }
-  internal var tableTooTall: () -> Unit = { clipboardError() }
-  internal var acceptsTable: (TextTable) -> Boolean = { true }
+  internal var tableTooTall: (Int) -> Unit = { clipboardError() }
+  /** Why these tables cannot stay on the page with this text, as a string to show. */
+  internal var tableProblem: (PageText, List<TextTable>) -> Int? = { _, _ -> null }
   /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
   internal var sensitiveClipboard: Boolean = false
   internal var clipboardNoteId: String? = null
@@ -303,11 +304,20 @@ class NotebookTextView(context: Context) : EditText(context) {
 
   private fun reportClipboard(result: NotebookClipboard.Result) {
     when (result) {
-      NotebookClipboard.Result.DONE -> Unit
+      NotebookClipboard.Result.DONE, NotebookClipboard.Result.TABLE -> Unit
       NotebookClipboard.Result.FAILED -> clipboardError()
       NotebookClipboard.Result.PHOTO -> cutIncludesPhoto()
-      NotebookClipboard.Result.TABLE_TOO_TALL -> tableTooTall()
     }
+  }
+
+  /** The tables of [clip] are tried on the page as it would be, with the words and the styles which they would meet there. */
+  internal fun pasteProblem(clip: PageText): Int? {
+    val next = PageTextEditor(editor.page)
+    next.select(editor.selectionStart, editor.selectionEnd)
+    // What cannot be pasted at all is refused by the paste itself.
+    if (!next.pasteClipboard(clip)) return null
+    val before = editor.page.tables.mapTo(HashSet()) { it.id }
+    return tableProblem(next.page, next.page.tables.filter { it.id !in before })
   }
 
   internal fun replaceSelection(fragment: PageText?, rejoin: Boolean = false): Boolean {

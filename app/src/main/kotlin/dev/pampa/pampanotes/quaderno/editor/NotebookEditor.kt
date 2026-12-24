@@ -1158,7 +1158,7 @@ internal fun NotebookEditor(
                 }
                 sheet.editor.clipboardError = { onNotice(R.string.qn_clipboard_failed) }
                 sheet.editor.cutIncludesPhoto = { onNotice(R.string.qn_cut_includes_photo) }
-                sheet.editor.tableTooTall = { onNotice(R.string.qn_table_too_tall) }
+                sheet.editor.tableTooTall = { onNotice(it) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
@@ -1890,9 +1890,10 @@ internal fun NotebookEditor(
         textEditor.select(offset, offset)
         val created = textEditor.insertTable(rows, cols, headerRow)
         // M10 · Su nota a pagine fisse verifica che la singola tabella entri fisicamente nella pagina.
-        if (currentDoc.paginated && !TextTableRenderer.fits(context, currentPage.copy(text = textEditor.page), created)) {
+        val problem = TextTableRenderer.problem(context, currentPage.copy(text = textEditor.page), listOf(created), currentDoc.paginated)
+        if (problem != null) {
           createTable = false
-          onNotice(R.string.qn_table_too_tall)
+          onNotice(problem)
         } else {
           // M7 · Separa l'inserimento tabella dal gruppo Undo della digitazione precedente.
           session.endTypingGroup()

@@ -19,4 +19,7 @@
   <string name="qlottobs_read_table">Read table %1$d: rows %2$d, columns %3$d. %4$s</string>
   <string name="qlottobs_table_row">Row %1$d: %2$s</string>
   <string name="qlottobs_empty_cell">empty</string>
+  <string name="qlottobs_table_changed">Meanwhile the table has changed in the note. If you apply, the cells you see here take their place.</string>
+  <string name="qlottobs_table_no_room">This sheet is too narrow for a table.</string>
+  <string name="qlottobs_table_too_long">The table is too long for one sheet: its last rows would not be seen. Split it into two tables.</string>
 </resources>

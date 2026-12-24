@@ -90,6 +90,9 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   var tableKey: Any? = null
   var tableRows by mutableStateOf<List<List<String>>?>(null)
   var tableHeaderRow by mutableStateOf<Boolean?>(null)
+  /** The cells and the heading which the note had when the draft began, and the cell which was written last. */
+  var tableBegan: Pair<List<List<String>>, Boolean>? = null
+  var tableCell: Pair<Int, Int>? = null
 
   // Only for reconstructing the active sheet on rotation. No note text enters saved state.
   var libraryVisit: SearchJump? = null
@@ -106,6 +109,8 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     tableKey = null
     tableRows = null
     tableHeaderRow = null
+    tableBegan = null
+    tableCell = null
   }
 
   fun clearFind() {

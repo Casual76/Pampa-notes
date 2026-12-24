@@ -19,4 +19,7 @@
   <string name="qlottobs_read_table">Leggi la tabella %1$d: righe %2$d, colonne %3$d. %4$s</string>
   <string name="qlottobs_table_row">Riga %1$d: %2$s</string>
   <string name="qlottobs_empty_cell">vuota</string>
+  <string name="qlottobs_table_changed">Intanto la tabella è cambiata nella nota. Se applichi, valgono le celle che vedi qui.</string>
+  <string name="qlottobs_table_no_room">Questo foglio è troppo stretto per una tabella.</string>
+  <string name="qlottobs_table_too_long">La tabella è troppo lunga per un foglio solo: le ultime righe non si vedrebbero. Dividila in due tabelle.</string>
 </resources>
