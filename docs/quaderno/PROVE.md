@@ -542,6 +542,7 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 ## Importare del Lotto BT
 
 - [LottoBTImportTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBTImportTest.kt): con il limite abbassato a tre note, un file che lo supera resta fuori da solo e gli altri si pubblicano. Una selezione di 1.001 file si rifiuta con il suo messaggio. Il disco pieno, simulato durante la lettura, è detto come tale e ferma il gruppo, mentre un file sparito che ne porta le parole nel nome resta fuori da solo. Annullando, quello che era arrivato nel frattempo parte subito. Un testo annullato mentre si aspetta la sua fine non entra in biblioteca. Una nota già scritta si vede anche se si annulla mentre l’elenco si rilegge. Se intanto è stata aperta una nota, resta lei. Due copie della stessa nota di Samsung Notes sono un doppione solo se la prima è entrata. Ogni motivo per cui un file di Samsung Notes non si legge ha il suo messaggio.
+- [LottoBTGivenUpTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LottoBTGivenUpTest.kt): annullando mentre una nota o un archivio di più note si scrive, fino all’istante prima di entrare in biblioteca non resta niente, nemmeno i file provvisori.
 
 ## S07 sintetico sul Galaxy Tab S9
 

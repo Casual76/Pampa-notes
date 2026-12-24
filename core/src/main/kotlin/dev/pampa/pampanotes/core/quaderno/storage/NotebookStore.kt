@@ -1080,6 +1080,15 @@ class NotebookStore internal constructor(
   fun save(document: NotebookDocument, assets: Map<String, File> = emptyMap()): NotebookDocument =
     saveTracking(document, assets) {}
 
+  /**
+   * A new note, which can still be given up while its files are being copied: [checkCancelled] is asked for the last time when
+   * all of it is on the disk and nothing of it is in the library yet.
+   */
+  fun saveNew(document: NotebookDocument, assets: Map<String, File>, checkCancelled: () -> Unit): NotebookDocument {
+    require(document.revision == 0L)
+    return saveTracking(document, assets) { step -> if (step == PublicationStep.STAGED) checkCancelled() }
+  }
+
   /** PREPARED è misurato sotto il monitor. La notifica avviene solo dopo il rilascio di entrambi i lock,
    * anche se la conferma successiva è fallita. Un salvataggio già riconciliato non ha un nuovo PREPARED. */
   fun saveObserved(document: NotebookDocument, assets: Map<String, File>, onPrepared: (Long) -> Unit): NotebookDocument {
@@ -1514,7 +1523,7 @@ class NotebookStore internal constructor(
     } catch (unknown: SamsungCheckUnavailable) {
       if (!allowUnverifiedCopy) throw unknown
     }
-    importCopiesLocked(listOf(note), folderId, transcribe, consentPath, open).single()
+    importCopiesLocked(listOf(note), folderId, transcribe, consentPath, open = open).single()
   }.also(::notifyChanged)
 
   /** The returned handle pins the same ZIP bytes even if an atomic replacement follows. */
@@ -1640,9 +1649,10 @@ class NotebookStore internal constructor(
     folderId: String,
     transcribe: Boolean = false,
     consentPath: TranscriptionPreferences? = null,
+    checkCancelled: () -> Unit = {},
     open: (Asset) -> InputStream,
   ): List<NotebookDocument> = synchronized(monitor) {
-    importCopiesLocked(notes, folderId, transcribe, consentPath, open)
+    importCopiesLocked(notes, folderId, transcribe, consentPath, checkCancelled, open)
   }.also { list -> list.forEach(::notifyChanged) }
 
   private fun importCopiesLocked(
@@ -1650,6 +1660,7 @@ class NotebookStore internal constructor(
     folderId: String,
     transcribe: Boolean = false,
     consentPath: TranscriptionPreferences? = null,
+    checkCancelled: () -> Unit = {},
     open: (Asset) -> InputStream,
   ): List<NotebookDocument> {
     val transcriptionReady = resumePublications()
@@ -1666,10 +1677,13 @@ class NotebookStore internal constructor(
       }
       val marker = if (transcribe) checkNotNull(transcriptions).imported(imported, consentPath) else null
       for (copy in imported) {
+        checkCancelled()
         val plan = NotebookArchive.Plan(listOf(copy), NotebookArchive.Profile.PRIVATE, publication = marker)
         publish(File(staging, "${copy.info.id}.pn"), copy, plan, emptySet(), open = open)
       }
       if (transcribe) transcriptions!!.checkRoute(consentPath)
+      // All of them are written, and none is in the library yet.
+      checkCancelled()
       publishGroup(staging, imported.associate { it.info.id to it.revision })
       confirmImportOrder(marker, imported)
       return imported

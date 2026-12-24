@@ -54,12 +54,13 @@ class PreparedCurrent private constructor(
     folderId: String,
     transcribe: Boolean = false,
     consentPath: TranscriptionPreferences? = null,
+    checkCancelled: () -> Unit = {},
   ): List<NotebookDocument> {
     require(!transcribe || checkedAudio && documents.any { it.recordings.any { voice -> voice.canTranscribe } })
     ArchiveLimits.check(file)
     return ZipFile(file).use { zip ->
       // Publication rechecks every requested byte count and hash against the approved graph.
-      store.importCopies(documents, folderId, transcribe, consentPath) { asset ->
+      store.importCopies(documents, folderId, transcribe, consentPath, checkCancelled) { asset ->
         zip.getInputStream(requireNotNull(zip.getEntry(NotebookArchive.blob(asset.sha256))))
       }
     }

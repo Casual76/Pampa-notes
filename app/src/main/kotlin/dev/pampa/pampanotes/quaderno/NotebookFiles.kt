@@ -107,8 +107,10 @@ internal fun Throwable.isNoSpace(): Boolean {
   val causes = generateSequence(this) { it.cause }.take(8).toList()
   if (causes.any { it is NoImportSpace }) return true
   causes.firstNotNullOfOrNull { it as? ErrnoException }?.let { return it.errno == OsConstants.ENOSPC }
-  return causes.any { it is IOException && it.message.orEmpty().trimEnd(')').endsWith("No space left on device") }
+  return causes.any { it is IOException && NO_SPACE.containsMatchIn(it.message.orEmpty()) }
 }
+/** Alone, after a colon or between brackets: never the end of a path. */
+private val NO_SPACE = Regex("(^|: ?|\\()No space left on device\\)?$")
 
 /** What to say of a file which did not come in, when there is something better than «it cannot be read». */
 internal fun importProblem(error: Throwable): Int? = when (error) {
@@ -260,10 +262,10 @@ internal class NotebookFiles(
   ): ImportPreview {
     val task = currentCoroutineContext()
     val temp = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-import-").toFile()
-    /** The last moment for «Annulla»: after this the note is in the library. */
+    /** «Annulla» still counts while the note is being written: until it is in the library. */
     fun publish(note: NotebookDocument, assets: Map<String, File> = emptyMap()): ImportPreview {
       task.ensureActive()
-      return ImportPreview(temp, folder, listOf(store.save(note, assets)), emptyMap(), IncomingKind.PUBLISHED)
+      return ImportPreview(temp, folder, listOf(store.saveNew(note, assets) { task.ensureActive() }), emptyMap(), IncomingKind.PUBLISHED)
     }
     try {
       val source = File(temp, "selected")
@@ -298,7 +300,7 @@ internal class NotebookFiles(
           val review = ImportPreview(temp, folder, prepared.documents, emptyMap(), IncomingKind.PORTABLE, portable = prepared)
           if (review.unverifiedRecordings > 0 ||
             reviewVoice && prepared.documents.any { it.recordings.any { voice -> voice.canTranscribe } }) return review
-          return ImportPreview(temp, folder, prepared.commit(store, folder), emptyMap(), IncomingKind.PUBLISHED)
+          return ImportPreview(temp, folder, prepared.commit(store, folder) { task.ensureActive() }, emptyMap(), IncomingKind.PUBLISHED)
         }
         val legacy = LegacyNotebookImport.prepare(source, scratch, folder) { task.ensureActive() }
         return ImportPreview(temp, folder, legacy.documents, legacy.assets, IncomingKind.LEGACY, legacy.warnings)
@@ -361,7 +363,7 @@ internal class NotebookFiles(
       return listOf(store.importSamsung(preview.documents.single(), preview.folder, transcribe, route,
         preview.samsungCheckFailed, open))
     }
-    return store.importCopies(preview.documents, preview.folder, transcribe, route, open)
+    return store.importCopies(preview.documents, preview.folder, transcribe, route, open = open)
   }
 
   fun fileName(info: NoteInfo?, format: NotebookFormat): String {
