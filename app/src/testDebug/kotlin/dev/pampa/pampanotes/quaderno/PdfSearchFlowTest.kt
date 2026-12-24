@@ -138,7 +138,8 @@ class PdfSearchFlowTest {
     launch()
     val revision = model.searchRevision
     rule.runOnIdle { model.manage(listOf("n"), LibraryAction.Pin(true)) }
-    until { !model.busy && model.searchRevision >= revision + 2 }
+    // The words are the same: the index is asked once, for the new revision.
+    until { !model.busy && model.catalog.notes.single().pinned && model.searchRevision > revision }
     assertTrue(model.store.inspect("n").info.pinned)
     resumeAndFinish()
     for ((page, term) in listOf("plutone", "quarzo").withIndex()) {

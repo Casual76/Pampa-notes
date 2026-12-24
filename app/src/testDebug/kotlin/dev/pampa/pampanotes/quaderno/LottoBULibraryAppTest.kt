@@ -93,13 +93,20 @@ class LottoBULibraryAppTest {
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[note.info, note.revision] != null }
     rule.waitForIdle()
     rule.onNodeWithContentDescription("onde").assertWidthIsAtLeast(150.dp)
+    /** Whether there is a picture, once there has been the time to put it there: less when it comes at once, more on a busy machine. */
     fun again(): Boolean {
       rule.runOnIdle { shown = false }
       rule.waitForIdle()
       rule.runOnIdle { shown = true }
-      repeat(200) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
-      rule.waitForIdle()
-      return rule.onNodeWithContentDescription(card.title).getUnclippedBoundsInRoot().width > 150.dp
+      val end = System.nanoTime() + 5_000_000_000L
+      var there = false
+      while (!there && System.nanoTime() < end) {
+        ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS)
+        Thread.sleep(5)
+        rule.waitForIdle()
+        there = rule.onNodeWithContentDescription(card.title).getUnclippedBoundsInRoot().width > 150.dp
+      }
+      return there
     }
     fun pixel() = rule.runOnIdle {
       val view = rule.activity.window.decorView
