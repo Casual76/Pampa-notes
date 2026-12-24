@@ -202,6 +202,66 @@ class PageTextEditor(initial: PageText = PageText()) {
     }
   }
 
+  /**
+   * What is typed for a list where there are no buttons, «- », «1. » or «[] », becomes one as soon as its space arrives. [before] is
+   * the text without that space: signs which were already there, or pasted, stay as they are.
+   */
+  fun startTypedList(before: String): Boolean {
+    val value = page.value
+    val at = selectionEnd
+    if (selectionStart != at || at == 0 || value.length != before.length + 1 || value[at - 1] != ' ') return false
+    val start = value.lineStart(at - 1)
+    if (at - start > 4) return false
+    val list = when (value.substring(start, at)) {
+      "- ", "* ", "• " -> ParagraphList.BULLET
+      "1. ", "1) " -> ParagraphList.NUMBERED
+      "[] ", "[ ] " -> ParagraphList.CHECKLIST
+      else -> return false
+    }
+    if (!before.regionMatches(0, value, 0, at - 1) || !before.regionMatches(at - 1, value, at, value.length - at)) return false
+    val style = page.paragraphAt(start)?.style ?: ParagraphStyle()
+    if (style.list != ParagraphList.NONE || style.quote) return false
+    replace(start, at, "")
+    toggleList(list)
+    return true
+  }
+
+  /** A return on an item where nothing is written ends the list, one level at a time, instead of adding one more. */
+  fun endEmptyItem(before: PageText): Boolean {
+    val value = page.value
+    val at = selectionEnd
+    if (selectionStart != at || at == 0 || value.length != before.value.length + 1 || value[at - 1] != '\n') return false
+    val start = at - 1
+    val old = before.value
+    if (start != old.lineStart(start) || start < old.length && old[start] != '\n') return false
+    if (!old.regionMatches(0, value, 0, start) || !old.regionMatches(start, value, at, value.length - at)) return false
+    // The break of a photo or of a table stands alone on its line too, and it is not an item.
+    if (before.figures.any { it.offset == start } || before.tables.any { it.offset == start }) return false
+    val style = before.paragraphAt(start)?.style ?: return false
+    if (style.list == ParagraphList.NONE && !style.quote) return false
+    replace(start, at, "")
+    page = page.formatParagraphs(start, start) {
+      if (style.indent > 0) style.copy(indent = style.indent - 1, checked = false)
+      else style.copy(list = ParagraphList.NONE, checked = false, quote = false)
+    }
+    return true
+  }
+
+  /** What a line has in front of its first word, for a backspace right there: the sign, then the bar, then the space. */
+  fun hasMarkerBefore(offset: Int): Boolean = offset in 0..page.value.length && offset == page.value.lineStart(offset) &&
+    page.paragraphAt(offset)?.style?.let { it.list != ParagraphList.NONE || it.quote || it.indent > 0 } == true
+
+  fun eraseMarker() {
+    if (selectionStart != selectionEnd || !hasMarkerBefore(selectionEnd)) return
+    page = page.formatParagraphs(selectionEnd, selectionEnd) {
+      when {
+        it.list != ParagraphList.NONE -> it.copy(list = ParagraphList.NONE, checked = false)
+        it.quote -> it.copy(quote = false)
+        else -> it.copy(indent = it.indent - 1)
+      }
+    }
+  }
+
   fun toggleChecked() {
     val state = formatting
     val check = ParagraphAttribute.CHECKED in state.mixedParagraph || !state.paragraph.checked

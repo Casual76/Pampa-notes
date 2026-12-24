@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobw_sort_opened">Ultima apertura</string>
+  <string name="qlottobw_rename">Rinomina</string>
+  <string name="qlottobw_rename_note">Rinomina la nota</string>
+  <string name="qlottobw_highlight_colors">Colore dell’evidenziazione</string>
+  <string name="qlottobw_highlight_none">Togli l’evidenziazione</string>
+  <string name="qlottobw_yellow">Giallo</string>
+  <string name="qlottobw_green">Verde</string>
+  <string name="qlottobw_blue">Azzurro</string>
+  <string name="qlottobw_pink">Rosa</string>
+  <string name="qlottobw_orange">Arancione</string>
+  <string name="qlottobw_violet">Viola</string>
+</resources>

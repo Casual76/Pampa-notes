@@ -9,16 +9,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
@@ -30,9 +37,10 @@ import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.tools.DockFace
+import dev.pampa.pampanotes.quaderno.tools.ToolAnchor
 import dev.pampa.pampanotes.quaderno.tools.DockKind
-import dev.pampa.pampanotes.quaderno.tools.guardDockEdit
 import dev.pampa.pampanotes.quaderno.tools.InkSymbols
+import dev.pampa.pampanotes.quaderno.tools.guardDockEdit
 
 /** Il formato del testo: sotto gli strumenti quando c'è posto ([stacked]), al loro posto quando non c'è. */
 @Composable
@@ -46,6 +54,10 @@ internal fun formattingDock(
   canUndo: Boolean,
   canRedo: Boolean,
   stacked: Boolean = false,
+  /** The colour which a touch gives, and how to choose another. */
+  highlight: Int = android.graphics.Color.YELLOW,
+  onHighlight: () -> Unit = {},
+  namespace: FluidGlassNamespace = rememberFluidGlassNamespace(),
 ): DockFace {
   val style = formatting.style
   val size = style.fontSize ?: NotebookTextView.BASE_SIZE
@@ -104,9 +116,19 @@ internal fun formattingDock(
         onColorChange = { editor?.setInkColor(visibleTextColor(it.toArgb(), dark)) },
         label = stringResource(R.string.qn_text_color),
       )
-      FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
-        { editor?.setHighlight(if (highlighted) null else android.graphics.Color.YELLOW) },
-        selected = highlighted, grip = grip)
+      val colors = stringResource(R.string.qlottobw_highlight_colors)
+      ToolAnchor(HighlightAnchor, namespace) { FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
+        { editor?.setHighlight(if (highlighted) null else highlight) },
+        modifier = Modifier.semantics { customActions = listOf(CustomAccessibilityAction(colors) { onHighlight(); true }) }
+          .drawWithContent {
+            drawContent()
+            // The colour which a touch will give, as under the pens.
+            val area = this.size
+            val line = Size(area.width * .42f, 3.dp.toPx())
+            drawRoundRect(Color(visibleTextColor(highlight, dark)), Offset((area.width - line.width) / 2, area.height - 9.dp.toPx()), line,
+              CornerRadius(line.height))
+          },
+        onLongClick = onHighlight, selected = highlighted, grip = grip) }
       FluidCapsuleAction(FluidIcons.FormatListNumbered, stringResource(R.string.qtype_numbers),
         { editor?.toggleList(ParagraphList.NUMBERED) }, selected = list == ParagraphList.NUMBERED, grip = grip)
       FluidCapsuleAction(FluidIcons.FormatListBulleted, stringResource(R.string.qtype_bullets),

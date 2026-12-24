@@ -154,6 +154,8 @@ internal fun librarySections(
   locale: Locale = Locale.getDefault(),
   reversed: Boolean = false,
   pinnedFirst: Boolean = false,
+  viewSort: NoteSort? = null,
+  viewReversed: Boolean = false,
 ): List<Pair<YearMonth?, List<NoteInfo>>> = when {
   filtered -> listOf(null to notes)
   view == LibraryView.Folder -> {
@@ -181,7 +183,9 @@ internal fun librarySections(
     }
   }
   view == LibraryView.Trash -> listOf(null to notes.sortedByDescending { it.trashedAt })
-  else -> listOf(null to LibraryOrder.byLastOpened(notes, opened))
+  view == LibraryView.Recordings -> listOf(null to LibraryOrder.byLastOpened(notes, opened))
+  viewSort != null -> listOf(null to LibraryOrder.sort(notes, viewSort, viewReversed, pinnedFirst = false, locale))
+  else -> listOf(null to LibraryOrder.byLastOpened(notes, opened).let { if (viewReversed) it.asReversed() else it })
 }
 
 // D55 · Nella cartella i mesi sono quelli di creazione. A parità di data rimane l'ordine del catalogo, usato anche

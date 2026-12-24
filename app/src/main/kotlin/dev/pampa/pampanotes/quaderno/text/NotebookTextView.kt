@@ -503,7 +503,16 @@ class NotebookTextView(context: Context) : EditText(context) {
   override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
     shortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
 
+  /** Backspace at the beginning of a line. True when there was a sign to take away, and the line does not join the one above yet. */
+  internal fun eraseMarker(): Boolean {
+    if (!isEnabled || isComposingText || edits.pending || selectionStart != selectionEnd ||
+      !editor.hasMarkerBefore(selectionEnd)) return false
+    command(PageTextEditor::eraseMarker)
+    return true
+  }
+
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && eraseMarker()) return true
     if (keyCode == KeyEvent.KEYCODE_TAB && !event.isAltPressed && !event.isCtrlPressed &&
       !event.isMetaPressed && !isComposingText && formatting.paragraph.list != ParagraphList.NONE) {
       changeIndent(if (event.isShiftPressed) -1 else 1)
@@ -593,6 +602,7 @@ class NotebookTextView(context: Context) : EditText(context) {
       notifyCursor()
       return
     }
+    var typedOver: PageText? = null
     if (edits.pending) {
       val before = editor.page
       val links = edits.needsLinkScan(before.value, text)
@@ -606,13 +616,24 @@ class NotebookTextView(context: Context) : EditText(context) {
           if (editor.page != before || batch?.reconciling == true) onChange(editor.page)
           else onUnchangedTextMoved?.invoke()
         } finally { inputBatch = null }
+        if (valid) typedOver = before
       }
     }
     notifySelection()
+    typedOver?.let(::finishTypedLine)
     onSettled?.let { complete ->
       onSettled = null
       complete()
     }
+  }
+
+  /** The signs of a list which begins, or the return which ends one. A change of its own: Undo gives back what was typed. */
+  private fun finishTypedLine(before: PageText) {
+    if (!editor.startTypedList(before.value) && !editor.endEmptyItem(before)) return
+    render(true, editor.selectionEnd)
+    endTypingGroup()
+    try { onChange(editor.page) } finally { endTypingGroup() }
+    notifySelection()
   }
 
   private fun notifySelection() {

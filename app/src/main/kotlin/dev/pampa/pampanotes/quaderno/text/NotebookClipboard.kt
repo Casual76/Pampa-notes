@@ -48,6 +48,13 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
       try { super.closeConnection() } finally { setTarget(retired) }
     }
 
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() || super.deleteSurroundingText(beforeLength, afterLength)
+
+    override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() ||
+        super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+
     override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
       if (this !in active || !view.isEnabled || view.onIncomingPhoto == null) return false
       val photo = IncomingPhoto.fromKeyboard(content, flags) ?: return false
