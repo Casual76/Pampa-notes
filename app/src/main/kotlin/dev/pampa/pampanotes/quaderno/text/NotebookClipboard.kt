@@ -166,7 +166,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
         minOf(view.selectionStart, view.selectionEnd) != start || maxOf(view.selectionStart, view.selectionEnd) != end ||
         !view.replaceSelection(null)) return Result.FAILED
       if (pageInput == binding) lastCut = receipt
-      view.keptCut?.keep(receipt, CutWords(start, original, view.pageText))
+      view.keptCut?.keep(receipt, CutWords(start, end, original, view.pageText))
     }
     return Result.DONE
   }
@@ -202,7 +202,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
     // The words which were cut from this note only change place: they keep their minute. A second time they are a copy.
     val own = view.keptCut?.last?.takeIf { it.receipt.matches(clip) }
-    val moved = own?.takeIf { !plain && it.cut.words.value == fragment.value }?.let { fragment.copy(anchors = it.cut.words.anchors.within(view.keptCut?.voices?.invoke().orEmpty())) }
+    val moved = own?.takeIf { it.cut.words.value == fragment.value }?.let { fragment.copy(anchors = it.cut.words.anchors.within(view.keptCut?.voices?.invoke().orEmpty())) }
     if (!allowed || !view.replaceSelection(moved ?: fragment, rejoin, moved = moved != null)) return Result.FAILED
     if (own != null) view.keptCut?.last = null
     lastCut = null

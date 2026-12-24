@@ -46,8 +46,8 @@ private fun Recording.duplicated(parts: Map<String, String>, id: () -> String): 
   )
 }
 
-/** The voices which some pages take with them to another note. [added]: the ones which were not there yet. [names]: how each file is called there. */
-internal class VoicesAlong(val added: List<Recording>, val names: Map<String, String>)
+/** The voices which some pages take with them to another note, where [recordings] will be all of them. [names]: how each file is called there. [files]: what has to be there. */
+internal class VoicesAlong(val recordings: List<Recording>, val names: Map<String, String>, val files: List<Asset>)
 
 /**
  * What was written on [pages] while listening leads to these voices of this note. A voice which is already in the other note, because
@@ -56,20 +56,29 @@ internal class VoicesAlong(val added: List<Recording>, val names: Map<String, St
 internal fun NotebookDocument.voicesOf(pages: List<NotePage>, present: List<Recording>): VoicesAlong {
   val used = pages.flatMapTo(hashSetOf()) { page -> page.text.anchors.map { it.audio.partId } + page.strokes.mapNotNull { it.audio?.partId } }
   val names = hashMapOf<String, String>()
-  val added = mutableListOf<Recording>()
+  val all = present.toMutableList()
+  val files = mutableListOf<Asset>()
   // Also if it has been cut there in the meantime: it is the same file, and the minutes are counted from its beginning.
-  fun Recording.files() = parts.map { it.asset.sha256 to it.durationMs }
+  fun RecordingPart.file() = asset.sha256 to durationMs
   for (recording in recordings) {
     if (recording.parts.none { it.id in used }) continue
-    val there = present.firstOrNull { it.files() == recording.files() }
-    if (there != null) recording.parts.zip(there.parts) { mine, other -> names[mine.id] = other.id }
-    else {
+    files += recording.parts.map { it.asset }
+    val at = all.indexOfFirst { other -> other.parts.any { part -> recording.parts.any { it.file() == part.file() } } }
+    if (at < 0) {
       recording.parts.forEach { names[it.id] = newId() }
       // A transcription which is still on its way is for the note which has asked for it.
-      added += recording.copy(deferred = emptyList()).duplicated(names, ::newId)
+      all += recording.copy(deferred = emptyList()).duplicated(names, ::newId)
+      continue
     }
+    // The lesson can have gone on after the first pages went there: what was recorded since then is a new piece of the same voice.
+    val there = all[at]
+    val known = there.parts.associate { it.file() to it.id }
+    val since = recording.parts.filter { it.file() !in known }.map { it.copy(id = newId()) }
+    val ids = known + since.associate { it.file() to it.id }
+    recording.parts.forEach { names[it.id] = ids.getValue(it.file()) }
+    if (since.isNotEmpty()) all[at] = there.copy(parts = there.parts + since)
   }
-  return VoicesAlong(added, names)
+  return VoicesAlong(all, names, files.distinctBy { it.sha256 })
 }
 
 /** Whether [other] holds the same pages and recordings, as a copy of this one does: every id in it is new. */

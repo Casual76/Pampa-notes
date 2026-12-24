@@ -26,6 +26,7 @@ import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
+import dev.pampa.pampanotes.core.quaderno.text.hasBack
 import dev.pampa.pampanotes.core.quaderno.text.holds
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.joined
@@ -119,7 +120,14 @@ class NotebookSession private constructor(
 
   private val photoPlacement = PhotoPlacement(layout)
   private fun position(page: NotePage, paginated: Boolean, prior: NotePage): NotePage =
-    photoPlacement.position(page, paginated, prior)
+    photoPlacement.position(page, paginated, prior).onItsPaper(prior, paginated)
+
+  /**
+   * Also in a note which is not made of pages, as the ones which came from another app with a handout of one page: the PDF
+   * fills its paper, and on a longer one it would be drawn away from what has been written on it.
+   */
+  private fun NotePage.onItsPaper(prior: NotePage, paginated: Boolean): NotePage =
+    if (!paginated && pdf != null && pdf == prior.pdf && width == prior.width && height > prior.height) copy(height = prior.height) else this
 
   val noteId = initial.info.id
   private val current = MutableStateFlow(EditingState(initial))
@@ -355,11 +363,7 @@ class NotebookSession private constructor(
     val result = if (input === before) edited else input.copy(text = edited.text)
     val updatedPage = old.document.applyPageChange(source, input, result, commands).reconcilePhotos(source, input)
     val page = (if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
-      else position(updatedPage, old.document.paginated, source)).let {
-      // Also in a note which is not made of pages, as the ones which came from another app with a handout of one page: the PDF
-      // fills its paper, and on a longer one it would be drawn away from what has been written on it.
-      if (it.pdf != null && it.pdf == previous.pdf && it.width == previous.width && it.height > previous.height && !old.document.paginated) it.copy(height = previous.height) else it
-    }
+      else position(updatedPage, old.document.paginated, source)).onItsPaper(previous, old.document.paginated)
     val unchanged = page == previous
     if (publication != null) {
       publication.source = source.takeIf { resume == null }
@@ -986,7 +990,7 @@ class NotebookSession private constructor(
       val old = cut[index] ?: page.text
       val updated = (if (ranges.isEmpty()) old else old.replaceWords(ranges, text, remaining.toInt())) ?: return PreparedText(Replacement.TOO_LARGE)
       anchorCount += updated.anchors.size
-      if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page)
+      if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page).onItsPaper(page, document.paginated)
     }
     // From the last one: a line can lose its beginning on more pages, and the first of them says how it is.
     val pages = touched.asReversed().fold(renewed.toList()) { all, index ->
@@ -1324,7 +1328,7 @@ class NotebookSession private constructor(
    */
   @Synchronized fun putBack(pageId: String, cut: CutWords, held: Int): Boolean {
     val old = current.value
-    if (finished || old.document.holds(cut.words) > held) return false
+    if (finished || old.document.hasBack(cut) || old.document.holds(cut.words) > held) return false
     val page = old.document.pages[old.document.pageFor(cut, pageId, old.index)]
     val whole = page.withWordsBack(cut, old.document.voiceLengths()) ?: return false
     endTypingGroup()

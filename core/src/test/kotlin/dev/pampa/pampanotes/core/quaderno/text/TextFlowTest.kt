@@ -530,6 +530,28 @@ class TextFlowTest {
     assertEquals(5, asked.replaced("uno", "x\ny").pages[1].text.paragraphs.single().numberStart)
   }
 
+  /** From the review: a list which begins above, goes on for three pages, changes place, or is between many tables. */
+  @Test fun everyPageOfAListSaysTheRightNumbers() {
+    val number = ParagraphStyle(list = ParagraphList.NUMBERED)
+    fun list(value: String, first: Int = 1) = PageText(value, paragraphs = (listOf(0) + value.indices.filter { value[it] == '\n' && it < value.lastIndex }.map { it + 1 })
+      .mapIndexed { i, at -> ParagraphSpan(at, number, numberStart = if (i == 0) first else 1) })
+    fun NotebookDocument.after(text: PageText): List<List<String>> {
+      val session = NotebookSession(this) { note, _ -> note }
+      session.edit(session.state.value.page.copy(text = text))
+      return session.state.value.document.pages.map { page -> page.text.paragraphsForLayout().map { it.marker } }
+    }
+    val three = pages(list("uno\ndue\n"), list("tre\nquattro\n", 3), list("cinque", 5))
+    assertEquals(listOf(listOf("1."), listOf("2.", "3."), listOf("4.")), three.after(list("due\n")))
+    assertEquals(listOf(listOf(), listOf("1.", "2."), listOf("3.")), three.after(PageText("alfa\n")))
+    assertEquals(listOf(listOf(), listOf("1."), listOf("2.")), pages(list("uno\ndue\n"), list("tre\n", 3), list("quattro", 4)).after(PageText("alfa\n")))
+    assertEquals("a list which begins above", listOf(listOf("1."), listOf("2.", "3.")), pages(PageText("alfa\n"), list("beta\ngamma")).after(list("alfa\n")))
+    fun lines(vararg at: Int) = PageText("a\nb\nc\n", paragraphs = at.map { ParagraphSpan(it, number) })
+    assertEquals("the same items on other lines", listOf(listOf("1.", "2."), listOf("1.")), pages(lines(0, 4), list("d", 2)).after(lines(0, 2)))
+    fun tables(text: PageText, count: Int) = PageText(text.value + "\n".repeat(count), paragraphs = text.paragraphs, tables = List(count) { TextTable("t$it${text.value.length}", text.value.length + it, listOf(listOf("x"))) })
+    val many = pages(tables(list("uno\ndue"), 60), tables(list("tre", 3), 60))
+    assertEquals(2, many.after(tables(list("uno"), 60)).size)
+  }
+
   /** From the review: overlaps after a cut, an accent far from it, a page with one word, and the sign of an item which has gone. */
   @Test fun wordsOnMorePagesAreCountedAndReplacedOnce() {
     fun NotebookDocument.places(query: String) = findTyped(query).matches.map { it.index to it.start }

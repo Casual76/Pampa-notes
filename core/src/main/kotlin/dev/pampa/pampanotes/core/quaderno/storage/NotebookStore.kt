@@ -1487,15 +1487,15 @@ class NotebookStore internal constructor(
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
           val waiting = hashSetOf<String>()
-          val media = (pages.media() + along?.added.orEmpty().flatMap { recording -> recording.parts.map { it.asset } }).distinctBy { it.sha256 }
+          val media = (pages.media() + along?.files.orEmpty()).distinctBy { it.sha256 }
           val (there, needed) = media.partition { it.sha256 in present }
           // They are used as they are: spoilt over there, they would spoil the page which arrives.
           for (asset in there) NotebookArchive.copyAsset(opened[1], asset, nowhere())
           for (asset in needed) extractMedia(zip, from, asset, scratch, extracted, waiting)
           val now = System.currentTimeMillis()
           (to?.copy(info = card.copy(updatedAt = now), paginated = true, pages = to.pages + pages,
-            recordings = to.recordings + along?.added.orEmpty(), missingMedia = to.missingMedia - extracted.keys + waiting)
-            ?: NotebookDocument(info = card, paginated = true, pages = pages, recordings = along?.added.orEmpty(), missingMedia = waiting)).also { it.validate() }
+            recordings = along?.recordings ?: to.recordings, missingMedia = to.missingMedia - extracted.keys + waiting)
+            ?: NotebookDocument(info = card, paginated = true, pages = pages, recordings = along?.recordings.orEmpty(), missingMedia = waiting)).also { it.validate() }
         } finally { opened.forEach { it.close() } }
         synchronized(monitor) { saveLocked(updated, extracted, allowed = allowed) }
       } finally {

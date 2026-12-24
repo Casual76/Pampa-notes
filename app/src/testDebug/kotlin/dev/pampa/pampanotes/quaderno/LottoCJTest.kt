@@ -39,6 +39,7 @@ class LottoCJTest {
   private lateinit var model: QuadernoViewModel
   private val manager get() = app.getSystemService(ClipboardManager::class.java)
   private val minute = AudioAnchor("parte", 720L, 900L)
+  private val yes = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
 
   @Before fun receivers() {
     val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
@@ -65,7 +66,7 @@ class LottoCJTest {
     rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
     rule.setContent { QuadernoApp(model) }
     ready()
-    rule.runOnIdle { model.open("n", NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }) }
+    rule.runOnIdle { model.open("n", yes) }
     ready()
     rule.onNodeWithContentDescription(app.getString(R.string.qtools_keyboard)).performScrollTo().performClick()
     ready()
@@ -105,6 +106,44 @@ class LottoCJTest {
     assertEquals(before, store.load("n").pages.single().text)
     assertEquals(app.getString(R.string.qlottocj_words_back), model.message)
     assertNotEquals("secondo paragrafo\n", manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+  }
+
+  /** From the review: the clipboard of a protected note is emptied also when it is covered, and when it is not protected any more. */
+  @Test fun whatWasCutIsInTheNoteAlsoBehindAnotherAppAndWithoutProtection() {
+    val before = PageText("primo\nsecondo paragrafo\nterzo", anchors = listOf(TextAnchor(6, 23, minute)))
+    open(before, locked = true)
+    select(6, 24)
+    press(KeyEvent.KEYCODE_X)
+    rule.runOnUiThread { model.onAppBackground() }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); store.load("n").pages.single().text == before }
+    assertNull("nothing of it is kept under the cover", model.editorDrafts.cutWords)
+    rule.runOnUiThread { model.onAppResume(); model.unlockActiveNote(yes) }
+    ready()
+    assertEquals(before, text)
+    rule.runOnUiThread { model.dismissMessage() }
+    select(6, 24)
+    press(KeyEvent.KEYCODE_X)
+    assertEquals("primo\nterzo", text.value)
+    rule.runOnUiThread { model.toggleActiveNoteLock(yes) }
+    ready()
+    assertFalse(requireNotNull(model.session).state.value.document.info.locked)
+    assertEquals(before, text)
+  }
+
+  /** Cut, taken elsewhere, and the first note is protected later: they have changed note, and do not come back. */
+  @Test fun whatHasGoneElsewhereDoesNotComeBack() {
+    open(PageText("uno\ndue\ntre"))
+    select(4, 8)
+    press(KeyEvent.KEYCODE_X)
+    rule.runOnUiThread { model.close() }
+    ready()
+    rule.runOnIdle { model.open("n", yes) }
+    ready()
+    rule.runOnUiThread { model.toggleActiveNoteLock(yes) }
+    ready()
+    rule.runOnUiThread { model.close() }
+    ready()
+    assertEquals("uno\ntre", store.load("n").pages.single().text.value)
   }
 
   @Test fun whatWasPastedDoesNotComeBackTwice() {

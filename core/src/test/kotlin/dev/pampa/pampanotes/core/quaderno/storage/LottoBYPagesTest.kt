@@ -91,9 +91,23 @@ class LottoBYPagesTest {
     val both = store.copyPages("a", at("a"), setOf("tre"), "nuova", voices = true)
     assertEquals(50L, both.recordings.single().parts.single().trimStartMs)
     assertEquals(there.parts.single().id, both.pages.last().text.anchors.single().audio.partId)
+    // Over there the file was still to come: it comes with the page.
+    val waiting = store.save(NotebookDocument(info = NoteInfo(id = "attesa"), paginated = true, recordings = listOf(there), missingMedia = setOf(voice.first.sha256)))
+    assertEquals(setOf(voice.first.sha256), waiting.missingMedia)
+    val complete = store.copyPages("a", at("a"), setOf("tre"), "attesa", voices = true)
+    assertFalse(voice.first.sha256 in complete.missingMedia)
+    assertTrue(voice.first.sha256 in blobs("attesa"))
+    // The lesson went on after the first page had gone: the same voice, one piece longer.
+    val more = media(400, 9, "audio/mp4")
+    val longer = store.save(lesson.copy(recordings = lesson.recordings.map { it.copy(parts = it.parts + RecordingPart("poi", more.first, 2_000L)) },
+      pages = lesson.pages + NotePage(id = "quattro", text = PageText("Dopo", anchors = listOf(TextAnchor(0, 4, AudioAnchor("poi", 9L)))))), mapOf(more.first.sha256 to more.second))
+    val gone = store.copyPages("a", longer.revision, setOf("quattro"), "attesa", voices = true)
+    val one = gone.recordings.single()
+    assertEquals(listOf(voice.first, more.first), one.parts.map { it.asset })
+    assertEquals(AudioAnchor(one.parts[1].id, 9L), gone.pages.last().text.anchors.single().audio)
     // A page without a voice does not bring one, and the lesson has all of its own.
     assertTrue(store.copyPages("a", at("a"), setOf("uno"), "altra", NoteInfo(id = "altra"), voices = true).recordings.isEmpty())
-    assertEquals(lesson, store.load("a"))
+    assertEquals(longer, store.load("a"))
   }
 
   @Test fun pagesGoAtTheEndOfAnotherNote() {

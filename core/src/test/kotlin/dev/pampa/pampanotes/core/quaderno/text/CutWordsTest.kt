@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.findTyped
 import dev.pampa.pampanotes.core.quaderno.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -12,7 +13,7 @@ class CutWordsTest {
   private fun cut(text: PageText, start: Int, end: Int) = PageTextEditor(text).run {
     select(start, end)
     cutSelection()
-    CutWords(start, text, page) to this
+    CutWords(start, end, text, page) to this
   }
   private fun session(vararg pages: NotePage) =
     NotebookSession(NotebookDocument(info = NoteInfo(title = "Lezione"), pages = pages.toList(), paginated = true, recordings = listOf(voice))) { note, _ -> note }
@@ -34,7 +35,7 @@ class CutWordsTest {
     // A voice which has been taken away, or cut, in the meantime.
     val lengths = mapOf("corta" to 100L)
     fun link(part: String, from: Long, to: Long) = TextAnchor(0, 1, AudioAnchor(part, from, to))
-    assertEquals(listOf(link("corta", 50L, 100L)), listOf(link("parte", 1, 2), link("corta", 50, 200), link("corta", 150, 200)).within(lengths))
+    assertEquals(listOf(link("corta", 50L, 100L)), listOf(link("parte", 1, 2), link("corta", 50, 200), link("corta", 400, 500)).within(lengths))
   }
 
   @Test fun wordsWhichWereNeverPastedGoBackWhereTheyWere() {
@@ -67,7 +68,47 @@ class CutWordsTest {
     for (there in listOf(PageText("ecco secondo paragrafo"), PageText("\n", tables = listOf(table)))) {
       assertFalse(session(NotePage(id = "a", text = editor.page), NotePage(id = "b", text = there)).putBack("a", cut, held))
     }
-    assertFalse(session(NotePage(id = "a", text = PageText("ecco secondo ")), NotePage(id = "b", text = PageText("paragrafo"))).putBack("a", cut, held))
+    val rest = NotePage(id = "b", text = PageText("paragrafo"))
+    assertFalse(session(NotePage(id = "a", text = PageText("ecco secondo ")), rest.withTextJoint(TextJoint("a", own = true))!!).putBack("a", cut, held))
+    assertTrue("two pages which are not one text", session(NotePage(id = "a", text = PageText("ecco secondo ")), rest).putBack("a", cut, held))
+  }
+
+  /** From the review: the voice has gone, the note was changed under the cut, and a short word is not a part of a longer one. */
+  @Test fun theWordsGoBackAlsoWhenSomethingElseHasChanged() {
+    val before = PageText("primo\nsecondo paragrafo\nterzo", anchors = listOf(TextAnchor(6, 23, minute)))
+    val (cut, editor) = cut(before, 6, 24)
+    val session = session(NotePage(id = "a", text = editor.page))
+    session.removeRecording(voice.id)
+    assertTrue(session.putBack("a", cut, 0))
+    session.state.value.document.validate()
+    assertEquals(before.copy(anchors = emptyList()), session.state.value.document.pages.single().text)
+    // What was left is longer than what there was, because something else arrived in the same moment.
+    assertEquals("b", CutWords(1, 2, PageText("abc"), PageText("a\nxyz e altro ancora")).words.value)
+    val (small, left) = cut(PageText("a per b"), 2, 5)
+    fun note(text: String) = session(NotePage(id = "a", text = PageText(text)))
+    assertEquals(0, note("a  b").state.value.document.holds(small.words))
+    val longer = note(left.page.value + "\noperazione")
+    assertTrue("«operazione» is not «per»", longer.putBack("a", small, 0))
+    assertEquals("a per b\noperazione", longer.state.value.document.pages.single().text.value)
+    // A piece of a word, given back by Undo, is there already.
+    val (piece, _) = cut(PageText("operazione lunga"), 1, 4)
+    assertFalse(note("operazione lunga").putBack("a", piece, 0))
+    assertFalse("also with other words after it", note("operazione lunga e altro").putBack("a", piece, 0))
+  }
+
+  /** The ways which do not go through the pen: a photo between the words, and a word which is replaced. */
+  @Test fun aPhotoOrAReplacedWordDoNotStretchThePdfEither() {
+    val pdf = PdfBackground(Asset("b".repeat(64), 10L, "application/pdf"), 0)
+    val sheet = NotePage(id = "a", width = 1080f, height = 1528f, pdf = pdf, text = PageText("testo"))
+    fun roll() = NotebookSession(NotebookDocument(pages = listOf(sheet), paginated = false),
+      { page, paginated -> if (paginated) page else page.copy(height = maxOf(page.height, 2260f)) }) { note, _ -> note }
+    val image = PageImage(asset = Asset("c".repeat(64), 10L, "image/png"), left = 10f, top = 10f, width = 400f, height = 900f)
+    val photo = roll()
+    assertTrue(photo.addTextPhoto("a", image, java.io.File("x"), dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor("testo", 5)))
+    assertEquals(1528f, photo.state.value.page.height)
+    val word = roll()
+    assertTrue(word.replaceTyped(word.state.value.document.findTyped("testo").matches, "parole"))
+    assertEquals(1528f, word.state.value.page.height)
   }
 
   @Test fun aTableGoesBackToo() {
