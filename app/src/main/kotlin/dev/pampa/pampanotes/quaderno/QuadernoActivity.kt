@@ -593,6 +593,11 @@ private fun NotebookPages(
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
           onNewTemplate = model::requestTemplate,
+          onNewWith = model::createWith,
+          viewSort = model.device.viewSort,
+          viewSortReversed = model.device.viewSortReversed,
+          onViewSort = model.device::chooseViewSort,
+          onRename = model::renameNote,
           onRecord = { folder ->
             if (model.requestNewVoiceNote(folder)) launchMicPermission()
           },
@@ -728,6 +733,8 @@ private fun NotebookPages(
                     initialDark = initialDark,
                     defaultDrawWithFinger = model.device.defaultDrawWithFinger,
                     onDrawWithFinger = model.device::chooseDrawWithFinger,
+                    textHighlight = model.device.textHighlight,
+                    onTextHighlight = model.device::chooseTextHighlight,
                     onFingerScrolls = onFingerScrolls,
                     onPen = model.device::fingerExplained,
                     searchJump = model.pendingSearchJump,

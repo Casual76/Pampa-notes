@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.model.Paper
@@ -105,6 +106,28 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   /** N3/N4b · Griglia (di serie) o elenco nella biblioteca. */
   var layout by mutableStateOf(LibraryLayout.decode(preferences.getString(LAYOUT, null)))
     private set
+
+  /** The order of «Tutte le note», «Preferiti» and the tags. Null: the note opened last comes first (D55). */
+  var viewSort by mutableStateOf(NoteSort.entries.firstOrNull { it.name == preferences.getString(VIEW_SORT, null) })
+    private set
+  var viewSortReversed by mutableStateOf(preferences.getBoolean(VIEW_SORT_REVERSED, false))
+    private set
+
+  fun chooseViewSort(sort: NoteSort?, reversed: Boolean) {
+    viewSort = sort
+    viewSortReversed = reversed
+    preferences.edit { putString(VIEW_SORT, sort?.name); putBoolean(VIEW_SORT_REVERSED, reversed) }
+  }
+
+  /** The colour of the last words which were highlighted. */
+  var textHighlight by mutableIntStateOf(preferences.getInt(TEXT_HIGHLIGHT, android.graphics.Color.YELLOW))
+    private set
+
+  fun chooseTextHighlight(color: Int) {
+    if (textHighlight == color) return
+    textHighlight = color
+    preferences.edit { putInt(TEXT_HIGHLIGHT, color) }
+  }
 
   /** N4b · Cartelle con sottocartelle ripiegate nel cassetto/barra laterale. */
   var collapsedFolders by mutableStateOf(preferences.getStringSet(COLLAPSED_FOLDERS, null)?.toSet().orEmpty())
@@ -353,6 +376,9 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val THEME = "theme"
     const val FINGER_DEFAULT = "finger_default"
     const val FINGER_OFFERED = "finger_offered"
+    const val VIEW_SORT = "view_sort"
+    const val VIEW_SORT_REVERSED = "view_sort_reversed"
+    const val TEXT_HIGHLIGHT = "text_highlight"
     const val LAYOUT = "layout"
     const val COLLAPSED_FOLDERS = "collapsed_folders"
     const val DEFAULT_PAPER = "default_paper"

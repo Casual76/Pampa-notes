@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobw_sort_opened">Last opened</string>
+  <string name="qlottobw_rename">Rename</string>
+  <string name="qlottobw_rename_note">Rename the note</string>
+  <string name="qlottobw_highlight_colors">Highlight colour</string>
+  <string name="qlottobw_highlight_none">Remove the highlight</string>
+  <string name="qlottobw_yellow">Yellow</string>
+  <string name="qlottobw_green">Green</string>
+  <string name="qlottobw_blue">Light blue</string>
+  <string name="qlottobw_pink">Pink</string>
+  <string name="qlottobw_orange">Orange</string>
+  <string name="qlottobw_violet">Violet</string>
+</resources>

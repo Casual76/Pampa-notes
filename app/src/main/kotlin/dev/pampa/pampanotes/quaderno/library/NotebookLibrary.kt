@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
@@ -165,6 +167,13 @@ internal class LibraryExtras(
   val onRenameTag: ((from: String, to: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
   /** Lotto E · Eliminazione globale di un tag da sidebar (D54-safe), con esito count per uscire dalla vista tag. */
   val onDeleteTag: ((tag: String, onCompleted: (Int) -> Unit) -> Unit)? = null,
+  /** A new note from «Tutte le note», «Preferiti» or a tag: it is born where that view will show it. */
+  val onNewWith: ((pinned: Boolean, tag: String?) -> Unit)? = null,
+  /** The order of those views, null for the note which was opened last. */
+  val viewSort: NoteSort? = null,
+  val viewSortReversed: Boolean = false,
+  val onViewSort: ((sort: NoteSort?, reversed: Boolean) -> Unit)? = null,
+  val onRename: ((id: String, title: String) -> Unit)? = null,
   val navigation: LibraryNavigation? = null,
   val toolbar: LibraryToolbarTouches? = null,
 )
@@ -379,8 +388,10 @@ internal fun LibraryBrowser(
   }
   val calendar = rememberLibraryCalendar()
   // D55 / N3 / Lotto E · Nella cartella mesi di creazione (o modifica/titolo), con direzione invertibile e Preferiti in cima.
-  val sections = remember(notes, view, extras.opened, calendar.zone, filtered, folderSort, folderSortReversed, pinnedFirst, locale) {
-    librarySections(view, notes, extras.opened, calendar.zone, filtered, folderSort, locale, folderSortReversed, pinnedFirst)
+  val sections = remember(notes, view, extras.opened, calendar.zone, filtered, folderSort, folderSortReversed, pinnedFirst, locale,
+    extras.viewSort, extras.viewSortReversed) {
+    librarySections(view, notes, extras.opened, calendar.zone, filtered, folderSort, locale, folderSortReversed, pinnedFirst,
+      extras.viewSort, extras.viewSortReversed)
   }
   val coverNote = remember(coverId, notes) {
     coverId?.let { id -> notes.firstOrNull { it.id == id && it.trashedAt == null } }
@@ -458,7 +469,13 @@ internal fun LibraryBrowser(
   val prompt = stringResource(R.string.qlibrary_search)
   val writes = type.creates
   val folderPaper = library.paper(current, extras.defaultPaper)
-  val create = { onNew(current, folderPaper) }
+  val shownEverywhere = !filtered && (view == LibraryView.All || view == LibraryView.Favorites || view == LibraryView.Tag)
+  val newWith = extras.onNewWith?.takeIf { writes && shownEverywhere && (view != LibraryView.Tag || shownTag != null) }
+  val create = {
+    if (newWith != null) newWith(view == LibraryView.Favorites, shownTag.takeIf { view == LibraryView.Tag }) else onNew(current, folderPaper)
+  }
+  val sortable = if (inFolder) !storage.readFailed else shownEverywhere && extras.onViewSort != null
+  var renamingNote by remember { mutableStateOf<String?>(null) }
 
   // L1 · Anche all'avvio a freddo su una cartella annidata, gli antenati nel cassetto si espandono.
   LaunchedEffect(current, library.folders) {
@@ -601,6 +618,7 @@ internal fun LibraryBrowser(
         }
       }
     },
+    onRename = if (extras.onRename != null) ({ renamingNote = it }) else null,
   )
 
   // Indietro (ESPERIENZA §1, D55): il cassetto si chiude da sé; poi ricerca, vista, cartella sopra; dalla radice esce.
@@ -730,7 +748,7 @@ internal fun LibraryBrowser(
       inTrash -> LibraryBar.Trash
       searching -> LibraryBar.Typing
       filtered -> LibraryBar.Results
-      inFolder && writes -> LibraryBar.Create
+      inFolder && writes || newWith != null -> LibraryBar.Create
       view == LibraryView.Recordings && writes -> LibraryBar.Recordings
       else -> LibraryBar.Browse
     }
@@ -813,7 +831,7 @@ internal fun LibraryBrowser(
             button("empty-trash", FluidIcons.DeleteForever, emptyTrashLabel, role = FluidButtonRole.Destructive,
               enabled = notes.isNotEmpty() || trashedFolders.isNotEmpty(), onClick = { emptying = true })
           }
-          if (inFolder && writes) primary("new", FluidIcons.Edit, newLabel, onClick = create)
+          if (inFolder && writes || newWith != null) primary("new", FluidIcons.Edit, newLabel, onClick = create)
           if (!filtered && view == LibraryView.Recordings && writes && extras.onRecord != null) {
             primary("record-quick", FluidIcons.Mic, recordQuickLabel, onClick = { extras.onRecord.invoke(NoteInfo.ROOT) })
           }
@@ -821,7 +839,7 @@ internal fun LibraryBrowser(
             if (notes.isNotEmpty()) {
               button("select", FluidIcons.CheckCircle, selectLabel, onClick = { startSelection(null) })
             }
-            if (inFolder && !storage.readFailed) {
+            if (sortable) {
               button("sort", FluidIcons.FilterList, sortLabel, onClick = { sorting = true })
             }
             button(
@@ -1005,7 +1023,7 @@ internal fun LibraryBrowser(
         val noteDate: (NoteInfo) -> Long = { note ->
           when {
             inFolder && folderSort == NoteSort.MODIFIED -> note.updatedAt
-            inFolder -> note.createdAt
+            inFolder || shownEverywhere && extras.viewSort == NoteSort.CREATED -> note.createdAt
             else -> note.updatedAt
           }
         }
@@ -1249,16 +1267,18 @@ internal fun LibraryBrowser(
     },
   )
   FluidGlassSheet(
-    visible = sorting && inFolder,
+    visible = sorting && sortable,
     onDismissRequest = { sorting = false },
     paneTitle = sortLabel,
   ) {
     FluidSheetScaffold(title = sortLabel) {
       FluidListGroup {
-        NoteSort.entries.forEachIndexed { index, mode ->
+        // Outside of the folders the notes come as they were opened, unless another order is chosen.
+        (if (inFolder) NoteSort.entries else listOf(null) + NoteSort.entries).forEachIndexed { index, mode ->
           if (index > 0) FluidListDivider()
-          val chosen = folderSort == mode
+          val chosen = (if (inFolder) folderSort else extras.viewSort) == mode
           val labelRes = when (mode) {
+            null -> R.string.qlottobw_sort_opened
             NoteSort.CREATED -> R.string.qnav_sort_created
             NoteSort.MODIFIED -> R.string.qnav_sort_modified
             NoteSort.TITLE -> R.string.qnav_sort_title
@@ -1270,7 +1290,8 @@ internal fun LibraryBrowser(
             disclosure = false,
             badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
             onClick = {
-              storage.update { it.withSort(current, mode) }
+              if (inFolder) storage.update { it.withSort(current, checkNotNull(mode)) }
+              else extras.onViewSort?.invoke(mode, extras.viewSortReversed)
             },
           )
         }
@@ -1279,11 +1300,13 @@ internal fun LibraryBrowser(
         FluidToggleRow(
           title = stringResource(R.string.qlottoe_sort_direction_title),
           subtitle = stringResource(R.string.qlottoe_sort_direction_subtitle),
-          checked = folderSortReversed,
-          onCheckedChange = { rev -> storage.update { it.withSortReversed(current, rev) } },
+          checked = if (inFolder) folderSortReversed else extras.viewSortReversed,
+          onCheckedChange = { rev ->
+            if (inFolder) storage.update { it.withSortReversed(current, rev) } else extras.onViewSort?.invoke(extras.viewSort, rev)
+          },
         )
-        FluidListDivider()
-        FluidToggleRow(
+        if (inFolder) FluidListDivider()
+        if (inFolder) FluidToggleRow(
           title = stringResource(R.string.qlottoe_sort_pinned_first_title),
           subtitle = stringResource(R.string.qlottoe_sort_pinned_first_subtitle),
           checked = pinnedFirst,
@@ -1433,6 +1456,44 @@ internal fun LibraryBrowser(
       }
     }
   }
+  val renamed = renamingNote?.let { id -> chosen.singleOrNull { it.id == id && !it.locked } }
+  FluidGlassSheet(
+    visible = renamed != null && extras.onRename != null,
+    onDismissRequest = { renamingNote = null },
+    paneTitle = stringResource(R.string.qlottobw_rename_note),
+  ) {
+    val note = renamed ?: return@FluidGlassSheet
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+      var name by remember(note.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(note.title, androidx.compose.ui.text.TextRange(0, note.title.length))) }
+      val clean = name.text.trim()
+      val focus = remember { FocusRequester() }
+      LaunchedEffect(note.id) { focus.requestFocus() }
+      val apply = {
+        if (clean.isNotEmpty() && clean.length <= MAX_NOTE_TITLE) {
+          renamingNote = null
+          choice.exit()
+          if (clean != note.title) extras.onRename?.invoke(note.id, clean)
+        }
+      }
+      WritingSheet(
+        title = stringResource(R.string.qlottobw_rename_note),
+        actions = {
+          FluidButton(stringResource(R.string.qlibrary_save), apply, enabled = clean.isNotEmpty(), fillWidth = true)
+          FluidButton(stringResource(R.string.qn_cancel), { renamingNote = null }, style = FluidButtonStyle.Plain, fillWidth = true)
+        },
+      ) {
+        FluidTextField(
+          value = name,
+          onValueChange = { next -> if (next.text.length <= MAX_NOTE_TITLE) name = next.copy(text = next.text.replace('\n', ' ')) },
+          label = stringResource(R.string.qn_title),
+          keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+          keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { apply() }),
+          modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+      }
+    }
+  }
   FluidGlassSheet(
     visible = renamingTag != null && extras.onRenameTag != null,
     onDismissRequest = { renamingTag = null },
@@ -1523,3 +1584,5 @@ private fun trashLocation(folder: String, daysLeft: Int?): String {
   else pluralStringResource(R.plurals.qnav_trash_left, left, left)
   return "$folder · $time"
 }
+
+private const val MAX_NOTE_TITLE = 2_048

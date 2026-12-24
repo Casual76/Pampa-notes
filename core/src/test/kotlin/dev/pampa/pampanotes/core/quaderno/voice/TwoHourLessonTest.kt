@@ -77,12 +77,13 @@ class TwoHourLessonTest {
     t = System.nanoTime()
     val during = ink.summary()
     ink.reset()
-    // The pen does not wait for the voice: two strokes a second, at least three.
+    // The pen does not wait for the voice: two strokes a second, at least three. Without the stress ten times as many, more than
+    // any hand. As fast as a loop can go, the disk would only ever write strokes.
     var late = 0
     do {
       val page = session.state.value.page
       session.edit(page.copy(strokes = StrokeAppend(page.strokes, stroke(count + late++, 0).copy(audio = null))))
-      if (full) Thread.sleep(500)
+      Thread.sleep(if (full) 500 else 50)
     } while (late < 3 || session.state.value.let { it.document.revision < revision + 1 })
     assertTrue(session.flush())
     val saved = (System.nanoTime() - t) / 1e6

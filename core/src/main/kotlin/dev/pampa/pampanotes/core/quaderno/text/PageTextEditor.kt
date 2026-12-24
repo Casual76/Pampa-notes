@@ -202,6 +202,68 @@ class PageTextEditor(initial: PageText = PageText()) {
     }
   }
 
+  /**
+   * What is typed for a list where there are no buttons, «- », «1. » or «[] », becomes one as soon as its space arrives. It has to
+   * have just been typed at the cursor: signs which were already there, or pasted, stay as they are.
+   */
+  fun startTypedList(): Boolean {
+    val value = page.value
+    val at = selectionEnd
+    if (selectionStart != at || value.getOrNull(at - 1) != ' ') return false
+    var start = at
+    while (start > 0 && value[start - 1] != '\n') if (at - --start > 4) return false
+    val list = listOfSigns(value.substring(start, at)) ?: return false
+    val style = page.paragraphAt(start)?.style ?: ParagraphStyle()
+    if (style.list != ParagraphList.NONE || style.quote) return false
+    keepingStyle {
+      replace(start, at, "")
+      toggleList(list)
+    }
+    return true
+  }
+
+  /** A return typed at [at], on an item where nothing is written, ends the list instead of adding one more. One level at a time. */
+  fun endEmptyItem(before: PageText, at: Int): Boolean {
+    val old = before.value
+    if (selectionStart != at + 1 || selectionEnd != at + 1 || page.value.getOrNull(at) != '\n') return false
+    if (at > 0 && old[at - 1] != '\n' || at < old.length && old[at] != '\n') return false
+    // The break of a photo or of a table stands alone on its line too, and it is not an item.
+    for (text in listOf(before, page)) if (text.figures.any { it.offset == at } || text.tables.any { it.offset == at }) return false
+    val style = before.paragraphAt(at)?.style ?: return false
+    if (style.list == ParagraphList.NONE && !style.quote) return false
+    keepingStyle {
+      replace(at, at + 1, "")
+      page = page.formatParagraphs(at, at) {
+        if (style.indent > 0) style.copy(indent = style.indent - 1, checked = false)
+        else style.copy(list = ParagraphList.NONE, checked = false, quote = false)
+      }
+    }
+    return true
+  }
+
+  /** The style chosen for the next words is not on any of them yet, and it goes on after the signs have left. */
+  private inline fun keepingStyle(change: () -> Unit) {
+    val chosen = formatting.style
+    change()
+    if (formatting.style != chosen) format { chosen }
+  }
+
+  /** What a line has in front of its first word, for a backspace right there: the sign, then the bar, then the space. */
+  fun hasMarkerBefore(offset: Int): Boolean = offset in 0..page.value.length && (offset == 0 || page.value[offset - 1] == '\n') &&
+    page.paragraphAt(offset)?.style?.let { it.list != ParagraphList.NONE || it.quote || it.indent > 0 } == true
+
+  /** Takes one of them away from the line which begins at [offset], wherever the cursor went in the meantime. */
+  fun eraseMarker(offset: Int) {
+    if (!hasMarkerBefore(offset)) return
+    page = page.formatParagraphs(offset, offset) {
+      when {
+        it.list != ParagraphList.NONE -> it.copy(list = ParagraphList.NONE, checked = false)
+        it.quote -> it.copy(quote = false)
+        else -> it.copy(indent = it.indent - 1)
+      }
+    }
+  }
+
   fun toggleChecked() {
     val state = formatting
     val check = ParagraphAttribute.CHECKED in state.mixedParagraph || !state.paragraph.checked

@@ -41,6 +41,7 @@ internal fun librarySelectionToolbar(
   unsupportedIds: Set<String> = emptySet(),
   onBatchTags: (() -> Unit)? = null,
   onDetails: ((String) -> Unit)? = null,
+  onRename: ((String) -> Unit)? = null,
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
   val hasUnsupported = chosen.any { it.id in unsupportedIds || !DocumentKind.isSupported(it.kind) }
@@ -64,6 +65,7 @@ internal fun librarySelectionToolbar(
   val export = stringResource(R.string.qlibrary_save_as)
   val share = stringResource(R.string.qn6_share)
   val details = stringResource(R.string.qlottoe_details_action)
+  val rename = stringResource(R.string.qlottobw_rename)
   val batchTags = stringResource(R.string.qlottoe_batch_tags_action)
   val transcribe = stringResource(R.string.qn_transcribe_all)
   val aria = stringResource(R.string.qn_aria_open)
@@ -126,6 +128,9 @@ internal fun librarySelectionToolbar(
         }
         action("more", FluidIcons.MoreHoriz, more) {
           buildList {
+            if (count == 1 && !chosen.single().locked && !hasUnsupported && onRename != null) {
+              add(FluidContextAction(rename, icon = FluidIcons.Edit) { onRename(chosen.single().id) })
+            }
             if (count == 1 && !chosen.single().locked && !hasUnsupported && onShare != null) {
               add(FluidContextAction(share, icon = FluidIcons.Share) { onShare(chosen.single().id) })
             }

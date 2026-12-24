@@ -1497,6 +1497,35 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun create(folder: String, paper: Paper) = newNote(folder, paper, paginated = false, size = null)
 
+  /** From a view which is not a folder: with the star or the tag of that view, among the notes without a folder. */
+  fun createWith(pinned: Boolean, tag: String?) = newNote(NoteInfo.ROOT, null, paginated = false, size = null) {
+    copy(pinned = pinned, tags = listOfNotNull(tag).toSet())
+  }
+
+  /** The name of a note which is not open. Of a protected one (D54) only its editor can change it. */
+  fun renameNote(id: String, title: String) = whenReady {
+    val name = title.trim().replace('\n', ' ')
+    if (name.isEmpty() || session?.noteId == id) return@whenReady
+    operation(R.string.qn_write_failed) {
+      if (incompatibleSelection(listOf(id))) return@operation
+      recoverBeforeChanges(listOf(id))
+      val folders = context.notebookFolders()
+      try {
+        withContext(Dispatchers.IO) {
+          store.updateInfo(id) { info ->
+            folders.requireFolder(info.folderId)
+            if (info.locked) throw LockedNoteActionBlocked()
+            check(info.trashedAt == null)
+            if (info.title == name) null else info.copy(title = name, updatedAt = now())
+          }
+        }
+      } catch (waiting: RecordingToRecover) {
+        message = waitingVoice(waiting.info)
+      }
+      refresh()
+    }
+  }
+
   /** N2a · Una nota a pagine nasce del formato scelto; A4 verticale è la pagina di sempre. */
   fun createPaged(folder: String, paper: Paper, size: PageSize = pageSize(PageFormat.A4, PageOrientation.PORTRAIT)) =
     newNote(folder, paper, paginated = true, size = size)
@@ -1562,19 +1591,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       refresh()
     }
 
-  private fun newNote(folder: String, paper: Paper, paginated: Boolean, size: PageSize?) =
+  private fun newNote(folder: String, chosen: Paper?, paginated: Boolean, size: PageSize?, info: NoteInfo.() -> NoteInfo = { this }) =
     fromLibrary(R.string.qn_write_failed) {
       val folders = context.notebookFolders()
       folders.requireFolder(folder)
       // N2a / M8 · Il passo delle righe ricordato per la cartella (o quello di serie dalle Impostazioni).
       // Un formato orizzontale misura le righe dal lato corto, come la sua verticale.
       val spacing = folders.spacing(folder, device.defaultSpacing)
+      val paper = chosen ?: folders.paper(folder, device.defaultPaper)
       val first = (if (size == null) NotePage(paper = paper) else NotePage(width = size.width, height = size.height,
         paper = paper).withShortSideRuling())
         .withPaperSpacing(spacing)
         .withPaperTint(folders.tint(folder))
         .withPaperTemplate(folders.template(folder))
-      val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = paginated)
+      val note = NotebookDocument(info = NoteInfo(folderId = folder).info(), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
     }
 

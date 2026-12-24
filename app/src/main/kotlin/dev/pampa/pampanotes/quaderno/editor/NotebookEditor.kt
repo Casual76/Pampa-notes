@@ -54,6 +54,7 @@ import dev.pampa.pampanotes.core.quaderno.input.WheelPlacement
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.InkClipboard
@@ -138,6 +139,9 @@ internal fun NotebookEditor(
   onFingerScrolls: () -> Unit = {},
   /** A real pen touched the sheet, or came close to it. */
   onPen: () -> Unit = {},
+  /** The colour of the last highlighted words, for the next ones. */
+  textHighlight: Int = android.graphics.Color.YELLOW,
+  onTextHighlight: (Int) -> Unit = {},
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
   canVisitSearchJump: (SearchJump) -> Boolean = { true },
@@ -262,6 +266,8 @@ internal fun NotebookEditor(
   val keyboard = WindowInsets.ime
   // A floating keyboard is open too, but it takes no room.
   val keyboardBelow by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+  /** The page whose words are waiting for a colour: listening can turn it in the meantime. */
+  var choosingHighlight by remember(info.id) { mutableStateOf<String?>(null) }
   @OptIn(ExperimentalLayoutApi::class)
   val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
@@ -1366,7 +1372,8 @@ internal fun NotebookEditor(
           below = {
             if (stack) formattingDock(
               canvas?.editor, formatting, dark && page.paperFollowsTheme,
-              { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true)
+              { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo, stacked = true,
+                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = page.id }, namespace = namespace)
             else null
           },
           overSheet = {
@@ -1470,7 +1477,8 @@ internal fun NotebookEditor(
                 })
               typing && !stack && !eyedropperActive -> formattingDock(
                 canvas?.editor, formatting, dark && page.paperFollowsTheme,
-                { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo)
+                { setTools(tools.copy(selected = EditorTool.PEN)) }, undo, redo, state.canUndo, state.canRedo,
+                highlight = textHighlight, onHighlight = { finish(); choosingHighlight = page.id }, namespace = namespace)
               else -> {
                 val tool = toolDock(
                   tools, ::setTools, dark && page.paperFollowsTheme, state.canUndo, state.canRedo, undo, redo,
@@ -1974,6 +1982,20 @@ internal fun NotebookEditor(
       editingTable = null
     },
   )
+  HighlightColors(
+    visible = choosingHighlight == page.id && !readingOnly,
+    namespace = namespace,
+    current = formatting.style.highlight?.takeUnless { TextAttribute.HIGHLIGHT in formatting.mixed },
+    highlighted = formatting.style.highlight != null || TextAttribute.HIGHLIGHT in formatting.mixed,
+    dark = dark && page.paperFollowsTheme,
+    onDismiss = { choosingHighlight = null },
+  ) { color ->
+    val chosen = choosingHighlight
+    choosingHighlight = null
+    if (color != null) onTextHighlight(color)
+    if (canvas?.page?.id == chosen && session.state.value.page.id == chosen) canvas?.editor?.setHighlight(color)
+  }
+  LaunchedEffect(page.id) { choosingHighlight = null }
   missingPdfDrawPage?.let { pendingPageId ->
     FluidAlert(
       onDismissRequest = { missingPdfDrawPage = null },

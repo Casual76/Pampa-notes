@@ -503,7 +503,17 @@ class NotebookTextView(context: Context) : EditText(context) {
   override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
     shortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
 
+  /** Backspace at the beginning of a line. True when there was a sign to take away, and the line does not join the one above yet. */
+  internal fun eraseMarker(): Boolean {
+    val at = selectionEnd
+    if (!isEnabled || isComposingText || edits.pending || selectionStart != at || !editor.hasMarkerBefore(at)) return false
+    // A keyboard can move the cursor in the same breath, before this is done.
+    command { eraseMarker(at) }
+    return true
+  }
+
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && eraseMarker()) return true
     if (keyCode == KeyEvent.KEYCODE_TAB && !event.isAltPressed && !event.isCtrlPressed &&
       !event.isMetaPressed && !isComposingText && formatting.paragraph.list != ParagraphList.NONE) {
       changeIndent(if (event.isShiftPressed) -1 else 1)
@@ -590,9 +600,13 @@ class NotebookTextView(context: Context) : EditText(context) {
   private fun settle() {
     if (!ready || updating || changing || batching) return
     if (isComposingText) {
+      composedSigns = composedSigns()
       notifyCursor()
       return
     }
+    val signs = composedSigns
+    composedSigns = null
+    var typedOver: PageText? = null
     if (edits.pending) {
       val before = editor.page
       val links = edits.needsLinkScan(before.value, text)
@@ -606,13 +620,36 @@ class NotebookTextView(context: Context) : EditText(context) {
           if (editor.page != before || batch?.reconciling == true) onChange(editor.page)
           else onUnchangedTextMoved?.invoke()
         } finally { inputBatch = null }
+        if (valid) typedOver = before
       }
     }
     notifySelection()
+    typedOver?.let { before -> edits.inserted?.let { finishTypedLine(before, it, signs) } }
     onSettled?.let { complete ->
       onSettled = null
       complete()
     }
+  }
+
+  /** The signs of a list which begins, or the return which ends one. A change of its own: Undo gives back what was typed. */
+  private fun finishTypedLine(before: PageText, written: PendingTextEdits.Insertion, signs: String?) {
+    val end = written.start + written.count
+    if (selectionStart != end || selectionEnd != end || end > editor.page.value.length) return
+    // One key, or the space after signs which the keyboard was still holding. Pasted together they stay words.
+    val typed = written.last == 1 ||
+      signs != null && written.count == signs.length + 1 && editor.page.value.startsWith("$signs ", written.start)
+    if (!typed || !editor.startTypedList() && !(written.count == 1 && editor.endEmptyItem(before, written.start))) return
+    render(true, editor.selectionEnd)
+    endTypingGroup()
+    try { onChange(editor.page) } finally { endTypingGroup() }
+    notifySelection()
+  }
+
+  private var composedSigns: String? = null
+  private fun composedSigns(): String? {
+    val start = BaseInputConnection.getComposingSpanStart(text)
+    val end = BaseInputConnection.getComposingSpanEnd(text)
+    return if (start in 0 until end && end - start <= 3) text.substring(start, end) else null
   }
 
   private fun notifySelection() {
