@@ -358,19 +358,32 @@ class NotebookSession private constructor(
     lastGroup = null
   }
 
-  @Synchronized fun addImage(
-    pageId: String,
-    image: PageImage,
-    source: File,
-    onSaved: () -> Unit = {},
-  ): Boolean {
-    if (finished) return false
-    val page = current.value.document.pages.firstOrNull { it.id == pageId } ?: return false
-    pendingFiles[image.asset.sha256] = source
-    pendingCleanup[image.id] = onSaved
-    retained[image.asset.sha256] = image.asset
-    val sheet = page.reaching(image, current.value.document.paginated)
-    editFrom(page, sheet.copy(images = sheet.images + image))
+  fun addImage(pageId: String, image: PageImage, source: File, onSaved: () -> Unit = {}): Boolean =
+    addImages(pageId, listOf(image to source)) { onSaved() }
+
+  /**
+   * Photos which arrived together: all of them or none, in one step of Undo. A continuous sheet grows with them.
+   * [onSaved] is called for each file, when the note on the disk has it.
+   */
+  @Synchronized fun addImages(pageId: String, photos: List<Pair<PageImage, File>>, onSaved: (File) -> Unit = {}): Boolean {
+    if (finished || photos.isEmpty()) return false
+    val document = current.value.document
+    val index = document.pages.indexOfFirst { it.id == pageId }
+    val page = document.pages.getOrNull(index) ?: return false
+    val images = photos.map { it.first }
+    val next = images.fold(page) { sheet, image -> sheet.reaching(image, document.paginated) }.copy(images = page.images + images)
+    try {
+      document.copy(pages = document.pages.toMutableList().apply { set(index, next) }).validate()
+    } catch (_: IllegalArgumentException) {
+      return false
+    }
+    for ((image, source) in photos) {
+      pendingFiles[image.asset.sha256] = source
+      pendingCleanup[image.id] = { onSaved(source) }
+      retained[image.asset.sha256] = image.asset
+    }
+    editFrom(page, next)
+    lastGroup = null
     return true
   }
 
@@ -379,11 +392,21 @@ class NotebookSession private constructor(
     val document = current.value.document
     val page = document.pages.firstOrNull { it.id == pageId } ?: return false
     if (finished || page.images.size >= 10_000) return false
-    val maxTop = if (document.paginated) (page.height - source.height).coerceAtLeast(0f) else 9_999_000f
-    val copy = source.copy(
+    // Turned, a photo takes a room of its own: what counts is what is seen of it. One larger than the paper is made to fit.
+    val paper = if (document.paginated) page.height.toDouble() else MAX_SHEET
+    val fit = minOf(1.0, page.width / 2.0 / source.halfReach(across = true), paper / 2.0 / source.halfReach())
+    val whole = if (fit == 1.0) source else source.copy(width = (source.width * fit).toFloat(), height = (source.height * fit).toFloat())
+    // Thinner than this the note could no longer be saved, with all that is written after it.
+    if (whole.width < MIN_PHOTO_SIDE || whole.height < MIN_PHOTO_SIDE) return false
+    fun moved(from: Float, size: Float, reach: Double, room: Double): Float {
+      val least = reach - size / 2.0
+      val most = room - reach - size / 2.0
+      return (if (least >= most) (least + most) / 2 else (from + 32.0).coerceIn(least, most)).toFloat()
+    }
+    val copy = whole.copy(
       id = java.util.UUID.randomUUID().toString(),
-      left = (source.left + 32f).coerceIn(0f, (page.width - source.width).coerceAtLeast(0f)),
-      top = (source.top + 32f).coerceIn(0f, maxTop),
+      left = moved(source.left, whole.width, whole.halfReach(across = true), page.width.toDouble()),
+      top = moved(source.top, whole.height, whole.halfReach(), paper),
       locked = false,
     )
     val sheet = page.reaching(copy, document.paginated)

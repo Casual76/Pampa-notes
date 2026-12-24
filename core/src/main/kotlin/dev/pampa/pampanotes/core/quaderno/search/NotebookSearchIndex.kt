@@ -224,6 +224,34 @@ class NotebookSearchIndex private constructor(
     }
   }
 
+  /**
+   * D54 · As [remove], and tells whether nothing of the note is left on the disk either. Both files are written again
+   * without it, whatever they were, or are gone; so is what an interrupted writing left beside them. False when it is not
+   * certain: whoever protects the note must know it first.
+   */
+  fun forget(noteId: String, revision: Long): Boolean = synchronized(lock) {
+    if (closed) return false
+    try {
+      remove(noteId, persist = false, minRevision = revision)
+      dirty = true
+      pdfDirty = true
+      persistIfDirtyLocked()
+      (!dirty || isGone(indexFile)) && (!pdfDirty || isGone(pdfFile)) && isGone(beside(indexFile)) && isGone(beside(pdfFile))
+    } catch (_: IOException) {
+      false
+    }
+  }
+
+  private fun beside(file: File) = File(file.parentFile, "${file.name}.next")
+
+  /** Asked to the disk itself: File.exists answers no also when it is not allowed to look. */
+  private fun isGone(file: File): Boolean = try {
+    Files.deleteIfExists(file.toPath())
+    true
+  } catch (_: IOException) {
+    false
+  }
+
   /** A reservation is valid for one page and one revision, even when two notes share an asset. */
   fun waitingForPdf(page: PendingPdfPage): Boolean = synchronized(lock) {
     val doc = entries[page.noteId]?.doc
@@ -1150,6 +1178,9 @@ class NotebookSearchIndex private constructor(
   }
 
   private fun loadIndexLocked() {
+    // The app died while it was writing: what it was writing may hold words which must no longer be here.
+    beside(indexFile).delete()
+    beside(pdfFile).delete()
     if (!indexFile.isFile) return
     try {
       DataInputStream(BufferedInputStream(indexFile.inputStream(), 32_768)).use { input ->
@@ -1237,7 +1268,7 @@ class NotebookSearchIndex private constructor(
   }
 
   private fun writeAtomically(target: File, write: (DataOutputStream) -> Unit) {
-    val next = File(target.parentFile, "${target.name}.next")
+    val next = beside(target)
     var moved = false
     try {
       FileOutputStream(next).use { fos ->

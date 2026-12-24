@@ -86,7 +86,8 @@ internal class PdfSearchQueue(
               }
             }
             // A newer revision may have arrived during read(), including a metadata-only edit.
-            if (waiting[key] == page) {
+            // So may the same request, after a lock which did not succeed: only the one just read is done.
+            if (waiting[key] === page) {
               waiting.remove(key)
               if (retry) waiting[key] = page
             }

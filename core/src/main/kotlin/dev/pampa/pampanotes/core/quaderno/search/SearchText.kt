@@ -160,12 +160,14 @@ object SearchText {
    * Match in a potentially very long page. Keep only the most recent query-length
    * original positions. KMP permits overlapping candidates after an invalid grapheme
    * boundary and avoids rescanning a long prefix after every failed comparison.
-   * Return false if the receiver asks us to stop at the result limit.
+   * Return false if the receiver asks us to stop at the result limit. What is [taken] does not count, and the next match
+   * can begin inside it.
    */
   internal fun scanMatches(
     original: String,
     term: String,
     checkCancelled: () -> Unit,
+    taken: (Int, Int) -> Boolean = { _, _ -> false },
     accept: (Int, Int) -> Boolean,
   ): Boolean {
     if (term.isEmpty()) return true
@@ -188,7 +190,7 @@ object SearchText {
       if (pending < 0) return true
       val start = pending
       pending = -1
-      if (!right.isBoundary(until)) return true
+      if (!right.isBoundary(until) || taken(start, until)) return true
       nextOffset = until
       return accept(start, until)
     }
@@ -209,6 +211,8 @@ object SearchText {
             (i == value.lastIndex || right.isBoundary(end))) {
             pending = first
             until = end
+            // It ends inside a joined letter, where no accent can follow: the next one may begin in the same letter.
+            if (i < value.lastIndex && !finish()) return false
           }
           matched = fallback[matched - 1]
         }

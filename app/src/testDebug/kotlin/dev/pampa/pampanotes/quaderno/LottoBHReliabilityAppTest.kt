@@ -29,6 +29,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -309,11 +310,72 @@ class LottoBHReliabilityAppTest {
     check(fresh)
     val sheet = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Lavagna"), paginated = false))
     check(model.shareThree(sheet.info, create = false))
+    model.session!!.undo()
+    assertEquals("they came together", emptyList<PageImage>(), model.session!!.state.value.page.images)
     // On a page there is no room below: none is hidden exactly behind another.
     val page = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Quaderno"), paginated = true))
     val piled = model.shareThree(page.info, create = false)
-    assertEquals(3, piled.map { it.top }.distinct().size)
+    assertEquals(3, piled.size)
+    for ((above, below) in piled.zipWithNext()) assertTrue("a strip of each is in view: $piled", below.top - above.top > 40f)
     assertTrue(piled.all { it.top >= 0f && it.top + it.height <= model.session!!.state.value.page.height })
+  }
+
+  /** Lotto BP · The sheet has no room for another photo in its text: it is said, and the photo can go elsewhere. */
+  @Test fun aPhotoWhichTheNoteDoesNotTakeIsOfferedAgain() {
+    val spaces = PageText("\n".repeat(10_000), figures = List(10_000) { TextFigure(it, 1, null) })
+    val note = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Piena"), pages = listOf(NotePage(text = spaces)),
+      paginated = false))
+    val first = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Prima")))
+    val model = freshModel()
+    model.open(first.info.id)
+    pumpUntil { !model.busy && model.session != null }
+    val batch = temp.newFolder()
+    val png = writeSamplePng(File(batch, "foto.png"))
+    model.receive(IncomingPhotoShare(batch, listOf(png), text = PageText("Compiti"), openNote = first.info, targets = listOf(note.info)))
+    model.applyIncomingShareToNote(note.info.id)
+    pumpUntil { !model.busy && model.message != null }
+    assertEquals(app.getString(R.string.qn_photo_failed), model.message)
+    val page = model.session!!.state.value.page
+    assertTrue(page.images.isEmpty())
+    assertTrue(page.text.value.endsWith("Compiti"))
+    val again = model.incomingShare!!
+    assertEquals(listOf(png), again.files)
+    assertNull("the text is already in", again.text)
+    assertEquals("the note in view is another one now", note.info.id, again.openNote!!.id)
+    assertEquals(listOf(first.info.id), again.targets.map { it.id })
+    model.applyIncomingShareToNote(first.info.id)
+    pumpUntil { !model.busy && model.incomingShare == null }
+    assertEquals(1, NotebookStore(appQuadernoDir).load(first.info.id).pages.single().images.size)
+    assertFalse(png.exists())
+  }
+
+  /** Lotto BP · The first photo is in the note and not yet on the disk, which is full: sending away the other one does not lose it. */
+  @Test fun sendingAwayARefusedPhotoLeavesTheOneToSave() {
+    val spaces = PageText("\n".repeat(9_999), figures = List(9_999) { TextFigure(it, 1, null) })
+    val note = NotebookStore(appQuadernoDir).save(NotebookDocument(info = NoteInfo(title = "Quasi piena"), pages = listOf(NotePage(text = spaces)),
+      paginated = false))
+    val model = freshModel()
+    model.open(note.info.id)
+    pumpUntil { !model.busy && model.session != null }
+    val session = model.session!!
+    val batch = temp.newFolder()
+    val files = List(2) { writeSamplePng(File(batch, "foto$it.png"), width = 600 + it * 10) }
+    model.receive(IncomingPhotoShare(batch, files, text = PageText("Compiti"), openNote = note.info, targets = emptyList()))
+    assertTrue(appQuadernoDir.setWritable(false))
+    try {
+      model.applyIncomingShareToNote(note.info.id)
+      pumpUntil { !model.busy && model.incomingShare?.files == listOf(files[1]) }
+      assertEquals(SaveState.FAILED, session.state.value.save)
+      model.dismissIncomingShare()
+      pumpUntil { !files[1].exists() }
+      assertTrue(files[0].isFile)
+    } finally { assertTrue(appQuadernoDir.setWritable(true)) }
+    session.retry()
+    pumpUntil { session.state.value.save == SaveState.SAVED }
+    val saved = NotebookStore(appQuadernoDir).load(note.info.id).pages.single()
+    assertEquals(1, saved.images.size)
+    assertTrue(saved.text.value.contains("Compiti"))
+    pumpUntil { !batch.exists() }
   }
 
   /** Lotto BP · Two pages are in view and the photo falls on the one which was not written last. */

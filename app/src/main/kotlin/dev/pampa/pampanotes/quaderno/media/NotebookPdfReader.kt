@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutlineItem
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
+import dev.pampa.pampanotes.core.quaderno.editing.notTouching
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
@@ -370,31 +371,33 @@ private suspend fun FluidPageTextLayout.findOnPage(
   // M9 · Senza accenti e con le legature dei PDF scomposte (es. «gravita» -> «gravità», «fisica» -> «ﬁsica»).
   val normTerm = SearchText.normalizeQuery(term)
   if (normTerm.length >= 2) {
+    val apart = ranges.toList().notTouching()
     val normalized = SearchText.normalizeWithMap(flat)
     val normVal = normalized.value
     var normCursor = 0
     var count = 0
+    var reached = 0
     while (normCursor < normVal.length && count < limit) {
       task.ensureActive()
       val hit = normVal.indexOf(normTerm, normCursor)
       if (hit < 0) break
       val from = normalized.starts[hit]
       val to = normalized.ends[hit + normTerm.length - 1]
-      if (from < to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to)) {
+      // Two matches side by side in the plain letters can share a joined one of the page.
+      if (from in reached until to && to <= flat.length && boundaries.isBoundary(from) && boundaries.isBoundary(to) &&
+        apart(from until to)) {
         ranges += from until to
+        reached = to
         count++
-      }
-      normCursor = hit + normTerm.length
+        normCursor = hit + normTerm.length
+      } else normCursor = hit + 1
     }
   }
   val found = mutableListOf<PdfMatch>()
-  var end = 0
   for (range in ranges.sortedBy { it.first }) {
     if (found.size == limit) break
     task.ensureActive()
-    // The same word, found twice.
-    if (range.first < end) continue
-    end = range.last + 1
+    val end = range.last + 1
     val left = (range.first - 32).coerceAtLeast(0)
     val right = minOf(end + 48, flat.length)
     val snippet = flat.substring(

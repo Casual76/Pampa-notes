@@ -68,9 +68,10 @@ internal class LibraryUpdates {
   fun reset() = changes.clear()
 }
 
-internal suspend fun rememberNotebookPaper(context: Context, folderId: String, paper: Paper): Boolean =
+/** [fallback] is the paper of the settings: a folder is remembered when it differs from that, «Bianca» included. */
+internal suspend fun rememberNotebookPaper(context: Context, folderId: String, paper: Paper, fallback: Paper): Boolean =
   try {
-    context.libraryPreferences.updateData { it.withPaper(folderId, paper) }
+    context.libraryPreferences.updateData { it.withPaper(folderId, paper, fallback) }
     true
   } catch (_: IOException) {
     false

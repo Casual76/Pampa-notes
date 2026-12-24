@@ -4,7 +4,10 @@ import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 
-class RasterPdf(private val output: OutputStream, private val count: Int) {
+/** The pages do not fit in one file. [pages] of them did: whoever asked can put the others in another one. */
+class RasterPdfFull(val pages: Int) : IllegalArgumentException("Too many bytes for one PDF")
+
+class RasterPdf(private val output: OutputStream, private val count: Int, private val maxBytes: Long = MAX_BYTES) {
   private val offsets: LongArray
   private var position = 0L
   private var written = 0
@@ -12,13 +15,13 @@ class RasterPdf(private val output: OutputStream, private val count: Int) {
   private var incomplete = false
   private val sink = object : OutputStream() {
     override fun write(value: Int) {
-      require(position < MAX_BYTES)
+      if (position >= maxBytes) throw RasterPdfFull(written)
       output.write(value)
       position++
     }
 
     override fun write(bytes: ByteArray, offset: Int, length: Int) {
-      require(position + length <= MAX_BYTES)
+      if (position + length > maxBytes) throw RasterPdfFull(written)
       output.write(bytes, offset, length)
       position += length
     }

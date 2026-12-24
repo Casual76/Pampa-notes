@@ -115,6 +115,25 @@ class PdfSearchFlowTest {
     assertEquals(0, model.searchIndex.indexedCount())
   }
 
+  /** Lotto BQ · The lock did not succeed while a slow page was being read: the page is asked for again, and it is read. */
+  @Test fun aLockWhichFailsDoesNotLeaveAPageOut() {
+    launch(hold = true)
+    rule.runOnIdle { model.open("n", auth) }
+    until { !model.busy && model.session != null }
+    val library = File(app.filesDir, "quaderno")
+    assertTrue(library.setWritable(false))
+    try {
+      rule.runOnIdle { model.toggleActiveNoteLock(auth) }
+      until { !model.busy }
+      assertFalse(model.store.inspect("n").info.locked)
+    } finally { assertTrue(library.setWritable(true)) }
+    until { runBlocking { model.searchDetailed("luce").noteHits.size } == 1 }
+    resumeAndFinish()
+    for ((page, term) in listOf("plutone", "quarzo").withIndex()) {
+      until { runBlocking { model.searchDetailed(term) }.noteHits.singleOrNull()?.pageId == "p$page" }
+    }
+  }
+
   @Test fun pinWhileReadingKeepsBothPdfPagesSearchableAtTheNewRevision() {
     launch()
     val revision = model.searchRevision

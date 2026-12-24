@@ -9,6 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
@@ -117,7 +120,11 @@ internal fun NotebookFindPanel(
       }
     }
     val found = result?.matches.orEmpty()
-    val includesBlock = remember(found) { found.any { it.crossesBlock } }
+    // «Papa» also shows «papà», but it is not what somebody asked to replace: that one is changed by itself, looking at
+    // it. A cell is changed from its table.
+    val alike = remember(found) { found.filter { it.exact && it.cell == null } }
+    val someInTables = remember(found) { found.any { it.cell != null } }
+    val includesBlock = remember(found) { found.any { it.cell == null && it.crossesBlock } }
     val index = selected.coerceAtMost(found.lastIndex)
     val hit = found.getOrNull(index)
     val focus = remember { FocusRequester() }
@@ -157,15 +164,20 @@ internal fun NotebookFindPanel(
         NotebookSession.Replacement.APPLIED -> Unit
       }
       if (pending != null || query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
-      if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty))
+      if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
       if (hit != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Text(stringResource(R.string.qn_find_count, index + 1, found.size, hit.index + 1),
-            style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
           FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_find_prev),
             { selected = (index + found.size - 1) % found.size }, enabled = pending == null && found.size > 1)
           FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
             { selected = (index + 1) % found.size }, enabled = pending == null && found.size > 1)
+        }
+        hit.cell?.let { cell ->
+          Text(stringResource(R.string.qn6_table_cell_label, cell.row + 1, cell.column + 1), style = MaterialTheme.typography.labelMedium)
         }
         Text(hit.snippet, style = MaterialTheme.typography.bodyMedium)
         FluidButton(stringResource(R.string.qn_find_show), { withdraw(); jump(hit) }, fillWidth = true)
@@ -180,17 +192,22 @@ internal fun NotebookFindPanel(
           )
           FluidButton(stringResource(R.string.qn_find_replace), { replace(listOf(hit)) },
             style = FluidButtonStyle.Tinted, enabled = !blocked && pending == null, fillWidth = true)
-          if (found.size > 1 && result?.truncated != true) {
-            FluidButton(stringResource(R.string.qn_find_replace_all, found.size), { replace(found) },
+          if (alike.size > 1 && result?.truncated != true) {
+            FluidButton(stringResource(R.string.qn_find_replace_all, alike.size), { replace(alike) },
               style = FluidButtonStyle.Tinted, enabled = !includesBlock && pending == null, fillWidth = true)
           }
-          if (includesBlock) {
-            val reason = if (blocked) stringResource(R.string.qn_find_block) else stringResource(R.string.qn_find_block_all)
-            Text(reason, style = MaterialTheme.typography.bodySmall)
+          val reason = when {
+            hit.cell != null -> R.string.qlottobq_find_cell
+            blocked -> R.string.qn_find_block
+            includesBlock && alike.size > 1 -> R.string.qn_find_block_all
+            someInTables && alike.size > 1 -> R.string.qlottobq_find_cells
+            else -> null
           }
-          if (result?.truncated == true) {
-            Text(stringResource(R.string.qn_find_more), style = MaterialTheme.typography.bodySmall)
-          }
+          if (reason != null) Text(stringResource(reason), style = MaterialTheme.typography.bodySmall)
+        }
+        if (result?.truncated == true) {
+          Text(stringResource(if (readingOnly) R.string.qlottobq_find_more else R.string.qn_find_more),
+            style = MaterialTheme.typography.bodySmall)
         }
       }
       if (onSearchAllNotes != null) {

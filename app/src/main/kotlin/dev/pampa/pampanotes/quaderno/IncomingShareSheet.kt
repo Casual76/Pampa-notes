@@ -36,6 +36,8 @@ internal data class IncomingPhotoShare(
   val skipped: Int = 0,
   /** Two shares in a row, without a choice in between. */
   val together: Boolean = false,
+  /** One of the files left out is a PDF which opens only with its password. */
+  val password: Boolean = false,
 )
 
 /**
@@ -60,6 +62,7 @@ internal fun IncomingShareSheet(
       message = listOfNotNull(
         if (active.together) stringResource(R.string.qnav_share_together) else null,
         if (active.skipped == 0) null else pluralStringResource(R.plurals.qnav_share_skipped, active.skipped, active.skipped),
+        if (active.password) stringResource(R.string.qlottobq_pdf_password) else null,
       ).joinToString("\n").ifEmpty { null },
     ) {
       FluidListGroup {

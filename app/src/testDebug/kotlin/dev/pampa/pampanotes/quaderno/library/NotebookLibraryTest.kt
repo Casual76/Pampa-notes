@@ -133,7 +133,7 @@ class NotebookLibraryTest {
           .put("chemistry", LibraryFolder("Chimica"))
           .visit("lab"))
       }
-      assertTrue(rememberNotebookPaper(context, "lab", Paper.DOTS))
+      assertTrue(rememberNotebookPaper(context, "lab", Paper.DOTS, Paper.PLAIN))
     }
     rule.setContent {
       PampaTheme(settings = EngineSettings(themeMode = if (largeRtl) ThemeMode.DARK else ThemeMode.SYSTEM)) {
