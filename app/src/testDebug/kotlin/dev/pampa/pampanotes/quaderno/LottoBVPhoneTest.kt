@@ -324,6 +324,20 @@ class LottoBVPhoneTest {
   @Config(qualifiers = LANDSCAPE)
   @Test fun listeningKeepsItsCursorWhereItJustFits() = listening(560.dp, 1f, slider = 120.dp)
 
+  @Config(qualifiers = LANDSCAPE)
+  @Test fun whileItLoadsEveryButtonIsStillThere() {
+    show(fontScale = 1.3f) {
+      Box(Modifier.width(600.dp)) {
+        PlaybackBar(mockk(relaxUnitFun = true), Playback("p", 0, 60_000, playing = false, wanted = true, loading = true), follow = false, onFollow = {}, compact = true)
+      }
+    }
+    for (label in listOf(R.string.qn_listen_resume, R.string.qn_listen_earlier, R.string.qn_listen_follow, R.string.qn_listen_stop)) {
+      val bounds = button(label).assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("$bounds", bounds.right <= 600.dp && bounds.width >= 40.dp)
+    }
+    rule.onNodeWithText(text(R.string.qn_working)).assertIsDisplayed()
+  }
+
   private fun listening(width: Dp, fontScale: Float, slider: Dp) {
     val player = mockk<NotebookPlayer>(relaxUnitFun = true)
     val marks = listOf(Bookmark("b1", "Onde", AudioAnchor("p", 5_000)), Bookmark("b2", "Luce", AudioAnchor("p", 40_000)))

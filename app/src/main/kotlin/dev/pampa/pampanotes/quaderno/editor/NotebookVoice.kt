@@ -31,6 +31,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -266,9 +267,12 @@ internal fun PlaybackBar(
             player.seek((time + 10_000).coerceAtMost(maxTime))
           }, id("forward10").testTag("qvoice:playback-forward10"), enabled = !status.loading)
           Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
-            if (low) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
-            else Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-          if (low) slider(Modifier.weight(1f))
+            if (low && !status.loading) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
+            else if (low) Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
+            else Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          // While it loads there is no place to go to, and its words are longer than a time.
+          if (low && !status.loading) slider(Modifier.weight(1f))
           FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
             stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
             id("follow").semantics { selected = follow })
