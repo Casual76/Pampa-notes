@@ -79,6 +79,8 @@ internal const val MAX_SHEET = 10_000_000.0
 
 /** From the middle of the photo to its lowest corner, or [across] to the one furthest aside. */
 internal fun PageImage.halfReach(across: Boolean = false): Double {
+  // Most photos are turned by a quarter: exactly, without what is left over from the cosine.
+  if (rotation % 90f == 0f) return (if (rotation % 180f == 0f == across) width else height) / 2.0
   val turn = Math.toRadians(rotation.toDouble())
   return if (across) (abs(width * cos(turn)) + abs(height * sin(turn))) / 2
     else (abs(width * sin(turn)) + abs(height * cos(turn))) / 2

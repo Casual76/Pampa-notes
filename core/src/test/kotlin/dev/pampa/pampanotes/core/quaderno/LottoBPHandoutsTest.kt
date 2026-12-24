@@ -142,6 +142,15 @@ class LottoBPHandoutsTest {
     assertEquals(listOf(382f, -168f), listOf(beside.left, beside.top))
     assertTrue(wide.duplicatePicture(wide.state.value.page.id, beside.copy(top = -120f)))
     assertEquals("its lowest corner is on the page", -100f, wide.state.value.page.images.last().top)
+    // Exactly as tall as the page, once turned; and one which is taller is made smaller.
+    fun again(photo: PageImage): PageImage {
+      assertTrue(wide.duplicatePicture(wide.state.value.page.id, photo))
+      return wide.state.value.page.images.last()
+    }
+    assertEquals(-200f, again(sideways.copy(width = 1_000f, top = -150f)).top)
+    val smaller = again(sideways.copy(left = 150f, top = 250f, width = 1_200f, height = 500f))
+    assertEquals(listOf(1_000f, 500f / 1.2f), listOf(smaller.width, smaller.height))
+    assertEquals("from the top of the page to its end", 500f, smaller.top + smaller.height / 2, .01f)
 
     // On a page which has its own size the copy stays inside.
     val fixed = session(paginated = true, image, file)

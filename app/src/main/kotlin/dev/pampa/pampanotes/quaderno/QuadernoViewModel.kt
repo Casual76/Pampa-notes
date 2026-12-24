@@ -2865,10 +2865,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           } else {
             addedPdf = opened.info.id
           }
-          if (skipped > 0 && message == null) {
-            message = context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped) +
-              if (password) "\n" + context.getString(R.string.qlottobq_pdf_password) else ""
-          }
+          // Another message does not hide the reason of the PDF which stayed out.
+          if (skipped > 0 && (message == null || password)) message = listOfNotNull(
+            message,
+            context.resources.getQuantityString(R.plurals.qnav_share_skipped, skipped, skipped),
+            if (password) context.getString(R.string.qlottobq_pdf_password) else null,
+          ).joinToString("\n")
           return
         }
         if (opened != null) addedPdf = opened.info.id

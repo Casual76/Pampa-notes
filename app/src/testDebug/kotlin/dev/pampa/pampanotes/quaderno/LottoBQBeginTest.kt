@@ -129,8 +129,20 @@ class LottoBQBeginTest {
     } finally { assertTrue(index.setWritable(true)) }
     until("found again") { model.indexed("segretissima") == listOf(note) }
     model.dismissMessage()
+    // Nor when the folder cannot even be looked into: what is not seen may still be there.
+    assertTrue(index.setExecutable(false))
+    try {
+      model.toggleActiveNoteLock(yes); model.settle()
+      assertFalse(store.load(note).info.locked)
+    } finally { assertTrue(index.setExecutable(true)) }
+    until("and again") { model.indexed("segretissima") == listOf(note) }
+    model.dismissMessage()
+    // What an interrupted writing left there goes away with the rest.
+    File(index, "pdf-text-v2.bin.next").writeText("segretissima")
     model.toggleActiveNoteLock(yes); model.settle()
     assertTrue(store.load(note).info.locked)
+    val left = index.walk().filter { it.isFile && "segretissima" in it.readBytes().decodeToString() }.map { it.name }.toList()
+    assertEquals(emptyList<String>(), left)
   }
 
   @Test fun aNoteBroughtBackWithItsFolderIsFoundAgain() {

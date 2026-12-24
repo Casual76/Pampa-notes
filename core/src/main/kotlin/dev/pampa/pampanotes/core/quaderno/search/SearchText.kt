@@ -211,6 +211,8 @@ object SearchText {
             (i == value.lastIndex || right.isBoundary(end))) {
             pending = first
             until = end
+            // It ends inside a joined letter, where no accent can follow: the next one may begin in the same letter.
+            if (i < value.lastIndex && !finish()) return false
           }
           matched = fallback[matched - 1]
         }

@@ -392,16 +392,19 @@ class NotebookSession private constructor(
     val document = current.value.document
     val page = document.pages.firstOrNull { it.id == pageId } ?: return false
     if (finished || page.images.size >= 10_000) return false
-    // Turned, a photo takes a room of its own: what counts is what is seen of it. One larger than the paper stays there.
-    fun moved(from: Float, size: Float, reach: Double, paper: Double): Float {
+    // Turned, a photo takes a room of its own: what counts is what is seen of it. One larger than the paper is made to fit.
+    val paper = if (document.paginated) page.height.toDouble() else MAX_SHEET
+    val fit = minOf(1.0, page.width / 2.0 / source.halfReach(across = true), paper / 2.0 / source.halfReach())
+    val whole = if (fit == 1.0) source else source.copy(width = (source.width * fit).toFloat(), height = (source.height * fit).toFloat())
+    fun moved(from: Float, size: Float, reach: Double, room: Double): Float {
       val least = reach - size / 2.0
-      val most = paper - reach - size / 2.0
-      return if (least > most) from else (from + 32.0).coerceIn(least, most).toFloat()
+      val most = room - reach - size / 2.0
+      return (if (least >= most) (least + most) / 2 else (from + 32.0).coerceIn(least, most)).toFloat()
     }
-    val copy = source.copy(
+    val copy = whole.copy(
       id = java.util.UUID.randomUUID().toString(),
-      left = moved(source.left, source.width, source.halfReach(across = true), page.width.toDouble()),
-      top = moved(source.top, source.height, source.halfReach(), if (document.paginated) page.height.toDouble() else MAX_SHEET),
+      left = moved(source.left, whole.width, whole.halfReach(across = true), page.width.toDouble()),
+      top = moved(source.top, whole.height, whole.halfReach(), paper),
       locked = false,
     )
     val sheet = page.reaching(copy, document.paginated)

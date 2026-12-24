@@ -35,6 +35,11 @@ class LottoBQFindTest {
     // What is turned down because it touches the asked one does not hide the next.
     val row = note(PageText("àaaaà")).findTyped("aa").matches
     assertEquals(listOf(1 to true, 3 to false), row.map { it.start to it.exact })
+    // The last one is a single joined letter of a printed book.
+    val joined = PageText("ff\uFB00")
+    assertEquals(listOf(0, 2), note(joined).findTyped("ff").matches.map { it.start })
+    assertTrue(note(joined).findTyped("ff", limit = 1).truncated)
+    assertEquals(1, note(PageText("f\uFB00f")).findTyped("ff").matches.size)
     val many = note(PageText("papà papa ".repeat(4)))
     assertEquals(8, many.findTyped("papa").matches.size)
     assertTrue(many.findTyped("papa", limit = 7).truncated)
