@@ -93,21 +93,35 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
   /** The character nearest to the finger wherever it is, the line first. */
   fun near(x: Float, y: Float): Int = layout.charAt(x, y, Float.MAX_VALUE)
 
+  /** Letters, digits, and what can stand between them: an apostrophe, a hyphen, an accent of its own. */
+  private fun plainWord(index: Int): IntRange {
+    fun part(i: Int) = text.getOrNull(i)?.let { it.isLetterOrDigit() || it in "'’-_" || PrintedText.isAccent(it) } == true
+    fun edge(i: Int) = text[i].isLetterOrDigit() || PrintedText.isAccent(text[i])
+    if (!part(index)) return index..index
+    var start = index
+    var end = index
+    while (part(start - 1)) start--
+    while (part(end + 1)) end++
+    while (end > start && !edge(end)) end--
+    while (start < end && !edge(start)) start++
+    return start..end
+  }
+
   /** With the two halves of a word divided at the end of a line, and never half of a character. */
   fun word(index: Int): IntRange {
     fun divided(at: Int) = PrintedText.secondHalf(text, at) >= 0
     fun before(at: Int): Int { var i = at - 1; while (text.getOrNull(i)?.isWhitespace() == true) i--; return i }
-    var (start, end) = if (divided(index)) index to index else layout.wordAt(index).let { it.first to it.last }
+    var (start, end) = if (divided(index)) index to index else plainWord(index).let { it.first to it.last }
     // The sign is one end of what has been taken, or stands just outside of it.
     while (true) {
       val next = PrintedText.secondHalf(text, if (divided(end)) end else end + 1)
       if (next < 0) break
-      end = layout.wordAt(next).last
+      end = plainWord(next).last
     }
     while (true) {
       val sign = if (divided(start)) start else before(start)
       if (!divided(sign)) break
-      start = layout.wordAt(sign - 1).first
+      start = minOf(plainWord(sign - 1).first, sign - 1)
     }
     return whole(start..end)
   }
@@ -187,8 +201,6 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   private var range: IntRange? = null
   private var lines = emptyList<PrintedWords.Line>()
   private var request: Job? = null
-  /** What to do if the words asked for do not become a choice. */
-  private var refused: (() -> Unit)? = null
   /** The word it began from, which stays chosen while the finger goes back over it. */
   private var origin: IntRange? = null
   private var end: ChoiceEnd? = null
@@ -200,33 +212,35 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   private val drop = Path()
 
   val active get() = range != null
-  /** The words have been asked for and are not here yet. */
-  val waiting get() = refused != null
-
   /** Reads the words of [page] and takes the one at [at], if when they arrive it is still [wanted]. [held] says whether the finger is
-   * still there, and goes on to take the words after it. [none] is called once if no word is taken, whatever the reason. */
-  fun press(page: NotePage, at: SheetPoint, wanted: () -> Boolean, activate: (Int) -> Unit, held: () -> Boolean, none: () -> Unit) {
+   * still there, and goes on to take the words after it. */
+  fun press(page: NotePage, at: SheetPoint, wanted: () -> Boolean, activate: (Int) -> Unit, held: () -> Boolean) {
     val read = sheet.readPrinted ?: return
     if (page.pdf == null) return
-    forget()
-    refused = none
+    request?.cancel()
+    val elsewhere = sheet.writesElsewhere()
     request = read(page) { found ->
       request = null
-      val taken = refused != null && found != null && wanted() && take(page, at, found, activate, held)
-      if (taken) refused = null else forget()
+      // Who has gone to write the title in the meantime stays there. Who was there has come back to the page with this touch.
+      if (found != null && wanted() && (elsewhere || !sheet.writesElsewhere())) take(page, at, found, activate, held)
     }
   }
 
-  private fun take(page: NotePage, at: SheetPoint, found: PrintedWords, activate: (Int) -> Unit, held: () -> Boolean): Boolean {
+  private var preparing: Job? = null
+
+  /** The words of [page] may be asked for in a moment. They are read to the end also if they are not, and are not read again. */
+  fun prepare(page: NotePage) {
+    if (preparing?.isActive != true) preparing = sheet.readPrinted?.invoke(page) {}
+  }
+
+  private fun take(page: NotePage, at: SheetPoint, found: PrintedWords, activate: (Int) -> Unit, held: () -> Boolean) {
     val now = sheet.pages.indexOfFirst { it.id == page.id }
-    if (now < 0 || sheet.pages[now].pdf != found.source) return false
+    if (now < 0 || sheet.pages[now].pdf != found.source) return
     val reach = sheet.resources.displayMetrics.density * REACH_DP / sheet.pageScale(sheet.strip.slot(now))
     val word = found.wordAt((at.x / page.width).toFloat(), (at.y / page.height).toFloat(), (reach / page.width).toFloat(), (reach / page.height).toFloat())
-      ?: return false
-    // From here on it is not a dot any more, and the choice of before goes away.
-    refused = null
+      ?: return
     if (now != sheet.activeIndex) activate(now)
-    if (sheet.page.id != page.id) return true
+    if (sheet.page.id != page.id) return
     sheet.clearSelection()
     val on = held()
     sheet.editor.finishEditing()
@@ -237,16 +251,12 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     origin = word.takeIf { on }
     show(word)
     if (!on) settle()
-    return true
   }
 
   /** The finger has moved away before the words arrived, or it is another gesture. */
   fun forget() {
     request?.cancel()
     request = null
-    val none = refused
-    refused = null
-    none?.invoke()
   }
 
   private fun show(next: IntRange) {

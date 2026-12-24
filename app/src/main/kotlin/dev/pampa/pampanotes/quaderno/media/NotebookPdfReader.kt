@@ -276,21 +276,21 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     val page = references(note).firstOrNull { it.id == pageId } ?: return@reading null
     if (!page.matches(note)) return@reading null
     val source = page.source
-    synchronized(lately) { lately.firstOrNull { it.source == source } }?.let { return@reading it }
-    val layout = read(ticket) { reader ->
-      reader.read(id, source.asset, source.index) { pdf ->
+    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source } }
+    // Who asks twice in a row waits for the first answer.
+    val words = kept() ?: read(ticket) { reader ->
+      kept() ?: reader.read(id, source.asset, source.index) { pdf ->
         checkCurrent(ticket)
-        (pdf as? FluidPageText)?.pageText(source.index)
+        val paper = note.pages[page.index]
+        PrintedWords(source, (pdf as? FluidPageText)?.pageText(source.index) ?: FluidPageTextLayout.Empty, paper.width / paper.height)
+      }.also {
+        synchronized(lately) {
+          lately.addFirst(it)
+          while (lately.size > 3) lately.removeLast()
+        }
       }
     }
-    if (layout == null || layout.isBlank) return@reading null
-    val paper = note.pages[page.index]
-    PrintedWords(source, layout, paper.width / paper.height).also { words ->
-      synchronized(lately) {
-        lately.addFirst(words)
-        while (lately.size > 3) lately.removeLast()
-      }
-    }
+    words.takeIf { it.everything != null }
   }
 
   suspend fun inspect(note: NotebookDocument, pageId: String): PdfTextPage = reading { ticket ->
@@ -434,7 +434,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
       if (boundaries.isBoundary(left)) left else boundaries.following(left),
       if (boundaries.isBoundary(right)) right else boundaries.preceding(right),
     ).trim()
-    found.add(PdfMatch(page, snippet, boxes(positions[range.first] until positions[end])))
+    found.add(PdfMatch(page, snippet, boxes(positions[range.first]..positions[end - 1])))
   }
   return found
 }

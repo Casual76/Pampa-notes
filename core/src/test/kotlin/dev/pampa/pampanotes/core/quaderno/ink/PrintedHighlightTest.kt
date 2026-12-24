@@ -31,6 +31,9 @@ class PrintedHighlightTest {
     assertEquals(80f to 300f, page.strokes[1].reach)
     assertTrue(PrintedHighlight.covers(page, listOf(line(100f, 500f))))
     assertTrue(PrintedHighlight.covers(page, listOf(line(200f, 300f), line(90f, 200f, 130f))))
+    assertTrue("also a letter thinner than a line of ink", PrintedHighlight.mark(NotePage(), listOf(line(10f, 10.8f)), yellow).let {
+      it.strokes.size == 1 && PrintedHighlight.covers(it, listOf(line(10f, 10.8f)))
+    })
     assertFalse("a part of it is still white", PrintedHighlight.covers(page, listOf(line(100f, 600f))))
     assertFalse(PrintedHighlight.covers(page, emptyList()))
   }
@@ -64,7 +67,9 @@ class PrintedHighlightTest {
     // A finger has no pressure, and a dot of it has only one point.
     val dot = PenStroke(brush = Brush.HIGHLIGHTER, color = yellow, width = 20f, points = InkPoints.Builder().apply { add(300f, 110f, 0) }.snapshot())
     val finger = dot.copy(id = "finger", points = InkPoints.Builder().apply { add(100f, 110f, 0); add(500f, 110f, 90) }.snapshot())
-    val page = NotePage(strokes = drawn + dot + finger)
+    // From an app of before, upright and with no time.
+    val old = dot.copy(id = "old", points = InkPoints.Builder().apply { add(300f, 20f, 0); add(300f, 400f, 0) }.snapshot())
+    val page = NotePage(strokes = drawn + dot + finger + old)
     assertSame(page, PrintedHighlight.clear(page, listOf(line(90f, 510f))))
     assertFalse(PrintedHighlight.covers(page, listOf(line(100f, 500f))))
     assertEquals(page.strokes, PrintedHighlight.mark(page, listOf(line(90f, 510f)), green).strokes.dropLast(1))
@@ -97,6 +102,13 @@ class PrintedHighlightTest {
     fun with(more: Int) = full.copy(strokes = full.strokes + List(more) { PenStroke(id = "n$it", points = dot) })
     assertTrue("the page takes the place of its own", PrintedHighlight.fits(note, with(1)))
     assertFalse(PrintedHighlight.fits(note, with(2)))
+  }
+
+  @Test fun whatTheLassoHasMadeAsTallAsManyLinesIsNoLongerOfOneLine() {
+    val narrow = PrintedHighlight.mark(NotePage(), listOf(line(100f, 105f)), yellow).strokes.single()
+    val tall = narrow.copy(points = InkPoints.Builder().apply { add(102f, 60f, 0, null, 0f, 0f); add(102f, 200f, 0, null, 0f, 0f) }.snapshot())
+    val page = NotePage(strokes = listOf(tall))
+    assertSame(page, PrintedHighlight.clear(page, listOf(line(95f, 110f))))
   }
 
   @Test fun aLineTallerThanTheWidestTipIsStillAValidStroke() {

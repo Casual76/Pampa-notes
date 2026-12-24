@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.os.Build
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -9,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -140,6 +142,18 @@ internal fun ReferenceNotePane(
       .background(MaterialTheme.colorScheme.background)
       .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Top))
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+      .onPreviewKeyEvent { key ->
+        val event = key.nativeKeyEvent
+        val printed = canvas?.printed?.takeIf { it.chosen != null }
+        val command = event.isCtrlPressed || event.isMetaPressed
+        when {
+          printed == null || event.action != KeyEvent.ACTION_DOWN || event.isAltPressed -> false
+          event.keyCode == KeyEvent.KEYCODE_ESCAPE && !command -> { printed.clear(); true }
+          event.keyCode == KeyEvent.KEYCODE_C && command -> { copyWords(); true }
+          event.keyCode == KeyEvent.KEYCODE_A && command -> { printed.everything(); true }
+          else -> false
+        }
+      }
       .testTag("qsplit:pane"),
   ) {
     Row(
@@ -332,7 +346,10 @@ internal fun ReferenceNotePane(
           onReset = null,
           onRelease = {
             it.editor.finishEditing()
-            if (words.printed === it.printed) words.printed = null
+            if (words.printed === it.printed) {
+              words.printed = null
+              words.copy = {}
+            }
             canvas = null
           },
         )

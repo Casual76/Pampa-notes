@@ -14,14 +14,26 @@ object PrintedText {
 
   /** Where the second half begins of the word which the sign at [at] divides, or -1 when it divides none. */
   fun secondHalf(text: CharSequence, at: Int): Int {
-    if (at < 1 || at >= text.length || !text[at - 1].isLetter()) return -1
-    val sign = isSign(text[at])
-    if (!sign && (text[at] != '-' || at + 1 >= text.length || text[at + 1] != '\r' && text[at + 1] != '\n')) return -1
-    var next = at + 1
-    while (next < text.length && text[next].isWhitespace()) next++
-    if (next == text.length) return -1
-    return if (if (sign) text[next].isLetter() else text[next].isLowerCase()) next else -1
+    val sign = at in text.indices && isSign(text[at])
+    if (!sign && text.getOrNull(at) != '-' || !text.endsWithLetter(at)) return -1
+    fun spaces(from: Int): Int { var i = from; while (i < text.length && text[i].isWhitespace() && text[i] != '\n' && text[i] != '\r') i++; return i }
+    var next = spaces(at + 1)
+    // One end of line, and not an empty line after it.
+    if (next < text.length && (text[next] == '\n' || text[next] == '\r')) {
+      next = spaces(if (text[next] == '\r' && text.getOrNull(next + 1) == '\n') next + 2 else next + 1)
+    } else if (!sign || next != at + 1) return -1
+    val first = text.getOrNull(next) ?: return -1
+    return if (if (sign) first.isLetter() else first.isLowerCase()) next else -1
   }
+
+  /** An accent can be a character of its own, after its letter. */
+  private fun CharSequence.endsWithLetter(end: Int): Boolean {
+    var i = end - 1
+    while (i > 0 && isAccent(this[i])) i--
+    return i >= 0 && this[i].isLetter()
+  }
+
+  fun isAccent(c: Char) = c.category == CharCategory.NON_SPACING_MARK || c.category == CharCategory.COMBINING_SPACING_MARK
 
   fun unwrap(text: String): String {
     // The page can also put the two halves one after the other, with no break between: they are two lines all the same.

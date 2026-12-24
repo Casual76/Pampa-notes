@@ -302,6 +302,8 @@ internal open class NotebookSheet(
   val printed = PrintedChoice(this)
   /** The words printed on a page of a PDF, read by who knows the note. Null: here they cannot be chosen. */
   var readPrinted: ((NotePage, (PrintedWords?) -> Unit) -> Job)? = null
+  /** The title is being written, or a panel lies over the page. */
+  var writesElsewhere: () -> Boolean = { false }
   /** Ctrl+C with some of them chosen. */
   var onCopyPrinted: () -> Unit = {}
   val readingMark = ReadingMatch(this)
@@ -1754,8 +1756,10 @@ internal open class NotebookSheet(
 
   private val hoverOrigin = IntArray(2)
 
-  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-    scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+    touch.penNear(event)
+    return scroll.wheel(event) || (!readingOnly && touch.generic(event)) || super.dispatchGenericMotionEvent(event)
+  }
 
   /** A Text touch can later be replayed as a pan. Retire both the child and its
    * saved DOWN before the gesture could be delivered to a different tool or page. */

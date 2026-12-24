@@ -18,8 +18,8 @@ data class PrintedLine(val left: Float, val top: Float, val right: Float, val bo
  * The highlighter over the words printed on a page: one straight stroke for each line, which covers exactly its words. They are strokes
  * like the others, and nothing new enters the note: the eraser takes them away, the lasso moves them, the print has them.
  *
- * What was drawn by hand is never touched from here: two points in the same instant, and without pressure, are of no hand. A dot of a
- * finger has only one.
+ * What was drawn by hand, or came from elsewhere, is never touched from here. These strokes have two points in the same instant, and a
+ * pen which stands upright without any pressure: no hand and no other app gives them.
  */
 object PrintedHighlight {
   /** What was highlighted from here under [lines] takes the new [color] instead of getting darker. */
@@ -86,20 +86,20 @@ object PrintedHighlight {
     val points = InkPoints.Builder(2)
     if (line.width >= line.height) {
       val y = (line.top + line.bottom) / 2
-      points.add(line.left + half, y, 0)
-      points.add(line.right - half, y, 0)
+      points.add(line.left + half, y, 0, tilt = 0f, orientation = 0f)
+      points.add(line.right - half, y, 0, tilt = 0f, orientation = 0f)
     } else {
       val x = (line.left + line.right) / 2
-      points.add(x, line.top + half, 0)
-      points.add(x, line.bottom - half, 0)
+      points.add(x, line.top + half, 0, tilt = 0f, orientation = 0f)
+      points.add(x, line.bottom - half, 0, tilt = 0f, orientation = 0f)
     }
     return PenStroke(brush = Brush.HIGHLIGHTER, color = color, width = side, points = points.snapshot(), audio = audio)
   }
 
   /** What a stroke of [stroke] covers. Null for any other. */
   private fun PenStroke.band(): PrintedLine? {
-    if (brush != Brush.HIGHLIGHTER || points.size != 2 || storedAttributes.isNotEmpty() || points.timeMs(1) != 0 ||
-      points.pressure(0) != null || points.pressure(1) != null) return null
+    if (brush != Brush.HIGHLIGHTER || points.size != 2 || storedAttributes.isNotEmpty() || points.timeMs(1) != 0) return null
+    for (i in 0..1) if (points.pressure(i) != null || points.tilt(i) != 0f || points.orientation(i) != 0f) return null
     val x = points.x(0)
     val y = points.y(0)
     val endX = points.x(1)
@@ -109,9 +109,9 @@ object PrintedHighlight {
     return PrintedLine(minOf(x, endX) - half, minOf(y, endY) - half, maxOf(x, endX) + half, maxOf(y, endY) + half)
   }
 
-  /** On that line of words, and not on the one above. */
+  /** On that line of words, and not on the one above. The lasso can have made it as tall as many lines: then it is of none. */
   private fun PrintedLine.lies(line: PrintedLine): Boolean =
-    minOf(line.bottom, bottom) - maxOf(line.top, top) >= minOf(line.height, height) / 2
+    height <= line.height * 2 && minOf(line.bottom, bottom) - maxOf(line.top, top) >= minOf(line.height, height) / 2
 
   private fun PrintedLine.onPage(page: NotePage): PrintedLine? {
     val inside = PrintedLine(left.coerceIn(0f, page.width), top.coerceIn(0f, page.height), right.coerceIn(0f, page.width), bottom.coerceIn(0f, page.height))
@@ -127,7 +127,7 @@ object PrintedHighlight {
     }
   }
 
-  private const val MIN_SIDE = 1f
+  private const val MIN_SIDE = .05f
   /** The widest tip that a note can have. */
   private const val MAX_SIDE = 1024f
 }

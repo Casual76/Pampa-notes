@@ -902,6 +902,8 @@ internal fun NotebookEditor(
             } == true) {
             if (event.repeatCount == 0) beside.copy()
           } else return@onPreviewKeyEvent false
+          android.view.KeyEvent.KEYCODE_A -> if (beside?.active == true && selection.isEmpty() && canvas?.isFocused == true &&
+            canvas?.printed?.chosen == null) beside.printed?.everything() else return@onPreviewKeyEvent false
           android.view.KeyEvent.KEYCODE_Z -> if (!readingOnly) { if (event.isShiftPressed) redo() else undo() }
           android.view.KeyEvent.KEYCODE_Y -> if (!readingOnly) redo()
           android.view.KeyEvent.KEYCODE_S -> if (!event.isShiftPressed) {
@@ -1256,6 +1258,7 @@ internal fun NotebookEditor(
                 sheet.onPen = onPen
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
                 sheet.onCopyPrinted = ::copyPrinted
+                sheet.writesElsewhere = { renaming || ariaVisible || modals?.isPresenting == true }
                 sheet.readPrinted = scope.printedReader(cache.pdf) { session.state.value.document }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)
