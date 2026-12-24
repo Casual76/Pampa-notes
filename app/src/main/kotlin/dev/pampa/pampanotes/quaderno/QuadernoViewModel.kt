@@ -67,6 +67,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.library.canonicalTagKey
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.LibraryNavigation
@@ -5167,6 +5168,39 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** More notes become a new one, from the oldest to the newest. They stay, and so do their voices. */
+  fun joinNotes(ids: List<String>) = operation(R.string.qlottobz_failed) {
+    check(session == null)
+    if (incompatibleSelection(ids)) return@operation
+    require(ids.size in 2..MAX_JOINED_NOTES)
+    recoverBeforeChanges(ids)
+    val seen = catalog
+    val notes = seen.notes.filter { it.id in ids && it.trashedAt == null }.sortedWith(compareBy({ it.createdAt }, { it.id }))
+    check(notes.size == ids.size)
+    if (notes.any { it.locked }) throw LockedNoteActionBlocked()
+    notes.firstOrNull { it.id in seen.recordingDrafts }?.let {
+      message = waitingVoice(it)
+      return@operation
+    }
+    val folders = context.notebookFolders()
+    notes.forEach { folders.requireFolder(it.folderId) }
+    val first = notes.first()
+    val title = first.title.ifBlank { context.getString(R.string.note_untitled) }.shortened(200)
+    val fresh = NoteInfo(id = newId(), folderId = first.folderId, tags = notes.flatMap { it.tags }.distinctBy(::canonicalTagKey).take(256).toSet(),
+      title = context.resources.getQuantityString(R.plurals.qlottobz_title, notes.size - 1, title, notes.size - 1))
+    val joined = try {
+      withContext(Dispatchers.IO) {
+        store.joinNotes(notes.map { it.id to seen.revisions.getValue(it.id) }, fresh) { !it.locked && folders.classified(it.folderId) }
+      }
+    } catch (_: UnconfirmedPublication) {
+      refresh()
+      message = context.getString(R.string.qlottobz_uncertain)
+      return@operation
+    }
+    refresh()
+    activate(joined)
+  }
+
   // ── Pages from a note to another ─────────────────────────────────────────────────────────────────────────
 
   /** Where some pages have gone, to say it and to go there. */
@@ -5419,6 +5453,7 @@ internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20
 /** [NotebookShare] keeps the last dozen of files. */
 internal const val MAX_SHARED_NOTES = 10
+internal const val MAX_JOINED_NOTES = 20
 private const val MAX_SHARE_TARGETS = 30
 private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20
 private const val MAX_SHARE_PDF_BYTES = 512L shl 20

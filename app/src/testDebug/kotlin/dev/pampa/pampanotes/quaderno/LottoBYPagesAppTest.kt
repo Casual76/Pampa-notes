@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.SavedStateHandle
@@ -61,6 +62,7 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [32], application = Application::class, qualifiers = "it-w1280dp-h800dp-land-mdpi")
 class LottoBYPagesAppTest {
   @get:Rule val rule = createComposeRule()
+  private val restore = StateRestorationTester(rule)
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val directory = File(app.filesDir, "quaderno")
   private val store by lazy { NotebookStore(directory) }
@@ -96,7 +98,7 @@ class LottoBYPagesAppTest {
     rule.runOnUiThread {
       model = QuadernoViewModel(app, SavedStateHandle(), printWriter = { note, file -> written += note; file.writeText(note.pages.joinToString { it.text.value }) })
     }
-    rule.setContent { QuadernoApp(model, onShareIntent = { shared += it }) }
+    restore.setContent { QuadernoApp(model, onShareIntent = { shared += it }) }
     ready()
     if (open != null) { rule.runOnIdle { model.open(open) }; ready() }
     assertNull(model.message)
@@ -374,6 +376,35 @@ class LottoBYPagesAppTest {
     }.filter { it.isNotEmpty() }
     assertTrue("$names", names.count { "pagina 1" in it } >= 5 && names.count { "pagina 4" in it } >= 5)
     assertEquals("$names", names.size, names.distinct().size)
+  }
+
+  @Test fun wholeNotesAreJoinedFromTheOldest() {
+    note("a", "Seconda lezione", 1) { copy(createdAt = 20L, tags = setOf("fisica", "Esame")) }
+    note("b", "Prima lezione", 2) { copy(createdAt = 10L, tags = setOf("Fisica")) }
+    note("c", "Altra", 1)
+    launch()
+    tap(R.string.qnav_all)
+    rule.onAllNodesWithText("Seconda lezione").onFirst().performTouchInput { longClick() }
+    ready()
+    rule.onAllNodesWithText("Prima lezione").onFirst().performClick()
+    ready()
+    tap(R.string.qlibrary_more)
+    tap(R.string.qlottobz_join)
+    assertTrue(exists(plural(R.plurals.qlottobz_question, 2, 2)))
+    shot("unisci")
+    // Turned around, it asks the same. With other notes it asks nothing.
+    restore.emulateSavedInstanceStateRestore()
+    ready()
+    assertTrue(exists(plural(R.plurals.qlottobz_question, 2, 2)))
+    rule.onAllNodes(hasText(text(R.string.qlottobz_join)) and hasClickAction()).onLast().performClick()
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.session != null }
+    assertNull(model.message)
+    val joined = model.session!!.state.value.document
+    assertEquals("Prima lezione e un’altra", joined.info.title)
+    assertEquals(setOf("Fisica", "Esame"), joined.info.tags)
+    assertEquals(listOf("Prima lezione 1", "Prima lezione 2", "Seconda lezione 1"), joined.pages.map { it.text.value })
+    assertEquals(4, model.catalog.notes.size)
+    assertEquals(listOf("Seconda lezione 1"), words("a"))
   }
 
   @Test fun pagesAreCountedLikePeopleDo() {
