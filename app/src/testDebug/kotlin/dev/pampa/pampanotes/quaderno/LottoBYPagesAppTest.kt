@@ -243,7 +243,11 @@ class LottoBYPagesAppTest {
     assertFalse(book.copy(paginated = false).printsWhole(NotePage()))
     // Counted, cut and scaled as the roll it was: how it looks is for a device, see BY01.
     val plan = runBlocking { NotebookPrint(app, model().media).dryRunPdf(listOf(book)) }
-    assertEquals(roll.id, plan.continuousSheets.single().pageId)
+    val sheet = plan.continuousSheets.single()
+    assertEquals(roll.id to 1, sheet.pageId to sheet.number)
+    fun plan(pages: List<NotePage>) = runBlocking { NotebookPrint(app, model.media).dryRunPdf(listOf(NotebookDocument(paginated = pages.size > 1, pages = pages))) }
+    assertNull(plan(listOf(roll)).continuousSheets.single().number)
+    assertEquals("two alike are told apart", listOf(1, 4), plan(book.pages + roll.copy(id = "altro")).continuousSheets.map { it.number })
     assertEquals(printSlices(roll, paginated = false).size + 2, plan.outputPages)
   }
 

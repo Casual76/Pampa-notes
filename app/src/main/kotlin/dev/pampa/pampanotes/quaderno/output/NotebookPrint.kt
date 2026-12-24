@@ -90,6 +90,7 @@ class NotebookPrint internal constructor(
           continuous += ContinuousSheetInfo(
             note.info.id, note.info.title, page.id, page.width, page.height, a4Capacity(page.width),
             slices.dropLast(1).map { it.bottom }, slices, manual,
+            number = if (note.pages.size > 1) note.pages.indexOf(original) + 1 else null,
           )
         }
         groupLayers += budget.plan(page, slices, text)

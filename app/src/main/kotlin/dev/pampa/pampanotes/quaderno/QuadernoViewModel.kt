@@ -5214,7 +5214,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Perhaps they are there. Sent again without looking, they could be there twice: the note at the side has to tell the truth.
       refresh()
       if (target != null && referenceDoc?.info?.id == target) {
-        withContext(Dispatchers.IO) { runCatching { store.load(target) }.getOrNull() }?.takeIf { !it.info.locked }?.let(::showReference)
+        // If it cannot be read either, the pages of before are not shown as those of now.
+        val there = withContext(Dispatchers.IO) { runCatching { store.load(target) }.getOrNull() }?.takeIf { !it.info.locked }
+        if (there != null) showReference(there) else clearReference()
       }
       message = context.getString(R.string.qlottoby_uncertain)
       return@operation

@@ -7,7 +7,7 @@
   <string name="qlottoby_open">Open</string>
   <string name="qlottoby_failed">The pages did not go. They are all still here.</string>
   <string name="qlottoby_uncertain">It is not certain that the pages have arrived. Look in the other note before sending them again.</string>
-  <string name="qlottoby_only_copied">The pages were copied. They also stay here, because the note was still being written.</string>
+  <string name="qlottoby_only_copied">The pages were copied, and they also stay here.</string>
   <plurals name="qlottoby_copy_title">
     <item quantity="one">Copy %1$d page to…</item>
     <item quantity="other">Copy %1$d pages to…</item>
