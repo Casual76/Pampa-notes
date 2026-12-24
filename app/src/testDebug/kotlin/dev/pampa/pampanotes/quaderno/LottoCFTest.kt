@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
 
 /** Lotto CF · One touch less: what has been done is said in passing, what has not is said with its name, and nobody is sent away for it. */
@@ -120,6 +122,16 @@ class LottoCFTest {
     ready()
     assertNull(model.passing)
     assertFalse(exists(text(R.string.qlottoe_saved_now)))
+    rule.runOnUiThread { model.onAppBackground(); model.say(R.string.qlottoe_saved_now); model.onAppResume() }
+    assertNull("late, to who has come back", model.passing)
+    rule.runOnUiThread { model.say(R.string.qlottoe_saved_now) }
+    rule.mainClock.advanceTimeBy(400)
+    rule.waitForIdle()
+    assertTrue(exists(text(R.string.qlottoe_saved_now)))
+    rule.runOnUiThread { model.close() }
+    ready()
+    assertNull(model.session)
+    assertFalse("it goes with its note", exists(text(R.string.qlottoe_saved_now)))
     // What did not succeed is still a message which stays.
     rule.runOnUiThread { model.say(R.string.qn_failed) }
     assertEquals(text(R.string.qn_failed), model.message)
@@ -175,18 +187,30 @@ class LottoCFTest {
     }
     ready()
     assertEquals(text(R.string.qn_clipboard_failed), model.message)
+    // Who asks only for the words does not get a photo.
+    rule.runOnUiThread { model.dismissMessage() }
+    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(
+      ClipData("", arrayOf("image/png"), ClipData.Item(android.net.Uri.parse("content://altra.app/foto.png"))))
+    rule.runOnUiThread {
+      sheet().dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON))
+      assertFalse(sheet().editor.isFocused)
+    }
+    ready()
+    assertEquals(text(R.string.qn_clipboard_failed), model.message)
+    assertTrue(state.page.images.isEmpty())
   }
 
   /** Twenty-five things to do, and TalkBack offers twenty actions: the ones around what is seen. */
   @Test fun talkBackTicksTheBoxesWhichAreInSight() {
-    val lines = List(60) { "Esercizio ${it + 1}" }
+    // As long as each other: when one goes away, the next one is exactly where it was.
+    val lines = List(60) { "Esercizio %02d".format(it + 1) }
     var at = 0
     note("a", "Compiti", text = PageText(lines.joinToString("\n"), paragraphs = lines.map { line ->
       ParagraphSpan(at, ParagraphStyle(list = ParagraphList.CHECKLIST)).also { at += line.length + 1 }
     }))
     launch("a")
     fun offered() = rule.runOnUiThread { sheet().createAccessibilityNodeInfo().actionList.filter { it.label?.contains("Esercizio") == true } }
-    assertEquals("Esercizio 1", offered().first().label.toString().substringAfter("Esercizio").let { "Esercizio" + it.trimEnd('.', '»', '"', ' ') })
+    assertEquals("Esercizio 01", offered().first().label.toString().substringAfter("Esercizio").let { "Esercizio" + it.trimEnd('.', '»', '"', ' ') })
     rule.runOnUiThread { repeat(12) { sheet().scroll.page(true); ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS) } }
     rule.waitForIdle()
     val low = offered()
@@ -209,7 +233,7 @@ class LottoCFTest {
     }
     ready()
     val before = ticked()
-    rule.runOnUiThread { sheet().performAccessibilityAction(first.id, null) }
+    rule.runOnUiThread { assertFalse(sheet().performAccessibilityAction(first.id, null)) }
     ready()
     assertEquals(before, ticked())
   }
@@ -243,7 +267,13 @@ class LottoCFTest {
       ready()
       assertFalse(model.relocked)
       File(directory, "b.pn").delete()
-      rule.runOnUiThread { model.switchTo("b", yes); if (away) { model.onAppBackground(); model.onAppResume() } }
+      rule.runOnUiThread { model.switchTo("b", yes) }
+      if (away) {
+        // Between the two notes, when the first one has already been left.
+        val end = System.nanoTime() + 60_000_000_000L
+        while (model.session != null) { assertTrue(System.nanoTime() < end); shadowOf(Looper.getMainLooper()).runOneTask() }
+        rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+      }
       ready()
       assertEquals("a", model.session?.noteId)
       assertEquals(away, model.relocked)

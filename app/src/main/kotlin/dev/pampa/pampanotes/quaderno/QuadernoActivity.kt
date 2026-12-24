@@ -388,7 +388,7 @@ private fun PassingNotice(model: QuadernoViewModel, notices: FluidNotificationHo
   val said = model.passing ?: return
   LaunchedEffect(said) {
     // The last one takes the place of the one before, instead of waiting for its turn.
-    val id = "quaderno-said-${System.identityHashCode(said)}"
+    val id = "quaderno-said-${said.number}"
     try {
       notices.showForResult(FluidNotification(id = id, title = "", message = said.text, durationMillis = 3_000L, replaceGroup = "quaderno-said"))
     } finally {

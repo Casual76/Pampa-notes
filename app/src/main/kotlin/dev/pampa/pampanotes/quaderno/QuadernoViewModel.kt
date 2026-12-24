@@ -409,11 +409,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var busy by mutableStateOf(false)
     private set
   /** Said in passing, about something which has been done and can be seen: it goes away by itself, and nobody has to answer. */
-  class Passing(val text: String)
+  class Passing(val text: String, val number: Long)
   var passing by mutableStateOf<Passing?>(null)
     private set
+  private var passed = 0L
+    private set
   fun forgetPassing(said: Passing) { if (passing === said) passing = null }
-  fun say(text: Int) = context.getString(text).let { if (text in IN_PASSING) passing = Passing(it) else message = it }
+  fun say(text: Int) = context.getString(text).let { if (text in IN_PASSING) pass(it) else message = it }
+
+  /** Only to who is there: not over the cover of a note, nor to who comes back when it is old. */
+  private fun pass(text: String) {
+    if (foregroundGeneration.value != null && !relocked) passing = Passing(text, ++passed)
+  }
 
   private var said by mutableStateOf<String?>(null)
   /** Ink which could not be put back. It is said after every other message, and none of them takes its place: that a voice has come back
@@ -1805,6 +1812,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     val failed = linkedSetOf<String>()
     val count = withContext(Dispatchers.IO) { store.batchUpdateTags(ids, add, remove, failed, allowed) }
+    // One which is protected would not take the tag in any case: there is nothing to try again.
+    catalog.notes.forEach { if (it.locked) failed -= it.id }
     val names = titled(failed)
     if (count > 0) refresh()
     tagged(R.plurals.qlottoe_batch_tags_updated, count, failed.size, names)
@@ -1821,7 +1830,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** How it went: which notes have to be tried again, and not only how many have changed. */
   private fun tagged(done: Int, count: Int, failed: Int, names: String) {
     val said = if (count > 0) context.resources.getQuantityString(done, count, count) else context.getString(R.string.qlottocf_tags_same)
-    if (failed == 0) passing = Passing(said)
+    if (failed == 0) pass(said)
     else message = listOfNotNull(said.takeIf { count > 0 }, context.resources.getQuantityString(R.plurals.qlottocf_tags_failed, failed, failed),
       names.takeIf { it.isNotEmpty() }).joinToString("\n\n")
   }

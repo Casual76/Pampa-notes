@@ -295,7 +295,7 @@ internal fun PageList(
   val sheetOpen = shownOpen && !moving && !formats
   FluidGlassModalPortal(visible = sheetOpen, onDismissRequest = ::dismiss,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
-    val heading = if (selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
+    val heading = if ((editable || giving) && selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) {
       // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
       if (giving && onShare != null) FluidGlassContainer(Modifier.fillMaxWidth()) {
@@ -319,7 +319,7 @@ internal fun PageList(
             }, id("choose"))
         }
       }
-      if (!readingOnly) FluidGlassContainer(Modifier.fillMaxWidth()) {
+      if (editable) FluidGlassContainer(Modifier.fillMaxWidth()) {
         // What these buttons were drawn for. A late press acts on this, or not at all.
         val many = selecting
         val requested = if (many) chosen.toSet() else setOf(state.page.id)

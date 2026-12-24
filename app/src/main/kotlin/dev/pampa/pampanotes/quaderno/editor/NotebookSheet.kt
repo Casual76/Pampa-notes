@@ -1928,10 +1928,7 @@ internal open class NotebookSheet(
       // N1 · Se gli appunti di sistema hanno ancora i nostri tratti, si incollano quelli; altrimenti una foto, come prima.
       // Words go where the first letter which is typed would go.
       // With Shift only the words are wanted.
-      if (event.repeatCount == 0 && (event.isShiftPressed || !(InkClipboard.preferred(context) && onPasteInk()) && !editor.pastePhoto())) {
-        val action = if (event.isShiftPressed) android.R.id.pasteAsPlainText else android.R.id.paste
-        if (!editor.hasCopiedText || !editor.focusForTyping(false) || !editor.onTextContextMenuItem(action)) editor.clipboardError()
-      }
+      if (event.repeatCount == 0 && (event.isShiftPressed || !(InkClipboard.preferred(context) && onPasteInk()))) editor.pasteOnSheet(event.isShiftPressed)
       return true
     }
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && event.isPrintingKey &&
@@ -2159,7 +2156,7 @@ internal open class NotebookSheet(
     val checks = if (readingOnly) emptyList() else checklist()
     offeredChecks = checks.map { page.id to it }
     for ((index, item) in checks.withIndex()) {
-      val label = context.getString(if (item.second) R.string.qn_uncheck_item else R.string.qn_check_item, item.third)
+      val label = context.getString(if (item.second) R.string.qn_uncheck_item else R.string.qn_check_item, item.third.spokenLabel())
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(CHECK_ACTION + index, label))
     }
     // A table is drawn over the page and nothing else says that it is there: here it is opened, or read aloud.
@@ -2199,7 +2196,7 @@ internal open class NotebookSheet(
     // Its own line only: the paragraphs below may have no style, and then they are not in the list.
     val start = paragraph.start.coerceIn(0, text.value.length)
     val end = text.value.indexOf('\n', start).let { if (it < 0) text.value.length else it }
-    return Triple(paragraph.start, paragraph.style.checked, text.value.substring(start, end).trim().spokenLabel())
+    return Triple(paragraph.start, paragraph.style.checked, text.value.substring(start, end).trim())
   }
 
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {

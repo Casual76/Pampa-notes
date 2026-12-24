@@ -572,7 +572,7 @@ class LottoGWaveformLockAppTest {
     assertTrue(model.store.inspect(active.noteId).info.locked)
     assertTrue(active.state.value.document.info.locked)
     assertTrue(model.relocked && model.secureScreen)
-    assertEquals(app.getString(R.string.qlock_locked_done), model.passing?.text)
+    assertNull("nothing is said over the cover", model.passing)
     active.retry()
     assertTrue(runBlocking { withTimeout(5_000L) { active.flush() } })
     val saved = model.store.inspect(active.noteId)
