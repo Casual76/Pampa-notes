@@ -1045,6 +1045,28 @@ class NotebookSession private constructor(
     }
   }
 
+  /** These pages of a PDF a quarter clockwise with what is on them, in one step: all of them, or none if one cannot. */
+  suspend fun turnPdfPagesAsync(ids: Set<String>): Boolean {
+    // A line which ends meanwhile turns too, instead of stopping the page.
+    repeat(5) {
+      val document = current.value.document
+      val pages = document.pages
+      if (ids.isEmpty() || !document.paginated || pages.count { it.id in ids } != ids.size) return false
+      val turned = withContext(Dispatchers.Default) {
+        pages.map { page -> if (page.id in ids) page.turnedClockwise() ?: return@withContext null else page }
+      } ?: return false
+      synchronized(this) {
+        if (finished) return false
+        if (current.value.document.pages === pages) {
+          lastGroup = null
+          replace(current.value.document.copy(pages = turned), index = current.value.index, sameAssets = true)
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   private fun orientation(page: NotePage): NotePage? {
     if (finished || !current.value.document.paginated || page.pdf != null || page.width == page.height) return null
     if (page.height !in 1f..100_000f || page.width !in 1f..100_000f) return null

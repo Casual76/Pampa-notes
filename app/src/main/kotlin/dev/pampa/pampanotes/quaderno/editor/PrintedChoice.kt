@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
+import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import java.util.Locale
@@ -30,8 +31,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** The words printed on a page of a PDF, and where each of them is. [aspect] is the width of the page over its height: the places of the
- * letters are fractions of the one and of the other. */
-internal class PrintedWords(val source: PdfBackground, private val layout: FluidPageTextLayout, private val aspect: Float = 1f) {
+ * letters are fractions of the one and of the other. They are the places which are seen, on a page turned by [turns] quarters. */
+internal class PrintedWords(
+  val source: PdfBackground, private val layout: FluidPageTextLayout, private val aspect: Float = 1f, val turns: Int = 0,
+) {
   /** A line of the page, or its part in a column: every choice in it is as tall as the whole line, also over «ace». */
   private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float)
 
@@ -39,13 +42,14 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
   class Line(val area: Rect, val fromRight: Boolean)
 
   val text: String get() = layout.text
+  private val boxes = Array(text.length) { layout.box(it)?.turned(turns) }
   private val rows: List<Row> = buildList {
     var row: Row? = null
     var last: Rect? = null
     var broken = false
     for (i in text.indices) {
       if (text[i] == '\n' || text[i] == '\r') broken = true
-      val box = layout.box(i)?.takeIf { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() } ?: continue
+      val box = boxes[i]?.takeIf { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() } ?: continue
       val line = row
       val before = last
       row = if (!broken && line != null && before != null && line.goesOn(before, box)) {
@@ -74,7 +78,7 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
     var best = -1
     var distance = Float.MAX_VALUE
     for (i in text.indices) {
-      val box = layout.box(i) ?: continue
+      val box = boxes[i] ?: continue
       if (text[i].isWhitespace()) continue
       val dx = maxOf(box.left - x, x - box.right, 0f)
       val dy = maxOf(box.top - y, y - box.bottom, 0f)
@@ -89,7 +93,20 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
   }
 
   /** The character nearest to the finger wherever it is, the line first. */
-  fun near(x: Float, y: Float): Int = layout.charAt(x, y, Float.MAX_VALUE)
+  fun near(x: Float, y: Float): Int {
+    var best = -1
+    var distance = Float.MAX_VALUE
+    for (i in boxes.indices) {
+      val box = boxes[i] ?: continue
+      val d = maxOf(box.left - x, x - box.right, 0f) + maxOf(box.top - y, y - box.bottom, 0f) * 2
+      if (d < distance) {
+        distance = d
+        best = i
+      }
+      if (d == 0f) break
+    }
+    return best
+  }
 
   /** Letters, digits, and what can stand between them: an apostrophe, a hyphen, an accent of its own. */
   private fun plainWord(index: Int): IntRange {
@@ -152,7 +169,7 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
     var begins = 0f
     var ends = 0f
     for (i in maxOf(row.first, range.first)..minOf(row.last, range.last)) {
-      val box = layout.box(i) ?: continue
+      val box = boxes[i] ?: continue
       if (text[i].isWhitespace() && (i == range.first || i == range.last || i == row.first || i == row.last)) continue
       if (right < left) begins = box.center.x
       ends = box.center.x
@@ -242,7 +259,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
 
   private fun take(page: NotePage, at: SheetPoint, found: PrintedWords, activate: (Int) -> Unit, held: () -> Boolean) {
     val now = sheet.pages.indexOfFirst { it.id == page.id }
-    if (now < 0 || sheet.pages[now].pdf != found.source) return
+    if (now < 0 || sheet.pages[now].pdf != found.source || sheet.pages[now].pdfTurns != found.turns) return
     val reach = sheet.resources.displayMetrics.density * REACH_DP / sheet.pageScale(sheet.strip.slot(now))
     val word = found.wordAt((at.x / page.width).toFloat(), (at.y / page.height).toFloat(), (reach / page.width).toFloat(), (reach / page.height).toFloat())
       ?: return

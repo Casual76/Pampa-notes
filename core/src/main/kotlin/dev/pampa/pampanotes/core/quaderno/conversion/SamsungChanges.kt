@@ -214,6 +214,8 @@ private class Comparison {
     if (!growing && differentSize && (SIZE in source && local.annotations() || SIZE in local && source.annotations())) {
       conflicts.add(SIZE)
     }
+    // A page turned here has everything elsewhere on it: nothing of the other version can be put on it, nor the other page under it.
+    if (mine.pdfTurns != incoming.pdfTurns && (source.annotations() || SIZE in source || PDF in source)) conflicts.add(SIZE)
     val retained = INK !in source && ink.isNotEmpty() || IMAGES !in source && images.isNotEmpty() ||
       TEXT !in source && text.value.isNotEmpty()
     if (mine.pdf != incoming.pdf && (PDF in source && (retained || local.annotations() || SIZE in local) ||

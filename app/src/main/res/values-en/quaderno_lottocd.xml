@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocd_turn_refused">A page with typed text cannot be turned: the words would stay sideways.</string>
+  <plurals name="qlottocd_turn">
+    <item quantity="one">Turn the page</item>
+    <item quantity="other">Turn %1$d pages</item>
+  </plurals>
+</resources>

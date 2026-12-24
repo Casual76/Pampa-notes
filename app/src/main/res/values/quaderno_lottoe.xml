@@ -20,7 +20,6 @@
   <string name="qlottoe_page_duplicate_current">Duplica pagina corrente</string>
   <string name="qlottoe_page_rotate">Ruota pagina 90°</string>
   <string name="qlottoz_page_rotate_blocked">La pagina mantiene il formato attuale per conservare lo sfondo e i contenuti sul foglio.</string>
-  <string name="qlottoe_page_rotate_done">Orientamento pagina ruotato</string>
   <string name="qlottoe_page_apply_paper_all">Applica carta a tutte le pagine</string>
   <string name="qlottoe_page_apply_paper_all_done">Carta, tinta e modello applicati a tutte le pagine</string>
   <string name="qlottoe_page_bookmark_add">Aggiungi segnalibro pagina</string>

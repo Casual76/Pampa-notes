@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
+import dev.pampa.pampanotes.core.quaderno.model.pdfPlace
 import dev.pampa.pampanotes.core.quaderno.model.rulingPitch
 import dev.pampa.pampanotes.quaderno.ink.ColdDrawStats
 import dev.pampa.pampanotes.quaderno.ink.startNs
@@ -76,8 +77,13 @@ internal class PaperRenderer {
         if (pdf.asset.sha256 in missingMedia) waiting(canvas, page.width, dark = false)
         else {
           val background = bitmap(pdf.asset, pdf.index)
-          if (background != null) canvas.drawBitmap(background, null, area, paint)
-          else missing(canvas, dark = false)
+          if (background == null) missing(canvas, dark = false) else {
+            val place = page.pdfPlace
+            canvas.withRotation(place.degrees, page.width / 2, page.height / 2) {
+              area.set(place.left, place.top, place.left + place.width, place.top + place.height)
+              drawBitmap(background, null, area, paint)
+            }
+          }
         }
       }
       val photos = observer.startNs

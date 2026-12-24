@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocd_turn_refused">Una pagina con testo scritto a tastiera non si può ruotare: le parole resterebbero di lato.</string>
+  <plurals name="qlottocd_turn">
+    <item quantity="one">Ruota la pagina</item>
+    <item quantity="other">Ruota %1$d pagine</item>
+  </plurals>
+</resources>

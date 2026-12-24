@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.core.quaderno.editing.notTouching
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
+import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
@@ -276,13 +277,13 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     val page = references(note).firstOrNull { it.id == pageId } ?: return@reading null
     if (!page.matches(note)) return@reading null
     val source = page.source
-    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source } }
+    val paper = note.pages[page.index]
+    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source && it.turns == paper.pdfTurns } }
     // Who asks twice in a row waits for the first answer.
     val words = kept() ?: read(ticket) { reader ->
       kept() ?: reader.read(id, source.asset, source.index) { pdf ->
         checkCurrent(ticket)
-        val paper = note.pages[page.index]
-        PrintedWords(source, (pdf as? FluidPageText)?.pageText(source.index) ?: FluidPageTextLayout.Empty, paper.width / paper.height)
+        PrintedWords(source, (pdf as? FluidPageText)?.pageText(source.index) ?: FluidPageTextLayout.Empty, paper.width / paper.height, paper.pdfTurns)
       }.also {
         synchronized(lately) {
           lately.addFirst(it)

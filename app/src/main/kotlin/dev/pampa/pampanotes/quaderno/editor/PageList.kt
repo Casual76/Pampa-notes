@@ -293,7 +293,7 @@ internal fun PageList(
         val requested = if (many) chosen.toSet() else setOf(state.page.id)
         val page = state.page
         val index = state.index
-        val elsewhere = selecting && (onSend != null || onShare != null)
+        val elsewhere = selecting && (onSend != null || onShare != null || pages.any { it.pdf != null })
         val count = if (elsewhere) 5 else if (selecting) 4 else 6
         val bookmarkFocus = remember(visit, index) { PageButtonFocus() }
         val selectFocus = remember(visit, index) { PageButtonFocus() }
@@ -338,12 +338,13 @@ internal fun PageList(
               FluidBarAction(FluidIcons.RotateRight, stringResource(R.string.qlottoe_page_rotate), {
                 if (!active() || work.busy) return@FluidBarAction
                 visit.job = work.transfer(scope, setOf(page.id), {
-                  active() && session.rotatePageAsync(index, page)
+                  // Of a PDF the page itself turns, with all that is on it: of paper only its shape.
+                  active() && if (page.pdf != null) session.turnPdfPagesAsync(it) else session.rotatePageAsync(index, page)
                 }) { rotated ->
-                  if (rotated) onNotice(R.string.qlottoe_page_rotate_done)
-                  else if (active()) onNotice(R.string.qlottoz_page_rotate_blocked)
+                  // Done, it is seen: there is nothing to say.
+                  if (!rotated && active()) onNotice(if (page.pdf != null) R.string.qlottocd_turn_refused else R.string.qlottoz_page_rotate_blocked)
                 }
-              }, id("rotate"), enabled = !busy && page.pdf == null && page.width != page.height)
+              }, id("rotate"), enabled = !busy && (page.pdf != null || page.width != page.height))
               FluidBarAction(
                 if (page.isBookmarked) FluidIcons.Filled.Star else FluidIcons.Star,
                 stringResource(if (page.isBookmarked) R.string.qlottoe_page_bookmark_remove else R.string.qlottoe_page_bookmark_add),
@@ -376,6 +377,8 @@ internal fun PageList(
               }, id("delete"), enabled = chosen.isNotEmpty() && chosen.size < pages.size)
               if (elsewhere) {
                 val words = listOf(R.string.qlottoby_share, R.string.qlottoby_copy, R.string.qlottoby_move).map { stringResource(it) }
+                val turn = pluralStringResource(R.plurals.qlottocd_turn, requested.size, requested.size)
+                val turns = remember(pages, requested) { pages.all { it.id !in requested || it.pdf != null } }
                 fun leave(act: () -> Unit) {
                   if (!active()) return
                   work.cancel()
@@ -383,13 +386,19 @@ internal fun PageList(
                   act()
                 }
                 FluidBarAction(FluidIcons.MoreHoriz, stringResource(R.string.qlibrary_more), {}, id("elsewhere"),
-                  enabled = chosen.isNotEmpty() && !busy, opensOn = FluidMenuOpensOn.Tap, actions = {
+                  enabled = chosen.isNotEmpty() && !busy && (onSend != null || onShare != null || turns), opensOn = FluidMenuOpensOn.Tap, actions = {
                     buildList {
                       if (onShare != null) add(FluidContextAction(words[0], icon = FluidIcons.Share) { leave { onShare(requested) } })
                       if (onSend != null) {
                         add(FluidContextAction(words[1], icon = FluidIcons.ContentCopy, startsSection = onShare != null) { leave { onSend(requested, false) } })
                         add(FluidContextAction(words[2], icon = FluidIcons.DriveFileMove, enabled = requested.size < pages.size) { leave { onSend(requested, true) } })
                       }
+                      // A scan is on its side from the first page to the last.
+                      if (turns) add(FluidContextAction(turn, icon = FluidIcons.RotateRight, startsSection = onSend != null || onShare != null) {
+                        if (active() && !work.busy) visit.job = work.transfer(scope, requested, { active() && session.turnPdfPagesAsync(it) }) { done ->
+                          if (!done && active()) onNotice(R.string.qlottocd_turn_refused)
+                        }
+                      })
                     }
                   })
               }

@@ -20,7 +20,6 @@
   <string name="qlottoe_page_duplicate_current">Duplicate current page</string>
   <string name="qlottoe_page_rotate">Rotate page 90°</string>
   <string name="qlottoz_page_rotate_blocked">The current page orientation keeps the background and contents on the sheet.</string>
-  <string name="qlottoe_page_rotate_done">Page orientation rotated</string>
   <string name="qlottoe_page_apply_paper_all">Apply paper to all pages</string>
   <string name="qlottoe_page_apply_paper_all_done">Paper, tint, and template applied to all pages</string>
   <string name="qlottoe_page_bookmark_add">Bookmark page</string>

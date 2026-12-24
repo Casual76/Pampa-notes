@@ -163,7 +163,8 @@ private class Reconciliation(private val preferFirst: Boolean?) {
   private fun page(base: NotePage, a: NotePage, b: NotePage, continuous: Boolean): NotePage {
     val path = "pages/${base.id}"
     val grows = continuous && base.pdf == null && a.pdf == null && a.height >= base.height && b.height >= base.height
-    if (a.pdf != b.pdf || a.width != b.width || a.height != b.height && !grows) {
+    // Upside down it has the same size, but what the other wrote is not in its place.
+    if (a.pdf != b.pdf || a.pdfTurns != b.pdfTurns || a.width != b.width || a.height != b.height && !grows) {
       conflicts.add("$path/surface")
       return base
     }

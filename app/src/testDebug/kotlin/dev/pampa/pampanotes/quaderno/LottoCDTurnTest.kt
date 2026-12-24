@@ -1,0 +1,335 @@
+package dev.pampa.pampanotes.quaderno
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
+import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
+import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.editor.ThumbnailSources
+import dev.pampa.pampanotes.quaderno.editor.renderPageThumbnail
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
+import dev.pampa.pampanotes.quaderno.output.PrintBudget
+import dev.pampa.pampanotes.quaderno.output.PrintGraphics
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+
+/** Lotto CD · A page scanned on its side is put right, with its words and with all that is written on it. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [32], application = Application::class, qualifiers = "it-w1280dp-h800dp-land-mdpi")
+class LottoCDTurnTest {
+  @get:Rule val rule = createComposeRule()
+  private val app = ApplicationProvider.getApplicationContext<Application>()
+  private val directory = File(app.filesDir, "quaderno")
+  private val store by lazy { NotebookStore(directory) }
+  private lateinit var model: QuadernoViewModel
+
+  @Before fun receivers() {
+    org.robolectric.Shadows.shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+  }
+  @After fun clean() {
+    directory.deleteRecursively()
+    for (name in listOf("quaderno.device", "quaderno.ink")) app.getSharedPreferences(name, Application.MODE_PRIVATE).edit().clear().commit()
+  }
+
+  /** A sheet of 620 by 876 which went into the scanner on its left side: in the file it is 876 by 620, and its lines go from the bottom to the top. */
+  private object Scan : NotebookPdf, FluidPageText {
+    val lines = listOf("La Rivoluzione", "Comincia nel 1789 con la presa della Bastiglia", "e la fine della monarchia")
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f }
+    private fun base(line: Int) = 100f + line * 40f
+    /** Where each letter is on the sheet held upright, in fractions of it. */
+    val upright = ArrayList<FloatArray?>()
+    val text = StringBuilder()
+    init {
+      lines.forEachIndexed { line, value ->
+        var x = 60f
+        for (letter in value) {
+          val wide = ink.measureText(letter.toString())
+          text.append(letter)
+          upright += floatArrayOf(x / 620f, (base(line) - 18f) / 876f, (x + wide) / 620f, (base(line) + 5f) / 876f)
+          x += wide
+        }
+        if (line < lines.lastIndex) { text.append("\n"); upright += null }
+      }
+    }
+    override val count = 2
+    override val locked = false
+    override suspend fun size(index: Int) = IntSize(876, 620)
+    override suspend fun render(index: Int, target: IntSize): ImageBitmap = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888).also {
+      it.eraseColor(Color.WHITE)
+      val canvas = Canvas(it)
+      canvas.scale(target.width / 876f, target.height / 620f)
+      canvas.translate(0f, 620f)
+      canvas.rotate(-90f)
+      lines.forEachIndexed { line, value -> canvas.drawText(value, 60f, base(line), ink) }
+      // A corner which is unlike the other three.
+      canvas.drawRect(20f, 800f, 80f, 860f, Paint().apply { color = Color.RED })
+    }.asImageBitmap()
+    override suspend fun pageText(index: Int) = FluidPageTextLayout(text.toString(), FloatArray(text.length * 4).also { all ->
+      upright.forEachIndexed { i, box -> if (box != null) floatArrayOf(box[1], 1 - box[2], box[3], 1 - box[0]).copyInto(all, i * 4) }
+    })
+    override fun close() = Unit
+  }
+
+  private fun text(id: Int, vararg values: Any) = app.getString(id, *values)
+  private fun button(label: Int) = rule.onNodeWithContentDescription(text(label))
+  private fun ready() {
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); !model.busy }
+    rule.mainClock.advanceTimeBy(800)
+    rule.waitForIdle()
+  }
+  private fun tap(label: String) {
+    rule.onAllNodes((hasContentDescription(label) or hasText(label)) and hasClickAction()).onFirst().performClick()
+    ready()
+  }
+  private val state get() = model.session!!.state.value
+  private val page get() = state.page
+  private fun line(id: String, brush: Brush, vararg at: Float) = PenStroke(id = id, brush = brush, width = 14f, points = InkPoints.Builder().apply {
+    for (i in 0 until at.size / 2) add(at[i * 2], at[i * 2 + 1], i * 20, pressure = .3f + i * .1f, tilt = .4f, orientation = .5f)
+  }.build())
+  private fun asset(): Pair<Asset, File> {
+    val file = File(app.cacheDir, "scansione.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    return Asset(NotebookArchive.sha256(file), file.length(), "application/pdf") to file
+  }
+  private fun open(pages: Int = 2, locked: Boolean = false, typed: Boolean = false) {
+    val (asset, file) = asset()
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Dispensa", locked = locked), paginated = true, pages = List(pages) {
+      NotePage(id = "p$it", width = 1526f, height = 1080f, pdf = PdfBackground(asset, it), text = PageText(if (typed && it == 1) "Scritto" else ""),
+        strokes = listOf(line("s$it", Brush.MONOLINE, 300f, 200f, 380f, 900f)))
+    } + NotePage(id = "carta")), mapOf(asset.sha256 to file))
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle(), openPdf = { _, _ -> Scan }) }
+    rule.setContent { QuadernoApp(model) }
+    ready()
+    rule.runOnIdle { model.open("a", NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }) }
+    ready()
+    assertNull(model.message)
+  }
+  private fun shot(name: String) {
+    val folder = System.getenv("QUADERNO_SHOTS") ?: return
+    File(folder).mkdirs()
+    rule.runOnUiThread {
+      val view = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView
+      val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+      view.draw(Canvas(image))
+      File(folder, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+  }
+  private fun sheet(): NotebookSheet {
+    fun find(view: View): NotebookSheet? {
+      if (view is NotebookSheet) return view
+      if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+      return null
+    }
+    return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView))
+  }
+  /** Where this word is seen once the sheet is upright: left, top, right, bottom, in the units of the page. */
+  private fun seen(word: String): FloatArray {
+    val from = Scan.text.indexOf(word)
+    val first = Scan.upright[from]!!
+    val last = Scan.upright[from + word.length - 1]!!
+    return floatArrayOf(first[0] * 1080f, first[1] * 1526f, last[2] * 1080f, last[3] * 1526f)
+  }
+  private var now = 10_000L
+  private fun choose(word: String, upright: Boolean = true) {
+    val box = seen(word).let { if (upright) it else floatArrayOf(it[1], 1080f - it[2], it[3], 1080f - it[0]) }
+    val start = now
+    fun send(action: Int) = rule.runOnUiThread {
+      val sheet = sheet()
+      val screen = checkNotNull(sheet.transform).toScreen(SheetPoint((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0))
+      val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+      val coords = arrayOf(MotionEvent.PointerCoords().apply { x = screen.x.toFloat(); y = screen.y.toFloat(); pressure = 1f; size = .05f })
+      val event = MotionEvent.obtain(start, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+      try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+      now += 16
+    }
+    send(MotionEvent.ACTION_DOWN)
+    val time = ViewConfiguration.getLongPressTimeout() + 50L
+    ShadowLooper.idleMainLooper(time, TimeUnit.MILLISECONDS)
+    now += time
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.runOnUiThread { sheet().printed.active } }
+    send(MotionEvent.ACTION_UP)
+    rule.mainClock.advanceTimeBy(800)
+    rule.waitForIdle()
+    now += 1_000
+  }
+  private fun pages() = tap(text(R.string.qn_page, state.index + 1, state.document.pages.size))
+  private fun turned(id: String) = state.document.pages.first { it.id == id }.let { Triple(it.width, it.height, it.pdfTurns) }
+
+  @Test fun aScanIsPutRightWithItsWordsAndWhatIsWrittenOnIt() {
+    open()
+    // Also on its side, where its letters are one above the other.
+    choose("Rivoluzione", upright = false)
+    assertTrue("Rivoluzione".contains(rule.runOnUiThread { sheet().printed.chosen!!.text }))
+    shot("di-lato")
+    tap(text(R.string.qn_options))
+    tap(text(R.string.qlottoe_page_rotate))
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); page.pdfTurns == 1 }
+    ready()
+    assertEquals(Triple(1080f, 1526f, 1), turned("p0"))
+    assertEquals("only this page", Triple(1526f, 1080f, 0), turned("p1"))
+    val stroke = page.strokes.single().points
+    assertEquals(listOf(880f, 300f, 180f, 380f), listOf(stroke.x(0), stroke.y(0), stroke.x(1), stroke.y(1)))
+    shot("raddrizzata")
+    // Its words are chosen where they are seen now.
+    choose("Bastiglia")
+    assertEquals("Bastiglia", rule.runOnUiThread { sheet().printed.chosen?.text })
+    button(R.string.qlottoca_highlight).performClick()
+    rule.waitForIdle()
+    val mark = page.strokes.last()
+    val box = seen("Bastiglia")
+    assertEquals(Brush.HIGHLIGHTER, mark.brush)
+    assertTrue(mark.points.x(0) in box[0]..box[2] && mark.points.x(1) in box[0]..box[2] && mark.points.y(0) in box[1]..box[3])
+    assertEquals("the line of the words is flat", mark.points.y(0), mark.points.y(1), 0f)
+    // And looked for: the mark is on them.
+    choose("fine")
+    button(R.string.qlottoca_search).performClick()
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100); rule.onAllNodesWithText(text(R.string.qn_find_show)).fetchSemanticsNodes().isNotEmpty() }
+    rule.onNodeWithText(text(R.string.qn_find_show)).performScrollTo().performClick()
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100); rule.runOnUiThread { sheet().pdfNavigation.hasMark } }
+    val image = Bitmap.createBitmap(1080, 1526, Bitmap.Config.ARGB_8888)
+    rule.runOnUiThread { sheet().pdfNavigation.draw(Canvas(image), Matrix()) }
+    val pixels = IntArray(1080 * 1526).also { image.getPixels(it, 0, 1080, 0, 0, 1080, 1526) }
+    val painted = pixels.indices.filter { Color.alpha(pixels[it]) > 0 }
+    val found = seen("fine")
+    assertEquals(found[0], painted.minOf { it % 1080 }.toFloat(), 4f)
+    assertEquals(found[2], painted.maxOf { it % 1080 }.toFloat(), 4f)
+    assertEquals(found[1], painted.min() / 1080f, 4f)
+    assertEquals(found[3], painted.max() / 1080f, 4f)
+    assertTrue(runBlocking { model.session!!.flush() })
+    assertEquals("the note on the disk is the one which is seen", state.document.pages, store.load("a").pages)
+    // Two steps back it is on its side again, and so are its words.
+    rule.runOnIdle { model.session!!.undo(); model.session!!.undo() }
+    ready()
+    assertEquals(Triple(1526f, 1080f, 0), turned("p0"))
+    choose("Bastiglia", upright = false)
+    assertEquals("Bastiglia", rule.runOnUiThread { sheet().printed.chosen?.text })
+  }
+
+  @Test fun moreScansAreTurnedTogetherAndUndoneTogether() {
+    open()
+    pages()
+    tap(text(R.string.qpage_select))
+    rule.onAllNodes(hasClickAction() and hasContentDescription(text(R.string.qn_page, 2, 3), substring = true)).onLast().performClick()
+    ready()
+    tap(text(R.string.qlibrary_more))
+    shot("ruota-scelte")
+    tap(app.resources.getQuantityString(R.plurals.qlottocd_turn, 2, 2))
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); state.document.pages.count { it.pdfTurns == 1 } == 2 }
+    ready()
+    shot("scelte-ruotate")
+    rule.runOnIdle { model.session!!.undo() }
+    assertEquals("one step for all of them", listOf(0, 0, 0), state.document.pages.map { it.pdfTurns })
+    assertFalse(state.canUndo)
+    // With a page of paper among them there is nothing to turn.
+    rule.onAllNodes(hasClickAction() and hasContentDescription(text(R.string.qn_page, 3, 3), substring = true)).onLast().performClick()
+    ready()
+    tap(text(R.string.qlibrary_more))
+    rule.onNodeWithText(app.resources.getQuantityString(R.plurals.qlottocd_turn, 3, 3)).assertDoesNotExist()
+  }
+
+  /** D54 · Nothing leaves a protected note, but its pages can be put right as any other. */
+  @Test fun alsoInAProtectedNoteAndNotWhereWordsAreTyped() {
+    open(locked = true, typed = true)
+    pages()
+    tap(text(R.string.qpage_select))
+    tap(text(R.string.qlibrary_more))
+    tap(app.resources.getQuantityString(R.plurals.qlottocd_turn, 1, 1))
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); page.pdfTurns == 1 }
+    ready()
+    rule.onAllNodes(hasClickAction() and hasContentDescription(text(R.string.qn_page, 2, 3), substring = true)).onLast().performClick()
+    ready()
+    val before = state.document.pages
+    tap(text(R.string.qlibrary_more))
+    tap(app.resources.getQuantityString(R.plurals.qlottocd_turn, 2, 2))
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.onAllNodesWithText(text(R.string.qlottocd_turn_refused)).fetchSemanticsNodes().isNotEmpty() }
+    assertSame("all of them or none", before, state.document.pages)
+  }
+
+  /** How different two pictures are, from 0 to 255. */
+  private fun difference(a: Bitmap, b: Bitmap): Double {
+    assertEquals(a.width to a.height, b.width to b.height)
+    val one = IntArray(a.width * a.height).also { a.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
+    val two = IntArray(a.width * a.height).also { b.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
+    return one.indices.sumOf { i -> abs(Color.red(one[i]) - Color.red(two[i])) + abs(Color.green(one[i]) - Color.green(two[i])) + abs(Color.blue(one[i]) - Color.blue(two[i])) } / (3.0 * one.size)
+  }
+  private fun Bitmap.turned(degrees: Float) = Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees) }, false)
+
+  /** The same drawing, only turned: the PDF, a photo already askew, each kind of ink. In the small picture and on the paper of the printer. */
+  @Test fun theTurnedPageIsThePictureOfTheOtherOneTurned() = runBlocking {
+    val (asset, file) = asset()
+    val photo = File(app.cacheDir, "foto.png").apply {
+      val image = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+      Canvas(image).apply { drawColor(Color.BLUE); drawRect(0f, 0f, 30f, 20f, Paint().apply { color = Color.YELLOW }) }
+      outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    val picture = Asset(NotebookArchive.sha256(photo), photo.length(), "image/png")
+    val original = NotePage(id = "p", width = 1526f, height = 1080f, pdf = PdfBackground(asset, 0),
+      images = listOf(PageImage("i", picture, 900f, 200f, 400f, 200f, rotation = 20f)),
+      strokes = listOf(line("penna", Brush.MONOLINE, 700f, 200f, 850f, 900f), line("stilo", Brush.FOUNTAIN, 1000f, 600f, 1400f, 700f, 1050f, 950f),
+        line("evidenzia", Brush.HIGHLIGHTER, 100f, 1000f, 500f, 1000f), line("nastro", Brush.TAPE, 100f, 40f, 500f, 40f)))
+    val note = store.save(NotebookDocument(info = NoteInfo(id = "a"), paginated = true, pages = listOf(original)), mapOf(asset.sha256 to file, picture.sha256 to photo))
+    val media = NotebookMedia(app, store) { _, _ -> Scan }
+    val sources = ThumbnailSources("a", media)
+    var before = note.pages.single()
+    try {
+      repeat(3) { step ->
+        val after = checkNotNull(before.turnedClockwise())
+        val small = renderPageThumbnail(app, before, emptySet(), sources, (before.width / 3).toInt())
+        val next = renderPageThumbnail(app, after, emptySet(), sources, (after.width / 3).toInt())
+        val expected = Bitmap.createScaledBitmap(small.turned(90f), next.width, next.height, true)
+        val same = difference(expected, next)
+        val other = difference(expected.turned(180f), next)
+        assertTrue("thumbnail, turn $step: $same against $other", same < 2.5 && other > 10)
+
+        // A part of the page, as it is cut out: also the PDF under it is only that part.
+        val area = SheetArea(250.0, 150.0, before.width - 200.0, before.height - 120.0)
+        val there = SheetArea(before.height - area.bottom, area.left, before.height - area.top, area.right)
+        var cut: Bitmap? = null
+        PrintGraphics(media, "a", before, PrintBudget()).selection(area) { cut = it.copy(Bitmap.Config.ARGB_8888, false) }
+        PrintGraphics(media, "a", after, PrintBudget()).selection(there) {
+          val print = difference(cut!!.turned(90f), it)
+          val wrong = difference(cut!!.turned(270f), it)
+          assertTrue("print, turn $step: $print against $wrong", print < 2.5 && wrong > 10)
+        }
+        before = after
+      }
+    } finally { sources.close() }
+  }
+}

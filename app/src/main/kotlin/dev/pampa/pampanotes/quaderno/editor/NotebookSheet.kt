@@ -834,7 +834,7 @@ internal open class NotebookSheet(
     if (this.tools.drawWithFinger && !tools.drawWithFinger) touch.cancelFingerDrawing()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
-    if (replaced || switched || page.pdf != oldPage.pdf) {
+    if (replaced || switched || page.pdf != oldPage.pdf || page.pdfTurns != oldPage.pdfTurns) {
       pdfNavigation.clear()
       printed.clear()
     }
