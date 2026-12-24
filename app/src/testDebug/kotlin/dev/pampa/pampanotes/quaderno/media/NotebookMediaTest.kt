@@ -9,6 +9,10 @@ import android.os.Looper
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.foundation.memory.FluidMemoryBudget
+import dev.antigravity.fluidengine.foundation.memory.FluidMemoryCategory
+import dev.antigravity.fluidengine.foundation.memory.FluidMemoryLimits
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageRead
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -553,6 +557,36 @@ class NotebookMediaTest {
     assertEquals(listOf(1), calls)
     assertTrue(pdf.closed)
     invalid { reader.writeBackgrounds(input, listOf(2), RasterPdf(ByteArrayOutputStream(), 1)) }
+  }
+
+  /** The engine gives a smaller page when its memory is full, and it counts the ones which nobody has said to have finished with. */
+  @Test fun aLongPdfIsReadToTheEndAtFullSize() = runBlocking {
+    // Two pages, and not three.
+    val room = 1536L * 2048 * 4 * 5 / 2
+    val memory = FluidMemoryBudget(FluidMemoryLimits(room, room, room, room, room))
+    val forgotten = mutableListOf<Any>()
+    val source = SyntheticPdf()
+    val counted = object : NotebookPdf by source {
+      override suspend fun render(index: Int, target: IntSize): androidx.compose.ui.graphics.ImageBitmap {
+        val credit = memory.tryReserve(FluidMemoryCategory.VIEWER, target.width * target.height * 4L)?.confirm()
+          ?: return source.render(index, IntSize(target.width / 2, target.height / 2))
+        kotlin.coroutines.coroutineContext[FluidPageRead]?.take(credit) ?: forgotten.add(credit)
+        return source.render(index, target)
+      }
+    }
+    val note = savePdfs(pdf())
+    val asset = note.assets().single()
+    val reader = NotebookMedia(context, store) { _, _ -> counted }
+    reader.pdfPages().use { pages ->
+      repeat(8) { pages.render(note.info.id, asset, 0, 2048) {}.run { assertEquals("page $it", 1536, width); recycle() } }
+    }
+    repeat(5) {
+      val bytes = ByteArrayOutputStream()
+      RasterPdf(bytes, 1).run { reader.writeBackgrounds(pdf(), listOf(0), this); finish() }
+      assertTrue(bytes.toByteArray().toString(Charsets.ISO_8859_1).contains("/Width 1536"))
+    }
+    assertEquals(0, memory.usage().usedBytes)
+    assertTrue(forgotten.isEmpty())
   }
 
   @Test fun normalizedCropBoundariesRetainExactInnerPixelsOnly() = runBlocking(Dispatchers.IO) {
