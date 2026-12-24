@@ -73,6 +73,7 @@ import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.LibraryNavigation
 import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
+import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
 import dev.pampa.pampanotes.quaderno.editor.EditorPlace
 import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
@@ -1807,18 +1808,33 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return true
   }
 
-  fun manage(ids: List<String>, action: LibraryAction): Unit = whenReady { applyManagement(ids, action) }
+  /** [authenticator] is only for the actions on the protection itself. */
+  fun manage(ids: List<String>, action: LibraryAction, authenticator: NoteAuthenticator? = null): Unit =
+    whenReady { applyManagement(ids, action, authenticator) }
 
-  private fun applyManagement(ids: List<String>, action: LibraryAction): Unit = operation(R.string.qn_write_failed) {
+  private fun applyManagement(ids: List<String>, action: LibraryAction, authenticator: NoteAuthenticator?): Unit = operation(R.string.qn_write_failed) {
     // L4 · Ripristinare non tocca la nota aperta (una nota nel cestino non si apre): «Annulla» vale anche con una nota su.
     check(session == null || action == LibraryAction.Restore)
     if (incompatibleSelection(ids)) return@operation
-    val selected = ids.distinct()
+    var seen = emptyMap<String, Long>()
+    val selected = if (action !is LibraryAction.Protect) ids.distinct() else {
+      // Only the ones which change, or a mixed choice would ask for a fingerprint to do nothing.
+      val changing = ids.toHashSet().let { chosen -> catalog.notes.filter { it.id in chosen && it.locked != action.locked } }
+      if (changing.isEmpty()) return@operation
+      // Before asking: what waits to be put back would make it another revision.
+      recoverBeforeChanges(changing.map { it.id })
+      seen = catalog.revisions
+      val name = changing.singleOrNull()?.title
+        ?: context.resources.getQuantityString(R.plurals.qlottocb_count, changing.size, changing.size)
+      val prompt = if (action.locked) R.string.qlock_prompt_lock else R.string.qlock_prompt_unlock
+      if (!authenticateLock(authenticator, prompt, name, changing.first().id)) return@operation
+      changing.map { it.id }
+    }
     recoverBeforeChanges(selected)
     val folders = context.notebookFolders()
     if (action is LibraryAction.Move) folders.requireFolder(action.folderId)
     val voices = arrayListOf<NoteInfo>()
-    val (failed, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
+    val (refused, lockedBlocked, unsupportedBlocked) = withContext(Dispatchers.IO) {
       var failures = 0
       var lockedHits = 0
       var unsupportedHits = 0
@@ -1829,6 +1845,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             folders.requireFolder(info.folderId)
             val fromTrash = action == LibraryAction.Restore || action == LibraryAction.Purge
             check((info.trashedAt != null) == fromTrash)
+            // The protection does not go away for what is no longer in sight.
+            if (action is LibraryAction.Protect && folders.inTrash(info.folderId)) throw UnclassifiedFolder()
             // D54 · Dalla biblioteca non si duplicano, cestinano o eliminano note bloccate senza prima sbloccarle.
             if (info.locked && (action == LibraryAction.Duplicate || action == LibraryAction.Trash || action == LibraryAction.Purge)) {
               throw LockedNoteActionBlocked()
@@ -1850,6 +1868,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
               store.duplicate(id, context.getString(R.string.qn_duplicate_title, label))
             }
+            is LibraryAction.Protect -> protect(id, action.locked, seen[id], ::verify)
             else -> store.updateInfo(id) { info ->
               verify(info)
               when (action) {
@@ -1873,11 +1892,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           voices += waiting.info
         } catch (_: Exception) {
           failures++
+        } catch (_: OutOfMemoryError) {
+          failures++
         }
       }
       Triple(failures, lockedHits, unsupportedHits)
     }
     refresh()
+    // Of the protection it is said what the files say now, also when a writing has not known how it ended.
+    val failed = if (action !is LibraryAction.Protect) refused
+      else selected.size - catalog.notes.count { it.id in selected && it.locked == action.locked }
     when (action) {
       // Una nota ripristinata torna nella sua cartella, anche se la cartella era nel cestino.
       LibraryAction.Restore -> {
@@ -1893,16 +1917,95 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
       }
       LibraryAction.Purge -> forgetMissing()
+      is LibraryAction.Protect -> if (failed == 0) message = context.resources.getQuantityString(
+        if (action.locked) R.plurals.qlottocb_locked else R.plurals.qlottocb_unlocked, selected.size, selected.size)
       else -> Unit
     }
     if (failed > 0) {
       message = when {
         lockedBlocked == failed -> context.getString(R.string.qlock_action_blocked)
         unsupportedBlocked == failed -> context.getString(R.string.qmulti_unsupported_action)
+        // Who believes that these are protected must know how many are not.
+        action is LibraryAction.Protect && failed > 1 && voices.isNotEmpty() ->
+          context.getString(R.string.qn_manage_failed, failed, selected.size) + "\n" + waitingVoice(voices.first())
         // Also among other reasons: trying again says the next one.
         voices.isNotEmpty() -> waitingVoice(voices.first())
         else -> context.getString(R.string.qn_manage_failed, failed, selected.size)
       }
+    }
+  }
+
+  /** D54 · What is still shown or kept of [id] outside of its file. Before it is protected. */
+  private fun letGoOf(id: String) {
+    revokeClipboard(id)
+    forgetOpenedTitle()
+    aria.dismiss()
+    noteDetails = null
+    pendingSearchJump = null
+    TextTableRenderer.clearCache()
+    val pendingFile = pendingShare
+    pendingShare = null
+    if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
+    NotebookShare.clearAllAsync(context)
+  }
+
+  /** D54 · Its words leave the index before the note is protected on the disk: if the app dies in between, nothing of a protected note
+   * is left behind. False when the disk does not even let them be deleted: then the note stays as it was. */
+  private suspend fun forgetWords(id: String, revision: () -> Long): Boolean = withContext(searchIndexDispatcher) {
+    searchFlushJob?.cancel()
+    searchIndex.forget(id, revision())
+  }
+
+  /**
+   * D54 · As [toggleActiveNoteLock], for a note which is not open: meanwhile no search and no PDF reader can know it, and what counts is
+   * what the file says at the end, not how the writing ended. Written whole and not only in its card: the generation of before must not
+   * stay beside it. [seen] is the revision which was there when the fingerprint was asked for.
+   */
+  private suspend fun protect(id: String, locked: Boolean, seen: Long?, verify: (NoteInfo) -> Unit) {
+    val document = store.load(id)
+    verify(document.info)
+    if (document.info.locked == locked) return
+    if (document.revision != seen) throw IOException("Another note than the one confirmed")
+    if (document.draft != null) throw RecordingToRecover(document.info)
+    try {
+      withContext(Dispatchers.Main.immediate) {
+        access = access.beginChange(id)
+        pdfSearch.revoke(id)
+        if (locked) letGoOf(id)
+      }
+      if (locked) {
+        // Here nobody waits for the screen: what was shared goes before, and not a little after.
+        NotebookShare.clearAll(context)
+        if (!forgetWords(id) { document.revision }) throw IOException("The search still has it")
+      }
+      val problem = try {
+        store.save(document.copy(info = document.info.copy(locked = locked)))
+        null
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        error
+      }
+      val now = runCatching { store.inspect(id) }.getOrNull()
+      // The next ones can take long: this card must not go on showing its page. When nobody knows, it is protected.
+      val card = now?.info ?: document.info.copy(locked = true)
+      withContext(Dispatchers.Main.immediate) {
+        catalog = catalog.copy(notes = catalog.notes.map { if (it.id == id) card else it })
+        if (card.locked) reading.protect(setOf(id), emptySet())
+      }
+      if (card.locked) {
+        WaveformCache.forget(document.audioDigests())
+        ThumbnailCache.forget(id)
+        withContext(searchIndexDispatcher) {
+          searchFlushJob?.cancel()
+          searchIndex.remove(id, persist = true, minRevision = now?.revision ?: document.revision + 1)
+        }
+      }
+      // One note at a time in memory: also the ones which the search is still reading.
+      synchronized(indexWork) { indexWork.toList() }.joinAll()
+      if (now?.info?.locked != locked) throw problem ?: IOException("The protection has not changed")
+    } finally {
+      withContext(NonCancellable + Dispatchers.Main.immediate) { access = access.close(id) }
     }
   }
 
@@ -2415,27 +2518,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       pdfSearch.revoke(id)
       if (target) {
         NotebookListeningService.letGo(player)
-        revokeClipboard(id)
-        forgetOpenedTitle()
-        aria.dismiss()
-        noteDetails = null
-        pendingSearchJump = null
-        TextTableRenderer.clearCache()
-        val pendingFile = pendingShare
-        pendingShare = null
-        if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
-        NotebookShare.clearAllAsync(context)
+        letGoOf(id)
         if (scanTarget is ScanTarget.IntoOpenNote) {
           scanTarget = null
           pendingScanChoice = null
           clearScanCachesAsync()
         }
-        // D54 · Its words leave the index before the note is protected on the disk: if the app dies in between, nothing
-        // of a protected note is left behind. If the lock fails, refresh() puts them back.
-        val gone = withContext(searchIndexDispatcher) {
-          searchFlushJob?.cancel()
-          searchIndex.forget(id, active.state.value.document.revision)
-        }
+        // If the lock fails, refresh() puts them back.
+        val gone = forgetWords(id) { active.state.value.document.revision }
         if (session !== active) return@operation
         if (!gone) {
           // The disk does not even let them be deleted: the note stays as it was, instead of looking protected.
@@ -2631,6 +2721,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val refId = referenceDoc?.info?.id
     return folderNotes().filter { it.id != refId }
   }
+
+  /** Where each folder is, by name. */
+  suspend fun folderNames(): Map<String, String> = context.notebookFolders().folderPaths()
+
+  /** Every other note, wherever it is: the one changed last comes first. */
+  suspend fun allNotes(): List<NoteInfo> {
+    val folders = context.notebookFolders()
+    val unsupportedIds = catalog.unsupported
+    return catalog.notes.filter {
+      it.id != session?.noteId && it.id !in unsupportedIds && DocumentKind.isSupported(it.kind) &&
+        it.trashedAt == null && folders.classified(it.folderId) && !folders.inTrash(it.folderId)
+    }.sortedByDescending { it.updatedAt }
+  }
+  suspend fun referenceAllNotes(): List<NoteInfo> = allNotes().filter { it.id != referenceDoc?.info?.id }
 
   /** N4b · Azzera ordine delle recenti e posizioni di lettura su questo dispositivo (Impostazioni → Biblioteca). */
   fun clearRecentsAndPositions() {
@@ -5212,6 +5316,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun List<NoteInfo>.receivingPages() = filter { !it.locked && it.id !in catalog.recordingDrafts }
   suspend fun recentPageTargets(): List<NoteInfo> = recentNotes().receivingPages()
   suspend fun folderPageTargets(): List<NoteInfo> = folderNotes().receivingPages()
+  suspend fun allPageTargets(): List<NoteInfo> = allNotes().receivingPages()
 
   /**
    * Copies pages of the open note at the end of [target], or into a new note of the same folder. With [move] they then leave this

@@ -229,7 +229,7 @@ class LibraryScopeTest {
     launch()
     see("Unità 11")
     tap("Unità 11")
-    tap("Altre note recenti")
+    tap("Altre note")
     tap("In questa cartella")
     see("Unità 23")
     rule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Unità 23")))

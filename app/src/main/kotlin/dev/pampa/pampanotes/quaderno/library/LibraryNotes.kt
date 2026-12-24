@@ -24,6 +24,8 @@ internal sealed interface LibraryAction {
   data class Move(val folderId: String) : LibraryAction
   data class Pin(val enabled: Boolean) : LibraryAction
   data object Duplicate : LibraryAction
+  /** D54 · Protects the notes, or takes the protection away. The fingerprint is asked for once, for all of them. */
+  data class Protect(val locked: Boolean) : LibraryAction
   data object Trash : LibraryAction
   data object Restore : LibraryAction
   /** D52 · Solo dal cestino, e per sempre. */

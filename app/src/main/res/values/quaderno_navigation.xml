@@ -55,7 +55,7 @@
     <item quantity="other">Non ho potuto eliminare %1$d note.</item>
   </plurals>
   <!-- Le note recenti dalla nota -->
-  <string name="qnav_switch">Altre note recenti</string>
+  <string name="qnav_switch">Altre note</string>
   <string name="qnav_switch_empty">Nessun’altra nota aperta di recente.</string>
   <!-- Impostazioni -->
   <string name="qnav_settings_library">Biblioteca</string>

@@ -30,7 +30,32 @@ internal fun LibraryPreferences.folderPaths(): Map<String, String> = folders.key
     .mapNotNull { folders[it]?.name?.takeIf(String::isNotBlank) }.joinToString(" › ")
 }
 
-private const val FEW = 8
+/** From this many notes on, they can be looked for. */
+internal const val FEW_NOTES = 8
+
+/** [notes] whose title or folder has the words of [query], as they are written in the list. With [open] the protected ones are not looked
+ * for: D54, as in the search of the library. */
+@Composable
+internal fun rememberFoundNotes(notes: List<NoteInfo>, folders: Map<String, String>, query: String, open: Boolean = false): List<NoteInfo> {
+  val untitled = stringResource(R.string.note_untitled)
+  val root = stringResource(R.string.qlibrary_root)
+  // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question. A folder is read once.
+  val words = remember(notes, folders, untitled, root) {
+    lazy {
+      val places = HashMap<String, String>()
+      notes.map { note ->
+        listOf(SearchText.normalizeWithMap(note.title.ifBlank { untitled }).value,
+          places.getOrPut(note.folderId) { SearchText.normalizeWithMap(folders.nameOf(note, root)).value })
+      }
+    }
+  }
+  return remember(notes, words, query) {
+    val term = SearchText.normalizeQuery(query)
+    if (term.isEmpty()) notes else notes.filterIndexed { i, note -> !(open && note.locked) && words.value[i].any { term in it } }
+  }
+}
+
+internal fun Map<String, String>.nameOf(note: NoteInfo, root: String) = this[note.folderId]?.ifBlank { null } ?: root
 
 /** The notes which can take a recording. «Lezione 3» is in more than one folder: each row says which. */
 @Composable
@@ -40,16 +65,7 @@ internal fun MoveTargets(
   var query by rememberSaveable { mutableStateOf("") }
   val untitled = stringResource(R.string.note_untitled)
   val root = stringResource(R.string.qlibrary_root)
-  fun title(note: NoteInfo) = note.title.ifBlank { untitled }
-  fun folder(note: NoteInfo) = folders[note.folderId]?.ifBlank { null } ?: root
-  // What the row says is what can be looked for, also «Senza titolo» and a title longer than any question.
-  val words = remember(targets, folders, untitled, root) {
-    lazy { targets.map { note -> listOf(title(note), folder(note)).map { SearchText.normalizeWithMap(it).value } } }
-  }
-  val shown = remember(targets, words, query) {
-    val term = SearchText.normalizeQuery(query)
-    if (term.isEmpty()) targets else targets.filterIndexed { i, _ -> words.value[i].any { term in it } }
-  }
+  val shown = rememberFoundNotes(targets, folders, query)
   val locale = fluidFormatLocale()
   val dates = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
   FluidSheetScaffold(
@@ -67,7 +83,7 @@ internal fun MoveTargets(
         Text(stringResource(R.string.qvoice_move_detail), Modifier.padding(bottom = FluidSheetScaffoldDefaults.BodyGap),
           style = MaterialTheme.typography.bodyMedium)
       }
-      if (targets.size > FEW) item(key = "search") {
+      if (targets.size > FEW_NOTES) item(key = "search") {
         FluidSearchField(query, { if (it.length <= SearchText.MAX_QUERY_LENGTH) query = it },
           modifier = Modifier.fillMaxWidth().padding(bottom = FluidSheetScaffoldDefaults.BodyGap), autoFocus = false,
           placeholder = stringResource(R.string.qvoice_move_search))
@@ -78,8 +94,8 @@ internal fun MoveTargets(
       }
       fluidGroupedItems(shown, key = { "note:${it.id}" }, animateItems = false) { target ->
         FluidListRow(
-          title = title(target), titleMaxLines = 2,
-          subtitle = folder(target) + " · " + dates.format(Date(target.updatedAt)),
+          title = target.title.ifBlank { untitled }, titleMaxLines = 2,
+          subtitle = folders.nameOf(target, root) + " · " + dates.format(Date(target.updatedAt)),
           leading = { Icon(FluidIcons.DriveFileMove, contentDescription = null) },
           onClick = { pick(target) },
           modifier = Modifier.testTag("qvoice:move-target:${target.id}"),
