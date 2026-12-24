@@ -58,7 +58,7 @@ class LottoBSTableTest {
   private val fruit = TextTable(id = "t", offset = 0, headerRow = false,
     rows = listOf(listOf("mela", "rossa"), listOf("pera", "gialla"), listOf("uva", "nera")))
 
-  private fun edit(drafts: EditorDrafts, table: () -> TextTable = { fruit }) = rule.setContent {
+  private fun edit(drafts: EditorDrafts, table: () -> TextTable? = { fruit }) = rule.setContent {
     PampaTheme(EngineSettings()) {
       val host = rememberFluidGlassModalHostState()
       val backdrop = rememberGlassBackdrop()
@@ -81,7 +81,7 @@ class LottoBSTableTest {
   @Test fun rowsAndColumnsAreAddedMovedAndTakenAwayAroundTheCell() {
     val drafts = EditorDrafts()
     edit(drafts)
-    fun first() = drafts.tableRows!!.map { it[0] }
+    fun first() = drafts.table!!.rows.map { it[0] }
     cell("pera").performScrollTo().performClick()
     rule.waitForIdle()
     menu(text(R.string.qlottobs_row_actions, 2), R.string.qlottobs_row_above)
@@ -95,9 +95,9 @@ class LottoBSTableTest {
     cell("rossa").performScrollTo().performClick()
     rule.waitForIdle()
     menu(text(R.string.qlottobs_column_actions, 2), R.string.qlottobs_column_back)
-    assertEquals(listOf("rossa", "mela"), drafts.tableRows!!.first())
+    assertEquals(listOf("rossa", "mela"), drafts.table!!.rows.first())
     menu(text(R.string.qlottobs_column_actions, 1), R.string.qlottobs_column_after)
-    assertEquals(listOf("rossa", "", "mela"), drafts.tableRows!!.first())
+    assertEquals(listOf("rossa", "", "mela"), drafts.table!!.rows.first())
   }
 
   @Test fun whatDoesNotFitInACellIsSaid() {
@@ -106,7 +106,7 @@ class LottoBSTableTest {
     cell("mela").performScrollTo().performTextReplacement("a".repeat(TextTable.MAX_CELL_CHARS + 1))
     rule.waitForIdle()
     rule.onNodeWithText(text(R.string.qlottobs_cell_full)).assertExists()
-    assertEquals("mela", drafts.tableRows!![0][0])
+    assertEquals("mela", drafts.table!!.rows[0][0])
     cell("mela").performTextReplacement("melagrana")
     rule.waitForIdle()
     rule.onNodeWithText(text(R.string.qlottobs_cell_full)).assertDoesNotExist()
@@ -182,6 +182,9 @@ class LottoBSTableTest {
       assertEquals(R.string.qlottobs_table_no_room, problem(NotePage(width = 128f, height = 1_528f, text = words), paginated))
       assertNull(problem(NotePage(width = 129f, height = 1_528f, text = words), paginated))
     }
+    // One which is already there can still be corrected, or made shorter.
+    val kept = session(NotebookDocument(pages = listOf(NotePage(width = 128f, height = 1_528f, text = words.copy(tables = listOf(table.copy(id = "t")))))))
+    assertNull(kept.writeTable(app, kept.state.value.page.id to "t", listOf(listOf("B", "")), true))
     val said = mutableListOf<Int>()
     val narrow = paste(words, NotePage(width = 128f, height = 1_528f, text = PageText("solo")), said)
     assertEquals(PageText("solo"), narrow)
@@ -191,10 +194,7 @@ class LottoBSTableTest {
 
   /** Through the clipboard of the system, after the last word of [page]. */
   private fun paste(words: PageText, page: NotePage, said: MutableList<Int>, paginated: Boolean = true): PageText {
-    val from = NotebookTextView(app)
-    from.bind(words, false)
-    from.setSelection(0, from.length())
-    assertTrue(from.onTextContextMenuItem(android.R.id.copy))
+    copy(words)
     val to = NotebookSheet(app)
     to.wet.surfaceFactory = { _, _ -> null }
     to.bind(page, NotebookTools(), false, paginated)
@@ -204,6 +204,13 @@ class LottoBSTableTest {
     assertTrue(to.editor.onTextContextMenuItem(android.R.id.paste))
     if (said.isNotEmpty() && to.editor.pageText == before) assertEquals(to.editor.length(), to.editor.selectionStart)
     return to.editor.pageText
+  }
+
+  private fun copy(words: PageText) {
+    val from = NotebookTextView(app)
+    from.bind(words, false)
+    from.setSelection(0, from.length())
+    assertTrue(from.onTextContextMenuItem(android.R.id.copy))
   }
 
   @Test fun aPasteIsTriedWithTheWordsWhichAreThere() {
@@ -219,6 +226,20 @@ class LottoBSTableTest {
     assertEquals(1, held.tables.size)
     assertTrue(prints(page(least + 200).copy(text = held)))
     assertEquals(1, said.size)
+    // The place is the one of the paste, also where the page has a break of two characters.
+    val after = NotebookTextView(app)
+    after.bind(PageText("\n"), false)
+    after.setSelection(0)
+    val offered = mutableListOf<Pair<Int, PageText>>()
+    after.tableProblem = { next, tables -> offered += tables.single().offset to next; null }
+    copy(PageText("A\r", spans = listOf(TextSpan(0, 1, TextStyle(fontSize = 144f)))))
+    assertTrue(after.onTextContextMenuItem(android.R.id.paste))
+    copy(words)
+    assertTrue(after.onTextContextMenuItem(android.R.id.paste))
+    val (offset, tried) = offered.single()
+    assertEquals(after.pageText.tables.single().offset, offset)
+    assertEquals(after.pageText.value, tried.value)
+    assertEquals(after.pageText.spans, tried.spans)
     // The words can also come together with the table.
     val together = PageText("A\n", spans = large.spans, tables = listOf(table.copy(offset = 1)))
     assertTrue(paste(together, page(least + 40).copy(text = PageText()), said).tables.isEmpty())
@@ -247,7 +268,7 @@ class LottoBSTableTest {
     rule.runOnIdle { live = fruit.copy(offset = 1) }
     rule.waitForIdle()
     cell("pesca").assertExists()
-    assertEquals("pesca", drafts.tableRows!![1][0])
+    assertEquals("pesca", drafts.table!!.rows[1][0])
     rule.onNodeWithText(text(R.string.qlottobs_table_changed)).assertDoesNotExist()
     // The cells of the note change too: the draft stays, and it is said.
     rule.runOnIdle { live = fruit.copy(offset = 1, rows = fruit.rows.dropLast(1)) }
@@ -257,15 +278,54 @@ class LottoBSTableTest {
     rule.runOnIdle { live = fruit }
     rule.waitForIdle()
     rule.onNodeWithText(text(R.string.qlottobs_table_changed)).assertDoesNotExist()
-    // Nobody touched the cells of this one: it shows what the note has.
+    // Written back as it was while the note is another one, it still takes the place of what is there.
+    rule.runOnIdle { live = fruit.copy(rows = fruit.rows.dropLast(1)) }
+    rule.waitForIdle()
     cell("pesca").performTextReplacement("pera")
     rule.waitForIdle()
-    rule.runOnIdle { live = fruit.copy(rows = listOf(listOf("fico", "verde"))) }
+    cell("uva").assertExists()
+    rule.onNodeWithText(text(R.string.qlottobs_table_changed)).assertExists()
+    rule.runOnIdle { live = fruit }
+    rule.waitForIdle()
+    // Nobody touched the cells of this one: it shows what the note has, and the menus stay on a cell which is there.
+    rule.runOnIdle { live = fruit.copy(rows = listOf(listOf("fico"))) }
     rule.waitForIdle()
     cell("fico").assertExists()
     cell("pera").assertDoesNotExist()
-    assertEquals(listOf(listOf("fico", "verde")), drafts.tableRows)
+    assertEquals(listOf(listOf("fico")), drafts.table?.rows)
     rule.onNodeWithText(text(R.string.qlottobs_table_changed)).assertDoesNotExist()
+    rule.onNodeWithText(text(R.string.qn6_table_add_row)).performScrollTo().performClick()
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(text(R.string.qlottobs_row_actions, 1)).assertExists()
+  }
+
+  @Test fun whatWasLetGoDoesNotComeBack() {
+    val drafts = EditorDrafts()
+    var live by mutableStateOf<TextTable?>(fruit)
+    edit(drafts) { live }
+    cell("pera").performScrollTo().performTextReplacement("segreta")
+    rule.waitForIdle()
+    // The note is covered: the sheet is still going away, and somebody touches another cell.
+    rule.runOnIdle { drafts.clear(); live = null }
+    if (rule.onAllNodes(hasSetTextAction() and hasText("mela")).fetchSemanticsNodes().isNotEmpty()) cell("mela").performClick()
+    rule.waitForIdle()
+    assertNull(drafts.table)
+    // The same table opened again is the one of the note.
+    rule.runOnIdle { live = fruit }
+    rule.waitForIdle()
+    cell("pera").assertExists()
+    cell("segreta").assertDoesNotExist()
+  }
+
+  @Test fun aTableWhichChangedSinceItWasSeenIsNotWrittenOver() {
+    val page = NotePage(text = PageText("\n", tables = listOf(fruit)))
+    val session = session(NotebookDocument(pages = listOf(page)))
+    val ids = page.id to "t"
+    val seen = session.state.value.page.text.tables.single()
+    assertNull(session.writeTable(app, ids, listOf(listOf("fico")), false, seen))
+    assertEquals(R.string.qlottobs_table_changed, session.writeTable(app, ids, listOf(listOf("pesca")), false, seen))
+    assertEquals("fico", session.state.value.page.text.tables.single().rows[0][0])
+    assertNull(session.writeTable(app, ids, listOf(listOf("pesca")), false, session.state.value.page.text.tables.single()))
   }
 
   @Test fun afterARowMovedNoLetterGoesInTheOneWhichTookItsPlace() {
@@ -276,7 +336,7 @@ class LottoBSTableTest {
     menu(text(R.string.qlottobs_row_actions, 2), R.string.qlottobs_row_up)
     // The menu took the hands away from the cell: the next letter waits for another touch.
     rule.onAllNodes(isFocused() and hasSetTextAction()).assertCountEquals(0)
-    assertEquals(0 to 0, drafts.tableCell)
+    assertEquals(0 to 0, drafts.table?.cell)
   }
 
   private fun sheet(readingOnly: Boolean = false, tool: EditorTool = EditorTool.PEN, words: PageText) = NotebookSheet(app).apply {

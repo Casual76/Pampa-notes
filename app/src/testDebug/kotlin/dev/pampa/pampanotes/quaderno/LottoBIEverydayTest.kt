@@ -90,13 +90,13 @@ class LottoBIEverydayTest {
     assertFalse("the sheet stays", closed)
     rule.onNodeWithText(text(R.string.qn_table_too_tall)).assertExists()
     rule.onNodeWithText("titolo").assertExists()
-    assertEquals("titolo", drafts.tableRows!![0][0])
+    assertEquals("titolo", drafts.table!!.rows[0][0])
 
     refuse = null
     rule.onNodeWithText(text(R.string.qn_apply)).performClick()
     rule.waitForIdle()
     assertTrue(closed)
-    assertNull(drafts.tableRows)
+    assertNull(drafts.table?.rows)
   }
 
   @Test fun theSessionSaysWhyATableWasNotWritten() {

@@ -1,6 +1,11 @@
 package dev.pampa.pampanotes.core.quaderno
 
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
 import dev.pampa.pampanotes.core.quaderno.model.TextSpan
 import dev.pampa.pampanotes.core.quaderno.model.TextStyle
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
@@ -71,6 +76,13 @@ class LottoBSTextTest {
       assertTrue(edits.commit(corrected, "Ottica\nl’amico"))
       assertEquals(title, corrected.large())
     }
+    // As the first word of the body is, whatever the break above it is: also slanted, or of another colour.
+    for (old in listOf(false, true)) {
+      val slanted = under("luce", old).let { it.copy(spans = it.spans + TextSpan(7, 11, TextStyle(italic = true))) }
+      val before = PageTextEditor(slanted)
+      before.select(7, 7)
+      assertEquals(TextStyle(italic = true), before.formatting.style)
+    }
     // Under a title there can be another one, and before it one still writes that one.
     val second = PageTextEditor(PageText("Ottica\nLuce", spans = listOf(TextSpan(0, 6, large), TextSpan(7, 11, TextStyle(fontSize = 36f)))))
     second.select(7, 7)
@@ -106,6 +118,20 @@ class LottoBSTextTest {
     val dictated = PendingTextEdits().apply { record(4, 0, 11) }
     assertTrue(dictated.commit(chosen, "abc\nOttica\nluce"))
     assertEquals("Ottica", chosen.large())
+    val inTwo = PageTextEditor(PageText("abc\n"))
+    inTwo.select(4, 4)
+    inTwo.applyPreset(TextPreset.SUBTITLE)
+    val twice = PendingTextEdits().apply { record(4, 0, 7); record(11, 0, 4) }
+    assertTrue(twice.commit(inTwo, "abc\nOttica\nluce"))
+    assertEquals(listOf(TextSpan(4, 10, TextStyle(fontSize = 36f))), inTwo.page.spans)
+    // The two lines had been joined: the break and the new words go between a title and what is not one.
+    val joined = PageText("Otticaluce", spans = listOf(TextSpan(0, 6, large)))
+    assertEquals("Ottica", PageTextEditor(joined).apply { replace(6, 6, "\nLa ") }.large())
+    assertEquals("Ottica", PageTextEditor(joined).apply { select(6, 6); paste(PageText("\nLa ")) }.large())
+    val go = PendingTextEdits().apply { record(6, 0, 4) }
+    val between = PageTextEditor(joined).apply { select(6, 6) }
+    assertTrue(go.commit(between, "Ottica\nLa luce"))
+    assertEquals("Ottica", between.large())
     // Pasted without its formatting, the first line is the title and the others are what comes under it.
     val pasted = PageTextEditor(PageText())
     pasted.applyPreset(TextPreset.TITLE)
@@ -133,6 +159,60 @@ class LottoBSTextTest {
     erased.replace(0, 6, "")
     erased.select(1, 1)
     assertEquals(TextPreset.BODY, erased.formatting.preset)
+  }
+
+  @Test fun aTitleErasedToWriteItAgainIsStillATitle() {
+    for (old in listOf(false, true)) {
+      val editor = PageTextEditor(under("luce", old))
+      // With the keyboard, a letter at a time.
+      for (left in 5 downTo 0) {
+        editor.select(left + 1, left + 1)
+        val edits = PendingTextEdits().apply { record(left, 1, 0) }
+        assertTrue(edits.commit(editor, "Ottica".take(left) + "\nluce"))
+      }
+      assertEquals(TextPreset.TITLE, editor.formatting.preset)
+      val again = PendingTextEdits().apply { record(0, 0, 4) }
+      assertTrue(again.commit(editor, "Onde\nluce"))
+      assertEquals("Onde", editor.large())
+      // Erased and left there, the line below is not large, and neither is the empty one.
+      editor.replace(0, 4, "")
+      editor.select(1, 1)
+      assertEquals(TextPreset.BODY, editor.formatting.preset)
+      editor.select(0, 0)
+      assertEquals(TextPreset.BODY, editor.formatting.preset)
+      assertEquals("", editor.large())
+    }
+    // Erasing more than the title is starting again.
+    val all = PageTextEditor(under("luce", false))
+    all.replace(0, 11, "")
+    assertEquals(TextPreset.BODY, all.formatting.preset)
+  }
+
+  @Test fun aTrialIsTheSameChangeAndLeavesThePageAlone() {
+    val editor = PageTextEditor(PageText("A\n", paragraphs = listOf(ParagraphSpan(2, ParagraphStyle(quote = true)))))
+    editor.select(1, 2)
+    editor.cutSelection()
+    val before = editor.page
+    val clip = PageText("\n", tables = listOf(TextTable(offset = 0, rows = listOf(listOf("a")))))
+    val trial = editor.trial()
+    assertTrue(trial.pasteClipboard(clip))
+    assertSame(before, editor.page)
+    assertTrue(editor.pasteClipboard(clip))
+    assertEquals(editor.page.paragraphs, trial.page.paragraphs)
+    assertEquals(listOf(ParagraphSpan(2, ParagraphStyle(quote = true))), trial.page.paragraphs)
+    assertEquals(editor.page.tables.map { it.offset }, trial.page.tables.map { it.offset })
+  }
+
+  @Test fun anEmptyQuoteAtTheBottomGoesOnToTheNextPage() {
+    val quote = ParagraphStyle(quote = true)
+    val page = NotePage(text = PageText("A\n", paragraphs = listOf(ParagraphSpan(0, quote), ParagraphSpan(2, quote)),
+      tables = listOf(TextTable(offset = 1, rows = listOf(listOf("a"))))))
+    val session = NotebookSession(NotebookDocument(paginated = true, pages = listOf(page))) { value, _ -> value }
+    session.continueText(2)
+    val (first, second) = session.state.value.document.pages.map { it.text }
+    assertEquals(listOf(ParagraphSpan(0, quote)), first.paragraphs)
+    assertEquals(1, first.tables.size)
+    assertEquals(PageText(paragraphs = listOf(ParagraphSpan(0, quote))), second)
   }
 
   @Test fun aTitlePushedDownLeavesAnOrdinaryLineAbove() {

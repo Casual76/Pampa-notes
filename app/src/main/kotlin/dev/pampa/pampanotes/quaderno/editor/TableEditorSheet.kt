@@ -144,6 +144,8 @@ internal fun TableCreateSheet(
 /** H4 · Works on the live page and table, never on what the sheet was opened with. Null when the table was written. */
 internal fun NotebookSession.writeTable(
   context: Context, ids: Pair<String, String>, rows: List<List<String>>, headerRow: Boolean,
+  /** The table as it was on the screen: what changed since then is said before it goes away. */
+  seen: TextTable? = null,
 ): Int? = runCatching {
   val document = state.value.document
   val page = document.pages.firstOrNull { it.id == ids.first } ?: return null
@@ -151,6 +153,7 @@ internal fun NotebookSession.writeTable(
   if (!editor.updateTable(ids.second, rows, headerRow)) return null
   val table = editor.page.tables.filter { it.id == ids.second }
   val was = page.text.tables.first { it.id == ids.second }
+  if (seen != null && (seen.rows != was.rows || seen.headerRow != was.headerRow)) return R.string.qlottobs_table_changed
   TextTableRenderer.problem(context, page.copy(text = editor.page), table, document.paginated, was)?.let { return it }
   endTypingGroup()
   val written = editFrom(page, page.copy(text = editor.page))
@@ -167,56 +170,32 @@ internal fun TableEditSheet(
   /** Why it could not be saved, or null when it was: only then the sheet closes and its draft goes. */
   onSave: (rows: List<List<String>>, headerRow: Boolean) -> Int?,
   onDelete: () -> Unit,
-  drafts: EditorDrafts? = null,
+  drafts: EditorDrafts = remember { EditorDrafts() },
 ) {
   val title = stringResource(R.string.qn6_table_edit_title)
   val content = editorItemContent<TextTable> { active ->
     // H2 · Bozze in memoria sul ViewModel (`drafts`) anziché `rememberSaveable`: sopravvive alla rotazione senza
     // scrivere mai fino a 100k caratteri o testi D54 nel Bundle di SavedInstanceState (`TransactionTooLargeException`).
-    // It is the same table also when something which is put before it moves it along the page: its draft stays.
-    val saved = drafts?.takeIf { it.tableKey == active.id && it.tableRows != null }
-    var rows by remember(active.id) { mutableStateOf(saved?.tableRows ?: active.rows) }
-    var headerRow by remember(active.id) { mutableStateOf(saved?.tableHeaderRow ?: active.headerRow) }
-    var problem by remember(active.id) { mutableStateOf<Int?>(null) }
-    // The cell written last: rows and columns are added, moved and taken away around it. At first it is the last one.
-    var here by remember(active.id) { mutableStateOf(saved?.tableCell ?: (rows.lastIndex to rows.first().lastIndex)) }
-    val at = here.first.coerceIn(rows.indices) to here.second.coerceIn(rows.first().indices)
+    // While the sheet goes away it still shows its last draft, which nobody keeps any more.
+    val shown = remember { arrayOfNulls<TableDraft>(1) }
+    val draft = (if (table != null) drafts.draftOf(active) else shown[0]) ?: TableDraft(active)
+    shown[0] = draft
+    val rows = draft.rows
+    val headerRow = draft.headerRow
+    val at = draft.cell
+    var problem by remember(draft) { mutableStateOf<Int?>(null) }
     // What did not enter is not lost in silence. The next change which does enter takes the message away.
-    var full by remember(active.id) { mutableStateOf(false) }
-    // The note itself can change under the sheet, with an undo from the keyboard. Cells which nobody touched follow it.
-    // The others stay as they were written, and it is said that they would take the place of the new ones.
-    var began by remember(active.id) { mutableStateOf(saved?.tableBegan ?: (active.rows to active.headerRow)) }
-    val note = active.rows to active.headerRow
-    val draft = rows to headerRow
-    LaunchedEffect(note) {
-      if (note != began && (draft == began || draft == note)) {
-        rows = note.first
-        headerRow = note.second
-        began = note
-      }
-    }
-    LaunchedEffect(active.id, rows, headerRow) {
+    var full by remember(draft) { mutableStateOf(false) }
+    LaunchedEffect(draft, active.rows, active.headerRow) { draft.follow(active) }
+    LaunchedEffect(draft, rows, headerRow) {
       problem = null
       full = false
-    }
-    LaunchedEffect(active.id, rows, headerRow, began, at) {
-      if (drafts != null) {
-        drafts.tableKey = active.id
-        drafts.tableRows = rows
-        drafts.tableHeaderRow = headerRow
-        drafts.tableBegan = began
-        drafts.tableCell = at
-      }
-    }
-    fun change(next: List<List<String>>, row: Int, column: Int) {
-      rows = next
-      here = row.coerceIn(next.indices) to column.coerceIn(next.first().indices)
     }
     val cols = rows.firstOrNull()?.size ?: 1
     FluidSheetScaffold(
       title = title,
       modifier = Modifier.dismissPageSheetOnEscape {
-        drafts?.clearTable()
+        drafts.clearTable()
         onDismiss()
       },
       actions = {
@@ -225,7 +204,7 @@ internal fun TableEditSheet(
           onClick = {
             problem = onSave(sanitizeTableRows(rows), headerRow)
             if (problem == null) {
-              drafts?.clearTable()
+              drafts.clearTable()
               onDismiss()
             }
           },
@@ -234,7 +213,7 @@ internal fun TableEditSheet(
         FluidButton(
           text = stringResource(R.string.qn_cancel),
           onClick = {
-            drafts?.clearTable()
+            drafts.clearTable()
             onDismiss()
           },
           style = FluidButtonStyle.Plain,
@@ -253,7 +232,7 @@ internal fun TableEditSheet(
           modifier = Modifier.testTag("qtable:problem").semantics { liveRegion = LiveRegionMode.Assertive },
         )
       }
-      if (note != began && draft != began && draft != note) FluidInlineMessage(
+      if (draft.passed) FluidInlineMessage(
         message = stringResource(R.string.qlottobs_table_changed),
         tone = FluidTone.Warning,
         modifier = Modifier.testTag("qtable:changed").semantics { liveRegion = LiveRegionMode.Polite },
@@ -266,13 +245,13 @@ internal fun TableEditSheet(
           label = stringResource(R.string.qn6_table_add_row),
           selected = false,
           enabled = rows.size < TextTable.MAX_ROWS,
-          onClick = { rows = TableEdits.insertRow(rows, rows.size) },
+          onClick = { draft.change(TableEdits.insertRow(rows, rows.size)) },
         )
         FluidChip(
           label = stringResource(R.string.qn6_table_add_col),
           selected = false,
           enabled = cols < TextTable.MAX_COLS,
-          onClick = { rows = TableEdits.insertColumn(rows, cols) },
+          onClick = { draft.change(TableEdits.insertColumn(rows, cols)) },
         )
         TableLineMenu(
           label = stringResource(R.string.qlottobs_row, at.first + 1),
@@ -280,9 +259,9 @@ internal fun TableEditSheet(
           before = R.string.qlottobs_row_above, after = R.string.qlottobs_row_below,
           back = R.string.qlottobs_row_up, forth = R.string.qlottobs_row_down, remove = R.string.qlottobs_row_remove,
           at = at.first, count = rows.size, most = TextTable.MAX_ROWS,
-          onInsert = { change(TableEdits.insertRow(rows, it), it, at.second) },
-          onMove = { change(TableEdits.moveRow(rows, at.first, it), it, at.second) },
-          onRemove = { change(TableEdits.removeRow(rows, at.first), at.first, at.second) },
+          onInsert = { draft.change(TableEdits.insertRow(rows, it), it, at.second) },
+          onMove = { draft.change(TableEdits.moveRow(rows, at.first, it), it, at.second) },
+          onRemove = { draft.change(TableEdits.removeRow(rows, at.first), at.first, at.second) },
         )
         TableLineMenu(
           label = stringResource(R.string.qlottobs_column, at.second + 1),
@@ -290,15 +269,15 @@ internal fun TableEditSheet(
           before = R.string.qlottobs_column_before, after = R.string.qlottobs_column_after,
           back = R.string.qlottobs_column_back, forth = R.string.qlottobs_column_forth, remove = R.string.qlottobs_column_remove,
           at = at.second, count = cols, most = TextTable.MAX_COLS,
-          onInsert = { change(TableEdits.insertColumn(rows, it), at.first, it) },
-          onMove = { change(TableEdits.moveColumn(rows, at.second, it), at.first, it) },
-          onRemove = { change(TableEdits.removeColumn(rows, at.second), at.first, at.second) },
+          onInsert = { draft.change(TableEdits.insertColumn(rows, it), at.first, it) },
+          onMove = { draft.change(TableEdits.moveColumn(rows, at.second, it), at.first, it) },
+          onRemove = { draft.change(TableEdits.removeColumn(rows, at.second), at.first, at.second) },
         )
       }
       FluidToggleRow(
         title = stringResource(R.string.qn6_table_header_row),
         checked = headerRow,
-        onCheckedChange = { headerRow = it },
+        onCheckedChange = { draft.headerRow = it },
       )
       if (full) FluidInlineMessage(
         message = stringResource(R.string.qlottobs_cell_full),
@@ -319,19 +298,19 @@ internal fun TableEditSheet(
                 onValueChange = { updated ->
                   // H5 · Rispetta sia il limite per cella sia il tetto totale MAX_TABLE_CHARS prima di salvare.
                   val clean = sanitizeUtf16(updated)
-                  here = rIdx to cIdx
+                  draft.cell = rIdx to cIdx
                   val totalWithoutCell = rows.sumOf { r -> r.sumOf { it.length } } - cell.length
                   if (clean.length <= TextTable.MAX_CELL_CHARS &&
                     totalWithoutCell + clean.length <= TextTable.MAX_TABLE_CHARS
                   ) {
-                    rows = rows.mapIndexed { ri, r ->
+                    draft.rows = rows.mapIndexed { ri, r ->
                       if (ri != rIdx) r else r.mapIndexed { ci, c -> if (ci == cIdx) clean else c }
                     }
                   } else full = true
                 },
                 placeholder = cellLabel,
                 showClearButton = false,
-                modifier = Modifier.width(156.dp).onFocusChanged { if (it.isFocused) here = rIdx to cIdx }
+                modifier = Modifier.width(156.dp).onFocusChanged { if (it.isFocused) draft.cell = rIdx to cIdx }
                   .semantics { contentDescription = cellLabel },
               )
             }
@@ -341,7 +320,7 @@ internal fun TableEditSheet(
       FluidButton(
         text = stringResource(R.string.qn6_table_delete),
         onClick = {
-          drafts?.clearTable()
+          drafts.clearTable()
           onDelete()
         },
         style = FluidButtonStyle.Destructive,
@@ -354,7 +333,7 @@ internal fun TableEditSheet(
   FluidGlassModalPortal(
     item = table,
     onDismissRequest = {
-      drafts?.clearTable()
+      drafts.clearTable()
       onDismiss()
     },
     presentation = FluidGlassModalPresentation.Sheet,

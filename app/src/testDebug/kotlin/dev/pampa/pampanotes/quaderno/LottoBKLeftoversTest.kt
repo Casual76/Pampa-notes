@@ -98,7 +98,7 @@ class LottoBKLeftoversTest {
       rule.runOnUiThread { model.session!!.editFrom(page(), page().copy(text = PageText("\n"))) }; settle()
       rule.onNodeWithText(app.getString(R.string.qn6_table_edit_title)).assertDoesNotExist()
       assertEquals(app.getString(R.string.qlottobk_table_gone), model.message)
-      assertNull(model.editorDrafts.tableRows)
+      assertNull(model.editorDrafts.table)
     }
   }
 }

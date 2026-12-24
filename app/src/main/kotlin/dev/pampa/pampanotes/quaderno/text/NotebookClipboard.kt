@@ -117,14 +117,14 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     val content = item.text ?: return Result.FAILED
     if (content.isEmpty()) return Result.FAILED
     val fragment = if (plain) PageText(content.toString()) else BodyClipboard.decode(content)
+    val rejoin = !plain && lastCut?.matches(clip) == true
     if (fragment.tables.isNotEmpty()) {
       view.finishEditing()
-      view.pasteProblem(fragment)?.let {
+      view.pasteProblem(fragment, rejoin)?.let {
         view.tableTooTall(it)
         return Result.TABLE
       }
     }
-    val rejoin = !plain && lastCut?.matches(clip) == true
     if (!allowed || !view.replaceSelection(fragment, rejoin)) return Result.FAILED
     lastCut = null
     return Result.DONE

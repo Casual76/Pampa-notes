@@ -1924,7 +1924,7 @@ internal fun NotebookEditor(
     table = activeTableEdit?.second?.takeUnless { readingOnly },
     onDismiss = { editingTable = null },
     drafts = tableDrafts,
-    onSave = { rows, headerRow -> editingTable?.let { ids -> session.writeTable(context, ids, rows, headerRow) } },
+    onSave = { rows, headerRow -> editingTable?.let { ids -> session.writeTable(context, ids, rows, headerRow, activeTableEdit?.second) } },
     onDelete = {
       val ids = editingTable
       if (ids != null) {

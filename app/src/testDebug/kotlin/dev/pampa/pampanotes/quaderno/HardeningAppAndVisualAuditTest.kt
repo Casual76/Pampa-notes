@@ -481,9 +481,9 @@ class HardeningAppAndVisualAuditTest {
       }
     }
     rule.waitForIdle()
-    assertEquals(table.rows, drafts.tableRows)
+    assertEquals(table.rows, drafts.table?.rows)
     drafts.clear()
-    assertNull(drafts.tableRows)
+    assertNull(drafts.table?.rows)
     assertEquals("", drafts.findQuery)
   }
 
@@ -546,7 +546,7 @@ class HardeningAppAndVisualAuditTest {
     rule.waitUntil(15_000L) { ShadowLooper.idleMainLooper(); model.session?.noteId == locked.info.id }
 
     model.editorDrafts.findQuery = canary
-    model.editorDrafts.tableRows = listOf(listOf(canary))
+    model.editorDrafts.draftOf(TextTable(offset = 0, rows = listOf(listOf(canary))))
 
     // Avvia toggle lock (rimane sospeso in `authenticating = true`) e simula ON_STOP (`onAppBackground`).
     rule.runOnUiThread { model.toggleActiveNoteLock(hungAuth) }
@@ -555,7 +555,7 @@ class HardeningAppAndVisualAuditTest {
     rule.waitForIdle()
 
     assertEquals("H5 · Le bozze sensibili devono azzerarsi in background anche durante authenticating", "", model.editorDrafts.findQuery)
-    assertNull("H5 · Le righe tabella devono azzerarsi in background anche durante authenticating", model.editorDrafts.tableRows)
+    assertNull("H5 · Le righe tabella devono azzerarsi in background anche durante authenticating", model.editorDrafts.table)
     // T13 · Canary assente da SavedStateHandle, indice ricerca e diagnostica anonima.
     assertFalse(saved.keys().any { k -> saved.get<Any?>(k)?.toString()?.contains(canary) == true })
     assertTrue(model.searchIndex.search(canary).isEmpty)

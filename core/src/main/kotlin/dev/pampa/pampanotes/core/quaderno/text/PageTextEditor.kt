@@ -68,6 +68,18 @@ class PageTextEditor(initial: PageText = PageText()) {
   private var typingStyle: TextStyle? = null
   internal val pendingTypingStyle get() = typingStyle
 
+  /** The same words with the same caret and the same choices, to see what a change would do before doing it. */
+  fun trial(): PageTextEditor {
+    val from = this
+    return PageTextEditor(page).apply {
+      runs = from.runs
+      selectionStart = from.selectionStart
+      selectionEnd = from.selectionEnd
+      typingStyle = from.typingStyle
+      joinedTail = from.joinedTail
+    }
+  }
+
   private val left get() = minOf(selectionStart, selectionEnd)
   private val right get() = maxOf(selectionStart, selectionEnd)
 
@@ -296,16 +308,18 @@ class PageTextEditor(initial: PageText = PageText()) {
       }
     }
     val inherited = typingStyle ?: if (start < end) styleAt(start) else insertionStyle(start)
+    val next = page.value.replaceRange(start, end, inserted)
+    val ends = lineEnds(end, inherited)
     val anchors = timedReplacement(start, end, inserted.length, recordedAt)
     val paragraphs = pastedParagraphs(clip, start, end)
     rewrite(start, end, inserted.length) {
       if (clip.spans.isEmpty() && clip.paragraphs.isEmpty() && clip.tables.isEmpty()) {
-        addLines(page.value.replaceRange(start, end, inserted), start, cursor, page.value.getOrNull(end), inherited)
+        addLines(next, start, cursor, ends, inherited)
       }
       else for (span in normalized(clip.spans)) addRun(start + span.start, start + span.end, span.style)
     }
     val figures = page.remapFigures(start, end, inserted.length)
-    page = PageText(page.value.replaceRange(start, end, inserted), runs, anchors, paragraphs, figures, tables)
+    page = PageText(next, runs, anchors, paragraphs, figures, tables)
     selectionStart = cursor
     selectionEnd = cursor
     typingStyle = null
@@ -418,6 +432,10 @@ class PageTextEditor(initial: PageText = PageText()) {
       val from = start + prefix
       val to = end - suffix
       val count = inserted.length - prefix - suffix
+      // Erased to write it again, a title is still that title until the caret goes elsewhere.
+      val erased = if (count == 0 && cursor == from && (from == 0 || old[from - 1] == '\n') &&
+        (to == old.length || old[to] == '\n') && old.indexOf('\n', from).let { it < 0 || it >= to }
+      ) styleAt(from).takeIf { it.isHeading() } else null
       val nextText = buildString(old.length - (end - start) + inserted.length) {
         append(old, 0, start)
         append(inserted)
@@ -432,14 +450,20 @@ class PageTextEditor(initial: PageText = PageText()) {
           else ime.style?.takeIf { from == to && from == ime.caret || ime.refilled && start == ime.caret }
         val style = chosen ?: if (from < to) styleAt(from) else insertionStyle(from)
         rewrite(from, to, count) {
-          val follows = old.getOrNull(to)
-          if (ime == null) addLines(nextText, from, from + count, follows, style)
-          else if (addTyped(nextText, from, from + count, follows, style) && cursor == from + count) continueTyping = chosen
+          val ends = lineEnds(to, style)
+          if (ime == null) addLines(nextText, from, from + count, ends, style)
+          else if (addTyped(nextText, from, from + count, ends, style) && cursor == from + count) continueTyping = chosen
         }
       } else {
         rewrite(start, end, inserted.length) {
           continueTyping = addCorrections(old, nextText, start, end, cursor, ime, timing)
         }
+      }
+      if (erased != null) {
+        continueTyping = continueTyping ?: erased
+        // The break which it leaves behind is not a title by itself.
+        val left = styleAt(from)
+        if (from < nextText.length && left.sameHeading(erased)) rewrite(from, from + 1, 1) { addRun(from, from + 1, left.asBody()) }
       }
       val timed = when {
         preserveAnchors -> remapAnchorsPreserving(from, to, count, nextText)
@@ -462,6 +486,8 @@ class PageTextEditor(initial: PageText = PageText()) {
     old: String, next: String, start: Int, end: Int, cursor: Int, format: ImeFormat, timing: ImeTiming?,
   ): TextStyle? {
     var continueTyping: TextStyle? = null
+    // Chosen for the next word. What comes after it in the same go follows what was written, as one letter follows another.
+    var choice = format.style
     val boundaries = format.boundaries
     var run = 0
     fun keep(left: Int, right: Int, at: Int) {
@@ -493,7 +519,7 @@ class PageTextEditor(initial: PageText = PageText()) {
       val change = source + prefix
       val join = boundaries.getOrNull(i - 1)
       val retyped = join?.refilled ?: format.refilled
-      val chosen = format.style?.takeIf {
+      val chosen = choice?.takeIf {
         change == oldEnd - suffix && change == format.caret || retyped && source == format.caret
       }
       val style = when {
@@ -503,9 +529,9 @@ class PageTextEditor(initial: PageText = PageText()) {
         // The character on the left may itself have been edited in the preceding part.
         else -> insertionStyle(next, dest + prefix, old.getOrNull(change), { styleAt(change) }) { at -> writtenStyle(at) }
       }
-      if (addTyped(next, dest + prefix, newEnd - suffix, old.getOrNull(oldEnd - suffix), style) && newEnd - suffix == cursor) {
-        continueTyping = chosen
-      }
+      if (addTyped(next, dest + prefix, newEnd - suffix, lineEnds(oldEnd - suffix, style), style)) {
+        if (newEnd - suffix == cursor) continueTyping = chosen
+      } else if (chosen != null && newEnd - suffix > dest + prefix) choice = null
       keep(oldEnd - suffix, oldEnd, newEnd - suffix)
       source = oldEnd
       dest = newEnd
@@ -514,7 +540,7 @@ class PageTextEditor(initial: PageText = PageText()) {
   }
 
   /** The leading accent, modifier or joined emoji still belongs to the preceding character. */
-  private fun MutableList<TextSpan>.addTyped(text: String, start: Int, end: Int, follows: Char?, style: TextStyle): Boolean {
+  private fun MutableList<TextSpan>.addTyped(text: String, start: Int, end: Int, ends: Boolean, style: TextStyle): Boolean {
     if (start >= end) return false
     var first = start
     if (start > 0) {
@@ -531,18 +557,18 @@ class PageTextEditor(initial: PageText = PageText()) {
         addRun(start, first, left)
       }
     }
-    addLines(text, first, end, follows, style)
+    addLines(text, first, end, ends, style)
     return first == end
   }
 
   /**
    * A title is a line. The break typed at its end is already of the body, and so is all which comes after it: whether it
-   * is typed, dictated or pasted, in one piece or in many. [follows] is what the page had after the caret.
+   * is typed, dictated or pasted, in one piece or in many. [ends] says that nothing of the title comes after the caret.
    */
-  private fun MutableList<TextSpan>.addLines(text: String, start: Int, end: Int, follows: Char?, style: TextStyle) {
+  private fun MutableList<TextSpan>.addLines(text: String, start: Int, end: Int, ends: Boolean, style: TextStyle) {
     var from = start
     if (style.isHeading()) {
-      if (follows == null || follows == '\n') {
+      if (ends) {
         for (at in start until end) if (text[at] == '\n' && at > 0 && text[at - 1] != '\n' &&
           (at > start || writtenStyle(at - 1).sameHeading(style))) {
           addRun(start, at, style)
@@ -556,6 +582,10 @@ class PageTextEditor(initial: PageText = PageText()) {
     }
     addRun(from, end, style)
   }
+
+  /** Whether a title in [style] stops at [offset]: the line does, or what follows it is not that title. */
+  private fun lineEnds(offset: Int, style: TextStyle) =
+    page.value.getOrNull(offset).let { it == null || it == '\n' } || !styleAt(offset).sameHeading(style)
 
   /** Of a character which is already in the list being written. */
   private fun List<TextSpan>.writtenStyle(at: Int): TextStyle {
@@ -586,9 +616,11 @@ class PageTextEditor(initial: PageText = PageText()) {
     if (at == 0) return following()
     val before = styleOf(at - 1)
     if (text[at - 1] != '\n') return before
-    if (follows != null && follows != '\n') return following().takeIf { before.isHeading() || it.isHeading() } ?: before
+    val above = if (at > 1 && text[at - 2] != '\n') styleOf(at - 2) else null
+    if (follows != null && follows != '\n') return following()
+      .takeIf { before.isHeading() || it.isHeading() || above?.isHeading() == true } ?: before
     // In notes of before, the break which ends a title is a title too. A large line which is empty was made on purpose.
-    return if (at > 1 && text[at - 2] != '\n' && before.isHeading() && styleOf(at - 2).sameHeading(before)) before.asBody() else before
+    return if (before.isHeading() && above?.sameHeading(before) == true) before.asBody() else before
   }
 
   internal fun styleAt(offset: Int): TextStyle {

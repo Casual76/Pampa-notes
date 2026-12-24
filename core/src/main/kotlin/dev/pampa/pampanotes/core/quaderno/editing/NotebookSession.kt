@@ -1257,7 +1257,8 @@ class NotebookSession private constructor(
       previous.document.pages.size == NotebookDocument.MAX_PAGES) return
     val tail = if (offset == length) {
       val last = body.paragraphsForLayout().lastOrNull() ?: return
-      if (last.start != length || length == 0 || last.marker.isEmpty()) return
+      // The bar of a quote is drawn, and printed, also on its empty line.
+      if (last.start != length || length == 0 || last.marker.isEmpty() && !last.span.style.quote) return
       val item = last.span.copy(start = 0, numberStart = last.number.coerceAtLeast(1))
       PageText(paragraphs = listOf(item))
     } else body.slice(offset, length)

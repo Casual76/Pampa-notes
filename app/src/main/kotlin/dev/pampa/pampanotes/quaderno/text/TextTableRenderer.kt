@@ -42,7 +42,6 @@ internal object TextTableRenderer {
   private const val CELL_FONT_SCALE = 0.9f
   private const val BORDER_WIDTH = 1.5f
   private const val MAX_CACHED_TABLES = 48
-  private const val LINE_PADDING = 8
 
   /**
    * Why [tables], which are already in [page], cannot stay there: null when they can. Creating, editing and pasting ask
@@ -53,8 +52,6 @@ internal object TextTableRenderer {
   @StringRes
   fun problem(context: Context, page: NotePage, tables: List<TextTable>, paginated: Boolean, was: TextTable? = null): Int? {
     val width = page.width.roundToInt() - 2 * NotebookTextView.MARGIN
-    // As narrow as its margins. The layout of the words does not exist at all there.
-    if (width <= 0) return R.string.qlottobs_table_no_room
     val height = page.height.toInt() - 2 * NotebookTextView.MARGIN
     val regular = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_regular)
     val bold = context.resources.getFont(dev.antigravity.fluidengine.ui.R.font.inter_bold)
@@ -65,16 +62,20 @@ internal object TextTableRenderer {
     for (table in tables) {
       val tall = tall(table)
       if (was != null && tall <= tall(was)) continue
+      // As narrow as its margins: the layout of the words does not exist at all there.
+      if (width <= 0) return R.string.qlottobs_table_no_room
       if (tall > MAX_TABLE_HEIGHT) return R.string.qlottobs_table_too_long
       if (!paginated) continue
       if (tall > height) return R.string.qn_table_too_tall
       val line = lines.getLineForOffset(table.offset)
-      val room = height - tall - lines.textBottom(line) + lines.getLineTop(line)
+      val high = lines.textBottom(line) - lines.getLineTop(line)
+      val room = height - tall - high
       if (room < 0) return R.string.qn_table_too_tall
-      // Taken to the top of the next page, a line gets the padding of its font which it does not have here.
-      if (line > 0 && room < LINE_PADDING) {
-        val first = words.slice(lines.getLineStart(line), table.offset + 1).paperLayout(context, page.width)
-        if (tall + first.textBottom(0) > height) return R.string.qn_table_too_tall
+      // Taken to the top of the next page, a line gets the padding of its font, which it does not have here: less than its height.
+      if (line > 0 && room < high) {
+        val start = lines.getLineStart(line)
+        val next = words.slice(start, table.offset + 1).paperLayout(context, page.width)
+        if (tall + next.textBottom(next.getLineForOffset(table.offset - start)) > height) return R.string.qn_table_too_tall
       }
     }
     return null

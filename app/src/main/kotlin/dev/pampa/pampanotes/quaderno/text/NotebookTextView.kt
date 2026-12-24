@@ -311,9 +311,9 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   /** The tables of [clip] are tried on the page as it would be, with the words and the styles which they would meet there. */
-  internal fun pasteProblem(clip: PageText): Int? {
-    val next = PageTextEditor(editor.page)
-    next.select(editor.selectionStart, editor.selectionEnd)
+  internal fun pasteProblem(clip: PageText, rejoin: Boolean): Int? {
+    val next = editor.trial()
+    if (!rejoin) next.forgetCut()
     // What cannot be pasted at all is refused by the paste itself.
     if (!next.pasteClipboard(clip)) return null
     val before = editor.page.tables.mapTo(HashSet()) { it.id }
