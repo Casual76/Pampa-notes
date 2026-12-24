@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -40,10 +41,12 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
 import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.text.openExternalLink
+import dev.pampa.pampanotes.quaderno.tools.DockCapsule
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import kotlinx.coroutines.awaitCancellation
@@ -97,6 +100,8 @@ internal fun ReferenceNotePane(
   SideEffect { place.value = page.id to info.locked }
   DisposableEffect(reading, place) { onDispose { place.value.let { (page, locked) -> reading.save(info.id, page, locked) } } }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) { reading.save(info.id, page.id, info.locked) }
+  val shown by rememberUpdatedState(document)
+  val readPrinted = remember(cache) { scope.printedReader(cache.pdf) { shown } }
   var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
 
@@ -263,6 +268,7 @@ internal fun ReferenceNotePane(
             sheet.contentDescription = paneDesc
             cache.onFailure = { loadError = true }
             sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
+            sheet.readPrinted = readPrinted
             sheet.onActivePage = ::showPage
             sheet.onReadingView = { pageId, zoom, x, y ->
               reading.view(info.id, pageId).also {
@@ -312,6 +318,22 @@ internal fun ReferenceNotePane(
             canvas = null
           },
         )
+      }
+      DockCapsule(Modifier.align(Alignment.BottomCenter)) {
+        canvas?.printed?.let { printed ->
+          printed.chosen?.let { chosen ->
+            printedDock(chosen, copy = {
+              when {
+                !clipboardAllowed() -> printed.clear()
+                NoteTextClipboard.copy(context, info.id, chosen.text, info.locked) -> {
+                  printed.clear()
+                  if (Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
+                }
+                else -> onNotice(R.string.qn_clipboard_failed)
+              }
+            }, everything = printed::everything, dismiss = printed::clear)
+          }
+        }
       }
       if (document.paginated) {
         Box(modifier = Modifier.align(Alignment.TopCenter)) {

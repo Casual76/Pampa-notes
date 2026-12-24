@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -30,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.ink.PrintedHighlight
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
 import dev.pampa.pampanotes.core.quaderno.text.ParagraphAttribute
@@ -122,14 +125,7 @@ internal fun formattingDock(
       ToolAnchor(HighlightAnchor, namespace) { FluidCapsuleAction(FluidIcons.Palette, stringResource(R.string.qn_highlight),
         { editor?.setHighlight(if (highlighted) null else highlight) },
         modifier = Modifier.semantics { if (next != null) stateDescription = next; customActions = listOf(CustomAccessibilityAction(colors) { onHighlight(); true }) }
-          .drawWithContent {
-            drawContent()
-            // The colour which a touch will give, as under the pens.
-            val area = this.size
-            val line = Size(area.width * .42f, 3.dp.toPx())
-            drawRoundRect(Color(visibleTextColor(highlight, dark)), Offset((area.width - line.width) / 2, area.height - 9.dp.toPx()), line,
-              CornerRadius(line.height))
-          },
+          .nextColor(Color(visibleTextColor(highlight, dark))),
         onLongClick = onHighlight, selected = highlighted, grip = grip) }
       FluidCapsuleAction(FluidIcons.FormatListNumbered, stringResource(R.string.qtype_numbers),
         { editor?.toggleList(ParagraphList.NUMBERED) }, selected = list == ParagraphList.NUMBERED, grip = grip)
@@ -147,6 +143,49 @@ internal fun formattingDock(
           modifier = Modifier.guardDockEdit(), enabled = canRedo, grip = grip)
       }
     }
+  }
+}
+
+/** The colour which a touch will give, as under the pens. */
+private fun Modifier.nextColor(color: Color) = drawWithContent {
+  drawContent()
+  val line = Size(size.width * .42f, 3.dp.toPx())
+  drawRoundRect(color, Offset((size.width - line.width) / 2, size.height - 9.dp.toPx()), line, CornerRadius(line.height))
+}
+
+/** What to do with the words chosen on a PDF; [mark] is what can only be done while writing. */
+@Composable
+internal fun printedDock(
+  chosen: PrintedChoice.Chosen, copy: () -> Unit, everything: () -> Unit, dismiss: () -> Unit,
+  search: (() -> Unit)? = null, mark: @Composable () -> Unit = {},
+) = DockFace(
+  kind = DockKind.Printed,
+  label = stringResource(R.string.qlottoca_chosen),
+  trailing = { FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss) },
+) {
+  FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoca_copy), copy)
+  mark()
+  // A word or a name: a whole paragraph is nowhere else.
+  if (search != null) FluidCapsuleAction(FluidIcons.Search, stringResource(R.string.qlottoca_search), search,
+    enabled = remember(chosen) { chosen.text.length <= 80 && '\n' !in chosen.text })
+  FluidCapsuleAction(FluidIcons.Description, stringResource(R.string.qlottoca_all), everything, enabled = chosen.range != chosen.words.everything)
+}
+
+@Composable
+internal fun PrintedHighlightAction(
+  page: NotePage, chosen: PrintedChoice.Chosen, color: Int, namespace: FluidGlassNamespace, highlight: (Boolean) -> Unit, chooseColor: () -> Unit,
+) {
+  val lines = remember(chosen, page.width, page.height) { chosen.words.linesOn(page, chosen.range) }
+  val marked = remember(page.strokes, lines) { PrintedHighlight.covers(page, lines) }
+  val colors = stringResource(R.string.qlottobw_highlight_colors)
+  val next = PRINTED_HIGHLIGHTS.find { it.first == color }?.let { stringResource(it.second) }
+  ToolAnchor(HighlightAnchor, namespace) {
+    FluidCapsuleAction(InkSymbols.marker, stringResource(if (marked) R.string.qlottoca_unhighlight else R.string.qlottoca_highlight),
+      { highlight(!marked) },
+      modifier = Modifier.guardDockEdit()
+        .semantics { if (next != null) stateDescription = next; customActions = listOf(CustomAccessibilityAction(colors) { chooseColor(); true }) }
+        .nextColor(Color(color)),
+      onLongClick = chooseColor, selected = marked)
   }
 }
 

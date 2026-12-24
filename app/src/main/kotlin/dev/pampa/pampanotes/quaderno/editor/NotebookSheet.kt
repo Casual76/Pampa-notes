@@ -50,6 +50,7 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 
 internal open class NotebookSheet(
   context: Context,
@@ -298,6 +299,9 @@ internal open class NotebookSheet(
   val placer = TapePlacer(this)
   val listening = SheetListening(this)
   val pdfNavigation = PdfNavigation(this)
+  val printed = PrintedChoice(this)
+  /** The words printed on a page of a PDF, read by who knows the note. Null: here they cannot be chosen. */
+  var readPrinted: ((NotePage, (PrintedWords?) -> Unit) -> Job)? = null
   val readingMark = ReadingMatch(this)
   var recordingTime: () -> AudioAnchor? = { null }
   var recordedSince: (AudioAnchor) -> AudioAnchor? = { null }
@@ -826,7 +830,10 @@ internal open class NotebookSheet(
     if (this.tools.drawWithFinger && !tools.drawWithFinger) touch.cancelFingerDrawing()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
-    if (replaced || switched || page.pdf != oldPage.pdf) pdfNavigation.clear()
+    if (replaced || switched || page.pdf != oldPage.pdf) {
+      pdfNavigation.clear()
+      printed.clear()
+    }
     if (replaced || switched || page.text != oldPage.text) readingMark.clear()
     if (replaced || switched || dark != this.dark || oldPage !== page || tools != this.tools) wet.handoff()
     if (replaced || switched) {
@@ -1113,6 +1120,7 @@ internal open class NotebookSheet(
   fun clearSelection() {
     retirePendingSelection()
     selection.clear()
+    printed.clear()
   }
 
   fun selectedObjects(): Pair<Set<String>, RectF>? =
@@ -1436,6 +1444,7 @@ internal open class NotebookSheet(
       paper.draw(canvas, touch.paperForDrawing(current), slotMatrix, dark, bitmap, missingMedia, lifted?.lifted?.ids ?: emptySet())
       if (lifted != null) paper.drawImages(canvas, current, lifted.images, slotMatrix, lifted.matrix, dark, bitmap, missingMedia)
       if (isActive) pdfNavigation.draw(canvas, slotMatrix)
+      if (isActive) printed.draw(canvas, slotMatrix)
       canvas.withClip(slotRect) {
         if (isActive) writing.draw(canvas, view)
         val live = if (isActive) touch.live() else null
@@ -1520,6 +1529,7 @@ internal open class NotebookSheet(
     }
     touch.drawOverlay(canvas, toScreen)
     if (view != null) selection.drawOverlay(canvas, view, dark && page.paperFollowsTheme)
+    if (view != null) printed.drawEnds(canvas)
     effectiveRuler?.let { activeRuler ->
       val darkPaper = dark && page.paperFollowsTheme
       rulerOverlay.draw(

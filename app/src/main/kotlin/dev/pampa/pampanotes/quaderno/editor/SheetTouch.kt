@@ -284,6 +284,42 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.selection.select(setOf(touch.image))
     sheet.selection.byFinger = true
   }
+  /** Who may be choosing the words of a PDF, from the touch until the words are read: also after the lift. */
+  private var wordPress: Any? = null
+  /** The contact is taking the words it passes over, or carries one end of the choice. */
+  private var choosing = false
+  /** When the pen was last seen, on the glass or above it: a hand which rests near it does not choose words. */
+  private var penSeen = Long.MIN_VALUE / 2
+  private val chooseWord = Runnable {
+    val press = wordPress ?: return@Runnable
+    if (!stylus && lastHover != null) return@Runnable
+    val at = last ?: return@Runnable
+    val view = sheet.transform ?: return@Runnable
+    val slot = sheet.slotAtScreen(at) ?: return@Runnable
+    val page = sheet.pages[slot.index]
+    sheet.printed.press(page, sheet.screenToPage(at, slot),
+      wanted = { wordPress === press && !suppressed && sheet.transform?.zoom == view.zoom },
+      activate = { fromContact { sheet.activatePage(it, notifySession = true) } },
+      held = {
+        wordPress = null
+        choosing = pointer != -1
+        if (choosing && !panning) {
+          // The finger draws, and until now it was drawing a dot.
+          drawing = null
+          live = null
+          if (wet) sheet.wet.drop()
+          wet = false
+          sheet.writing.cancel()
+        }
+        choosing
+      })
+  }
+
+  /** The finger has gone away from the word: it scrolls, or zooms. */
+  private fun leaveWord() {
+    sheet.removeCallbacks(chooseWord)
+    wordPress = null
+  }
   /** The finger is on the photo it has chosen: farther than a touch, it moves that and not the sheet. */
   private var held = false
   /** N1 · Col lazo, tenere fermo sulla carta offre di incollare lì quello che si è copiato. */
@@ -323,6 +359,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (sheet.eyedropperActive) return false
     val index = event.actionIndex
     if (index >= event.pointerCount || !event.isStylus(index)) return false
+    penSeen = event.eventTime
     val action = when (event.actionMasked) {
       MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
         val nextPoint = event.screen(index)
@@ -529,6 +566,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (sheet.eyedropperActive && !sheet.readingOnly) {
       return consumeEyedropper(event, index)
     }
+    if (event.isStylus(index)) penSeen = event.eventTime
     val tracker = velocity ?: VelocityTracker.obtain().also { velocity = it }
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       tracker.clear()
@@ -828,6 +866,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         return
       }
     }
+    val choice = sheet.printed.endAt(last!!)
+    if (choice != null) {
+      rulerEdgeLock = null
+      rulerSheetOrigin = null
+      first = sheet.screenToPage(last!!)
+      latest = first
+      tapBox = null
+      panning = false
+      choosing = true
+      sheet.printed.hold(choice, last!!)
+      sheet.updateInteracting()
+      return
+    }
     val selection = sheet.selection
     held = false
     if (!sheet.readingOnly && selection.ids.isNotEmpty() && current.selected != EditorTool.ERASER &&
@@ -938,6 +989,19 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         sheet.postDelayed(inspect, ViewConfiguration.getLongPressTimeout().toLong())
       }
     }
+    // Also where the finger draws, as on a phone: still on a word, it is not drawing.
+    if (!stoppedFling && !sheet.study.pending && sheet.readPrinted != null && (stylus || downTime - penSeen > PEN_AWAY_MS) && (sheet.readingOnly ||
+      if (panning) current.selected != EditorTool.TEXT && current.selected != EditorTool.LASER
+      else !stylus && rulerEdgeLock == null && (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER))) {
+      val hitSlot = sheet.slotAtScreen(last!!)
+      val hitPage = hitSlot?.let { sheet.pages[it.index] }
+      val pdf = hitPage?.pdf
+      if (pdf != null && pdf.asset.sha256 !in sheet.missingMedia &&
+        sheet.screenToPage(last!!, hitSlot).let { at -> hitPage.images.none { it.contains(at) } }) {
+        wordPress = Any()
+        sheet.postDelayed(chooseWord, ViewConfiguration.getLongPressTimeout().toLong())
+      }
+    }
     // D40: solo un tratto di penna libero (non agganciato al righello) resta con lo strato bagnato; ogni altro gesto prima gli fa passare la mano.
     if (panning || rulerEdgeLock != null || current.selected != EditorTool.PEN || current.activePen.brush == Brush.HIGHLIGHTER ||
       current.activePen.brush == Brush.TAPE) sheet.wet.handoff()
@@ -1027,6 +1091,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (stylus && !sheet.readingOnly) button.onEvent(pointer, StylusButton.Action.MOVE, event.pressed())
     last = target
     travelled = max(travelled, hypot(target.x - down.x, target.y - down.y))
+    if (choosing) {
+      if (travelled > slop) sheet.printed.drag(target)
+      return
+    }
+    if (travelled > slop) leaveWord()
     if (held && !suppressed && event.pointerCount == 1) {
       if (travelled <= gripSlop()) return
       sheet.removeCallbacks(inspect)
@@ -1275,6 +1344,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       return
     }
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
+    if (choosing) {
+      if (travelled > slop) sheet.printed.drag(event.screen(index))
+      lastTapTime = 0L
+      stopGesture()
+      sheet.invalidate()
+      return
+    }
+    // The words of a big page can arrive after the finger has lifted.
+    val reading = wordPress?.takeIf { panning && !suppressed && !palm && !pinched && travelled <= slop && event.eventTime - downTime > TAP_MS }
     if (fingerInterrupted && !beyondDrift()) {
       // The one remaining fingertip never went on to write. A little drift
       // before a rejected second contact is not a request to add a dot.
@@ -1321,6 +1399,14 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       stopGesture()
       sheet.onEditTable(tappedTbl.first, tappedTbl.second)
       sheet.invalidate()
+      return
+    }
+    if (sheet.printed.active && panning && !suppressed && !palm && !pinched && !stoppedFlingDown && travelled <= slop &&
+      event.eventTime - downTime <= TAP_MS) {
+      lastTapTime = 0L
+      sheet.listening.cancelTap()
+      sheet.printed.clear()
+      stopGesture()
       return
     }
     // The first and only sign of a short pull can be the end of it.
@@ -1426,6 +1512,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     }
     stopGesture()
+    wordPress = reading
     if (!skipSheetInvalidate) sheet.invalidate()
   }
 
@@ -1502,7 +1589,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun corners() = listOf(first, SheetPoint(latest.x, first.y), latest, SheetPoint(first.x, latest.y))
 
-  fun clearSelection() = sheet.selection.clear()
+  fun clearSelection() {
+    sheet.selection.clear()
+    sheet.printed.clear()
+  }
 
   /** N2b (M2) · Cambiare pagina nello scorrimento continuo cancella la scia del laser della pagina precedente. */
   fun clearLaser() { pointerLight?.cancel() }
@@ -1976,6 +2066,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     cancelRuler(notify = false)
     cancelEyedropper(notify = false)
     sheet.study.cancel()
+    leaveWord()
+    if (choosing) sheet.printed.release()
+    choosing = false
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)
     sheet.removeCallbacks(align)
@@ -2364,6 +2457,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val MAX_GESTURE_POINTS = 8192
     /** N1 · Un tocco su una casella: fermo entro la soglia del sistema e non più lungo di così. */
     const val TAP_MS = 300L
+    /** The pen which has just left the paper is still in the hand, and comes back. */
+    const val PEN_AWAY_MS = 1_000L
     /** N6b · Tempo massimo per un tocco rapido con 2 o 3 dita (Annulla/Ripeti). */
     const val MULTI_TAP_MS = 320L
     /** N6b · Zoom alternato dal doppio tocco col dito (100% ↔ 175%). */

@@ -47,6 +47,7 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
+import dev.pampa.pampanotes.core.quaderno.ink.PrintedHighlight
 import dev.pampa.pampanotes.core.quaderno.ink.StudyTape
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -57,6 +58,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
+import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.InkClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
 import dev.pampa.pampanotes.quaderno.ReadingPositions
@@ -142,6 +144,9 @@ internal fun NotebookEditor(
   /** The colour of the last highlighted words, for the next ones. */
   textHighlight: Int = android.graphics.Color.YELLOW,
   onTextHighlight: (Int) -> Unit = {},
+  /** The same, over the words of a PDF. */
+  printedHighlight: Int = PRINTED_HIGHLIGHTS.first().first,
+  onPrintedHighlight: (Int) -> Unit = {},
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
   canVisitSearchJump: (SearchJump) -> Boolean = { true },
@@ -272,6 +277,7 @@ internal fun NotebookEditor(
   val keyboardBelow by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
   /** The page whose words are waiting for a colour: listening can turn it in the meantime. */
   var choosingHighlight by remember(info.id) { mutableStateOf<String?>(null) }
+  var choosingPrinted by remember(info.id) { mutableStateOf(false) }
   @OptIn(ExperimentalLayoutApi::class)
   val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
@@ -514,6 +520,34 @@ internal fun NotebookEditor(
     canvas?.clearSelection()
   }
 
+  /** Null takes the colour away. The words are let go, so that what has been done can be seen. */
+  fun highlightPrinted(color: Int?) {
+    val sheet = canvas ?: return
+    val chosen = sheet.printed.chosen ?: return
+    val current = session.state.value.page
+    if (readingOnly || current.id != chosen.pageId || current.pdf != chosen.words.source) {
+      onNotice(R.string.qlottoca_refused)
+      return
+    }
+    val lines = chosen.words.linesOn(current, chosen.range)
+    val next = if (color == null) PrintedHighlight.clear(current, lines)
+      else PrintedHighlight.mark(current, lines, color and 0xffffff or PRINTED_ALPHA, session.recordingTime())
+    if (next !== current && session.editFrom(current, next) == null) onNotice(R.string.qlottoca_refused)
+    else sheet.clearSelection()
+  }
+
+  val copyNoteText = noteTextCopy(info.id, info.locked)
+  fun copyPrinted() {
+    val chosen = canvas?.printed?.chosen ?: return
+    if (!copyNoteText(chosen.text)) {
+      onNotice(R.string.qn_clipboard_failed)
+      return
+    }
+    canvas?.clearSelection()
+    // From Android 13 the system says it by itself.
+    if (android.os.Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
+  }
+
   fun startEyedropper() {
     if (readingOnly) return
     onEditorInput()
@@ -561,6 +595,16 @@ internal fun NotebookEditor(
     focus.clearFocus()
     follow = false
     find = true
+  }
+
+  /** Where else the handout speaks of it. */
+  fun searchPrinted() {
+    val term = canvas?.printed?.chosen?.text ?: return
+    openSearch()
+    // Also when it is the word of before, and in the meantime another one was looked for.
+    editorDrafts?.run { lastAppliedInitialQuery = ""; lastAppliedInitialPdf = null }
+    prefillFindQuery = term
+    prefillFindPdf = true
   }
 
   fun visitPdf(target: PdfJump) {
@@ -785,7 +829,7 @@ internal fun NotebookEditor(
     else if (voices) voiceEdits.close()
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (pasteOffer != null) pasteOffer = null
-    else if (selection.isNotEmpty()) canvas?.clearSelection()
+    else if (selection.isNotEmpty() || canvas?.printed?.chosen != null) canvas?.clearSelection()
     else if (rulerVisible) rulerVisible = false
     else if (fullScreen) toggleFullScreen()
     else if (readingOnly) toggleReading()
@@ -837,7 +881,8 @@ internal fun NotebookEditor(
             if (event.repeatCount == 0) toggleFullScreen()
             return@onPreviewKeyEvent true
           }
-          android.view.KeyEvent.KEYCODE_ESCAPE -> if (eyedropperActive || rulerVisible || fullScreen || readingOnly || wheel != null || selection.isNotEmpty()) {
+          android.view.KeyEvent.KEYCODE_ESCAPE -> if (eyedropperActive || rulerVisible || fullScreen || readingOnly || wheel != null || selection.isNotEmpty() ||
+            canvas?.printed?.chosen != null) {
             if (event.repeatCount == 0) back()
             return@onPreviewKeyEvent true
           }
@@ -847,6 +892,11 @@ internal fun NotebookEditor(
         (event.isCtrlPressed || event.isMetaPressed)) {
         when (event.keyCode) {
           android.view.KeyEvent.KEYCODE_F -> if (event.repeatCount == 0) openSearch()
+          android.view.KeyEvent.KEYCODE_C -> if (canvas?.printed?.chosen != null) {
+            if (event.repeatCount == 0) copyPrinted()
+          } else return@onPreviewKeyEvent false
+          android.view.KeyEvent.KEYCODE_A -> if (canvas?.printed?.chosen != null) canvas?.printed?.everything()
+            else return@onPreviewKeyEvent false
           android.view.KeyEvent.KEYCODE_Z -> if (!readingOnly) { if (event.isShiftPressed) redo() else undo() }
           android.view.KeyEvent.KEYCODE_Y -> if (!readingOnly) redo()
           android.view.KeyEvent.KEYCODE_S -> if (!event.isShiftPressed) {
@@ -1200,6 +1250,7 @@ internal fun NotebookEditor(
                 sheet.onFingerScrolls = onFingerScrolls
                 sheet.onPen = onPen
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
+                sheet.readPrinted = scope.printedReader(cache.pdf) { session.state.value.document }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)
                 sheet.selectionAllowed = acceptsClipboard
@@ -1438,7 +1489,13 @@ internal fun NotebookEditor(
             }
           },
           face = {
+            val printed = canvas?.printed?.chosen?.takeIf { it.pageId == page.id }
             when {
+              printed != null -> printedDock(printed, ::copyPrinted, everything = { canvas?.printed?.everything() },
+                dismiss = { canvas?.clearSelection() }, search = ::searchPrinted) {
+                if (!readingOnly) PrintedHighlightAction(page, printed, printedHighlight, namespace,
+                  highlight = { highlightPrinted(if (it) printedHighlight else null) }, chooseColor = { choosingPrinted = true })
+              }
               readingOnly -> tapeReadingDock(canvas?.study)
               selection.isNotEmpty() -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,
                 { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
@@ -2006,6 +2063,24 @@ internal fun NotebookEditor(
     if (canvas?.page?.id == chosen && session.state.value.page.id == chosen) canvas?.editor?.setHighlight(color)
   }
   LaunchedEffect(page.id) { choosingHighlight = null }
+  val printed = canvas?.printed?.chosen?.takeIf { it.pageId == page.id && !readingOnly }
+  LaunchedEffect(printed == null) { if (printed == null) choosingPrinted = false }
+  HighlightColors(
+    visible = choosingPrinted && printed != null,
+    namespace = namespace,
+    current = printedHighlight,
+    highlighted = printed != null && remember(page, printed) {
+      val lines = printed.words.linesOn(page, printed.range)
+      PrintedHighlight.clear(page, lines) !== page
+    },
+    dark = false,
+    onDismiss = { choosingPrinted = false },
+    colors = PRINTED_HIGHLIGHTS,
+  ) { color ->
+    choosingPrinted = false
+    if (color != null) onPrintedHighlight(color)
+    highlightPrinted(color)
+  }
   missingPdfDrawPage?.let { pendingPageId ->
     FluidAlert(
       onDismissRequest = { missingPdfDrawPage = null },

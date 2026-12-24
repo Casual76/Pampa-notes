@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
+import dev.pampa.pampanotes.quaderno.editor.PrintedWords
 import android.icu.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -265,6 +266,30 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       }
       result(false)
     }
+
+  /** The last pages whose words were asked for: a second choice on the same page is immediate. */
+  private val lately = ArrayDeque<PrintedWords>()
+
+  /** The words printed on a page and where they are. Null when the page has none to choose, as in a scan. */
+  suspend fun words(note: NotebookDocument, pageId: String): PrintedWords? = reading { ticket ->
+    val page = references(note).firstOrNull { it.id == pageId } ?: return@reading null
+    if (!page.matches(note)) return@reading null
+    val source = page.source
+    synchronized(lately) { lately.firstOrNull { it.source == source } }?.let { return@reading it }
+    val layout = read(ticket) { reader ->
+      reader.read(id, source.asset, source.index) { pdf ->
+        checkCurrent(ticket)
+        (pdf as? FluidPageText)?.pageText(source.index)
+      }
+    }
+    if (layout == null || layout.isBlank) return@reading null
+    PrintedWords(source, layout).also { words ->
+      synchronized(lately) {
+        lately.addFirst(words)
+        while (lately.size > 3) lately.removeLast()
+      }
+    }
+  }
 
   suspend fun inspect(note: NotebookDocument, pageId: String): PdfTextPage = reading { ticket ->
     val pages = references(note)

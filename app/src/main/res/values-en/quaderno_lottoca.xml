@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoca_chosen">Words chosen on the PDF</string>
+  <string name="qlottoca_copy">Copy the chosen words</string>
+  <string name="qlottoca_highlight">Highlight the chosen words</string>
+  <string name="qlottoca_unhighlight">Remove the highlighter from the chosen words</string>
+  <string name="qlottoca_search">Search the note for the chosen words</string>
+  <string name="qlottoca_all">Choose the whole page</string>
+  <string name="qlottoca_refused">The page has changed. Choose the words again.</string>
+</resources>

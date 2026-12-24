@@ -768,6 +768,8 @@ private fun NotebookPages(
                     onDrawWithFinger = model.device::chooseDrawWithFinger,
                     textHighlight = model.device.textHighlight,
                     onTextHighlight = model.device::chooseTextHighlight,
+                    printedHighlight = model.device.printedHighlight,
+                    onPrintedHighlight = model.device::choosePrintedHighlight,
                     onFingerScrolls = onFingerScrolls,
                     onPen = model.device::fingerExplained,
                     searchJump = model.pendingSearchJump,
