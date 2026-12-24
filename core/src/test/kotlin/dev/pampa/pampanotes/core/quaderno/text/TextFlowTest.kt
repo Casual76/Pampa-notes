@@ -419,7 +419,7 @@ class TextFlowTest {
     assertEquals(listOf("uno\ndue\nla luce de", "l sole e la luce"), session.texts)
     val note = session.state.value.document
     val found = note.findTyped("del sole").matches.single()
-    assertEquals(listOf(0, 16, 18, 1, 6), listOf(found.index, found.start, found.end, found.below?.index, found.below?.end))
+    assertEquals(listOf(0, 16, 18, 1, 6), listOf(found.index, found.start, found.end, found.rests.single().index, found.rests.single().end))
     assertTrue(found.snippet, "del sole" in found.snippet)
     assertEquals("each one once", 2, note.findTyped("la luce").matches.size)
     // The space of a line is also the return between two pages.
@@ -436,9 +436,135 @@ class TextFlowTest {
     many.type(" sole sole sole sole sole sole")
     val all = many.state.value.document.findTyped("sole")
     assertEquals(8, all.matches.size)
-    assertEquals(1, all.matches.count { it.below != null })
+    assertEquals(1, all.matches.count { it.rests.isNotEmpty() })
     assertTrue(many.replaceTyped(all.matches, "x"))
     assertEquals("a " + List(8) { "x" }.joinToString(" "), many.state.value.document.pages.joinToString("") { it.text.value })
+  }
+
+  /** A text on as many pages as its pieces. */
+  private fun pages(vararg texts: PageText) = NotebookDocument(paginated = true, pages = texts.mapIndexed { i, text ->
+    page("p$i").copy(text = text).let { if (i == 0) it else it.withTextJoint(TextJoint("p${i - 1}", own = true))!! }
+  })
+  private fun NotebookDocument.replaced(query: String, with: String): NotebookDocument {
+    val session = NotebookSession(this) { note, _ -> note }
+    assertTrue(session.replaceTyped(findTyped(query).matches, with))
+    return session.state.value.document
+  }
+
+  /** Where the pages are cut changes nothing for who looks for some words, or replaces them. */
+  @Test fun findAndReplaceSeeOneText() {
+    val random = Random(1224)
+    val styles = listOf(ParagraphStyle(), ParagraphStyle(list = ParagraphList.BULLET), ParagraphStyle(list = ParagraphList.NUMBERED), ParagraphStyle(quote = true))
+    var across = 0
+    var three = 0
+    repeat(6_000) { round ->
+      val value = buildString { repeat(random.nextInt(2, 30)) { append(if (random.nextInt(6) == 0) '\n' else if (random.nextInt(6) == 0) ' ' else 'a' + random.nextInt(2)) } }
+      val starts = listOf(0) + value.indices.filter { value[it] == '\n' }.map { it + 1 }
+      val bold = random.nextInt(value.length).let { from -> TextSpan(from, random.nextInt(from, value.length) + 1, TextStyle(bold = true)) }
+      val one = PageText(value, listOf(bold), paragraphs = starts.filter { random.nextInt(3) > 0 }.map { ParagraphSpan(it, styles.random(random)) })
+      val pieces = mutableListOf(one)
+      repeat(random.nextInt(1, 4)) {
+        val last = pieces.removeAt(pieces.lastIndex)
+        if (last.value.length < 2) pieces += last
+        else last.cutAt(random.nextInt(1, last.value.length)).let { pieces += it.head; pieces += it.tail }
+      }
+      assertEquals("in one go", pieces.reduce(PageText::joined).copy(paragraphs = emptyList()), pieces.joined().copy(paragraphs = emptyList()))
+      assertEquals(one.paragraphsForLayout().map { it.marker to it.style }, pieces.joined().paragraphsForLayout().map { it.marker to it.style })
+      val whole = pages(one)
+      val cut = pages(*pieces.toTypedArray())
+      val begins = pieces.runningFold(0) { at, text -> at + text.value.length }
+      val query = listOf("a", "ab", "aab", "a b", "ba ab", "bab", "aaaa", " a", "\nb").random(random)
+      val asked = whole.findTyped(query).matches
+      val found = cut.findTyped(query).matches
+      val label = "$round: «$query» in ${pieces.map { it.value }}"
+      assertEquals(label, asked.map { listOf(it.start, it.end, it.exact) }, found.map { hit ->
+        listOf(begins[hit.index] + hit.start, hit.rests.lastOrNull()?.let { begins[it.index] + it.end } ?: (begins[hit.index] + hit.end), hit.exact)
+      })
+      assertEquals(label, asked.map { it.snippet }.size, found.map { it.snippet }.size)
+      if (found.isEmpty()) return@repeat
+      across += found.count { it.rests.isNotEmpty() }
+      three += found.count { it.rests.size > 1 }
+      val with = listOf("", "x", "xyz", "a").random(random)
+      val single = whole.replaced(query, with).pages.single().text
+      val joined = cut.replaced(query, with).pages.map { it.text }.joined()
+      assertEquals("$label → «$with»", single.value, joined.value)
+      // When the first item of a list goes, the ones on the next page still count from it.
+      fun PageText.lines() = paragraphsForLayout().map { Triple(it.start, it.marker.takeIf { sign -> sign.isEmpty() || sign == "•" } ?: "1.", it.style) }
+      assertEquals("$label → «$with»", single.lines(), joined.lines())
+      fun PageText.bold() = value.indices.filter { i -> spans.any { i in it.start until it.end } }
+      assertEquals("$label → «$with»", single.bold(), joined.bold())
+    }
+    assertTrue("$across on two pages, $three on three", across > 400 && three > 20)
+  }
+
+  /** An item whose first half is taken away, from the page where it began, is still an item. */
+  @Test fun theRestOfAnItemKeepsItsSignWhenItsBeginningGoes() {
+    val session = session(page("a", "uno\n" + "b".repeat(26)))
+    val numbered = ParagraphStyle(list = ParagraphList.NUMBERED)
+    session.edit(session.state.value.page.let { it.copy(text = it.text.formatParagraphs(0, it.text.value.length) { numbered }) })
+    session.flowText(null as String?, null, ::end)
+    assertEquals(listOf("uno\n" + "b".repeat(20), "b".repeat(6)), session.texts)
+    val page = session.state.value.document.pages[0]
+    session.showPage(0)
+    session.edit(page.copy(text = PageTextEditor(page.text).apply { replace(4, 24, "") }.page))
+    session.flowText("a", TextCaret("a", 4, 4), ::end)
+    val text = session.state.value.document.pages.map { it.text }.joined()
+    assertEquals("uno\nbbbbbb", text.value)
+    assertEquals(listOf("1.", "2."), text.paragraphsForLayout().map { it.marker })
+  }
+
+  /** From the review: overlaps after a cut, an accent far from it, a page with one word, and the sign of an item which has gone. */
+  @Test fun wordsOnMorePagesAreCountedAndReplacedOnce() {
+    fun NotebookDocument.places(query: String) = findTyped(query).matches.map { it.index to it.start }
+    assertEquals(listOf(0 to 0, 1 to 2), pages(PageText("pa"), PageText("papapa")).places("papa"))
+    val many = pages(PageText("a"), PageText("aaa"))
+    assertEquals(listOf(0 to 0, 1 to 1), many.places("aa"))
+    assertEquals("XX", many.replaced("aa", "X").pages.joinToString("") { it.text.value })
+    // «é» as two characters, after more spaces than one looks at.
+    val accent = pages(PageText("x"), PageText(" ".repeat(75) + "e\u0301 z"))
+    assertEquals(75 + 2, accent.findTyped("x e").matches.single().rests.single().end)
+    assertEquals("Y z", accent.replaced("x e", "Y").pages.joinToString("") { it.text.value })
+    val three = pages(PageText("e la luce "), PageText("del "), PageText("sole va"))
+    val hit = three.findTyped("luce del sole").matches.single()
+    assertEquals(listOf(1 to 4, 2 to 4), hit.rests.map { it.index to it.end })
+    assertTrue(hit.snippet, "luce del sole" in hit.snippet)
+    assertEquals(listOf("e la X", "", " va"), three.replaced("luce del sole", "X").pages.map { it.text.value })
+    // A page which has only a drawing now is still in the way of the text.
+    val empty = pages(PageText("e la lu"), PageText(), PageText("ce va"))
+    assertEquals(listOf(2), empty.findTyped("luce").matches.single().rests.map { it.index })
+    val bullet = ParagraphStyle(list = ParagraphList.BULLET)
+    val items = pages(PageText("uno\n", paragraphs = listOf(ParagraphSpan(0, ParagraphStyle()))), PageText("due", paragraphs = listOf(ParagraphSpan(0, bullet))))
+    assertTrue("nothing is left of the item", items.replaced("uno due", "").pages.all { page -> page.text.paragraphs.none { it.style.list != ParagraphList.NONE } })
+    // The ones which do not fit are said, also when some of the first ones were on the cut.
+    assertTrue(pages(PageText("a"), PageText("a".repeat(2_000))).findTyped("aa").truncated)
+  }
+
+  /** The change of the page is where it is on the sheet, also when the next one begins with the end of a line. */
+  @Test fun wordChangesPageAtTheEndOfALineAndBeforeATable() {
+    val ink = PenStroke(points = InkPoints.Builder(2).apply { add(10f, 10f, 0); add(90f, 10f, 5) }.build())
+    val change = "<w:br w:type=\"page\"/>"
+    fun clean(xml: String) = assertFalse(xml, Regex("<w:t [^>]*>[^<]*[\n\r]").containsMatchIn(xml))
+    val item = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val list = word(pages(PageText("uno", paragraphs = listOf(ParagraphSpan(0, item))),
+      PageText("\ndue", paragraphs = listOf(ParagraphSpan(0, item, continuation = true), ParagraphSpan(1, item, numberStart = 2)))))
+    clean(list)
+    assertEquals(1, list.split(change).size - 1)
+    assertTrue(list.indexOf(">uno<") < list.indexOf(change) && list.indexOf(change) < list.indexOf(">2.<") && list.indexOf(">2.<") < list.indexOf(">due<"))
+    val table = word(pages(PageText("uno"), PageText("\n", tables = listOf(TextTable("t", 0, listOf(listOf("Fase", "nm")))))))
+    clean(table)
+    assertTrue(table.indexOf(">uno<") < table.indexOf(change) && table.indexOf(change) < table.indexOf("<w:tbl>"))
+    // The last page of a paper has only the return which begins the next one, and a drawing.
+    val laid = pages(PageText("uno"), PageText("\n"), PageText("due"))
+    val turned = word(laid.copy(pages = laid.pages.mapIndexed { i, page -> when (i) { 1 -> page.copy(strokes = listOf(ink)); 2 -> page.copy(width = 1528f); else -> page } }))
+    clean(turned)
+    assertEquals(2, Regex("<w:sectPr>").findAll(turned).count())
+    assertEquals("one line, which ends on the page of the drawing, and the next paper", 2, turned.substringBefore(">due<").paragraphs())
+    assertTrue(turned.indexOf("<w:drawing>") in 0 until turned.indexOf(">due<"))
+    assertEquals("nothing between the end of a paper and the next", 1, Regex("</w:sectPr></w:pPr>.*?</w:p>").find(turned)!!.value.split("</w:p>").size - 1)
+    // Each page may have its five hundred links.
+    val links = List(300) { "https://esempio.it/$it" }
+    val long = word(pages(PageText(links.joinToString("\n") + "\n"), PageText(links.joinToString("\n") { "$it/b" })))
+    assertEquals(600, Regex("<w:hyperlink ").findAll(long).count())
   }
 
   /** Taking away the end of an item does not change the item. What was asked for its line, instead, is for all of it. */

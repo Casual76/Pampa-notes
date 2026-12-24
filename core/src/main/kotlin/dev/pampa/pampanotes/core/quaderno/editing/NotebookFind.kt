@@ -17,8 +17,8 @@ class TextMatch internal constructor(
   val cell: Cell? = null,
   /** Written as it was asked for. Without it the word differs in an accent: «papà» for «papa». */
   val exact: Boolean = true,
-  /** The rest of the words, at the beginning of the next page. */
-  val below: Rest? = null,
+  /** The rest of the words, on the next pages of the same text. */
+  val rests: List<Rest> = emptyList(),
 ) {
   /** From the beginning of page [index] up to [end]. */
   class Rest(val pageId: String, val index: Int, val end: Int, val source: PageText)
@@ -31,7 +31,7 @@ class TextMatch internal constructor(
   val crossesBlock: Boolean get() = cell != null ||
     source.figures.binarySearch { it.offset.compareToRange(start, end) } >= 0 ||
       source.tables.binarySearch { it.offset.compareToRange(start, end) } >= 0 ||
-      below != null && (below.source.figures.any { it.offset < below.end } || below.source.tables.any { it.offset < below.end })
+      rests.any { rest -> rest.source.figures.any { it.offset < rest.end } || rest.source.tables.any { it.offset < rest.end } }
 
   private fun Int.compareToRange(start: Int, end: Int): Int = when {
     this < start -> -1
@@ -39,12 +39,15 @@ class TextMatch internal constructor(
     else -> 0
   }
 
-  val snippet: String get() {
+  val snippet: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
     val body = cell?.let { place ->
       source.tables.firstOrNull { it.id == place.tableId }?.rows?.getOrNull(place.row)?.getOrNull(place.column)
     } ?: source.value
-    if (below == null) return SearchText.buildSnippet(body, start, end, radiusBefore = 18, radiusAfter = 28).text
-    return SearchText.buildSnippet(body + below.source.value, start, body.length + below.end, radiusBefore = 18, radiusAfter = 28).text
+    // Up to the end of the last page: what follows the words is there.
+    val whole = if (rests.isEmpty()) body else body + rests.joinToString("") { it.source.value }
+    val last = rests.lastOrNull()
+    SearchText.buildSnippet(whole, start, if (last == null) end else whole.length - last.source.value.length + last.end,
+      radiusBefore = 18, radiusAfter = 28).text
   }
 }
 
@@ -77,52 +80,64 @@ private fun NotebookDocument.collectTyped(
   query: String, term: String?, limit: Int, checkCancelled: () -> Unit,
 ): MatchSet {
   val results = ArrayList<TextMatch>()
-  // How much of this page is the end of words which were found from the page before.
-  var taken = 0
-  for ((index, page) in pages.withIndex()) {
+  var first = 0
+  while (first < pages.size) {
     checkCancelled()
-    val text = page.text
-    val here = ArrayList<Pair<Int, TextMatch>>()
-    val before = taken
-    taken = 0
+    // One text can go through more pages: some words can begin on one and end on another.
+    var end = first + 1
+    while (end < pages.size && pages[end].continuesText(pages[end - 1])) end++
+    val run = pages.subList(first, end)
+    val whole = if (run.size == 1) run[0].text.value else buildString(run.sumOf { it.text.value.length }) { run.forEach { append(it.text.value) } }
     // One more than what fits says that there are others.
     val room = limit - results.size + 1
-    for ((range, exact) in text.value.occurrences(query, term, room, checkCancelled)) {
-      if (range.first < before) continue
-      here += range.first to TextMatch(page.id, index, range.first, range.last + 1, text, checkedByFind = true, exact = exact)
-    }
-    val next = pages.getOrNull(index + 1)?.takeIf { it.continuesText(page) && it.text.value.isNotEmpty() }
-    if (next != null && text.value.isNotEmpty() && here.size < room) {
-      // One text on two pages: some words can begin on this one and end on the other. They are few letters around the cut.
-      val around = query.length * 4 + 64
-      val from = maxOf(text.value.length - around, here.lastOrNull()?.second?.end ?: 0, before).let { if (text.value.getOrNull(it)?.isLowSurrogate() == true) it + 1 else it }
-      val to = minOf(around, next.text.value.length).let { if (next.text.value.getOrNull(it)?.isLowSurrogate() == true) it + 1 else it }
-      val cut = text.value.length - from
-      val across = (text.value.substring(from) + next.text.value.substring(0, to)).occurrences(query, term, 500, checkCancelled)
-        .firstOrNull { (range, _) -> range.first < cut && range.last >= cut }
-      if (across != null) {
-        val (range, exact) = across
-        taken = range.last + 1 - cut
-        here += from + range.first to TextMatch(page.id, index, from + range.first, text.value.length, text, checkedByFind = true, exact = exact,
-          below = TextMatch.Rest(next.id, index + 1, taken, next.text))
+    val words = whole.occurrences(query, term, room, checkCancelled)
+    var word = 0
+    var begins = 0
+    for ((i, page) in run.withIndex()) {
+      checkCancelled()
+      val text = page.text
+      val ends = begins + text.value.length
+      val here = ArrayList<Pair<Int, TextMatch>>()
+      while (word < words.size && words[word].first.first < ends) {
+        val (range, exact) = words[word++]
+        here += range.first - begins to TextMatch(page.id, first + i, range.first - begins, minOf(range.last + 1, ends) - begins, text,
+          checkedByFind = true, exact = exact, rests = run.rests(i + 1, range.last + 1 - ends, first))
       }
-    }
-    for (table in text.tables) table.rows.forEachIndexed { row, cells ->
-      cells.forEachIndexed { column, value ->
-        if (here.size < 2 * room) for ((range, exact) in value.occurrences(query, term, room, checkCancelled)) {
-          here += table.offset to TextMatch(page.id, index, range.first, range.last + 1, text, checkedByFind = true,
-            cell = TextMatch.Cell(table.id, row, column), exact = exact)
+      begins = ends
+      for (table in text.tables) table.rows.forEachIndexed { row, cells ->
+        cells.forEachIndexed { column, value ->
+          if (here.size < 2 * room) for ((range, exact) in value.occurrences(query, term, room, checkCancelled)) {
+            here += table.offset to TextMatch(page.id, first + i, range.first, range.last + 1, text, checkedByFind = true,
+              cell = TextMatch.Cell(table.id, row, column), exact = exact)
+          }
         }
       }
+      // Stable: the cells of a table stay in their order, at the place of the table.
+      if (text.tables.isNotEmpty()) here.sortBy { it.first }
+      for ((_, match) in here) {
+        if (results.size == limit) return MatchSet(results, true)
+        results += match
+      }
     }
-    // Stable: the cells of a table stay in their order, at the place of the table.
-    if (text.tables.isNotEmpty()) here.sortBy { it.first }
-    for ((_, match) in here) {
-      if (results.size == limit) return MatchSet(results, true)
-      results += match
-    }
+    first = end
   }
   return MatchSet(results, false)
+}
+
+/** Where the last [length] characters of some words are, from the page [from] of these on. The first one is page [index] of the note. */
+private fun List<NotePage>.rests(from: Int, length: Int, index: Int): List<TextMatch.Rest> {
+  if (length <= 0) return emptyList()
+  val rests = ArrayList<TextMatch.Rest>(1)
+  var left = length
+  var i = from
+  while (left > 0) {
+    val page = this[i]
+    val part = minOf(left, page.text.value.length)
+    if (part > 0) rests += TextMatch.Rest(page.id, index + i, part, page.text)
+    left -= part
+    i++
+  }
+  return rests
 }
 
 /** [query] as it is and, when [term] is given, however it is accented: one range for each word, from the first. */

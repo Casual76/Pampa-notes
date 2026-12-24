@@ -2,7 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
-import dev.pampa.pampanotes.core.quaderno.text.canHold
+import dev.pampa.pampanotes.core.quaderno.text.canBeOne
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.joined
 import dev.pampa.pampanotes.core.quaderno.text.withoutPageReturn
@@ -53,17 +53,26 @@ internal fun NotebookDocument.wordTexts(): List<WordPages> = buildList {
   var first = 0
   while (first < pages.size) {
     checkpoint()
-    var page = pages[first]
+    val paper = pages[first]
+    val parts = mutableListOf(paper.text)
     val starts = mutableListOf(0)
+    var length = paper.text.value.length
     var next = first + 1
     while (paginated && next < pages.size) {
+      checkpoint()
       val below = pages[next]
-      if (!below.continuesText(pages[next - 1]) || below.width != page.width || below.height != page.height ||
-        page.text.value.isEmpty() || below.text.value.isEmpty() || !page.text.canHold(below.text)) break
-      starts += page.text.value.length
-      page = page.copy(text = page.text.joined(below.text))
+      if (!below.continuesText(pages[next - 1]) || below.width != paper.width || below.height != paper.height ||
+        length == 0 || below.text.value.isEmpty()) break
+      parts += below.text
+      if (!parts.canBeOne()) {
+        parts.removeAt(parts.lastIndex)
+        break
+      }
+      starts += length
+      length += below.text.value.length
       next++
     }
+    var page = paper.copy(text = parts.joined())
     // Where it goes on in another section, the return at the end would be a line more on this page.
     if (next < pages.size && pages[next].continuesText(pages[next - 1])) page = page.copy(text = page.text.withoutPageReturn())
     add(WordPages(first, next - first, page, starts))

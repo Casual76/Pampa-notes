@@ -70,7 +70,7 @@ object NotebookWord {
     val hyperlinks = linkedMapOf<String, String>()
     val texts = note.wordTexts()
     for (sheet in texts) {
-      for (link in TextLinks.find(sheet.page.text.value)) {
+      for (link in TextLinks.find(sheet.page.text.value, TextLinks.MAX_LINKS_PER_PAGE * sheet.count)) {
         hyperlinks.putIfAbsent(link.url, "link${hyperlinks.size + 1}")
       }
     }

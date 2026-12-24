@@ -20,14 +20,17 @@ import dev.pampa.pampanotes.core.quaderno.text.TextCaret
 import dev.pampa.pampanotes.core.quaderno.text.TextJoint
 import dev.pampa.pampanotes.core.quaderno.text.blockAt
 import dev.pampa.pampanotes.core.quaderno.text.canBeKept
+import dev.pampa.pampanotes.core.quaderno.text.canBeOne
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
+import dev.pampa.pampanotes.core.quaderno.text.joined
 import dev.pampa.pampanotes.core.quaderno.text.nextForText
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.takesText
+import dev.pampa.pampanotes.core.quaderno.text.withLineBegun
 import dev.pampa.pampanotes.core.quaderno.text.withParagraphAsIn
 import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
@@ -360,7 +363,7 @@ class NotebookSession private constructor(
     val pages = old.document.pages.toMutableList().apply { set(index, page) }
     // The same words to be seen in another way: a paragraph which began on the pages before is all like that.
     val restyled = page.text.value == previous.text.value && page.text.paragraphs != previous.text.paragraphs
-    val updated = old.document.copy(pages = if (restyled) pages.withParagraphAsIn(index) else pages)
+    val updated = old.document.copy(pages = if (restyled) pages.withParagraphAsIn(index) else pages.withLineBegun(index, previous.text))
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
       return page
@@ -930,29 +933,48 @@ class NotebookSession private constructor(
         hit.start until hit.end
       }
     }
-    // The end of some words is at the beginning of the next page: it goes away with them, and the new ones are above.
-    val rests = matches.mapNotNull { it.below }.associateBy { it.index }
-    for ((index, rest) in rests) {
-      val page = document.pages.getOrNull(index) ?: return PreparedText(Replacement.STALE)
+    // Some words go through more pages. They are replaced as in one text, and the new ones are on the page of their beginning.
+    val cut = hashMapOf<Int, PageText>()
+    val taken = hashMapOf<Int, Int>()
+    for (rest in matches.flatMap { it.rests }) {
+      val page = document.pages.getOrNull(rest.index) ?: return PreparedText(Replacement.STALE)
       if (rest.pageId != page.id || rest.source != page.text || rest.end !in 1..page.text.value.length ||
-        ordered[index].orEmpty().any { it.first < rest.end }) return PreparedText(Replacement.STALE)
+        ordered[rest.index].orEmpty().any { it.first < rest.end } || taken.put(rest.index, rest.end) != null) return PreparedText(Replacement.STALE)
     }
-    val pages = document.pages.toMutableList()
+    val across = matches.filter { it.rests.isNotEmpty() }.sortedByDescending { it.index }
+    for (hit in across) {
+      checkCancelled()
+      if (hit.end != hit.source.value.length || hit.rests.first().index <= hit.index) return PreparedText(Replacement.STALE)
+      val on = listOf(hit.index) + hit.rests.map { it.index }
+      val texts = on.map { cut[it] ?: document.pages[it].text }
+      if (!texts.canBeOne()) return PreparedText(Replacement.TOO_LARGE)
+      val end = texts.dropLast(1).sumOf { it.value.length } + hit.rests.last().end
+      val whole = texts.reduce(PageText::joined).replaceWords(listOf(hit.start until end), text) ?: return PreparedText(Replacement.TOO_LARGE)
+      val parts = whole.cutAt(hit.start + text.length)
+      for (index in on) cut[index] = PageText()
+      if (hit.start + text.length > 0) cut[hit.index] = parts.head
+      cut[on.last()] = parts.tail
+    }
+    val renewed = document.pages.toMutableList()
     val placement = PhotoPlacement(layout)
     var anchorCount = 0L
-    for (index in (ordered.keys + rests.keys).sorted()) {
+    val touched = (ordered.keys + taken.keys).sorted()
+    val longer = across.associate { it.index to it.start }
+    for (index in touched) {
       checkCancelled()
-      val ranges = ordered[index].orEmpty()
-      val page = pages[index]
+      val gone = taken[index] ?: 0
+      val ranges = ordered[index].orEmpty().filter { it.first != longer[index] }.map { it.first - gone..it.last - gone }
+      val page = renewed[index]
       // Even the mandatory field names of a PN text anchor take more than
       // 48 bytes. Stop before a heavily overlapping input allocates millions
       // of fragments that could never fit. Check the real archive below.
       val remaining = NotebookArchive.MAX_METADATA / 48 - anchorCount
-      val renewed = (if (ranges.isEmpty()) page.text else page.text.replaceWords(ranges, text, remaining.toInt())) ?: return PreparedText(Replacement.TOO_LARGE)
-      val updated = rests[index]?.let { rest -> renewed.replaceWords(listOf(0 until rest.end), "", remaining.toInt()) ?: return PreparedText(Replacement.TOO_LARGE) } ?: renewed
+      val old = cut[index] ?: page.text
+      val updated = (if (ranges.isEmpty()) old else old.replaceWords(ranges, text, remaining.toInt())) ?: return PreparedText(Replacement.TOO_LARGE)
       anchorCount += updated.anchors.size
-      if (updated != page.text) pages[index] = placement.position(page.copy(text = updated), document.paginated, page)
+      if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page)
     }
+    val pages = touched.fold(renewed.toList()) { all, index -> if (index + 1 in taken) all else all.withLineBegun(index, document.pages[index].text) }
     if (document.pages == pages) return PreparedText(Replacement.APPLIED)
     checkCancelled()
     // Paragraphs and even a few long recording identifiers can exhaust the
@@ -962,7 +984,7 @@ class NotebookSession private constructor(
     } catch (_: NotebookArchive.MetadataCapacity) {
       return PreparedText(Replacement.TOO_LARGE)
     }
-    return PreparedText(Replacement.APPLIED, (ordered.keys + rests.keys).associateWith { pages[it] }, matches.first().index)
+    return PreparedText(Replacement.APPLIED, pages.indices.filter { pages[it] !== document.pages[it] }.associateWith { pages[it] }, matches.first().index)
   }
 
   /**
