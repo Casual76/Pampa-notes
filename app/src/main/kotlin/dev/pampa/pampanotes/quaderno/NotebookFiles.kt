@@ -109,8 +109,8 @@ internal fun Throwable.isNoSpace(): Boolean {
   causes.firstNotNullOfOrNull { it as? ErrnoException }?.let { return it.errno == OsConstants.ENOSPC }
   return causes.any { it is IOException && NO_SPACE.containsMatchIn(it.message.orEmpty()) }
 }
-/** Alone, after a colon or between brackets: never the end of a path. */
-private val NO_SPACE = Regex("(^|: ?|\\()No space left on device\\)?$")
+/** Alone, after a colon, or in brackets which a space keeps away from what comes before: never the end of a path. */
+private val NO_SPACE = Regex("(^|: ?)No space left on device$|(^| )(ENOSPC )?\\(No space left on device\\)$")
 
 /** What to say of a file which did not come in, when there is something better than «it cannot be read». */
 internal fun importProblem(error: Throwable): Int? = when (error) {

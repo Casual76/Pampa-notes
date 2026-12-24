@@ -105,10 +105,11 @@ class LottoBTImportTest {
     // The name of a file is not a reason, whatever it says.
     assertFalse(FileNotFoundException("/a/No space left.txt: open failed: ENOENT (No such file or directory)").isNoSpace())
     assertFalse(FileNotFoundException("Missing file at /a/No space left on device").isNoSpace())
+    assertFalse(FileNotFoundException("Missing file at /a/(No space left on device)").isNoSpace())
     assertTrue(FileNotFoundException("/a/copia.pn (No space left on device)").isNoSpace())
     assertFalse(IOException("ENOSPC (No space left on device)", ErrnoException("open", OsConstants.ENOENT)).isNoSpace())
     model.dismissMessage()
-    val gone = offered("No%20space%20left") { throw FileNotFoundException("/a/No space left.txt: open failed: ENOENT (No such file or directory)") }
+    val gone = offered("No%20space%20left") { throw FileNotFoundException("Missing file at /a/(No space left on device)") }
     model.chooseMany(listOf(archive("terza", "Tre"), gone, archive("quarta", "Quattro"))); model.settle()
     assertEquals(listOf("Tre", "Quattro"), model.batch!!.notes.map { it.title })
     assertEquals(1, model.batch!!.failures.size)
