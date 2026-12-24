@@ -559,6 +559,7 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 
 - [LottoBWEverydayTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBWEverydayTest.kt): una nota creata da «Tutte le note», da «Preferiti» o da un’etichetta nasce dove quella vista la mostra. L’ordine di queste viste si sceglie e si ricorda. Una nota si rinomina dalla biblioteca senza aprirla, e una protetta no. Le parole si evidenziano con l’ultimo colore usato, e il tasto tenuto premuto ne propone sei. «- », «1. » e «[] » cominciano un elenco, un Invio su una voce vuota lo chiude, un Backspace all’inizio di una riga toglie prima il suo segno.
 - [LottoBWListTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/text/LottoBWListTest.kt): i segni che non sono un elenco, le tabelle, le citazioni e i livelli.
+- Su un sistema vero, [LottoBWLibraryAndListsDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBWLibraryAndListsDeviceTest.kt). **BU01**: la seconda lettura di quaranta note non apre nessun file, e un file riscritto con la stessa data si rilegge. **BW01**: gli elenchi scritti con i comandi di una tastiera, compresi i segni riconfermati insieme allo spazio.
 - Con una tastiera vera provare «- », Invio due volte e Backspace, sia sulla tastiera a schermo di Samsung sia su una fisica, e Annulla subito dopo.
 
 ## S07 sintetico sul Galaxy Tab S9
