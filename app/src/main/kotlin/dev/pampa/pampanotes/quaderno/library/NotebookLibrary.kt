@@ -55,6 +55,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.editor.WritingSheet
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.TrashPolicy
@@ -1369,7 +1370,7 @@ internal fun LibraryBrowser(
       var input by remember(batchTagIds) { mutableStateOf("") }
       val trimmed = input.trim()
       val validTag = isValidLibraryTagInput(input)
-      FluidSheetScaffold(
+      WritingSheet(
         title = stringResource(R.string.qlottoe_batch_tags_title),
         message = stringResource(R.string.qlottoe_batch_tags_subtitle),
         actions = {
@@ -1442,7 +1443,7 @@ internal fun LibraryBrowser(
       var nextName by remember(sourceTag) { mutableStateOf(sourceTag) }
       val cleaned = nextName.trim()
       val validTarget = isValidLibraryTagInput(nextName) && cleaned != sourceTag
-      FluidSheetScaffold(
+      WritingSheet(
         title = stringResource(R.string.qlottoe_tag_rename_title),
         actions = {
           FluidButton(

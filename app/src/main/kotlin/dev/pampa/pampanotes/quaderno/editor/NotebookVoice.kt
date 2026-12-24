@@ -199,6 +199,8 @@ internal fun PlaybackBar(
   onAddBookmark: ((String, Long) -> Unit)? = null,
   bookmarks: List<Bookmark> = emptyList(),
   onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
+  /** One row, for a window as low as a phone in landscape: the speed and the marks go in a menu. */
+  compact: Boolean = false,
 ) {
   val part = status.partId ?: return
   var drag by remember(part) { mutableStateOf<Float?>(null) }
@@ -214,6 +216,32 @@ internal fun PlaybackBar(
   val nextBookmark = partBookmarks.firstOrNull { it.audio.startMs > time + 500L }
   val glass = rememberFluidGlassNamespace()
   fun id(name: String) = Modifier.fluidGlassId(name, glass)
+  val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+  val numbers = remember(locale) { java.text.NumberFormat.getNumberInstance(locale) }
+  val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+  fun rate(value: Float): String {
+    val label = "${numbers.format(value)}×"
+    return if (rtl) "\u2066$label\u2069" else label
+  }
+  val speed = if (status.speedUnconfirmed) "—" else remember(status.speed, locale, rtl) { rate(status.speed) }
+  val speeds = {
+    NotebookPlayer.SPEEDS.map { value ->
+      FluidContextAction(label = rate(value), selected = !status.speedUnconfirmed && value == status.speed) { player.setSpeed(value) }
+    }
+  }
+  val slider: @Composable (Modifier) -> Unit = { modifier ->
+    if (status.loading) Spacer(modifier) else FluidSlider(
+      value = time.coerceIn(minTime, maxTime).toFloat(),
+      onValueChange = { drag = it },
+      modifier = modifier,
+      valueRange = minTime.toFloat()..maxTime.toFloat(),
+      onValueChangeFinished = { drag?.let { player.seek(it.toLong()) }; drag = null },
+      contentDescription = stringResource(R.string.qn_listen_position),
+      stateDescription = stringResource(R.string.qn_listen_time, elapsedLabel(shownElapsed), elapsedLabel(shownTotal)),
+    )
+  }
+  val low = compact && !status.failed
+  val jumpTo = onJumpBookmark?.takeIf { partBookmarks.isNotEmpty() }
   Column(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding)) {
     // Due contenitori, sopra e sotto il cursore: la maniglia di vetro del cursore non è un pezzo di nessuno dei due.
     FluidGlassContainer(Modifier.fillMaxWidth()) {
@@ -236,54 +264,49 @@ internal fun PlaybackBar(
             player.seek((time + 10_000).coerceAtMost(maxTime))
           }, id("forward10").testTag("qvoice:playback-forward10"), enabled = !status.loading)
           Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
+            if (low) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
+            else Modifier.weight(1f).horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge)
+          if (low) slider(Modifier.weight(1f))
           FluidBarAction(if (follow) FluidIcons.MyLocation else FluidIcons.LocationSearching,
             stringResource(if (follow) R.string.qn_listen_free else R.string.qn_listen_follow), onFollow,
             id("follow").semantics { selected = follow })
+          if (low) {
+            val words = listOf(R.string.qlottoe_playback_prev_bookmark, R.string.qlottoe_playback_next_bookmark, R.string.qlottoc_bookmark_add)
+              .map { stringResource(it) }
+            FluidBarAction(FluidIcons.MoreHoriz, stringResource(R.string.qlottobv_listen_more, speed), {},
+              id("more").testTag("qvoice:playback-more"), opensOn = FluidMenuOpensOn.Tap, enabled = !status.loading, actions = {
+                buildList {
+                  if (onAddBookmark != null) add(FluidContextAction(words[2], icon = FluidIcons.Star) { onAddBookmark(part, time) })
+                  if (jumpTo != null) {
+                    add(FluidContextAction(words[0], icon = FluidIcons.ChevronLeft, enabled = prevBookmark != null) { prevBookmark?.let { jumpTo(it.audio) } })
+                    add(FluidContextAction(words[1], icon = FluidIcons.ChevronRight, enabled = nextBookmark != null) { nextBookmark?.let { jumpTo(it.audio) } })
+                  }
+                  addAll(speeds())
+                }
+              })
+          }
         }
         FluidBarAction(FluidIcons.Close, stringResource(R.string.qn_listen_stop), player::stop, id("close"))
       }
     }
     if (!status.failed) {
-      val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-      val numbers = remember(locale) { java.text.NumberFormat.getNumberInstance(locale) }
-      val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-      fun rate(value: Float): String {
-        val label = "${numbers.format(value)}×"
-        return if (rtl) "\u2066$label\u2069" else label
-      }
-      val speed = if (status.speedUnconfirmed) "—" else remember(status.speed, locale, rtl) { rate(status.speed) }
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+      if (!low) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing)) {
-        if (status.loading) Spacer(Modifier.weight(1f)) else FluidSlider(
-          value = time.coerceIn(minTime, maxTime).toFloat(),
-          onValueChange = { drag = it },
-          modifier = Modifier.weight(1f),
-          valueRange = minTime.toFloat()..maxTime.toFloat(),
-          onValueChangeFinished = { drag?.let { player.seek(it.toLong()) }; drag = null },
-          contentDescription = stringResource(R.string.qn_listen_position),
-          stateDescription = stringResource(R.string.qn_listen_time, elapsedLabel(shownElapsed), elapsedLabel(shownTotal)),
-        )
+        slider(Modifier.weight(1f))
         Text(speed, style = MaterialTheme.typography.labelLarge, modifier = Modifier.semantics {
           this[androidx.compose.ui.semantics.SemanticsProperties.HideFromAccessibility] = Unit
         })
         FluidBarAction(FluidIcons.Speed, stringResource(R.string.qn_listen_speed, speed), {},
-          opensOn = FluidMenuOpensOn.Tap, actions = {
-            NotebookPlayer.SPEEDS.map { value ->
-              FluidContextAction(label = rate(value), selected = !status.speedUnconfirmed && value == status.speed) {
-                player.setSpeed(value)
-              }
-            }
-          })
+          opensOn = FluidMenuOpensOn.Tap, actions = speeds)
       }
       // La stella sta in mezzo e non si muove: al primo segno le due frecce nascono da lei, una per lato.
-      FluidGlassContainer(Modifier.fillMaxWidth()) {
+      if (!low) FluidGlassContainer(Modifier.fillMaxWidth()) {
         if (!status.loading) Row(
           Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally),
         ) {
-          val jump = onJumpBookmark?.takeIf { partBookmarks.isNotEmpty() }
+          val jump = jumpTo
           if (jump != null) FluidBarAction(
             FluidIcons.ChevronLeft,
             stringResource(R.string.qlottoe_playback_prev_bookmark),

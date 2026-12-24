@@ -103,6 +103,7 @@ internal fun NoteHeader(
   menu: (WorkspacePanel) -> Unit,
   /** D55 · ⇄: le altre note aperte di recente, senza passare dalla biblioteca. */
   switch: (() -> Unit)? = null,
+  onRenaming: (Boolean) -> Unit = {},
 ) {
   // Tutta la riga sta nel contenitore, che così resta fermo: un tasto in più nasce dal vicino, uno in meno ci rientra.
   val glass = rememberFluidGlassNamespace()
@@ -127,6 +128,8 @@ internal fun NoteHeader(
       } else {
         val interactions = remember { MutableInteractionSource() }
         val writing by interactions.collectIsFocusedAsState()
+        LaunchedEffect(writing) { onRenaming(writing) }
+        DisposableEffect(Unit) { onDispose { onRenaming(false) } }
         var typed by remember { mutableStateOf(TextFieldValue(info.title)) }
         var last by remember(info.title) { mutableStateOf(info.title) }
         // The dots begin from the first letter. The field under them goes back there too, or a touch would land on another word.

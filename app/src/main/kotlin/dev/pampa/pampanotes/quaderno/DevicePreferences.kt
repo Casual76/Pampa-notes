@@ -209,6 +209,13 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putBoolean(FINGER_DEFAULT, enabled) }
   }
 
+  /** True once on this device, and never to who already draws with a finger. */
+  fun offerFingerDrawing(): Boolean {
+    if (defaultDrawWithFinger || preferences.getBoolean(FINGER_OFFERED, false)) return false
+    preferences.edit { putBoolean(FINGER_OFFERED, true) }
+    return true
+  }
+
   fun chooseLayout(next: LibraryLayout) {
     if (layout == next) return
     layout = next
@@ -335,6 +342,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val TRASH_CLOCK = "trash_clock"
     const val THEME = "theme"
     const val FINGER_DEFAULT = "finger_default"
+    const val FINGER_OFFERED = "finger_offered"
     const val LAYOUT = "layout"
     const val COLLAPSED_FOLDERS = "collapsed_folders"
     const val DEFAULT_PAPER = "default_paper"

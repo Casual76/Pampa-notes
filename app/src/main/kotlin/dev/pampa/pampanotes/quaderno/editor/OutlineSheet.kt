@@ -1,6 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,12 +20,12 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffoldDefaults
+import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.icons.Visibility
-import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
@@ -46,6 +50,7 @@ internal fun OutlineSheet(
   val showPages = note.paginated && note.pages.size > 1
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
     val nav = remember(note.pages, note.recordings) { DocumentOutline.extractNavigator(note) }
+    val gap = FluidSheetScaffoldDefaults.BodyGap
     val voiceParts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
     val showBookmarks = onJumpPage != null && nav.pageBookmarks.isNotEmpty()
     val showTapes = onJumpPage != null && nav.tapePages.isNotEmpty()
@@ -54,15 +59,16 @@ internal fun OutlineSheet(
     FluidSheetScaffold(
       title = title,
       message = if (empty) stringResource(R.string.qlottoe_nav_empty) else null,
+      scrollable = false,
     ) {
-      if (nav.headings.isNotEmpty()) {
-        FluidSectionHeader(
-          stringResource(R.string.qlottoe_nav_section_headings),
-          modifier = Modifier.semantics { heading() },
-        )
-        FluidListGroup {
-          nav.headings.forEachIndexed { index, item ->
-            if (index > 0) FluidListDivider()
+      // A book of three hundred pages has hundreds of them.
+      LazyColumn(Modifier.fillMaxWidth()) {
+        if (nav.headings.isNotEmpty()) {
+          item { FluidSectionHeader(
+            stringResource(R.string.qlottoe_nav_section_headings),
+            modifier = Modifier.semantics { heading() },
+          ) }
+          fluidGroupedItems(nav.headings, animateItems = false) { item ->
             val indent = when (item.level) {
               1 -> 0.dp
               2 -> 14.dp
@@ -83,16 +89,14 @@ internal fun OutlineSheet(
               onClick = { onJump(item) },
             )
           }
+          item { Spacer(Modifier.height(gap)) }
         }
-      }
-      if (showBookmarks) {
-        FluidSectionHeader(
-          stringResource(R.string.qlottoe_nav_section_page_bookmarks),
-          modifier = Modifier.semantics { heading() },
-        )
-        FluidListGroup {
-          nav.pageBookmarks.forEachIndexed { index, bm ->
-            if (index > 0) FluidListDivider()
+        if (showBookmarks) {
+          item { FluidSectionHeader(
+            stringResource(R.string.qlottoe_nav_section_page_bookmarks),
+            modifier = Modifier.semantics { heading() },
+          ) }
+          fluidGroupedItems(nav.pageBookmarks, animateItems = false) { bm ->
             val pageLabel = stringResource(R.string.qlottoe_nav_page_label, bm.pageIndex + 1)
             FluidListRow(
               title = bm.label ?: pageLabel,
@@ -103,16 +107,14 @@ internal fun OutlineSheet(
               onClick = { onJumpPage?.invoke(bm.pageIndex) },
             )
           }
+          item { Spacer(Modifier.height(gap)) }
         }
-      }
-      if (showTapes) {
-        FluidSectionHeader(
-          stringResource(R.string.qlottoe_nav_section_tapes),
-          modifier = Modifier.semantics { heading() },
-        )
-        FluidListGroup {
-          nav.tapePages.forEachIndexed { index, entry ->
-            if (index > 0) FluidListDivider()
+        if (showTapes) {
+          item { FluidSectionHeader(
+            stringResource(R.string.qlottoe_nav_section_tapes),
+            modifier = Modifier.semantics { heading() },
+          ) }
+          fluidGroupedItems(nav.tapePages, animateItems = false) { entry ->
             FluidListRow(
               title = stringResource(R.string.qlottoe_nav_page_label, entry.pageIndex + 1),
               subtitle = pluralStringResource(R.plurals.qlottoe_nav_tape_count, entry.tapeCount, entry.tapeCount),
@@ -122,16 +124,14 @@ internal fun OutlineSheet(
               onClick = { onJumpPage?.invoke(entry.pageIndex) },
             )
           }
+          item { Spacer(Modifier.height(gap)) }
         }
-      }
-      if (showVoice) {
-        FluidSectionHeader(
-          stringResource(R.string.qlottoe_nav_section_voice_bookmarks),
-          modifier = Modifier.semantics { heading() },
-        )
-        FluidListGroup {
-          nav.voiceBookmarks.forEachIndexed { index, vb ->
-            if (index > 0) FluidListDivider()
+        if (showVoice) {
+          item { FluidSectionHeader(
+            stringResource(R.string.qlottoe_nav_section_voice_bookmarks),
+            modifier = Modifier.semantics { heading() },
+          ) }
+          fluidGroupedItems(nav.voiceBookmarks, animateItems = false) { vb ->
             val time = elapsedLabel(voiceParts[vb.partId]?.heardAt(vb.timeMs) ?: vb.timeMs)
             FluidListRow(
               title = vb.label.ifBlank { time },
@@ -142,6 +142,7 @@ internal fun OutlineSheet(
               onClick = { onJumpVoice?.invoke(AudioAnchor(vb.partId, vb.timeMs)) },
             )
           }
+          item { Spacer(Modifier.height(gap)) }
         }
       }
     }

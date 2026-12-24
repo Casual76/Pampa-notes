@@ -23,6 +23,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.editor.WritingSheet
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
@@ -182,7 +183,7 @@ internal fun FontSizeControl(editor: NotebookTextView?, size: Float, mixed: Bool
         visible = false
       }
     }
-    FluidSheetScaffold(title = title, insetBottom = false, actions = {
+    WritingSheet(title = title, insetBottom = false, actions = {
       FluidButton(stringResource(R.string.qn_apply), apply, enabled = number != null, fillWidth = true)
     }) {
       FluidTextField(

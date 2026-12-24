@@ -192,7 +192,7 @@ internal fun TableEditSheet(
       full = false
     }
     val cols = rows.firstOrNull()?.size ?: 1
-    FluidSheetScaffold(
+    WritingSheet(
       title = title,
       modifier = Modifier.dismissPageSheetOnEscape {
         drafts.clearTable()

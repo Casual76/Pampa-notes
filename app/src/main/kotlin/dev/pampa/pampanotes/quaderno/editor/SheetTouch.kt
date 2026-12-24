@@ -1302,6 +1302,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)), notify = false)
       sheet.selection.finish()
     } else if (!suppressed && panning && !pinched && travelled > slop) {
+      if (!stylus && !sheet.readingOnly && current.selected != EditorTool.TEXT) sheet.onFingerScrolls()
       fingers.commitPull()
       lastTapTime = 0L
       val vx: Float
