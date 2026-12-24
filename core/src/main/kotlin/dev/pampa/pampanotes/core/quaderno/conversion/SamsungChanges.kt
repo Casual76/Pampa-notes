@@ -83,8 +83,9 @@ internal fun samsungChanges(
   }
   val sharedRemoval = mutableSetOf<SamsungArea>()
   val differentDestinations = mutableSetOf<SamsungArea>()
-  val pages = local.pages.map { mine ->
+  val pages = local.pages.map { edited ->
     checkCancelled()
+    val mine = positions[edited.id]?.let { edited.unturned(base.pages[it]) } ?: edited
     // Even a coincidentally reused part ID cannot establish that the audio is the same.
     if (AUDIO in changes.source && (mine.text.anchors.isNotEmpty() || mine.strokes.any { it.audio != null })) {
       changes.conflicts.add(AUDIO)
@@ -178,9 +179,8 @@ private class Comparison {
   }
 
   fun page(
-    base: NotePage, edited: NotePage, incoming: NotePage, paginated: Boolean, checkCancelled: () -> Unit,
+    base: NotePage, mine: NotePage, incoming: NotePage, paginated: Boolean, checkCancelled: () -> Unit,
   ): NotePage {
-    val mine = edited.unturned(base)
     val paper = choose(PAPER, base.paper, mine.paper, incoming.paper)
     val pdf = choose(PDF, base.pdf, mine.pdf, incoming.pdf)
     var text = choose(TEXT, base, mine, incoming) { a, b -> a.comparableText() == b.comparableText() }.text

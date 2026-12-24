@@ -352,6 +352,19 @@ class LottoCDTurnTest {
     assertEquals(.2f, numbers.area.top, 1e-4f)
     assertEquals(.26f, numbers.area.bottom, 1e-4f)
     assertEquals(8, words.near(.81f, .245f))
+
+    // Letters alone have a way too, and so has each half of a divided word.
+    fun first(value: String, vararg at: Pair<Float, Float>?): PrintedWords.Line {
+      val all = FloatArray(value.length * 4)
+      at.forEachIndexed { i, place -> if (place != null) floatArrayOf(place.first, place.second, place.first + .02f, place.second + .02f).copyInto(all, i * 4) }
+      return PrintedWords(words.source, FluidPageTextLayout(value, all)).lines(0..0).single()
+    }
+    val down = Array(9) { .8f to .2f + it * .02f }
+    val a = first("A B\n123456789", .1f to .1f, null, .125f to .1f, null, *down)
+    assertEquals(.12f, a.area.right, 1e-4f)
+    val halves = first("ab cd\u0002efghijkl", .1f to .1f, .12f to .1f, null, .145f to .1f, .165f to .1f, .185f to .1f, *down.copyOf(8).requireNoNulls())
+    assertFalse(halves.vertical)
+    assertEquals(.12f, halves.area.right, 1e-4f)
   }
 
   /** The same page of the file on two sheets which are not alike: what is a line on one can be two columns on the other. */

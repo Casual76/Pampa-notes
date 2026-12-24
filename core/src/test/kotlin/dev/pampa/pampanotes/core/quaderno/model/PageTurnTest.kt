@@ -95,6 +95,9 @@ class PageTurnTest {
     val rest = PrintedHighlight.clear(both, listOf(half, first))
     assertTrue(PrintedHighlight.covers(rest, listOf(across.copy(left = 380f), there.copy(top = 180f, vertical = true))))
     assertFalse(PrintedHighlight.covers(rest, listOf(half)) || PrintedHighlight.covers(rest, listOf(first)))
+    // One over the other: the one which was covered whole goes whole.
+    val crossed = listOf(PrintedLine(100f, 100f, 120f, 124f, vertical = true), PrintedLine(100f, 100f, 108f, 124f))
+    assertTrue(PrintedHighlight.clear(PrintedHighlight.mark(NotePage(), crossed.take(1), 1), crossed).strokes.isEmpty())
   }
 
   @Test fun whatCannotTurnWholeDoesNotTurn() {
@@ -197,8 +200,27 @@ class PageTurnTest {
     val same = samsungChanges(base, base.copy(pages = listOf(round)), new)
     assertTrue(same.conflicts.toString(), same.conflicts.isEmpty())
     assertEquals(2, same.merged!!.pages.single().strokes.size)
+    // The same addition on the two sides is not one which somebody has taken away, whatever happens on another page.
+    val two = base.copy(pages = base.pages + page.copy(id = "q", strokes = emptyList(), images = emptyList()))
+    val extra = stroke("in-piu")
+    val here = two.copy(pages = listOf(round.copy(strokes = round.strokes + extra), two.pages[1]))
+    val there = two.copy(pages = listOf(two.pages[0].copy(id = "n1", strokes = two.pages[0].strokes + extra.copy(id = "altro")), two.pages[1].copy(id = "n2", strokes = listOf(stroke("nuovo")))),
+      originals = new.originals)
+    assertTrue(samsungChanges(two, here, there).conflicts.toString(), samsungChanges(two, here, there).conflicts.isEmpty())
     val moved = round.copy(strokes = listOf(round.strokes.single().let { it.copy(points = it.points.translated(1.0, 0.0)) }))
     assertTrue(SamsungArea.INK in samsungChanges(base, base.copy(pages = listOf(moved)), new).conflicts)
+  }
+
+  /** So near that after a whole turn they are at the same place: each is still itself. */
+  @Test fun twoThingsWhichMeetOnTheWayAreGivenBackEachToItself() {
+    fun dot(id: String, x: Float) = PenStroke(id, points = InkPoints.Builder().apply { add(x, 100f, 0) }.build())
+    val base = page.copy(strokes = listOf(dot("a", 10f), dot("b", 10.00001f)), images = emptyList())
+    val round = generateSequence(base) { it.turnedClockwise() }.elementAt(4)
+    assertEquals(round.strokes[0].points, round.strokes[1].points)
+    assertEquals(base, round.unturned(base))
+    val renamed = round.copy(strokes = round.strokes.map { it.copy(id = "nuovo-${it.id}") })
+    assertEquals(base.strokes.map { it.points }, renamed.unturned(base).strokes.map { it.points })
+    assertEquals(listOf("nuovo-a", "nuovo-b"), renamed.unturned(base).strokes.map { it.id })
   }
 
   /** Upside down it is as large as before: nothing else would say that a new line is not in its place. */

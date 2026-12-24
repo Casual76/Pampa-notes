@@ -91,10 +91,15 @@ internal fun NotePage.unturned(base: NotePage): NotePage {
   if (pdf == null || pdf != base.pdf || pdfTurns != base.pdfTurns || strokes == base.strokes && images == base.images) return this
   var round = base
   repeat(4) { round = round.turnedClockwise() ?: return this }
-  val ink = HashMap<PenStroke, PenStroke>()
-  for (i in round.strokes.indices) if (round.strokes[i] != base.strokes[i]) ink[round.strokes[i].copy(id = "")] = base.strokes[i]
-  val photos = HashMap<PageImage, PageImage>()
-  for (i in round.images.indices) if (round.images[i] != base.images[i]) photos[round.images[i].copy(id = "")] = base.images[i]
-  if (ink.isEmpty() && photos.isEmpty()) return this
-  return copy(strokes = strokes.map { ink[it.copy(id = "")]?.copy(id = it.id) ?: it }, images = images.map { photos[it.copy(id = "")]?.copy(id = it.id) ?: it })
+  // The same thing is the one with its name, or else, when the names have been given again, the one in its place.
+  fun <T> List<T>.restored(old: List<T>, turned: List<T>, id: (T) -> String, named: (T, String) -> T): List<T> {
+    val places = HashMap<String, Int>()
+    old.forEachIndexed { index, item -> places[id(item)] = index }
+    return mapIndexed { index, item ->
+      val place = places[id(item)] ?: index
+      if (place in old.indices && named(turned[place], id(item)) == item) named(old[place], id(item)) else item
+    }
+  }
+  return copy(strokes = strokes.restored(base.strokes, round.strokes, PenStroke::id) { item, id -> item.copy(id = id) },
+    images = images.restored(base.images, round.images, PageImage::id) { item, id -> item.copy(id = id) })
 }

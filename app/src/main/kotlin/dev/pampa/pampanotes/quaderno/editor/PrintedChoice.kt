@@ -65,8 +65,8 @@ internal class PrintedWords(
 
   /**
    * In the file of a sheet scanned on its side the letters go up, or down. A line is measured held as it is read, and turned to where it
-   * is seen only at the end. Each piece of text between two line ends has its own way: a column of numbers, or a title along the margin,
-   * does not say how the other lines go.
+   * is seen only at the end. Each piece of text between two line ends has its own way, and the end of a divided word is one too: a column
+   * of numbers, or a title along the margin, does not say how the other lines go.
    */
   private fun readings(): ByteArray {
     val wide = if (turns % 2 == 0) aspect else 1 / aspect
@@ -78,28 +78,33 @@ internal class PrintedWords(
     var start = 0
     while (start < text.length) {
       var end = start
-      while (end < text.length && text[end] != '\n' && text[end] != '\r') end++
+      var divided = false
+      while (end < text.length && !divided && text[end] != '\n' && text[end] != '\r') divided = PrintedText.secondHalf(text, end++) >= 0
       var x = 0f
       var y = 0f
-      var last: Rect? = null
-      for (i in start until end) {
-        val box = if (text[i].isLetterOrDigit()) layout.box(i) else null
-        val before = last
-        last = box
-        if (box == null || before == null) continue
-        val sign = when (Character.getDirectionality(text[i])) {
-          Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> -1
-          else -> 1
+      // Two letters side by side say it. When there are none, as in «A B», the ones on the two sides of a space.
+      for (spaces in listOf(false, true)) {
+        if (x != 0f || y != 0f) break
+        var last: Rect? = null
+        for (i in start until end) {
+          val box = if (text[i].isLetterOrDigit()) layout.box(i) else null
+          val before = last
+          if (box != null || !spaces) last = box
+          if (box == null || before == null) continue
+          val sign = when (Character.getDirectionality(text[i])) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> -1
+            else -> 1
+          }
+          x += (box.center.x - before.center.x) * wide * sign
+          y += (box.center.y - before.center.y) * sign
         }
-        x += (box.center.x - before.center.x) * wide * sign
-        y += (box.center.y - before.center.y) * sign
       }
       if (x == 0f && y == 0f) unknown += start until end else {
         result.fill(way(x, y), start, end)
         allX += x
         allY += y
       }
-      start = end + 1
+      start = if (divided) end else end + 1
     }
     // A letter alone goes as most of the page does.
     if (unknown.isNotEmpty() && (allX != 0f || allY != 0f)) for (range in unknown) result.fill(way(allX, allY), range.first, range.last + 1)

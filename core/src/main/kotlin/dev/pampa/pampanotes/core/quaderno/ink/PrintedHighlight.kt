@@ -73,17 +73,17 @@ object PrintedHighlight {
     for (stroke in strokes) {
       val band = stroke.band()
       var left: List<PenStroke>? = null
+      // Two ways over the same words, one across the other: what one of them takes whole is gone, whatever the other leaves.
       if (band != null) for ((vertical, words) in ways) {
         val flat = band.flat(vertical)
         val whole = listOf(flat.left to flat.right)
         var parts = whole
         for (line in words) if (flat.lies(line)) parts = parts.minus(line.left, line.right)
-        if (parts == whole) continue
+        if (parts == whole || left != null && parts.any { it.second - it.first >= MIN_SIDE }) continue
         // Thinner than this there is nothing to see.
         left = parts.filter { it.second - it.first >= MIN_SIDE }.mapIndexed { index, (from, to) ->
           stroke(flat.copy(left = from, right = to).flat(vertical), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
         }
-        break
       }
       if (left == null) kept += stroke else {
         changed = true
