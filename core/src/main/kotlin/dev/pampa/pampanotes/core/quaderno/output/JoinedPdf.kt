@@ -23,11 +23,6 @@ class JoinedPdf(
   private val parts = mutableListOf<Pair<Int, Int>>()
   private var finished = false
 
-  init {
-    ascii("%PDF-1.4\n")
-    write(byteArrayOf(37, -30, -29, -49, -45, 10))
-  }
-
   val pages get() = parts.sumOf { it.second }
 
   /** The [pages] pages of [file] go after the ones which are here. */
@@ -36,6 +31,11 @@ class JoinedPdf(
     require(pages > 0)
     RandomAccessFile(file, "r").use { source ->
       val table = Table.read(source)
+      // Nothing goes out before there is a page to put in it.
+      if (position == 0L) {
+        ascii("%PDF-1.4\n")
+        write(byteArrayOf(37, -30, -29, -49, -45, 10))
+      }
       val base = count
       val root = table.pages
       count += table.offsets.size - 1

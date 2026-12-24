@@ -47,7 +47,7 @@ class LottoCGHandoutDeviceTest : LongNoteDeviceBench() {
     val began = SystemClock.elapsedRealtime()
     out.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note), it) }
     val took = SystemClock.elapsedRealtime() - began
-    assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("qn-print-part-") })
+    assertTrue(real.cacheDir.listFiles().orEmpty().none { it.name.startsWith("qn-print-part-") })
     ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
       PdfRenderer(descriptor).use { pdf ->
         assertEquals(PAGES + 1, pdf.pageCount)
@@ -73,6 +73,8 @@ class LottoCGHandoutDeviceTest : LongNoteDeviceBench() {
       val text = checkNotNull(reader.words(back, back.pages[10].id)).text
       assertTrue(text, text.replace(Regex("\\s+"), " ").contains("Appunti della lezione"))
     } finally { reader.dispose() }
+    // As pictures without their transparency, and packed as photos: not three bytes for every point.
+    assertTrue("${out.length()}", out.length() < (PAGES + 1) * 900_000L)
     report("phase=verified pages=${PAGES + 1} ms=$took in=${file.length()} out=${out.length()}")
   }
 

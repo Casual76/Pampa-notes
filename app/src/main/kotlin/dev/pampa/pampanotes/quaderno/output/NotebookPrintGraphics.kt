@@ -163,6 +163,8 @@ internal class PrintGraphics(
       }
       currentCoroutineContext().ensureActive()
       if (includeInk) ink.drawLayer(canvas, page.strokes, identity, false, kind, snapshot = indexed)
+      // It was painted all over: said so, a PDF keeps one picture of it, and not another one for what can be seen through.
+      bitmap.setHasAlpha(false)
       consume(bitmap)
     } finally {
       bitmap.recycle()

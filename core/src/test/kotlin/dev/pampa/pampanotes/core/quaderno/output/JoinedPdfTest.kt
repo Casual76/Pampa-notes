@@ -125,11 +125,14 @@ class JoinedPdfTest {
     for (bytes in listOf(ByteArray(0), "testo".encodeToByteArray(), whole.copyOf(whole.size - 40), whole.copyOf(whole.size / 2))) {
       assertThrows(IOException::class.java) { out.add(folder.newFile().apply { writeBytes(bytes) }, 1) }
     }
+    val nothing = ByteArrayOutputStream()
+    assertThrows(IOException::class.java) { JoinedPdf(nothing).add(folder.newFile(), 1) }
+    assertEquals("nothing goes out before there is a page", 0, nothing.size())
     val full = assertThrows(RasterPdfFull::class.java) { JoinedPdf(ByteArrayOutputStream(), maxBytes = 3_000).run { repeat(30) { add(words("p$it"), 1) } } }
     assertTrue(full.pages in 1..29)
   }
 
-  @Test fun twoHundredPagesDoNotStayInMemory() {
+  @Test fun aHundredScansDoNotStayInMemory() {
     val noise = java.util.Random(4)
     val part = folder.newFile().apply {
       outputStream().use { out -> RasterPdf(out, 1).run { page(595, 842, 1000, 1400) { _, pixels -> pixels.indices.forEach { pixels[it] = noise.nextInt() or (255 shl 24) } }; finish() } }

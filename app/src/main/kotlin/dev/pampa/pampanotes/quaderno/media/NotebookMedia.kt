@@ -400,7 +400,7 @@ class NotebookMedia internal constructor(
     val OWNED_MEDIA_TEMP = Regex("qn-(pages-[0-9]+[.]pdf|crop-[0-9]+[.]image)")
     // M8 · Temporanei di stampa, export SAF e import interrotti da crash o OOM (puliti solo all'avvio processo).
     val OWNED_STARTUP_TEMP = Regex(
-      "qn-(print-[0-9]+[.]pdf|pdf-import-[0-9]+[.]tmp|image-[0-9]+[.]tmp)|quaderno-[0-9]+[.](pn|pdf|docx|md)",
+      "qn-(print-(part-)?[0-9]+[.]pdf|pdf-import-[0-9]+[.]tmp|image-[0-9]+[.]tmp)|quaderno-[0-9]+[.](pn|pdf|docx|md)",
     )
     val OWNED_TEMP_DIR = Regex("quaderno-import-[0-9]+")
   }
