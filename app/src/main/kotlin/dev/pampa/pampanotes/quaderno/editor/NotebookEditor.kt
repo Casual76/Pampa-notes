@@ -155,6 +155,9 @@ internal fun NotebookEditor(
   /** N6 · Fotocamera e scanner documenti (`engine-scan`) al punto visibile della pagina. */
   onScan: ((SheetPoint) -> Unit)? = null,
   onTakePhoto: ((SheetPoint) -> Unit)? = null,
+  /** Pages chosen in their grid, for another note. With true they leave this one. */
+  onSendPages: ((Set<String>, Boolean) -> Unit)? = null,
+  onSharePages: ((Set<String>) -> Unit)? = null,
   /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
   onSharePdf: (() -> Unit)? = null,
   onSharePage: (() -> Unit)? = null,
@@ -1545,7 +1548,8 @@ internal fun NotebookEditor(
     destination = hit
   }
   if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
-    onJump = { index -> canvas?.scrollToPage(index) }, isOpen = { pageList }, isReadingOnly = { readingOnly }) {
+    onJump = { index -> canvas?.scrollToPage(index) }, isOpen = { pageList }, isReadingOnly = { readingOnly },
+    onSend = onSendPages, onShare = onSharePages) {
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)

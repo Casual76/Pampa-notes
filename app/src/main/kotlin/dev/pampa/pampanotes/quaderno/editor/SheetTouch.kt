@@ -1225,6 +1225,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var sampleX = 0f
   private var sampleY = 0f
 
+  /** A finger or a pen is on the glass, whatever it will turn out to be: also the dot which is only known when it lifts. */
+  val contact: Boolean get() = pointer != -1
   val marking: Boolean get() = !suppressed && (erasing != null || manipulating || live() != null && (stylus || travelled > slop))
 
   fun live(): PenStroke? {

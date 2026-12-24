@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.quaderno.output
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.aria.visibleHeight
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
@@ -72,6 +73,12 @@ internal fun printSlices(
   oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
 ): List<PrintSlice> = paginate("", page, paginated, lines, manualBreaks, oversizedPolicy).slices
 
+/** The longest side of a page in a PDF. */
+private const val LONGEST_PAGE = 14_400f
+
+/** A roll which has received pages is one of them, but a PDF has no page as long: it is printed as the roll it was. */
+internal fun NotebookDocument.printsWhole(page: NotePage) = paginated && page.height <= LONGEST_PAGE
+
 internal data class Pagination(val slices: List<PrintSlice>, val oversized: List<OversizedElement>)
 
 /** One layout for the estimate, the preview and the actual PDF. */
@@ -80,7 +87,7 @@ internal fun paginate(
   manualBreaks: List<Float>, oversizedPolicy: OversizedPolicy,
 ): Pagination {
   if (paginated) {
-    require(page.width in 1f..14_400f && page.height in 1f..14_400f) { "Formato della pagina PDF non supportato" }
+    require(page.width in 1f..LONGEST_PAGE && page.height in 1f..LONGEST_PAGE) { "Formato della pagina PDF non supportato" }
     return Pagination(listOf(PrintSlice(0f, page.height, page.width.roundToInt(), page.height.roundToInt())), emptyList())
   }
   val capacity = a4Capacity(page.width)

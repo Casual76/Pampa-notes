@@ -17,8 +17,10 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -26,7 +28,11 @@ internal data class PreparedShare(
   val file: File,
   val mime: String,
   val title: String,
-)
+  /** With more notes, one file each. */
+  val more: List<File> = emptyList(),
+) {
+  fun delete() = (more + file).forEach { it.delete() }
+}
 
 /**
  * N6 · Prepara file temporanei in chiaro (PDF della nota, PNG della pagina o PNG della selezione) dentro
@@ -42,11 +48,22 @@ internal class NotebookShare(
 ) {
   private val app = context.applicationContext ?: context
 
-  suspend fun preparePdf(note: NotebookDocument, title: String): PreparedShare = withContext(Dispatchers.IO) {
+  suspend fun preparePdf(note: NotebookDocument, title: String): PreparedShare {
+    // Written, it can still be lost on the way back, when the window has gone in the meantime.
+    var written: File? = null
+    try {
+      return withContext(Dispatchers.IO) { writePdf(note, title) { written = it } }
+    } catch (cancelled: CancellationException) {
+      withContext(NonCancellable + Dispatchers.IO) { written?.delete() }
+      throw cancelled
+    }
+  }
+
+  private suspend fun writePdf(note: NotebookDocument, title: String, about: (File) -> Unit): PreparedShare {
     require(!note.info.locked && note.info.trashedAt == null)
     val dir = shareDir(app).apply { mkdirs() }
     pruneOldFiles(dir)
-    val file = File(dir, "${safeStem(title)}-${shortId()}.pdf")
+    val file = File(dir, "${safeStem(title)}-${shortId()}.pdf").also(about)
     try {
       val custom = pdfWriter
       if (custom != null) {
@@ -57,7 +74,7 @@ internal class NotebookShare(
           printer.writePdf(listOf(note), out)
         }
       }
-      PreparedShare(file, "application/pdf", title)
+      return PreparedShare(file, "application/pdf", title)
     } catch (error: Throwable) {
       file.delete()
       throw error
@@ -216,12 +233,13 @@ internal class NotebookShare(
     }
 
     fun buildChooserIntent(context: Context, share: PreparedShare, chooserTitle: String): Intent {
-      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", share.file)
-      val send = Intent(Intent.ACTION_SEND).apply {
+      val uris = (listOf(share.file) + share.more).map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+      val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = share.mime
-        putExtra(Intent.EXTRA_STREAM, uri)
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.single())
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         putExtra(Intent.EXTRA_SUBJECT, share.title)
-        clipData = ClipData.newRawUri(share.title, uri)
+        clipData = ClipData.newRawUri(share.title, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
       return Intent.createChooser(send, chooserTitle).apply {

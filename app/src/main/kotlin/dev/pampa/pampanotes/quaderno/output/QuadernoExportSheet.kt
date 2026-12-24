@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -259,7 +260,11 @@ internal fun PdfPaginationPreviewSheet(
         val current = requested ?: sheet.autoBreaks
         val ready = requested == sheet.requested
         val step = manualStep(sheet.a4Capacity)
-        val noteLabel = sheet.noteTitle.ifBlank { stringResource(R.string.note_untitled) }
+        val noteLabel = sheet.noteTitle.ifBlank { stringResource(R.string.note_untitled) }.let { note ->
+          sheet.number?.let { pluralStringResource(R.plurals.qlottoby_pages_of, 1, note, "$it") } ?: note
+        }
+        // Two rolls in a note have the same cuts: heard one by one, each says whose it is.
+        val whose = if (sheet.number == null) "" else " · $noteLabel"
         Text(
           noteLabel,
           style = MaterialTheme.typography.titleSmall,
@@ -312,7 +317,7 @@ internal fun PdfPaginationPreviewSheet(
             val maxY = (current.getOrNull(idx + 1) ?: sheet.pageHeight) - step
             FluidBarAction(
               icon = FluidIcons.ExpandLess,
-              contentDescription = "${stringResource(R.string.qlottob_pagination_move_up)} · $breakLabel",
+              contentDescription = "${stringResource(R.string.qlottob_pagination_move_up)} · $breakLabel$whose",
               onClick = {
                 val moved = (cutY - step).coerceIn(minY, maxY)
                 onUpdateBreaks(key, current.toMutableList().apply { set(idx, moved) })
@@ -321,7 +326,7 @@ internal fun PdfPaginationPreviewSheet(
             )
             FluidBarAction(
               icon = FluidIcons.ExpandMore,
-              contentDescription = "${stringResource(R.string.qlottob_pagination_move_down)} · $breakLabel",
+              contentDescription = "${stringResource(R.string.qlottob_pagination_move_down)} · $breakLabel$whose",
               onClick = {
                 val moved = (cutY + step).coerceIn(minY, maxY)
                 onUpdateBreaks(key, current.toMutableList().apply { set(idx, moved) })
@@ -330,7 +335,7 @@ internal fun PdfPaginationPreviewSheet(
             )
             FluidBarAction(
               icon = FluidIcons.Close,
-              contentDescription = "${stringResource(R.string.qlottob_pagination_remove)} · $breakLabel",
+              contentDescription = "${stringResource(R.string.qlottob_pagination_remove)} · $breakLabel$whose",
               onClick = {
                 onUpdateBreaks(key, current.filterIndexed { i, _ -> i != idx })
               },
@@ -350,8 +355,12 @@ internal fun PdfPaginationPreviewSheet(
           horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
           verticalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing / 2),
         ) {
+          fun about(text: String) = if (whose.isEmpty()) Modifier else Modifier.semantics { contentDescription = text + whose }
+          val add = stringResource(R.string.qlottob_pagination_add)
+          val automatic = stringResource(R.string.qlottob_pagination_auto)
           FluidButton(
-            text = stringResource(R.string.qlottob_pagination_add),
+            text = add,
+            modifier = about(add),
             onClick = {
               if (canAdd) onUpdateBreaks(key, (current + midpoint).sorted())
             },
@@ -360,7 +369,8 @@ internal fun PdfPaginationPreviewSheet(
             grip = FluidPressGrip.YieldsToScroll,
           )
           FluidButton(
-            text = stringResource(R.string.qlottob_pagination_auto),
+            text = automatic,
+            modifier = about(automatic),
             onClick = { onResetBreaks(key) },
             style = FluidButtonStyle.Plain,
             grip = FluidPressGrip.YieldsToScroll,

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoby_share">Condividi queste pagine</string>
+  <string name="qlottoby_copy">Copia in un’altra nota</string>
+  <string name="qlottoby_move">Sposta in un’altra nota</string>
+  <string name="qlottoby_new_detail">Fatta di queste pagine, nella stessa cartella</string>
+  <string name="qlottoby_open">Apri</string>
+  <string name="qlottoby_failed">Le pagine non sono partite. Sono ancora tutte qui.</string>
+  <string name="qlottoby_uncertain">Non è certo che le pagine siano arrivate. Prima di mandarle di nuovo, guarda nella nota di arrivo.</string>
+  <string name="qlottoby_only_copied">Le pagine sono state copiate, e restano anche qui.</string>
+  <plurals name="qlottoby_copy_title">
+    <item quantity="one">Copia %1$d pagina in…</item>
+    <item quantity="many">Copia %1$d pagine in…</item>
+    <item quantity="other">Copia %1$d pagine in…</item>
+  </plurals>
+  <plurals name="qlottoby_move_title">
+    <item quantity="one">Sposta %1$d pagina in…</item>
+    <item quantity="many">Sposta %1$d pagine in…</item>
+    <item quantity="other">Sposta %1$d pagine in…</item>
+  </plurals>
+  <plurals name="qlottoby_copied">
+    <item quantity="one">%1$d pagina copiata in «%2$s»</item>
+    <item quantity="many">%1$d pagine copiate in «%2$s»</item>
+    <item quantity="other">%1$d pagine copiate in «%2$s»</item>
+  </plurals>
+  <plurals name="qlottoby_moved">
+    <item quantity="one">%1$d pagina spostata in «%2$s»</item>
+    <item quantity="many">%1$d pagine spostate in «%2$s»</item>
+    <item quantity="other">%1$d pagine spostate in «%2$s»</item>
+  </plurals>
+  <plurals name="qlottoby_pages_of">
+    <item quantity="one">%1$s · pagina %2$s</item>
+    <item quantity="many">%1$s · pagine %2$s</item>
+    <item quantity="other">%1$s · pagine %2$s</item>
+  </plurals>
+</resources>

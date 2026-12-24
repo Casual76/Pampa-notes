@@ -60,6 +60,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingQueueState
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingToRecover
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.core.quaderno.storage.toConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
@@ -1134,7 +1135,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     TextTableRenderer.clearCache()
     aria.dismiss()
     printPreview?.file?.delete()
-    val pendingFile = pendingShare?.file
+    val pendingFile = pendingShare
     pendingShare = null
     scanTarget = null
     pendingScanChoice = null
@@ -2419,7 +2420,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         noteDetails = null
         pendingSearchJump = null
         TextTableRenderer.clearCache()
-        val pendingFile = pendingShare?.file
+        val pendingFile = pendingShare
         pendingShare = null
         if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
         NotebookShare.clearAllAsync(context)
@@ -2526,7 +2527,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       savingIds = null
       transcriptionReview = null
       printPreview?.let { printFinished(it) }
-      val pendingFile = pendingShare?.file
+      val pendingFile = pendingShare
       pendingShare = null
       if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
       NotebookShare.clearAllAsync(context)
@@ -4810,15 +4811,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     whenReady {
       if (scanTarget !== target) shot.recycle()
       else operation(R.string.qn_photo_failed) {
-        // What the voice had to say while the picture waited is still to be read.
-        val before = message
         try {
           placeInNote(target) { copies -> withContext(NonCancellable + Dispatchers.IO) { copies += writeShot(shot) } }
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (problem: Throwable) {
-          if (before == null && problem is Exception) throw problem
-          message = listOfNotNull(before, context.getString(R.string.qn_photo_failed)).joinToString("\n")
+          if (message == null && problem is Exception) throw problem
+          sayToo(R.string.qn_photo_failed)
         } finally {
           scanTarget = null
         }
@@ -4839,6 +4838,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   } finally {
     shot.recycle()
   }
+
+  /** What the voice had to say in the meantime, and nobody has read yet, stays above it. */
+  private fun sayToo(text: Int) { message = listOfNotNull(message, context.getString(text)).distinct().joinToString("\n") }
 
   /** The files which [stage] adds are deleted here if they do not enter the note, also when the window goes away in the meantime. */
   private suspend fun placeInNote(target: ScanTarget.IntoOpenNote, stage: suspend (MutableList<File>) -> Unit) {
@@ -4869,7 +4871,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // M8 · One change: the continuous sheet grows with them, and one Undo takes them all away.
       if (active.take(page.id, placed)) owned += copies
       if (owned.isEmpty()) throw IllegalStateException("Impossibile aggiungere le pagine scansionate")
-      if (!active.flush()) message = context.getString(R.string.qn_failed)
+      if (!active.flush()) sayToo(R.string.qn_failed)
       refresh()
     } finally {
       withContext(NonCancellable + Dispatchers.IO) { copies.forEach { if (it !in owned) it.delete() } }
@@ -5009,7 +5011,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun publishShare(prepared: PreparedShare) {
-    val old = pendingShare?.file
+    val old = pendingShare
     pendingShare = prepared
     if (old != null) CoroutineScope(Dispatchers.IO).launch { old.delete() }
   }
@@ -5030,7 +5032,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
     val prepared = share.preparePdf(note, title)
     if (session !== active || activeLocked || relocked) {
-      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()
     }
     publishShare(prepared)
@@ -5053,7 +5055,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
     val prepared = share.preparePageImage(note, state.index, title, viewportTop, viewportHeight)
     if (session !== active || activeLocked || relocked) {
-      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()
     }
     publishShare(prepared)
@@ -5078,7 +5080,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
       val prepared = share.prepareSelectionImage(note, title, render)
       if (session !== current || activeLocked || relocked) {
-        withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+        withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
         throw LockedNoteActionBlocked()
       }
       publishShare(prepared)
@@ -5100,6 +5102,139 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     publishShare(prepared)
   }
 
+  /** Some pages of the open note, as a PDF of their own. */
+  fun sharePages(ids: Set<String>) = operation(R.string.qn6_share_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = recordingBlock()
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    if (note.info.locked) throw LockedNoteActionBlocked()
+    requireShareableOnDisk(note.info.id)
+    val chosen = note.pages.filter { it.id in ids }
+    check(chosen.isNotEmpty() && chosen.size == ids.size)
+    // What is missing on the other pages does not keep these here.
+    val part = note.copy(pages = chosen, missingMedia = emptySet()).let { page ->
+      val present = page.assets().mapTo(hashSetOf()) { it.sha256 }
+      page.copy(missingMedia = note.missingMedia.filterTo(hashSetOf()) { it in present })
+    }
+    val prepared = share.preparePdf(part, pagesTitle(note, ids))
+    if (session !== active || activeLocked || relocked) {
+      withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
+      throw LockedNoteActionBlocked()
+    }
+    publishShare(prepared)
+  }
+
+  /** «Fisica · pagine 2–4, 7». */
+  private fun pagesTitle(note: NotebookDocument, ids: Set<String>): String {
+    val numbers = note.pages.withIndex().filter { it.value.id in ids }.map { it.index + 1 }
+    // Together they have to fit in a title, and in the name of a file.
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }.shortened(200)
+    return context.resources.getQuantityString(R.plurals.qlottoby_pages_of, numbers.size, title, numberRanges(numbers).shortened(60))
+  }
+
+  /** More notes at once, a PDF each. One which cannot go stops all of them: nothing leaves by halves. */
+  fun shareNotes(ids: List<String>) = operation(R.string.qn6_share_failed) {
+    check(session == null)
+    if (incompatibleSelection(ids)) return@operation
+    require(ids.size in 1..MAX_SHARED_NOTES)
+    val prepared = mutableListOf<PreparedShare>()
+    var published = false
+    try {
+      for (id in ids) {
+        requireShareableOnDisk(id)
+        val note = loadVisible(id)
+        if (note.info.locked) throw LockedNoteActionBlocked()
+        if (note.draft != null) {
+          message = waitingVoice(note.info)
+          return@operation
+        }
+        prepared += share.preparePdf(note, note.info.title.ifBlank { context.getString(R.string.note_untitled) })
+      }
+      // Preparing them takes a while: one of them could have been protected or thrown away since.
+      ids.forEach { requireShareableOnDisk(it) }
+      val first = prepared.first()
+      publishShare(first.copy(title = prepared.joinToString { it.title }.take(200), more = prepared.drop(1).map { it.file }))
+      published = true
+    } finally {
+      if (!published) withContext(NonCancellable + Dispatchers.IO) { prepared.forEach { it.delete() } }
+    }
+  }
+
+  // ── Pages from a note to another ─────────────────────────────────────────────────────────────────────────
+
+  /** Where some pages have gone, to say it and to go there. */
+  class SentPages(val count: Int, val title: String, val noteId: String, val moved: Boolean)
+  var sentPages by mutableStateOf<SentPages?>(null)
+    private set
+  fun forgetSentPages(sent: SentPages) { if (sentPages === sent) sentPages = null }
+
+  private fun List<NoteInfo>.receivingPages() = filter { !it.locked && it.id !in catalog.recordingDrafts }
+  suspend fun recentPageTargets(): List<NoteInfo> = recentNotes().receivingPages()
+  suspend fun folderPageTargets(): List<NoteInfo> = folderNotes().receivingPages()
+
+  /**
+   * Copies pages of the open note at the end of [target], or into a new note of the same folder. With [move] they then leave this
+   * one, as any other change: Undo brings them back here, and the copy stays where it went.
+   */
+  fun sendPages(ids: Set<String>, target: String?, move: Boolean) = operation(R.string.qlottoby_failed) {
+    val active = session ?: return@operation
+    if (active.state.value.document.draft != null) {
+      message = recordingBlock()
+      return@operation
+    }
+    if (!active.flush()) {
+      message = context.getString(R.string.qn_failed)
+      return@operation
+    }
+    val note = active.state.value.document
+    if (note.info.locked || catalog.notes.any { it.id == target && it.locked }) throw LockedNoteActionBlocked()
+    val chosen = note.pages.filter { it.id in ids }
+    check(chosen.isNotEmpty() && chosen.size == ids.size && !(move && chosen.size == note.pages.size))
+    val folders = context.notebookFolders()
+    folders.requireFolder(note.info.folderId)
+    if (target != null) recoverBeforeChanges(listOf(target))
+    val fresh = if (target != null) null else NoteInfo(id = newId(), title = pagesTitle(note, ids), folderId = note.info.folderId)
+    val saved = try {
+      withContext(Dispatchers.IO) {
+        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh) { info ->
+          !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
+        }
+      }
+    } catch (waiting: RecordingToRecover) {
+      message = waitingVoice(waiting.info)
+      return@operation
+    } catch (_: UnconfirmedPublication) {
+      // Perhaps they are there. Sent again without looking, they could be there twice: the note at the side has to tell the truth.
+      refresh()
+      if (target != null && referenceDoc?.info?.id == target) {
+        // If it cannot be read either, the pages of before are not shown as those of now.
+        val there = withContext(Dispatchers.IO) { runCatching { store.load(target) }.getOrNull() }?.takeIf { !it.info.locked }
+        if (there != null) showReference(there) else clearReference()
+      }
+      message = context.getString(R.string.qlottoby_uncertain)
+      return@operation
+    }
+    var left = false
+    if (move && session === active && !editorDrafts.touched(active)) {
+      // What was written on them in the meantime is only here, also the word which the keyboard still holds: then they stay.
+      editorDrafts.finishInput(active)
+      left = active.state.value.document.pages.filter { it.id in ids } == chosen && active.removePages(ids)
+    }
+    val kept = active.flush()
+    refresh()
+    if (referenceDoc?.info?.id == saved.info.id && !saved.info.locked) showReference(saved)
+    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept)
+    if (move && !left) message = context.getString(R.string.qlottoby_only_copied)
+    else if (!kept) message = context.getString(R.string.qn_failed)
+  }
+
   /** Lotto F (Q7) · Condivide una parte audio pulita (`WAV`/`M4A`, rispettando eventuali ritagli) via `FileProvider`. */
   fun shareRecordingAudio(recordingId: String, partId: String) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
@@ -5117,7 +5252,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
     val prepared = share.prepareAudio(note, recordingId, partId, title)
     if (session !== active || activeLocked || relocked) {
-      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()
     }
     publishShare(prepared)
@@ -5144,7 +5279,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
     val prepared = share.prepareTranscript(note, recordingId, versionId, format, title)
     if (session !== active || activeLocked || relocked) {
-      withContext(NonCancellable + Dispatchers.IO) { prepared.file.delete() }
+      withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()
     }
     publishShare(prepared)
@@ -5282,6 +5417,8 @@ private const val MAX_RECENT = 12
 private const val SEARCH_FLUSH_DEBOUNCE_MS = 20_000L
 internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20
+/** [NotebookShare] keeps the last dozen of files. */
+internal const val MAX_SHARED_NOTES = 10
 private const val MAX_SHARE_TARGETS = 30
 private const val MAX_SHARE_IMAGE_BYTES = 96L shl 20
 private const val MAX_SHARE_PDF_BYTES = 512L shl 20
@@ -5320,4 +5457,21 @@ private fun deleteTree(file: File, kept: Set<File>) {
     file.listFiles()?.forEach { deleteTree(it, kept) }
   }
   file.delete()
+}
+
+/** At most [length] characters, with dots where it goes on, and never half of an emoji. */
+internal fun String.shortened(length: Int): String {
+  if (this.length <= length) return this
+  val end = if (this[length - 2].isHighSurrogate()) length - 2 else length - 1
+  return take(end).trimEnd() + "…"
+}
+
+/** 2, 3, 4, 7 are «2–4, 7». */
+internal fun numberRanges(numbers: List<Int>): String {
+  val parts = mutableListOf<IntRange>()
+  for (number in numbers) {
+    val last = parts.lastOrNull()
+    if (last != null && number == last.last + 1) parts[parts.lastIndex] = last.first..number else parts += number..number
+  }
+  return parts.joinToString { if (it.first == it.last) "${it.first}" else if (it.last == it.first + 1) "${it.first}, ${it.last}" else "${it.first}–${it.last}" }
 }

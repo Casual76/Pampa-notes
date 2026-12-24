@@ -169,6 +169,19 @@ class LottoBXLessonTest {
     assertEquals("Un altro nome", store.inspect("b").info.title)
   }
 
+  /** The voice asked for room on the disk in the same moment: its words are not covered by those of the picture. */
+  @Test fun whatTheVoiceSaysStaysAboveThePicture() {
+    open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
+    val spoilt = blackboard().apply { recycle() }
+    rule.runOnUiThread { model.takePhoto(SheetPoint(540.0, 300.0)); model.photoTaken(spoilt); model.message = "La voce aspetta spazio." }
+    ready()
+    assertEquals("La voce aspetta spazio.\n" + text(R.string.qn_photo_failed), model.message)
+    rule.runOnUiThread { model.dismissMessage(); model.takePhoto(SheetPoint(540.0, 300.0)); model.photoTaken(spoilt) }
+    ready()
+    assertEquals(text(R.string.qn_photo_failed), model.message)
+    assertTrue(page.images.isEmpty())
+  }
+
   @Test fun aPictureForANoteWhichIsClosedLeavesNothing() {
     open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
     val shot = blackboard()

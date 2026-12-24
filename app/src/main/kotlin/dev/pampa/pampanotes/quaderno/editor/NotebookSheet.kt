@@ -2020,6 +2020,7 @@ internal open class NotebookSheet(
 
   /** Something is being drawn or erased and is not in the note yet. */
   internal val marking: Boolean get() = !readingOnly && touch.marking
+  internal val touched: Boolean get() = touch.contact
 
   /** Keeps the mark under the pen as it is now. [leaving] also settles a finger's one, before its note goes away. */
   internal fun closeMark(leaving: Boolean): Boolean = !readingOnly && touch.closeMark(leaving)

@@ -19,6 +19,7 @@ import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarScope
 import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.MAX_SHARED_NOTES
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.ui.common.SelectionState
@@ -38,6 +39,7 @@ internal fun librarySelectionToolbar(
   onAria: (() -> Unit)?,
   onManage: ((LibraryAction) -> Unit)?,
   onShare: ((String) -> Unit)? = null,
+  onShareMany: ((List<String>) -> Unit)? = null,
   unsupportedIds: Set<String> = emptySet(),
   onBatchTags: (() -> Unit)? = null,
   onDetails: ((String) -> Unit)? = null,
@@ -133,6 +135,9 @@ internal fun librarySelectionToolbar(
             }
             if (count == 1 && !chosen.single().locked && !hasUnsupported && onShare != null) {
               add(FluidContextAction(share, icon = FluidIcons.Share) { onShare(chosen.single().id) })
+            }
+            if (count in 2..MAX_SHARED_NOTES && chosen.none { it.locked } && !hasUnsupported && onShareMany != null) {
+              add(FluidContextAction(share, icon = FluidIcons.Share) { onShareMany(chosen.map { it.id }) })
             }
             if (count == 1 && !hasUnsupported && onDetails != null) {
               add(FluidContextAction(details, icon = FluidIcons.Info) { onDetails(chosen.single().id) })

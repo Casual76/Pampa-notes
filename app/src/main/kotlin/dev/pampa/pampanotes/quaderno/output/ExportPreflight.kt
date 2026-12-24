@@ -20,6 +20,8 @@ internal data class ContinuousSheetInfo(
   val autoBreaks: List<Float>,
   val slices: List<PrintSlice> = emptyList(),
   val requested: List<Float>? = null,
+  /** Its place in a note with other pages, or null where it is the only sheet. */
+  val number: Int? = null,
 ) {
   val key: String get() = breakKey(noteId, pageId)
 }

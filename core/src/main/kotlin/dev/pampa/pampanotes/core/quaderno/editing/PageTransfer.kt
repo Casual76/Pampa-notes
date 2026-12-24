@@ -30,7 +30,8 @@ internal fun EditingState.prepareDuplicates(ids: List<String>): PageTransfer? {
   return document.copy(pages = pages).checkedTransfer(pages.indexOfFirst { it.id == originals.first().id } + 1)
 }
 
-private fun NotePage.duplicated(): NotePage {
+/** The same page as another one: nothing in it has the name of before, and the voice stays with the first. */
+internal fun NotePage.duplicated(): NotePage {
   val photos = images.associate { it.id to newId() }
   return copy(
     id = newId(),
