@@ -127,8 +127,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var rulerSheetDirX = 0.0
   private var rulerSheetDirY = 0.0
   private var rulerDragTravelled = 0.0
-  /** The fingers which were holding the ruler when the pen came down. */
-  private var rulerHolders = emptyList<Int>()
+  /** The fingers which were holding the ruler when the pen came down, and still are. Null when the pen found nobody. */
+  private var rulerHolders: List<Int>? = null
   private var rulerHeldAs = RulerMode.NONE
   private var lastRulerBadgeTapMs = 0L
   private var eyedropping = false
@@ -509,7 +509,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
     if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) pinched = true
     tracker.addMovement(event)
-    if (stylus && rulerHolders.isNotEmpty()) rulerHolders = rulerHolders.filter { id ->
+    if (stylus) rulerHolders = rulerHolders?.filter { id ->
       // A finger which left does not come back with its number, and a hand is not a finger any more.
       val at = event.findPointerIndex(id)
       at >= 0 && !isPalm(event, at) && !(at == index && event.actionMasked == MotionEvent.ACTION_POINTER_UP)
@@ -527,7 +527,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         clearHover()
-        rulerHolders = emptyList()
+        rulerHolders = null
         val isFinger = !event.isStylus(index) && event.getToolType(index) != MotionEvent.TOOL_TYPE_MOUSE &&
           !isPalm(event, index, MULTI_CONTACT_DP)
         val downPt = event.screen(index)
@@ -582,10 +582,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         trackTap(event, index)
         if (stylus) return true
         val holding = when {
-          !event.isStylus(index) -> emptyList()
+          !event.isStylus(index) -> null
           rulerMode == RulerMode.TWO_FINGER -> listOf(rulerTwoId0, rulerTwoId1)
           rulerMode != RulerMode.NONE -> listOf(pointer)
-          else -> emptyList()
+          else -> null
         }
         rulerHeldAs = rulerMode
         stopGesture(notify = false)
@@ -612,12 +612,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
             if (liftedId == rulerTwoId0 || liftedId == rulerTwoId1) {
               val otherId = if (liftedId == rulerTwoId0) rulerTwoId1 else rulerTwoId0
               val remainingIdx = event.findPointerIndex(otherId)
-              if (remainingIdx >= 0 && !isPalm(event, remainingIdx)) {
-                rulerMode = RulerMode.DRAG
-                pointer = otherId
-                last = event.screen(remainingIdx)
-                rulerTwoId0 = -1
-                rulerTwoId1 = -1
+              val ruler = sheet.effectiveRuler
+              if (ruler != null && remainingIdx >= 0 && !isPalm(event, remainingIdx)) {
+                holdRuler(event, remainingIdx, ruler, RulerMode.DRAG)
                 sheet.invalidate()
                 return true
               } else {
@@ -1722,9 +1719,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
    * is left of a hold which cannot go on does nothing until the next touch, instead of zooming the page.
    */
   private fun takeRulerBack(event: MotionEvent, lifted: Int) {
-    val holders = rulerHolders
-    rulerHolders = emptyList()
-    if (holders.isEmpty() || event.actionMasked != MotionEvent.ACTION_POINTER_UP) return
+    // Without a hold there is nothing to take back, and two fingers zoom as always.
+    val holders = rulerHolders ?: return
+    rulerHolders = null
+    if (event.actionMasked != MotionEvent.ACTION_POINTER_UP) return
     val ruler = sheet.effectiveRuler
     val still = holders.map(event::findPointerIndex).filter { it >= 0 && it != lifted && !isPalm(event, it) }
     awaitingContact = ruler == null || still.isEmpty()
@@ -2273,7 +2271,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   fun cancel() {
     fingers.clear()
-    rulerHolders = emptyList()
+    rulerHolders = null
     awaitingContact = true
     sheet.listening.cancelTap()
     sheet.writing.cancel()

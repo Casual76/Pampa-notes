@@ -660,6 +660,57 @@ internal class PenContactChecks(context: Context) {
       send(ACTION_MOVE, first, second, side)
       send(ACTION_POINTER_UP or third, first, second, side)
     }
+    // The hand changes its hold while the pen draws: whoever held the ruler is gone, and the page stays where it is.
+    open()
+    sheet.rulerVisible = true
+    try {
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      val alone = first.copy(x = 540f)
+      val left = finger.copy(x = 400f, y = 390f, id = 5)
+      val tip = pen.copy(x = 300f, y = 200f)
+      val view = sheet.transform
+      send(ACTION_DOWN, alone)
+      send(ACTION_POINTER_DOWN or next, alone, tip)
+      send(ACTION_MOVE, alone, tip.copy(x = 420f))
+      send(ACTION_POINTER_DOWN or third, alone, tip.copy(x = 420f), left)
+      send(ACTION_POINTER_DOWN or fourth, alone, tip.copy(x = 420f), left, second)
+      send(ACTION_POINTER_UP, alone, tip.copy(x = 420f), left, second)
+      send(ACTION_POINTER_UP, tip.copy(x = 420f), left, second)
+      assertEquals(1, sheet.page.strokes.size)
+      send(ACTION_MOVE, left, second)
+      send(ACTION_MOVE, left, second.copy(x = 730f))
+      assertEquals(view, sheet.transform)
+      send(ACTION_POINTER_UP or next, left, second.copy(x = 730f))
+      send(ACTION_UP, left)
+      // A new gesture away from the ruler zooms as always.
+      val low = finger.copy(x = 400f, y = 600f, id = 5)
+      val wide = finger.copy(x = 700f, y = 600f, id = 9)
+      send(ACTION_DOWN, low)
+      send(ACTION_POINTER_DOWN or next, low, wide)
+      send(ACTION_MOVE, low, wide.copy(x = 760f))
+      send(ACTION_MOVE, low, wide.copy(x = 860f))
+      assertNotEquals(view, sheet.transform)
+      send(ACTION_POINTER_UP or next, low, wide.copy(x = 860f))
+      send(ACTION_UP, low)
+    } finally { sheet.rulerVisible = false }
+    // Letting the ruler go is not a second touch on its middle, after the one of the pen.
+    open()
+    sheet.rulerVisible = true
+    try {
+      sheet.ruler = SheetRuler.centeredIn(1080.0, 780.0, density.toDouble())
+      val middle = first.copy(x = 515f)
+      val tip = pen.copy(x = 560f, y = 385f)
+      send(ACTION_DOWN, middle)
+      send(ACTION_POINTER_DOWN or next, middle, second)
+      send(ACTION_POINTER_DOWN or third, middle, second, tip)
+      send(ACTION_POINTER_UP or third, middle, second, tip)
+      send(ACTION_POINTER_UP or next, middle, second)
+      send(ACTION_UP, middle)
+      assertEquals(0, requireNotNull(sheet.ruler).displayDegrees)
+      now += 1_000
+      repeat(2) { send(ACTION_DOWN, first.copy(x = 540f)); send(ACTION_UP, first.copy(x = 540f)) }
+      assertEquals("two real touches still turn it", 45, requireNotNull(sheet.ruler).displayDegrees)
+    } finally { sheet.rulerVisible = false }
     // A finger which left and another one far from the ruler, which Android gives the same number.
     open()
     sheet.rulerVisible = true
