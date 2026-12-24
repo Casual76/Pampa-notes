@@ -42,8 +42,8 @@ internal class InkPaster(private val cacheDir: File) {
     allowed: () -> Boolean = { true },
   ): Outcome {
     if (entry == null) return Outcome.Empty
-    fun available() = entry.isCurrent && allowed() &&
-      (!entry.protectedNote || (session.noteId == entry.noteId && session.state.value.document.info.locked))
+    fun available() = entry.isCurrent && allowed() && (if (entry.own) session.noteId == entry.noteId
+      else !entry.protectedNote || session.noteId == entry.noteId && session.state.value.document.info.locked)
     if (!available()) return Outcome.Refused
     val page = session.state.value.page.takeIf { it.id == pageId } ?: return Outcome.Refused
     // Prima si guarda, senza toccare niente: una foto ancora in viaggio fa aspettare tutto l'incolla.
@@ -96,7 +96,11 @@ internal class InkPaster(private val cacheDir: File) {
       }
       if (!available() || session.state.value.page !== page) return Outcome.Refused
       if (group == null) return Outcome.Pasted(emptySet(), missing)
-      val placed = InkClip.place(group, page, at) ?: return Outcome.TooLarge
+      // What was cut here only changes place, and keeps the minute in which it was written.
+      val voices = if (!entry.cut || entry.noteId != session.noteId) emptyMap() else session.state.value.document.let { note ->
+        note.recordings.flatMap { it.parts }.associateTo(hashMapOf()) { it.id to it.durationMs }.apply { note.draft?.let { put(it.partId, Long.MAX_VALUE / 2) } }
+      }
+      val placed = InkClip.place(group, page, at, voices) ?: return Outcome.TooLarge
       val cleanup = folder
       val onSaved: () -> Unit = if (files.isNotEmpty()) ({ cleanup?.deleteRecursively() }) else ({})
       val result = synchronized(session) {

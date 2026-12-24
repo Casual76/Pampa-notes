@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <plurals name="qlottoce_backup_ink">
+    <item quantity="one">I tratti recuperati di una nota non sono nel backup: %2$s. Aprila, salvali e rifai il backup.</item>
+    <item quantity="other">I tratti recuperati di %1$d note non sono nel backup: %2$s. Aprile, salvali e rifai il backup.</item>
+  </plurals>
+  <plurals name="qlottoce_ink_more">
+    <item quantity="one">un’altra</item>
+    <item quantity="other">altre %1$d</item>
+  </plurals>
+  <plurals name="qlottoce_ink_locked">
+    <item quantity="one">una protetta</item>
+    <item quantity="other">%1$d protette</item>
+  </plurals>
+  <plurals name="qlottoce_ink_trashed">
+    <item quantity="one">una nel cestino, da ripristinare prima</item>
+    <item quantity="other">%1$d nel cestino, da ripristinare prima</item>
+  </plurals>
+</resources>

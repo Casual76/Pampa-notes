@@ -121,7 +121,12 @@ internal class SelectionCommands(private val sheet: NotebookSheet) {
       strokes = source.strokes.filterNot { it.id in removable },
       images = source.images.filterNot { !it.locked && it.id in removable },
     )
-    if (!InkClipboard.cutIfCurrent(entry, copied) { sheet.cut(edited) }) {
+    if (removable.isEmpty()) {
+      // Nothing of it could be copied, and nothing goes away.
+      sheet.onCutKept(kept.size)
+      return
+    }
+    if (!InkClipboard.cutIfCurrent(entry, copied) { sheet.cut(edited); sheet.page !== source }) {
       sheet.onPictureNotice(R.string.qn_cut_cancelled)
     } else if (sheet.page === source && removable.isNotEmpty()) {
       notifyKept(entry)

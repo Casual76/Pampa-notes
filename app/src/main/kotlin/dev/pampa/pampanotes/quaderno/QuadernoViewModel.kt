@@ -75,6 +75,9 @@ import dev.pampa.pampanotes.quaderno.library.forDisplay
 import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
+import dev.pampa.pampanotes.quaderno.editor.TableDraft
+import dev.pampa.pampanotes.quaderno.editor.sanitizeTableRows
+import dev.pampa.pampanotes.quaderno.editor.writeTable
 import dev.pampa.pampanotes.quaderno.editor.EditorPlace
 import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
 import dev.pampa.pampanotes.quaderno.editor.ThumbnailCache
@@ -235,6 +238,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     store.onNotePurged = { id ->
       ThumbnailCache.forget(id)
+      viewModelScope.launch(Dispatchers.Main.immediate) { heldTables.remove(id) }
+      InkClipboard.noteGone(context, id)
       viewModelScope.launch(Dispatchers.Main.immediate) { pdfSearch.revoke(id) }
       changeIndex {
         searchFlushJob?.cancel()
@@ -396,7 +401,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val unsupportedRelocked get() = unsupportedOpen?.info?.let { it.locked && it.id !in unlockedNoteIds } == true
   var busy by mutableStateOf(false)
     private set
-  var message by mutableStateOf<String?>(null)
+  private var said by mutableStateOf<String?>(null)
+  /** Ink which could not be put back. It is said after every other message, and none of them takes its place: that a voice has come back
+   * does not say that the page has. */
+  private var loss by mutableStateOf<String?>(null)
+  var message: String?
+    get() = said ?: loss
+    set(value) { said = value }
   var preview by mutableStateOf<ImportPreview?>(null)
     private set
   var samsungReview by mutableStateOf<SamsungReview?>(null)
@@ -736,12 +747,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     report
   }
 
+  private fun afterwards(text: String) { loss = listOfNotNull(loss, text).distinct().joinToString("\n\n") }
+
   private fun showInkReport(ink: InkRecoveryReport) {
-    if (message != null || separateInk != null) return
+    // What the open note has set aside is offered on its own, and the prompt says it better. The rest has gone.
+    val gone = if (separateInk == null) ink.interrupted else ink.interrupted - ink.aside
     when {
-      ink.unavailable -> warnInkUnavailable()
-      ink.interrupted > 0 -> message = context.getString(R.string.qn_ink_interrupted)
-      ink.restoredStrokes > 0 -> message = context.getString(R.string.qn_ink_recovered)
+      gone > 0 -> afterwards(context.getString(R.string.qn_ink_interrupted))
+      ink.unavailable && !inkWarningShown -> {
+        inkWarningShown = true
+        afterwards(context.getString(R.string.qn_ink_unavailable))
+      }
+      ink.restoredStrokes > 0 && message == null && separateInk == null -> message = context.getString(R.string.qn_ink_recovered)
     }
   }
 
@@ -780,8 +797,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         failure = error
       }
       upkeepTrash()
-      failure?.let { throw it }
+      InkClipboard.sweepCuts(context, store::hasStoredFile)
+      // Also when the note does not open: what has been lost is not said twice.
       showInkReport(ink)
+      failure?.let {
+        // What has been said of the voice is not said again: the error comes first, and does not take its place.
+        said?.let(::afterwards)
+        throw it
+      }
     }
     player.permit = ::mayListen
     viewModelScope.launch {
@@ -1351,16 +1374,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private suspend fun recoverBeforeChanges(ids: Collection<String>) {
     var restored = 0
     var interrupted = 0
-    for (id in ids) {
-      if (!store.waitingForInk(id)) continue
-      val report = restoreInk(id)
-      if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
-      restored += report.restoredStrokes
-      interrupted += report.interrupted
+    var aside = 0
+    try {
+      for (id in ids) {
+        if (!store.waitingForInk(id)) continue
+        val report = restoreInk(id)
+        if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
+        restored += report.restoredStrokes
+        interrupted += report.interrupted
+        aside += report.aside
+      }
+      if (restored > 0) refresh()
+    } finally {
+      // A damaged run has already been isolated. This may be the only chance to report it, also when the note after it stops all.
+      if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted, aside = aside))
     }
-    if (restored > 0) refresh()
-    // A damaged run has already been isolated. This may be the only chance to report it.
-    if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted))
   }
 
   private suspend fun loadVisible(id: String): NotebookDocument {
@@ -1527,6 +1555,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // D54 · Se una nota bloccata viene riaperta da recupero/morte processo senza autenticazione in memoria, parte coperta.
     if (relocked) QuadernoMetrics.cancelOpen(document.info.id)
     saved["note"] = document.info.id
+    restoreCut()
+    if (!relocked) bringTableBack(active)
     device.open(document.info.id, now())
     pageObserver?.cancel()
     pageObserver = viewModelScope.launch {
@@ -2535,6 +2565,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title, targetNoteId = info.id)) {
         if (session === active && activeLocked) {
           access = access.grant(info.id)
+          restoreCut()
+          bringTableBack(active)
           uncovered(active)
         }
       }
@@ -2590,7 +2622,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       access = access.settle(id, result.published)
       if (activeLocked) NotebookListeningService.letGo(player)
       if (!activeLocked || relocked) revokeClipboard(id)
-      if (relocked) clearSensitiveOverlaysAndCaches()
+      if (relocked) clearSensitiveOverlaysAndCaches() else restoreCut()
       if (activeLocked) {
         // Può mancare anche onNoteChanged se il file è stato installato senza conferma.
         val doc = active.state.value.document
@@ -2614,6 +2646,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** What was cut from this note and not pasted yet comes back into the clipboard, for this note: after a restart, or when it can be seen again. */
+  private fun restoreCut() {
+    val active = session?.takeUnless { relocked } ?: return
+    InkClipboard.restore(context, active.noteId, stillThere = { ids ->
+      active.state.value.document.pages.any { page -> page.strokes.any { it.id in ids } || page.images.any { it.id in ids } }
+    }) { session === active && !relocked }
+  }
+
   private fun revokeClipboard(id: String) {
     NoteTextClipboard.revoke(context, id)
     if (InkClipboard.entry?.noteId == id) InkClipboard.clearAsync(context)
@@ -2624,7 +2664,31 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     session === active && !relocked && activeLocked == protectedNote &&
       active.state.value.document.info.locked == protectedNote
 
+  /** Cells of a protected note which could not enter it, because they do not fit or the note has changed: they are asked about again when it opens. */
+  private val heldTables = HashMap<String, Pair<Pair<String, String>, TableDraft>>()
+
+  private fun bringTableBack(active: NotebookSession) {
+    val (ids, draft) = heldTables.remove(active.noteId) ?: return
+    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    draft.follow(table)
+    editorDrafts.bringBack(ids, draft)
+  }
+
+  /** The cells which are being written enter the note, as a step to undo: Android can close the app from here on, and a protected note is covered. */
+  private fun keepTable() {
+    val active = session?.takeUnless { relocked } ?: return
+    val ids = editorDrafts.editingTable ?: return
+    val draft = editorDrafts.table?.takeIf { it.id == ids.second && it.touched } ?: return
+    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    draft.follow(table)
+    val problem = if (draft.passed) null else active.writeTable(context, ids, sanitizeTableRows(draft.rows), draft.headerRow)
+    if (!draft.passed && problem == null) return
+    if (activeLocked) heldTables[active.noteId] = ids to draft
+    draft.problem = problem
+  }
+
   fun onAppBackground() {
+    keepTable()
     separateInk = null
     foregroundGeneration.value = null
     access = access.stopped()
@@ -3951,7 +4015,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase)
             }
             device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
-            message = context.resources.getQuantityString(R.plurals.qlottobi_backup_created, version.notes, version.notes)
+            val waiting = store.notesWithWaitingInk().let { ids -> catalog.notes.filter { it.id in ids } }
+            message = context.resources.getQuantityString(R.plurals.qlottobi_backup_created, version.notes, version.notes) +
+              if (waiting.isEmpty()) "" else "\n\n" + context.resources.getQuantityString(R.plurals.qlottoce_backup_ink, waiting.size, waiting.size,
+                waitingNames(waiting))
           }
           LocalBackupAction.VERIFY -> {
             val result = withContext(Dispatchers.IO) {
@@ -3968,6 +4035,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           LocalBackupAction.RESTORE -> {
             val notesBegun = AtomicBoolean(false)
             var restoreCompleted = false
+            val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
             val restored = try {
               LocalBackupManager.restoreFromTree(
                 context,
@@ -3979,6 +4047,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
                   notesBegun.set(true)
                   runBlocking { applyRestoredBackupFolders(folders) }
                 },
+                onArrival = arrived::add,
               ) { _ ->
                 authenticating = true
                 try {
@@ -3997,6 +4066,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             } finally {
               if (!restoreCompleted && notesBegun.get()) {
                 withContext(NonCancellable) {
+                  refresh()
+                  // A folder which is in the trash here would hide what has just come back into it, also when the rest has not come.
+                  reviveFolders(arrived.toList())
                   access = access.stopped()
                   syncSearchIndexAsync()
                   refresh()
@@ -4004,6 +4076,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
               }
             }
             applyRestoredBackupFolders(restored.folders)
+            refresh()
+            reviveFolders(arrived.toList())
             access = access.stopped()
             syncSearchIndexAsync()
             refresh()
@@ -4022,6 +4096,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  private fun waitingNames(notes: List<NoteInfo>): String {
+    fun counted(text: Int, count: Int) = if (count == 0) null else context.resources.getQuantityString(text, count, count)
+    val named = notes.filter { !it.locked && it.trashedAt == null }
+    return (named.take(5).map { "«${it.title.ifBlank { context.getString(R.string.note_untitled) }}»" } + listOfNotNull(
+      counted(R.plurals.qlottoce_ink_more, (named.size - 5).coerceAtLeast(0)),
+      counted(R.plurals.qlottoce_ink_locked, notes.count { it.locked && it.trashedAt == null }),
+      counted(R.plurals.qlottoce_ink_trashed, notes.count { it.trashedAt != null }))).joinToString(", ")
+  }
+
   private suspend fun applyRestoredBackupFolders(folders: LibraryPreferences) {
     if (folders.folders.isNotEmpty() || folders.papers.isNotEmpty() ||
       folders.spacings.isNotEmpty() || folders.tints.isNotEmpty() ||
@@ -4038,6 +4121,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null
+    InkClipboard.leave(active.noteId)
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
@@ -4766,7 +4850,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun dismissMessage() {
-    message = null
+    if (said != null) said = null else loss = null
     pdfRetry = null
     retryDelivery = null
   }

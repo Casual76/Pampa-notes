@@ -24,6 +24,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -48,6 +49,8 @@ internal data class LocalBackupRestoreResult(
   val restoredNotes: Int,
   val lockedNotes: Int,
   val folders: LibraryPreferences,
+  /** The notes which hold what came back, in this library. */
+  val noteIds: Set<String> = emptySet(),
 )
 
 /**
@@ -158,6 +161,10 @@ internal object LocalBackupManager {
     passphrase: CharArray,
     generationId: UUID? = null,
     beforeNotes: (LibraryPreferences) -> Unit = {},
+    /** Each note which holds something that came back, as soon as it does: what comes after can fail. */
+    onArrival: (String) -> Unit = {},
+    /** Throws when nobody waits for the notes any more. */
+    check: () -> Unit = {},
     localProtectionReady: () -> Boolean,
   ): LocalBackupRestoreResult {
     require(passphrase.size >= 6) { "Frase segreta troppo corta" }
@@ -197,8 +204,12 @@ internal object LocalBackupManager {
       }
 
       val existing = store.catalog().notes.associateBy { it.id }
+      // Each of these can be here by its own name: it is not the copy of another one.
+      val names = sections.flatMapTo(hashSetOf()) { section -> File(File(dest, section), "notes").list().orEmpty().map { it.removeSuffix(".pn") } }
       var lockedCount = 0
       var foldersGiven = false
+      val arrived = linkedSetOf<String>()
+      fun arrived(id: String) { arrived += id; onArrival(id) }
 
       for (section in sections) {
         val area = File(dest, section)
@@ -206,6 +217,7 @@ internal object LocalBackupManager {
         val notesDir = File(area, "notes")
         for (pn in notesDir.listFiles().orEmpty().sortedBy { it.name }) {
           if (!pn.isFile || !pn.name.endsWith(".pn")) continue
+          check()
           val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
           // Lotto BK · Prima le cartelle: se Android chiude l'app a metà, le note già tornate si vedono lo stesso.
           if (!foldersGiven) {
@@ -215,16 +227,25 @@ internal object LocalBackupManager {
           try {
             val local = existing[doc.info.id]
             val hasUnreadableLocalFile = local == null && store.hasStoredFile(doc.info.id)
-            if (local != null && store.sameContent(doc)) {
+            check()
+            if (local != null && store.sameContent(doc, check)) {
               // Già rimessa da un tentativo interrotto, e da allora uguale: una seconda copia non salva niente in più.
+              arrived(local.id)
             } else if (local == null && !hasUnreadableLocalFile) {
               // Ripristino pulito su dispositivo vuoto o nota assente: conserva ID, cartella e blocco D54, 0 trascrizioni.
-              store.save(doc.copy(revision = 0L), assets)
+              arrived(store.save(doc.copy(revision = 0L), assets).info.id)
             } else {
               // Nota già presente localmente (anche corrotta/illeggibile): non sovrascrivere mai lavoro locale silenziosamente.
               val copyTitle = boundedBackupTitle(doc.info.title)
-              if (existing.values.any { it.title == copyTitle && store.isCopyOf(it.id, doc) }) {
+              // One which has been thrown away is not this version come back, and neither is the copy of another note.
+              val already = existing.values.firstOrNull {
+                it.title == copyTitle && it.id !in arrived && it.id !in names && (it.trashedAt == null || doc.info.trashedAt != null) &&
+                  (it.locked || !doc.info.locked && local?.locked != true) && store.isCopyOf(it.id, doc, check)
+              }
+              check()
+              if (already != null) {
                 // Lotto BK · Questa versione è già tornata come copia: ripetere il ripristino non ne aggiunge un'altra.
+                arrived(already.id)
               } else if (hasUnreadableLocalFile || doc.info.trashedAt != null) {
                 // Evita di aprire un `.pn` locale corrotto (o di chiamare `duplicateContent` su una nota nel cestino):
                 // salva con nuovo ID preservando cartella, stato cestino e blocco D54, anche se messo dopo il backup.
@@ -232,9 +253,9 @@ internal object LocalBackupManager {
                   info = doc.info.copy(id = newId(), title = copyTitle, locked = doc.info.locked || local?.locked == true),
                   revision = 0L,
                 )
-                store.save(reassigned, assets)
+                arrived(store.save(reassigned, assets).info.id)
               } else {
-                store.saveLocalCopy(doc, assets, copyTitle)
+                arrived(store.saveLocalCopy(doc, assets, copyTitle).info.id)
               }
             }
             restoredCount++
@@ -244,7 +265,7 @@ internal object LocalBackupManager {
           }
         }
       }
-      return LocalBackupRestoreResult(targetVersion, restoredCount, lockedCount, restoredFolders)
+      return LocalBackupRestoreResult(targetVersion, restoredCount, lockedCount, restoredFolders, arrived)
     } finally {
       dest.deleteRecursively()
       assetScratch.deleteRecursively()
@@ -252,12 +273,28 @@ internal object LocalBackupManager {
   }
 
   /** La nota locale con lo stesso id è questa, a parte il numero di revisione. Se non si legge, non lo è. */
-  private fun NotebookStore.sameContent(doc: NotebookDocument): Boolean =
-    runCatching { load(doc.info.id).copy(revision = doc.revision) == doc }.getOrDefault(false)
+  private fun NotebookStore.sameContent(doc: NotebookDocument, check: () -> Unit): Boolean =
+    readable { load(doc.info.id).copy(revision = doc.revision) == doc && whole(doc.info.id, doc, check) }
+
+  /** What cannot be read is another version. Who has gone away is not. */
+  private fun readable(read: () -> Boolean): Boolean = try {
+    read()
+  } catch (cancelled: java.util.concurrent.CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    false
+  }
+
+  /** Its photos and voices are read to the end: a card can be right over bytes which are not, and then the good ones are in the backup. */
+  private fun NotebookStore.whole(id: String, doc: NotebookDocument, check: () -> Unit): Boolean {
+    for (asset in doc.assets()) if (asset.sha256 !in doc.missingMedia) verifyAsset(id, asset, check)
+    return true
+  }
 
   /** La nota [id] è una copia di [doc] fatta da un ripristino, e da allora nessuno l'ha cambiata. */
-  private fun NotebookStore.isCopyOf(id: String, doc: NotebookDocument): Boolean =
-    runCatching { load(id).hasTheContentOf(doc) }.getOrDefault(false)
+  private fun NotebookStore.isCopyOf(id: String, doc: NotebookDocument, check: () -> Unit): Boolean =
+    readable { load(id).hasTheContentOf(doc) && whole(id, doc, check) }
 
   // ── Bridge SAF (`OpenDocumentTree`) ────────────────────────────────────────────────────────────────────
 
@@ -330,6 +367,7 @@ internal object LocalBackupManager {
     passphrase: CharArray,
     generationId: UUID? = null,
     beforeNotes: (LibraryPreferences) -> Unit = {},
+    onArrival: (String) -> Unit = {},
     authorizeProtection: suspend (BackupVersion) -> Boolean,
   ): LocalBackupRestoreResult {
     var work: File? = null
@@ -362,6 +400,8 @@ internal object LocalBackupManager {
           passphrase = passphrase,
           generationId = verified.latest.id,
           beforeNotes = beforeNotes,
+          onArrival = onArrival,
+          check = { ensureActive() },
           localProtectionReady = { ready },
         )
       }

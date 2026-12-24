@@ -173,6 +173,19 @@ internal fun TableEditSheet(
   drafts: EditorDrafts = remember { EditorDrafts() },
 ) {
   val title = stringResource(R.string.qn6_table_edit_title)
+  /** Back, Esc and a touch outside keep what has been written, as leaving a cell does elsewhere. Only «Annulla» throws it away. */
+  fun leave() {
+    val draft = drafts.table
+    if (draft != null && draft.touched) {
+      // The note has changed under these cells: which ones stay is asked by the sheet, with its two buttons.
+      if (draft.passed) return
+      val problem = onSave(sanitizeTableRows(draft.rows), draft.headerRow)
+      draft.problem = problem
+      if (problem != null) return
+    }
+    drafts.clearTable()
+    onDismiss()
+  }
   val content = editorItemContent<TextTable> { active ->
     // H2 · Bozze in memoria sul ViewModel (`drafts`) anziché `rememberSaveable`: sopravvive alla rotazione senza
     // scrivere mai fino a 100k caratteri o testi D54 nel Bundle di SavedInstanceState (`TransactionTooLargeException`).
@@ -183,26 +196,22 @@ internal fun TableEditSheet(
     val rows = draft.rows
     val headerRow = draft.headerRow
     val at = draft.cell
-    var problem by remember(draft) { mutableStateOf<Int?>(null) }
     // What did not enter is not lost in silence. The next change which does enter takes the message away.
     var full by remember(draft) { mutableStateOf(false) }
     LaunchedEffect(draft, active.rows, active.headerRow) { draft.follow(active) }
     LaunchedEffect(draft, rows, headerRow) {
-      problem = null
       full = false
     }
     val cols = rows.firstOrNull()?.size ?: 1
     WritingSheet(
       title = title,
-      modifier = Modifier.dismissPageSheetOnEscape {
-        drafts.clearTable()
-        onDismiss()
-      },
+      modifier = Modifier.dismissPageSheetOnEscape { leave() },
       actions = {
         FluidButton(
           text = stringResource(R.string.qn_apply),
           onClick = {
-            problem = onSave(sanitizeTableRows(rows), headerRow)
+            val problem = onSave(sanitizeTableRows(rows), headerRow)
+            draft.problem = problem
             if (problem == null) {
               drafts.clearTable()
               onDismiss()
@@ -225,7 +234,7 @@ internal fun TableEditSheet(
         "${stringResource(R.string.qn6_table_rows, rows.size)} · ${stringResource(R.string.qn6_table_cols, cols)}",
         style = MaterialTheme.typography.labelLarge,
       )
-      problem?.let {
+      draft.problem?.let {
         FluidInlineMessage(
           message = stringResource(it),
           tone = FluidTone.Danger,
@@ -332,10 +341,7 @@ internal fun TableEditSheet(
   // M6 · FluidGlassModalPortal(item = ...) mantiene il contenuto durante l'animazione di uscita senza lampi vuoti.
   FluidGlassModalPortal(
     item = table,
-    onDismissRequest = {
-      drafts.clearTable()
-      onDismiss()
-    },
+    onDismissRequest = ::leave,
     presentation = FluidGlassModalPresentation.Sheet,
     paneTitle = title,
     content = content,
@@ -370,7 +376,7 @@ private fun TableLineMenu(
   }
 }
 
-private fun sanitizeTableRows(rows: List<List<String>>): List<List<String>> {
+internal fun sanitizeTableRows(rows: List<List<String>>): List<List<String>> {
   var remaining = TextTable.MAX_TABLE_CHARS
   return rows.map { row ->
     row.map { raw ->

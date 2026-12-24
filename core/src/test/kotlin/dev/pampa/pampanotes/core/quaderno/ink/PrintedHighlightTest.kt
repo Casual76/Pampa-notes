@@ -51,6 +51,25 @@ class PrintedHighlightTest {
     assertEquals(1, twice.strokes.size)
   }
 
+  /** Lotto CE · Recoloured in the evening, a line is still the one which was highlighted while the teacher spoke of it. */
+  @Test fun aLineKeepsTheMinuteInWhichItWasHighlighted() {
+    val then = AudioAnchor("lezione", 5_000)
+    val now = AudioAnchor("lezione", 90_000)
+    val page = PrintedHighlight.mark(NotePage(), listOf(line(100f, 500f)), yellow, then)
+    for (later in listOf(null, now)) {
+      val again = PrintedHighlight.mark(page, listOf(line(100f, 500f), line(100f, 400f, 130f)), green, later)
+      assertEquals(listOf(then, later), again.strokes.map { it.audio })
+      assertEquals(listOf(green, green), again.strokes.map { it.color })
+    }
+    // Of a line which was white for the most part, the minute is the one of now. What is left of the old one keeps its own.
+    val longer = PrintedHighlight.mark(PrintedHighlight.mark(NotePage(), listOf(line(100f, 200f)), yellow, then), listOf(line(150f, 500f)), green, now)
+    assertEquals(listOf(100f to 150f to then, 150f to 500f to now), longer.strokes.map { it.reach to it.audio })
+    // In three pieces, and none of them is half of it.
+    val pieces = PrintedHighlight.mark(page, listOf(line(240f, 360f)), green, null)
+    assertEquals(3, pieces.strokes.size)
+    assertEquals(listOf(then), PrintedHighlight.mark(pieces, listOf(line(100f, 500f)), yellow, now).strokes.map { it.audio })
+  }
+
   @Test fun itIsTakenAwayOnlyFromTheseWords() {
     val page = PrintedHighlight.mark(NotePage(), listOf(line(100f, 500f), line(100f, 500f, 124f)), yellow)
     val left = PrintedHighlight.clear(page, listOf(line(98f, 503f)))

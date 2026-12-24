@@ -110,6 +110,12 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   var lastAppliedInitialQuery: String? = null
   var lastAppliedInitialPdf: Boolean? = null
 
+  /** A table which was put aside while its note was covered, with the reason for which it is still to be saved. */
+  fun bringBack(ids: Pair<String, String>, draft: TableDraft) {
+    table = draft
+    editingTable = ids
+  }
+
   fun clearTable() {
     table = null
   }
@@ -146,8 +152,15 @@ internal class TableDraft(table: TextTable) {
   /** The note changed under these cells, which had already been touched: applied, they would take the place of the new ones. */
   var passed by mutableStateOf(false)
     private set
+  private var failure by mutableStateOf<Triple<Int, List<List<String>>, Boolean>?>(null)
+  /** Why it could not be saved as it is now. With the next change it is another table, and may be. */
+  var problem: Int?
+    get() = failure?.takeIf { it.second == rows && it.third == headerRow }?.first
+    set(value) { failure = value?.let { Triple(it, rows, headerRow) } }
   private var began = table.rows to table.headerRow
   private var followed = began
+  /** Something has been written which the note does not have. */
+  val touched get() = rows to headerRow != began
 
   fun change(next: List<List<String>>, row: Int = cell.first, column: Int = cell.second) {
     rows = next

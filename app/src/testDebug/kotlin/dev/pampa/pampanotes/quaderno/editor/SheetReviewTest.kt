@@ -481,7 +481,7 @@ class SheetReviewTest {
     assertNotEquals("image/png", clipboard.primaryClipDescription?.getMimeType(0))
     InkClipboard.clearAsync(context)
     assertFalse(entry.isCurrent)
-    assertFalse(InkClipboard.cutIfCurrent(entry) { fail() })
+    assertFalse(InkClipboard.cutIfCurrent(entry) { fail(); false })
     assertTrue(InkClipboard.directory(context).listFiles().isNullOrEmpty())
   }
 

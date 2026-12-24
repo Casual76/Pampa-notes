@@ -679,6 +679,9 @@ internal fun NotebookEditor(
             val plural = if (outcome.ids.isEmpty()) R.plurals.qn_paste_ink_photos_lost
               else R.plurals.qn_paste_ink_partial
             onNoticeText(resources.getQuantityString(plural, outcome.missingPhotos, outcome.missingPhotos))
+          } else if (session.flush() && session.state.value.document.pages.sumOf { p -> p.strokes.count { it.id in outcome.ids } + p.images.count { it.id in outcome.ids } } == outcome.ids.size) {
+            // Saved with it, and not after an undo which has taken it away again.
+            InkClipboard.placed(entry)
           }
         }
       }

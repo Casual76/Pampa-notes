@@ -199,10 +199,16 @@ class InkRecoveryFlowTest {
     val model = launch()
     assertTrue(model.store.waitingForInk(expected.info.id))
     runBlocking { app.libraryPreferences.updateData { it.copy(folders = mapOf("parked" to LibraryFolder("Documenti"))) } }
-    rule.runOnUiThread { model.dismissMessage(); model.open(expected.info.id) }
+    // The good news about the voice is on the screen. The bad one about the ink comes after it, and is not swallowed.
+    rule.runOnUiThread { model.message = "Voce recuperata"; model.open(expected.info.id) }
     ready(model)
     assertTrue(model.session!!.state.value.page.strokes.isEmpty())
+    assertEquals("Voce recuperata", model.message)
+    // Whatever is said after it, it is still to be read.
+    rule.runOnUiThread { model.message = "Tag aggiornati"; model.dismissMessage() }
     assertEquals(app.getString(R.string.qn_ink_interrupted), model.message)
+    rule.runOnUiThread { model.dismissMessage() }
+    assertNull(model.message)
     assertFalse(model.store.waitingForInk(expected.info.id))
   }
 
@@ -269,6 +275,7 @@ class InkRecoveryFlowTest {
     rule.waitForIdle()
     assertNull(model.separateInk)
     assertTrue(outside.walk().any { it.name.endsWith(".head") })
+    assertEquals("a backup says that this ink is not in it", setOf(other.info.id), model.store.notesWithWaitingInk())
     rule.runOnUiThread { model.close() }
     ready(model)
     rule.runOnUiThread { model.open(other.info.id) }
@@ -276,6 +283,7 @@ class InkRecoveryFlowTest {
     rule.onNodeWithText(app.getString(R.string.qn_ink_copy_save)).performClick()
     ready(model)
     assertEquals(app.getString(R.string.qn_ink_copy_done), model.message)
+    assertTrue(model.store.notesWithWaitingInk().isEmpty())
     assertNull(model.separateInk)
     assertEquals(other, model.session!!.state.value.document)
     assertEquals(other, model.store.load(other.info.id))

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <plurals name="qlottoce_backup_ink">
+    <item quantity="one">The recovered strokes of one note are not in the backup: %2$s. Open it, save them and back up again.</item>
+    <item quantity="other">The recovered strokes of %1$d notes are not in the backup: %2$s. Open them, save the strokes and back up again.</item>
+  </plurals>
+  <plurals name="qlottoce_ink_more">
+    <item quantity="one">one more</item>
+    <item quantity="other">%1$d more</item>
+  </plurals>
+  <plurals name="qlottoce_ink_locked">
+    <item quantity="one">one protected</item>
+    <item quantity="other">%1$d protected</item>
+  </plurals>
+  <plurals name="qlottoce_ink_trashed">
+    <item quantity="one">one in the trash, to restore first</item>
+    <item quantity="other">%1$d in the trash, to restore first</item>
+  </plurals>
+</resources>

@@ -24,9 +24,22 @@ data class PrintedLine(val left: Float, val top: Float, val right: Float, val bo
  * another size: it is not over its words any more.
  */
 object PrintedHighlight {
-  /** What was highlighted from here under [lines] takes the new [color] instead of getting darker. */
+  /**
+   * What was highlighted from here under [lines] takes the new [color] instead of getting darker. A line which was already highlighted,
+   * for the most part, keeps the minute of the lesson it had: [audio] is for the new ones.
+   */
   fun mark(page: NotePage, lines: List<PrintedLine>, color: Int, audio: AudioAnchor? = null): NotePage {
-    val drawn = lines.mapNotNull { it.onPage(page)?.let { line -> stroke(line, color, audio) } }
+    val before = page.strokes.mapNotNull { stroke -> stroke.audio?.let { time -> stroke.band()?.let { it to time } } }
+    val drawn = lines.mapNotNull {
+      it.onPage(page)?.let { line ->
+        // In pieces, it is still the line which was highlighted then: what is left white of it counts, and not how many they are.
+        val had = before.filter { (band, _) -> band.lies(line) }.groupBy({ it.second }, { it.first }).mapValues { (_, bands) ->
+          val white = bands.fold(listOf(line.left to line.right)) { left, band -> left.minus(band.left, band.right) }
+          line.width - white.sumOf { (it.second - it.first).toDouble() }
+        }.maxByOrNull { it.value }?.takeIf { it.value >= line.width / 2 }
+        stroke(line, color, had?.key ?: audio)
+      }
+    }
     return if (drawn.isEmpty()) page else page.copy(strokes = without(page.strokes, lines) + drawn)
   }
 
