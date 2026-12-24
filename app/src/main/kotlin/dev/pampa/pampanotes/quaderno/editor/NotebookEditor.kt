@@ -529,7 +529,7 @@ internal fun NotebookEditor(
     val sheet = canvas ?: return
     val chosen = sheet.printed.chosen ?: return
     val current = session.state.value.page
-    if (readingOnly || current.id != chosen.pageId || current.pdf != chosen.words.source) {
+    if (readingOnly || current.id != chosen.pageId || current.pdf != chosen.words.source || current.pdfTurns != chosen.words.turns) {
       onNotice(R.string.qlottoca_refused)
       return
     }
@@ -1742,6 +1742,14 @@ internal fun NotebookEditor(
           focus.clearFocus()
           follow = false
           readPdf = true
+        })
+        // A page scanned on its side: it is put right with what is written on it.
+        if (!readingOnly && note.paginated && page.pdf != null) add(NoteCommand(R.string.qlottoe_page_rotate, FluidIcons.RotateRight) {
+          finish()
+          focus.clearFocus()
+          // At once, before a pen or a key can come between: what was being written has just ended.
+          if (session.turnPdfPages(setOf(page.id))) announceSheet(resources.getQuantityString(R.plurals.qlottocd_turned, 1, 1))
+          else onNotice(if (session.state.value.page.isTyped) R.string.qlottocd_turn_refused else R.string.qlottocd_turn_failed)
         })
         val editableImages = page.images.filterNot { page.isPaperBackgroundPhoto(it) }
         if (!readingOnly && editableImages.isNotEmpty()) {

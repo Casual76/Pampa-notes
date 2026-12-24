@@ -10,6 +10,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withRotation
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.aria.intersects
+import dev.pampa.pampanotes.core.quaderno.model.pdfPlace
 import dev.pampa.pampanotes.core.quaderno.model.Crop
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
@@ -135,7 +136,7 @@ internal class PrintGraphics(
       try {
         if (background != null) {
           require(background.width * background.height >= minOf(384_000, w * h)) { "Resa PDF insufficiente" }
-          if (selection != null) SelectedPixels(selection, 0f, 0f, page.width, page.height).apply(background)
+          if (selection != null) page.pdfPlace.let { SelectedPixels(selection, it.left, it.top, it.width, it.height, it.degrees) }.apply(background)
         }
         drawPaper(canvas, height, background)
       } finally {
