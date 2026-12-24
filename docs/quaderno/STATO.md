@@ -2,7 +2,95 @@
 
 [Piano principale](../../PIANO-QUADERNO.md) · [Decisioni](DECISIONI.md) · [Prova locale](VERIFICA-LOCALE.md) · [Criteri di accettazione](PROVE.md)
 
-**Punto di ripresa · 24/12/2026.** Ultimi lotti uniti da BP a BR, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-bp-a-br-2412). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+**Punto di ripresa · 24/12/2026.** Ultimi lotti uniti da BS a BX, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+
+## Verifica congiunta dei lotti da BS a BX (24/12)
+
+I lotti BS, BT, BU, BV, BW e BX erano già passati da una revisione indipendente ciascuno e dalle controprove sul banco. Sono stati uniti nello stesso ordine, un merge per lotto, e verificati insieme sulla composizione finale. I passaggi intermedi non hanno una suite propria.
+
+- **Gradle tramite la coda condivisa.** 3.070 test core e 2.546 app superati, 12 opzionali saltati. Build Quaderno, Debug, APK strumentali e lint riusciti con 0 errori, 258 avvisi e un suggerimento.
+- **Android 8 e 11 emulati.** Stesso APK su entrambi i sistemi, 45 prove superate su 45 per ciascuno: AA01, AB01, AC01, AD01, AE01, AF01, AF02, AG01, AH01, AI01, AJ01, AK01, AL01, AM01, AN01, AO01, AP01, AP02, AQ01, AQ02, AR01, AS01, AT01, AT02, AZ01, BA01, BN01, BO01, BR01, BU01, BW01, L01, N01, N02, N03, O01, R01, S01, S02, T01, V01, W01, Y01, Y02, Z01. Le misure di velocità non sono comprese, perché su questi emulatori non rappresentano un dispositivo.
+- **APK di prova** `dev.pampa.pampanotes.quaderno`, `1.4.2-quaderno`, codice 25, 98.749.905 byte, SHA-256 `0aa49d29570c5b2a589312b90e8cf7f7c13a6ad5dd15f83639c01836436ad56f`. Firma v2, allineamento a 16 KiB e assenza del permesso Internet verificati.
+
+## Lotto BX · Durante la lezione (24/12)
+
+Unito su `t3/notes-quaderno` con `49e7828b` dal ramo `t3/quaderno-lotto-bx-lesson` a `4a787dbf`. Base `f07a2115`.
+
+- **Da dove viene.** Lo stesso elenco dei lotti BV e BW, visto da un banco: si registra, e il professore scrive alla lavagna.
+- **Scatta una foto.** Dal menu «Inserisci», anche mentre si registra. La [fotocamera](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/media/QuadernoCamera.kt) è una pagina della finestra: un tocco e la foto è sul foglio, intera come la si vedeva. La registrazione non si ferma, e una nota protetta non si richiude come farebbe aprendo un’altra app.
+- **Scansioni durante la lezione.** Prima bisognava fermare la registrazione. Più pagine insieme entrano come foto, perché un PDF è una nota a sé.
+- **Una foto si sceglie con il dito.** Un tocco mostra le maniglie, il dito la sposta e la ridimensiona, un tocco altrove la lascia. Prima serviva il lazo. Due tocchi ingrandiscono come sempre, e la penna ci scrive sopra.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** Con «Disegna col dito» acceso il dito disegna anche sulle foto, e per sceglierle resta il lazo. Ruotare una pagina PDF storta non c’è ancora. Formato PN e permessi invariati.
+
+## Lotto BW · Le cose di tutti i giorni (24/12)
+
+Unito su `t3/notes-quaderno` con `f07a2115` dal ramo `t3/quaderno-lotto-bw-everyday` a `086c2950`. Base `6bf2b0a0`.
+
+- **Da dove viene.** L’elenco delle cose che un’app di appunti fa tutti i giorni, confrontato con Samsung Notes e OneNote dallo stesso controllo dei lotti BU e BV.
+- **Nuova nota ovunque.** Anche da «Tutte le note», «Preferiti» e un’etichetta. La nota nasce con la stella o con l’etichetta di quella vista, senza cartella.
+- **Ordina per.** In quelle viste si può scegliere creazione, modifica o titolo al posto dell’ultima apertura, e la scelta resta su questo dispositivo.
+- **Rinomina.** Dalla biblioteca, nel menu della nota scelta, senza aprirla. Una nota protetta si rinomina solo da dentro.
+- **Evidenziare il testo.** Il tasto usa l’ultimo colore scelto e lo mostra. Tenuto premuto ne propone [sei](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/HighlightColors.kt), accanto al tasto, senza coprire le parole.
+- **Elenchi dalla tastiera.** «- », «1. » e «[] » all’inizio di una riga [cominciano un elenco](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/PageTextEditor.kt), e Annulla ridà i segni. Un Invio su una voce vuota chiude l’elenco: prima ne aggiungeva un’altra, senza fine. Un Backspace all’inizio di una riga toglie prima il pallino, poi unisce le righe.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** Bloccare una nota dalla biblioteca resta fuori: si fa dalla nota aperta. Annullare e ripetere la nascita di un elenco vuoto perde il grassetto scelto prima, perché nessuna parola lo porta ancora. Formato PN e permessi invariati.
+
+## Lotto BV · Sul telefono (24/12)
+
+Unito su `t3/notes-quaderno` con `6bf2b0a0` dal ramo `t3/quaderno-lotto-bv-phone` a `06141133`. Base `2d7ae525`.
+
+- **Da dove viene.** Lo stesso controllo del Lotto BU, questa volta con in mente un telefono: schermo stretto, tenuto in orizzontale, tastiera aperta, caratteri grandi e nessuna penna.
+- **Scrivere con il dito.** «Disegna col dito» scelto in una nota resta per le prossime. Prima si spegneva da solo. Se il dito scorre il foglio mentre è scelta la penna, un avviso dice una volta come scrivere, e lo attiva con un tocco. A chi usa una penna, o ha già scelto, non dice niente.
+- **In orizzontale si vede il foglio.** Con la tastiera aperta la barra del titolo e quella delle pagine si tolgono, e tornano quando la si chiude. [L’ascolto](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/NotebookVoice.kt) occupa una riga invece di tre, con velocità e segni in un menu.
+- **I fogli in cui si scrive** (tabella, etichette di più note, nome di un’etichetta, dimensione del testo) con la tastiera aperta mostrano il campo, e i [tasti](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/WritingSheet.kt) stanno in fondo a quello che scorre.
+- **Il titolo** ha più spazio su un telefono stretto: «Altre note recenti» sta nel menu.
+- **Due note affiancate** si propongono solo se lo schermo è anche alto abbastanza.
+- **Indice** più svelto su una dispensa lunga, e nel widget le parole non si spezzano.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** La tastiera vera e il widget sulla schermata Home vanno visti su un telefono. Formato PN e permessi invariati.
+
+## Lotto BU · Una biblioteca di mille note (24/12)
+
+Unito su `t3/notes-quaderno` con `2d7ae525` dal ramo `t3/quaderno-lotto-bu-large-library` a `dde5777d`. Base `872b0130`.
+
+- **Da dove viene.** Un controllo del codice con in mente mille note, dispense da trecento pagine e gigabyte di audio, fatto da un lettore indipendente.
+- **L’app si apre prima.** All’avvio la [biblioteca](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookStore.kt) apriva ogni nota da quattro a cinque volte, e la prima nota toccata aspettava. Ora la apre una volta, e poi solo se il file è cambiato.
+- **Spostare, cestinare, ripristinare, mettere la stella e cambiare etichetta** non leggono più le pagine. Si riscrive solo la scheda della nota, e il resto del file resta byte per byte. Con le etichette su un corso intero la memoria non cresce più con il numero di note.
+- **Miniature.** Tornando alla biblioteca o risalendo l’elenco le [anteprime](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/SheetBitmaps.kt) già disegnate si mostrano senza ridisegnarle. Una nota protetta non ne lascia mai (D54).
+- **Scrivere con molte note.** La ricerca scrive il suo indice dopo venti secondi di pausa, e subito quando si chiude la nota o si lascia l’app. Prima lo riscriveva tutto a ogni pausa.
+- **Una versione più nuova.** Se era stata interrotta mentre scriveva una nota, questa versione non la tocca e lo dice. Prima poteva scriverci sopra.
+- **Backup.** Una registrazione oltre 256 MB si salvava ma poi impediva il backup successivo e il ripristino. Ora torna indietro tutto quello che è stato scritto. Il limite passa da 1.000 a 5.000 note, cestino compreso.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** Nessun tempo misurato sul tablet. Spostare o cestinare una nota non ne controlla più le pagine, quindi si può mettere via anche una nota rovinata. A ogni salvataggio l’inchiostro delle altre pagine si ricontrolla ancora, per non confermare un file danneggiato. Il primo avvio dopo l’aggiornamento apre comunque ogni nota una volta. Un backup copia e ricontrolla ancora tutto, quindi con molti gigabyte resta lento e chiede spazio libero. Una nota oltre 4 GB si riscrive intera a ogni salvataggio. Formato PN e permessi invariati.
+
+## Lotto BT · Importare molti file senza sorprese (24/12)
+
+Unito su `t3/notes-quaderno` con `872b0130` dal ramo `t3/quaderno-lotto-bt-import` a `f3a175ef`. Base `e22f0d5f`.
+
+- **Da dove viene.** Un controllo del codice sull’importazione da Samsung Notes e dalla vecchia Pampa Notes, fatto da un lettore indipendente: sei difetti certi, nessuno con perdita di note. Doppioni, note protette e archivi rovinati sono risultati gestiti bene.
+- **Un file che non entra non ferma gli altri.** [Importando molti file](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/NotebookBatchImport.kt), quello che fallisce resta fuori da solo, con il suo nome e il motivo. Prima, in alcuni casi, si perdeva tutta la preparazione.
+- **Limite detto prima.** Più di 1.000 file insieme si rifiutano subito, dicendo di dividerli. Se sono le note dentro i file a superare 1.000, restano fuori solo i file in più.
+- **Spazio finito.** Il messaggio dice di liberare spazio. Prima diceva che il file era illeggibile, e continuava a provare gli altri.
+- **Samsung Notes dice che cosa non va.** Versione o parte non ancora conosciuta, nota troppo grande, file incompleto o nota bloccata hanno ognuno il proprio messaggio, con quello che si può fare.
+- **Annulla.** Dopo un momento anche l’importazione di un solo file mostra l’avanzamento e si può annullare. Quello che è arrivato nel frattempo, come una nota nuova dalla scorciatoia, parte subito e non più tardi sopra un’altra cosa. Una nota già scritta si vede lo stesso, una non ancora scritta non entra.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** Le frasi sulle note Samsung bloccate o troppo grandi sono provate con errori simulati, non con file veri. Formato PN e permessi invariati.
+
+## Lotto BS · Tabelle che si correggono e titoli che finiscono (24/12)
+
+Unito su `t3/notes-quaderno` con `e22f0d5f` dal ramo `t3/quaderno-lotto-bs-tables-and-titles` a `040c6be3`. Base `7680e276`.
+
+- **Da dove viene.** Un controllo del codice sulla scrittura con la tastiera e sulle tabelle, fatto da un lettore indipendente: cinque difetti certi. Digitazione, correzione automatica, elenchi, copia e incolla sono risultati solidi.
+- **Righe e colonne dove servono.** Nella [tabella aperta](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/TableEditorSheet.kt) i tasti «Riga» e «Colonna» inseriscono, spostano ed eliminano attorno alla cella scritta per ultima. Prima si poteva solo aggiungere o togliere in fondo.
+- **La tabella non sparisce.** Girando il tablet o ridimensionando lo schermo diviso il foglio della tabella si chiudeva, e quello che si stava scrivendo sembrava perso. Ora torna com’era. Un testo troppo lungo per una cella lo dice. Se intanto arriva una foto che sposta la tabella, le celle scritte restano. Se la nota cambia sotto, lo si legge.
+- **Tabelle intere sulla pagina.** Una tabella alta quasi quanto la pagina veniva accettata, ma l’ultima riga finiva fuori e la stampa si fermava. Ora si conta anche la riga di testo da cui parte, e lo stesso vale incollando. Correggere una tabella che non cresce è sempre possibile. Una tabella troppo lunga anche per un foglio continuo si rifiuta e lo dice.
+- **Sotto un titolo si scrive normale.** Dopo un titolo, Invio riporta al corpo del [testo](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/PageTextEditor.kt). Vale anche quando la tastiera scrive più parole insieme, e prima della prima parola. Un titolo su due righe si sceglie di nuovo.
+- **Indice della nota.** Toccare un titolo ci porta anche con la penna in mano. Prima il foglio tornava in cima.
+- **Mouse e trackpad.** Trascinando su una frase la si seleziona, invece di scorrere la pagina.
+- **TalkBack** apre tutte le tabelle della pagina, e in lettura le legge.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412).
+- **Limiti e ripristino.** Il trascinamento con il mouse va visto sul tablet ([punto 24](PROVA-TABLET.md)). Una tabella già salvata e troppo lunga per il foglio resta tagliata a video: le celle ci sono, e si accorcia da lì. In una lingua da destra a sinistra le colonne sul foglio restano da sinistra a destra. Formato PN e permessi invariati.
 
 ## Verifica congiunta dei lotti da BP a BR (24/12)
 
