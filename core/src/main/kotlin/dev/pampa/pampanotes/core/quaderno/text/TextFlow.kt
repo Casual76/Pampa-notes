@@ -168,7 +168,7 @@ private fun NotePage.photosInWords(): List<PageImage> {
 }
 
 /** More than one page may hold. No note which was laid out by this app gets there. */
-private fun PageText.canHold(tail: PageText) =
+internal fun PageText.canHold(tail: PageText) =
   tables.size + tail.tables.size <= TextTable.MAX_TABLES_PER_PAGE && figures.size + tail.figures.size <= 10_000 &&
     (tail.figures.isEmpty() || figures.sumOf { it.height.toLong() } + tail.figures.sumOf { it.height.toLong() } <= 10_000_000L)
 
@@ -359,20 +359,14 @@ internal fun List<NotePage>.unflowed(): List<NotePage> {
   return pages
 }
 
-/** Every page as it is seen, for who lays out again its lines: the return which only begins the next page is not a line of this one. */
-internal fun NotebookDocument.withoutPageReturns(): NotebookDocument {
-  if (pages.indices.none { i -> i > 0 && pages[i].continuesText(pages[i - 1]) }) return this
-  return copy(pages = pages.mapIndexed { i, page ->
-    val text = page.text
-    val end = text.value.length - 1
-    if (i == pages.lastIndex || !pages[i + 1].continuesText(page) || !text.value.endsWith('\n') || text.blockAt(end)) page
-    else {
-      val shown = text.slice(0, end)
-      // The last line can be an item with nothing in it but its sign.
-      val item = text.paragraphAt(end)?.takeIf { shown.paragraphs.lastOrNull()?.start != end }
-      page.copy(text = if (item == null) shown else shown.copy(paragraphs = shown.paragraphs + item))
-    }
-  })
+/** As a page is seen, for who lays out again its lines: the return which only begins the next page is not a line of this one. */
+internal fun PageText.withoutPageReturn(): PageText {
+  val end = value.length - 1
+  if (!value.endsWith('\n') || blockAt(end)) return this
+  val shown = slice(0, end)
+  // The last line can be an item with nothing in it but its sign.
+  val item = paragraphAt(end)?.takeIf { shown.paragraphs.lastOrNull()?.start != end }
+  return if (item == null) shown else shown.copy(paragraphs = shown.paragraphs + item)
 }
 
 /**

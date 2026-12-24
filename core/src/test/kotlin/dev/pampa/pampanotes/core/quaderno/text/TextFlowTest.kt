@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.findTyped
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.nio.file.Files
@@ -366,23 +367,78 @@ class TextFlowTest {
     assertTrue(near.map { it.copy(id = "n" + it.id) }.linkedAs(near)[1].continuesText(near[0].copy(id = "na")))
   }
 
+  private fun word(note: NotebookDocument): String {
+    val out = java.io.ByteArrayOutputStream()
+    dev.pampa.pampanotes.core.quaderno.word.NotebookWord.write(note, out) { _, _, _, png ->
+      png.write(java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="))
+    }
+    val zip = java.util.zip.ZipInputStream(out.toByteArray().inputStream())
+    while (true) if (checkNotNull(zip.nextEntry).name == "word/document.xml") break
+    return zip.readBytes().decodeToString()
+  }
+  private fun String.paragraphs() = Regex("<w:p>").findAll(this).count()
+
   /** In Word each page has its lines, and none more which could make another page by itself. */
   @Test fun aWordDocumentHasNoLineForTheReturnBetweenTwoPages() {
     val pages = listOf(page("a", "uno\ndue\n"), page("b", "tre").withTextJoint(TextJoint("a", own = true))!!)
-    fun paragraphs(note: NotebookDocument): Int {
-      val out = java.io.ByteArrayOutputStream()
-      dev.pampa.pampanotes.core.quaderno.word.NotebookWord.write(note, out) { _, _, _, _ -> }
-      val zip = java.util.zip.ZipInputStream(out.toByteArray().inputStream())
-      while (true) if (checkNotNull(zip.nextEntry).name == "word/document.xml") break
-      return Regex("<w:p>").findAll(zip.readBytes().decodeToString()).count()
-    }
-    assertEquals(3, paragraphs(NotebookDocument(paginated = true, pages = pages)))
+    val joined = word(NotebookDocument(paginated = true, pages = pages))
+    assertEquals(3, joined.paragraphs())
+    assertEquals("the page changes with its paragraph", 1, Regex("<w:pageBreakBefore/>").findAll(joined).count())
+    assertEquals("one paper for both", 1, Regex("<w:sectPr>").findAll(joined).count())
+    // On another paper it is another section, and the return is not a line there either.
+    val turned = word(NotebookDocument(paginated = true, pages = listOf(pages[0], pages[1].copy(width = 1528f))))
+    assertEquals(3, turned.paragraphs())
+    assertEquals(2, Regex("<w:sectPr>").findAll(turned).count())
     // An item which is still empty keeps its box.
     val box = ParagraphStyle(list = ParagraphList.CHECKLIST)
-    val list = pages[0].copy(text = PageText("uno\n\n", paragraphs = listOf(ParagraphSpan(4, box))))
-    assertEquals(listOf(ParagraphSpan(4, box)), NotebookDocument(paginated = true, pages = listOf(list, pages[1])).withoutPageReturns().pages[0].text.paragraphs)
+    assertEquals(listOf(ParagraphSpan(4, box)), PageText("uno\n\n", paragraphs = listOf(ParagraphSpan(4, box))).withoutPageReturn().paragraphs)
     // On its own, the empty line at the end of a page is somebody's.
-    assertEquals(4, paragraphs(NotebookDocument(paginated = true, pages = listOf(pages[0], page("b", "tre")))))
+    assertEquals(4, word(NotebookDocument(paginated = true, pages = listOf(pages[0], page("b", "tre")))).paragraphs())
+  }
+
+  /** A sentence cut by the end of the page is one sentence for who corrects it in Word, and one list has its numbers. */
+  @Test fun aSentenceOnTwoPagesIsOneParagraphInWord() {
+    val item = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val ink = PenStroke(points = InkPoints.Builder(2).apply { add(10f, 10f, 0); add(90f, 10f, 5) }.build())
+    val text = PageText("uno\ndue\nabcdefghijkl\nfine", paragraphs = listOf(0, 4, 8, 21).map { ParagraphSpan(it, item) })
+    val laid = NotebookDocument(paginated = true, pages = listOf(page("a").copy(text = text), page("b"), page("c", strokes = listOf(ink))))
+      .withFlowingText({ it }) { end(it, null) }
+    assertEquals(listOf("uno\ndue\nabcdefghij", "kl\nfine", ""), laid.pages.seen)
+    val xml = word(laid)
+    assertEquals("the page with a drawing is still there", 5, xml.paragraphs())
+    assertEquals(1, Regex("<w:br w:type=\"page\"/>").findAll(xml).count())
+    for (sign in listOf("1.", "2.", "3.", "4.")) assertTrue(sign, sign in xml)
+    val halves = xml.substringAfter("abcdefghij").substringBefore("kl</w:t>")
+    assertFalse("nothing between the two parts but the page", "</w:p>" in halves)
+  }
+
+  /** The words which are cut by the end of a page are found, seen and replaced as the others. */
+  @Test fun findSeesTheWordsWhichGoOverTwoPages() {
+    val session = session(page("a", "uno\ndue"))
+    session.type("\nla luce del sole e la luce")
+    assertEquals(listOf("uno\ndue\nla luce de", "l sole e la luce"), session.texts)
+    val note = session.state.value.document
+    val found = note.findTyped("del sole").matches.single()
+    assertEquals(listOf(0, 16, 18, 1, 6), listOf(found.index, found.start, found.end, found.below?.index, found.below?.end))
+    assertTrue(found.snippet, "del sole" in found.snippet)
+    assertEquals("each one once", 2, note.findTyped("la luce").matches.size)
+    // The space of a line is also the return between two pages.
+    val lines = session(page("a", "uno\ndue\ntre"))
+    lines.type("\nquattro")
+    assertEquals(1, lines.state.value.document.findTyped("tre quattro").matches.size)
+    assertEquals(0, session(page("a", "tre"), page("b", "quattro")).state.value.document.findTyped("tre quattro").matches.size)
+    assertTrue(session.replaceTyped(listOf(found), "delle stelle"))
+    assertEquals("uno\ndue\nla luce delle stelle e la luce", session.state.value.document.pages.joinToString("") { it.text.value })
+    session.undo()
+    assertEquals(note.pages, session.state.value.document.pages)
+    // All of them together, also when the last one of a page is the one which is cut.
+    val many = session(page("a", "a sole sole"))
+    many.type(" sole sole sole sole sole sole")
+    val all = many.state.value.document.findTyped("sole")
+    assertEquals(8, all.matches.size)
+    assertEquals(1, all.matches.count { it.below != null })
+    assertTrue(many.replaceTyped(all.matches, "x"))
+    assertEquals("a " + List(8) { "x" }.joinToString(" "), many.state.value.document.pages.joinToString("") { it.text.value })
   }
 
   /** Taking away the end of an item does not change the item. What was asked for its line, instead, is for all of it. */

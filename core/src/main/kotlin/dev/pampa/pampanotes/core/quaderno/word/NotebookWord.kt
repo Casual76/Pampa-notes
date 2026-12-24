@@ -2,7 +2,6 @@ package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
-import dev.pampa.pampanotes.core.quaderno.text.withoutPageReturns
 import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.io.Writer
@@ -61,17 +60,17 @@ object NotebookWord {
   ) = writePackage(note, output, render, renderTape, avoidSplits)
 
   private fun writePackage(
-    original: NotebookDocument,
+    note: NotebookDocument,
     output: OutputStream,
     render: (Int, Float, Float, OutputStream) -> Unit,
     renderTape: ((Int, Float, Float, OutputStream) -> Unit)?,
     avoidSplits: Boolean,
   ) {
-    val note = original.withoutPageReturns()
     val regions = pageRegions(note, separateTape = renderTape != null, avoidSplits = avoidSplits)
     val hyperlinks = linkedMapOf<String, String>()
-    for (page in note.pages) {
-      for (link in TextLinks.find(page.text.value)) {
+    val texts = note.wordTexts()
+    for (sheet in texts) {
+      for (link in TextLinks.find(sheet.page.text.value)) {
         hyperlinks.putIfAbsent(link.url, "link${hyperlinks.size + 1}")
       }
     }
@@ -117,7 +116,7 @@ object NotebookWord {
         write("</Relationships>")
       }
       zip.xml("word/styles.xml") { styles() }
-      zip.xml("word/document.xml") { document(note, regions, hyperlinks) }
+      zip.xml("word/document.xml") { document(note, regions, hyperlinks, texts) }
       zip.setLevel(Deflater.NO_COMPRESSION)
       for (region in regions) {
         region.forEachImage { id, tape ->

@@ -30,6 +30,8 @@ internal fun Writer.pageText(
   slices: List<WordSheet>,
   lastSection: Boolean,
   hyperlinks: Map<String, String> = emptyMap(),
+  /** Where each sheet begins, when the pages have already said it. */
+  pageStarts: List<Int>? = null,
 ) {
   val text = page.text.value
   for (span in page.text.spans) {
@@ -49,7 +51,7 @@ internal fun Writer.pageText(
   }
   val width = (page.width - 2 * MARGIN).coerceAtLeast(page.width / 2)
   val lastPicture = slices.indexOfLast { it.hasGraphics }
-  val starts = if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
+  val starts = if (pageStarts != null) pageStarts.map { SliceStart(it) } else if (slices.size > 1 && (lastPicture > 0 || gaps.isNotEmpty())) {
     estimateStarts(page, spans, paragraphs, gaps, width, slices, lastPicture)
   } else listOf(SliceStart(0))
   var slice = 0

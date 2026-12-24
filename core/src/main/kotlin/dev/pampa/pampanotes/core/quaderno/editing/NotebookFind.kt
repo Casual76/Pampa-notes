@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
 
 class TextMatch internal constructor(
   val pageId: String,
@@ -16,7 +17,12 @@ class TextMatch internal constructor(
   val cell: Cell? = null,
   /** Written as it was asked for. Without it the word differs in an accent: «papà» for «papa». */
   val exact: Boolean = true,
+  /** The rest of the words, at the beginning of the next page. */
+  val below: Rest? = null,
 ) {
+  /** From the beginning of page [index] up to [end]. */
+  class Rest(val pageId: String, val index: Int, val end: Int, val source: PageText)
+
   /** Row and column from zero. */
   data class Cell(val tableId: String, val row: Int, val column: Int)
 
@@ -24,7 +30,8 @@ class TextMatch internal constructor(
   // Search can normalize it to a space. Keep the hit available for navigation.
   val crossesBlock: Boolean get() = cell != null ||
     source.figures.binarySearch { it.offset.compareToRange(start, end) } >= 0 ||
-      source.tables.binarySearch { it.offset.compareToRange(start, end) } >= 0
+      source.tables.binarySearch { it.offset.compareToRange(start, end) } >= 0 ||
+      below != null && (below.source.figures.any { it.offset < below.end } || below.source.tables.any { it.offset < below.end })
 
   private fun Int.compareToRange(start: Int, end: Int): Int = when {
     this < start -> -1
@@ -36,7 +43,8 @@ class TextMatch internal constructor(
     val body = cell?.let { place ->
       source.tables.firstOrNull { it.id == place.tableId }?.rows?.getOrNull(place.row)?.getOrNull(place.column)
     } ?: source.value
-    return SearchText.buildSnippet(body, start, end, radiusBefore = 18, radiusAfter = 28).text
+    if (below == null) return SearchText.buildSnippet(body, start, end, radiusBefore = 18, radiusAfter = 28).text
+    return SearchText.buildSnippet(body + below.source.value, start, body.length + below.end, radiusBefore = 18, radiusAfter = 28).text
   }
 }
 
@@ -69,14 +77,35 @@ private fun NotebookDocument.collectTyped(
   query: String, term: String?, limit: Int, checkCancelled: () -> Unit,
 ): MatchSet {
   val results = ArrayList<TextMatch>()
+  // How much of this page is the end of words which were found from the page before.
+  var taken = 0
   for ((index, page) in pages.withIndex()) {
     checkCancelled()
     val text = page.text
     val here = ArrayList<Pair<Int, TextMatch>>()
+    val before = taken
+    taken = 0
     // One more than what fits says that there are others.
     val room = limit - results.size + 1
     for ((range, exact) in text.value.occurrences(query, term, room, checkCancelled)) {
+      if (range.first < before) continue
       here += range.first to TextMatch(page.id, index, range.first, range.last + 1, text, checkedByFind = true, exact = exact)
+    }
+    val next = pages.getOrNull(index + 1)?.takeIf { it.continuesText(page) && it.text.value.isNotEmpty() }
+    if (next != null && text.value.isNotEmpty() && here.size < room) {
+      // One text on two pages: some words can begin on this one and end on the other. They are few letters around the cut.
+      val around = query.length * 4 + 64
+      val from = maxOf(text.value.length - around, here.lastOrNull()?.second?.end ?: 0, before).let { if (text.value.getOrNull(it)?.isLowSurrogate() == true) it + 1 else it }
+      val to = minOf(around, next.text.value.length).let { if (next.text.value.getOrNull(it)?.isLowSurrogate() == true) it + 1 else it }
+      val cut = text.value.length - from
+      val across = (text.value.substring(from) + next.text.value.substring(0, to)).occurrences(query, term, 500, checkCancelled)
+        .firstOrNull { (range, _) -> range.first < cut && range.last >= cut }
+      if (across != null) {
+        val (range, exact) = across
+        taken = range.last + 1 - cut
+        here += from + range.first to TextMatch(page.id, index, from + range.first, text.value.length, text, checkedByFind = true, exact = exact,
+          below = TextMatch.Rest(next.id, index + 1, taken, next.text))
+      }
     }
     for (table in text.tables) table.rows.forEachIndexed { row, cells ->
       cells.forEachIndexed { column, value ->

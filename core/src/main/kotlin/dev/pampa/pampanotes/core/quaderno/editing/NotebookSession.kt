@@ -930,17 +930,26 @@ class NotebookSession private constructor(
         hit.start until hit.end
       }
     }
+    // The end of some words is at the beginning of the next page: it goes away with them, and the new ones are above.
+    val rests = matches.mapNotNull { it.below }.associateBy { it.index }
+    for ((index, rest) in rests) {
+      val page = document.pages.getOrNull(index) ?: return PreparedText(Replacement.STALE)
+      if (rest.pageId != page.id || rest.source != page.text || rest.end !in 1..page.text.value.length ||
+        ordered[index].orEmpty().any { it.first < rest.end }) return PreparedText(Replacement.STALE)
+    }
     val pages = document.pages.toMutableList()
     val placement = PhotoPlacement(layout)
     var anchorCount = 0L
-    for ((index, ranges) in ordered) {
+    for (index in (ordered.keys + rests.keys).sorted()) {
       checkCancelled()
+      val ranges = ordered[index].orEmpty()
       val page = pages[index]
       // Even the mandatory field names of a PN text anchor take more than
       // 48 bytes. Stop before a heavily overlapping input allocates millions
       // of fragments that could never fit. Check the real archive below.
       val remaining = NotebookArchive.MAX_METADATA / 48 - anchorCount
-      val updated = page.text.replaceWords(ranges, text, remaining.toInt()) ?: return PreparedText(Replacement.TOO_LARGE)
+      val renewed = (if (ranges.isEmpty()) page.text else page.text.replaceWords(ranges, text, remaining.toInt())) ?: return PreparedText(Replacement.TOO_LARGE)
+      val updated = rests[index]?.let { rest -> renewed.replaceWords(listOf(0 until rest.end), "", remaining.toInt()) ?: return PreparedText(Replacement.TOO_LARGE) } ?: renewed
       anchorCount += updated.anchors.size
       if (updated != page.text) pages[index] = placement.position(page.copy(text = updated), document.paginated, page)
     }
@@ -953,7 +962,7 @@ class NotebookSession private constructor(
     } catch (_: NotebookArchive.MetadataCapacity) {
       return PreparedText(Replacement.TOO_LARGE)
     }
-    return PreparedText(Replacement.APPLIED, ordered.keys.associateWith { pages[it] }, matches.first().index)
+    return PreparedText(Replacement.APPLIED, (ordered.keys + rests.keys).associateWith { pages[it] }, matches.first().index)
   }
 
   /**
