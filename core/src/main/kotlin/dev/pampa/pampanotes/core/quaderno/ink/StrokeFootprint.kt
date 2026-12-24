@@ -36,7 +36,8 @@ private fun PenStroke.scaledRadius(size: Float, pressure: Float, incline: Float,
   return size * 0.5f * gain
 }
 
-private val DEFAULT_NIB = (-PI / 4).toFloat()
+/** The side of a fountain pen when no sensor tells it. */
+internal val DEFAULT_NIB = (-PI / 4).toFloat()
 
 private fun fountainGain(pressure: Float, incline: Float, nib: Float, direction: Float): Float {
   val broadside = abs(sin(direction - nib))

@@ -177,9 +177,20 @@ private class Comparison {
     return mine
   }
 
+  /** Turned until it is upright again, every point is where it was but for the last digit: nobody has moved it. */
+  private fun NotePage.unturned(base: NotePage): NotePage {
+    if (pdf == null || pdf != base.pdf || pdfTurns != base.pdfTurns || strokes == base.strokes && images == base.images) return this
+    var round = base
+    repeat(4) { round = round.turnedClockwise() ?: return this }
+    val ink = round.strokes.indices.associate { round.strokes[it] to base.strokes[it] }
+    val photos = round.images.indices.associate { round.images[it] to base.images[it] }
+    return copy(strokes = strokes.map { ink[it] ?: it }, images = images.map { photos[it] ?: it })
+  }
+
   fun page(
-    base: NotePage, mine: NotePage, incoming: NotePage, paginated: Boolean, checkCancelled: () -> Unit,
+    base: NotePage, edited: NotePage, incoming: NotePage, paginated: Boolean, checkCancelled: () -> Unit,
   ): NotePage {
+    val mine = edited.unturned(base)
     val paper = choose(PAPER, base.paper, mine.paper, incoming.paper)
     val pdf = choose(PDF, base.pdf, mine.pdf, incoming.pdf)
     var text = choose(TEXT, base, mine, incoming) { a, b -> a.comparableText() == b.comparableText() }.text

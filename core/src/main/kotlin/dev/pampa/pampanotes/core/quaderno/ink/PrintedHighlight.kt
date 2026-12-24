@@ -9,8 +9,8 @@ import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import kotlin.math.abs
 
-/** A line of words printed on the page, or a part of it, in the units of the sheet. */
-data class PrintedLine(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+/** A line of words printed on the page, or a part of it, in the units of the sheet. On a page on its side its words go up or down. */
+data class PrintedLine(val left: Float, val top: Float, val right: Float, val bottom: Float, val vertical: Boolean = false) {
   val width get() = right - left
   val height get() = bottom - top
 }
@@ -39,8 +39,8 @@ object PrintedHighlight {
   /** Whether all of [lines] is highlighted from here, and so a touch takes it away. */
   fun covers(page: NotePage, lines: List<PrintedLine>): Boolean {
     if (lines.isEmpty()) return false
-    val bands = page.strokes.mapNotNull { it.band() }
-    return lines.all { line ->
+    val bands = page.strokes.mapNotNull { it.band()?.along(lines) }
+    return lines.map { it.along(lines) }.all { line ->
       var missing = listOf(line.left to line.right)
       for (band in bands) if (band.lies(line)) missing = missing.minus(band.left, band.right)
       missing.sumOf { (it.second - it.first).toDouble() } <= minOf(line.height, line.width) * .25f
@@ -60,11 +60,15 @@ object PrintedHighlight {
     return true
   }
 
-  private fun without(strokes: List<PenStroke>, lines: List<PrintedLine>): List<PenStroke> {
+  /** As if the lines went from left to right: which is along them and which across is then the same for all that follows. */
+  private fun PrintedLine.along(lines: List<PrintedLine>) = if (lines.any { it.vertical }) PrintedLine(top, left, bottom, right) else this
+
+  private fun without(strokes: List<PenStroke>, words: List<PrintedLine>): List<PenStroke> {
+    val lines = words.map { it.along(words) }
     var changed = false
     val kept = ArrayList<PenStroke>(strokes.size)
     for (stroke in strokes) {
-      val band = stroke.band()
+      val band = stroke.band()?.along(words)
       val whole = band?.let { listOf(it.left to it.right) }.orEmpty()
       var parts = whole
       if (band != null) for (line in lines) if (band.lies(line)) parts = parts.minus(line.left, line.right)
@@ -75,7 +79,7 @@ object PrintedHighlight {
       changed = true
       // Thinner than this there is nothing to see.
       parts.filter { it.second - it.first >= MIN_SIDE }.forEachIndexed { index, (from, to) ->
-        kept += stroke(band.copy(left = from, right = to), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
+        kept += stroke(band.copy(left = from, right = to).along(words), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
       }
     }
     return if (changed) kept else strokes

@@ -83,4 +83,18 @@ class PdfNavigationTest {
     assertTrue(reader.pdfNavigation.visit(PdfJump(ref), Color.BLUE))
     assertEquals(0.0, reader.transform!!.origin.y, .01)
   }
+
+  /** Lotto CD · The place is a height on the page of the file: on the turned page it is somewhere else, and two links are still two places. */
+  @Test fun aLinkOnATurnedPageGoesToItsOwnPlace() {
+    fun turned(quarters: Int) = page.copy(attributes = mapOf(PdfTurn.ATTRIBUTE to "$quarters"))
+    reader.bind(turned(2), NotebookTools(), false, true)
+    layout()
+    assertTrue(reader.pdfNavigation.visit(PdfJump(ref, top = .2f), Color.BLUE))
+    assertTrue(reader.transform!!.toScreen(SheetPoint(50.0, 1520.0)).y in 0.0..520.0)
+    assertTrue(reader.pdfNavigation.visit(PdfJump(ref, top = .9f), Color.BLUE))
+    assertTrue(reader.transform!!.toScreen(SheetPoint(50.0, 190.0)).y in 0.0..520.0)
+    // Without a height it is the beginning.
+    assertTrue(reader.pdfNavigation.visit(PdfJump(ref), Color.BLUE))
+    assertEquals(0.0, reader.transform!!.origin.y, .01)
+  }
 }

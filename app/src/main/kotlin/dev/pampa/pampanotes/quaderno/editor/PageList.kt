@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import dev.pampa.pampanotes.core.quaderno.model.isTyped
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -162,6 +165,10 @@ internal fun PageList(
   close: () -> Unit,
 ) {
   val pages = state.document.pages
+  val view = LocalView.current
+  val resources = LocalResources.current
+  fun refusal(ids: Set<String>) = if (session.state.value.document.pages.any { it.id in ids && it.isTyped }) R.string.qlottocd_turn_refused
+    else R.string.qlottocd_turn_failed
   val title = stringResource(R.string.qn_pages)
   val context = LocalContext.current
   val missing by rememberUpdatedState(state.document.missingMedia)
@@ -341,8 +348,9 @@ internal fun PageList(
                   // Of a PDF the page itself turns, with all that is on it: of paper only its shape.
                   active() && if (page.pdf != null) session.turnPdfPagesAsync(it) else session.rotatePageAsync(index, page)
                 }) { rotated ->
-                  // Done, it is seen: there is nothing to say.
-                  if (!rotated && active()) onNotice(if (page.pdf != null) R.string.qlottocd_turn_refused else R.string.qlottoz_page_rotate_blocked)
+                  // Done, it is seen: there is nothing to say, but to who does not see it.
+                  if (rotated) view.announceForAccessibility(resources.getQuantityString(R.plurals.qlottocd_turned, 1, 1))
+                  else if (active()) onNotice(if (page.pdf == null) R.string.qlottoz_page_rotate_blocked else refusal(setOf(page.id)))
                 }
               }, id("rotate"), enabled = !busy && (page.pdf != null || page.width != page.height))
               FluidBarAction(
@@ -396,7 +404,8 @@ internal fun PageList(
                       // A scan is on its side from the first page to the last.
                       if (turns) add(FluidContextAction(turn, icon = FluidIcons.RotateRight, startsSection = onSend != null || onShare != null) {
                         if (active() && !work.busy) visit.job = work.transfer(scope, requested, { active() && session.turnPdfPagesAsync(it) }) { done ->
-                          if (!done && active()) onNotice(R.string.qlottocd_turn_refused)
+                          if (done) view.announceForAccessibility(resources.getQuantityString(R.plurals.qlottocd_turned, requested.size, requested.size))
+                          else if (active()) onNotice(refusal(requested))
                         }
                       })
                     }

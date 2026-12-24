@@ -148,8 +148,8 @@ android {
       includeAndroidResources = true
       all { test ->
         test.maxHeapSize = '1024m'
-        // Two and a half thousand tests leave their windows behind, and one process filled up with them near the end.
-        test.forkEvery = 100
+        // Two and a half thousand tests leave their windows behind, and a process of a hundred classes filled up with them, twice.
+        test.forkEvery = 50
         def stress = providers.environmentVariable("PAMPA_QUADERNO_STRESS").getOrElse("0") == "1"
         test.inputs.property("quadernoStress", stress)
         test.outputs.upToDateWhen { !stress }

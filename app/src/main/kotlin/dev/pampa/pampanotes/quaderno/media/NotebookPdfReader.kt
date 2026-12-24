@@ -44,7 +44,7 @@ internal data class PdfMatches(
   val hasText: Boolean = false,
 )
 
-internal data class PdfTarget(val page: PdfNotePage, val top: Float = 0f, val title: String = "")
+internal data class PdfTarget(val page: PdfNotePage, val top: Float? = null, val title: String = "")
 
 internal data class PdfTextPage(
   val page: PdfNotePage,
@@ -278,7 +278,7 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     if (!page.matches(note)) return@reading null
     val source = page.source
     val paper = note.pages[page.index]
-    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source && it.turns == paper.pdfTurns } }
+    fun kept() = synchronized(lately) { lately.firstOrNull { it.source == source && it.turns == paper.pdfTurns && it.aspect == paper.width / paper.height } }
     // Who asks twice in a row waits for the first answer.
     val words = kept() ?: read(ticket) { reader ->
       kept() ?: reader.read(id, source.asset, source.index) { pdf ->
@@ -336,7 +336,7 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
             if (links.size == MAX_RESULTS) { partial = true; break }
             val destination = target(link.page) ?: continue
             if (link.uri != null) continue
-            links.add(PdfTarget(destination, link.top?.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 0f))
+            links.add(PdfTarget(destination, link.top?.takeIf(Float::isFinite)?.coerceIn(0f, 1f)))
           }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { partial = true }

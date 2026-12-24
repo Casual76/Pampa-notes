@@ -319,6 +319,15 @@ class NotebookSession private constructor(
     val old = current.value
     val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
     val previous = old.document.pages.getOrNull(index) ?: return null
+    if (before.pdfTurns != previous.pdfTurns && before.pdf == previous.pdf) {
+      // Written on the sheet before it knew that the page has turned: the line turns too, and stays on its words.
+      fun NotePage.asNow(): NotePage? {
+        var page = this
+        while (page.pdfTurns != previous.pdfTurns) page = page.turnedClockwise() ?: return null
+        return page
+      }
+      return editFrom(before.asNow() ?: return null, edited.asNow() ?: return null, null, now)
+    }
     val publication = batch?.publication
     val original = publication?.sourceFor(previous)
     // A photo or another edit can arrive after the provisional word was saved.

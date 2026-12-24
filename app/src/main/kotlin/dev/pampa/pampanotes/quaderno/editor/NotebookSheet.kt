@@ -810,13 +810,15 @@ internal open class NotebookSheet(
     editor.onSettled = null
     val safeIndex = index.coerceIn(pages.indices)
     val page = pages[safeIndex]
+    // The page turns under the pen: what it was writing ends here, on the page where it began.
+    if (page.id == this.page.id && page.pdfTurns != this.page.pdfTurns) closeMark(leaving = true)
     val oldPage = this.page
     if (oldPage !== page) commands.cancelCut()
     val oldStrip = this.strip
     val oldView = this.transform
     val sameNote = pages.any { oldStrip.slotById(it.id) != null }
     val continuousScroll = !horizontalPaging
-    val replaced = page.id != oldPage.id || page.width != oldPage.width
+    val replaced = page.id != oldPage.id || page.width != oldPage.width || page.pdfTurns != oldPage.pdfTurns
     val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
     if (geometryChanged) touch.checkErasing(pages, paginated, continuousScroll, safeIndex)
     val nextStrip = if (geometryChanged) {
@@ -834,7 +836,7 @@ internal open class NotebookSheet(
     if (this.tools.drawWithFinger && !tools.drawWithFinger) touch.cancelFingerDrawing()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
-    if (replaced || switched || page.pdf != oldPage.pdf || page.pdfTurns != oldPage.pdfTurns) {
+    if (replaced || switched || page.pdf != oldPage.pdf) {
       pdfNavigation.clear()
       printed.clear()
     }

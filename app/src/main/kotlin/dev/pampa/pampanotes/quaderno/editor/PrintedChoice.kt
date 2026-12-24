@@ -9,6 +9,7 @@ import android.icu.text.BreakIterator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.core.graphics.withMatrix
 import androidx.core.graphics.withTranslation
@@ -23,6 +24,7 @@ import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,16 +35,57 @@ import kotlinx.coroutines.launch
 /** The words printed on a page of a PDF, and where each of them is. [aspect] is the width of the page over its height: the places of the
  * letters are fractions of the one and of the other. They are the places which are seen, on a page turned by [turns] quarters. */
 internal class PrintedWords(
-  val source: PdfBackground, private val layout: FluidPageTextLayout, private val aspect: Float = 1f, val turns: Int = 0,
+  val source: PdfBackground, private val layout: FluidPageTextLayout, val aspect: Float = 1f, val turns: Int = 0,
 ) {
   /** A line of the page, or its part in a column: every choice in it is as tall as the whole line, also over «ace». */
   private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float)
 
-  /** Some words of a line. In Arabic the first of them is at the right end. */
-  class Line(val area: Rect, val fromRight: Boolean)
+  /** Some words of a line, where they are seen. In Arabic the first of them is at the right end. [quarters] is how the line leans. */
+  class Line(private val flat: Rect, val fromRight: Boolean, private val quarters: Int = 0) {
+    val area = flat.turned(quarters)
+    val vertical get() = quarters % 2 == 1
+    private fun onRight(end: ChoiceEnd) = (end == ChoiceEnd.FINISH) != fromRight
+    private fun seen(x: Float, y: Float) = Rect(x, y, x, y).turned(quarters).topLeft
+    /** The end of the line, in the middle of its height and below it. */
+    fun grip(end: ChoiceEnd) = seen(if (onRight(end)) flat.right else flat.left, flat.center.y)
+    fun corner(end: ChoiceEnd) = seen(if (onRight(end)) flat.right else flat.left, flat.bottom)
+    /** Which way is outside of the words from that corner. */
+    fun outside(end: ChoiceEnd): Offset {
+      var way = Offset(if (onRight(end)) 1f else -1f, 1f)
+      repeat(quarters) { way = Offset(-way.y, way.x) }
+      return way
+    }
+  }
 
   val text: String get() = layout.text
-  private val boxes = Array(text.length) { layout.box(it)?.turned(turns) }
+
+  /**
+   * The quarters which make its letters go from left to right: in the file of a sheet scanned on its side they go up, or down. All that
+   * is said here of lines is said of them held so, and is turned to where they are seen only at the end.
+   */
+  private val reading: Int = run {
+    val across = if (turns % 2 == 0) aspect else 1 / aspect
+    var x = 0f
+    var y = 0f
+    var last: Rect? = null
+    for (i in text.indices) {
+      val box = if (text[i].isLetterOrDigit()) layout.box(i) else null
+      val before = last
+      last = box
+      if (box == null || before == null) continue
+      val way = when (Character.getDirectionality(text[i])) {
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> -1
+        else -> 1
+      }
+      x += (box.center.x - before.center.x) * across * way
+      y += (box.center.y - before.center.y) * way
+    }
+    if (abs(y) > abs(x)) { if (y < 0) 1 else 3 } else if (x < 0) 2 else 0
+  }
+  private val leans = (turns - reading).mod(4)
+  private val across = if (leans % 2 == 0) aspect else 1 / aspect
+  private val boxes = Array(text.length) { layout.box(it)?.turned(reading) }
+  private fun flat(x: Float, y: Float) = Rect(x, y, x, y).turned((4 - leans) % 4).topLeft
   private val rows: List<Row> = buildList {
     var row: Row? = null
     var last: Rect? = null
@@ -70,11 +113,14 @@ internal class PrintedWords(
   private fun Row.goesOn(last: Rect, next: Rect): Boolean {
     val high = maxOf(bottom - top, next.height)
     val away = if (next.left >= last.left) next.left - last.right else last.left - next.right
-    return away * aspect <= high * 3 && maxOf(next.top - bottom, top - next.bottom) <= high * .35f
+    return away * across <= high * 3 && maxOf(next.top - bottom, top - next.bottom) <= high * .35f
   }
 
   /** The word under the finger, or nothing: a finger on the margin does not choose the nearest line. */
-  fun wordAt(x: Float, y: Float, reachX: Float, reachY: Float): IntRange? {
+  fun wordAt(seenX: Float, seenY: Float, wide: Float, high: Float): IntRange? {
+    val (x, y) = flat(seenX, seenY)
+    val reachX = if (leans % 2 == 0) wide else high
+    val reachY = if (leans % 2 == 0) high else wide
     var best = -1
     var distance = Float.MAX_VALUE
     for (i in text.indices) {
@@ -93,7 +139,8 @@ internal class PrintedWords(
   }
 
   /** The character nearest to the finger wherever it is, the line first. */
-  fun near(x: Float, y: Float): Int {
+  fun near(seenX: Float, seenY: Float): Int {
+    val (x, y) = flat(seenX, seenY)
     var best = -1
     var distance = Float.MAX_VALUE
     for (i in boxes.indices) {
@@ -178,11 +225,11 @@ internal class PrintedWords(
     }
     val air = (row.bottom - row.top) * .12f
     if (right <= left) null else Line(Rect(left.coerceIn(0f, 1f), (row.top - air).coerceIn(0f, 1f), right.coerceIn(0f, 1f),
-      (row.bottom + air).coerceIn(0f, 1f)), fromRight = ends < begins)
+      (row.bottom + air).coerceIn(0f, 1f)), fromRight = ends < begins, leans)
   }
 
   fun linesOn(page: NotePage, range: IntRange): List<PrintedLine> = lines(range).map { line ->
-    with(line.area) { PrintedLine(left * page.width, top * page.height, right * page.width, bottom * page.height) }
+    with(line.area) { PrintedLine(left * page.width, top * page.height, right * page.width, bottom * page.height, line.vertical) }
   }
 }
 
@@ -315,7 +362,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     this.end = end
     before = range
     // The finger is below the words it moves over: they stay in sight.
-    val at = onScreen(line.edge(end), line.area.center.y)
+    val at = onScreen(line.grip(end))
     gripX = at.x - point.x
     gripY = at.y - point.y
   }
@@ -373,16 +420,15 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   }
 
   private fun lineAt(end: ChoiceEnd) = if (end == ChoiceEnd.START) lines.firstOrNull() else lines.lastOrNull()
-  private fun PrintedWords.Line.onRight(end: ChoiceEnd) = (end == ChoiceEnd.FINISH) != fromRight
-  private fun PrintedWords.Line.edge(end: ChoiceEnd) = if (onRight(end)) area.right else area.left
-  private fun onScreen(x: Float, y: Float) = sheet.pageToScreen(SheetPoint(x * sheet.page.width.toDouble(), y * sheet.page.height.toDouble()))
+  private fun onScreen(at: Offset) = sheet.pageToScreen(SheetPoint(at.x * sheet.page.width.toDouble(), at.y * sheet.page.height.toDouble()))
 
   /** The drop hanging from the line, outside the words. */
   private fun knob(end: ChoiceEnd): ScreenPoint? {
     val line = lineAt(end) ?: return null
-    val at = onScreen(line.edge(end), line.area.bottom)
+    val at = onScreen(line.corner(end))
     val r = sheet.resources.displayMetrics.density * KNOB_DP
-    return ScreenPoint(if (line.onRight(end)) at.x + r else at.x - r, at.y + r)
+    val out = line.outside(end)
+    return ScreenPoint(at.x + r * out.x, at.y + r * out.y)
   }
 
   fun draw(canvas: Canvas, matrix: Matrix) {
@@ -404,7 +450,8 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
       drop.rewind()
       drop.addCircle(x, y, r, Path.Direction.CW)
       // The corner towards the words, as in the text of the system.
-      if (lineAt(end)?.onRight(end) == true) drop.addRect(x - r, y - r, x, y, Path.Direction.CW) else drop.addRect(x, y - r, x + r, y, Path.Direction.CW)
+      val out = lineAt(end)?.outside(end) ?: return
+      drop.addRect(minOf(x, x - r * out.x), minOf(y, y - r * out.y), maxOf(x, x - r * out.x), maxOf(y, y - r * out.y), Path.Direction.CW)
       wash.color = Color.argb(60, 0, 0, 0)
       canvas.withTranslation(y = r * .15f) { drawPath(drop, wash) }
       wash.color = sheet.sheetAccent(false)

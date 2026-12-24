@@ -137,7 +137,7 @@ class NotebookPdfReaderTest {
       assertEquals(listOf("Secondo capitolo", "Introduzione"), first.outline.map { it.title })
       assertEquals(listOf(0, 2), first.outline.map { it.page.index })
       assertEquals(listOf(2, 0), first.links.map { it.page.index })
-      assertEquals(.8f, first.links[0].top, .0001f)
+      assertEquals(.8f, first.links[0].top!!, .0001f)
       assertTrue(reader.inspect(note, note.pages.last().id).text.isEmpty())
       assertEquals(1, opened.size)
       assertTrue(runCatching { reader.inspect(note, note.pages[1].id) }.isFailure)

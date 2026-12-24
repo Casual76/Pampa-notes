@@ -1747,8 +1747,12 @@ internal fun NotebookEditor(
         if (!readingOnly && note.paginated && page.pdf != null) add(NoteCommand(R.string.qlottoe_page_rotate, FluidIcons.RotateRight) {
           finish()
           focus.clearFocus()
+          val typed = page.isTyped
           val turned = setOf(page.id)
-          scope.launch { if (!session.turnPdfPagesAsync(turned)) onNotice(R.string.qlottocd_turn_refused) }
+          scope.launch {
+            if (session.turnPdfPagesAsync(turned)) announceSheet(resources.getQuantityString(R.plurals.qlottocd_turned, 1, 1))
+            else onNotice(if (typed) R.string.qlottocd_turn_refused else R.string.qlottocd_turn_failed)
+          }
         })
         val editableImages = page.images.filterNot { page.isPaperBackgroundPhoto(it) }
         if (!readingOnly && editableImages.isNotEmpty()) {
