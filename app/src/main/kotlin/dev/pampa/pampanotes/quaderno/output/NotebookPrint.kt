@@ -14,6 +14,9 @@ import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.PdfPages
+import dev.pampa.pampanotes.core.quaderno.output.JoinedPdf
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import kotlin.coroutines.CoroutineContext
@@ -21,6 +24,8 @@ import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -67,10 +72,7 @@ class NotebookPrint internal constructor(
     for (group in groups) {
       currentCoroutineContext().ensureActive()
       val budget = pdfBudget()
-      for (note in group) {
-        note.pages.forEach { budget.include(it, text = true) }
-      }
-      val groupLayers = mutableListOf<PrintLayer>()
+      val groupSheets = mutableListOf<PrintPage>()
       var groupPages = 0
       for (note in group) for (original in note.pages) {
         currentCoroutineContext().ensureActive()
@@ -93,9 +95,15 @@ class NotebookPrint internal constructor(
             number = if (note.pages.size > 1) note.pages.indexOf(original) + 1 else null,
           )
         }
-        groupLayers += budget.plan(page, slices, text)
+        groupSheets += PrintPage(note.info.id, page, whole, text, budget.plan(page, slices, text))
       }
-      if (groupLayers.isNotEmpty()) budget.allocate(groupLayers)
+      // As it will be written: a few sheets at a time, each time with all the memory there is.
+      for (sheets in groupSheets.byMemory(budget)) {
+        val room = pdfBudget()
+        for (sheet in sheets) room.include(sheet.page, text = true)
+        room.allocate(sheets.flatMap { it.layers })
+      }
+      val groupLayers = groupSheets.flatMap { it.layers }
       totalOutputPages += groupLayers.size
       if (groupLayers.any { it.rasterInk }) anyDenseInk = true
     }
@@ -113,14 +121,13 @@ class NotebookPrint internal constructor(
     output: OutputStream,
     pageBreaks: Map<String, List<Float>> = emptyMap(),
     oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
-  ) = write(output) { destination ->
+  ) = write(output, notes.sumOf { it.pages.size }) { destination ->
     require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
-    val budget = pdfBudget()
     for (note in notes) {
       currentCoroutineContext().ensureActive()
-      note.pages.forEach { budget.include(it, text = true) }
       note.validate()
     }
+    val measure = pdfBudget()
     val planned = mutableListOf<PrintPage>()
     var count = 0
     for (note in notes) for (original in note.pages) {
@@ -138,14 +145,87 @@ class NotebookPrint internal constructor(
       )
       count += slices.size
       if (count > MAX_PRINT_PAGES) throw PrintPageLimit()
-      planned.add(PrintPage(note.info.id, page, whole, text, budget.plan(page, slices, text)))
+      planned.add(PrintPage(note.info.id, page, whole, text, measure.plan(page, slices, text)))
     }
-    budget.allocate(planned.flatMap { it.layers })
+    val total = planned.sumOf { it.layers.size }
+    var done = 0
+    val onPage = { progress.value = ++done to total }
+    val groups = planned.byMemory(measure)
+    media.pdfPages().use { backgrounds ->
+      // Without a picture in it there is nothing to make smaller.
+      if (groups.size == 1 && planned.all { sheet -> sheet.layers.none { it.background } }) {
+        writeGroup(planned, backgrounds, destination, onPage)
+        return@use
+      }
+      // What has been written goes to the disk, and does not stay in memory for the pages which come after.
+      val joined = JoinedPdf(destination, picture = ::jpeg)
+      for (group in groups) {
+        currentCoroutineContext().ensureActive()
+        val part = File.createTempFile("qn-print-part-", ".pdf", app.cacheDir)
+        try {
+          part.outputStream().buffered().use { writeGroup(group, backgrounds, it, onPage) }
+          joined.add(part, group.sumOf { it.layers.size })
+        } finally { part.delete() }
+      }
+      joined.finish()
+    }
+  }
+
+  /** Consecutive sheets which can be in memory together, at a size at which they can be read. A sheet alone always is. */
+  private fun List<PrintPage>.byMemory(measure: PrintBudget): List<List<PrintPage>> {
+    val groups = mutableListOf<MutableList<PrintPage>>()
+    var used = 0L
+    for (sheet in this) {
+      // The page itself is there each time it is drawn, also for a part of it.
+      val whole = sheet.page.text.value.length * 24L + sheet.page.strokes.size * 288L
+      var layers = mutableListOf<PrintLayer>()
+      fun close() {
+        if (layers.isNotEmpty()) groups.last() += PrintPage(sheet.noteId, sheet.page, sheet.paginated, sheet.text, layers)
+        layers = mutableListOf()
+      }
+      for (layer in sheet.layers) {
+        val wanted = measure.wanted(listOf(layer)) + if (layers.isEmpty()) whole else 0L
+        if (groups.isEmpty() || used + wanted > measure.room && used > 0L) {
+          close()
+          groups += mutableListOf<PrintPage>()
+          used = if (layers.isEmpty()) 0L else whole
+        }
+        layers += layer
+        used += wanted
+      }
+      close()
+    }
+    return groups
+  }
+
+  /** The picture of a page as the camera would keep it: a scan takes a tenth of the room, and a page of words is left as it is if it is smaller. */
+  private fun jpeg(width: Int, height: Int, rgb: ByteArray): ByteArray? {
+    val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    try {
+      val row = IntArray(width)
+      var at = 0
+      for (y in 0 until height) {
+        for (x in 0 until width) {
+          row[x] = Color.rgb(rgb[at].toInt() and 255, rgb[at + 1].toInt() and 255, rgb[at + 2].toInt() and 255)
+          at += 3
+        }
+        bitmap.setPixels(row, 0, width, 0, y, width, 1)
+      }
+      val out = ByteArrayOutputStream(width * height / 8)
+      return if (bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)) out.toByteArray() else null
+    } finally {
+      bitmap.recycle()
+    }
+  }
+
+  private suspend fun writeGroup(sheets: List<PrintPage>, backgrounds: PdfPages, destination: OutputStream, onPage: () -> Unit) {
+    val budget = pdfBudget()
+    for (sheet in sheets) budget.include(sheet.page, text = true)
+    budget.allocate(sheets.flatMap { it.layers })
     val document = PdfDocument()
     try {
-      media.pdfPages().use { backgrounds ->
         var number = 0
-        for (sheet in planned) {
+        for (sheet in sheets) {
           val page = sheet.page
           val graphics = PrintGraphics(media, sheet.noteId, page, budget, backgrounds)
           for (layer in sheet.layers) {
@@ -177,9 +257,9 @@ class NotebookPrint internal constructor(
             } finally {
               document.finishPage(target)
             }
+            onPage()
           }
         }
-      }
       currentCoroutineContext().ensureActive()
       document.writeTo(destination)
     } finally {
@@ -285,19 +365,25 @@ class NotebookPrint internal constructor(
     }
   }
 
-  private suspend fun write(output: OutputStream, render: suspend (OutputStream) -> Unit) = withContext(Dispatchers.IO) {
+  private suspend fun write(output: OutputStream, pages: Int = 1, render: suspend (OutputStream) -> Unit) = withContext(Dispatchers.IO) {
     printLock.withLock {
-      withTimeoutOrNull(120_000L) {
+      // Two minutes, and three seconds for each page: a whole handout takes longer than a sheet.
+      withTimeoutOrNull(120_000L + pages * 3_000L) {
         val destination = PrintOutput(output, currentCoroutineContext())
-        render(destination)
+        try {
+          render(destination)
+        } finally { progress.value = null }
         destination.verify()
       } ?: throw IOException("Tempo di esportazione esaurito")
     }
   }
 
-  private companion object {
-    val printLock = Mutex()
-    const val MAX_CONTINUOUS_PNG_ASPECT = 2.5f
+  companion object {
+    private val progress = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** Of the PDF which is being written, how many sheets are ready and of how many. One is written at a time. */
+    val written: StateFlow<Pair<Int, Int>?> = progress
+    private val printLock = Mutex()
+    private const val MAX_CONTINUOUS_PNG_ASPECT = 2.5f
   }
 }
 
@@ -311,7 +397,7 @@ private class PrintOutput(private val output: OutputStream, private val task: Co
     if (failure != null) return
     try {
       task.ensureActive()
-      if (written + len > (128L shl 20)) throw IOException("File esportato troppo grande")
+      if (written + len > JoinedPdf.MAX_BYTES) throw IOException("File esportato troppo grande")
       output.write(b, off, len)
       written += len
     } catch (error: Exception) {

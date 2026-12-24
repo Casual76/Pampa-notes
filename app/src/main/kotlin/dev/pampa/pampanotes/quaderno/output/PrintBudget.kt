@@ -35,6 +35,8 @@ internal class PrintLayer(
 }
 
 internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime().maxMemory() / 3)) {
+  /** What there is at the beginning, with something left aside for the work on the page of the moment. */
+  val room = maxBytes / 5 * 4
   private var available = maxBytes
   private var mediaBytes = 2L shl 30
   private var imagePages = 0
@@ -111,6 +113,15 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
     }
   }
 
+  /**
+   * What these sheets want, to be read well: the pictures of a handout as large as they are useful, and not only as large as they can be
+   * endured. A document which wants more than there is, is written a few pages at a time.
+   */
+  fun wanted(layers: List<PrintLayer>): Long = layers.sumOf { layer ->
+    val foreground = layer.foreground
+    layer.vectorCost + (foreground?.vectorCost ?: 0L) + if (layer.background) minOf(layer.desiredPixels.toLong(), GOOD_PIXELS) * 4 else 0L
+  }
+
   /** PdfDocument retains vector operations and images up to writeTo. Plan the entire document first. */
   fun allocate(pages: List<PrintLayer>) {
     val layers = pages.flatMap { listOfNotNull(it, it.foreground) }
@@ -154,4 +165,6 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
 }
 
 private const val MIN_PIXELS = 384_000L
+/** An A4 sheet at a hundred and thirty points for each inch: small print can be read, and enlarged. */
+private const val GOOD_PIXELS = 1_600_000L
 internal const val PRINT_EDGE = 2048
