@@ -155,7 +155,7 @@ internal class TableDraft(table: TextTable) {
   private var failure by mutableStateOf<Triple<Int, List<List<String>>, Boolean>?>(null)
   /** Why it could not be saved as it is now. With the next change it is another table, and may be. */
   var problem: Int?
-    get() = failure?.takeIf { it.second === rows && it.third == headerRow }?.first
+    get() = failure?.takeIf { it.second == rows && it.third == headerRow }?.first
     set(value) { failure = value?.let { Triple(it, rows, headerRow) } }
   private var began = table.rows to table.headerRow
   private var followed = began

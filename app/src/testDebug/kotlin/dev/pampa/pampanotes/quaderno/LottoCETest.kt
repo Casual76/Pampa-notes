@@ -122,6 +122,7 @@ class LottoCETest {
     rule.runOnUiThread {
       assertTrue(InkClipboard.cutIfCurrent(entry, setOf(image)) {
         model.session!!.edit(page.copy(strokes = emptyList(), images = emptyList()))
+        true
       })
     }
     assertTrue(runBlocking { model.session!!.flush() })
@@ -169,17 +170,26 @@ class LottoCETest {
     launch(open = "a")
     cut(image)
     assertEquals(1, kept()!!.content.strokes.size)
-    // An undo has put it back in its place: after a restart there is nothing to paste.
+    // A cut which the page refuses takes nothing away, and neither the one before it.
+    val before = kept()!!.name
+    val refused = rule.runOnUiThread { InkClipboard.copy(app, "a", kept()!!.content, null) }
+    InkClipboard.fill(app, refused) { asset, file -> file.outputStream().use { store.copyAsset("a", asset, it) } }
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); refused.settled }
+    rule.runOnUiThread { assertTrue(InkClipboard.cutIfCurrent(refused, setOf(image)) { false }) }
+    idle()
+    assertEquals(before, kept()!!.name)
+    // An undo has put it back in its place: after a restart it is not offered twice.
     rule.runOnUiThread { model.session!!.undo() }
     assertTrue(runBlocking { model.session!!.flush() })
     forget()
     launch(open = "a")
     idle()
-    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && kept() == null }
+    ready()
     assertNull(InkClipboard.entry)
     // Older than a week, or of a note which has gone.
     cut(image)
     val week = 7 * 24 * 3_600_000L
+    assertNull(KeptCut.read(app, "a", System.currentTimeMillis() + week + 60_000))
     KeptCut.sweep(app, System.currentTimeMillis() - 1_000) { true }
     KeptCut.sweep(app, System.currentTimeMillis() + week - 60_000) { it == "a" }
     assertNotNull(kept())
@@ -268,6 +278,29 @@ class LottoCETest {
     rule.runOnIdle { model.manage(listOf("a"), LibraryAction.Purge) }
     ready()
     rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); InkClipboard.idle && kept() == null }
+    assertNull("nor from the clipboard", InkClipboard.entry)
+  }
+
+  /** D54 · The window goes away while the photo is still being written: the cut is whole all the same. */
+  @Test fun goingAwayAtOnceDoesNotTakeThePhotoFromTheCut() {
+    val image = lesson(locked = true)
+    launch(open = "a")
+    val page = state.page
+    val entry = rule.runOnUiThread { InkClipboard.copy(app, "a", InkClip.capture(page, setOf("formula", "foto"))!!, null, protectedNote = true) }
+    InkClipboard.fill(app, entry) { asset, file -> file.outputStream().use { store.copyAsset("a", asset, it) } }
+    rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); entry.settled }
+    rule.runOnUiThread {
+      InkClipboard.cutIfCurrent(entry, setOf(image)) { model.session!!.edit(page.copy(strokes = emptyList(), images = emptyList())); true }
+      model.onAppBackground()
+      model.onAppResume()
+    }
+    idle()
+    assertNull(InkClipboard.entry)
+    val cut = kept()!!
+    assertEquals(setOf("formula", "foto"), cut.ids)
+    val copy = folder.newFile()
+    cut.copy(image, copy)
+    assertEquals(image.sha256, NotebookArchive.sha256(copy))
   }
 
   private val fruit = TextTable(id = "t", offset = 0, rows = listOf(listOf("mela", "rossa"), listOf("pera", "")))
@@ -310,6 +343,22 @@ class LottoCETest {
     rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
     ready()
     assertEquals("the note is as it was", fruit.rows, rows)
+    // Also going away and coming back, as from a shortcut.
+    rule.runOnUiThread { model.close() }
+    ready()
+    rule.runOnIdle { model.open("a", authenticator) }
+    ready()
+    cell("pesca").assertExists()
+    // The same reason twice: the sheet does not close over the cells.
+    rule.onNodeWithText(text(R.string.qn_apply)).performClick()
+    ready()
+    cell("pesca").performScrollTo().performTextReplacement("pescx")
+    cell("pescx").performScrollTo().performTextReplacement("pesca")
+    rule.onNodeWithText(text(R.string.qn_apply)).performClick()
+    ready()
+    cell("pesca").assertExists()
+    rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    ready()
     cell("pesca").assertDoesNotExist()
     assertNull("and nothing of it is on the screen", model.editorDrafts.editingTable)
     rule.runOnUiThread { model.unlockActiveNote(authenticator) }

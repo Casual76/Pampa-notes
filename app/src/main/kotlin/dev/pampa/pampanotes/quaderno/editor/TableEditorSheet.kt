@@ -179,8 +179,9 @@ internal fun TableEditSheet(
     if (draft != null && draft.touched) {
       // The note has changed under these cells: which ones stay is asked by the sheet, with its two buttons.
       if (draft.passed) return
-      draft.problem = onSave(sanitizeTableRows(draft.rows), draft.headerRow)
-      if (draft.problem != null) return
+      val problem = onSave(sanitizeTableRows(draft.rows), draft.headerRow)
+      draft.problem = problem
+      if (problem != null) return
     }
     drafts.clearTable()
     onDismiss()
@@ -209,8 +210,9 @@ internal fun TableEditSheet(
         FluidButton(
           text = stringResource(R.string.qn_apply),
           onClick = {
-            draft.problem = onSave(sanitizeTableRows(rows), headerRow)
-            if (draft.problem == null) {
+            val problem = onSave(sanitizeTableRows(rows), headerRow)
+            draft.problem = problem
+            if (problem == null) {
               drafts.clearTable()
               onDismiss()
             }

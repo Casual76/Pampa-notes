@@ -204,6 +204,8 @@ internal object LocalBackupManager {
       }
 
       val existing = store.catalog().notes.associateBy { it.id }
+      // Each of these can be here by its own name: it is not the copy of another one.
+      val names = sections.flatMapTo(hashSetOf()) { section -> File(File(dest, section), "notes").list().orEmpty().map { it.removeSuffix(".pn") } }
       var lockedCount = 0
       var foldersGiven = false
       val arrived = linkedSetOf<String>()
@@ -215,6 +217,7 @@ internal object LocalBackupManager {
         val notesDir = File(area, "notes")
         for (pn in notesDir.listFiles().orEmpty().sortedBy { it.name }) {
           if (!pn.isFile || !pn.name.endsWith(".pn")) continue
+          check()
           val (doc, assets) = NotebookBackup.readRestoredArchive(pn, assetScratch, localProtectionReady)
           // Lotto BK · Prima le cartelle: se Android chiude l'app a metà, le note già tornate si vedono lo stesso.
           if (!foldersGiven) {
@@ -236,7 +239,8 @@ internal object LocalBackupManager {
               val copyTitle = boundedBackupTitle(doc.info.title)
               // One which has been thrown away is not this version come back, and neither is the copy of another note.
               val already = existing.values.firstOrNull {
-                it.title == copyTitle && it.id !in arrived && (it.trashedAt == null || doc.info.trashedAt != null) && store.isCopyOf(it.id, doc, check)
+                it.title == copyTitle && it.id !in arrived && it.id !in names && (it.trashedAt == null || doc.info.trashedAt != null) &&
+                  (it.locked || !doc.info.locked && local?.locked != true) && store.isCopyOf(it.id, doc, check)
               }
               check()
               if (already != null) {

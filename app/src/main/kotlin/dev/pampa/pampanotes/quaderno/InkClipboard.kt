@@ -43,8 +43,10 @@ internal object InkClipboard {
     val protectedNote: Boolean,
     internal val unavailable: Set<String>,
     internal val clipboard: ClipboardManager?,
-    internal val id: String = UUID.randomUUID().toString(),
+    /** Its name in [KeptCut]. The files of this one are its own also when the same cut comes back twice. */
+    internal val keptAs: String = UUID.randomUUID().toString(),
   ) {
+    internal val id = UUID.randomUUID().toString()
     internal val originals = File(originalsDirectory(app), id)
     internal val png = File(directory(app), "selezione-$id.png")
     internal var uri: Uri? = null
@@ -306,22 +308,26 @@ internal object InkClipboard {
     return current.app.packageName == context.packageName && owns(current)
   }
 
-  @Synchronized fun cutIfCurrent(entry: Entry, photos: Set<Asset> = emptySet(), cut: () -> Unit): Boolean {
+  @Synchronized fun cutIfCurrent(entry: Entry, photos: Set<Asset> = emptySet(), cut: () -> Boolean): Boolean {
     if (!entry.isCurrent || !entry.settled || !photos.all(entry::hasFile) || !owns(entry)) return false
     entry.cut = true
     // On its way to the disk before the note is without it.
     val files = photos.associate { it.sha256 to entry.files.getValue(it.sha256) }
-    launch(cuts) { KeptCut.write(entry.app, entry.noteId, entry.id, entry.content, files) }
-    cut()
+    launch(cuts) { KeptCut.write(entry.app, entry.noteId, entry.keptAs, entry.content, files) }
+    val done = cut()
+    // Only now is it the last cut of this note. One which the page has refused has taken nothing away.
+    launch(cuts) { if (done) KeptCut.keepOnly(entry.app, entry.noteId, entry.keptAs) else KeptCut.clear(entry.app, entry.noteId, entry.keptAs) }
+    if (!done) entry.cut = false
     return true
   }
 
   /** It is in a note again, and that note has been saved with it. */
-  fun placed(entry: Entry) = launch(cuts) { KeptCut.clear(entry.app, entry.noteId, entry.id) }
+  fun placed(entry: Entry) = launch(cuts) { KeptCut.clear(entry.app, entry.noteId, entry.keptAs) }
 
   /** The note has been deleted for good, and what was taken from it with it. */
-  fun noteGone(context: Context, noteId: String) {
+  @Synchronized fun noteGone(context: Context, noteId: String) {
     val app = context.applicationContext as Application
+    if (entry?.cut == true && entry?.noteId == noteId) retire(async = true)
     launch(cuts) { KeptCut.clear(app, noteId) }
   }
 
@@ -335,7 +341,8 @@ internal object InkClipboard {
     launch(cuts) {
       if (entry != null) return@launch
       val cut = KeptCut.read(app, noteId) ?: return@launch
-      if (stillThere(cut.ids)) return@launch KeptCut.clear(app, noteId, cut.name)
+      // An undo which has not been saved yet, or which can be redone: it stays on the disk, and is not offered twice.
+      if (stillThere(cut.ids)) return@launch
       var next: Entry? = null
       onMain {
         synchronized(this@InkClipboard) {
@@ -399,7 +406,8 @@ internal object InkClipboard {
       last.png.delete()
       deleteQuietly(last.originals)
     }
-    if (async) launch { remove() } else remove()
+    // The photos of a cut are read while it is written to the disk: they go after that, and not before.
+    if (async) launch(if (last.cut) cuts else serial) { remove() } else remove()
   }
 
   private fun revokeUri(entry: Entry) {

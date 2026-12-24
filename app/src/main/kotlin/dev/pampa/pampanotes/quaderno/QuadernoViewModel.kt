@@ -238,6 +238,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     store.onNotePurged = { id ->
       ThumbnailCache.forget(id)
+      viewModelScope.launch(Dispatchers.Main.immediate) { heldTables.remove(id) }
       InkClipboard.noteGone(context, id)
       viewModelScope.launch(Dispatchers.Main.immediate) { pdfSearch.revoke(id) }
       changeIndex {
@@ -746,14 +747,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     report
   }
 
+  private fun afterwards(text: String) { loss = listOfNotNull(loss, text).distinct().joinToString("\n\n") }
+
   private fun showInkReport(ink: InkRecoveryReport) {
     // What the open note has set aside is offered on its own, and the prompt says it better. The rest has gone.
     val gone = if (separateInk == null) ink.interrupted else ink.interrupted - ink.aside
     when {
-      gone > 0 -> loss = context.getString(R.string.qn_ink_interrupted)
+      gone > 0 -> afterwards(context.getString(R.string.qn_ink_interrupted))
       ink.unavailable && !inkWarningShown -> {
         inkWarningShown = true
-        loss = context.getString(R.string.qn_ink_unavailable)
+        afterwards(context.getString(R.string.qn_ink_unavailable))
       }
       ink.restoredStrokes > 0 && message == null && separateInk == null -> message = context.getString(R.string.qn_ink_recovered)
     }
@@ -797,7 +800,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       InkClipboard.sweepCuts(context, store::hasStoredFile)
       // Also when the note does not open: what has been lost is not said twice.
       showInkReport(ink)
-      failure?.let { throw it }
+      failure?.let {
+        // What has been said of the voice is not said again: the error comes first, and does not take its place.
+        said?.let(::afterwards)
+        throw it
+      }
     }
     player.permit = ::mayListen
     viewModelScope.launch {
@@ -1368,17 +1375,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     var restored = 0
     var interrupted = 0
     var aside = 0
-    for (id in ids) {
-      if (!store.waitingForInk(id)) continue
-      val report = restoreInk(id)
-      if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
-      restored += report.restoredStrokes
-      interrupted += report.interrupted
-      aside += report.aside
+    try {
+      for (id in ids) {
+        if (!store.waitingForInk(id)) continue
+        val report = restoreInk(id)
+        if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
+        restored += report.restoredStrokes
+        interrupted += report.interrupted
+        aside += report.aside
+      }
+      if (restored > 0) refresh()
+    } finally {
+      // A damaged run has already been isolated. This may be the only chance to report it, also when the note after it stops all.
+      if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted, aside = aside))
     }
-    if (restored > 0) refresh()
-    // A damaged run has already been isolated. This may be the only chance to report it.
-    if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted, aside = aside))
   }
 
   private suspend fun loadVisible(id: String): NotebookDocument {
@@ -1546,6 +1556,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (relocked) QuadernoMetrics.cancelOpen(document.info.id)
     saved["note"] = document.info.id
     restoreCut()
+    if (!relocked) bringTableBack(active)
     device.open(document.info.id, now())
     pageObserver?.cancel()
     pageObserver = viewModelScope.launch {
@@ -2555,8 +2566,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (session === active && activeLocked) {
           access = access.grant(info.id)
           restoreCut()
-          heldTable?.let { (owner, ids, draft) -> if (owner === active) editorDrafts.bringBack(ids, draft) }
-          heldTable = null
+          bringTableBack(active)
           uncovered(active)
         }
       }
@@ -2655,7 +2665,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       active.state.value.document.info.locked == protectedNote
 
   /** Cells of a protected note which could not enter it, because they do not fit or the note has changed: they are asked about again when it opens. */
-  private var heldTable: Triple<NotebookSession, Pair<String, String>, TableDraft>? = null
+  private val heldTables = HashMap<String, Pair<Pair<String, String>, TableDraft>>()
+
+  private fun bringTableBack(active: NotebookSession) {
+    val (ids, draft) = heldTables.remove(active.noteId) ?: return
+    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    draft.follow(table)
+    editorDrafts.bringBack(ids, draft)
+  }
 
   /** The cells which are being written enter the note, as a step to undo: Android can close the app from here on, and a protected note is covered. */
   private fun keepTable() {
@@ -2666,7 +2683,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     draft.follow(table)
     val problem = if (draft.passed) null else active.writeTable(context, ids, sanitizeTableRows(draft.rows), draft.headerRow)
     if (!draft.passed && problem == null) return
-    if (activeLocked) heldTable = Triple(active, ids, draft)
+    if (activeLocked) heldTables[active.noteId] = ids to draft
     draft.problem = problem
   }
 
@@ -4104,7 +4121,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null
-    heldTable = null
     InkClipboard.leave(active.noteId)
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)

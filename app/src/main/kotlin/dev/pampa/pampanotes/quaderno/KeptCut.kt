@@ -20,10 +20,9 @@ import java.io.File
 internal object KeptCut {
   class Cut(val name: String, val content: InkClip.Content, private val store: NotebookStore) {
     val ids: Set<String> = buildSet { content.strokes.forEach { add(it.id) }; content.images.forEach { add(it.id) } }
-    fun copy(asset: Asset, file: File) = file.outputStream().use { store.copyAsset(NOTE, asset, it) }
+    fun copy(asset: Asset, file: File) = file.outputStream().use { store.copyAsset(name, asset, it) }
   }
 
-  private const val NOTE = "cut"
   private const val LASTS_MS = 7 * 24 * 3_600_000L
 
   private fun root(context: Context) = File(context.noBackupFilesDir, "quaderno-cut")
@@ -38,9 +37,8 @@ internal object KeptCut {
       // The voices belong to the note: here is written only where to find them.
       val voices = content.strokes.mapNotNull { stroke -> stroke.audio?.let { "${stroke.id} ${it.partId} ${it.startMs} ${it.endMs}" } }
       val page = NotePage(text = PageText(voices.joinToString("\n")), strokes = content.strokes.map { it.copy(audio = null) }, images = images)
-      NotebookStore(directory).save(NotebookDocument(info = NoteInfo(id = NOTE), pages = listOf(page)),
+      NotebookStore(directory).save(NotebookDocument(info = NoteInfo(id = name), pages = listOf(page)),
         images.associate { it.asset.sha256 to files.getValue(it.asset.sha256) })
-      folder(context, noteId).listFiles()?.forEach { if (it != directory) it.deleteRecursively() }
     } catch (failure: Exception) {
       // It is still in the clipboard, and one undo away. The message could have the name of a photo in it.
       directory.deleteRecursively()
@@ -48,12 +46,18 @@ internal object KeptCut {
     }
   }
 
+  /** It takes the place of the ones before it. */
+  fun keepOnly(context: Context, noteId: String, name: String) {
+    if (File(folder(context, noteId), name).isDirectory) folder(context, noteId).listFiles()?.forEach { if (it.name != name) it.deleteRecursively() }
+  }
+
   /** A file which cannot be read now may be readable later: only its age takes it away. */
-  fun read(context: Context, noteId: String): Cut? {
+  fun read(context: Context, noteId: String, now: Long = System.currentTimeMillis()): Cut? {
     for (directory in folder(context, noteId).listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
+      if (now - directory.lastModified() > LASTS_MS) continue
       try {
         val store = NotebookStore(directory)
-        val page = store.load(NOTE).pages.single()
+        val page = store.load(directory.name).pages.single()
         val voices = page.text.value.lineSequence().filter { it.isNotEmpty() }.associate { line ->
           val (stroke, part, start, end) = line.split(' ')
           stroke to AudioAnchor(part, start.toLong(), end.toLong())
