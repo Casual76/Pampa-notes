@@ -60,6 +60,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingQueueState
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingToRecover
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
+import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.core.quaderno.storage.toConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
@@ -5117,7 +5118,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     requireShareableOnDisk(note.info.id)
     val chosen = note.pages.filter { it.id in ids }
     check(chosen.isNotEmpty() && chosen.size == ids.size)
-    val prepared = share.preparePdf(note.copy(pages = chosen), pagesTitle(note, ids))
+    // What is missing on the other pages does not keep these here.
+    val part = note.copy(pages = chosen, missingMedia = emptySet()).let { page ->
+      val present = page.assets().mapTo(hashSetOf()) { it.sha256 }
+      page.copy(missingMedia = note.missingMedia.filterTo(hashSetOf()) { it in present })
+    }
+    val prepared = share.preparePdf(part, pagesTitle(note, ids))
     if (session !== active || activeLocked || relocked) {
       withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()
@@ -5128,8 +5134,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** «Fisica · pagine 2–4, 7». */
   private fun pagesTitle(note: NotebookDocument, ids: Set<String>): String {
     val numbers = note.pages.withIndex().filter { it.value.id in ids }.map { it.index + 1 }
-    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
-    return context.resources.getQuantityString(R.plurals.qlottoby_pages_of, numbers.size, title, numberRanges(numbers))
+    // Together they have to fit in a title, and in the name of a file.
+    val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }.shortened(200)
+    return context.resources.getQuantityString(R.plurals.qlottoby_pages_of, numbers.size, title, numberRanges(numbers).shortened(60))
   }
 
   /** More notes at once, a PDF each. One which cannot go stops all of them: nothing leaves by halves. */
@@ -5150,6 +5157,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         prepared += share.preparePdf(note, note.info.title.ifBlank { context.getString(R.string.note_untitled) })
       }
+      // Preparing them takes a while: one of them could have been protected or thrown away since.
+      ids.forEach { requireShareableOnDisk(it) }
       val first = prepared.first()
       publishShare(first.copy(title = prepared.joinToString { it.title }.take(200), more = prepared.drop(1).map { it.file }))
       published = true
@@ -5194,20 +5203,31 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val fresh = if (target != null) null else NoteInfo(id = newId(), title = pagesTitle(note, ids), folderId = note.info.folderId)
     val saved = try {
       withContext(Dispatchers.IO) {
-        store.copyPages(note.info.id, ids, target ?: fresh!!.id, fresh) { info ->
+        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh) { info ->
           !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
         }
       }
     } catch (waiting: RecordingToRecover) {
       message = waitingVoice(waiting.info)
       return@operation
+    } catch (_: UnconfirmedPublication) {
+      // Perhaps they are there. Sent again without looking, they could be there twice.
+      refresh()
+      message = context.getString(R.string.qlottoby_uncertain)
+      return@operation
     }
-    // What was written on them in the meantime is only here: then they stay.
-    val untouched = session === active && active.state.value.document.pages.filter { it.id in ids } == chosen
-    val moved = move && untouched && active.removePages(ids) && active.flush()
+    var left = false
+    if (move && session === active && !editorDrafts.marking(active)) {
+      // What was written on them in the meantime is only here, also the word which the keyboard still holds: then they stay.
+      editorDrafts.finishInput(active)
+      left = active.state.value.document.pages.filter { it.id in ids } == chosen && active.removePages(ids)
+    }
+    val kept = active.flush()
     refresh()
-    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, moved)
-    if (move && !moved) message = context.getString(R.string.qlottoby_only_copied)
+    if (referenceDoc?.info?.id == saved.info.id && !saved.info.locked) showReference(saved)
+    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left)
+    if (move && !left) message = context.getString(R.string.qlottoby_only_copied)
+    else if (!kept) message = context.getString(R.string.qn_failed)
   }
 
   /** Lotto F (Q7) · Condivide una parte audio pulita (`WAV`/`M4A`, rispettando eventuali ritagli) via `FileProvider`. */
@@ -5432,6 +5452,13 @@ private fun deleteTree(file: File, kept: Set<File>) {
     file.listFiles()?.forEach { deleteTree(it, kept) }
   }
   file.delete()
+}
+
+/** At most [length] characters, with dots where it goes on, and never half of an emoji. */
+internal fun String.shortened(length: Int): String {
+  if (this.length <= length) return this
+  val end = if (this[length - 2].isHighSurrogate()) length - 2 else length - 1
+  return take(end).trimEnd() + "…"
 }
 
 /** 2, 3, 4, 7 are «2–4, 7». */

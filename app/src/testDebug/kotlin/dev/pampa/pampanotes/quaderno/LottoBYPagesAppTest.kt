@@ -5,6 +5,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,7 +22,9 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.output.printSlices
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
@@ -44,6 +50,7 @@ class LottoBYPagesAppTest {
   private val store by lazy { NotebookStore(directory) }
   private lateinit var model: QuadernoViewModel
   private val shared = CopyOnWriteArrayList<Intent>()
+  private val written = CopyOnWriteArrayList<NotebookDocument>()
 
   @Before fun receivers() {
     // Every test has folders of its own, and the provider of the files would remember those of the test before.
@@ -71,7 +78,7 @@ class LottoBYPagesAppTest {
   }
   private fun launch(open: String? = null) {
     rule.runOnUiThread {
-      model = QuadernoViewModel(app, SavedStateHandle(), printWriter = { note, file -> file.writeText(note.pages.joinToString { it.text.value }) })
+      model = QuadernoViewModel(app, SavedStateHandle(), printWriter = { note, file -> written += note; file.writeText(note.pages.joinToString { it.text.value }) })
     }
     rule.setContent { QuadernoApp(model, onShareIntent = { shared += it }) }
     ready()
@@ -140,6 +147,82 @@ class LottoBYPagesAppTest {
     assertEquals(3, model.session!!.state.value.document.pages.size)
   }
 
+  private fun sheet(): NotebookSheet {
+    fun find(view: View): NotebookSheet? {
+      if (view is NotebookSheet) return view
+      if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+      return null
+    }
+    return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView))
+  }
+  private fun pen(action: Int, x: Float, y: Float, at: Long) {
+    val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+    val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f })
+    val event = MotionEvent.obtain(1_000, at, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    try { sheet().dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  /** The pen has come back to the page before it could go. */
+  @Test fun aPageOnWhichThePenIsWritingStays() {
+    note("a", "Fisica", 3); note("b", "Ripasso", 1)
+    launch(open = "a")
+    rule.runOnUiThread {
+      pen(MotionEvent.ACTION_DOWN, 300f, 300f, 1_000)
+      pen(MotionEvent.ACTION_MOVE, 360f, 330f, 1_016)
+      model.sendPages(setOf("a-0"), "b", move = true)
+    }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.sentPages != null }
+    assertEquals(text(R.string.qlottoby_only_copied), model.message)
+    assertFalse(model.sentPages!!.moved)
+    rule.runOnUiThread { pen(MotionEvent.ACTION_MOVE, 420f, 360f, 1_032); pen(MotionEvent.ACTION_UP, 420f, 360f, 1_048) }
+    rule.waitForIdle()
+    val page = model.session!!.state.value.page
+    assertEquals("a-0", page.id)
+    assertEquals(1, page.strokes.size)
+    assertEquals(listOf("Ripasso 1", "Fisica 1"), words("b"))
+  }
+
+  @Test fun theNoteAtTheSideShowsThePagesWhichArrive() {
+    note("a", "Fisica", 3); note("b", "Ripasso", 1)
+    launch(open = "a")
+    rule.runOnIdle { model.openReference("b") }
+    ready()
+    assertEquals(1, model.referenceDoc!!.pages.size)
+    rule.runOnIdle { model.sendPages(setOf("a-1", "a-2"), "b", move = false) }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.sentPages != null }
+    assertEquals(3, model.referenceDoc!!.pages.size)
+    // From the library too the notice goes there.
+    rule.runOnIdle { model.close() }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.session == null }
+    rule.waitForIdle()
+    tap(R.string.qlottoby_open)
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.session?.noteId == "b" }
+  }
+
+  @Test fun aVeryLongNameIsShortened() {
+    val long = "\uD83D\uDE00".repeat(1_024)
+    note("a", long, 40)
+    launch(open = "a")
+    rule.runOnIdle { model.sendPages((0 until 40 step 2).mapTo(hashSetOf()) { "a-$it" }, null, move = false) }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.sentPages != null }
+    val made = model.catalog.notes.single { it.id != "a" }.title
+    assertTrue(made, made.length < 300 && made.contains("…") && made.codePoints().noneMatch { it in 0xD800..0xDFFF })
+    assertEquals("abc", "abc".shortened(3))
+    assertEquals("ab…", "abcd".shortened(3))
+    assertEquals("a…", "a\uD83D\uDE00bc".shortened(3))
+  }
+
+  /** A roll which has received pages: a PDF has no page as long as it, and it goes on over more. */
+  @Test fun aLongRollAmongThePagesCanStillBeAPdf() {
+    val roll = NotePage(height = 20_000f, strokes = List(100) { i ->
+      PenStroke(points = InkPoints.Builder(2).apply { add(10f, 100f + i * 190f, 0, .5f); add(60f, 110f + i * 190f, 8, .5f) }.build())
+    })
+    val slices = printSlices(roll, paginated = true)
+    assertTrue(slices.size > 1)
+    assertEquals(printSlices(roll, paginated = false).size, slices.size)
+    assertEquals(1, printSlices(roll.copy(height = 14_400f), paginated = true).size)
+  }
+
   @Test fun pagesBecomeANewNoteInTheSameFolder() {
     note("a", "Fisica", 3)
     launch(open = "a")
@@ -168,6 +251,20 @@ class LottoBYPagesAppTest {
     assertEquals("the note stays whole", 5, store.load("a").pages.size)
   }
 
+  @Test fun aPhotoWhichIsMissingElsewhereDoesNotStopThesePages() {
+    val asset = Asset("c".repeat(64), 500L, "image/png")
+    store.save(NotebookDocument(info = NoteInfo(id = "a", title = "Fisica"), paginated = true, missingMedia = setOf(asset.sha256), pages = listOf(
+      NotePage(id = "a-0", text = PageText("Uno")),
+      NotePage(id = "a-1", images = listOf(PageImage(asset = asset, left = 0f, top = 0f, width = 9f, height = 4f))),
+    )))
+    launch(open = "a")
+    rule.runOnIdle { model.sharePages(setOf("a-0")) }
+    rule.waitUntil(30_000) { ShadowLooper.idleMainLooper(); shared.isNotEmpty() || model.message != null }
+    assertNull(model.message)
+    assertEquals(setOf(emptySet<String>()), written.mapTo(hashSetOf()) { it.missingMedia })
+    written.forEach { it.validate() }
+  }
+
   @Test fun aNoteWhichIsBeingRecordedOrProtectedKeepsItsPages() {
     note("a", "Fisica", 3)
     note("b", "Ripasso", 1) { copy(locked = true) }
@@ -189,7 +286,13 @@ class LottoBYPagesAppTest {
   @Test fun moreNotesAreSharedTogether() {
     note("a", "Fisica", 1); note("b", "Chimica", 2); note("c", "Segreta", 1) { copy(locked = true) }
     launch()
-    rule.runOnIdle { model.shareNotes(listOf("a", "b")) }
+    tap(R.string.qnav_all)
+    rule.onAllNodesWithText("Fisica").onFirst().performTouchInput { longClick() }
+    ready()
+    rule.onAllNodesWithText("Chimica").onFirst().performClick()
+    ready()
+    tap(R.string.qlibrary_more)
+    tap(R.string.qn6_share)
     rule.waitUntil(30_000) { ShadowLooper.idleMainLooper(); shared.isNotEmpty() || model.message != null }
     assertNull(model.message)
     val send = IntentCompat.getParcelableExtra(shared.single(), Intent.EXTRA_INTENT, Intent::class.java)!!

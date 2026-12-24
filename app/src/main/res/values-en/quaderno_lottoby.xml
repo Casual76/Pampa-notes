@@ -6,6 +6,7 @@
   <string name="qlottoby_new_detail">Made of these pages, in the same folder</string>
   <string name="qlottoby_open">Open</string>
   <string name="qlottoby_failed">The pages did not go. They are all still here.</string>
+  <string name="qlottoby_uncertain">It is not certain that the pages have arrived. Look in the other note before sending them again.</string>
   <string name="qlottoby_only_copied">The pages were copied but they also stay here, because they changed in the meantime.</string>
   <plurals name="qlottoby_copy_title">
     <item quantity="one">Copy %1$d page to…</item>

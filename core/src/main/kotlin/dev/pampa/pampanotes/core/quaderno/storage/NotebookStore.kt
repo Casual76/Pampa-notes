@@ -1438,10 +1438,11 @@ class NotebookStore internal constructor(
 
   /**
    * The pages [pageIds] of a note as it is on the disk, copied in their order at the end of [targetId], or into a new note with the
-   * card [fresh]. The source is not touched. What was written while listening loses its link: the voice stays where it is.
+   * card [fresh]. The source is not touched, and it has to be still at [revision], the one which was seen. What was written while
+   * listening loses its link: the voice stays where it is.
    */
   fun copyPages(
-    sourceId: String, pageIds: Set<String>, targetId: String, fresh: NoteInfo? = null,
+    sourceId: String, revision: Long, pageIds: Set<String>, targetId: String, fresh: NoteInfo? = null,
     allowed: (NoteInfo) -> Boolean = { true },
   ): NotebookDocument {
     require(sourceId != targetId && NotebookDocument.validId(sourceId) && NotebookDocument.validId(targetId))
@@ -1470,6 +1471,7 @@ class NotebookStore internal constructor(
           val to = opened.getOrNull(1)?.let { NotebookArchive.read(it, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single() }
           val card = to?.info ?: fresh!!
           require(from.info.id == sourceId && card.id == targetId)
+          if (from.revision != revision) throw StaleRevision()
           check(from.info.trashedAt == null && card.trashedAt == null)
           if (to?.draft != null) throw RecordingToRecover(card)
           if (!allowed(from.info) || !allowed(card) || from.info.locked && !card.locked) throw SecurityException("Note not available")
@@ -1478,9 +1480,15 @@ class NotebookStore internal constructor(
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
           val waiting = hashSetOf<String>()
+          val checked = hashSetOf<String>()
           for (asset in pages.flatMap { page -> page.images.map { it.asset } + listOfNotNull(page.pdf?.asset) }) {
             val sha = asset.sha256
-            if (sha in present || sha in extracted) continue
+            if (sha in extracted) continue
+            if (sha in present) {
+              // It is used as it is: spoilt over there, it would spoil the page which arrives.
+              if (checked.add(sha)) NotebookArchive.copyAsset(opened[1], asset, nowhere())
+              continue
+            }
             if (sha in from.missingMedia) { waiting += sha; continue }
             extracted[sha] = File(scratch, "$sha.bin").also { copy -> copy.outputStream().use { NotebookArchive.copyAsset(zip, asset, it) } }
           }
@@ -1495,6 +1503,12 @@ class NotebookStore internal constructor(
         synchronized(monitor) { activeScratch.remove(scratch) }
       }
     }.also(::notifyChanged)
+  }
+
+  /** To read all of something, and only know that it is sound. */
+  private fun nowhere() = object : OutputStream() {
+    override fun write(b: Int) = Unit
+    override fun write(b: ByteArray, off: Int, len: Int) = Unit
   }
 
   /** Q6 · Estrae un asset originale privato (es. `.sdocx` per «Riprova conversione») in [targetFile] verificandone il digest. */

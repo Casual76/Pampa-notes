@@ -360,7 +360,7 @@ internal fun QuadernoApp(
         FluidGlassModalHost(state = host, backdrop = backdrop)
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
-        SentPagesNotice(model, notices) { model.switchTo(it, authenticator) }
+        SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator) else model.open(it, authenticator) }
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
     }

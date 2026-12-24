@@ -17,8 +17,10 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,11 +48,22 @@ internal class NotebookShare(
 ) {
   private val app = context.applicationContext ?: context
 
-  suspend fun preparePdf(note: NotebookDocument, title: String): PreparedShare = withContext(Dispatchers.IO) {
+  suspend fun preparePdf(note: NotebookDocument, title: String): PreparedShare {
+    // Written, it can still be lost on the way back, when the window has gone in the meantime.
+    var written: File? = null
+    try {
+      return withContext(Dispatchers.IO) { writePdf(note, title) { written = it } }
+    } catch (cancelled: CancellationException) {
+      withContext(NonCancellable + Dispatchers.IO) { written?.delete() }
+      throw cancelled
+    }
+  }
+
+  private suspend fun writePdf(note: NotebookDocument, title: String, about: (File) -> Unit): PreparedShare {
     require(!note.info.locked && note.info.trashedAt == null)
     val dir = shareDir(app).apply { mkdirs() }
     pruneOldFiles(dir)
-    val file = File(dir, "${safeStem(title)}-${shortId()}.pdf")
+    val file = File(dir, "${safeStem(title)}-${shortId()}.pdf").also(about)
     try {
       val custom = pdfWriter
       if (custom != null) {
@@ -61,7 +74,7 @@ internal class NotebookShare(
           printer.writePdf(listOf(note), out)
         }
       }
-      PreparedShare(file, "application/pdf", title)
+      return PreparedShare(file, "application/pdf", title)
     } catch (error: Throwable) {
       file.delete()
       throw error

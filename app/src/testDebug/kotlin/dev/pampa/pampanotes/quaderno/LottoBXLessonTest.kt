@@ -173,7 +173,7 @@ class LottoBXLessonTest {
   @Test fun whatTheVoiceSaysStaysAboveThePicture() {
     open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
     val spoilt = blackboard().apply { recycle() }
-    rule.runOnUiThread { model.takePhoto(SheetPoint(540.0, 300.0)); model.message = "La voce aspetta spazio."; model.photoTaken(spoilt) }
+    rule.runOnUiThread { model.takePhoto(SheetPoint(540.0, 300.0)); model.photoTaken(spoilt); model.message = "La voce aspetta spazio." }
     ready()
     assertEquals("La voce aspetta spazio.\n" + text(R.string.qn_photo_failed), model.message)
     rule.runOnUiThread { model.dismissMessage(); model.takePhoto(SheetPoint(540.0, 300.0)); model.photoTaken(spoilt) }
