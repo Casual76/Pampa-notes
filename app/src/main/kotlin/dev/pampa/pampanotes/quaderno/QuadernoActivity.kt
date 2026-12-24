@@ -65,6 +65,7 @@ import dev.antigravity.fluidengine.security.FluidLockedContent
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
@@ -325,10 +326,20 @@ internal fun QuadernoApp(
             photosOnly = model::scansOnlyPhotos,
           )
         }
+        val sheets by NotebookPrint.written.collectAsStateWithLifecycle()
         if (model.busy) {
           val loading = stringResource(R.string.qn_working)
-          LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
-            .semantics { contentDescription = loading })
+          val (done, total) = sheets?.takeIf { it.second > LONG_PDF } ?: (0 to 0)
+          val place = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+          if (total == 0) LinearProgressIndicator(place.fillMaxWidth().semantics { contentDescription = loading })
+          else Column(place.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            LinearProgressIndicator({ done / total.toFloat() }, Modifier.fillMaxWidth().semantics { contentDescription = loading })
+            // A whole handout takes a minute: it is said how far it is.
+            Surface(Modifier.padding(FluidMetrics.GlassSpacing), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.inverseSurface) {
+              Text(stringResource(R.string.qlottocg_writing, done, total), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(FluidMetrics.GlassSpacing))
+            }
+          }
         }
         model.addedPdf?.let { id ->
           LaunchedEffect(id) {
@@ -424,6 +435,8 @@ private fun FingerNotice(notices: FluidNotificationHostState, draw: () -> Unit, 
 }
 
 private const val UNDO_SECONDS = 8
+/** Fewer sheets than these are ready before one has read how many they are. */
+private const val LONG_PDF = 20
 
 @Composable
 private fun NotebookPages(

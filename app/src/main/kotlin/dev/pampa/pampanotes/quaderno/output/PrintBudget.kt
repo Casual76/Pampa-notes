@@ -35,18 +35,23 @@ internal class PrintLayer(
 }
 
 internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime().maxMemory() / 3)) {
+  /** What there is at the beginning, with something left aside for the work on the page of the moment. */
+  val room = maxBytes / 5 * 4
   private var available = maxBytes
-  private var mediaBytes = 2L shl 30
+  private var mediaBytes = READS
   private var imagePages = 0
   private var reservedPixels = 0L
   private var planned = false
 
-  fun include(page: NotePage, text: Boolean) {
+  /** Said before its words are laid out, and not after. */
+  fun accept(page: NotePage, text: Boolean = true) {
     require(page.images.size <= 1024 && page.strokes.size <= 50_000) { "Troppi elementi sul foglio" }
-    if (text) {
-      require(page.text.value.length <= 250_000 && page.text.spans.size <= 4096) { "Testo troppo complesso" }
-      reserve(page.text.value.length * 24L)
-    }
+    if (text) require(page.text.value.length <= 250_000 && page.text.spans.size <= 4096) { "Testo troppo complesso" }
+  }
+
+  fun include(page: NotePage, text: Boolean) {
+    accept(page, text)
+    if (text) reserve(page.text.value.length * 24L)
     if (page.images.isNotEmpty() || page.pdf != null) imagePages++
   }
 
@@ -111,6 +116,15 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
     }
   }
 
+  /**
+   * What these sheets want, to be read well: the pictures of a handout as large as they are useful, and not only as large as they can be
+   * endured. A document which wants more than there is, is written a few pages at a time.
+   */
+  fun wanted(layers: List<PrintLayer>): Long = layers.sumOf { layer ->
+    val foreground = layer.foreground
+    layer.vectorCost + (foreground?.vectorCost ?: 0L) + if (layer.background) minOf(layer.desiredPixels.toLong(), GOOD_PIXELS) * 4 else 0L
+  }
+
   /** PdfDocument retains vector operations and images up to writeTo. Plan the entire document first. */
   fun allocate(pages: List<PrintLayer>) {
     val layers = pages.flatMap { listOfNotNull(it, it.foreground) }
@@ -151,7 +165,14 @@ internal class PrintBudget(maxBytes: Long = minOf(96L shl 20, Runtime.getRuntime
     require(bytes in 0..mediaBytes) { "Troppo materiale da elaborare" }
     mediaBytes -= bytes
   }
+
+  companion object {
+    /** What can be read from the note for sheets which are in memory together. */
+    const val READS = 2L shl 30
+  }
 }
 
 private const val MIN_PIXELS = 384_000L
+/** An A4 sheet at a hundred and thirty points for each inch: small print can be read, and enlarged. */
+private const val GOOD_PIXELS = 1_600_000L
 internal const val PRINT_EDGE = 2048

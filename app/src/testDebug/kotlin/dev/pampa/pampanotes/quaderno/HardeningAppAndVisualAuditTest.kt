@@ -325,6 +325,7 @@ class HardeningAppAndVisualAuditTest {
     val store = NotebookStore(temp.newFolder("notes-m8"))
     val media = NotebookMedia(context, store)
     val printTmp = File(app.cacheDir, "qn-print-12345.pdf").apply { writeText("pdf") }
+    val partTmp = File.createTempFile("qn-print-part-", ".pdf", app.cacheDir).apply { writeText("pdf") }
     val pdfImportTmp = File(app.cacheDir, "qn-pdf-import-54321.tmp").apply { writeText("pdf") }
     val imgImportTmp = File(app.cacheDir, "qn-image-99999.tmp").apply { writeText("img") }
     val exportPn = File(app.cacheDir, "quaderno-77777.pn").apply { writeText("pn") }
@@ -337,6 +338,7 @@ class HardeningAppAndVisualAuditTest {
     try {
       media.cleanAbandonedCopies(force = true)
       assertFalse(printTmp.exists())
+      assertFalse("un pezzo di una dispensa che l'app non ha finito", partTmp.exists())
       assertFalse(pdfImportTmp.exists())
       assertFalse(imgImportTmp.exists())
       assertFalse(exportPn.exists())
